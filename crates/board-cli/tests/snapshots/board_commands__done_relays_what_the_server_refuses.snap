@@ -1,0 +1,21 @@
+---
+source: crates/board-cli/tests/board_commands.rs
+expression: runs
+---
+["done", "s1", "pick-ttl"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: item pick-ttl is no action, so it cannot be marked done
+
+["done", "s1", "nope"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: no item nope on this board
+
+["done", "missing", "rotate-key"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: session missing has no board yet; create it with `session-board session`

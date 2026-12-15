@@ -1,0 +1,587 @@
+//! The commands that work on a board and on the session registry, run as the binary against a
+//! board server of their own.
+
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+mod common;
+
+use std::fs::{self, File};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime};
+
+use board_core::lifeline::is_live;
+use board_core::store::Store;
+use common::{Board, Output};
+use serde_json::Value;
+use tempfile::TempDir;
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The exit status and the output of a run, with what differs from run to run replaced.
+fn report(board: &Board, output: &Output) -> String {
+    let code = output
+        .code
+        .map_or("none".to_owned(), |code| code.to_string());
+    let text = format!(
+        "exit: {code}\n--- stdout ---\n{}--- stderr ---\n{}",
+        output.stdout, output.stderr
+    );
+    board.redact(&redact_times(&text))
+}
+
+/// Replaces every `YYYY-MM-DDTHH:MM:SSZ` with `[time]`.
+fn redact_times(text: &str) -> String {
+    const SHAPE: &[u8; 20] = b"dddd-dd-ddTdd:dd:ddZ";
+    let is_time = |bytes: &[u8]| {
+        bytes.len() == SHAPE.len()
+            && bytes.iter().zip(SHAPE).all(|(byte, shape)| match shape {
+                b'd' => byte.is_ascii_digit(),
+                _ => byte == shape,
+            })
+    };
+    let bytes = text.as_bytes();
+    let mut redacted = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if is_time(bytes.get(at..at + SHAPE.len()).unwrap_or_default()) {
+            redacted.extend_from_slice(b"[time]");
+            at += SHAPE.len();
+        } else {
+            redacted.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(redacted).expect("only ASCII was replaced")
+}
+
+fn ok(output: &Output) {
+    assert!(output.success(), "{output:?}");
+}
+
+/// A board with session `s1`, an action `rotate-key` and a decision `pick-ttl`.
+fn board_with_items() -> Board {
+    let board = Board::new();
+    ok(&board.sb(&["session", "s1", r#"{"title": "icons"}"#]));
+    ok(&board.sb(&[
+        "item",
+        "s1",
+        "rotate-key",
+        r#"{"kind": "action", "title": "Rotate the key"}"#,
+    ]));
+    ok(&board.sb(&[
+        "item",
+        "s1",
+        "pick-ttl",
+        r#"{"kind": "decision", "title": "Pick a TTL"}"#,
+    ]));
+    board
+}
+
+#[test]
+fn a_session_and_its_items_are_shown_as_pretty_json() {
+    let board = Board::new();
+
+    let session = board.sb(&["session", "s1", r#"{"title": "icons"}"#]);
+    let item = board.sb(&[
+        "item",
+        "s1",
+        "pick-ttl",
+        r#"{"kind": "decision", "title": "Pick a TTL", "options": [{"label": "5m"}]}"#,
+    ]);
+    let shown = board.sb(&["show", "s1"]);
+
+    for output in [&session, &item] {
+        ok(output);
+        assert_eq!((output.stdout.as_str(), output.stderr.as_str()), ("", ""));
+    }
+    insta::assert_snapshot!(report(&board, &shown));
+}
+
+#[test]
+fn fields_are_read_from_stdin_when_there_is_no_argument() {
+    let board = Board::new();
+
+    let session = board.sb_with(&["session", "s1"], r#"{"title": "from stdin"}"#, &[]);
+    let item = board.sb_with(
+        &["item", "s1", "a"],
+        "\n{\"kind\": \"action\",\n \"title\": \"A\"}\n",
+        &[],
+    );
+    let shown = board.sb(&["show", "s1"]);
+
+    ok(&session);
+    ok(&item);
+    insta::assert_snapshot!(report(&board, &shown));
+}
+
+#[test]
+fn fields_that_are_not_a_json_object_are_refused() {
+    let board = Board::new();
+    let mut runs = String::new();
+
+    for (args, stdin) in [
+        (&["session", "s1", "[1]"][..], ""),
+        (&["session", "s1", "nope"], ""),
+        (&["item", "s1", "a", "\"text\""], ""),
+        (&["session", "s1"], "7"),
+        (&["session", "s1"], ""),
+        (&["item", "s1", "a"], "{} {}"),
+    ] {
+        let output = board.sb_with(args, stdin, &[]);
+        runs += &format!("{args:?} < {stdin:?}\n{}\n", report(&board, &output));
+    }
+
+    insta::assert_snapshot!(runs);
+    assert!(
+        !board.answers(),
+        "no server was started for a refused argument"
+    );
+}
+
+#[test]
+fn an_item_on_a_session_without_a_board_is_refused() {
+    let board = Board::new();
+
+    let output = board.sb(&["item", "missing", "a", r#"{"title": "A"}"#]);
+
+    insta::assert_snapshot!(report(&board, &output));
+}
+
+#[test]
+fn options_the_page_cannot_draw_are_refused() {
+    let board = board_with_items();
+
+    let output = board.sb(&["item", "s1", "pick-ttl", r#"{"options": ["A", "B"]}"#]);
+
+    insta::assert_snapshot!(report(&board, &output));
+}
+
+#[test]
+fn done_hands_an_action_back_for_its_session_to_close() {
+    let board = board_with_items();
+
+    let output = board.sb(&["done", "s1", "rotate-key", "rotated"]);
+    let shown = board.sb(&["show", "s1"]);
+
+    insta::assert_snapshot!(report(&board, &output));
+    let shown: Value = serde_json::from_str(&shown.stdout).expect("a board");
+    let item = &shown["items"][0];
+    assert_eq!(item["id"], "rotate-key");
+    assert_eq!(item["status"], "open");
+    assert_eq!(item["pending"], true);
+}
+
+#[test]
+fn done_without_a_note_hands_it_back_all_the_same() {
+    let board = board_with_items();
+
+    let output = board.sb(&["done", "s1", "rotate-key"]);
+
+    insta::assert_snapshot!(report(&board, &output));
+}
+
+#[test]
+fn done_relays_what_the_server_refuses() {
+    let board = board_with_items();
+    let mut runs = String::new();
+
+    for args in [
+        &["done", "s1", "pick-ttl"][..],
+        &["done", "s1", "nope"],
+        &["done", "missing", "rotate-key"],
+    ] {
+        let output = board.sb(args);
+        runs += &format!("{args:?}\n{}\n", report(&board, &output));
+    }
+
+    insta::assert_snapshot!(runs);
+}
+
+#[test]
+fn a_command_without_what_it_needs_prints_its_usage() {
+    let board = Board::new();
+    let mut runs = String::new();
+
+    for args in [
+        &["session"][..],
+        &["session", ".hidden", "{}"],
+        &["item"],
+        &["item", "s1"],
+        &["item", "s1", "bad id", "{}"],
+        &["item", "bad/sid", "a", "{}"],
+        &["done"],
+        &["done", "s1"],
+        &["done", "s1", ".a"],
+        &["show"],
+        &["show", ".hidden"],
+        &["stats", ".hidden"],
+        &["stats", "a b"],
+    ] {
+        let output = board.sb(args);
+        runs += &format!("{args:?}\n{}\n", report(&board, &output));
+    }
+
+    insta::assert_snapshot!(runs);
+    assert!(!board.answers(), "no server was started for a usage error");
+}
+
+#[test]
+fn stats_cover_all_sessions_or_one() {
+    let board = Board::new();
+    ok(&board.sb(&["session", "s1", "{}"]));
+
+    let all = board.sb(&["stats"]);
+    let one = board.sb(&["stats", "s1"]);
+    let none = board.sb(&["stats", "unknown"]);
+
+    insta::assert_snapshot!(report(&board, &all));
+    assert_eq!(report(&board, &one), report(&board, &all));
+    assert_eq!(report(&board, &none), report(&board, &all));
+}
+
+// ---- the session registry --------------------------------------------------------------
+
+/// The environment a command that registers a session needs to find a terminal pid.
+const HOST_PID: &[(&str, &str)] = &[("AGENT_CAGE", "1"), ("AGENT_CAGE_HOST_PID", "4242")];
+
+fn registry_file(board: &Board, sid: &str) -> std::path::PathBuf {
+    board.state_file("sessions").join(format!("{sid}.json"))
+}
+
+fn read_registry(board: &Board, sid: &str) -> String {
+    fs::read_to_string(registry_file(board, sid)).expect("a registry file")
+}
+
+/// Runs the binary as an orphan in a session of its own, so that no process above it has a
+/// controlling terminal, however the tests were started.
+fn sb_without_terminal(board: &Board, args: &[&str], extra_env: &[(&str, &str)]) -> Output {
+    const SCRIPT: &str = r#"out=$1; shift; "$@" >"$out/stdout" 2>"$out/stderr" </dev/null; echo $? >"$out/code.tmp"; mv "$out/code.tmp" "$out/code""#;
+    let scratch = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a scratch directory");
+    let mut command = Command::new("setsid");
+    command
+        .args(["-f", "sh", "-c", SCRIPT, "sh"])
+        .arg(scratch.path())
+        .arg(board.checkout().join(".bin/session-board"))
+        .args(args)
+        .env_clear()
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+        .env("HOME", board.home())
+        .env("SESSION_BOARD_STATE", board.state())
+        .env("SESSION_BOARD_PORT", board.port.to_string())
+        .env("SESSION_BOARD_LIFELINE", "off")
+        .envs(extra_env.iter().copied());
+    assert!(command.status().expect("setsid runs").success());
+
+    let code_file = scratch.path().join("code");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !code_file.exists() {
+        assert!(Instant::now() < deadline, "the command did not finish");
+        sleep(Duration::from_millis(20));
+    }
+    let read = |name: &str| fs::read_to_string(scratch.path().join(name)).expect("a captured file");
+    Output {
+        code: read("code").trim().parse().ok(),
+        stdout: read("stdout"),
+        stderr: read("stderr"),
+    }
+}
+
+/// A process to stand for Claude Code, killed when the test ends.
+struct Sleeper(Child);
+
+impl Sleeper {
+    fn start() -> Self {
+        Self(
+            Command::new("sleep")
+                .arg("30")
+                .stdin(Stdio::null())
+                .spawn()
+                .expect("sleep runs"),
+        )
+    }
+
+    fn pid(&self) -> u32 {
+        self.0.id()
+    }
+}
+
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn set_age(path: &Path, age: Duration) {
+    File::options()
+        .write(true)
+        .open(path)
+        .expect("a file to age")
+        .set_modified(SystemTime::now() - age)
+        .expect("a modification time");
+}
+
+#[test]
+fn a_new_session_is_registered_with_the_pid_of_claude_when_there_is_no_terminal() {
+    let board = Board::new();
+    let claude = Sleeper::start();
+    let pid = claude.pid().to_string();
+
+    let output = sb_without_terminal(&board, &["session", "s1", "{}"], &[("CLAUDE_PID", &pid)]);
+
+    ok(&output);
+    let file = read_registry(&board, "s1");
+    let session: Value = serde_json::from_str(&file).expect("JSON");
+    assert_eq!(session["terminal_pid"], claude.pid());
+    insta::assert_snapshot!(redact_times(&file).replace(&pid, "[pid]"));
+}
+
+#[test]
+fn a_session_that_is_registered_keeps_its_registry_file() {
+    let board = Board::new();
+    ok(&board.sb_with(&["session", "s1", "{}"], "", HOST_PID));
+    let file = read_registry(&board, "s1");
+
+    ok(&board.sb_with(
+        &["session", "s1", r#"{"title": "again"}"#],
+        "",
+        &[("AGENT_CAGE", "1"), ("AGENT_CAGE_HOST_PID", "5555")],
+    ));
+
+    assert_eq!(read_registry(&board, "s1"), file);
+}
+
+#[test]
+fn a_cage_hands_in_the_terminal_pid() {
+    let board = Board::new();
+
+    ok(&board.sb_with(&["session", "s1", "{}"], "", HOST_PID));
+
+    let session: Value = serde_json::from_str(&read_registry(&board, "s1")).expect("JSON");
+    assert_eq!(session["terminal_pid"], 4242);
+}
+
+#[test]
+fn a_cage_without_a_host_pid_registers_nothing_and_says_so() {
+    let board = Board::new();
+
+    let output = board.sb_with(&["session", "s1", "{}"], "", &[("AGENT_CAGE", "1")]);
+
+    insta::assert_snapshot!(report(&board, &output));
+    assert!(!board.state_file("sessions").exists());
+    let shown = board.sb(&["show", "s1"]);
+    assert!(shown.success(), "the board was created all the same");
+}
+
+#[test]
+fn a_terminal_pid_that_is_no_number_registers_nothing() {
+    let board = Board::new();
+
+    let output = board.sb_with(
+        &["session", "s1", "{}"],
+        "",
+        &[("AGENT_CAGE", "1"), ("AGENT_CAGE_HOST_PID", "12x")],
+    );
+
+    ok(&output);
+    assert!(!registry_file(&board, "s1").exists());
+}
+
+#[test]
+fn registering_removes_files_not_written_for_more_than_thirty_days() {
+    let board = Board::new();
+    let sessions = board.state_file("sessions");
+    fs::create_dir(&sessions).expect("the registry directory");
+    for name in ["old.json", "almost-old.json", "recent.json", "old.txt"] {
+        fs::write(sessions.join(name), "{}").expect("a file");
+    }
+    set_age(&sessions.join("old.json"), 31 * DAY);
+    set_age(&sessions.join("almost-old.json"), 30 * DAY + DAY / 2);
+    set_age(&sessions.join("recent.json"), DAY);
+    set_age(&sessions.join("old.txt"), 90 * DAY);
+
+    ok(&board.sb_with(&["session", "s1", "{}"], "", HOST_PID));
+
+    let mut left: Vec<_> = fs::read_dir(&sessions)
+        .expect("the registry")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        ["almost-old.json", "old.txt", "recent.json", "s1.json"]
+    );
+}
+
+fn relink(board: &Board, stdin: &str, extra_env: &[(&str, &str)]) -> Output {
+    board.sb_with(&["relink"], stdin, extra_env)
+}
+
+#[test]
+fn relink_moves_a_session_to_its_new_terminal_and_keeps_what_else_is_in_the_file() {
+    let board = Board::new();
+    fs::create_dir(board.state_file("sessions")).expect("the registry directory");
+    fs::write(
+        registry_file(&board, "s1"),
+        r#"{"sid": "s1", "note": ["kept"], "registered_at": "2020-01-01T00:00:00Z", "terminal_pid": 1234}"#,
+    )
+    .expect("a registry file");
+
+    let output = relink(
+        &board,
+        r#"{"session_id": "s1", "source": "resume"}"#,
+        HOST_PID,
+    );
+
+    ok(&output);
+    assert_eq!((output.stdout.as_str(), output.stderr.as_str()), ("", ""));
+    insta::assert_snapshot!(redact_times(&read_registry(&board, "s1")));
+    assert!(!board.state_file("sessions/s1.json.tmp").exists());
+}
+
+#[test]
+fn relink_adds_the_fields_a_file_lacks() {
+    let board = Board::new();
+    fs::create_dir(board.state_file("sessions")).expect("the registry directory");
+    fs::write(registry_file(&board, "s1"), r#"{"sid": "s1"}"#).expect("a registry file");
+
+    ok(&relink(&board, r#"{"session_id": "s1"}"#, HOST_PID));
+
+    insta::assert_snapshot!(redact_times(&read_registry(&board, "s1")));
+}
+
+#[test]
+fn relink_leaves_alone_what_is_not_a_registered_session() {
+    let board = Board::new();
+    fs::create_dir(board.state_file("sessions")).expect("the registry directory");
+    fs::create_dir(registry_file(&board, "dir")).expect("a directory");
+
+    for stdin in [
+        "",
+        "null",
+        "{}",
+        r#"{"session_id": "unregistered"}"#,
+        r#"{"session_id": "dir"}"#,
+        r#"{"session_id": "../s1"}"#,
+        r#"{"session_id": ""}"#,
+    ] {
+        let output = relink(&board, stdin, HOST_PID);
+        assert_eq!(
+            (output.code, output.stdout.as_str(), output.stderr.as_str()),
+            (Some(0), "", ""),
+            "{stdin}"
+        );
+    }
+    assert!(!board.answers());
+}
+
+#[test]
+fn relink_leaves_a_file_without_a_terminal_pid_as_it_is() {
+    let board = Board::new();
+    fs::create_dir(board.state_file("sessions")).expect("the registry directory");
+    let file = r#"{"sid": "s1", "terminal_pid": 1234}"#;
+    fs::write(registry_file(&board, "s1"), file).expect("a registry file");
+
+    let in_a_cage = relink(&board, r#"{"session_id": "s1"}"#, &[("AGENT_CAGE", "1")]);
+
+    ok(&in_a_cage);
+    insta::assert_snapshot!(report(&board, &in_a_cage));
+    assert_eq!(read_registry(&board, "s1"), file);
+}
+
+#[test]
+fn relink_fails_like_jq_on_hook_input_that_is_not_an_object() {
+    let board = Board::new();
+    let mut runs = String::new();
+
+    for stdin in ["not json", "[1]", "\"s1\""] {
+        let output = relink(&board, stdin, HOST_PID);
+        runs += &format!("{stdin}\n{}\n", report(&board, &output));
+    }
+
+    insta::assert_snapshot!(runs);
+}
+
+#[test]
+fn relink_fails_on_a_registry_file_that_is_not_json() {
+    let board = Board::new();
+    fs::create_dir(board.state_file("sessions")).expect("the registry directory");
+    fs::write(registry_file(&board, "s1"), "{").expect("a registry file");
+
+    let output = relink(&board, r#"{"session_id": "s1"}"#, HOST_PID);
+
+    insta::assert_snapshot!(report(&board, &output));
+    assert_eq!(read_registry(&board, "s1"), "{");
+}
+
+// ---- keeping a session alive -----------------------------------------------------------
+
+fn wait_until_live(board: &Board, sid: &str, timeout: Duration) -> bool {
+    let file = Store::new(board.state()).lifeline_file(sid);
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if is_live(&file).unwrap_or(false) {
+            return true;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+#[test]
+fn a_session_stays_live_while_claude_runs() {
+    let board = Board::new();
+    let claude = Sleeper::start();
+    let pid = claude.pid().to_string();
+
+    let output = sb_without_terminal(
+        &board,
+        &["session", "s1", "{}"],
+        &[("CLAUDE_PID", &pid), ("SESSION_BOARD_LIFELINE", "on")],
+    );
+
+    ok(&output);
+    assert!(
+        wait_until_live(&board, "s1", Duration::from_secs(5)),
+        "the lifeline holds its lock"
+    );
+}
+
+#[test]
+fn an_item_keeps_its_session_live_too() {
+    let board = Board::new();
+    ok(&board.sb(&["session", "s1", "{}"]));
+    let claude = Sleeper::start();
+    let pid = claude.pid().to_string();
+
+    let output = sb_without_terminal(
+        &board,
+        &["item", "s1", "a", r#"{"title": "A"}"#],
+        &[("CLAUDE_PID", &pid), ("SESSION_BOARD_LIFELINE", "on")],
+    );
+
+    ok(&output);
+    assert!(
+        wait_until_live(&board, "s1", Duration::from_secs(5)),
+        "the lifeline holds its lock"
+    );
+}
+
+#[test]
+fn no_lifeline_is_started_when_it_is_switched_off() {
+    let board = Board::new();
+    let claude = Sleeper::start();
+    let pid = claude.pid().to_string();
+
+    let output = sb_without_terminal(
+        &board,
+        &["session", "s1", "{}"],
+        &[("CLAUDE_PID", &pid), ("SESSION_BOARD_LIFELINE", "off")],
+    );
+
+    ok(&output);
+    assert!(!wait_until_live(&board, "s1", Duration::from_secs(1)));
+    assert!(!Store::new(board.state()).lifeline_file("s1").exists());
+}

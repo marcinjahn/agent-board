@@ -1,0 +1,9 @@
+---
+source: crates/board-cli/tests/board_commands.rs
+expression: "redact_times(&file).replace(&pid, \"[pid]\")"
+---
+{
+  "sid": "s1",
+  "registered_at": "[time]",
+  "terminal_pid": [pid]
+}

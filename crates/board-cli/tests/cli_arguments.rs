@@ -38,11 +38,14 @@ fn an_unknown_subcommand_prints_the_usage_and_fails() {
 fn a_known_subcommand_with_any_arguments_reaches_its_command() {
     for args in [
         &["show"][..],
-        &["show", "-x"],
-        &["show", "s", "more", "--help"],
+        &["show", ".x"],
+        &["show", ".x", "more", "--help"],
     ] {
         let output = session_board(args, "47001");
-        assert_eq!(stderr(&output), "session-board: show is not ported yet\n");
+        assert_eq!(
+            stderr(&output),
+            "session-board: usage: session-board show <session-id>\n"
+        );
         assert_eq!(output.status.code(), Some(1));
     }
 }

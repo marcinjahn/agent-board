@@ -1,0 +1,8 @@
+---
+source: crates/board-cli/tests/board_commands.rs
+expression: "report(&board, &output)"
+---
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: session missing has no board yet; create it with `session-board session`

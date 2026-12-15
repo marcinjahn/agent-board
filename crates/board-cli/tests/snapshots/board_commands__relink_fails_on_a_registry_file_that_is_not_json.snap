@@ -1,0 +1,8 @@
+---
+source: crates/board-cli/tests/board_commands.rs
+expression: "report(&board, &output)"
+---
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: cannot read [state]/sessions/s1.json: EOF while parsing an object at line 1 column 1

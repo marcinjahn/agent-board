@@ -1,0 +1,21 @@
+---
+source: crates/board-cli/tests/board_commands.rs
+expression: runs
+---
+not json
+exit: 2
+--- stdout ---
+--- stderr ---
+session-board: the hook input is not JSON
+
+[1]
+exit: 5
+--- stdout ---
+--- stderr ---
+session-board: the hook input is not a JSON object
+
+"s1"
+exit: 5
+--- stdout ---
+--- stderr ---
+session-board: the hook input is not a JSON object

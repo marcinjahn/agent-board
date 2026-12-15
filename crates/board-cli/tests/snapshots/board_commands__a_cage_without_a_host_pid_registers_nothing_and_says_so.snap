@@ -1,0 +1,8 @@
+---
+source: crates/board-cli/tests/board_commands.rs
+expression: "report(&board, &output)"
+---
+exit: 0
+--- stdout ---
+--- stderr ---
+session-board: this cage was started by an agent-cage without AGENT_CAGE_HOST_PID, so the board shortcut cannot find this session; relaunch the cage and resume the session

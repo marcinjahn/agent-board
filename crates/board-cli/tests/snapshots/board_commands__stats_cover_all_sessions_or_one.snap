@@ -1,0 +1,38 @@
+---
+source: crates/board-cli/tests/board_commands.rs
+expression: "report(&board, &all)"
+---
+exit: 0
+--- stdout ---
+{
+  "since": null,
+  "handBacks": {
+    "count": 0,
+    "delivered": 0,
+    "notDelivered": 0,
+    "deliveredMoreThanOnce": 0,
+    "latencySeconds": null,
+    "confirmed": 0,
+    "unconfirmed": 0,
+    "confirmationLatencySeconds": null
+  },
+  "deployRequests": {
+    "count": 0,
+    "delivered": 0,
+    "notDelivered": 0,
+    "deliveredMoreThanOnce": 0,
+    "latencySeconds": null,
+    "confirmed": 0,
+    "unconfirmed": 0,
+    "confirmationLatencySeconds": null,
+    "outcomes": {}
+  },
+  "watchers": {
+    "started": 0,
+    "endReasons": {},
+    "noEndRecorded": 0,
+    "errors": {},
+    "signals": {}
+  }
+}
+--- stderr ---

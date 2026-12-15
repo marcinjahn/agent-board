@@ -1,0 +1,12 @@
+---
+source: crates/board-cli/tests/board_commands.rs
+expression: "redact_times(&read_registry(&board, \"s1\"))"
+---
+{
+  "sid": "s1",
+  "note": [
+    "kept"
+  ],
+  "registered_at": "[time]",
+  "terminal_pid": 4242
+}

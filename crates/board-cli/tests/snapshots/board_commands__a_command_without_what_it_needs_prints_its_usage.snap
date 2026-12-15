@@ -1,0 +1,81 @@
+---
+source: crates/board-cli/tests/board_commands.rs
+expression: runs
+---
+["session"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board session <session-id> [json]
+
+["session", ".hidden", "{}"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board session <session-id> [json]
+
+["item"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board item <session-id> <item-id> [json]
+
+["item", "s1"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board item <session-id> <item-id> [json]
+
+["item", "s1", "bad id", "{}"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board item <session-id> <item-id> [json]
+
+["item", "bad/sid", "a", "{}"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board item <session-id> <item-id> [json]
+
+["done"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board done <session-id> <item-id> [note]
+
+["done", "s1"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board done <session-id> <item-id> [note]
+
+["done", "s1", ".a"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board done <session-id> <item-id> [note]
+
+["show"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board show <session-id>
+
+["show", ".hidden"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board show <session-id>
+
+["stats", ".hidden"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board stats [session-id]
+
+["stats", "a b"]
+exit: 1
+--- stdout ---
+--- stderr ---
+session-board: usage: session-board stats [session-id]

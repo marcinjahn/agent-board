@@ -1,0 +1,28 @@
+---
+source: crates/board-cli/tests/board_commands.rs
+expression: "report(&board, &shown)"
+---
+exit: 0
+--- stdout ---
+{
+  "archived": false,
+  "title": "from stdin",
+  "updatedAt": "[time]",
+  "id": "s1",
+  "needsYou": 1,
+  "unconfirmed": 0,
+  "live": false,
+  "listening": false,
+  "unwatched": false,
+  "items": [
+    {
+      "status": "open",
+      "kind": "action",
+      "title": "A",
+      "updatedAt": "[time]",
+      "seq": 2,
+      "id": "a"
+    }
+  ]
+}
+--- stderr ---
