@@ -198,7 +198,8 @@ impl Listeners {
 ///
 /// The server drops a request's handler when its client closes the connection, and with it this
 /// guard, which is how a watcher that went away while held is noticed: dropped without being
-/// released, it marks the watcher `disconnected`. It only takes the registry's own short lock,
+/// released, it marks the watcher `disconnected`. Only an answered request counts as hearing the
+/// watcher: a dropped one leaves the time it was last heard as it was. It only takes the registry's own short lock,
 /// never the board lock, so dropping it never waits on a board write.
 #[must_use = "the request counts as held only while the guard lives"]
 pub(crate) struct Holding<'a> {
@@ -217,11 +218,11 @@ impl Holding<'_> {
 
 impl Drop for Holding<'_> {
     fn drop(&mut self) {
-        let gone = !self.released;
         self.listeners.with_mut(&self.sid, |listener| {
             listener.held = listener.held.saturating_sub(1);
-            listener.heard = Some(Instant::now());
-            if gone && listener.is_current(&self.watcher) {
+            if self.released {
+                listener.heard = Some(Instant::now());
+            } else if listener.is_current(&self.watcher) {
                 listener
                     .ended
                     .get_or_insert_with(|| DISCONNECTED.to_owned());
@@ -375,13 +376,28 @@ mod tests {
     }
 
     #[test]
-    fn a_held_request_dropped_unanswered_marks_its_watcher_disconnected() {
+    fn an_answered_request_counts_as_hearing_its_watcher() {
         let (listeners, _) = registry();
+        let long_ago = Instant::now()
+            .checked_sub(secs(3600))
+            .expect("the clock has run for an hour");
+        hear(&listeners, "s", |listener| listener.heard = Some(long_ago));
+
+        listeners.hold("s", "w").release();
+        let heard = listeners.with("s", |listener| listener.heard);
+        assert!(heard > Some(long_ago));
+    }
+
+    #[test]
+    fn a_held_request_dropped_unanswered_marks_its_watcher_disconnected() {
+        let (listeners, started) = registry();
         listeners.hear("s", "w");
+        hear(&listeners, "s", |listener| listener.heard = Some(started));
         drop(listeners.hold("s", "w"));
         listeners.with("s", |listener| {
             assert_eq!(listener.held, 0);
             assert_eq!(listener.ended.as_deref(), Some("disconnected"));
+            assert_eq!(listener.heard, Some(started), "last heard stays as it was");
         });
         assert!(!listeners.is_listening("s"));
     }
