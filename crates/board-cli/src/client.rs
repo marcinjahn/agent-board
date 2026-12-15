@@ -16,7 +16,7 @@ use crate::context::Context;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the server may hold a request open, and then the time left to answer it.
-const HELD_WAIT: Duration = Duration::from_secs(25);
+pub const HELD_WAIT: Duration = Duration::from_secs(25);
 const SERVICE: &str = "session-board";
 /// The replies are read whole, as `curl` read them, so this only guards against a runaway server.
 const BODY_LIMIT: u64 = 64 * 1024 * 1024;

@@ -88,16 +88,8 @@ impl Board {
     /// Runs the binary with the given standard input and extra environment variables on top of
     /// the board's own. Nothing else of the test's environment but `PATH` reaches it.
     pub fn sb_with(&self, args: &[&str], stdin: &str, extra_env: &[(&str, &str)]) -> Output {
-        let mut command = Command::new(self.checkout().join(".bin/session-board"));
+        let mut command = Command::from_std(self.command(args));
         command
-            .args(args)
-            .env_clear()
-            .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
-            .env("HOME", self.home())
-            .env("SESSION_BOARD_STATE", self.state())
-            .env("SESSION_BOARD_PORT", self.port.to_string())
-            .env("SESSION_BOARD_LIFELINE", "off")
-            .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0")
             .envs(extra_env.iter().copied())
             .write_stdin(stdin)
             .timeout(Duration::from_secs(60));
@@ -107,6 +99,21 @@ impl Board {
             stdout: String::from_utf8(output.stdout).expect("UTF-8 on stdout"),
             stderr: String::from_utf8(output.stderr).expect("UTF-8 on stderr"),
         }
+    }
+
+    /// The binary with the board's environment, for a test that runs it in the background.
+    pub fn command(&self, args: &[&str]) -> std::process::Command {
+        let mut command = std::process::Command::new(self.checkout().join(".bin/session-board"));
+        command
+            .args(args)
+            .env_clear()
+            .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+            .env("HOME", self.home())
+            .env("SESSION_BOARD_STATE", self.state())
+            .env("SESSION_BOARD_PORT", self.port.to_string())
+            .env("SESSION_BOARD_LIFELINE", "off")
+            .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0");
+        command
     }
 
     pub fn start_server(&self) {

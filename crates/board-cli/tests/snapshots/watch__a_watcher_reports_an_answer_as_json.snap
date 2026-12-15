@@ -1,0 +1,8 @@
+---
+source: crates/board-cli/tests/watch.rs
+expression: ended.text(&board)
+---
+status: Some(0)
+--- stdout
+pick-ttl: answer "5 \"minutes\""
+--- stderr
