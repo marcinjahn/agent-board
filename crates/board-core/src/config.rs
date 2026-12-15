@@ -33,6 +33,57 @@ pub enum ConfigError {
     UnknownHome,
 }
 
+/// Where the board server is and keeps its state: the part of the configuration that the
+/// server and the commands talking to it share. An empty variable counts as unset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    /// Directory holding boards, lifelines, the event log and the server lock.
+    pub state_dir: PathBuf,
+    pub port: u16,
+}
+
+impl Endpoint {
+    /// Reads the endpoint from the process environment and the user's home directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] when the port does not parse, or when the state directory is not
+    /// set and the home directory is unknown.
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(
+            |name| std::env::var(name).ok(),
+            std::env::home_dir().as_deref(),
+        )
+    }
+
+    /// Reads the endpoint through `lookup`, which returns the value of a variable if it is set.
+    /// `home`, if known, places the default state directory; it is not needed when the state
+    /// directory is set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] when the port does not parse, or when the state directory is not
+    /// set and `home` is unknown.
+    pub fn from_lookup(
+        lookup: impl Fn(&str) -> Option<String>,
+        home: Option<&Path>,
+    ) -> Result<Self, ConfigError> {
+        let lookup = |name: &str| lookup(name).filter(|value| !value.is_empty());
+
+        let state_dir = match lookup(STATE) {
+            Some(state_dir) => PathBuf::from(state_dir),
+            None => home
+                .ok_or(ConfigError::UnknownHome)?
+                .join(".claude")
+                .join("session-board"),
+        };
+        Ok(Self {
+            state_dir,
+            port: parse_port(lookup(PORT))?,
+        })
+    }
+}
+
 /// How the server behaves, as set by the `SESSION_BOARD_*` variables. An empty variable counts as
 /// unset.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,16 +128,9 @@ impl Config {
         lookup: impl Fn(&str) -> Option<String>,
         home: Option<&Path>,
     ) -> Result<Self, ConfigError> {
+        let Endpoint { state_dir, port } = Endpoint::from_lookup(&lookup, home)?;
         let lookup = |name: &str| lookup(name).filter(|value| !value.is_empty());
 
-        let state_dir = match lookup(STATE) {
-            Some(state_dir) => PathBuf::from(state_dir),
-            None => home
-                .ok_or(ConfigError::UnknownHome)?
-                .join(".claude")
-                .join("session-board"),
-        };
-        let port = parse_port(lookup(PORT))?;
         let deploy_owners = lookup(DEPLOY_OWNERS)
             .as_deref()
             .unwrap_or(DEFAULT_DEPLOY_OWNERS)
@@ -235,6 +279,83 @@ mod tests {
             let config = load(&[(REMIND_AFTER_SECONDS, zero)]).expect("valid");
             assert_eq!(config.remind_after, None);
         }
+    }
+
+    fn endpoint(variables: &[(&str, &str)]) -> Result<Endpoint, ConfigError> {
+        let variables: HashMap<String, String> = variables
+            .iter()
+            .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        Endpoint::from_lookup(
+            |name| variables.get(name).cloned(),
+            Some(Path::new("/home/tester")),
+        )
+    }
+
+    #[test]
+    fn the_endpoint_defaults_to_the_home_directory_and_port_7433() {
+        assert_eq!(
+            endpoint(&[]).expect("defaults are valid"),
+            Endpoint {
+                state_dir: PathBuf::from("/home/tester/.claude/session-board"),
+                port: 7433,
+            }
+        );
+    }
+
+    #[test]
+    fn the_endpoint_reads_the_state_directory_and_the_port() {
+        assert_eq!(
+            endpoint(&[(STATE, "/srv/board"), (PORT, " 8080 ")]).expect("valid values"),
+            Endpoint {
+                state_dir: PathBuf::from("/srv/board"),
+                port: 8080,
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_endpoint_variable_counts_as_unset() {
+        assert_eq!(
+            endpoint(&[(STATE, ""), (PORT, "")]).expect("empty values fall back"),
+            endpoint(&[]).expect("defaults are valid")
+        );
+    }
+
+    #[test]
+    fn the_endpoint_ignores_the_server_only_variables() {
+        let endpoint = endpoint(&[
+            (DEPLOY_OWNERS, ","),
+            (REDELIVER_AFTER_SECONDS, "soon"),
+            (UNWATCHED_AFTER_SECONDS, "-1"),
+            (REMIND_AFTER_SECONDS, "nan"),
+        ]);
+        assert_eq!(
+            endpoint.expect("valid"),
+            self::endpoint(&[]).expect("valid")
+        );
+    }
+
+    #[test]
+    fn the_endpoint_needs_the_home_directory_only_for_the_default_state_directory() {
+        let set = Endpoint::from_lookup(
+            |name| (name == STATE).then(|| "/srv/board".to_owned()),
+            None,
+        )
+        .expect("a set state directory needs no home");
+        assert_eq!(set.state_dir, PathBuf::from("/srv/board"));
+
+        let error = Endpoint::from_lookup(|_| None, None).expect_err("a home is needed");
+        assert!(matches!(error, ConfigError::UnknownHome), "{error}");
+    }
+
+    #[test]
+    fn a_bad_endpoint_port_is_a_configuration_error() {
+        let error = endpoint(&[(PORT, "http")]).expect_err("not a port");
+        assert_eq!(
+            error.to_string(),
+            "SESSION_BOARD_PORT must be a port number, got \"http\""
+        );
     }
 
     #[test]

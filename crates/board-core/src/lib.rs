@@ -5,6 +5,7 @@ pub mod config;
 pub mod delivery;
 pub mod deploy;
 pub mod events;
+pub mod id;
 pub mod json;
 pub mod lifeline;
 pub mod stats;

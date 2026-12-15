@@ -21,6 +21,7 @@ rustix = { version = "1.1.6", features = ["fs"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.11.3"
+signal-hook = "0.4.6"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = [
     "rt-multi-thread",
@@ -40,6 +41,7 @@ tracing-subscriber = { version = "0.3.24", features = ["fmt"] }
 ureq = { version = "3.6.0", default-features = false }
 
 assert_cmd = "2.2.2"
+insta = "1.49.0"
 tempfile = "3.27.0"
 
 [workspace.lints.rust]

@@ -16,9 +16,10 @@ board-core.workspace = true
 board-server.workspace = true
 clap.workspace = true
 jiff.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["param", "process"] }
 serde_json.workspace = true
 sha2.workspace = true
+signal-hook.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -28,7 +29,7 @@ ureq.workspace = true
 
 [dev-dependencies]
 assert_cmd.workspace = true
-rustix = { workspace = true, features = ["process"] }
+insta.workspace = true
 
 [lints]
 workspace = true

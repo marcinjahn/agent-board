@@ -1,0 +1,58 @@
+//! How the `session-board` binary reads its command line, with a temporary state directory and
+//! home so that it never reaches a real board.
+
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+use std::process::{Command, Output};
+
+use tempfile::TempDir;
+
+const USAGE: &str = "session-board: usage: session-board session <sid> [json] | item <sid> <id> [json] | show <sid> | done <sid> <id> [note] | watch <sid> | stats [sid] | start | stop | serve | toggle | relink | ended\n";
+
+fn session_board(args: &[&str], port: &str) -> Output {
+    let home = TempDir::new().expect("a temporary directory");
+    Command::new(assert_cmd::cargo::cargo_bin!("session-board"))
+        .args(args)
+        .env("HOME", home.path())
+        .env("SESSION_BOARD_STATE", home.path().join("state"))
+        .env("SESSION_BOARD_PORT", port)
+        .output()
+        .expect("the binary runs")
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn an_unknown_subcommand_prints_the_usage_and_fails() {
+    for args in [&["nope"][..], &[], &["--help"], &["-h"]] {
+        let output = session_board(args, "47001");
+        assert_eq!(stderr(&output), USAGE, "{args:?}");
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn a_known_subcommand_with_any_arguments_reaches_its_command() {
+    for args in [
+        &["show"][..],
+        &["show", "-x"],
+        &["show", "s", "more", "--help"],
+    ] {
+        let output = session_board(args, "47001");
+        assert_eq!(stderr(&output), "session-board: show is not ported yet\n");
+        assert_eq!(output.status.code(), Some(1));
+    }
+}
+
+#[test]
+fn a_bad_port_is_reported_before_the_command_runs() {
+    let output = session_board(&["show", "s"], "http");
+    assert_eq!(
+        stderr(&output),
+        "session-board: SESSION_BOARD_PORT must be a port number, got \"http\"\n"
+    );
+    assert_eq!(output.status.code(), Some(1));
+}

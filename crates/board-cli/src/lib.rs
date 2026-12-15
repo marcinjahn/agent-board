@@ -1,5 +1,15 @@
 //! Command-line interface of the session board.
 
+pub mod autostart;
+pub mod checkout;
+pub mod client;
+pub mod commands;
+pub mod context;
+pub mod hook_input;
 pub mod install;
+pub mod json_io;
+pub mod liveness;
 mod logging;
+pub mod procfs;
+pub mod registry;
 pub mod serve;

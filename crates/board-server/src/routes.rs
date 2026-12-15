@@ -14,20 +14,15 @@ use crate::error::Error;
 use crate::handlers;
 use crate::state::{AppState, Locked};
 use board_core::board::Fields;
+use board_core::id::is_valid_id;
 
-/// A session or item id: `[A-Za-z0-9_-][A-Za-z0-9_.-]*`. The first character cannot be a dot, so
-/// no id is a path of its own.
+/// A session or item id, as [`is_valid_id`] defines it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Id(String);
 
 impl Id {
     fn parse(segment: &str) -> Option<Self> {
-        let mut characters = segment.chars();
-        let first = characters.next()?;
-        let valid = (first.is_ascii_alphanumeric() || matches!(first, '_' | '-'))
-            && characters
-                .all(|next| next.is_ascii_alphanumeric() || matches!(next, '_' | '-' | '.'));
-        valid.then(|| Self(segment.to_owned()))
+        is_valid_id(segment).then(|| Self(segment.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -149,16 +144,6 @@ mod tests {
 
     fn id(text: &str) -> Id {
         Id::parse(text).expect("a valid id")
-    }
-
-    #[test]
-    fn ids_are_matched_as_the_pattern_says() {
-        for valid in ["a", "_", "-a", "a.b", "A-1_z.9", "a..b"] {
-            assert!(Id::parse(valid).is_some(), "{valid}");
-        }
-        for invalid in ["", ".", "..", ".a", "a/b", "a%2Fb", "a b", "é", "a\n"] {
-            assert!(Id::parse(invalid).is_none(), "{invalid:?}");
-        }
     }
 
     #[test]

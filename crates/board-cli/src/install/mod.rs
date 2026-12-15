@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::checkout::Checkout;
 use settings::Hook;
 
 /// How the board's command was spelled before the skill directory became a link to a checkout.
@@ -126,16 +127,16 @@ fn refuse_in_cage(in_cage: bool) -> Result<(), InstallError> {
 /// `<checkout>/.bin/session-board`.
 fn locate_checkout(exe: &Path) -> Result<PathBuf, InstallError> {
     let exe = fs::canonicalize(exe).map_err(InstallError::io("resolve", exe))?;
-    let bin_dir = exe.parent().ok_or(InstallError::NotInstalledBinary)?;
-    let repo_root = bin_dir.parent().ok_or(InstallError::NotInstalledBinary)?;
+    let checkout = Checkout::of_binary(&exe);
     let is_checkout = exe.file_name().is_some_and(|name| name == INSTALLED_BINARY)
-        && bin_dir
-            .file_name()
+        && exe
+            .parent()
+            .and_then(Path::file_name)
             .is_some_and(|name| name == INSTALLED_BINARY_DIR)
-        && repo_root.join("SKILL.md").is_file()
-        && repo_root.join("bin/session-board").is_file();
+        && checkout.root().join("SKILL.md").is_file()
+        && checkout.session_board().is_file();
     if is_checkout {
-        Ok(repo_root.to_path_buf())
+        Ok(checkout.root().to_path_buf())
     } else {
         Err(InstallError::NotInstalledBinary)
     }

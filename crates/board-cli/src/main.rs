@@ -3,36 +3,18 @@
 use std::env;
 use std::process::ExitCode;
 
+use board_cli::commands::{self, ClientCommand, Command, Failure};
+use board_cli::context::Context;
 use board_cli::install::{self, InstallContext};
-use board_cli::serve;
 use board_core::config::parse_port;
-use clap::{Parser, Subcommand};
-
-#[derive(Debug, Parser)]
-#[command(about = "The session board")]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
-}
-
-#[derive(Debug, Subcommand)]
-enum Command {
-    /// Run the board server in the foreground
-    Serve,
-    /// Make the home directory use this checkout (run on the host)
-    Install,
-}
 
 fn main() -> ExitCode {
-    match Cli::parse().command {
-        Command::Serve => match serve::run() {
-            Ok(()) => ExitCode::SUCCESS,
-            // The last line the server writes, which `session-board` shows when it did not start.
-            Err(error) => {
-                eprintln!("board-server: {error}");
-                ExitCode::FAILURE
-            }
-        },
+    let command = match commands::parse(env::args_os()) {
+        Ok(command) => command,
+        Err(failure) => return report(&failure),
+    };
+    match command {
+        Command::Serve { .. } => commands::serve::run(),
         Command::Install => match run_install() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -40,7 +22,24 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Command::Client(command) => run_client(command),
     }
+}
+
+fn run_client(command: ClientCommand) -> ExitCode {
+    let ctx = match Context::from_env() {
+        Ok(ctx) => ctx,
+        Err(error) => return report(&Failure::new(error.to_string())),
+    };
+    commands::run(&ctx, command).unwrap_or_else(|failure| report(&failure))
+}
+
+/// Prints what `failure` says, if it says anything, and returns its exit status.
+fn report(failure: &Failure) -> ExitCode {
+    if let Some(message) = failure.message() {
+        eprintln!("session-board: {message}");
+    }
+    ExitCode::from(failure.code())
 }
 
 fn run_install() -> anyhow::Result<()> {

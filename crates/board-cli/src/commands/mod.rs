@@ -1,0 +1,517 @@
+//! The subcommands of `session-board`.
+//!
+//! The arguments are read the way the shell launcher read them: every positional is optional and
+//! may start with a hyphen, a missing one is the same as an empty one, and what is left over is
+//! ignored.
+
+pub mod done;
+pub mod ended;
+pub mod item;
+pub mod lifeline;
+pub mod relink;
+pub mod serve;
+pub mod session;
+pub mod show;
+pub mod start;
+pub mod stats;
+pub mod stop;
+pub mod toggle;
+pub mod watch;
+
+use std::ffi::OsString;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+use crate::context::Context;
+
+const USAGE: &str = "usage: session-board session <sid> [json] | item <sid> <id> [json] | show <sid> | done <sid> <id> [note] | watch <sid> | stats [sid] | start | stop | serve | toggle | relink | ended";
+
+/// Why a command failed, and with what exit status.
+///
+/// The message is printed by `main`, prefixed with the program name. A command that has already
+/// written its own explanation to stderr reports [`Failure::silent`], so that nothing is printed
+/// twice.
+#[derive(Debug, thiserror::Error)]
+#[error("{}", .message.as_deref().unwrap_or_default())]
+pub struct Failure {
+    message: Option<String>,
+    code: u8,
+}
+
+impl Failure {
+    /// A failure with exit status 1.
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self::with_code(message, 1)
+    }
+
+    #[must_use]
+    pub fn with_code(message: impl Into<String>, code: u8) -> Self {
+        Self {
+            message: Some(message.into()),
+            code,
+        }
+    }
+
+    /// A failure that has been explained already, which only sets the exit status.
+    #[must_use]
+    pub fn silent(code: u8) -> Self {
+        Self {
+            message: None,
+            code,
+        }
+    }
+
+    /// What `main` prints, if anything.
+    #[must_use]
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+
+    #[must_use]
+    pub fn code(&self) -> u8 {
+        self.code
+    }
+}
+
+/// The command line. Help and version flags are not options of the launcher, so they are
+/// arguments like any other, and end up as a usage error where they are not a positional.
+#[derive(Debug, Parser)]
+#[command(
+    name = "session-board",
+    disable_help_flag = true,
+    disable_help_subcommand = true,
+    disable_version_flag = true
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+/// What `session-board` is asked to do.
+#[derive(Debug, PartialEq, Eq, Subcommand)]
+pub enum Command {
+    /// Run the board server in the foreground
+    Serve {
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// Make the home directory use this checkout (run on the host)
+    Install,
+    #[command(flatten)]
+    Client(ClientCommand),
+}
+
+/// The commands that work on a board server through its endpoint, given by a [`Context`].
+///
+/// Every positional is optional and takes hyphen values, and each variant ends in a hidden
+/// catch-all that takes the arguments the command does not use.
+#[derive(Debug, PartialEq, Eq, Subcommand)]
+pub enum ClientCommand {
+    /// Create a session's board, or change fields of the session
+    Session {
+        #[arg(allow_hyphen_values = true)]
+        sid: Option<String>,
+        #[arg(allow_hyphen_values = true)]
+        json: Option<String>,
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// Add an item to a session's board, or change fields of the item
+    Item {
+        #[arg(allow_hyphen_values = true)]
+        sid: Option<String>,
+        #[arg(allow_hyphen_values = true)]
+        id: Option<String>,
+        #[arg(allow_hyphen_values = true)]
+        json: Option<String>,
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// Print a session's board
+    Show {
+        #[arg(allow_hyphen_values = true)]
+        sid: Option<String>,
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// Mark an action on a session's board as done
+    Done {
+        #[arg(allow_hyphen_values = true)]
+        sid: Option<String>,
+        #[arg(allow_hyphen_values = true)]
+        id: Option<String>,
+        #[arg(allow_hyphen_values = true)]
+        note: Option<String>,
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// Block until the user hands something back or requests a deployment
+    Watch {
+        #[arg(allow_hyphen_values = true)]
+        sid: Option<String>,
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// Summarise how fast the user's input reached the sessions
+    Stats {
+        #[arg(allow_hyphen_values = true)]
+        sid: Option<String>,
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// Start the board server unless it runs
+    Start {
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// Stop the board server
+    Stop {
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// Open or close the board of the session in view
+    Toggle {
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// `SessionStart` hook: tie a resumed session's board to its new terminal
+    Relink {
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// `SessionEnd` hook: take the session off the board's tabs
+    Ended {
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// Keep a session's lifeline held for as long as the process runs
+    #[command(hide = true)]
+    Lifeline {
+        #[arg(allow_hyphen_values = true)]
+        sid: Option<String>,
+        #[arg(allow_hyphen_values = true)]
+        pid: Option<String>,
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+}
+
+/// Reads the command line, whose first element is the program's name.
+///
+/// # Errors
+///
+/// Any line that is not a known subcommand with its arguments fails with the usage message.
+pub fn parse<I, T>(args: I) -> Result<Command, Failure>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    Cli::try_parse_from(args)
+        .map(|cli| cli.command)
+        .map_err(|_| Failure::new(USAGE))
+}
+
+/// Runs `command`, which returns the exit status of the process when it did not fail.
+///
+/// # Errors
+///
+/// Returns the [`Failure`] of the command.
+pub fn run(ctx: &Context, command: ClientCommand) -> Result<ExitCode, Failure> {
+    match command {
+        ClientCommand::Session { sid, json, .. } => {
+            session::run(ctx, non_empty(sid), non_empty(json))
+        }
+        ClientCommand::Item { sid, id, json, .. } => {
+            item::run(ctx, non_empty(sid), non_empty(id), non_empty(json))
+        }
+        ClientCommand::Show { sid, .. } => show::run(ctx, non_empty(sid)),
+        ClientCommand::Done { sid, id, note, .. } => {
+            done::run(ctx, non_empty(sid), non_empty(id), non_empty(note))
+        }
+        ClientCommand::Watch { sid, .. } => watch::run(ctx, non_empty(sid)),
+        ClientCommand::Stats { sid, .. } => stats::run(ctx, non_empty(sid)),
+        ClientCommand::Start { .. } => start::run(ctx),
+        ClientCommand::Stop { .. } => stop::run(ctx),
+        ClientCommand::Toggle { .. } => toggle::run(ctx),
+        ClientCommand::Relink { .. } => relink::run(ctx),
+        ClientCommand::Ended { .. } => ended::run(ctx),
+        ClientCommand::Lifeline { sid, pid, .. } => {
+            lifeline::run(ctx, non_empty(sid), non_empty(pid))
+        }
+    }
+}
+
+/// An argument as the shell launcher read it, where one that is not given is the empty string.
+fn non_empty(value: Option<String>) -> Option<String> {
+    value.filter(|value| !value.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_line(words: &[&str]) -> Result<Command, Failure> {
+        parse(std::iter::once("session-board").chain(words.iter().copied()))
+    }
+
+    fn client(words: &[&str]) -> ClientCommand {
+        match parse_line(words) {
+            Ok(Command::Client(command)) => command,
+            other => panic!("{words:?} is not a client command: {other:?}"),
+        }
+    }
+
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "it states the type of an optional field"
+    )]
+    fn some(value: &str) -> Option<String> {
+        Some(value.to_owned())
+    }
+
+    fn extra(values: &[&str]) -> Vec<String> {
+        values.iter().map(|&value| value.to_owned()).collect()
+    }
+
+    fn assert_usage_error(words: &[&str]) {
+        let failure = parse_line(words).expect_err("not a command line");
+        assert_eq!(failure.message(), Some(USAGE), "{words:?}");
+        assert_eq!(failure.code(), 1, "{words:?}");
+    }
+
+    #[test]
+    fn the_usage_line_is_the_one_of_the_shell_launcher() {
+        assert_eq!(
+            USAGE,
+            "usage: session-board session <sid> [json] | item <sid> <id> [json] | show <sid> | done <sid> <id> [note] | watch <sid> | stats [sid] | start | stop | serve | toggle | relink | ended"
+        );
+    }
+
+    #[test]
+    fn a_missing_unknown_or_help_subcommand_is_a_usage_error() {
+        for words in [
+            &[][..],
+            &["nope"],
+            &[""],
+            &["--help"],
+            &["-h"],
+            &["help"],
+            &["--version"],
+            &["-V"],
+            &["-x", "show"],
+            &["--", "show"],
+            &["Show"],
+        ] {
+            assert_usage_error(words);
+        }
+    }
+
+    #[test]
+    fn serve_and_install_are_commands_of_their_own() {
+        assert_eq!(
+            parse_line(&["serve"]).expect("a command"),
+            Command::Serve { _extra: vec![] }
+        );
+        assert_eq!(
+            parse_line(&["serve", "-x", "y"]).expect("a command"),
+            Command::Serve {
+                _extra: extra(&["-x", "y"])
+            }
+        );
+        assert_eq!(
+            parse_line(&["install"]).expect("a command"),
+            Command::Install
+        );
+    }
+
+    #[test]
+    fn a_missing_positional_is_none() {
+        assert_eq!(
+            client(&["session"]),
+            ClientCommand::Session {
+                sid: None,
+                json: None,
+                _extra: vec![]
+            }
+        );
+        assert_eq!(
+            client(&["item", "s"]),
+            ClientCommand::Item {
+                sid: some("s"),
+                id: None,
+                json: None,
+                _extra: vec![]
+            }
+        );
+        assert_eq!(
+            client(&["show"]),
+            ClientCommand::Show {
+                sid: None,
+                _extra: vec![]
+            }
+        );
+        assert_eq!(
+            client(&["done", "s", "i"]),
+            ClientCommand::Done {
+                sid: some("s"),
+                id: some("i"),
+                note: None,
+                _extra: vec![]
+            }
+        );
+        assert_eq!(
+            client(&["watch"]),
+            ClientCommand::Watch {
+                sid: None,
+                _extra: vec![]
+            }
+        );
+        assert_eq!(
+            client(&["stats"]),
+            ClientCommand::Stats {
+                sid: None,
+                _extra: vec![]
+            }
+        );
+        assert_eq!(
+            client(&["lifeline", "s"]),
+            ClientCommand::Lifeline {
+                sid: some("s"),
+                pid: None,
+                _extra: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_positional_is_kept_where_it_is_given() {
+        assert_eq!(
+            client(&["item", "", "", "{}"]),
+            ClientCommand::Item {
+                sid: some(""),
+                id: some(""),
+                json: some("{}"),
+                _extra: vec![]
+            }
+        );
+        assert_eq!(
+            client(&["done", "s", "i", ""]),
+            ClientCommand::Done {
+                sid: some("s"),
+                id: some("i"),
+                note: some(""),
+                _extra: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_argument_is_a_missing_one() {
+        assert_eq!(non_empty(None), None);
+        assert_eq!(non_empty(some("")), None);
+        assert_eq!(non_empty(some("s")), some("s"));
+    }
+
+    #[test]
+    fn arguments_beyond_the_command_s_own_are_ignored() {
+        assert_eq!(
+            client(&["session", "s", "{}", "more", "-x"]),
+            ClientCommand::Session {
+                sid: some("s"),
+                json: some("{}"),
+                _extra: extra(&["more", "-x"])
+            }
+        );
+        assert_eq!(
+            client(&["show", "s", "t"]),
+            ClientCommand::Show {
+                sid: some("s"),
+                _extra: extra(&["t"])
+            }
+        );
+        let rest = || extra(&["a", "--b", "-c"]);
+        for (name, expected) in [
+            ("start", ClientCommand::Start { _extra: rest() }),
+            ("stop", ClientCommand::Stop { _extra: rest() }),
+            ("toggle", ClientCommand::Toggle { _extra: rest() }),
+            ("relink", ClientCommand::Relink { _extra: rest() }),
+            ("ended", ClientCommand::Ended { _extra: rest() }),
+        ] {
+            assert_eq!(client(&[name, "a", "--b", "-c"]), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_positional_may_start_with_a_hyphen() {
+        for value in ["-x", "--x", "-", "--help", "-h", "--version", "-1"] {
+            assert_eq!(
+                client(&["show", value]),
+                ClientCommand::Show {
+                    sid: some(value),
+                    _extra: vec![]
+                },
+                "{value}"
+            );
+        }
+        assert_eq!(
+            client(&["item", "-s", "--id", "-j"]),
+            ClientCommand::Item {
+                sid: some("-s"),
+                id: some("--id"),
+                json: some("-j"),
+                _extra: vec![]
+            }
+        );
+        assert_eq!(
+            client(&["done", "-s", "-i", "--note"]),
+            ClientCommand::Done {
+                sid: some("-s"),
+                id: some("-i"),
+                note: some("--note"),
+                _extra: vec![]
+            }
+        );
+        assert_eq!(
+            client(&["lifeline", "-s", "-1"]),
+            ClientCommand::Lifeline {
+                sid: some("-s"),
+                pid: some("-1"),
+                _extra: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn help_is_a_value_to_every_subcommand() {
+        for name in [
+            "session", "item", "show", "done", "watch", "stats", "start", "stop", "toggle",
+            "relink", "ended", "lifeline",
+        ] {
+            for flag in ["--help", "-h", "--version", "-V"] {
+                assert!(
+                    matches!(parse_line(&[name, flag]), Ok(Command::Client(_))),
+                    "{name} {flag}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_failure_has_exit_status_1_unless_told_otherwise() {
+        let failure = Failure::new("broken");
+        assert_eq!((failure.message(), failure.code()), (Some("broken"), 1));
+        assert_eq!(failure.to_string(), "broken");
+
+        let failure = Failure::with_code("late", 3);
+        assert_eq!((failure.message(), failure.code()), (Some("late"), 3));
+    }
+
+    #[test]
+    fn a_silent_failure_has_nothing_to_print() {
+        let failure = Failure::silent(2);
+        assert_eq!((failure.message(), failure.code()), (None, 2));
+        assert_eq!(failure.to_string(), "");
+    }
+}
