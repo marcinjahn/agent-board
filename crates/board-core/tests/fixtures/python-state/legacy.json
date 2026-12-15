@@ -1,0 +1,56 @@
+{
+ "session": {
+  "title": "Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 ja\u017a\u0144 \ud83d\ude80",
+  "archived": false,
+  "x-meta": {
+   "nested": [
+    1,
+    {
+     "deep": 0.5
+    }
+   ],
+   "empty": {}
+  },
+  "updatedAt": "2025-01-02T03:04:05Z"
+ },
+ "items": {
+  "task": {
+   "kind": "action",
+   "x-first": "before",
+   "title": "Zr\u00f3b to",
+   "status": "open",
+   "x-last": [
+    1,
+    2.5
+   ],
+   "user": {
+    "done": true,
+    "at": "2025-01-02T03:04:06Z"
+   }
+  },
+  "question": {
+   "kind": "decision",
+   "title": "Kt\u00f3ra?",
+   "options": [
+    {
+     "label": "A"
+    },
+    {
+     "label": "B",
+     "detail": "d"
+    }
+   ],
+   "status": "open",
+   "user": {
+    "answer": "B",
+    "at": "2025-01-02T03:04:07Z"
+   }
+  },
+  "numbered": {
+   "kind": "note",
+   "title": "Ju\u017c z numerem",
+   "status": "done",
+   "seq": 9
+  }
+ }
+}

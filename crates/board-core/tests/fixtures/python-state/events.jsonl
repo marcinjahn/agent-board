@@ -1,0 +1,5 @@
+{"at": "2026-12-15T07:53:26.781Z", "event": "handed_back", "session": "rich", "item": "ship", "ref": 6, "kind": "action"}
+{"at": "2026-12-15T07:53:26.792Z", "event": "watcher_started", "session": "rich", "watcher": "w1", "pid": null}
+{"at": "2026-12-15T07:53:26.793Z", "event": "delivered", "session": "rich", "item": "ship", "ref": 6, "input": "hand_back", "watcher": "w1"}
+{"at": "2026-12-15T07:53:26.804Z", "event": "watcher_ended", "session": "rich", "watcher": "w1", "reason": "handed_back", "detail": "Za\u017c\u00f3\u0142\u0107"}
+{"at": "2026-12-15T07:53:26.815Z", "event": "handed_back", "session": "rich", "item": "pick", "ref": 7, "kind": "decision"}
