@@ -10,13 +10,21 @@ name = "session-board"
 path = "src/main.rs"
 
 [dependencies]
-anyhow.workspace = true
+axum.workspace = true
+board-core.workspace = true
+board-server.workspace = true
 clap.workspace = true
 jiff.workspace = true
+rustix.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
+assert_cmd.workspace = true
+rustix = { workspace = true, features = ["process"] }
 tempfile.workspace = true
 
 [lints]

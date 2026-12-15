@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
@@ -18,6 +19,8 @@ use crate::lifeline;
 const BOARDS: &str = "boards";
 const LIFELINES: &str = "lifelines";
 const BOARD_SUFFIX: &str = ".json";
+/// The extension of the file a board is written to before it replaces the board's file.
+const UNFINISHED_EXTENSION: &str = "tmp";
 
 /// The steps that bring a board from each format version to the next, the first from a board
 /// written before board files had a version. A change to the format adds its step at the end.
@@ -281,6 +284,45 @@ impl Store {
         lifeline::is_live(&lifeline).map_err(|error| StoreError::new("probe", &lifeline, error))
     }
 
+    /// Removes the temporary files of writes that a crash interrupted, whose boards kept the
+    /// content from before.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the boards directory cannot be listed or a file removed.
+    pub fn remove_unfinished_writes(&self) -> Result<(), StoreError> {
+        let suffix = format!(".{UNFINISHED_EXTENSION}");
+        for name in self.file_names_ending_with(&suffix)? {
+            remove_if_present(&self.boards_dir().join(name))?;
+        }
+        Ok(())
+    }
+
+    /// Removes every board that was last written more than `max_age` ago, with its lifeline file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the boards directory cannot be listed or a file removed.
+    pub fn remove_boards_older_than(&self, max_age: Duration) -> Result<(), StoreError> {
+        for sid in self.board_sids()? {
+            let file = self.board_file(&sid);
+            let modified = match fs::metadata(&file).and_then(|metadata| metadata.modified()) {
+                Ok(modified) => modified,
+                // Deleted since the listing.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(StoreError::new("inspect", &file, error)),
+            };
+            let age = SystemTime::now()
+                .duration_since(modified)
+                .unwrap_or_default();
+            if age > max_age {
+                remove_if_present(&file)?;
+                remove_if_present(&self.lifeline_file(&sid))?;
+            }
+        }
+        Ok(())
+    }
+
     fn highest_stored_seq(&self) -> Result<i64, StoreError> {
         Ok(self
             .board_sids()?
@@ -292,25 +334,43 @@ impl Store {
 
     /// The ids of all board files, sorted.
     fn board_sids(&self) -> Result<Vec<String>, StoreError> {
+        let mut sids: Vec<String> = self
+            .file_names_ending_with(BOARD_SUFFIX)?
+            .into_iter()
+            .filter_map(|name| name.strip_suffix(BOARD_SUFFIX).map(str::to_owned))
+            .collect();
+        sids.sort();
+        Ok(sids)
+    }
+
+    /// The names of the files in the boards directory that end in `suffix`, unordered. A boards
+    /// directory that does not exist yet holds none.
+    fn file_names_ending_with(&self, suffix: &str) -> Result<Vec<String>, StoreError> {
         let directory = self.boards_dir();
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(StoreError::new("list", &directory, error)),
         };
-        let mut sids = Vec::new();
+        let mut names = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|error| StoreError::new("list", &directory, error))?;
-            let name = entry.file_name();
-            if let Some(sid) = name
-                .to_str()
-                .and_then(|name| name.strip_suffix(BOARD_SUFFIX))
+            if let Ok(name) = entry.file_name().into_string()
+                && name.ends_with(suffix)
             {
-                sids.push(sid.to_owned());
+                names.push(name);
             }
         }
-        sids.sort();
-        Ok(sids)
+        Ok(names)
+    }
+}
+
+fn remove_if_present(file: &Path) -> Result<(), StoreError> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            Err(StoreError::new("remove", file, error))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -336,7 +396,7 @@ fn stored_seq(file: &Path) -> i64 {
 ///
 /// The text goes to a temporary file beside it first, which a crash may leave behind.
 fn write_durably(file: &Path, text: &str) -> io::Result<()> {
-    let tmp = file.with_extension("tmp");
+    let tmp = file.with_extension(UNFINISHED_EXTENSION);
     let mut out = File::create(&tmp)?;
     out.write_all(text.as_bytes())?;
     out.flush()?;
@@ -392,6 +452,59 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    const DAY: Duration = Duration::from_hours(24);
+
+    fn age(file: &Path, by: Duration) {
+        File::options()
+            .write(true)
+            .open(file)
+            .expect("file")
+            .set_modified(SystemTime::now() - by)
+            .expect("modification time");
+    }
+
+    #[test]
+    fn unfinished_writes_are_removed_and_boards_are_not() {
+        let (_directory, store) = store();
+        put(&store, "kept", "{}");
+        fs::write(store.boards_dir().join("kept.tmp"), "{").expect("leftover");
+        fs::write(store.boards_dir().join("other.tmp"), "").expect("leftover");
+
+        store.remove_unfinished_writes().expect("removed");
+
+        assert_eq!(leftovers(&store), ["kept.json"]);
+    }
+
+    #[test]
+    fn only_boards_older_than_the_age_are_removed_with_their_lifelines() {
+        let (directory, store) = store();
+        fs::create_dir(directory.path().join("lifelines")).expect("lifelines directory");
+        for sid in ["old", "recent"] {
+            put(&store, sid, "{}");
+            fs::write(store.lifeline_file(sid), "").expect("lifeline");
+        }
+        put(&store, "old.v2", "{}");
+        age(&store.board_file("old"), DAY * 31);
+        age(&store.board_file("recent"), DAY * 29);
+
+        store.remove_boards_older_than(DAY * 30).expect("removed");
+
+        assert_eq!(leftovers(&store), ["old.v2.json", "recent.json"]);
+        assert!(!store.lifeline_file("old").exists());
+        assert!(store.lifeline_file("recent").exists());
+    }
+
+    #[test]
+    fn a_missing_boards_directory_has_nothing_to_remove() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store = Store::new(directory.path());
+
+        store.remove_unfinished_writes().expect("nothing to remove");
+        store
+            .remove_boards_older_than(Duration::ZERO)
+            .expect("nothing to remove");
     }
 
     fn top_level_keys(board: &Board) -> Vec<String> {

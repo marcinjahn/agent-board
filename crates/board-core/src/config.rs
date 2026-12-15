@@ -56,27 +56,36 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError`] when a variable does not parse, or when the home directory is
-    /// unknown.
+    /// Returns [`ConfigError`] when a variable does not parse, or when the state directory is
+    /// not set and the home directory is unknown.
     pub fn from_env() -> Result<Self, ConfigError> {
-        let home = std::env::home_dir().ok_or(ConfigError::UnknownHome)?;
-        Self::from_lookup(|name| std::env::var(name).ok(), &home)
+        Self::from_lookup(
+            |name| std::env::var(name).ok(),
+            std::env::home_dir().as_deref(),
+        )
     }
 
     /// Reads the configuration through `lookup`, which returns the value of a variable if it is
-    /// set. `home` places the default state directory.
+    /// set. `home`, if known, places the default state directory; it is not needed when the
+    /// state directory is set.
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError`] when a variable does not parse.
+    /// Returns [`ConfigError`] when a variable does not parse, or when the state directory is
+    /// not set and `home` is unknown.
     pub fn from_lookup(
         lookup: impl Fn(&str) -> Option<String>,
-        home: &Path,
+        home: Option<&Path>,
     ) -> Result<Self, ConfigError> {
         let lookup = |name: &str| lookup(name).filter(|value| !value.is_empty());
 
-        let state_dir =
-            lookup(STATE).map_or_else(|| home.join(".claude").join("session-board"), PathBuf::from);
+        let state_dir = match lookup(STATE) {
+            Some(state_dir) => PathBuf::from(state_dir),
+            None => home
+                .ok_or(ConfigError::UnknownHome)?
+                .join(".claude")
+                .join("session-board"),
+        };
         let port = lookup(PORT).map_or(Ok(DEFAULT_PORT), |value| {
             value.trim().parse().map_err(|_| ConfigError::InvalidPort {
                 variable: PORT,
@@ -128,7 +137,7 @@ mod tests {
             .collect();
         Config::from_lookup(
             |name| variables.get(name).cloned(),
-            Path::new("/home/tester"),
+            Some(Path::new("/home/tester")),
         )
     }
 
@@ -164,6 +173,23 @@ mod tests {
         ])
         .expect("empty values fall back to the defaults");
         assert_eq!(config, load(&[]).expect("defaults are valid"));
+    }
+
+    #[test]
+    fn the_home_directory_is_needed_only_for_the_default_state_directory() {
+        let config = Config::from_lookup(
+            |name| (name == STATE).then(|| "/srv/board".to_owned()),
+            None,
+        )
+        .expect("a set state directory needs no home");
+        assert_eq!(config.state_dir, PathBuf::from("/srv/board"));
+
+        for state in [None, Some("")] {
+            let error =
+                Config::from_lookup(|name| (name == STATE).then_some(state?.to_owned()), None)
+                    .expect_err("the default state directory needs a home");
+            assert!(matches!(error, ConfigError::UnknownHome), "{error}");
+        }
     }
 
     #[test]
