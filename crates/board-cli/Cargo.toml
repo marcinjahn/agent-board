@@ -10,6 +10,7 @@ name = "session-board"
 path = "src/main.rs"
 
 [dependencies]
+anyhow.workspace = true
 axum.workspace = true
 board-core.workspace = true
 board-server.workspace = true

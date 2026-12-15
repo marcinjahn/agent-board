@@ -1,7 +1,6 @@
 //! The `session-board` executable.
 
 use std::env;
-use std::error::Error;
 use std::process::ExitCode;
 
 use board_cli::install::{self, InstallContext};
@@ -44,7 +43,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run_install() -> Result<(), Box<dyn Error>> {
+fn run_install() -> anyhow::Result<()> {
     let in_cage = env::var_os("AGENT_CAGE").is_some_and(|value| !value.is_empty());
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())
