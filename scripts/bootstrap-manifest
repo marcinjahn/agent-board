@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Prints the SHA-256 manifest of the bootstrap commit in `sha256sum` format.
+# Run from inside a jj workspace of this repository and redirect the output to
+# crates/board-cli/src/install/bootstrap.sha256. Only reads from the repository.
+set -euo pipefail
+
+bootstrap_commit=1c536224a332f317406fdcafb3bbcab0ec340701
+
+jj file list -r "$bootstrap_commit" | LC_ALL=C sort | while IFS= read -r path; do
+    hash=$(jj file show -r "$bootstrap_commit" -- "$path" | sha256sum | cut -d' ' -f1)
+    printf '%s  %s\n' "$hash" "$path"
+done
