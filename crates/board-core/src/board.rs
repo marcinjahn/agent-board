@@ -1,0 +1,1116 @@
+//! The board of one session, its items and the deliveries of what the user handed back.
+//!
+//! Board files are open-ended JSON: a session or the page may store fields this code knows
+//! nothing about, and the Python board, which writes the same files, keeps them and their order
+//! through every read-modify-write. A struct with `#[serde(flatten)]` for the unknown fields
+//! cannot do that, since it writes its known fields first and the rest after them, which moves
+//! keys. So the board, its session, its items and their parts are newtype views over an
+//! order-preserving JSON object, with typed getters and setters for the fields that are known.
+//! Do not turn them into structs.
+//!
+//! The views are generic over how they hold their object, so that the same getters serve a view
+//! that borrows it, one that borrows it mutably and one that owns it. Python's weak typing is
+//! part of the behaviour, so a getter takes a field of the wrong type for an absent one, and a
+//! flag is whatever Python takes to be true.
+
+use std::borrow::{Borrow, BorrowMut};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+use crate::json::is_truthy;
+
+/// An open-ended JSON object whose keys keep the order they were stored in.
+pub type Fields = Map<String, Value>;
+
+/// The number of every write and every hand-back of a board written before they were numbered,
+/// which orders them before all numbered ones.
+pub const UNNUMBERED: i64 = 0;
+
+/// How often an input is reported to a session at most.
+pub const MAX_DELIVERIES: i64 = 3;
+
+/// Fields the server derives or that belong to the page, so a session may not write them.
+pub const SESSION_DERIVED: [&str; 9] = [
+    "id",
+    "items",
+    "needsYou",
+    "updatedAt",
+    "live",
+    "listening",
+    "unwatched",
+    "unconfirmed",
+    "unreadable",
+];
+
+/// Fields of an item the server derives, so a session may not write them.
+pub const ITEM_DERIVED: [&str; 9] = [
+    "id",
+    "user",
+    "updatedAt",
+    "seq",
+    "requestSeq",
+    "pending",
+    "deliveries",
+    "woken",
+    "unconfirmed",
+];
+
+/// Typed reads of a field, where one of the wrong type reads as absent.
+trait FieldAccess {
+    fn str_field(&self, key: &str) -> Option<&str>;
+    fn int_field(&self, key: &str) -> Option<i64>;
+    fn is_set(&self, key: &str) -> bool;
+}
+
+impl FieldAccess for Fields {
+    fn str_field(&self, key: &str) -> Option<&str> {
+        self.get(key).and_then(Value::as_str)
+    }
+
+    fn int_field(&self, key: &str) -> Option<i64> {
+        self.get(key).and_then(Value::as_i64)
+    }
+
+    fn is_set(&self, key: &str) -> bool {
+        self.get(key).is_some_and(is_truthy)
+    }
+}
+
+/// Defines a view over an order-preserving JSON object, with the getters and setters that every
+/// view has.
+macro_rules! object_view {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Serialize)]
+        #[serde(transparent)]
+        pub struct $name<F = Fields>(F);
+
+        impl<F> $name<F> {
+            #[must_use]
+            pub const fn new(fields: F) -> Self {
+                Self(fields)
+            }
+
+            #[must_use]
+            pub fn into_fields(self) -> F {
+                self.0
+            }
+        }
+
+        impl<F: Borrow<Fields>> $name<F> {
+            #[must_use]
+            pub fn fields(&self) -> &Fields {
+                self.0.borrow()
+            }
+
+            #[must_use]
+            pub fn get(&self, key: &str) -> Option<&Value> {
+                self.fields().get(key)
+            }
+        }
+
+        impl<F: BorrowMut<Fields>> $name<F> {
+            fn fields_mut(&mut self) -> &mut Fields {
+                self.0.borrow_mut()
+            }
+
+            /// Sets a field, which keeps its place if it exists and goes last otherwise.
+            pub fn set(&mut self, key: &str, value: impl Into<Value>) {
+                self.fields_mut().insert(key.to_owned(), value.into());
+            }
+
+            /// Sets a field unless it exists.
+            pub fn set_default(&mut self, key: &str, value: impl Into<Value>) {
+                self.fields_mut()
+                    .entry(key.to_owned())
+                    .or_insert_with(|| value.into());
+            }
+        }
+    };
+}
+
+object_view! {
+    /// The fields of a session apart from its items.
+    Session
+}
+
+object_view! {
+    /// One item on a board.
+    Item
+}
+
+object_view! {
+    /// What the user handed back on an item.
+    User
+}
+
+object_view! {
+    /// How far an input got in being reported to its session.
+    Delivery
+}
+
+impl<F: Borrow<Fields>> Session<F> {
+    #[must_use]
+    pub fn title(&self) -> Option<&str> {
+        self.fields().str_field("title")
+    }
+
+    #[must_use]
+    pub fn updated_at(&self) -> Option<&str> {
+        self.fields().str_field("updatedAt")
+    }
+}
+
+impl<F: BorrowMut<Fields>> Session<F> {
+    pub fn set_updated_at(&mut self, at: &str) {
+        self.set("updatedAt", at);
+    }
+}
+
+impl<F: Borrow<Fields>> User<F> {
+    #[must_use]
+    pub fn seq(&self) -> Option<i64> {
+        self.fields().int_field("seq")
+    }
+}
+
+impl<F: Borrow<Fields>> Item<F> {
+    #[must_use]
+    pub fn title(&self) -> Option<&str> {
+        self.fields().str_field("title")
+    }
+
+    #[must_use]
+    pub fn status(&self) -> Option<&str> {
+        self.fields().str_field("status")
+    }
+
+    #[must_use]
+    pub fn kind(&self) -> Option<&str> {
+        self.fields().str_field("kind")
+    }
+
+    #[must_use]
+    pub fn deploy_state(&self) -> Option<&str> {
+        self.fields().str_field("deployState")
+    }
+
+    #[must_use]
+    pub fn request_seq(&self) -> Option<i64> {
+        self.fields().int_field("requestSeq")
+    }
+
+    /// The number of the item's last write, [`UNNUMBERED`] for one written before there were
+    /// numbers.
+    #[must_use]
+    pub fn seq(&self) -> i64 {
+        self.fields().int_field("seq").unwrap_or(UNNUMBERED)
+    }
+
+    #[must_use]
+    pub fn updated_at(&self) -> Option<&str> {
+        self.fields().str_field("updatedAt")
+    }
+
+    /// What the user handed back, if the item holds an object for it.
+    #[must_use]
+    pub fn user(&self) -> Option<User<&Fields>> {
+        self.get("user").and_then(Value::as_object).map(User::new)
+    }
+
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        !matches!(self.status(), Some("done" | "dropped"))
+    }
+
+    #[must_use]
+    pub fn awaits_user(&self) -> bool {
+        self.is_open() && matches!(self.kind(), Some("action" | "decision"))
+    }
+
+    /// Whether the user answered a decision or marked an action done.
+    #[must_use]
+    pub fn handed_back(&self) -> bool {
+        let field = if self.kind() == Some("decision") {
+            "answer"
+        } else {
+            "done"
+        };
+        self.user()
+            .is_some_and(|user| user.get(field).is_some_and(is_truthy))
+    }
+
+    /// The input the item holds for its session, if any.
+    #[must_use]
+    pub fn held_input(&self, item_id: &str) -> Option<Input> {
+        if self.is_open()
+            && self.kind() == Some("deploy")
+            && self.deploy_state() == Some("requested")
+        {
+            return Some(Input {
+                item: item_id.to_owned(),
+                kind: InputKind::Request,
+                reference: self.request_seq(),
+            });
+        }
+        if self.awaits_user() && self.handed_back() {
+            return Some(Input {
+                item: item_id.to_owned(),
+                kind: InputKind::HandBack,
+                reference: self.user().and_then(|user| user.seq()),
+            });
+        }
+        None
+    }
+}
+
+impl<F: BorrowMut<Fields>> Item<F> {
+    pub fn set_status(&mut self, status: &str) {
+        self.set("status", status);
+    }
+
+    pub fn set_seq(&mut self, seq: i64) {
+        self.set("seq", seq);
+    }
+
+    pub fn set_updated_at(&mut self, at: &str) {
+        self.set("updatedAt", at);
+    }
+
+    /// What the user handed back, for changing, if the item holds an object for it.
+    pub fn user_mut(&mut self) -> Option<User<&mut Fields>> {
+        match self.fields_mut().get_mut("user") {
+            Some(Value::Object(user)) => Some(User::new(user)),
+            _ => None,
+        }
+    }
+}
+
+/// What kind of input an item holds for its session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputKind {
+    /// A deploy the user requested.
+    Request,
+    /// An answer or a done mark the user handed back.
+    HandBack,
+}
+
+impl InputKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Request => "request",
+            Self::HandBack => "hand_back",
+        }
+    }
+}
+
+/// Something the user handed back or requested, which an item holds for its session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Input {
+    pub item: String,
+    pub kind: InputKind,
+    /// Tells this input from earlier input on the same item: the number the board's sequence
+    /// gave it. A request that a session wrote to its own board, where the server sets requests,
+    /// has none.
+    pub reference: Option<i64>,
+}
+
+impl Input {
+    /// What the board files the input's delivery under.
+    #[must_use]
+    pub fn key(&self) -> String {
+        match self.kind {
+            InputKind::Request => format!("{}#request", self.item),
+            InputKind::HandBack => self.item.clone(),
+        }
+    }
+}
+
+impl Delivery {
+    /// The delivery of an input that was never reported.
+    #[must_use]
+    pub fn fresh(input: &Input) -> Self {
+        let mut fields = Fields::new();
+        fields.insert(
+            "ref".to_owned(),
+            input.reference.map_or(Value::Null, Value::from),
+        );
+        fields.insert("count".to_owned(), 0.into());
+        fields.insert("watcher".to_owned(), Value::Null);
+        fields.insert("confirmed".to_owned(), false.into());
+        Self::new(fields)
+    }
+}
+
+impl<F: Borrow<Fields>> Delivery<F> {
+    /// Whether the delivery is of this input and not of earlier input on the same item.
+    #[must_use]
+    pub fn is_for(&self, input: &Input) -> bool {
+        let reference = input.reference.map_or(Value::Null, Value::from);
+        self.get("ref").unwrap_or(&Value::Null) == &reference
+    }
+
+    /// How often the input was reported. A report that turned out not to have reached the session
+    /// is not counted.
+    #[must_use]
+    pub fn count(&self) -> i64 {
+        self.fields().int_field("count").unwrap_or(0)
+    }
+
+    /// The watcher the input was reported to last.
+    #[must_use]
+    pub fn watcher(&self) -> Option<&str> {
+        self.fields().str_field("watcher")
+    }
+
+    #[must_use]
+    pub fn confirmed(&self) -> bool {
+        self.fields().is_set("confirmed")
+    }
+
+    /// When the input was reported last, in epoch seconds; 0 if it never was.
+    #[must_use]
+    pub fn at(&self) -> f64 {
+        self.get("at").and_then(Value::as_f64).unwrap_or(0.0)
+    }
+
+    /// How the watcher the input was last reported to ended, once it has.
+    #[must_use]
+    pub fn outcome(&self) -> Option<&str> {
+        self.fields().str_field("outcome")
+    }
+
+    /// Whether the session was woken with the input: the watcher it was last reported to ended
+    /// by reporting it.
+    #[must_use]
+    pub fn woke_session(&self) -> bool {
+        self.count() > 0 && self.outcome() == Some("reported")
+    }
+
+    /// When a session that was woken with the input may be woken with it again, in epoch
+    /// seconds.
+    #[must_use]
+    pub fn redelivery_due(&self, redeliver_after: Duration) -> f64 {
+        self.at() + redeliver_after.as_secs_f64()
+    }
+
+    /// Whether the session was woken with the input as often as it is going to be, and had its
+    /// time to confirm it after the last. `now` is in epoch seconds.
+    #[must_use]
+    pub fn gave_up(&self, now: f64, redeliver_after: Duration) -> bool {
+        self.count() >= MAX_DELIVERIES
+            && self.woke_session()
+            && now >= self.redelivery_due(redeliver_after)
+    }
+}
+
+/// Which of a session's states the server knows from outside its board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Presence {
+    /// Whether the session's Claude Code runs right now.
+    pub live: bool,
+    /// Whether a watcher of the session is waiting for input right now.
+    pub listening: bool,
+    /// Whether the session has gone without a watcher for too long.
+    pub unwatched: bool,
+}
+
+/// A JSON document that is not the board of a session.
+#[derive(Debug, thiserror::Error)]
+#[error("it holds no session board")]
+pub struct NoSessionBoard;
+
+/// The board of one session: its fields, its items and the deliveries of what the user handed
+/// back, apart from any field this code does not know.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct Board(Fields);
+
+impl Board {
+    /// Takes a parsed board file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NoSessionBoard`] unless the value is an object whose `session` and `items` are
+    /// objects, and whose items are objects.
+    pub fn from_value(value: Value) -> Result<Self, NoSessionBoard> {
+        let Value::Object(fields) = value else {
+            return Err(NoSessionBoard);
+        };
+        let session_is_object = fields.get("session").is_some_and(Value::is_object);
+        let items_are_objects = fields
+            .get("items")
+            .and_then(Value::as_object)
+            .is_some_and(|items| items.values().all(Value::is_object));
+        if session_is_object && items_are_objects {
+            Ok(Self(fields))
+        } else {
+            Err(NoSessionBoard)
+        }
+    }
+
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.0.get(key)
+    }
+
+    /// Sets a field unless it exists.
+    pub fn set_default(&mut self, key: &str, value: impl Into<Value>) {
+        self.0.entry(key.to_owned()).or_insert_with(|| value.into());
+    }
+
+    /// The number of the board's last write, [`UNNUMBERED`] for one written before there were
+    /// numbers.
+    #[must_use]
+    pub fn seq(&self) -> i64 {
+        self.get("seq")
+            .and_then(Value::as_i64)
+            .unwrap_or(UNNUMBERED)
+    }
+
+    pub fn set_seq(&mut self, seq: i64) {
+        self.0.insert("seq".to_owned(), seq.into());
+    }
+
+    pub fn set_version(&mut self, version: usize) {
+        self.0.insert("version".to_owned(), version.into());
+    }
+
+    #[must_use]
+    pub fn session(&self) -> Session<&Fields> {
+        Session::new(self.object("session"))
+    }
+
+    pub fn session_mut(&mut self) -> Session<&mut Fields> {
+        Session::new(object_mut(&mut self.0, "session"))
+    }
+
+    /// The items in the order they were stored in.
+    pub fn items(&self) -> impl Iterator<Item = (&str, Item<&Fields>)> {
+        self.object("items")
+            .iter()
+            .map(|(id, item)| (id.as_str(), Item::new(as_object(item))))
+    }
+
+    pub fn items_mut(&mut self) -> impl Iterator<Item = (&str, Item<&mut Fields>)> {
+        object_mut(&mut self.0, "items")
+            .iter_mut()
+            .map(|(id, item)| (id.as_str(), Item::new(as_object_mut(item))))
+    }
+
+    #[must_use]
+    pub fn item(&self, item_id: &str) -> Option<Item<&Fields>> {
+        self.object("items")
+            .get(item_id)
+            .map(|item| Item::new(as_object(item)))
+    }
+
+    pub fn item_mut(&mut self, item_id: &str) -> Option<Item<&mut Fields>> {
+        object_mut(&mut self.0, "items")
+            .get_mut(item_id)
+            .map(|item| Item::new(as_object_mut(item)))
+    }
+
+    /// Adds an item, or replaces the one of the same id in its place. Returns the one replaced.
+    pub fn insert_item(&mut self, item_id: &str, item: Item) -> Option<Item> {
+        object_mut(&mut self.0, "items")
+            .insert(item_id.to_owned(), Value::Object(item.into_fields()))
+            .map(|replaced| Item::new(into_object(replaced)))
+    }
+
+    /// The delivery the board keeps under the key, if it keeps one.
+    #[must_use]
+    pub fn stored_delivery(&self, key: &str) -> Option<Delivery<&Fields>> {
+        self.get("deliveries")
+            .and_then(Value::as_object)
+            .and_then(|deliveries| deliveries.get(key))
+            .and_then(Value::as_object)
+            .filter(|delivery| !delivery.is_empty())
+            .map(Delivery::new)
+    }
+
+    /// How far the input got: the delivery the board keeps for it, or a fresh one when the board
+    /// keeps none or keeps one of earlier input on the same item.
+    #[must_use]
+    pub fn delivery(&self, input: &Input) -> Delivery {
+        self.stored_delivery(&input.key())
+            .filter(|stored| stored.is_for(input))
+            .map_or_else(
+                || Delivery::fresh(input),
+                |stored| Delivery::new(stored.fields().clone()),
+            )
+    }
+
+    /// The inputs the session has not confirmed, each with its delivery.
+    pub fn pending_inputs(&self) -> impl Iterator<Item = (Input, Delivery)> {
+        self.items().filter_map(|(item_id, item)| {
+            let input = item.held_input(item_id)?;
+            let delivery = self.delivery(&input);
+            (!delivery.confirmed()).then_some((input, delivery))
+        })
+    }
+
+    /// The item as the API shows it: its stored fields, its id and, while the session has not
+    /// confirmed the input it holds, how far that got. `None` if there is no such item.
+    ///
+    /// `now` is in epoch seconds.
+    #[must_use]
+    pub fn item_view(&self, item_id: &str, now: f64, redeliver_after: Duration) -> Option<Fields> {
+        let item = self.item(item_id)?;
+        Some(self.render_item(item_id, &item, now, redeliver_after))
+    }
+
+    /// The session as the API shows it: its stored fields, then what is derived from the board
+    /// and from `presence`, then its items. `now` is in epoch seconds.
+    #[must_use]
+    pub fn view(
+        &self,
+        sid: &str,
+        presence: Presence,
+        now: f64,
+        redeliver_after: Duration,
+    ) -> Fields {
+        let items: Vec<Fields> = self
+            .items()
+            .map(|(item_id, item)| self.render_item(item_id, &item, now, redeliver_after))
+            .collect();
+        let needs_you = items
+            .iter()
+            .map(Item::new)
+            .filter(|item| item.awaits_user() && !item.handed_back())
+            .count();
+        let unconfirmed = items
+            .iter()
+            .filter(|item| item.get("unconfirmed").is_some_and(is_truthy))
+            .count();
+
+        let mut view = self.session().fields().clone();
+        view.insert("id".to_owned(), sid.into());
+        view.insert("needsYou".to_owned(), needs_you.into());
+        view.insert("unconfirmed".to_owned(), unconfirmed.into());
+        view.insert("live".to_owned(), presence.live.into());
+        view.insert("listening".to_owned(), presence.listening.into());
+        view.insert("unwatched".to_owned(), presence.unwatched.into());
+        view.insert(
+            "items".to_owned(),
+            Value::Array(items.into_iter().map(Value::Object).collect()),
+        );
+        view
+    }
+
+    fn render_item(
+        &self,
+        item_id: &str,
+        item: &Item<&Fields>,
+        now: f64,
+        redeliver_after: Duration,
+    ) -> Fields {
+        let mut view = item.fields().clone();
+        view.insert("id".to_owned(), item_id.into());
+        if let Some(input) = item.held_input(item_id) {
+            let delivery = self.delivery(&input);
+            if !delivery.confirmed() {
+                view.insert("pending".to_owned(), true.into());
+                view.insert("deliveries".to_owned(), delivery.count().into());
+                view.insert("woken".to_owned(), delivery.woke_session().into());
+                view.insert(
+                    "unconfirmed".to_owned(),
+                    delivery.gave_up(now, redeliver_after).into(),
+                );
+            }
+        }
+        view
+    }
+
+    // `from_value` and `insert_item` keep these two members objects, so they are always found.
+    fn object(&self, key: &str) -> &Fields {
+        self.0
+            .get(key)
+            .and_then(Value::as_object)
+            .unwrap_or_else(|| unreachable!("a board always holds a `{key}` object"))
+    }
+}
+
+/// A copy of the fields without those named.
+#[must_use]
+pub fn without(fields: &Fields, names: &[&str]) -> Fields {
+    fields
+        .iter()
+        .filter(|(key, _)| !names.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+fn object_mut<'a>(fields: &'a mut Fields, key: &str) -> &'a mut Fields {
+    fields
+        .get_mut(key)
+        .and_then(Value::as_object_mut)
+        .unwrap_or_else(|| unreachable!("a board always holds a `{key}` object"))
+}
+
+fn as_object(value: &Value) -> &Fields {
+    value
+        .as_object()
+        .unwrap_or_else(|| unreachable!("an item is always an object"))
+}
+
+fn as_object_mut(value: &mut Value) -> &mut Fields {
+    value
+        .as_object_mut()
+        .unwrap_or_else(|| unreachable!("an item is always an object"))
+}
+
+fn into_object(value: Value) -> Fields {
+    match value {
+        Value::Object(fields) => fields,
+        _ => unreachable!("an item is always an object"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    const REDELIVER_AFTER: Duration = Duration::from_secs(300);
+
+    fn board(value: Value) -> Board {
+        Board::from_value(value).expect("test input is a session board")
+    }
+
+    fn keys(fields: &Fields) -> Vec<&str> {
+        fields.keys().map(String::as_str).collect()
+    }
+
+    fn object(value: Value) -> Fields {
+        let Value::Object(fields) = value else {
+            panic!("test input is an object");
+        };
+        fields
+    }
+
+    #[test]
+    fn only_a_session_with_items_is_a_board() {
+        for invalid in [
+            json!([]),
+            json!(null),
+            json!({"items": {}}),
+            json!({"session": {}}),
+            json!({"session": [], "items": {}}),
+            json!({"session": {}, "items": []}),
+            json!({"session": {}, "items": {"a": []}}),
+            json!({"session": {}, "items": {"a": {}, "b": null}}),
+        ] {
+            assert!(Board::from_value(invalid.clone()).is_err(), "{invalid}");
+        }
+        assert!(Board::from_value(json!({"session": {}, "items": {}})).is_ok());
+    }
+
+    #[test]
+    fn a_user_that_is_no_object_is_taken_for_none() {
+        let item = Item::new(object(
+            json!({"kind": "action", "status": "open", "user": "done"}),
+        ));
+        assert!(item.user().is_none());
+        assert!(!item.handed_back());
+        assert_eq!(item.held_input("a"), None);
+    }
+
+    #[test]
+    fn fields_of_the_wrong_type_count_as_absent() {
+        let item = Item::new(object(
+            json!({"status": 5, "kind": ["action"], "seq": "3", "requestSeq": 1.5}),
+        ));
+        assert_eq!(item.status(), None);
+        assert!(item.is_open());
+        assert!(!item.awaits_user());
+        assert_eq!(item.seq(), UNNUMBERED);
+        assert_eq!(item.request_seq(), None);
+    }
+
+    #[test]
+    fn open_items_are_all_but_done_and_dropped() {
+        let is_open = |status: Value| Item::new(object(json!({"status": status}))).is_open();
+        assert!(is_open(json!("open")));
+        assert!(is_open(json!("blocked")));
+        assert!(!is_open(json!("done")));
+        assert!(!is_open(json!("dropped")));
+        assert!(Item::new(Fields::new()).is_open());
+    }
+
+    #[test]
+    fn a_decision_is_handed_back_by_its_answer_and_an_action_by_done() {
+        let handed_back = |item: Value| Item::new(object(item)).handed_back();
+        assert!(handed_back(
+            json!({"kind": "decision", "user": {"answer": "A"}})
+        ));
+        assert!(!handed_back(
+            json!({"kind": "decision", "user": {"answer": ""}})
+        ));
+        assert!(!handed_back(
+            json!({"kind": "decision", "user": {"done": true}})
+        ));
+        assert!(handed_back(
+            json!({"kind": "action", "user": {"done": true}})
+        ));
+        assert!(!handed_back(
+            json!({"kind": "action", "user": {"done": false}})
+        ));
+        assert!(!handed_back(
+            json!({"kind": "action", "user": {"answer": "A"}})
+        ));
+        assert!(!handed_back(json!({"kind": "action"})));
+        assert!(handed_back(json!({"user": {"done": 1}})));
+    }
+
+    #[test]
+    fn an_item_holds_a_request_or_a_hand_back() {
+        let held = |item: Value| Item::new(object(item)).held_input("i");
+        assert_eq!(
+            held(json!({"kind": "deploy", "deployState": "requested", "requestSeq": 9})),
+            Some(Input {
+                item: "i".into(),
+                kind: InputKind::Request,
+                reference: Some(9),
+            })
+        );
+        assert_eq!(
+            held(json!({"kind": "deploy", "deployState": "requested"})),
+            Some(Input {
+                item: "i".into(),
+                kind: InputKind::Request,
+                reference: None,
+            })
+        );
+        assert_eq!(
+            held(json!({"kind": "decision", "user": {"answer": "A", "seq": 4}})),
+            Some(Input {
+                item: "i".into(),
+                kind: InputKind::HandBack,
+                reference: Some(4),
+            })
+        );
+        assert_eq!(
+            held(json!({"kind": "deploy", "deployState": "requested", "status": "done"})),
+            None
+        );
+        assert_eq!(
+            held(json!({"kind": "deploy", "deployState": "merged"})),
+            None
+        );
+        assert_eq!(
+            held(json!({"kind": "decision", "status": "done", "user": {"answer": "A"}})),
+            None
+        );
+        assert_eq!(held(json!({"kind": "note", "user": {"answer": "A"}})), None);
+    }
+
+    #[test]
+    fn a_request_is_filed_under_its_own_key() {
+        let request = Input {
+            item: "i".into(),
+            kind: InputKind::Request,
+            reference: None,
+        };
+        let hand_back = Input {
+            kind: InputKind::HandBack,
+            ..request.clone()
+        };
+        assert_eq!(request.key(), "i#request");
+        assert_eq!(hand_back.key(), "i");
+        assert_eq!(InputKind::Request.as_str(), "request");
+        assert_eq!(InputKind::HandBack.as_str(), "hand_back");
+    }
+
+    #[test]
+    fn a_delivery_of_earlier_input_starts_from_nothing() {
+        let board = board(json!({
+            "session": {},
+            "items": {},
+            "deliveries": {
+                "a": {"ref": 5, "count": 2, "watcher": "w", "confirmed": true},
+                "b": {},
+            },
+        }));
+        let input = |item: &str, reference| Input {
+            item: item.into(),
+            kind: InputKind::HandBack,
+            reference,
+        };
+        assert_eq!(
+            board.delivery(&input("a", Some(5))).fields(),
+            board.stored_delivery("a").expect("stored").fields()
+        );
+        for fresh in [
+            input("a", Some(6)),
+            input("a", None),
+            input("b", None),
+            input("c", Some(1)),
+        ] {
+            let delivery = board.delivery(&fresh);
+            assert_eq!(delivery, Delivery::fresh(&fresh));
+            assert_eq!(delivery.count(), 0);
+            assert!(!delivery.confirmed());
+        }
+        assert_eq!(
+            keys(Delivery::fresh(&input("a", Some(6))).fields()),
+            ["ref", "count", "watcher", "confirmed"]
+        );
+    }
+
+    #[test]
+    fn a_session_is_woken_by_a_watcher_that_ended_by_reporting() {
+        let delivery = |value: Value| Delivery::new(object(value));
+        assert!(delivery(json!({"count": 1, "outcome": "reported"})).woke_session());
+        assert!(!delivery(json!({"count": 0, "outcome": "reported"})).woke_session());
+        assert!(!delivery(json!({"count": 1, "outcome": "lost"})).woke_session());
+        assert!(!delivery(json!({"count": 1})).woke_session());
+    }
+
+    #[test]
+    fn the_delivery_is_due_again_after_the_delay_and_a_missing_time_counts_as_zero() {
+        let delivery = |value: Value| Delivery::new(object(value));
+        let reported = delivery(json!({"count": 1, "at": 1000.5, "outcome": "reported"}));
+        assert!((reported.redelivery_due(REDELIVER_AFTER) - 1300.5).abs() < f64::EPSILON);
+        let never_stamped = delivery(json!({"count": 1}));
+        assert!((never_stamped.redelivery_due(REDELIVER_AFTER) - 300.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_session_is_given_up_after_the_last_delivery_had_its_time() {
+        let delivery = |count: i64, outcome: Option<&str>| {
+            let mut fields = object(json!({"count": count, "at": 1000.0}));
+            if let Some(outcome) = outcome {
+                fields.insert("outcome".into(), outcome.into());
+            }
+            Delivery::new(fields)
+        };
+        let last = delivery(3, Some("reported"));
+        assert!(!last.gave_up(1299.9, REDELIVER_AFTER));
+        assert!(last.gave_up(1300.0, REDELIVER_AFTER));
+        assert!(!delivery(2, Some("reported")).gave_up(5000.0, REDELIVER_AFTER));
+        assert!(!delivery(3, Some("lost")).gave_up(5000.0, REDELIVER_AFTER));
+        assert!(!delivery(3, None).gave_up(5000.0, REDELIVER_AFTER));
+    }
+
+    /// Items of every state a view derives something from, at `now` = 2000 with a delay of 300.
+    fn viewed_board() -> Board {
+        board(json!({
+            "version": 1,
+            "seq": 12,
+            "session": {"title": "S", "updatedAt": "2026-12-15T10:00:00Z", "note": "n"},
+            "items": {
+                "gave-up": {
+                    "kind": "decision", "status": "open", "title": "q1",
+                    "user": {"answer": "A", "seq": 5},
+                },
+                "todo": {"kind": "action", "status": "open", "title": "t1"},
+                "request": {
+                    "kind": "deploy", "status": "open", "deployState": "requested", "requestSeq": 9,
+                },
+                "stale": {
+                    "kind": "decision", "status": "open",
+                    "user": {"answer": "B", "seq": 6},
+                },
+                "closed": {"kind": "action", "status": "done"},
+                "confirmed": {
+                    "kind": "action", "status": "open",
+                    "user": {"done": true, "seq": 2},
+                },
+            },
+            "deliveries": {
+                "gave-up": {
+                    "ref": 5, "count": 3, "watcher": "w1", "confirmed": false,
+                    "at": 1000.0, "outcome": "reported",
+                },
+                "request#request": {"ref": 9, "count": 1, "watcher": "w2", "confirmed": false, "at": 1900.0},
+                "stale": {"ref": 4, "count": 3, "watcher": "w3", "confirmed": true},
+                "confirmed": {"ref": 2, "count": 1, "watcher": "w4", "confirmed": true},
+            },
+        }))
+    }
+
+    #[test]
+    fn an_item_view_shows_how_far_its_pending_input_got() {
+        let board = viewed_board();
+        let view = |id: &str| board.item_view(id, 2000.0, REDELIVER_AFTER).expect("item");
+
+        assert_eq!(
+            Value::Object(view("gave-up")),
+            json!({
+                "kind": "decision", "status": "open", "title": "q1",
+                "user": {"answer": "A", "seq": 5},
+                "id": "gave-up", "pending": true, "deliveries": 3, "woken": true,
+                "unconfirmed": true,
+            })
+        );
+        assert_eq!(
+            keys(&view("gave-up")),
+            [
+                "kind",
+                "status",
+                "title",
+                "user",
+                "id",
+                "pending",
+                "deliveries",
+                "woken",
+                "unconfirmed"
+            ]
+        );
+        assert_eq!(
+            Value::Object(view("request")),
+            json!({
+                "kind": "deploy", "status": "open", "deployState": "requested", "requestSeq": 9,
+                "id": "request", "pending": true, "deliveries": 1, "woken": false,
+                "unconfirmed": false,
+            })
+        );
+        assert_eq!(
+            Value::Object(view("stale")),
+            json!({
+                "kind": "decision", "status": "open", "user": {"answer": "B", "seq": 6},
+                "id": "stale", "pending": true, "deliveries": 0, "woken": false,
+                "unconfirmed": false,
+            })
+        );
+        for plain in ["todo", "closed", "confirmed"] {
+            let view = view(plain);
+            assert!(view.get("pending").is_none(), "{plain}");
+            assert_eq!(view.get("id"), Some(&json!(plain)));
+        }
+        assert!(
+            board
+                .item_view("missing", 2000.0, REDELIVER_AFTER)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_stored_id_keeps_its_place_in_the_item_view() {
+        let board = board(json!({
+            "session": {},
+            "items": {"a": {"id": "old", "kind": "action", "status": "open"}},
+        }));
+        let view = board.item_view("a", 0.0, REDELIVER_AFTER).expect("item");
+        assert_eq!(
+            Value::Object(view),
+            json!({"id": "a", "kind": "action", "status": "open"})
+        );
+    }
+
+    #[test]
+    fn a_session_view_adds_what_is_derived() {
+        let presence = Presence {
+            live: true,
+            listening: false,
+            unwatched: true,
+        };
+        let view = viewed_board().view("sid", presence, 2000.0, REDELIVER_AFTER);
+
+        assert_eq!(
+            keys(&view),
+            [
+                "title",
+                "updatedAt",
+                "note",
+                "id",
+                "needsYou",
+                "unconfirmed",
+                "live",
+                "listening",
+                "unwatched",
+                "items",
+            ]
+        );
+        assert_eq!(view["title"], "S");
+        assert_eq!(view["id"], "sid");
+        assert_eq!(view["needsYou"], 1);
+        assert_eq!(view["unconfirmed"], 1);
+        assert_eq!(view["live"], true);
+        assert_eq!(view["listening"], false);
+        assert_eq!(view["unwatched"], true);
+        let items = view["items"].as_array().expect("items are a list");
+        let ids: Vec<_> = items
+            .iter()
+            .map(|item| item["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(
+            ids,
+            ["gave-up", "todo", "request", "stale", "closed", "confirmed"]
+        );
+        assert_eq!(items[0]["unconfirmed"], true);
+    }
+
+    #[test]
+    fn a_stored_unconfirmed_flag_is_counted_like_a_derived_one() {
+        let board = board(json!({
+            "session": {},
+            "items": {"a": {"kind": "note", "unconfirmed": true}, "b": {"kind": "note", "unconfirmed": 0}},
+        }));
+        let presence = Presence {
+            live: false,
+            listening: false,
+            unwatched: false,
+        };
+        let view = board.view("s", presence, 0.0, REDELIVER_AFTER);
+        assert_eq!(view["unconfirmed"], 1);
+    }
+
+    #[test]
+    fn without_drops_the_named_fields_and_keeps_the_order() {
+        let fields = object(json!({"z": 1, "count": 2, "a": 3, "outcome": 4}));
+        let kept = without(&fields, &["outcome", "count", "absent"]);
+        assert_eq!(keys(&kept), ["z", "a"]);
+        assert_eq!(keys(&fields), ["z", "count", "a", "outcome"]);
+    }
+
+    #[test]
+    fn pending_inputs_are_those_the_session_has_not_confirmed() {
+        let board = viewed_board();
+        let pending: Vec<_> = board
+            .pending_inputs()
+            .map(|(input, delivery)| (input.item, delivery.count()))
+            .collect();
+        assert_eq!(
+            pending,
+            [
+                ("gave-up".to_owned(), 3),
+                ("request".to_owned(), 1),
+                ("stale".to_owned(), 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn setting_a_known_field_keeps_its_place_among_unknown_ones() {
+        let mut board = board(json!({
+            "x": 1,
+            "session": {"a": 1, "updatedAt": "old", "b": 2},
+            "items": {"i": {"p": 1, "status": "open", "q": 2}},
+            "y": 2,
+        }));
+        board.session_mut().set_updated_at("new");
+        board.item_mut("i").expect("item").set_status("done");
+        board.item_mut("i").expect("item").set_seq(8);
+        assert_eq!(
+            serde_json::to_string(&board).expect("serializes"),
+            r#"{"x":1,"session":{"a":1,"updatedAt":"new","b":2},"items":{"i":{"p":1,"status":"done","q":2,"seq":8}},"y":2}"#
+        );
+    }
+
+    #[test]
+    fn inserting_an_item_replaces_in_place_and_appends_otherwise() {
+        let mut board = board(json!({"session": {}, "items": {"a": {"n": 1}, "b": {"n": 2}}}));
+        let replaced = board.insert_item("a", Item::new(object(json!({"n": 3}))));
+        assert_eq!(replaced, Some(Item::new(object(json!({"n": 1})))));
+        assert!(board.insert_item("c", Item::new(Fields::new())).is_none());
+        let ids: Vec<_> = board.items().map(|(id, _)| id).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+        assert_eq!(board.item("a").expect("item").get("n"), Some(&json!(3)));
+    }
+}

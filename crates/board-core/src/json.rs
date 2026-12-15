@@ -13,13 +13,13 @@ use serde_json::ser::{CharEscape, Formatter, Serializer};
 
 /// Renders a board file the way `json.dumps(value, indent=1)` does.
 #[must_use]
-pub fn to_file_text(value: &Value) -> String {
+pub fn to_file_text(value: &impl Serialize) -> String {
     render(value, PythonFormatter::indented())
 }
 
 /// Renders an HTTP reply or an event-log line the way `json.dumps(value)` does.
 #[must_use]
-pub fn to_compact_text(value: &Value) -> String {
+pub fn to_compact_text(value: &impl Serialize) -> String {
     render(value, PythonFormatter::compact())
 }
 
@@ -36,11 +36,76 @@ pub fn is_truthy(value: &Value) -> bool {
     }
 }
 
-fn render(value: &Value, formatter: PythonFormatter) -> String {
+/// Python's `repr` of the value Python would have parsed it into, as it appears in the error
+/// texts that quote a stored value.
+///
+/// Strings keep printable non-ASCII text unescaped, as Python does. What Python deems printable
+/// comes from the Unicode database, which `std` lacks, so this treats control characters and
+/// whitespace other than the space as the unprintable ones.
+#[must_use]
+pub fn python_repr(value: &Value) -> String {
+    match value {
+        Value::Null => "None".to_owned(),
+        Value::Bool(true) => "True".to_owned(),
+        Value::Bool(false) => "False".to_owned(),
+        Value::Number(number) => match number.as_f64() {
+            Some(float) if number.is_f64() => python_float_repr(float),
+            _ => number.to_string(),
+        },
+        Value::String(text) => python_str_repr(text),
+        Value::Array(items) => {
+            let items: Vec<_> = items.iter().map(python_repr).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Value::Object(fields) => {
+            let fields: Vec<_> = fields
+                .iter()
+                .map(|(key, value)| format!("{}: {}", python_str_repr(key), python_repr(value)))
+                .collect();
+            format!("{{{}}}", fields.join(", "))
+        }
+    }
+}
+
+fn python_str_repr(text: &str) -> String {
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut repr = String::with_capacity(text.len() + 2);
+    repr.push(quote);
+    for character in text.chars() {
+        match character {
+            '\\' => repr.push_str("\\\\"),
+            '\n' => repr.push_str("\\n"),
+            '\r' => repr.push_str("\\r"),
+            '\t' => repr.push_str("\\t"),
+            _ if character == quote => {
+                repr.push('\\');
+                repr.push(character);
+            }
+            _ if character.is_control() || (character.is_whitespace() && character != ' ') => {
+                let code = u32::from(character);
+                let escaped = match code {
+                    0..=0xff => format!("\\x{code:02x}"),
+                    0x100..=0xffff => format!("\\u{code:04x}"),
+                    _ => format!("\\U{code:08x}"),
+                };
+                repr.push_str(&escaped);
+            }
+            _ => repr.push(character),
+        }
+    }
+    repr.push(quote);
+    repr
+}
+
+fn render(value: &impl Serialize, formatter: PythonFormatter) -> String {
     let mut buffer = Vec::new();
     let mut serializer = Serializer::with_formatter(&mut buffer, formatter);
     if let Err(error) = value.serialize(&mut serializer) {
-        unreachable!("a JSON value always serializes into memory: {error}");
+        unreachable!("a JSON document always serializes into memory: {error}");
     }
     String::from_utf8(buffer).unwrap_or_else(|error| {
         unreachable!("the formatter escapes everything outside printable ASCII: {error}")
@@ -468,6 +533,36 @@ mod tests {
             json!({"": null}),
         ] {
             assert!(is_truthy(&truthy), "{truthy} should be truthy");
+        }
+    }
+
+    #[test]
+    fn repr_matches_python() {
+        let cases = [
+            (json!(null), "None"),
+            (json!(true), "True"),
+            (json!(false), "False"),
+            (json!(-3), "-3"),
+            (json!(1.0), "1.0"),
+            (json!(1.5), "1.5"),
+            (json!(1e20), "1e+20"),
+            (json!("abc"), "'abc'"),
+            (json!("it's"), r#""it's""#),
+            (json!(r#"a"b"#), r#"'a"b'"#),
+            (json!(r#"it's "x""#), r#"'it\'s "x"'"#),
+            (json!("a\\b\n\t\r"), r"'a\\b\n\t\r'"),
+            (json!("\u{0}\u{7f}\u{a0}\u{2028}"), r"'\x00\x7f\xa0\u2028'"),
+            (json!("żółć 🚀"), "'żółć 🚀'"),
+            (json!([1, "a", null, [true]]), "[1, 'a', None, [True]]"),
+            (
+                json!({"a": [1, 2], "b": {}, "c'": 0.5}),
+                r#"{'a': [1, 2], 'b': {}, "c'": 0.5}"#,
+            ),
+            (json!([]), "[]"),
+            (json!({}), "{}"),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(python_repr(&value), expected, "repr of {value}");
         }
     }
 }
