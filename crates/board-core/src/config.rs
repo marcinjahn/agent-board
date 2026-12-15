@@ -86,12 +86,7 @@ impl Config {
                 .join(".claude")
                 .join("session-board"),
         };
-        let port = lookup(PORT).map_or(Ok(DEFAULT_PORT), |value| {
-            value.trim().parse().map_err(|_| ConfigError::InvalidPort {
-                variable: PORT,
-                value,
-            })
-        })?;
+        let port = parse_port(lookup(PORT))?;
         let deploy_owners = lookup(DEPLOY_OWNERS)
             .as_deref()
             .unwrap_or(DEFAULT_DEPLOY_OWNERS)
@@ -113,6 +108,23 @@ impl Config {
             remind_after: Some(remind_after).filter(|after| !after.is_zero()),
         })
     }
+}
+
+/// Reads the server port from the value of `SESSION_BOARD_PORT`, which is the default when it is
+/// unset or empty.
+///
+/// # Errors
+///
+/// Returns [`ConfigError::InvalidPort`] when the value is not a port number.
+pub fn parse_port(value: Option<String>) -> Result<u16, ConfigError> {
+    value
+        .filter(|value| !value.is_empty())
+        .map_or(Ok(DEFAULT_PORT), |value| {
+            value.trim().parse().map_err(|_| ConfigError::InvalidPort {
+                variable: PORT,
+                value,
+            })
+        })
 }
 
 fn parse_seconds(variable: &'static str, value: String) -> Result<Duration, ConfigError> {

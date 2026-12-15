@@ -396,7 +396,12 @@ mod tests {
             fs::create_dir_all(&repo_root).unwrap();
             Self {
                 _root: root,
-                ctx: InstallContext { home, repo_root },
+                ctx: InstallContext {
+                    home,
+                    repo_root,
+                    port: 0,
+                    in_cage: false,
+                },
             }
         }
 

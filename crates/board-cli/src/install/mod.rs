@@ -3,13 +3,27 @@
 //! Every function takes an [`InstallContext`] instead of reading the process
 //! environment, so the whole module can be exercised against temporary directories.
 
+pub mod deploy_hub;
+pub mod server;
+pub mod settings;
 pub mod skill_dir;
+#[cfg(test)]
+mod test_support;
+mod text_file;
 
 use std::fmt;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
+
+use settings::Hook;
+
+/// How the board's command was spelled before the skill directory became a link to a checkout.
+const OLD_BOARD_COMMAND: &str = "~/.claude/skills/board/bin/session-board";
+const INSTALLED_BINARY: &str = "session-board";
+const INSTALLED_BINARY_DIR: &str = ".bin";
 
 /// The locations `install` works on.
 #[derive(Debug, Clone)]
@@ -18,9 +32,34 @@ pub struct InstallContext {
     pub home: PathBuf,
     /// The root of this repository's checkout.
     pub repo_root: PathBuf,
+    /// The port the board server being replaced listens on.
+    pub port: u16,
+    /// Whether `install` runs inside an agent cage.
+    pub in_cage: bool,
 }
 
 impl InstallContext {
+    /// The context for the installed binary `exe` of a checkout.
+    ///
+    /// # Errors
+    ///
+    /// Fails inside a cage, when `home` is unknown, or when `exe` is not
+    /// `<checkout>/.bin/session-board` of a built checkout.
+    pub fn for_binary(
+        exe: &Path,
+        home: Option<PathBuf>,
+        port: u16,
+        in_cage: bool,
+    ) -> Result<Self, InstallError> {
+        refuse_in_cage(in_cage)?;
+        Ok(Self {
+            home: home.ok_or(InstallError::UnknownHome)?,
+            repo_root: locate_checkout(exe)?,
+            port,
+            in_cage,
+        })
+    }
+
     /// The directory holding the user's Claude configuration.
     #[must_use]
     pub fn claude_dir(&self) -> PathBuf {
@@ -38,6 +77,109 @@ impl InstallContext {
     pub fn skill_dir(&self) -> PathBuf {
         self.skills_dir().join("board")
     }
+
+    /// The Claude Code user settings file.
+    #[must_use]
+    pub fn settings_path(&self) -> PathBuf {
+        self.claude_dir().join("settings.json")
+    }
+
+    /// The text of the `deploy-hub` skill.
+    #[must_use]
+    pub fn deploy_hub_skill_path(&self) -> PathBuf {
+        self.skills_dir().join("deploy-hub").join("SKILL.md")
+    }
+
+    /// The command that runs this checkout's `session-board`: `~`-relative when the
+    /// checkout is in the home directory, so the settings stay valid on another machine
+    /// with the same layout, and absolute otherwise.
+    #[must_use]
+    pub fn board_command(&self) -> String {
+        match self.repo_root.strip_prefix(&self.home) {
+            Ok(relative) => format!("~/{}", relative.join("bin/session-board").display()),
+            Err(_) => self
+                .repo_root
+                .join("bin/session-board")
+                .display()
+                .to_string(),
+        }
+    }
+
+    /// Both spellings of the command that ran the board before `install`.
+    fn old_board_commands(&self) -> [String; 2] {
+        [
+            OLD_BOARD_COMMAND.to_owned(),
+            format!("{}/bin/session-board", self.skill_dir().display()),
+        ]
+    }
+}
+
+fn refuse_in_cage(in_cage: bool) -> Result<(), InstallError> {
+    if in_cage {
+        Err(InstallError::InCage)
+    } else {
+        Ok(())
+    }
+}
+
+/// The checkout that `exe` is the installed binary of, `exe` being
+/// `<checkout>/.bin/session-board`.
+fn locate_checkout(exe: &Path) -> Result<PathBuf, InstallError> {
+    let exe = fs::canonicalize(exe).map_err(InstallError::io("resolve", exe))?;
+    let bin_dir = exe.parent().ok_or(InstallError::NotInstalledBinary)?;
+    let repo_root = bin_dir.parent().ok_or(InstallError::NotInstalledBinary)?;
+    let is_checkout = exe.file_name().is_some_and(|name| name == INSTALLED_BINARY)
+        && bin_dir
+            .file_name()
+            .is_some_and(|name| name == INSTALLED_BINARY_DIR)
+        && repo_root.join("SKILL.md").is_file()
+        && repo_root.join("bin/session-board").is_file();
+    if is_checkout {
+        Ok(repo_root.to_path_buf())
+    } else {
+        Err(InstallError::NotInstalledBinary)
+    }
+}
+
+/// One part of `install`.
+type Step = fn(&InstallContext) -> Result<Vec<Action>, InstallError>;
+
+/// Runs every `install` step in order, stopping at the first error, and returns what each
+/// step did.
+///
+/// # Errors
+///
+/// Fails inside a cage before touching anything, and otherwise with the first failing step's
+/// error; the steps before it stay done.
+pub fn run(ctx: &InstallContext) -> Result<Vec<Action>, InstallError> {
+    let mut actions = Vec::new();
+    run_reporting(ctx, |action| actions.push(action.clone()))?;
+    Ok(actions)
+}
+
+/// Like [`run`], but hands each action to `report` as soon as its step is done, so that a
+/// caller can show the work completed before a later step fails.
+///
+/// # Errors
+///
+/// As [`run`].
+pub fn run_reporting(
+    ctx: &InstallContext,
+    mut report: impl FnMut(&Action),
+) -> Result<(), InstallError> {
+    refuse_in_cage(ctx.in_cage)?;
+    let steps: [Step; 4] = [
+        skill_dir::install,
+        settings::repoint_hooks,
+        deploy_hub::update,
+        server::stop,
+    ];
+    for step in steps {
+        for action in step(ctx)? {
+            report(&action);
+        }
+    }
+    Ok(())
 }
 
 /// One thing `install` did, or found already done. Displays as one report line.
@@ -55,6 +197,32 @@ pub enum Action {
         skill_dir: PathBuf,
         repo_root: PathBuf,
     },
+    /// A session hook now runs this checkout's board command.
+    HookRepointed {
+        hook: Hook,
+        path: PathBuf,
+        command: String,
+    },
+    /// A session hook already ran this checkout's board command.
+    HookAlreadyRepointed {
+        hook: Hook,
+        path: PathBuf,
+        command: String,
+    },
+    /// The settings hold no session hook running the old board command.
+    HookNotFound { hook: Hook, path: PathBuf },
+    /// The `deploy-hub` skill now names this checkout's board command.
+    DeployHubUpdated { path: PathBuf, command: String },
+    /// The `deploy-hub` skill already names this checkout's board command.
+    DeployHubAlreadyCurrent { path: PathBuf, command: String },
+    /// The `deploy-hub` skill names no board command.
+    DeployHubNoBoardCommand { path: PathBuf },
+    /// There is no `deploy-hub` skill.
+    DeployHubMissing { path: PathBuf },
+    /// The board server on the port was asked to stop.
+    ServerStopped { port: u16 },
+    /// No board server answers on the port.
+    NoServer { port: u16 },
 }
 
 impl fmt::Display for Action {
@@ -82,6 +250,48 @@ impl fmt::Display for Action {
                     skill_dir.display(),
                     repo_root.display()
                 )
+            }
+            Self::HookRepointed {
+                hook,
+                path,
+                command,
+            } => write!(
+                f,
+                "repointed the {hook} hook in {} to {command} {hook}",
+                path.display()
+            ),
+            Self::HookAlreadyRepointed {
+                hook,
+                path,
+                command,
+            } => write!(
+                f,
+                "the {hook} hook in {} already runs {command} {hook}",
+                path.display()
+            ),
+            Self::HookNotFound { hook, path } => write!(
+                f,
+                "no {hook} hook found in {}; nothing changed for it",
+                path.display()
+            ),
+            Self::DeployHubUpdated { path, command } => {
+                write!(f, "updated {} to name {command}", path.display())
+            }
+            Self::DeployHubAlreadyCurrent { path, command } => {
+                write!(f, "{} already names {command}", path.display())
+            }
+            Self::DeployHubNoBoardCommand { path } => {
+                write!(f, "{} has no board command to update", path.display())
+            }
+            Self::DeployHubMissing { path } => {
+                write!(f, "no deploy-hub skill at {}; skipped", path.display())
+            }
+            Self::ServerStopped { port } => write!(
+                f,
+                "stopped the board server on port {port}; the next sb call starts the new one"
+            ),
+            Self::NoServer { port } => {
+                write!(f, "no board server answers on port {port}; nothing to stop")
             }
         }
     }
@@ -127,6 +337,33 @@ pub enum InstallError {
 
     #[error("backup {} already exists, so nothing was changed", path.display())]
     BackupExists { path: PathBuf },
+
+    #[error(
+        "install runs on the host, not inside a cage: it edits your Claude Code settings, \
+         which a cage cannot change"
+    )]
+    InCage,
+
+    #[error("the home directory is unknown")]
+    UnknownHome,
+
+    #[error(
+        "install must be run as the installed binary of a board checkout \
+         (<checkout>/.bin/session-board); run scripts/build first"
+    )]
+    NotInstalledBinary,
+
+    #[error("there is no Claude Code settings file at {}", path.display())]
+    SettingsMissing { path: PathBuf },
+
+    #[error("{} is not valid JSON, so it was left as it is: {source}", path.display())]
+    SettingsInvalid {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+
+    #[error("failed to stop the board server on port {port}: {source}")]
+    Shutdown { port: u16, source: ureq::Error },
 }
 
 impl InstallError {
@@ -137,5 +374,174 @@ impl InstallError {
             path,
             source,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use test_support::{Fixture, StubServer, settings_text, unused_port};
+
+    #[test]
+    fn a_checkout_in_the_home_directory_gets_the_tilde_command() {
+        let fixture = Fixture::bare(unused_port());
+
+        assert_eq!(
+            fixture.ctx.board_command(),
+            "~/code/board/bin/session-board"
+        );
+    }
+
+    #[test]
+    fn a_checkout_outside_the_home_directory_gets_the_absolute_command() {
+        let fixture = Fixture::with_checkout_outside_home(unused_port());
+
+        assert_eq!(
+            fixture.ctx.board_command(),
+            format!("{}/bin/session-board", fixture.ctx.repo_root.display())
+        );
+    }
+
+    #[test]
+    fn the_checkout_is_found_from_its_installed_binary() {
+        let fixture = Fixture::bare(unused_port());
+
+        let context = InstallContext::for_binary(
+            &fixture.installed_binary(),
+            Some(fixture.ctx.home.clone()),
+            4,
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(context.repo_root, fixture.ctx.repo_root);
+        assert_eq!(context.home, fixture.ctx.home);
+        assert_eq!(context.port, 4);
+    }
+
+    #[test]
+    fn a_binary_that_is_not_an_installed_one_is_refused() {
+        let fixture = Fixture::bare(unused_port());
+        let elsewhere = fixture.ctx.repo_root.join("bin/session-board");
+        let incomplete = fixture.ctx.repo_root.join("bin/other");
+        fs::copy(&elsewhere, &incomplete).unwrap();
+        let home = Some(fixture.ctx.home.clone());
+
+        for exe in [&elsewhere, &incomplete] {
+            let error = InstallContext::for_binary(exe, home.clone(), 4, false).unwrap_err();
+            assert!(matches!(error, InstallError::NotInstalledBinary), "{error}");
+        }
+
+        fs::remove_file(fixture.ctx.repo_root.join("SKILL.md")).unwrap();
+        let error =
+            InstallContext::for_binary(&fixture.installed_binary(), home, 4, false).unwrap_err();
+        assert!(matches!(error, InstallError::NotInstalledBinary), "{error}");
+        assert_eq!(
+            error.to_string(),
+            "install must be run as the installed binary of a board checkout \
+             (<checkout>/.bin/session-board); run scripts/build first"
+        );
+    }
+
+    #[test]
+    fn an_unknown_home_is_refused() {
+        let fixture = Fixture::bare(unused_port());
+
+        let error =
+            InstallContext::for_binary(&fixture.installed_binary(), None, 4, false).unwrap_err();
+
+        assert!(matches!(error, InstallError::UnknownHome), "{error}");
+    }
+
+    #[test]
+    fn a_cage_is_refused_before_anything_else() {
+        let error =
+            InstallContext::for_binary(Path::new("/nonexistent"), None, 4, true).unwrap_err();
+        assert!(matches!(error, InstallError::InCage), "{error}");
+        assert_eq!(
+            error.to_string(),
+            "install runs on the host, not inside a cage: it edits your Claude Code settings, \
+             which a cage cannot change"
+        );
+
+        let mut fixture = Fixture::prepared(unused_port());
+        fixture.ctx.in_cage = true;
+        let settings = fixture.settings();
+        let deploy_hub = fixture.deploy_hub();
+
+        let error = run(&fixture.ctx).unwrap_err();
+
+        assert!(matches!(error, InstallError::InCage), "{error}");
+        assert!(fs::symlink_metadata(fixture.ctx.skill_dir()).is_err());
+        assert_eq!(fixture.settings(), settings);
+        assert_eq!(fixture.deploy_hub(), deploy_hub);
+    }
+
+    #[test]
+    fn every_step_runs_in_order_and_a_second_run_changes_nothing() {
+        let stub = StubServer::start(r#"{"service": "session-board"}"#, 2);
+        let port = stub.port;
+        let fixture = Fixture::prepared(port);
+        let ctx = &fixture.ctx;
+        let command = ctx.board_command();
+        let settings = ctx.settings_path().display().to_string();
+        let deploy_hub = ctx.deploy_hub_skill_path().display().to_string();
+
+        let lines: Vec<String> = run(ctx).unwrap().iter().map(ToString::to_string).collect();
+
+        assert_eq!(
+            lines,
+            [
+                format!(
+                    "linked {} to {}",
+                    ctx.skill_dir().display(),
+                    ctx.repo_root.display()
+                ),
+                format!("repointed the relink hook in {settings} to {command} relink"),
+                format!("repointed the ended hook in {settings} to {command} ended"),
+                format!("updated {deploy_hub} to name {command}"),
+                format!(
+                    "stopped the board server on port {port}; the next sb call starts the new one"
+                ),
+            ]
+        );
+        assert_eq!(fixture.settings(), settings_text(&command));
+        assert_eq!(stub.finish().len(), 2);
+
+        let lines: Vec<String> = run(ctx).unwrap().iter().map(ToString::to_string).collect();
+
+        assert_eq!(
+            lines,
+            [
+                format!(
+                    "skill directory {} already links to {}",
+                    ctx.skill_dir().display(),
+                    ctx.repo_root.display()
+                ),
+                format!("the relink hook in {settings} already runs {command} relink"),
+                format!("the ended hook in {settings} already runs {command} ended"),
+                format!("{deploy_hub} already names {command}"),
+                format!("no board server answers on port {port}; nothing to stop"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_first_failing_step_stops_the_run_and_earlier_steps_are_reported() {
+        let fixture = Fixture::bare(unused_port());
+        let mut reported = Vec::new();
+
+        let error =
+            run_reporting(&fixture.ctx, |action| reported.push(action.to_string())).unwrap_err();
+
+        assert!(
+            matches!(error, InstallError::SettingsMissing { .. }),
+            "{error}"
+        );
+        assert_eq!(reported.len(), 1);
+        assert!(reported[0].starts_with("linked "));
+        assert!(!fixture.ctx.deploy_hub_skill_path().exists());
     }
 }
