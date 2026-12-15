@@ -119,14 +119,15 @@ To go back to the Python server:
 
 ```sh
 cd ~/code-private/claude-code-board
+rm -rf .bin target
 bin/session-board stop
-rm -rf target .bin
 jj new 1c536224a332f317406fdcafb3bbcab0ec340701
 ```
 
-`target/` and `.bin/` are deleted first, because the first commit has no ignore rule for them. The
-hook and skill-text paths that `install` wrote exist in both versions, and the next `bin/session-board`
-command starts the Python server on the state directory the Rust server used.
+`.bin/` and `target/` go before the server stops, because the first commit has no ignore rule for them,
+and with `.bin/` already gone a watcher that loses the server cannot restart the Rust one through
+`bin/board-server`. The hook and skill-text paths that `install` wrote exist in both versions, and the
+next `bin/session-board` command starts the Python server on the state directory the Rust server used.
 
 To go all the way back to the original setup:
 
