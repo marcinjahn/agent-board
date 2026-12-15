@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Builds the static session-board binary with the pinned toolchain and installs it at
+# <checkout>/.bin/session-board, where bin/board-server looks for it. <checkout> defaults to the
+# checkout this script lives in; --into builds this checkout's sources for another one.
+set -euo pipefail
+
+target=x86_64-unknown-linux-musl
+
+if ! command -v rustup >/dev/null 2>&1; then
+    echo "scripts/build: rustup is required to build the board; install it from https://rustup.rs" >&2
+    exit 1
+fi
+
+usage() {
+    echo "usage: scripts/build [--into <checkout>]" >&2
+    exit 2
+}
+
+source_root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+checkout=$source_root
+
+case $# in
+    0) ;;
+    2) [[ $1 == --into ]] || usage; checkout=$(readlink -f -- "$2") ;;
+    *) usage ;;
+esac
+
+if [[ ! -f $checkout/bin/session-board || ! -f $checkout/SKILL.md ]]; then
+    echo "scripts/build: $checkout is not a board checkout (bin/session-board or SKILL.md is missing)" >&2
+    exit 1
+fi
+
+cd "$source_root"
+rustup toolchain install
+cargo build --release --locked --target "$target" -p board-cli
+
+built=${CARGO_TARGET_DIR:-$source_root/target}/$target/release/session-board
+installed=$checkout/.bin/session-board
+
+mkdir -p "$checkout/.bin"
+staged=$checkout/.bin/.session-board.$$.tmp
+trap 'rm -f -- "$staged"' EXIT
+cp -- "$built" "$staged"
+chmod 755 "$staged"
+# A rename within one directory is atomic: running processes keep the old file and new ones never
+# see a half-written binary.
+mv -f -- "$staged" "$installed"
+
+echo "installed $installed"
