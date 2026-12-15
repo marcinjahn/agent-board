@@ -2,6 +2,7 @@
 
 use axum::http::StatusCode;
 use board_core::board::NoSuchItem;
+use board_core::delivery::WatcherEndError;
 use board_core::deploy::DeployError;
 use board_core::events::ReadError;
 use board_core::store::{LoadError, StoreError};
@@ -17,6 +18,8 @@ pub(crate) enum Error {
     Load(#[from] LoadError),
     #[error(transparent)]
     NoSuchItem(#[from] NoSuchItem),
+    #[error(transparent)]
+    WatcherEnd(#[from] WatcherEndError),
     #[error(transparent)]
     Deploy(#[from] DeployError),
     #[error(transparent)]
@@ -57,6 +60,7 @@ impl Error {
             Self::Load(LoadError::NoBoard { .. }) | Self::NoSuchItem(_) => {
                 Some((StatusCode::NOT_FOUND, self.to_string()))
             }
+            Self::WatcherEnd(_) => Some((StatusCode::BAD_REQUEST, self.to_string())),
             Self::Load(LoadError::Unreadable(_)) => {
                 Some((StatusCode::INTERNAL_SERVER_ERROR, self.to_string()))
             }

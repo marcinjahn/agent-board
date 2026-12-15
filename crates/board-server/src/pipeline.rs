@@ -118,8 +118,7 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
     let route = Route::parse(method, path).ok_or_else(|| {
         Error::rejected(StatusCode::NOT_FOUND, format!("nothing at {method} {path}"))
     })?;
-    let app = Arc::clone(app);
-    let value = tokio::task::spawn_blocking(move || route.run(&app, &input)).await??;
+    let value = route.serve(Arc::clone(app), input).await?;
     Ok(Reply::json(StatusCode::OK, &value))
 }
 

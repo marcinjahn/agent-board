@@ -6,3 +6,4 @@ pub(crate) mod items;
 pub(crate) mod sessions;
 pub(crate) mod shutdown;
 pub(crate) mod stats;
+pub(crate) mod watcher;

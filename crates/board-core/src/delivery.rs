@@ -30,7 +30,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Number, Value};
 
 use crate::board::{
     Board, Delivery, Fields, Input, InputKind, Item, MAX_DELIVERIES, NoSuchItem, without,
@@ -161,6 +161,9 @@ pub struct Report {
     /// Set when another watcher took the session over, which ends this one.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub superseded: bool,
+    /// How long the request was allowed to wait for input, in seconds, when it asked to wait.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait: Option<Number>,
 }
 
 impl Report {
@@ -611,6 +614,24 @@ mod tests {
 
     fn names(events: &PendingEvents) -> Vec<&'static str> {
         events.iter().map(PendingEvent::name).collect()
+    }
+
+    #[test]
+    fn a_granted_wait_is_reported_last_and_only_when_granted() {
+        let plain = serde_json::to_string(&Report::superseded()).expect("serialises");
+        assert_eq!(
+            plain,
+            r#"{"handedBack":[],"requests":[],"watching":0,"superseded":true}"#
+        );
+
+        let waited = Report {
+            wait: Some(Number::from(30)),
+            ..Report::superseded()
+        };
+        assert_eq!(
+            serde_json::to_string(&waited).expect("serialises"),
+            r#"{"handedBack":[],"requests":[],"watching":0,"superseded":true,"wait":30}"#
+        );
     }
 
     fn hand_back_input(item: &str, reference: i64) -> Input {

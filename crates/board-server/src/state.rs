@@ -1,7 +1,7 @@
 //! What every request shares, and the lock that serialises the work on the boards.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use board_core::board::{Board, Fields, Presence};
 use board_core::config::Config;
@@ -12,7 +12,7 @@ use board_core::time::{epoch_seconds, format_seconds};
 use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
-use crate::error::chain;
+use crate::error::{Error, chain};
 use crate::presence::Listeners;
 use crate::routes::Id;
 
@@ -48,6 +48,10 @@ impl AppState {
         &self.events
     }
 
+    pub const fn listeners(&self) -> &Listeners {
+        &self.listeners
+    }
+
     /// Takes the board-write lock, which serialises every change to the boards.
     pub fn lock(&self) -> Locked<'_> {
         Locked {
@@ -57,6 +61,16 @@ impl AppState {
             boards: self.boards.lock().unwrap_or_else(PoisonError::into_inner),
             at: Timestamp::now(),
         }
+    }
+
+    /// Runs `work` under the board-write lock on a thread meant for blocking, as the work reads
+    /// and writes files.
+    pub async fn with_lock<R: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce(&mut Locked<'_>) -> Result<R, Error> + Send + 'static,
+    ) -> Result<R, Error> {
+        let app = Arc::clone(self);
+        tokio::task::spawn_blocking(move || work(&mut app.lock())).await?
     }
 }
 

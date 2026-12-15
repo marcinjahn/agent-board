@@ -5,6 +5,7 @@
 //! while the board answers 404 for the first and matches ids undecoded.
 
 use std::fmt;
+use std::sync::Arc;
 
 use axum::http::Method;
 use serde_json::Value;
@@ -44,6 +45,9 @@ impl fmt::Display for Id {
 pub(crate) enum Route {
     /// The one route that reads nothing the board lock guards.
     Stats,
+    /// A watcher's request for its session's input, which takes the board lock for each look at
+    /// the board and waits without it.
+    ClaimInput(Id),
     Locked(LockedRoute),
 }
 
@@ -58,6 +62,7 @@ pub(crate) enum LockedRoute {
     SetUserInput(Id, Id),
     MarkDoneByAgent(Id, Id),
     SetArchived(Id),
+    WatcherEnded(Id, Id),
     GetDeployRequest,
     RequestDeploy,
     Shutdown,
@@ -70,6 +75,7 @@ impl Route {
         let segments: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
         let locked = match (method.as_str(), segments.as_slice()) {
             ("GET", ["stats"]) => return Some(Self::Stats),
+            ("POST", ["sessions", sid, "input"]) => return Some(Self::ClaimInput(Id::parse(sid)?)),
             ("GET", ["board"]) => LockedRoute::Board,
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
             ("POST", ["sessions", sid, "shown"]) => LockedRoute::ShowSession(Id::parse(sid)?),
@@ -84,6 +90,9 @@ impl Route {
                 LockedRoute::MarkDoneByAgent(Id::parse(sid)?, Id::parse(item)?)
             }
             ("POST", ["sessions", sid, "archived"]) => LockedRoute::SetArchived(Id::parse(sid)?),
+            ("POST", ["sessions", sid, "watchers", watcher, "ended"]) => {
+                LockedRoute::WatcherEnded(Id::parse(sid)?, Id::parse(watcher)?)
+            }
             ("GET", ["deploy-requests"]) => LockedRoute::GetDeployRequest,
             ("POST", ["deploy-requests"]) => LockedRoute::RequestDeploy,
             ("POST", ["shutdown"]) => LockedRoute::Shutdown,
@@ -92,12 +101,15 @@ impl Route {
         Some(Self::Locked(locked))
     }
 
-    /// Serves the request, which reads and writes files and so does not belong on an async
-    /// worker.
-    pub fn run(self, app: &AppState, input: &Fields) -> Result<Value, Error> {
+    /// Serves the request. Its work on files runs on threads meant for blocking, off the async
+    /// workers.
+    pub async fn serve(self, app: Arc<AppState>, input: Fields) -> Result<Value, Error> {
         match self {
-            Self::Stats => handlers::stats::get(app, input),
-            Self::Locked(route) => route.run(&mut app.lock(), input),
+            Self::Stats => {
+                tokio::task::spawn_blocking(move || handlers::stats::get(&app, &input)).await?
+            }
+            Self::ClaimInput(sid) => handlers::watcher::claim_input(app, sid, &input).await,
+            Self::Locked(route) => app.with_lock(move |locked| route.run(locked, &input)).await,
         }
     }
 }
@@ -110,6 +122,9 @@ impl LockedRoute {
             Self::ShowSession(sid) => handlers::sessions::show(locked, &sid),
             Self::PatchSession(sid) => handlers::sessions::patch(locked, &sid, input),
             Self::SetArchived(sid) => handlers::sessions::set_archived(locked, &sid, input),
+            Self::WatcherEnded(sid, watcher) => {
+                handlers::watcher::watcher_ended(locked, &sid, &watcher, input)
+            }
             Self::PatchItem(sid, item) => handlers::items::patch(locked, &sid, &item, input),
             Self::SetUserInput(sid, item) => {
                 handlers::items::set_user_input(locked, &sid, &item, input)
@@ -153,6 +168,14 @@ mod tests {
             Some(Route::Locked(LockedRoute::PatchItem(id("s"), id("i"))))
         );
         assert_eq!(parse(&Method::GET, "/api/stats"), Some(Route::Stats));
+        assert_eq!(
+            parse(&Method::POST, "/api/sessions/s/input"),
+            Some(Route::ClaimInput(id("s")))
+        );
+        assert_eq!(
+            parse(&Method::POST, "/api/sessions/s/watchers/w.1/ended"),
+            Some(Route::Locked(LockedRoute::WatcherEnded(id("s"), id("w.1"))))
+        );
     }
 
     #[test]
@@ -160,6 +183,7 @@ mod tests {
         assert_eq!(parse(&Method::POST, "/api/board"), None);
         assert_eq!(parse(&Method::GET, "/api/shutdown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/shown"), None);
+        assert_eq!(parse(&Method::GET, "/api/sessions/s/input"), None);
     }
 
     #[test]

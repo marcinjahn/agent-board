@@ -18,13 +18,12 @@ const LISTEN_GAP: Duration = Duration::from_secs(5);
 /// from.
 const SIGNAL: &str = "signal";
 
+/// The `ended` of a watcher whose connection closed while its request was held.
+const DISCONNECTED: &str = "disconnected";
+
 #[derive(Debug, Default)]
 pub(crate) struct Listener {
     /// The watcher served last, if there was one.
-    #[expect(
-        dead_code,
-        reason = "the watcher requests set it, and nothing reads it before them"
-    )]
     pub watcher: Option<String>,
     /// How many of its requests are held open right now.
     pub held: usize,
@@ -38,6 +37,10 @@ pub(crate) struct Listener {
 }
 
 impl Listener {
+    fn is_current(&self, watcher: &str) -> bool {
+        self.watcher.as_deref() == Some(watcher)
+    }
+
     fn silent_for(&self, now: Instant) -> Option<Duration> {
         self.heard.map(|heard| now.saturating_duration_since(heard))
     }
@@ -94,6 +97,42 @@ impl Listeners {
         self.is_between_watchers_at(sid, Instant::now(), is_live)
     }
 
+    /// Notes that `watcher` asks for the session's input: it is the session's watcher from now
+    /// on, and has not ended.
+    pub fn hear(&self, sid: &str, watcher: &str) {
+        self.with_mut(sid, |listener| {
+            listener.watcher = Some(watcher.to_owned());
+            listener.heard = Some(Instant::now());
+            listener.ended = None;
+        });
+    }
+
+    /// Notes why `watcher` ended, unless another watcher was served since.
+    pub fn end(&self, sid: &str, watcher: &str, reason: &str) {
+        self.with_mut(sid, |listener| {
+            if listener.is_current(watcher) {
+                listener.ended = Some(reason.to_owned());
+            }
+        });
+    }
+
+    /// What wakes a waiter on a write to the session's board.
+    pub fn changed(&self, sid: &str) -> Arc<Notify> {
+        self.with(sid, |listener| Arc::clone(&listener.changed))
+    }
+
+    /// Counts a request of `watcher` as held open until the returned guard is released or
+    /// dropped.
+    pub fn hold<'a>(&'a self, sid: &str, watcher: &str) -> Holding<'a> {
+        self.with_mut(sid, |listener| listener.held += 1);
+        Holding {
+            listeners: self,
+            sid: sid.to_owned(),
+            watcher: watcher.to_owned(),
+            released: false,
+        }
+    }
+
     /// Wakes whoever waits for a write to the session's board.
     pub fn wake(&self, sid: &str) {
         self.with(sid, |listener| listener.changed.notify_waiters());
@@ -133,9 +172,49 @@ impl Listeners {
         read(self.lock().entry(sid.to_owned()).or_default())
     }
 
+    fn with_mut<R>(&self, sid: &str, edit: impl FnOnce(&mut Listener) -> R) -> R {
+        edit(self.lock().entry(sid.to_owned()).or_default())
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Listener>> {
         // Nothing here is left half-changed by a panic, so the registry stays usable.
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A request held open for a watcher, counted in its listener's `held`.
+///
+/// The server drops a request's handler when its client closes the connection, and with it this
+/// guard, which is how a watcher that went away while held is noticed: dropped without being
+/// released, it marks the watcher `disconnected`. It only takes the registry's own short lock,
+/// never the board lock, so dropping it never waits on a board write.
+#[must_use = "the request counts as held only while the guard lives"]
+pub(crate) struct Holding<'a> {
+    listeners: &'a Listeners,
+    sid: String,
+    watcher: String,
+    released: bool,
+}
+
+impl Holding<'_> {
+    /// Ends the hold of a request that is answered.
+    pub fn release(mut self) {
+        self.released = true;
+    }
+}
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        let gone = !self.released;
+        self.listeners.with_mut(&self.sid, |listener| {
+            listener.held = listener.held.saturating_sub(1);
+            listener.heard = Some(Instant::now());
+            if gone && listener.is_current(&self.watcher) {
+                listener
+                    .ended
+                    .get_or_insert_with(|| DISCONNECTED.to_owned());
+            }
+        });
     }
 }
 
@@ -231,10 +310,7 @@ mod tests {
     #[tokio::test]
     async fn a_write_wakes_the_waiters_of_its_session_only() {
         let (listeners, _) = registry();
-        let (mine, other) = (
-            listener_changed(&listeners, "mine"),
-            listener_changed(&listeners, "other"),
-        );
+        let (mine, other) = (listeners.changed("mine"), listeners.changed("other"));
         let (mut woken_mine, mut woken_other) =
             (Box::pin(mine.notified()), Box::pin(other.notified()));
         woken_mine.as_mut().enable();
@@ -256,7 +332,58 @@ mod tests {
             .expect("woken");
     }
 
-    fn listener_changed(listeners: &Listeners, sid: &str) -> Arc<Notify> {
-        listeners.with(sid, |listener| Arc::clone(&listener.changed))
+    #[test]
+    fn a_held_request_counts_as_listening_until_it_is_answered() {
+        let (listeners, _) = registry();
+        listeners.hear("s", "w");
+        let holding = listeners.hold("s", "w");
+        assert_eq!(listeners.with("s", |listener| listener.held), 1);
+
+        holding.release();
+        listeners.with("s", |listener| {
+            assert_eq!(listener.held, 0);
+            assert_eq!(listener.ended, None);
+        });
+        assert!(listeners.is_listening("s"));
+    }
+
+    #[test]
+    fn a_held_request_dropped_unanswered_marks_its_watcher_disconnected() {
+        let (listeners, _) = registry();
+        listeners.hear("s", "w");
+        drop(listeners.hold("s", "w"));
+        listeners.with("s", |listener| {
+            assert_eq!(listener.held, 0);
+            assert_eq!(listener.ended.as_deref(), Some("disconnected"));
+        });
+        assert!(!listeners.is_listening("s"));
+    }
+
+    #[test]
+    fn a_dropped_request_keeps_the_end_already_known_and_spares_a_newer_watcher() {
+        let (listeners, _) = registry();
+        listeners.hear("s", "w");
+        let holding = listeners.hold("s", "w");
+        listeners.end("s", "w", "handed_back");
+        drop(holding);
+        assert_eq!(
+            listeners.with("s", |listener| listener.ended.clone()),
+            Some("handed_back".into())
+        );
+
+        let old = listeners.hold("s", "w");
+        listeners.hear("s", "newer");
+        drop(old);
+        assert_eq!(listeners.with("s", |listener| listener.ended.clone()), None);
+    }
+
+    #[test]
+    fn only_the_current_watcher_ends_the_listener() {
+        let (listeners, _) = registry();
+        listeners.hear("s", "w2");
+        listeners.end("s", "w1", "error");
+        assert!(listeners.is_listening("s"));
+        listeners.end("s", "w2", "error");
+        assert!(!listeners.is_listening("s"));
     }
 }
