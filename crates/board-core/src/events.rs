@@ -1,0 +1,393 @@
+//! The event log that measures how the user's input reaches the sessions.
+//!
+//! One JSON object per line in `events.jsonl`, rotated to `events.jsonl.1` when it would grow past
+//! [`ROTATE_AFTER_BYTES`]. The Python board writes and reads the same files, so the line format and
+//! the rotation rule are the same.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+
+use jiff::Timestamp;
+use serde_json::{Map, Value};
+
+use crate::json::to_compact_text;
+use crate::time::format_millis;
+
+/// How large the log may grow before it is moved aside.
+pub const ROTATE_AFTER_BYTES: u64 = 4 * 1024 * 1024;
+
+const LOG: &str = "events.jsonl";
+const PREVIOUS_LOG: &str = "events.jsonl.1";
+
+/// An event as read back from the log.
+pub type Event = Map<String, Value>;
+
+#[derive(Debug, thiserror::Error)]
+#[error("cannot read {}: {source}", path.display())]
+pub struct ReadError {
+    path: PathBuf,
+    #[source]
+    source: io::Error,
+}
+
+#[derive(Debug)]
+pub struct EventLog {
+    state_dir: PathBuf,
+    log: PathBuf,
+    previous_log: PathBuf,
+    rotate_after_bytes: u64,
+    /// Serialises the rotation and the append, which must not interleave between threads.
+    writer: Mutex<()>,
+}
+
+impl EventLog {
+    #[must_use]
+    pub fn new(state_dir: impl Into<PathBuf>) -> Self {
+        Self::rotating_after(state_dir, ROTATE_AFTER_BYTES)
+    }
+
+    /// A log that rotates once a line would take the file past `rotate_after_bytes`.
+    #[must_use]
+    pub fn rotating_after(state_dir: impl Into<PathBuf>, rotate_after_bytes: u64) -> Self {
+        let state_dir = state_dir.into();
+        Self {
+            log: state_dir.join(LOG),
+            previous_log: state_dir.join(PREVIOUS_LOG),
+            state_dir,
+            rotate_after_bytes,
+            writer: Mutex::new(()),
+        }
+    }
+
+    /// Appends an event that happened at `at`: its `name`, then `fields` in the order given.
+    ///
+    /// An event that is about an item names it by `session`, `item` and `ref`, the reference of the
+    /// input the user handed back or requested, so every later event about the same input can be
+    /// matched to it.
+    ///
+    /// The log only measures, so a failure to write it is logged and the request it describes goes
+    /// through regardless.
+    pub fn record<'a>(
+        &self,
+        at: Timestamp,
+        name: &str,
+        fields: impl IntoIterator<Item = (&'a str, Value)>,
+    ) {
+        let mut event = Event::new();
+        event.insert("at".to_owned(), format_millis(at).into());
+        event.insert("event".to_owned(), name.into());
+        event.extend(
+            fields
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value)),
+        );
+        let line = format!("{}\n", to_compact_text(&event));
+
+        let _writing = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = self.append(&line) {
+            tracing::warn!("cannot write {}: {error}", self.log.display());
+        }
+    }
+
+    /// Every event in the log, the older generation first, in the order they were written. Lines
+    /// that are not JSON objects are skipped. A log that does not exist holds no events.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReadError`] when a log file exists but cannot be read.
+    pub fn recorded_events(&self) -> Result<Vec<Event>, ReadError> {
+        let mut events = Vec::new();
+        for path in [&self.previous_log, &self.log] {
+            let text = match fs::read_to_string(path) {
+                Ok(text) => text,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(source) => {
+                    return Err(ReadError {
+                        path: path.clone(),
+                        source,
+                    });
+                }
+            };
+            events.extend(
+                text.lines()
+                    .filter_map(|line| match serde_json::from_str(line) {
+                        Ok(Value::Object(event)) => Some(event),
+                        _ => None,
+                    }),
+            );
+        }
+        Ok(events)
+    }
+
+    fn append(&self, line: &str) -> io::Result<()> {
+        fs::create_dir_all(&self.state_dir)?;
+        let line_bytes = u64::try_from(line.len()).unwrap_or(u64::MAX);
+        if let Ok(log) = fs::metadata(&self.log)
+            && log.len().saturating_add(line_bytes) > self.rotate_after_bytes
+        {
+            fs::rename(&self.log, &self.previous_log)?;
+        }
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&self.log)?
+            .write_all(line.as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::json;
+    use tempfile::TempDir;
+    use tracing_subscriber::fmt::MakeWriter;
+
+    use super::*;
+
+    fn at() -> Timestamp {
+        Timestamp::new(1_765_782_345, 123_900_000).expect("in range")
+    }
+
+    fn log_in(directory: &TempDir) -> EventLog {
+        EventLog::new(directory.path())
+    }
+
+    fn lines(directory: &TempDir, file: &str) -> Vec<String> {
+        fs::read_to_string(directory.path().join(file))
+            .expect("log file")
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().expect("lock").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl MakeWriter<'_> for Captured {
+        type Writer = Self;
+
+        fn make_writer(&self) -> Self {
+            self.clone()
+        }
+    }
+
+    #[test]
+    fn lines_are_what_the_python_board_writes() {
+        let directory = TempDir::new().expect("directory");
+        let log = log_in(&directory);
+
+        // Python: record("handed_back", session="s-1", item=3, ref=12, kind="task", by='zażółć "q"')
+        log.record(
+            at(),
+            "handed_back",
+            [
+                ("session", json!("s-1")),
+                ("item", json!(3)),
+                ("ref", json!(12)),
+                ("kind", json!("task")),
+                ("by", json!("zażółć \"q\"")),
+            ],
+        );
+        // Python: record("deploy_requested", url=..., outcome="refused", status=400, error="nope")
+        log.record(
+            at(),
+            "deploy_requested",
+            [
+                ("url", json!("https://example.com/x")),
+                ("outcome", json!("refused")),
+                ("status", json!(400)),
+                ("error", json!("nope")),
+            ],
+        );
+
+        assert_eq!(
+            fs::read_to_string(directory.path().join("events.jsonl")).expect("log"),
+            concat!(
+                r#"{"at": "2025-12-15T07:05:45.123Z", "event": "handed_back", "session": "s-1", "item": 3, "ref": 12, "kind": "task", "by": "za\u017c\u00f3\u0142\u0107 \"q\""}"#,
+                "\n",
+                r#"{"at": "2025-12-15T07:05:45.123Z", "event": "deploy_requested", "url": "https://example.com/x", "outcome": "refused", "status": 400, "error": "nope"}"#,
+                "\n",
+            )
+        );
+    }
+
+    #[test]
+    fn the_state_directory_is_created_when_missing() {
+        let directory = TempDir::new().expect("directory");
+        let nested = directory.path().join("a").join("b");
+        EventLog::new(&nested).record(at(), "reminded", []);
+
+        assert!(nested.join("events.jsonl").is_file());
+    }
+
+    #[test]
+    fn a_full_log_moves_aside_replacing_the_previous_generation() {
+        let directory = TempDir::new().expect("directory");
+        let first =
+            to_compact_text(&json!({"at": "2025-12-15T07:05:45.123Z", "event": "a"})) + "\n";
+        let log = EventLog::rotating_after(directory.path(), 2 * first.len() as u64);
+
+        log.record(at(), "a", []);
+        log.record(at(), "a", []);
+        assert_eq!(lines(&directory, "events.jsonl").len(), 2);
+        assert!(!directory.path().join("events.jsonl.1").exists());
+
+        log.record(at(), "b", []);
+        assert_eq!(lines(&directory, "events.jsonl.1").len(), 2);
+        assert_eq!(lines(&directory, "events.jsonl").len(), 1);
+
+        log.record(at(), "c", []);
+        log.record(at(), "d", []);
+        assert!(lines(&directory, "events.jsonl.1")[0].contains(r#""event": "b""#));
+        assert!(lines(&directory, "events.jsonl")[0].contains(r#""event": "d""#));
+    }
+
+    #[test]
+    fn a_line_that_just_fits_does_not_rotate() {
+        let directory = TempDir::new().expect("directory");
+        let line = to_compact_text(&json!({"at": "2025-12-15T07:05:45.123Z", "event": "a"})) + "\n";
+        let log = EventLog::rotating_after(directory.path(), 2 * line.len() as u64);
+
+        log.record(at(), "a", []);
+        log.record(at(), "a", []);
+
+        assert!(!directory.path().join("events.jsonl.1").exists());
+    }
+
+    #[test]
+    fn events_are_read_across_both_generations_skipping_bad_lines() {
+        let directory = TempDir::new().expect("directory");
+        fs::write(
+            directory.path().join("events.jsonl.1"),
+            "{\"event\": \"old\"}\nnot json\n",
+        )
+        .expect("previous generation");
+        fs::write(
+            directory.path().join("events.jsonl"),
+            "[1, 2]\n\n\"text\"\n{\"event\": \"new\", \"n\": 1.5}\n{\"event\": \"truncated\"",
+        )
+        .expect("current generation");
+
+        let events = log_in(&directory).recorded_events().expect("readable");
+
+        assert_eq!(
+            events.into_iter().map(Value::Object).collect::<Vec<_>>(),
+            [json!({"event": "old"}), json!({"event": "new", "n": 1.5})]
+        );
+    }
+
+    #[test]
+    fn a_missing_log_holds_no_events() {
+        let directory = TempDir::new().expect("directory");
+        assert_eq!(
+            log_in(&directory).recorded_events().expect("readable"),
+            Vec::<Event>::new()
+        );
+
+        let only_previous = TempDir::new().expect("directory");
+        fs::write(
+            only_previous.path().join("events.jsonl.1"),
+            "{\"event\": \"old\"}\n",
+        )
+        .expect("previous generation");
+        assert_eq!(
+            log_in(&only_previous)
+                .recorded_events()
+                .expect("readable")
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_read_is_an_error() {
+        let directory = TempDir::new().expect("directory");
+        fs::create_dir(directory.path().join("events.jsonl"))
+            .expect("directory in place of the log");
+
+        let error = log_in(&directory)
+            .recorded_events()
+            .expect_err("a directory");
+        assert!(error.to_string().starts_with("cannot read "), "{error}");
+    }
+
+    #[test]
+    fn recorded_events_come_back_as_written() {
+        let directory = TempDir::new().expect("directory");
+        let log = log_in(&directory);
+        log.record(
+            at(),
+            "watcher_started",
+            [("session", json!("s")), ("pid", json!(7))],
+        );
+
+        let events = log.recorded_events().expect("readable");
+
+        assert_eq!(
+            Value::Object(events[0].clone()),
+            json!({"at": "2025-12-15T07:05:45.123Z", "event": "watcher_started", "session": "s", "pid": 7})
+        );
+        let keys: Vec<_> = events[0].keys().collect();
+        assert_eq!(keys, ["at", "event", "session", "pid"]);
+    }
+
+    #[test]
+    fn a_write_failure_is_logged_and_not_reported_to_the_caller() {
+        let directory = TempDir::new().expect("directory");
+        fs::create_dir(directory.path().join("events.jsonl"))
+            .expect("directory in place of the log");
+        let log = log_in(&directory);
+        let captured = Captured::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(captured.clone())
+            .with_ansi(false)
+            .finish();
+
+        tracing::subscriber::with_default(subscriber, || log.record(at(), "reminded", []));
+
+        let output = String::from_utf8(captured.0.lock().expect("lock").clone()).expect("text");
+        let path = directory.path().join("events.jsonl");
+        assert!(output.contains("WARN"), "{output}");
+        assert!(
+            output.contains(&format!("cannot write {}: ", path.display())),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn concurrent_writers_never_interleave_lines() {
+        let directory = TempDir::new().expect("directory");
+        let log = Arc::new(log_in(&directory));
+
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                let log = &log;
+                scope.spawn(move || {
+                    for n in 0..50 {
+                        log.record(
+                            at(),
+                            "delivered",
+                            [("thread", json!(thread)), ("n", json!(n))],
+                        );
+                    }
+                });
+            }
+        });
+
+        assert_eq!(log.recorded_events().expect("readable").len(), 400);
+    }
+}

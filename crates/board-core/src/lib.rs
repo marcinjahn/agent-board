@@ -2,7 +2,9 @@
 
 pub mod board;
 pub mod config;
+pub mod events;
 pub mod json;
 pub mod lifeline;
+pub mod stats;
 pub mod store;
 pub mod time;
