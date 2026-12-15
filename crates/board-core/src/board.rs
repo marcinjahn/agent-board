@@ -161,6 +161,12 @@ impl<F: Borrow<Fields>> Session<F> {
     pub fn updated_at(&self) -> Option<&str> {
         self.fields().str_field("updatedAt")
     }
+
+    /// Whether the session is a deploy hub, which takes the deploy requests of pull requests.
+    #[must_use]
+    pub fn accepts_deploy_requests(&self) -> bool {
+        self.fields().is_set("acceptsDeployRequests")
+    }
 }
 
 impl<F: BorrowMut<Fields>> Session<F> {
@@ -418,6 +424,11 @@ pub struct Presence {
     pub unwatched: bool,
 }
 
+/// An item id that is not on the board.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("no item {0} on this board")]
+pub struct NoSuchItem(pub String);
+
 /// A JSON document that is not the board of a session.
 #[derive(Debug, thiserror::Error)]
 #[error("it holds no session board")]
@@ -530,6 +541,56 @@ impl Board {
             .and_then(Value::as_object)
             .filter(|delivery| !delivery.is_empty())
             .map(Delivery::new)
+    }
+
+    /// Every delivery the board keeps, by key, in the order they were stored in.
+    pub fn stored_deliveries(&self) -> impl Iterator<Item = (&str, Delivery<&Fields>)> {
+        self.get("deliveries")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, delivery)| {
+                delivery
+                    .as_object()
+                    .map(|delivery| (key.as_str(), Delivery::new(delivery)))
+            })
+    }
+
+    /// Keeps the delivery under the key, in the place of the one kept there before.
+    pub fn set_delivery(&mut self, key: &str, delivery: Delivery) {
+        let deliveries = self
+            .0
+            .entry("deliveries")
+            .or_insert_with(|| Value::Object(Fields::new()));
+        if !deliveries.is_object() {
+            *deliveries = Value::Object(Fields::new());
+        }
+        if let Value::Object(deliveries) = deliveries {
+            deliveries.insert(key.to_owned(), Value::Object(delivery.into_fields()));
+        }
+    }
+
+    /// The watcher the session's board belongs to, as stored: the one that started last.
+    #[must_use]
+    pub fn watcher(&self) -> Option<&Value> {
+        self.get("watcher")
+    }
+
+    pub fn set_watcher(&mut self, watcher: &str) {
+        self.0.insert("watcher".to_owned(), watcher.into());
+    }
+
+    /// The watchers that were replaced by a later one, oldest first.
+    #[must_use]
+    pub fn superseded(&self) -> &[Value] {
+        self.get("superseded")
+            .and_then(Value::as_array)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub fn set_superseded(&mut self, superseded: Vec<Value>) {
+        self.0
+            .insert("superseded".to_owned(), Value::Array(superseded));
     }
 
     /// How far the input got: the delivery the board keeps for it, or a fresh one when the board

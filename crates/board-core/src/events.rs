@@ -24,6 +24,107 @@ const PREVIOUS_LOG: &str = "events.jsonl.1";
 /// An event as read back from the log.
 pub type Event = Map<String, Value>;
 
+/// An event about a write to a board, to be recorded once the board is saved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingEvent {
+    name: &'static str,
+    fields: Vec<(&'static str, Value)>,
+}
+
+impl PendingEvent {
+    #[must_use]
+    pub fn new(
+        name: &'static str,
+        fields: impl IntoIterator<Item = (&'static str, Value)>,
+    ) -> Self {
+        Self {
+            name,
+            fields: fields.into_iter().collect(),
+        }
+    }
+
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The fields in the order they are recorded in.
+    #[must_use]
+    pub fn fields(&self) -> &[(&'static str, Value)] {
+        &self.fields
+    }
+}
+
+/// The events of a write to a board, in the order they are to be recorded.
+///
+/// An operation on a board returns them rather than recording them, so that its caller records
+/// them only after it saved the board: an event must never tell of a write that did not happen.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[must_use = "the events must be recorded once the board is saved"]
+pub struct PendingEvents(Vec<PendingEvent>);
+
+impl PendingEvents {
+    pub const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn push(&mut self, event: PendingEvent) {
+        self.0.push(event);
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, PendingEvent> {
+        self.0.iter()
+    }
+
+    /// Records every event, in order, as having happened at `at`.
+    pub fn record(self, log: &EventLog, at: Timestamp) {
+        for event in self.0 {
+            log.record(at, event.name, event.fields);
+        }
+    }
+}
+
+impl From<PendingEvent> for PendingEvents {
+    fn from(event: PendingEvent) -> Self {
+        Self(vec![event])
+    }
+}
+
+impl FromIterator<PendingEvent> for PendingEvents {
+    fn from_iter<I: IntoIterator<Item = PendingEvent>>(events: I) -> Self {
+        Self(events.into_iter().collect())
+    }
+}
+
+impl Extend<PendingEvent> for PendingEvents {
+    fn extend<I: IntoIterator<Item = PendingEvent>>(&mut self, events: I) {
+        self.0.extend(events);
+    }
+}
+
+impl IntoIterator for PendingEvents {
+    type Item = PendingEvent;
+    type IntoIter = std::vec::IntoIter<PendingEvent>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a PendingEvents {
+    type Item = &'a PendingEvent;
+    type IntoIter = std::slice::Iter<'a, PendingEvent>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("cannot read {}: {source}", path.display())]
 pub struct ReadError {
@@ -323,6 +424,25 @@ mod tests {
             .recorded_events()
             .expect_err("a directory");
         assert!(error.to_string().starts_with("cannot read "), "{error}");
+    }
+
+    #[test]
+    fn pending_events_are_recorded_in_order() {
+        let directory = TempDir::new().expect("directory");
+        let log = log_in(&directory);
+        let mut events: PendingEvents =
+            PendingEvent::new("delivered", [("item", json!("a"))]).into();
+        events.push(PendingEvent::new("confirmed", [("item", json!("b"))]));
+
+        events.record(&log, at());
+
+        assert_eq!(
+            lines(&directory, "events.jsonl"),
+            [
+                r#"{"at": "2025-12-15T07:05:45.123Z", "event": "delivered", "item": "a"}"#,
+                r#"{"at": "2025-12-15T07:05:45.123Z", "event": "confirmed", "item": "b"}"#,
+            ]
+        );
     }
 
     #[test]

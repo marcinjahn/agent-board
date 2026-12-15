@@ -2,6 +2,7 @@
 
 pub mod board;
 pub mod config;
+pub mod delivery;
 pub mod events;
 pub mod json;
 pub mod lifeline;
