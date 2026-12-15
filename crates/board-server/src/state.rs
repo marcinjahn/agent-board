@@ -1,9 +1,9 @@
 //! What every request shares, and the lock that serialises the work on the boards.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use board_core::board::{Board, Fields, Presence};
+use board_core::board::{Board, Fields, Input, Presence};
 use board_core::config::Config;
 use board_core::deploy::{Deploys, HubPresence};
 use board_core::events::{EventLog, PendingEvents};
@@ -28,6 +28,8 @@ pub(crate) struct AppState {
 struct Boards {
     store: Store,
     unreadable: UnreadableLog,
+    /// The inputs the user was reminded of, so each is announced once.
+    reminded: HashSet<(String, Input)>,
 }
 
 impl AppState {
@@ -37,6 +39,7 @@ impl AppState {
             boards: Mutex::new(Boards {
                 store: Store::new(&config.state_dir),
                 unreadable: UnreadableLog::default(),
+                reminded: HashSet::new(),
             }),
             listeners: Listeners::new(config.unwatched_after),
             shutdown,
@@ -125,7 +128,7 @@ impl Locked<'_> {
         let file = self.boards.store.board_file(&unreadable.sid);
         self.boards
             .unreadable
-            .report(&unreadable.sid, &unreadable.reason, || {
+            .report(&unreadable.sid, Use::Read, &unreadable.reason, || {
                 format!("cannot read {}: {}", file.display(), unreadable.reason)
             });
     }
@@ -134,14 +137,42 @@ impl Locked<'_> {
     pub fn report_unshowable(&mut self, sid: &str, error: &StoreError) {
         let reason = error.to_string();
         let details = chain(error);
-        self.boards.unreadable.report(sid, &reason, || {
+        self.boards.unreadable.report(sid, Use::Read, &reason, || {
             format!("cannot show the board of session {sid}:\n{details}")
         });
     }
 
     /// Notes that the board of the session can be read again, so a later failure is logged anew.
     pub fn forget_unreadable(&mut self, sid: &str) {
-        self.boards.unreadable.clear(sid);
+        self.boards.unreadable.clear(sid, Use::Read);
+    }
+
+    /// Logs why a board that was read could not be checked for overdue input, as
+    /// `report_unreadable` does.
+    pub fn report_uncheckable(&mut self, sid: &str, error: &dyn std::error::Error) {
+        let reason = error.to_string();
+        let details = chain(error);
+        self.boards
+            .unreadable
+            .report(sid, Use::Remind, &reason, || {
+                format!("cannot check the board of session {sid} for overdue input:\n{details}")
+            });
+    }
+
+    /// Notes that the board of the session can be checked again, so a later failure is logged
+    /// anew.
+    pub fn forget_uncheckable(&mut self, sid: &str) {
+        self.boards.unreadable.clear(sid, Use::Remind);
+    }
+
+    pub fn was_reminded(&self, sid: &str, input: &Input) -> bool {
+        self.boards
+            .reminded
+            .contains(&(sid.to_owned(), input.clone()))
+    }
+
+    pub fn note_reminded(&mut self, sid: &str, input: Input) {
+        self.boards.reminded.insert((sid.to_owned(), input));
     }
 
     /// Writes the board of a session and wakes whoever waits for it to change.
@@ -208,20 +239,31 @@ impl Locked<'_> {
     }
 }
 
-/// Why each unreadable board could not be read or shown, as last logged, so a board is logged
-/// once and not on every look at it.
+/// What a board is looked at for, which is logged apart: a board that is read well may still be
+/// unfit for another use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Use {
+    /// To read it and to show it.
+    Read,
+    /// To check it for overdue input.
+    Remind,
+}
+
+/// Why each board could not be put to each use, as last logged, so a board is logged once and not
+/// on every look at it.
 #[derive(Debug, Default)]
-struct UnreadableLog(HashMap<String, String>);
+struct UnreadableLog(HashMap<(String, Use), String>);
 
 impl UnreadableLog {
-    fn report(&mut self, sid: &str, reason: &str, message: impl FnOnce() -> String) {
-        if self.0.get(sid).is_none_or(|logged| logged != reason) {
-            self.0.insert(sid.to_owned(), reason.to_owned());
+    fn report(&mut self, sid: &str, purpose: Use, reason: &str, message: impl FnOnce() -> String) {
+        let key = (sid.to_owned(), purpose);
+        if self.0.get(&key).is_none_or(|logged| logged != reason) {
+            self.0.insert(key, reason.to_owned());
             tracing::warn!("{}", message());
         }
     }
 
-    fn clear(&mut self, sid: &str) {
-        self.0.remove(sid);
+    fn clear(&mut self, sid: &str, purpose: Use) {
+        self.0.remove(&(sid.to_owned(), purpose));
     }
 }

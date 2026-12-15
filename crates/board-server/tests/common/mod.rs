@@ -4,6 +4,7 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -57,6 +58,18 @@ impl Harness {
     }
 
     pub fn with_config(adjust: impl FnOnce(&mut Config)) -> Self {
+        Self::build(adjust, App::new)
+    }
+
+    /// A board whose desktop notifications are shown by `program`.
+    pub fn with_notify_program(
+        adjust: impl FnOnce(&mut Config),
+        program: impl Into<OsString>,
+    ) -> Self {
+        Self::build(adjust, |config| App::with_notify_program(config, program))
+    }
+
+    fn build(adjust: impl FnOnce(&mut Config), app: impl FnOnce(Config) -> App) -> Self {
         let dir = tempfile::tempdir().expect("a temporary state directory");
         let mut config = Config {
             state_dir: dir.path().to_owned(),
@@ -67,10 +80,9 @@ impl Harness {
             remind_after: None,
         };
         adjust(&mut config);
-        let app = App::new(config);
         Self {
             dir,
-            app,
+            app: app(config),
             port: PORT,
         }
     }

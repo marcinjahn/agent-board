@@ -186,6 +186,12 @@ impl<F: BorrowMut<Fields>> Session<F> {
 }
 
 impl<F: Borrow<Fields>> User<F> {
+    /// When the user handed the input back, as the board stores it.
+    #[must_use]
+    pub fn at(&self) -> Option<&str> {
+        self.fields().str_field("at")
+    }
+
     #[must_use]
     pub fn seq(&self) -> Option<i64> {
         self.fields().int_field("seq")
@@ -310,7 +316,7 @@ impl<F: BorrowMut<Fields>> Item<F> {
 }
 
 /// What kind of input an item holds for its session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InputKind {
     /// A deploy the user requested.
     Request,
@@ -329,7 +335,7 @@ impl InputKind {
 }
 
 /// Something the user handed back or requested, which an item holds for its session.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Input {
     pub item: String,
     pub kind: InputKind,

@@ -90,6 +90,12 @@ impl Listeners {
         self.is_unwatched_at(sid, Instant::now())
     }
 
+    /// How long the session has gone without a watcher being heard, which counts from the start
+    /// of the server for one that never was.
+    pub fn unheard_for(&self, sid: &str) -> Duration {
+        self.unheard_for_at(sid, Instant::now())
+    }
+
     /// Whether the session's hub is between two watchers: the last one ended, other than by a
     /// signal, not long ago, and `is_live` says the session still runs. The probe is only made
     /// when the rest holds.
@@ -154,6 +160,12 @@ impl Listeners {
             let heard = listener.heard.unwrap_or(self.started);
             !listener.is_listening(now)
                 && now.saturating_duration_since(heard) > self.unwatched_after
+        })
+    }
+
+    fn unheard_for_at(&self, sid: &str, now: Instant) -> Duration {
+        self.with(sid, |listener| {
+            now.saturating_duration_since(listener.heard.unwrap_or(self.started))
         })
     }
 
@@ -274,6 +286,21 @@ mod tests {
         assert!(
             !listeners.is_unwatched_at("s", started + secs(1000)),
             "listening is watched"
+        );
+    }
+
+    #[test]
+    fn the_time_unheard_counts_from_the_last_watcher_or_else_from_the_start() {
+        let (listeners, started) = registry();
+        assert_eq!(listeners.unheard_for_at("s", started + secs(7)), secs(7));
+
+        hear(&listeners, "s", |listener| {
+            listener.heard = Some(started + secs(100));
+        });
+        assert_eq!(listeners.unheard_for_at("s", started + secs(130)), secs(30));
+        assert_eq!(
+            listeners.unheard_for_at("other", started + secs(130)),
+            secs(130)
         );
     }
 

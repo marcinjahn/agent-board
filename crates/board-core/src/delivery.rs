@@ -132,11 +132,35 @@ impl<F: Borrow<Fields>> Delivery<F> {
     pub fn how_seen(&self) -> Option<Seen> {
         if self.count() != 0 {
             Some(Seen::Watcher)
-        } else if self.get("shown").is_some_and(is_truthy) {
+        } else if self.shown() {
             Some(Seen::Show)
         } else {
             None
         }
+    }
+
+    /// Whether `sb show` printed the input.
+    fn shown(&self) -> bool {
+        self.get("shown").is_some_and(is_truthy)
+    }
+
+    /// Whether the input may not have reached the session: no watcher and no `sb show` had it,
+    /// or its only report went to a watcher that never said how it ended while the session has
+    /// had no watcher for `remind_after` since, as when that watcher was killed with the reply
+    /// in hand. `unheard_for` tells how long that is, and is only asked when it matters.
+    #[must_use]
+    pub fn may_be_unseen(
+        &self,
+        remind_after: Duration,
+        unheard_for: impl FnOnce() -> Duration,
+    ) -> bool {
+        if self.shown() {
+            return false;
+        }
+        if self.count() == 0 {
+            return true;
+        }
+        self.count() == 1 && self.outcome().is_none() && unheard_for() >= remind_after
     }
 }
 
@@ -303,6 +327,21 @@ pub fn watcher_started(sid: &str, watcher: &str, pid: Option<&Value>) -> Pending
             ("session", sid.into()),
             ("watcher", watcher.into()),
             ("pid", pid.cloned().unwrap_or(Value::Null)),
+        ],
+    )
+}
+
+/// The event of the user being reminded on the desktop of an input that its session may not have
+/// seen.
+#[must_use]
+pub fn reminded(sid: &str, input: &Input) -> PendingEvent {
+    PendingEvent::new(
+        "reminded",
+        [
+            ("session", sid.into()),
+            ("item", input.item.as_str().into()),
+            ("ref", reference(input.reference)),
+            ("input", input.kind.as_str().into()),
         ],
     )
 }
@@ -1279,6 +1318,48 @@ mod tests {
         assert_eq!(
             hand_back(&mut board, "s1", "missing", Fields::new(), "t", 4),
             Err(NoSuchItem("missing".into()))
+        );
+    }
+
+    #[test]
+    fn an_input_may_be_unseen_until_a_watcher_or_show_had_it() {
+        let after = Duration::from_secs(180);
+        let never = || -> Duration { panic!("asked how long the session went unheard") };
+        let unheard = |seconds| move || Duration::from_secs(seconds);
+
+        assert!(delivery(json!({"count": 0})).may_be_unseen(after, never));
+        assert!(!delivery(json!({"count": 0, "shown": true})).may_be_unseen(after, never));
+        assert!(!delivery(json!({"count": 2})).may_be_unseen(after, never));
+
+        let reported_once = delivery(json!({"count": 1}));
+        assert!(!reported_once.may_be_unseen(after, unheard(179)));
+        assert!(reported_once.may_be_unseen(after, unheard(180)));
+        assert!(
+            !delivery(json!({"count": 1, "shown": true})).may_be_unseen(after, unheard(999)),
+            "shown wins over a silent watcher"
+        );
+        assert!(
+            !delivery(json!({"count": 1, "outcome": "lost"})).may_be_unseen(after, unheard(999))
+        );
+    }
+
+    #[test]
+    fn a_reminder_names_the_input_like_every_other_event_about_one() {
+        let input = Input {
+            item: "pick".to_owned(),
+            kind: InputKind::HandBack,
+            reference: Some(7),
+        };
+        let event = reminded("s", &input);
+        assert_eq!(event.name(), "reminded");
+        assert_eq!(
+            event.fields(),
+            [
+                ("session", json!("s")),
+                ("item", json!("pick")),
+                ("ref", json!(7)),
+                ("input", json!("hand_back")),
+            ]
         );
     }
 }
