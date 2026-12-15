@@ -121,15 +121,19 @@ To go back to the Python server:
 
 ```sh
 cd ~/code-private/claude-code-board
-rm -rf .bin target
-bin/session-board stop
+mv .bin .bin-rollback
+rm -rf target
+.bin-rollback/session-board stop
+rm -rf .bin-rollback
 jj new 1c536224a332f317406fdcafb3bbcab0ec340701
 ```
 
-`.bin/` and `target/` go before the server stops, because the first commit has no ignore rule for them,
-and with `.bin/` already gone a watcher that loses the server cannot restart the Rust one through
-`bin/board-server`. The hook and skill-text paths that `install` wrote exist in both versions, and the
-next `bin/session-board` command starts the Python server on the state directory the Rust server used.
+`.bin/` is moved aside, not deleted, so that the binary, which the shims can no longer reach, can still
+stop the server it runs. With `.bin/` out of the way, a watcher that loses the server cannot restart the
+Rust one through `bin/board-server`. `.bin-rollback/` and `target/` are removed before the workspace
+moves, because the first commit has no ignore rule for them. The hook and skill-text paths that
+`install` wrote exist in both versions, and the next `bin/session-board` command starts the Python
+server on the state directory the Rust server used.
 
 To go all the way back to the original setup:
 
