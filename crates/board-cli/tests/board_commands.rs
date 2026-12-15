@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -17,7 +18,7 @@ use common::{Board, Output};
 use serde_json::Value;
 use tempfile::TempDir;
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const DAY: Duration = Duration::from_hours(24);
 
 /// The exit status and the output of a run, with what differs from run to run replaced.
 fn report(board: &Board, output: &Output) -> String {
@@ -130,7 +131,7 @@ fn fields_that_are_not_a_json_object_are_refused() {
         (&["item", "s1", "a"], "{} {}"),
     ] {
         let output = board.sb_with(args, stdin, &[]);
-        runs += &format!("{args:?} < {stdin:?}\n{}\n", report(&board, &output));
+        let _ = write!(runs, "{args:?} < {stdin:?}\n{}\n", report(&board, &output));
     }
 
     insta::assert_snapshot!(runs);
@@ -193,7 +194,7 @@ fn done_relays_what_the_server_refuses() {
         &["done", "missing", "rotate-key"],
     ] {
         let output = board.sb(args);
-        runs += &format!("{args:?}\n{}\n", report(&board, &output));
+        let _ = write!(runs, "{args:?}\n{}\n", report(&board, &output));
     }
 
     insta::assert_snapshot!(runs);
@@ -220,7 +221,7 @@ fn a_command_without_what_it_needs_prints_its_usage() {
         &["stats", "a b"],
     ] {
         let output = board.sb(args);
-        runs += &format!("{args:?}\n{}\n", report(&board, &output));
+        let _ = write!(runs, "{args:?}\n{}\n", report(&board, &output));
     }
 
     insta::assert_snapshot!(runs);
@@ -263,7 +264,7 @@ fn sb_without_terminal(board: &Board, args: &[&str], extra_env: &[(&str, &str)])
     command
         .args(["-f", "sh", "-c", SCRIPT, "sh"])
         .arg(scratch.path())
-        .arg(board.checkout().join(".bin/session-board"))
+        .arg(board.entry())
         .args(args)
         .env_clear()
         .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
@@ -498,7 +499,7 @@ fn relink_fails_like_jq_on_hook_input_that_is_not_an_object() {
 
     for stdin in ["not json", "[1]", "\"s1\""] {
         let output = relink(&board, stdin, HOST_PID);
-        runs += &format!("{stdin}\n{}\n", report(&board, &output));
+        let _ = write!(runs, "{stdin}\n{}\n", report(&board, &output));
     }
 
     insta::assert_snapshot!(runs);

@@ -1,5 +1,5 @@
 //! A fake checkout with its own board server endpoint, and the `session-board` binary run inside
-//! it. Every board gets a free port, a state directory and a home directory of its own, so none of
+//! it through the checkout's `bin/session-board` shim, as sessions run it. Every board gets a free port, a state directory and a home directory of its own, so none of
 //! them can reach a board that is in use.
 
 #![allow(dead_code, reason = "each test file uses its own part of the harness")]
@@ -77,6 +77,11 @@ impl Board {
         self.home.path()
     }
 
+    /// The checkout's `bin/session-board`, which every run of the binary goes through.
+    pub fn entry(&self) -> PathBuf {
+        self.checkout().join("bin/session-board")
+    }
+
     pub fn state_file(&self, name: &str) -> PathBuf {
         self.state().join(name)
     }
@@ -103,7 +108,7 @@ impl Board {
 
     /// The binary with the board's environment, for a test that runs it in the background.
     pub fn command(&self, args: &[&str]) -> std::process::Command {
-        let mut command = std::process::Command::new(self.checkout().join(".bin/session-board"));
+        let mut command = std::process::Command::new(self.entry());
         command
             .args(args)
             .env_clear()
