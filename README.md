@@ -10,11 +10,12 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `SKILL.md`: the `board` skill, which tells agents how to use the board.
 - `board.html`: the page the server serves.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
-- `bin/session-board`: the bash CLI that agents and hooks call; it starts the server when it is not running.
+- `bin/session-board`: a shim that runs `.bin/session-board`, the CLI that agents and hooks call; it
+  starts the server when it is not running.
 - `bin/board-server`: a shim that runs `.bin/session-board serve`.
 - `crates/`: the Cargo workspace that builds the `session-board` binary: `board-core` (the board's
-  model and storage), `board-server` (the HTTP server) and `board-cli` (the executable, with the
-  `serve` and `install` subcommands).
+  model and storage), `board-server` (the HTTP server) and `board-cli` (the executable: it builds
+  the one `session-board` binary, with every `sb` subcommand as well as `serve` and `install`).
 - `scripts/build`: builds the binary and places it at `.bin/session-board`.
 - `scripts/parity-gate`: runs the Python suite in `tests/` against the built binary.
 - `scripts/bootstrap-manifest`: prints the checksums of the first commit's files, which `install`
@@ -28,7 +29,8 @@ This repository is the `board` skill, and also the server and the tools that bui
 On the host:
 
 - `rustup`, which installs the pinned toolchain from `rust-toolchain.toml` on the first build.
-- `curl`, `jq`, `flock` and `setsid`, which `bin/session-board` uses.
+- `setsid`, which the board uses to start the server and lifelines detached.
+- `curl`, `jq` and `flock`, needed only to roll back to the Python and bash board.
 - `jj`, for the update procedure below.
 - Python 3, for the test suite in `tests/`.
 
