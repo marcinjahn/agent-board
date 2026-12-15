@@ -14,7 +14,10 @@ fn main() -> ExitCode {
         Err(failure) => return report(&failure),
     };
     match command {
-        Command::Serve { .. } => commands::serve::run(),
+        Command::Serve { .. } => match commands::serve::ensure_not_running() {
+            Ok(()) => commands::serve::run(),
+            Err(failure) => report(&failure),
+        },
         Command::Install => match run_install() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

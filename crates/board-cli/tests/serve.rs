@@ -236,15 +236,17 @@ fn a_lock_held_the_way_the_python_server_holds_it_keeps_the_server_out() {
 
 #[test]
 fn a_taken_port_ends_the_server_with_the_reason_as_its_last_line() {
-    let taken = Server::start();
+    // Not a board server: one on the port is reported by the check `serve` makes first.
+    let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port");
+    let port = taken.local_addr().expect("a bound address").port();
     let state = tempfile::tempdir().expect("state directory");
     let home = tempfile::tempdir().expect("home directory");
 
-    let exit = run_to_exit(command(state.path(), taken.port, home.path()));
+    let exit = run_to_exit(command(state.path(), port, home.path()));
 
     assert_eq!(exit.status.code(), Some(1));
     assert_eq!(exit.stdout, "", "no banner");
-    let message = format!("board-server: cannot listen on 127.0.0.1:{}: ", taken.port);
+    let message = format!("board-server: cannot listen on 127.0.0.1:{port}: ");
     assert!(
         last_line(&exit.stderr).starts_with(&message),
         "{}",

@@ -1,0 +1,6 @@
+---
+source: crates/board-cli/tests/autostart.rs
+expression: board.redact(&output.stderr)
+---
+session-board: the board server did not start on port [port]: setsid: failed to execute [checkout]/bin/board-server: No such file or directory
+session-board: if the port is taken, or another board server on another port uses [state], set SESSION_BOARD_PORT for the sessions and the keybind alike
