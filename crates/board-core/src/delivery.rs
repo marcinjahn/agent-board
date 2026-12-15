@@ -1116,7 +1116,7 @@ mod tests {
 
         assert!(take_over(&mut board, "w1"));
         assert_eq!(board.watcher(), Some(&json!("w1")));
-        assert_eq!(board.superseded(), []);
+        assert_eq!(board.superseded(), Vec::<Value>::new());
         assert!(!take_over(&mut board, "w1"));
 
         assert!(take_over(&mut board, "w2"));

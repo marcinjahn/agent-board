@@ -127,6 +127,11 @@ macro_rules! object_view {
                     .entry(key.to_owned())
                     .or_insert_with(|| value.into());
             }
+
+            /// Removes a field, which leaves the others in their order.
+            pub fn remove(&mut self, key: &str) {
+                self.fields_mut().shift_remove(key);
+            }
         }
     };
 }
@@ -167,6 +172,11 @@ impl<F: Borrow<Fields>> Session<F> {
     pub fn accepts_deploy_requests(&self) -> bool {
         self.fields().is_set("acceptsDeployRequests")
     }
+
+    #[must_use]
+    pub fn is_archived(&self) -> bool {
+        self.fields().is_set("archived")
+    }
 }
 
 impl<F: BorrowMut<Fields>> Session<F> {
@@ -196,6 +206,11 @@ impl<F: Borrow<Fields>> Item<F> {
     #[must_use]
     pub fn kind(&self) -> Option<&str> {
         self.fields().str_field("kind")
+    }
+
+    #[must_use]
+    pub fn url(&self) -> Option<&str> {
+        self.fields().str_field("url")
     }
 
     #[must_use]
