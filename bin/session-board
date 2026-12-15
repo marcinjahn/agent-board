@@ -1,0 +1,726 @@
+#!/usr/bin/env bash
+# Local glue for the session-board skill.
+#
+#   session <sid> [json]    create a session's board, or change fields of the session
+#   item <sid> <id> [json]  add an item to a session's board, or change fields of the item
+#   show <sid>              print a session's board, with what the user handed back
+#   done <sid> <id> [note]  mark an action on any session's board as done, for an agent the user
+#                           gave that task to; the note says in one line what was done
+#   watch <sid>             block until the user hands something back or requests a deployment
+#   stats [sid]             summarise from the event log how fast the user's input reached the
+#                           sessions and why watchers ended, for all sessions or one
+#   start                   start the board server unless it runs, and print its address
+#   stop                    stop the board server
+#   serve                   run the board server in the foreground
+#   toggle                  open or close the board of the session in view (focused workspace or shown scratchpad)
+#   relink                  SessionStart hook: tie a resumed session's board to its new terminal
+#   ended                   SessionEnd hook: take the session off the board's tabs
+#
+# [json] is a JSON object, read from stdin when left out.
+#
+# One board server (bin/board-server) holds the boards of all sessions. Every command here
+# starts it when it is not running, so it runs wherever it was first needed: on the host, or
+# inside an agent-cage, whose ports are the host's. `toggle` runs on the host, from an umbriel
+# keybind, and is the only thing that opens the window. `relink` and `ended` read the hook's JSON
+# from stdin.
+
+set -euo pipefail
+
+SKILL_DIR=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+SERVER="$SKILL_DIR/bin/board-server"
+STATE_DIR=${SESSION_BOARD_STATE:-$HOME/.claude/session-board}
+PORT=${SESSION_BOARD_PORT:-7433}
+BASE="http://127.0.0.1:$PORT"
+SERVER_START_SECONDS=5
+# The server log keeps the runs of the server since it last reached this size, and the runs
+# before that in one previous generation.
+SERVER_LOG_MAX_BYTES=$((1024 * 1024))
+REQUEST_SECONDS=10
+JSON_REQUEST=(curl -s --fail-with-body -H 'Content-Type: application/json' --data-binary @-)
+# How long the watcher asks the server to hold its request open while there is nothing to report.
+# The server allows up to 30.
+WATCH_WAIT_SECONDS=25
+# The pauses before each new try after a request of the watcher failed in a way that may pass: no
+# answer, or a server error. They outlast a server restart, and a board file being rewritten by
+# hand, by far; a server still failing after them is not going to recover by itself.
+WATCH_RETRY_SECONDS=(1 2 4 8 15 30)
+# A watcher keeps the answer to its request in a directory of its own, and marks it at every
+# request, at most a little over WATCH_WAIT_SECONDS apart. One left unmarked for this long belongs
+# to a watcher that was killed before it could remove it.
+WATCH_DIR_STALE_MINUTES=60
+LIFELINE_POLL_SECONDS=2
+# The server asks a lifeline's lock for an instant at a time; a new holder waits that out.
+LIFELINE_LOCK_SECONDS=5
+ZEN_FLATPAK=app.zen_browser.zen
+# Board windows run as their own Zen instance under this Wayland app id, apart from the user's Zen.
+APP_ID=${SESSION_BOARD_APP_ID:-session-board}
+PROFILE_NAME=board
+SESSION_MAX_AGE_DAYS=30
+# Starting Zen takes far longer than opening a window in a running one, so the board's Zen is
+# kept running by a blank window. The umbriel config parks windows with this title in a
+# scratchpad that is never shown.
+KEEPALIVE_TITLE="Session board keep-alive"
+KEEPALIVE_APPEAR_SECONDS=15
+# Share of the screen width the session's terminal keeps while its board is open. The umbriel
+# config opens the board as a column of the remaining width.
+TERMINAL_EXTENT=0.75
+
+die() {
+  echo "session-board: $*" >&2
+  exit 1
+}
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+valid_id() { [[ ${1:-} =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]]; }
+
+# ---- board server ------------------------------------------------------------------------
+
+server_running() {
+  [ "$(curl -fsS -m 2 "$BASE/health" 2>/dev/null | jq -r '.service? // empty' 2>/dev/null)" = session-board ]
+}
+
+run_server() {
+  SESSION_BOARD_STATE="$STATE_DIR" SESSION_BOARD_PORT="$PORT" "$@"
+}
+
+ensure_server() {
+  local deadline=$((SECONDS + SERVER_START_SECONDS))
+  server_running && return
+  mkdir -p "$STATE_DIR"
+  rotate_server_log
+  run_server setsid -f "$SERVER" >>"$STATE_DIR/server.log" 2>&1
+  until server_running; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "session-board: the board server did not start on port $PORT: $(tail -n1 "$STATE_DIR/server.log")" >&2
+      echo "session-board: if the port is taken, or another board server on another port uses $STATE_DIR," \
+        "set SESSION_BOARD_PORT for the sessions and the keybind alike" >&2
+      return 1
+    fi
+    sleep 0.2
+  done
+}
+
+rotate_server_log() {
+  local log="$STATE_DIR/server.log"
+  if [ -f "$log" ] && [ "$(stat -c %s "$log")" -ge "$SERVER_LOG_MAX_BYTES" ]; then
+    mv -f "$log" "$log.1"
+  fi
+}
+
+# request <method> <path> [json]: prints the server's answer, or else the error it gave and fails.
+request() {
+  local method=$1 path=$2 body=${3:-{\}} reply status
+  ensure_server || {
+    echo "the board server did not start on port $PORT"
+    return 1
+  }
+  if reply=$("${JSON_REQUEST[@]}" -m "$REQUEST_SECONDS" -X "$method" "$BASE/api/$path" <<<"$body"); then
+    printf '%s\n' "$reply"
+  else
+    status=$?
+    why_failed "$status" "$reply"
+    return 1
+  fi
+}
+
+# why_failed <curl exit status> <reply>: prints the error the server gave, or that it gave none.
+why_failed() {
+  local error
+  error=$(jq -r '.error? // empty' <<<"$2" 2>/dev/null) || error=""
+  echo "${error:-the board server did not answer (curl exit $1)}"
+}
+
+# api <method> <path> [json]: prints the server's answer, or fails with the error it gave.
+api() {
+  local reply
+  reply=$(request "$@") || die "$reply"
+  printf '%s\n' "$reply"
+}
+
+json_argument() {
+  local json=${1:-$(cat)}
+  jq -ce 'objects' <<<"$json" 2>/dev/null || die "expected a JSON object, as an argument or on stdin"
+}
+
+cmd_start() {
+  ensure_server
+  echo "$BASE/"
+}
+
+cmd_stop() {
+  server_running || return 0
+  curl -fsS -m 5 -o /dev/null -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/shutdown"
+}
+
+cmd_serve() {
+  server_running && die "the board server already runs at $BASE/"
+  mkdir -p "$STATE_DIR"
+  run_server exec "$SERVER"
+}
+
+# ---- liveness ----------------------------------------------------------------------------
+#
+# The board's tabs hold a session only while its Claude Code runs. One small process per session
+# holds a lock on the session's lifeline file for exactly that long, and the server asks the lock.
+# A lock is seen from the host and from every agent-cage alike, which a process id is not, and
+# the kernel drops it however the holder dies. SESSION_BOARD_LIFELINE=off is for a caller that is
+# no session, such as a script or a test run under some Claude Code: its commands then mark no
+# session as running.
+
+lifeline_file() { echo "$STATE_DIR/lifelines/$1"; }
+
+# The Claude Code process this runs under, as a tool command or as a hook.
+claude_pid() {
+  local pid=$$
+  while [ "${pid:-0}" -gt 1 ]; do
+    if [ "$(ps -o comm= -p "$pid")" = claude ]; then
+      echo "$pid"
+      return
+    fi
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ') || break
+  done
+  [ -n "${CLAUDE_PID:-}" ] && echo "$CLAUDE_PID"
+}
+
+lifeline_held() {
+  local file
+  file=$(lifeline_file "$1")
+  [ -e "$file" ] && ! flock -sn "$file" true
+}
+
+# Every write to a board passes through here, so a session whose lifeline was lost gets a new one.
+keep_alive() {
+  local sid=$1 pid
+  [ "${SESSION_BOARD_LIFELINE:-on}" = off ] && return
+  lifeline_held "$sid" && return
+  pid=$(claude_pid) || return 0
+  setsid -f "$SKILL_DIR/bin/session-board" lifeline "$sid" "$pid" </dev/null >/dev/null 2>&1
+}
+
+# Holds the lifeline until the session's Claude Code exits or the lifeline is taken away, which
+# `ended` does by removing the file.
+cmd_lifeline() {
+  local sid=${1:-} pid=${2:-} file
+  { valid_id "$sid" && [[ $pid =~ ^[0-9]+$ ]]; } || die "usage: session-board lifeline <session-id> <claude-pid>"
+  file=$(lifeline_file "$sid")
+  # Not `mkdir -p`: a state directory that was removed since the command that started this
+  # lifeline is not to come back, with a lifeline in it that nobody asks.
+  mkdir "${file%/*}" 2>/dev/null || [ -d "${file%/*}" ] || return 0
+  exec 9>>"$file"
+  flock -w "$LIFELINE_LOCK_SECONDS" 9 || return 0
+  while kill -0 "$pid" 2>/dev/null && [ "$file" -ef "/proc/$$/fd/9" ]; do
+    sleep "$LIFELINE_POLL_SECONDS"
+  done
+  if [ "$file" -ef "/proc/$$/fd/9" ]; then
+    rm -f "$file"
+  fi
+}
+
+# The session id stays with the conversation, so a session that ended may come back: `relink`
+# gives a resumed one its lifeline again.
+cmd_ended() {
+  local sid
+  sid=$(jq -r '.session_id // empty')
+  valid_id "$sid" || return 0
+  rm -f "$(lifeline_file "$sid")"
+}
+
+# ---- session side ------------------------------------------------------------------------
+
+cmd_session() {
+  local sid=${1:-} fields
+  valid_id "$sid" || die "usage: session-board session <session-id> [json]"
+  fields=$(json_argument "${2:-}")
+  api PATCH "sessions/$sid" "$fields" >/dev/null
+  keep_alive "$sid"
+  [ -f "$STATE_DIR/sessions/$sid.json" ] || register "$sid"
+}
+
+cmd_item() {
+  local sid=${1:-} id=${2:-} fields
+  { valid_id "$sid" && valid_id "$id"; } || die "usage: session-board item <session-id> <item-id> [json]"
+  fields=$(json_argument "${3:-}")
+  api PATCH "sessions/$sid/items/$id" "$fields" >/dev/null
+  keep_alive "$sid"
+}
+
+# Run by the agent that did the task, which need not be the session of the board: it only hands
+# the action back, as the user's tick on the page does, and that session checks and closes it.
+cmd_done() {
+  local sid=${1:-} id=${2:-} note=${3:-}
+  { valid_id "$sid" && valid_id "$id"; } || die "usage: session-board done <session-id> <item-id> [note]"
+  api POST "sessions/$sid/items/$id/done" "$(jq -nc --arg note "$note" '{note: $note}')" >/dev/null
+  echo "$id is marked done on the board; its session checks it and closes it"
+}
+
+cmd_show() {
+  local sid=${1:-} board
+  valid_id "$sid" || die "usage: session-board show <session-id>"
+  board=$(api POST "sessions/$sid/shown")
+  jq . <<<"$board"
+}
+
+# Ends as soon as the user hands something back or requests a deployment, with one line per
+# item. The server holds the watcher's request open until then, and reports an item again to a
+# later watcher while the session has not confirmed it by writing to the item. Starting a watcher
+# ends any older one of the session, which then says so in its one line of output. A request that
+# fails in a way that may pass is tried again, a few times, before the watcher ends with the error.
+cmd_watch() {
+  local sid=${1:-} watcher ask input reason failures=0
+  valid_id "$sid" || die "usage: session-board watch <session-id>"
+  keep_alive "$sid"
+  watcher=$(</proc/sys/kernel/random/uuid)
+  start_watch_report "$sid" "$watcher"
+  # Sent until a request gets through: the server takes a start of this watcher only once, and
+  # never after a newer watcher replaced it.
+  ask="{\"watcher\": \"$watcher\", \"wait\": $WATCH_WAIT_SECONDS, \"start\": true, \"pid\": $$}"
+  while :; do
+    if ! held_request "sessions/$sid/input" "$ask"; then
+      if [ "$watch_failure" = transient ] && [ "$failures" -lt ${#WATCH_RETRY_SECONDS[@]} ]; then
+        interruptible sleep "${WATCH_RETRY_SECONDS[failures]}"
+        failures=$((failures + 1))
+        continue
+      fi
+      [ "$failures" -eq 0 ] || watch_reply="$watch_reply (tried $((failures + 1)) times)"
+      watch_end=(error "$watch_reply")
+      die "$watch_reply"
+    fi
+    failures=0
+    input=$watch_reply
+    ask="{\"watcher\": \"$watcher\", \"wait\": $WATCH_WAIT_SECONDS}"
+    case $(jq -r '
+      if .superseded then "superseded"
+      elif .handedBack != [] then "handed_back"
+      elif .requests != [] then "requested"
+      elif .watching == 0 then "nothing_left"
+      else "held" end' <<<"$input") in
+    superseded)
+      echo "superseded by a newer watcher"
+      watch_end=(superseded "")
+      return
+      ;;
+    handed_back | requested)
+      jq -r '
+        def done_by: if .by == "agent" then " by an agent" + (if .note then " \(.note | tojson)" else "" end) else "" end;
+        .handedBack[] | "\(.id): \(if .done then "done" + done_by else "answer \(.answer | tojson)" end)"' <<<"$input"
+      jq -r '.requests[] | "\(.id): requested \(.url)"' <<<"$input"
+      reason=$(jq -r 'if .handedBack == [] then "requested" else "handed_back" end' <<<"$input")
+      watch_end=("$reason" "$(jq -r '[(.handedBack + .requests)[].id] | join(", ")' <<<"$input")")
+      return
+      ;;
+    nothing_left)
+      echo "nothing left to watch"
+      watch_end=(nothing_left "")
+      return
+      ;;
+    esac
+  done
+}
+
+# Bash handles a signal only once the command it waits for has ended, except in `wait`. So what
+# the watcher spends its time in runs in the background, and a signal ends the watcher at once
+# instead of after the request it holds. This only works in the watcher's own shell, not in a
+# command substitution, which the signal does not reach.
+watch_child=""
+
+interruptible() {
+  local status=0
+  # A background command reads from /dev/null unless it is given its input. It gets none of the
+  # watcher's output, so that it cannot hold that open if the watcher is killed.
+  "$@" <&0 >/dev/null 2>&1 &
+  watch_child=$!
+  wait "$watch_child" || status=$?
+  watch_child=""
+  return "$status"
+}
+
+# held_request <path> <json>: like `request`, for a POST the server may hold open. The server's
+# answer, or else the error it gave, is left in $watch_reply. A failure that may pass by itself,
+# no answer, a server error or an answer that is no JSON object, leaves `transient` in
+# $watch_failure, any other `final`.
+held_request() {
+  local path=$1 body=$2 status=0 http_status
+  watch_failure=transient
+  ensure_server || {
+    watch_reply="the board server did not start on port $PORT"
+    return 1
+  }
+  touch "$watch_dir"
+  : >"$watch_dir/headers"
+  : >"$watch_dir/reply"
+  interruptible "${JSON_REQUEST[@]}" -m $((WATCH_WAIT_SECONDS + REQUEST_SECONDS)) -X POST \
+    -D "$watch_dir/headers" -o "$watch_dir/reply" "$BASE/api/$path" <<<"$body" || status=$?
+  watch_reply=$(<"$watch_dir/reply")
+  if [ "$status" -eq 0 ]; then
+    jq -e 'objects' <<<"$watch_reply" >/dev/null 2>&1 && return
+    watch_reply="the board server gave an answer that is not a JSON object"
+    return 1
+  fi
+  watch_reply=$(why_failed "$status" "$watch_reply")
+  # curl fails with 22 when the server answered with an error status, and otherwise when no
+  # answer came.
+  if [ "$status" -eq 22 ]; then
+    http_status=$(awk 'NR == 1 { print $2 }' "$watch_dir/headers")
+    [ "${http_status:-500}" -ge 500 ] || watch_failure=final
+  fi
+  return 1
+}
+
+# Why the watcher ended, as a reason and a detail, goes to the server's event log when it exits,
+# whatever ends it short of SIGKILL. Until a reason is set, an exit counts as an error.
+watch_end=()
+watch_reply=""
+watch_failure=""
+watch_dir=""
+
+start_watch_report() {
+  local sid=$1 watcher=$2 signal
+  watch_dir="$STATE_DIR/watchers/$watcher"
+  mkdir -p "$watch_dir"
+  find "$STATE_DIR/watchers" -mindepth 1 -maxdepth 1 -type d -mmin "+$WATCH_DIR_STALE_MINUTES" \
+    -exec rm -rf {} + 2>/dev/null || true
+  # shellcheck disable=SC2064 # the ids are fixed for the life of the watcher
+  trap "report_watch_end $sid $watcher" EXIT
+  for signal in HUP INT TERM; do
+    # shellcheck disable=SC2064
+    trap "watch_end=(signal $signal); exit $((128 + $(kill -l "$signal")))" "$signal"
+  done
+}
+
+report_watch_end() {
+  local status=$? sid=$1 watcher=$2
+  # A signal that arrives from here on would end the watcher before it has reported its end.
+  trap '' HUP INT TERM
+  [ -z "$watch_child" ] || kill "$watch_child" 2>/dev/null || true
+  rm -rf "$watch_dir"
+  [ ${#watch_end[@]} -gt 0 ] || watch_end=(error "exited with status $status")
+  request POST "sessions/$sid/watchers/$watcher/ended" \
+    "$(jq -nc --arg reason "${watch_end[0]}" --arg detail "${watch_end[1]}" '{reason: $reason, detail: $detail}')" \
+    >/dev/null || true
+}
+
+cmd_stats() {
+  local sid=${1:-} query=""
+  if [ -n "$sid" ]; then
+    valid_id "$sid" || die "usage: session-board stats [session-id]"
+    query="?session=$sid"
+  fi
+  api GET "stats$query" | jq .
+}
+
+# The session leader of the terminal this runs in: normally the shell under the terminal
+# window, which outlives a restart of Claude Code. Tool and hook commands may have no
+# terminal of their own, hence the walk up to the first ancestor that has one.
+terminal_session_leader() {
+  local pid=$$ tty
+  while [ "${pid:-0}" -gt 1 ]; do
+    tty=$(ps -o tty= -p "$pid" | tr -d ' ') || break
+    if [ "$tty" != "?" ]; then
+      ps -o sid= -p "$pid" | tr -d ' '
+      return
+    fi
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ') || break
+  done
+  return 1
+}
+
+# A host process that lives under the session's terminal window, which is how `toggle` finds the
+# window. Inside agent-cage the session's own processes hang off conmon, not the terminal, so
+# the cage hands in its launcher's pid instead.
+terminal_pid() {
+  if [ -z "${AGENT_CAGE:-}" ]; then
+    terminal_session_leader || echo "${CLAUDE_PID:-$PPID}"
+  elif [ -n "${AGENT_CAGE_HOST_PID:-}" ]; then
+    echo "$AGENT_CAGE_HOST_PID"
+  else
+    echo "session-board: this cage was started by an agent-cage without AGENT_CAGE_HOST_PID, so the board shortcut cannot find this session; relaunch the cage and resume the session" >&2
+    return 1
+  fi
+}
+
+# Ties a session's board to the terminal window the session runs in. The board works without
+# it, only the shortcut cannot find the session then.
+register() {
+  local sid=$1 pid
+  pid=$(terminal_pid) || return 0
+  mkdir -p "$STATE_DIR/sessions"
+  find "$STATE_DIR/sessions" -name '*.json' -mtime "+$SESSION_MAX_AGE_DAYS" -delete
+  jq -n --arg sid "$sid" --arg at "$(now)" --argjson pid "$pid" \
+    '{sid: $sid, registered_at: $at, terminal_pid: $pid}' >"$STATE_DIR/sessions/$sid.json"
+}
+
+# A resumed session keeps its id and its board but runs under new processes, possibly in
+# another window. Sessions without a board are left alone.
+cmd_relink() {
+  local sid file pid
+  sid=$(jq -r '.session_id // empty')
+  file="$STATE_DIR/sessions/$sid.json"
+  valid_id "$sid" && [ -f "$file" ] || return 0
+  keep_alive "$sid"
+  pid=$(terminal_pid) || return 0
+  jq --arg at "$(now)" --argjson pid "$pid" '.registered_at = $at | .terminal_pid = $pid' "$file" >"$file.tmp"
+  mv "$file.tmp" "$file"
+}
+
+# ---- host side ---------------------------------------------------------------------------
+
+payload() { jq 'if type == "object" and has("ok") then .ok else . end'; }
+
+# The windows the user is looking at: those of the focused workspace, plus a scratchpad shown
+# over it, whose windows belong to no workspace. `focused` is rewritten to mean the one window
+# that has the keyboard, since umbriel reports it per workspace and never for a scratchpad.
+windows_in_view() {
+  local workspace focused_id
+  workspace=$(umbriel workspaces --json | payload | jq -c 'first(.[] | select(.focused)) // {}')
+  focused_id=$(umbriel focused-window --json 2>/dev/null | payload | jq -r '.id? // empty' 2>/dev/null) || focused_id=""
+  # shellcheck disable=SC2016 # a jq program, not shell
+  umbriel windows --json | payload | jq -c --argjson ws "$workspace" --arg focused "$focused_id" '
+    [.[]
+      | select((.workspace | tostring) == ($ws.id // "" | tostring)
+          or ((.scratchpad // "") != "" and .visible and .output == $ws.output))
+      | .focused = (.id == $focused)]'
+}
+
+browser() {
+  local candidate
+  if [ -n "${SESSION_BOARD_BROWSER:-}" ]; then
+    echo "$SESSION_BOARD_BROWSER"
+    return
+  fi
+  for candidate in zen zen-browser; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      echo "$candidate"
+      return
+    fi
+  done
+  if flatpak info "$ZEN_FLATPAK" >/dev/null 2>&1; then
+    echo "flatpak run $ZEN_FLATPAK"
+    return
+  fi
+  return 1
+}
+
+# The Zen flatpak only sees its own data directory, so its profiles have to live there.
+profile_root() {
+  local command=$1
+  if [ -n "${SESSION_BOARD_PROFILES:-}" ]; then
+    echo "$SESSION_BOARD_PROFILES"
+  elif [[ $command == flatpak\ * ]]; then
+    echo "$HOME/.var/app/$ZEN_FLATPAK/data/session-board/profiles"
+  else
+    echo "${XDG_DATA_HOME:-$HOME/.local/share}/session-board/profiles"
+  fi
+}
+
+# With http(s) not "exposed", Zen hands every clicked link to the system URL handler instead of
+# loading it, so links land in the user's own Zen and the board window never navigates away.
+write_profile_prefs() {
+  local profile=$1
+  cat >"$profile/user.js" <<'PREFS'
+user_pref("network.protocol-handler.expose.https", false);
+user_pref("network.protocol-handler.expose.http", false);
+user_pref("network.protocol-handler.warn-external.https", false);
+user_pref("network.protocol-handler.warn-external.http", false);
+user_pref("security.external_protocol_requires_permission", false);
+user_pref("dom.block_external_protocol_navigation_from_sandbox", false);
+user_pref("zen.welcome-screen.seen", true);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("zen.window-sync.enabled", false);
+PREFS
+}
+
+# Zen restores its previous tabs on every start, whatever the startup prefs say, so each open
+# would add one more board tab to the pile. Starting without a saved session keeps it at one.
+forget_tabs() {
+  local profile=$1
+  rm -rf "$profile/zen-sessions.jsonlz4" "$profile/zen-sessions-backup" \
+    "$profile/sessionstore.jsonlz4" "$profile/sessionstore-backups"
+}
+
+launch() {
+  local command=$1 profile=$2 url=$3
+  # shellcheck disable=SC2086 # the browser command may carry arguments, e.g. "flatpak run app.zen_browser.zen"
+  setsid -f $command --profile "$profile" --name "$APP_ID" --new-window "$url" >/dev/null 2>&1
+}
+
+instance_running() {
+  pgrep -f -- "--profile $1 " >/dev/null
+}
+
+keepalive_window_ids() {
+  umbriel windows --json | payload | jq -r --arg app "$APP_ID" --arg title "$KEEPALIVE_TITLE" \
+    '.[] | select(.app_id == $app and (.title | startswith($title))) | .id'
+}
+
+# Returns once the keep-alive window is up, which is when the instance takes further windows
+# and when that window can be told apart from a board.
+start_instance() {
+  local command=$1 profile=$2 page="$2/keepalive.html" deadline
+  write_profile_prefs "$profile"
+  forget_tabs "$profile"
+  printf '<!doctype html><meta charset="utf-8"><title>%s</title>\n' "$KEEPALIVE_TITLE" >"$page"
+  launch "$command" "$profile" "file://$page"
+  deadline=$((SECONDS + KEEPALIVE_APPEAR_SECONDS))
+  until [ -n "$(keepalive_window_ids)" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 0.1
+  done
+}
+
+open_board() {
+  local sid=$1 command profile
+  command=$(browser) || {
+    notify-send "Session board" "Zen browser not found. Set SESSION_BOARD_BROWSER."
+    return 1
+  }
+  profile="$(profile_root "$command")/$PROFILE_NAME"
+  mkdir -p "$profile"
+  if ! instance_running "$profile"; then
+    start_instance "$command" "$profile" ||
+      notify-send "Session board" "The board's keep-alive window did not appear; the board may open slowly."
+  fi
+  launch "$command" "$profile" "$BASE/#$sid"
+}
+
+# Pids get reused, at the latest after a reboot, so a process only counts as a session's
+# terminal if it was already running when the session registered.
+running_since() {
+  local pid=$1 since=$2 age
+  age=$(ps -o etimes= -p "$pid" 2>/dev/null) || return 1
+  [ $(($(date +%s) - age)) -le "$(date -d "$since" +%s)" ]
+}
+
+# The session running in the focused window, or else the most recently registered session
+# running in any window in view, printed as its terminal's window id and its session file.
+# Sessions are matched to windows on every toggle, so a board follows its terminal from
+# workspace to workspace and into a scratchpad.
+session_in_view() {
+  local windows=$1 registered_at pid file window focused fallback=""
+  local -A window_of=()
+  while read -r pid window focused; do
+    window_of[$pid]="$window $focused"
+  done < <(jq -r '.[] | "\(.pid) \(.id) \(.focused)"' <<<"$windows")
+
+  # shellcheck disable=SC2016 # a jq program, not shell
+  while IFS=$'\t' read -r registered_at pid file; do
+    running_since "$pid" "$registered_at" || continue
+    while [ "${pid:-0}" -gt 1 ] && [ -z "${window_of[$pid]:-}" ]; do
+      pid=$(ps -o ppid= -p "$pid" | tr -d ' ') || pid=""
+    done
+    [ -n "${window_of[${pid:-0}]:-}" ] || continue
+    if [[ ${window_of[$pid]} == *" true" ]]; then
+      echo "${window_of[$pid]% *} $file"
+      return
+    fi
+    : "${fallback:=${window_of[$pid]% *} $file}"
+  done < <(
+    find "$STATE_DIR/sessions" -name '*.json' -print0 2>/dev/null |
+      xargs -0 -r jq -r 'select(.terminal_pid != null) | [.registered_at, .terminal_pid, input_filename] | @tsv' |
+      sort -r
+  )
+  [ -n "$fallback" ] && echo "$fallback"
+}
+
+# ---- terminal beside the board -----------------------------------------------------------
+
+layout_file() { echo "$STATE_DIR/layouts/$1.json"; }
+
+# Umbriel resizes only the focused window, so sizing a window focuses it first.
+set_extent() {
+  umbriel msg window-focus "$1" >/dev/null
+  umbriel msg window-set-primary-extent "$2" >/dev/null
+  umbriel settle >/dev/null
+}
+
+# Umbriel reports a window's width in pixels but takes it as a fraction of the strip, and the
+# two differ by the gap and border around the window. That difference is read off the window
+# once it has a known fraction, which gives the fraction it had at its earlier width.
+extent_at_width() {
+  local id=$1 width=$2 output=$3 gap
+  gap=$(umbriel config get layout.gap)
+  jq -n --argjson width "$width" --argjson extent "$TERMINAL_EXTENT" --argjson gap "$gap" \
+    --argjson now "$(umbriel windows --json | payload | jq --arg id "$id" 'first(.[] | select(.id == $id)) | .w')" \
+    --argjson usable "$(umbriel outputs --json | payload | jq --arg output "$output" 'first(.[] | select(.name == $output)) | .usable_area.width')" '
+    ($usable - $gap) as $strip | ($width + $extent * $strip - $now) / $strip'
+}
+
+# Narrows the session's terminal so the board fits beside it, and notes the width to give back
+# when the board closes. A note already there is from a board closed by other means than the
+# toggle, and still holds the width from before any board. A terminal outside the tiled strip
+# keeps its size.
+make_room_beside() {
+  local id=$1 windows=$2 window note
+  window=$(jq -c --arg id "$id" 'first(.[] | select(.id == $id))' <<<"$windows")
+  jq -e '.floating or .fullscreen or .scratchpad != ""' <<<"$window" >/dev/null && return
+  set_extent "$id" "$TERMINAL_EXTENT"
+  note=$(layout_file "$id")
+  [ -e "$note" ] && return
+  mkdir -p "${note%/*}"
+  find "${note%/*}" -name '*.json' -mtime "+$SESSION_MAX_AGE_DAYS" -delete
+  if jq -e .maximized <<<"$window" >/dev/null; then
+    echo '{"maximized": true}' >"$note"
+  else
+    jq -n --argjson extent "$(extent_at_width "$id" "$(jq .w <<<"$window")" "$(jq -r .output <<<"$window")")" \
+      '{extent: $extent}' >"$note"
+  fi
+}
+
+# Gives the terminals in view the width they had before their board opened.
+restore_terminals() {
+  local windows=$1 id maximized note
+  while read -r id maximized; do
+    note=$(layout_file "$id")
+    [ -e "$note" ] || continue
+    if jq -e '.maximized // false' "$note" >/dev/null; then
+      umbriel msg window-focus "$id" >/dev/null
+      [ "$maximized" = true ] || umbriel msg window-toggle-maximize >/dev/null
+    else
+      set_extent "$id" "$(jq .extent "$note")"
+    fi
+    rm -f "$note"
+  done < <(jq -r '.[] | "\(.id) \(.maximized)"' <<<"$windows")
+}
+
+cmd_toggle() {
+  local windows open id terminal session_file
+  windows=$(windows_in_view)
+  open=$(jq -r --arg app "$APP_ID" --arg keepalive "$KEEPALIVE_TITLE" \
+    '.[] | select(.app_id == $app and (.title | startswith($keepalive) | not)) | .id' <<<"$windows")
+  if [ -n "$open" ]; then
+    for id in $open; do
+      umbriel msg window-close "$id" >/dev/null
+    done
+    restore_terminals "$windows"
+    return
+  fi
+  read -r terminal session_file < <(session_in_view "$windows") || {
+    notify-send "Session board" "No Claude Code session in view has a board. Run /board in one."
+    return
+  }
+  ensure_server || {
+    notify-send "Session board" "The board server did not start. See $STATE_DIR/server.log."
+    return 1
+  }
+  make_room_beside "$terminal" "$windows"
+  open_board "$(jq -r .sid "$session_file")"
+}
+
+case "${1:-}" in
+session) cmd_session "${2:-}" "${3:-}" ;;
+item) cmd_item "${2:-}" "${3:-}" "${4:-}" ;;
+show) cmd_show "${2:-}" ;;
+done) cmd_done "${2:-}" "${3:-}" "${4:-}" ;;
+watch) cmd_watch "${2:-}" ;;
+stats) cmd_stats "${2:-}" ;;
+start) cmd_start ;;
+stop) cmd_stop ;;
+serve) cmd_serve ;;
+toggle) cmd_toggle ;;
+relink) cmd_relink ;;
+ended) cmd_ended ;;
+lifeline) cmd_lifeline "${2:-}" "${3:-}" ;;
+*) die "usage: session-board session <sid> [json] | item <sid> <id> [json] | show <sid> | done <sid> <id> [note] | watch <sid> | stats [sid] | start | stop | serve | toggle | relink | ended" ;;
+esac

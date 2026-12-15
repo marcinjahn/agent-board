@@ -1,0 +1,2144 @@
+<title>Session Board</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+/>
+<style>
+  /* Layout: one roomy column that also fits a narrow side window or a phone. Session tabs on
+     top, the session summary, a search bar, then the queue as separate cards in the
+     order things have to happen, then the quieter tracking lists. */
+  :root {
+    --bg: #f3f5f8;
+    --surface: #ffffff;
+    --ink: #17212b;
+    --muted: #5a6774;
+    --line: #d9e0e7;
+    --accent: #2b55c8;
+    --accent-soft: #e4ebfb;
+    --ok: #1b7f52;
+    --ok-soft: #ddf2e7;
+    --warn: #8f5500;
+    --warn-soft: #fbebcf;
+    --bad: #b8322b;
+    --bad-soft: #fadfdc;
+    --merged: #6e40b8;
+    --merged-soft: #ebe2f8;
+    --neutral-soft: #e9edf1;
+    --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+    --control: 40px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #0f1418;
+      --surface: #171e24;
+      --ink: #e6ecf1;
+      --muted: #93a1ae;
+      --line: #28323b;
+      --accent: #86a6ff;
+      --accent-soft: #1c2a4d;
+      --ok: #5fcb97;
+      --ok-soft: #153526;
+      --warn: #e8b055;
+      --warn-soft: #3a2a0c;
+      --bad: #f08a83;
+      --bad-soft: #401a17;
+      --merged: #b697ef;
+      --merged-soft: #2b1f47;
+      --neutral-soft: #222b33;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f1418;
+    --surface: #171e24;
+    --ink: #e6ecf1;
+    --muted: #93a1ae;
+    --line: #28323b;
+    --accent: #86a6ff;
+    --accent-soft: #1c2a4d;
+    --ok: #5fcb97;
+    --ok-soft: #153526;
+    --warn: #e8b055;
+    --warn-soft: #3a2a0c;
+    --bad: #f08a83;
+    --bad-soft: #401a17;
+    --merged: #b697ef;
+    --merged-soft: #2b1f47;
+    --neutral-soft: #222b33;
+  }
+
+  /* The layout rules below would otherwise show what the page hides. */
+  [hidden] {
+    display: none !important;
+  }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    height: env(safe-area-inset-top, 0px);
+    z-index: 10;
+    background: var(--bg);
+  }
+  .wrap {
+    padding-block: 0 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+  }
+  a {
+    color: var(--accent);
+    text-underline-offset: 3px;
+  }
+  button,
+  input {
+    font: inherit;
+    color: inherit;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  kbd {
+    display: inline-block;
+    min-width: 20px;
+    padding: 0 5px;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    background: var(--surface);
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 18px;
+    text-align: center;
+    color: var(--muted);
+  }
+
+  /* The reading column stays narrow; only the session tabs use the full width. */
+  .wrap > :not(.tabs) {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 760px;
+    margin-inline: auto;
+  }
+
+  /* Session tabs */
+  .tabs {
+    position: sticky;
+    top: env(safe-area-inset-top, 0px);
+    z-index: 5;
+    background: var(--bg);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-block: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .tab {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: min(100%, 420px);
+    min-height: 36px;
+    padding: 6px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .tab span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tab[aria-current="true"] {
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--ink);
+    font-weight: 500;
+  }
+  .tab.ended {
+    border-style: dashed;
+  }
+  .tab.more {
+    border-color: transparent;
+    font-size: 13px;
+  }
+  .dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--warn);
+  }
+  .dot.bad {
+    background: var(--bad);
+  }
+  .count {
+    flex: none;
+    min-width: 22px;
+    padding: 0 6px;
+    border-radius: 11px;
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Session summary */
+  .head {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 8px;
+  }
+  .tabs[hidden] + .note[hidden] + .head,
+  .tabs[hidden] + .note + .head {
+    padding-top: 24px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+  .goal {
+    margin: 0;
+    color: var(--muted);
+    font-size: 16px;
+    max-width: 65ch;
+  }
+  .status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding-top: 4px;
+  }
+  .now {
+    flex: 1 1 220px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .ago {
+    color: var(--muted);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .ago.stale {
+    color: var(--warn);
+  }
+
+  .chip {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 5px;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    background: var(--neutral-soft);
+    color: var(--muted);
+  }
+  .chip.accent {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .chip.ok {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .chip.warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .chip.bad {
+    background: var(--bad-soft);
+    color: var(--bad);
+  }
+  .chip.merged {
+    background: var(--merged-soft);
+    color: var(--merged);
+  }
+
+  /* Search bar */
+  .tools {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .toolrow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .search {
+    position: relative;
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+  .search input {
+    width: 100%;
+    box-sizing: border-box;
+    height: var(--control);
+    padding: 0 40px 0 12px;
+    font-size: 16px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .search input::placeholder {
+    color: var(--muted);
+  }
+  .search kbd {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+  .search input:focus + kbd {
+    display: none;
+  }
+
+  /* Sections */
+  section,
+  details {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  h2 {
+    margin: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  h2 .n {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+  }
+  .empty {
+    margin: 0;
+    color: var(--muted);
+  }
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .list > li {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    gap: 4px 12px;
+    scroll-margin: 84px 0 24px;
+  }
+  .list > li:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+    border-radius: 10px;
+  }
+  .ord {
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 24px;
+    color: var(--muted);
+    text-align: right;
+  }
+
+  /* Needs you: each entry is its own card, the only objects on the page */
+  .queue {
+    gap: 10px;
+  }
+  .queue > li {
+    padding: 16px 18px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .title {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .check {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    cursor: pointer;
+  }
+  .check input {
+    margin: 2px 0 0;
+    width: 20px;
+    height: 20px;
+    flex: none;
+    accent-color: var(--accent);
+  }
+  .handed .title {
+    text-decoration: line-through;
+    color: var(--muted);
+  }
+  .why {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .why b {
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+  }
+  .hint {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .hint.warn {
+    color: var(--warn);
+  }
+  .hint.bad {
+    color: var(--bad);
+  }
+
+  .options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 4px;
+  }
+  .opt {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 10px 14px;
+    text-align: left;
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .opt:hover {
+    border-color: var(--accent);
+  }
+  .opt .lab {
+    font-weight: 500;
+  }
+  .opt .det {
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .opt .rec {
+    color: var(--ok);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .answer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .answer input {
+    flex: 1 1 200px;
+    min-width: 0;
+    height: var(--control);
+    box-sizing: border-box;
+    padding: 0 12px;
+    font-size: 16px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .btn {
+    flex: none;
+    min-height: var(--control);
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .btn:hover {
+    border-color: var(--ink);
+  }
+  .btn.quiet {
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .btn.danger {
+    border-color: var(--bad);
+    color: var(--bad);
+  }
+  .btn[aria-disabled="true"] {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .btn[aria-disabled="true"]:hover {
+    border-color: var(--line);
+  }
+  button:disabled,
+  input:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .picked {
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    overflow-wrap: anywhere;
+  }
+
+  /* Tracking lists: plain rows, no cards */
+  .track > li {
+    padding: 14px 12px;
+    border-top: 1px solid var(--line);
+  }
+  .track > li:last-child {
+    border-bottom: 1px solid var(--line);
+  }
+  .ref {
+    font-family: var(--mono);
+    font-size: 14px;
+  }
+  .track .title {
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .gone .title {
+    color: var(--muted);
+  }
+  .runs {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .runs .chip {
+    flex: none;
+  }
+  .stage {
+    min-width: 0;
+    font-size: 14px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
+  details > summary {
+    cursor: pointer;
+    list-style: none;
+    padding-block: 6px;
+    border-radius: 6px;
+  }
+  details > summary::-webkit-details-marker {
+    display: none;
+  }
+  details > summary h2::before {
+    content: "+";
+    font-family: var(--mono);
+  }
+  details[open] > summary h2::before {
+    content: "\2212";
+  }
+
+  .note {
+    margin: 0;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+  }
+  .keys {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .keys span {
+    white-space: nowrap;
+  }
+  .foot .acts {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .blank {
+    padding-block: 48px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 46ch;
+  }
+  .blank code {
+    font-family: var(--mono);
+    font-size: 14px;
+  }
+
+  /* No keyboard to hint at on touch screens */
+  @media (hover: none) {
+    .keys,
+    .search kbd {
+      display: none;
+    }
+    .search input {
+      padding-right: 12px;
+    }
+  }
+  @media (max-width: 480px) {
+    .wrap {
+      gap: 20px;
+    }
+    .stack {
+      gap: 28px;
+    }
+    h1 {
+      font-size: 22px;
+    }
+    .queue > li {
+      padding: 14px;
+    }
+    .list > li {
+      grid-template-columns: 18px minmax(0, 1fr);
+      column-gap: 10px;
+    }
+    .track > li {
+      padding-inline: 4px;
+    }
+  }
+</style>
+
+<div class="wrap">
+  <nav class="tabs" id="tabs" aria-label="Sessions" hidden></nav>
+  <p class="note" id="note" role="status" hidden></p>
+  <header class="head" id="session"></header>
+  <div class="tools" id="tools" hidden>
+    <div class="toolrow">
+      <div class="search">
+        <input
+          type="search"
+          id="q"
+          placeholder="Search items"
+          aria-label="Search items"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <kbd aria-hidden="true">/</kbd>
+      </div>
+    </div>
+  </div>
+  <main id="app"></main>
+</div>
+
+<script>
+  (function () {
+    "use strict";
+
+    var STALE_AFTER_MIN = 30;
+    var POLL_MS = 2000;
+    var COPIED_MS = 2000;
+    var SESSION_BOARD = "~/.claude/skills/board/bin/session-board";
+    var UNSAFE_FOR_CLAUDE =
+      /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
+    var S = {
+      phase: "loading", // loading | ready
+      offline: false,
+      shownBoard: "",
+      polling: false,
+      sessions: [],
+      sid: null,
+      items: [],
+      itemsBy: {},
+      writing: {},
+      drafts: {},
+      editing: {},
+      copied: null,
+      query: "",
+      cursor: null,
+      doneOpen: false,
+      confirmArchive: false,
+      showEnded: false,
+      shownTabs: "",
+      renderDeferred: false,
+    };
+
+    function $(id) {
+      return document.getElementById(id);
+    }
+
+    function h(tag, props) {
+      var el = document.createElement(tag);
+      var key;
+      for (key in props || {}) {
+        var v = props[key];
+        if (v == null || v === false) continue;
+        if (key === "class") el.className = v;
+        else if (key === "text") el.textContent = v;
+        else if (key.slice(0, 2) === "on") el.addEventListener(key.slice(2), v);
+        else el.setAttribute(key, v === true ? "" : v);
+      }
+      for (var i = 2; i < arguments.length; i++) append(el, arguments[i]);
+      return el;
+    }
+
+    function append(el, kid) {
+      if (kid == null || kid === false) return;
+      if (Array.isArray(kid))
+        kid.forEach(function (k) {
+          append(el, k);
+        });
+      else el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    }
+
+    function str(v) {
+      return typeof v === "string" ? v : v == null ? "" : String(v);
+    }
+
+    function safeUrl(v) {
+      return typeof v === "string" && v.indexOf("https://") === 0 ? v : null;
+    }
+
+    function link(url, label) {
+      var safe = safeUrl(url);
+      if (!safe) return null;
+      return h("a", {
+        href: safe,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        text: label || "Open",
+      });
+    }
+
+    var PULL_URL = /^https:\/\/github\.com\/([^\/]+\/[^\/]+)\/pull\/(\d+)/;
+
+    // What names the pull request of an item: its repo and number, read from
+    // its URL when the session left them out.
+    function pullRef(item) {
+      var fromUrl = PULL_URL.exec(str(item.url)) || [];
+      var repo = str(item.repo) || str(fromUrl[1]);
+      var number = item.number || fromUrl[2];
+      return repo + (number ? "#" + number : "");
+    }
+
+    // What the link of an item is called: the name the session gave it, else
+    // the pull request or the site it leads to.
+    function linkName(item) {
+      var site = /^https:\/\/([^\/?#]+)/.exec(str(item.url)) || [];
+      return str(item.linkLabel) || pullRef(item) || str(site[1]);
+    }
+
+    function ago(iso) {
+      var t = Date.parse(iso);
+      if (isNaN(t)) return "";
+      var min = Math.max(0, Math.round((Date.now() - t) / 60000));
+      if (min < 1) return "just now";
+      if (min < 60) return min + " min ago";
+      var hrs = Math.round(min / 60);
+      if (hrs < 24) return hrs + " h ago";
+      return Math.round(hrs / 24) + " d ago";
+    }
+
+    function minutesSince(iso) {
+      var t = Date.parse(iso);
+      return isNaN(t) ? 0 : (Date.now() - t) / 60000;
+    }
+
+    function byOrder(a, b) {
+      return (
+        (Number(a.order) || 0) - (Number(b.order) || 0) ||
+        str(a.id).localeCompare(str(b.id))
+      );
+    }
+
+    function user(item) {
+      return item.user && typeof item.user === "object" ? item.user : {};
+    }
+
+    function isOpen(item) {
+      return item.status !== "done" && item.status !== "dropped";
+    }
+
+    function handedBack(item) {
+      var u = user(item);
+      return item.kind === "decision" ? !!str(u.answer) : !!u.done;
+    }
+
+    function setNote(text) {
+      $("note").textContent = text || "";
+      $("note").hidden = !text;
+    }
+
+    /* ---------- data ---------- */
+
+    function hashSid() {
+      return decodeURIComponent(location.hash.replace(/^#/, ""));
+    }
+
+    /* The tabs hold the sessions whose Claude Code is running now, whatever state they last
+       reported. */
+    function isEnded(session) {
+      return !session.live;
+    }
+
+    function onBoard(session) {
+      return !session.archived && !isEnded(session);
+    }
+
+    /* Sessions that left the tabs when they ended and can be brought back; archived ones stay gone. */
+    function endedSessions() {
+      return S.sessions.filter(function (s) {
+        return s.id !== S.sid && !s.archived && isEnded(s);
+      });
+    }
+
+    function visibleSessions() {
+      return S.sessions.filter(function (s) {
+        return s.id === S.sid || onBoard(s) || (S.showEnded && !s.archived);
+      });
+    }
+
+    function tabIds() {
+      return visibleSessions()
+        .map(function (s) {
+          return s.id;
+        })
+        .join(" ");
+    }
+
+    function currentSession() {
+      return S.sessions.filter(function (s) {
+        return s.id === S.sid;
+      })[0];
+    }
+
+    function chooseSession() {
+      var wanted = hashSid();
+      var match = S.sessions.filter(function (s) {
+        return s.id === wanted;
+      })[0];
+      if (!match) {
+        match = S.sessions.filter(function (s) {
+          return s.id === S.sid && !s.archived;
+        })[0];
+      }
+      if (!match) match = S.sessions.filter(onBoard)[0];
+      selectSession(match ? match.id : null);
+    }
+
+    function selectSession(sid) {
+      if (sid === S.sid) return;
+      S.sid = sid;
+      S.items = S.itemsBy[sid] || [];
+      S.cursor = null;
+      S.doneOpen = false;
+      S.confirmArchive = false;
+    }
+
+    function openSession(sid) {
+      try {
+        history.replaceState(null, "", "#" + encodeURIComponent(sid));
+      } catch (e) {}
+      selectSession(sid);
+      render();
+    }
+
+    function stepSession(delta) {
+      var list = visibleSessions();
+      if (list.length < 2) return;
+      var at = list
+        .map(function (s) {
+          return s.id;
+        })
+        .indexOf(S.sid);
+      openSession(list[(at + delta + list.length) % list.length].id);
+    }
+
+    function send(path, body) {
+      return fetch("api/" + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }).then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return refresh();
+      });
+    }
+
+    function save(item, patch) {
+      if (S.writing[item.id]) return;
+      S.writing[item.id] = true;
+      requestRender();
+      send("sessions/" + S.sid + "/items/" + item.id + "/user", patch)
+        .then(function () {
+          setNote("");
+        })
+        .catch(function () {
+          setNote("That change was not saved. Try again.");
+        })
+        .then(function () {
+          delete S.writing[item.id];
+          requestRender();
+        });
+    }
+
+    /* The task as a prompt for any agent, whether or not it knows this board: the last lines
+       tell it how to hand the item back once it has done the task. */
+    function agentPrompt(item) {
+      var lines = [str(item.title)];
+      if (item.why) lines.push("", str(item.why));
+      if (item.unblocks) lines.push("Unblocks: " + str(item.unblocks));
+      if (safeUrl(item.url)) lines.push(item.url);
+      lines.push(
+        "",
+        "This task is an item on a session board. Once you have done it and checked that it worked, mark it done there, with one line on what you did:",
+        SESSION_BOARD + " done " + S.sid + " " + item.id + " '<what you did>'",
+      );
+      return lines.join("\n");
+    }
+
+    function copyForAgent(item) {
+      navigator.clipboard
+        .writeText(agentPrompt(item))
+        .then(function () {
+          setNote("");
+          S.copied = item.id;
+          requestRender();
+          setTimeout(function () {
+            if (S.copied !== item.id) return;
+            S.copied = null;
+            requestRender();
+          }, COPIED_MS);
+        })
+        .catch(function () {
+          setNote("The task could not be copied to the clipboard.");
+        });
+    }
+
+    function archive(session) {
+      send("sessions/" + session.id + "/archived", { archived: true })
+        .then(function () {
+          S.sid = null;
+          chooseSession();
+          requestRender();
+        })
+        .catch(function () {
+          setNote("Could not archive this session. Try again.");
+        });
+    }
+
+    /* ---------- search ---------- */
+
+    function matches(item) {
+      var terms = S.query.toLowerCase().split(/\s+/).filter(Boolean);
+      if (!terms.length) return true;
+      var text = [
+        item.title,
+        item.why,
+        item.unblocks,
+        pullRef(item),
+        item.note,
+        item.linkLabel,
+        user(item).answer,
+      ]
+        .concat(
+          runsOf(item).map(function (run) {
+            return str(run.label) + " " + str(run.stage);
+          }),
+        )
+        .map(str)
+        .join(" ")
+        .toLowerCase();
+      return terms.every(function (t) {
+        return text.indexOf(t) >= 0;
+      });
+    }
+
+    function runsOf(item) {
+      return Array.isArray(item.runs) ? item.runs : [];
+    }
+
+    /* Numbers each entry by its place in the full list, so searching never renumbers. */
+    function numbered(items) {
+      return items
+        .map(function (item, index) {
+          return { item: item, n: index + 1 };
+        })
+        .filter(function (entry) {
+          return matches(entry.item);
+        });
+    }
+
+    function setQuery(text) {
+      S.query = text;
+      $("q").value = text;
+      render();
+    }
+
+    /* ---------- rendering ---------- */
+
+    function typingInApp() {
+      var a = document.activeElement;
+      return (
+        !!a &&
+        a.tagName === "INPUT" &&
+        a.type === "text" &&
+        $("app").contains(a)
+      );
+    }
+
+    function requestRender() {
+      if (typingInApp()) {
+        S.renderDeferred = true;
+        return;
+      }
+      render();
+    }
+
+    function rememberFocus() {
+      var a = document.activeElement;
+      if (!a || !$("app").contains(a)) return null;
+      var row = a.closest("[data-item]");
+      return { id: a.id, row: row ? row.id : "" };
+    }
+
+    function restoreFocus(memo) {
+      if (!memo) return;
+      var el = memo.id ? $(memo.id) : null;
+      if (!el || el.disabled) el = memo.row ? $(memo.row) : null;
+      if (el) el.focus({ preventScroll: true });
+    }
+
+    function blank() {
+      return h.apply(
+        null,
+        ["div", { class: "blank" }].concat([].slice.call(arguments)),
+      );
+    }
+
+    function render() {
+      S.renderDeferred = false;
+      var memo = rememberFocus();
+      S.shownTabs = tabIds();
+      renderTabs();
+      var head = $("session");
+      var app = $("app");
+      var session = S.phase === "ready" ? currentSession() : null;
+      head.replaceChildren();
+      app.replaceChildren();
+      head.hidden = !session;
+      $("tools").hidden = !session;
+      if (S.phase === "loading") {
+        app.append(
+          blank(h("p", { class: "empty", text: "Loading sessions…" })),
+        );
+        return;
+      }
+      if (!session && endedSessions().length) {
+        app.append(
+          blank(
+            h("h1", { text: "No open sessions" }),
+            h("p", {
+              class: "goal",
+              text: "Sessions whose Claude Code has ended are hidden. Bring them back from the bar above.",
+            }),
+          ),
+        );
+        return;
+      }
+      if (!session) {
+        app.append(
+          blank(
+            h("h1", { text: "No sessions on this board yet" }),
+            h(
+              "p",
+              { class: "goal" },
+              "Run ",
+              h("code", { text: "/board" }),
+              " in a Claude Code session. Its queue of things you need to do, decide and merge will appear here.",
+            ),
+          ),
+        );
+        return;
+      }
+      if (session.unreadable) {
+        $("tools").hidden = true;
+        append(head, renderUnreadable(session));
+        return;
+      }
+      append(head, renderHead(session));
+      app.append(h("div", { class: "stack" }, renderLists(session)));
+      markCursor();
+      restoreFocus(memo);
+    }
+
+    function renderTabs() {
+      var nav = $("tabs");
+      var list = visibleSessions();
+      var ended = endedSessions().length;
+      nav.hidden = list.length < 2 && !ended;
+      nav.replaceChildren();
+      list.forEach(function (s) {
+        var items = S.itemsBy[s.id];
+        var n = items
+          ? needsYou(items).filter(function (i) {
+              return !handedBack(i);
+            }).length
+          : Number(s.needsYou) || 0;
+        var flag = deliveryTrouble(s);
+        nav.append(
+          h(
+            "button",
+            {
+              class: "tab" + (isEnded(s) ? " ended" : ""),
+              type: "button",
+              "aria-current": s.id === S.sid ? "true" : null,
+              onclick: function () {
+                openSession(s.id);
+              },
+            },
+            h("span", { text: str(s.title) || "Untitled session" }),
+            flag
+              ? h("span", {
+                  class: "dot " + flag[0],
+                  title: flag[1],
+                  "aria-label": flag[1],
+                })
+              : null,
+            n > 0
+              ? h("span", { class: "count", title: "Needs you", text: n })
+              : null,
+          ),
+        );
+      });
+      if (ended)
+        nav.append(
+          h("button", {
+            class: "tab more",
+            type: "button",
+            id: "ended-toggle",
+            "aria-pressed": S.showEnded ? "true" : "false",
+            title: "Sessions whose Claude Code has ended",
+            text: S.showEnded ? "Hide ended" : ended + " ended",
+            onclick: function () {
+              S.showEnded = !S.showEnded;
+              render();
+            },
+          }),
+        );
+    }
+
+    function needsYou(items) {
+      return (items || S.items)
+        .filter(function (i) {
+          return (i.kind === "action" || i.kind === "decision") && isOpen(i);
+        })
+        .sort(byOrder);
+    }
+
+    /* Why the user's input may not reach the session, for a session that waits on it at all:
+       one with open actions or decisions, or a deploy hub. An ended session says so already.
+       `unwatched` rather than `!listening`: a session is without a watcher for a moment each
+       time one has reported, and only one that stays without is not watching. */
+    function deliveryTrouble(session) {
+      if (session.unreadable) return ["bad", "This board could not be read"];
+      var unconfirmed = Number(session.unconfirmed) || 0;
+      if (unconfirmed > 0)
+        return ["bad", unconfirmed + " not confirmed by Claude"];
+      var waitsOnInput =
+        !!session.acceptsDeployRequests ||
+        needsYou(S.itemsBy[session.id] || []).length > 0;
+      if (session.live && session.unwatched && waitsOnInput)
+        return ["warn", "Not watching the board"];
+      return null;
+    }
+
+    var SESSION_STATE = {
+      working: ["accent", "Claude is working"],
+      waiting_for_you: ["warn", "Waiting for you"],
+      done: ["ok", "Finished"],
+    };
+
+    function renderHead(session) {
+      var state = isEnded(session)
+        ? ["", "Session ended"]
+        : SESSION_STATE[session.state] || ["", "Idle"];
+      var trouble = deliveryTrouble(session);
+      var stale =
+        !isEnded(session) &&
+        session.state === "working" &&
+        minutesSince(session.updatedAt) > STALE_AFTER_MIN;
+      return [
+        h("h1", { text: str(session.title) || "Untitled session" }),
+        session.goal
+          ? h("p", { class: "goal", text: str(session.goal) })
+          : null,
+        h(
+          "div",
+          { class: "status" },
+          h("span", { class: "chip " + state[0], text: state[1] }),
+          trouble
+            ? h("span", { class: "chip " + trouble[0], text: trouble[1] })
+            : null,
+          session.now
+            ? h("span", { class: "now", text: str(session.now) })
+            : null,
+          h("span", {
+            class: "ago" + (stale ? " stale" : ""),
+            "data-ts": str(session.updatedAt),
+            "data-stale": stale ? "1" : null,
+            text: agoLabel(session.updatedAt, stale),
+          }),
+        ),
+      ];
+    }
+
+    function renderUnreadable(session) {
+      return [
+        h("h1", { text: "This board could not be read" }),
+        h("p", { class: "goal", text: "Why: " + session.unreadable }),
+        h("p", {
+          class: "goal",
+          text: "The other sessions are not affected. The board server's log has the details.",
+        }),
+        h(
+          "div",
+          { class: "status" },
+          isEnded(session)
+            ? h("span", { class: "chip", text: "Session ended" })
+            : h("span", { class: "chip accent", text: "Claude Code is running" }),
+        ),
+      ];
+    }
+
+    function section(id, label, count, list) {
+      return h(
+        "section",
+        { "aria-labelledby": id },
+        h("h2", { id: id }, label, h("span", { class: "n", text: count })),
+        list,
+      );
+    }
+
+    function renderLists(session) {
+      var allQueue = needsYou();
+      var queue = numbered(allQueue);
+      var prs = numbered(
+        S.items
+          .filter(function (i) {
+            return i.kind === "pr" && i.status !== "dropped";
+          })
+          .sort(byOrder),
+      );
+      var allDeploys = S.items.filter(function (i) {
+        return i.kind === "deploy" && i.status !== "dropped";
+      });
+      var deploys = numbered(
+        allDeploys
+          .filter(function (i) {
+            return !isDeployed(i);
+          })
+          .sort(byOrder),
+      );
+      var deployed = allDeploys
+        .filter(function (i) {
+          return isDeployed(i) && matches(i);
+        })
+        .sort(function (a, b) {
+          return finishedAt(b).localeCompare(finishedAt(a));
+        })
+        .map(function (item) {
+          return { item: item, n: "✓" };
+        });
+      var waiting = S.items
+        .filter(function (i) {
+          return i.kind === "waiting" && isOpen(i) && matches(i);
+        })
+        .sort(byOrder);
+      var done = S.items
+        .filter(function (i) {
+          return (
+            i.kind !== "pr" && i.kind !== "deploy" && !isOpen(i) && matches(i)
+          );
+        })
+        .sort(function (a, b) {
+          return str(b.resolvedAt).localeCompare(str(a.resolvedAt));
+        });
+      var searching = !!S.query.trim();
+      var found =
+        queue.length +
+        prs.length +
+        deploys.length +
+        deployed.length +
+        waiting.length +
+        done.length;
+
+      return [
+        searching && !found
+          ? h("p", {
+              class: "empty",
+              text: "No items match “" + S.query.trim() + "”.",
+            })
+          : null,
+
+        queue.length
+          ? section(
+              "h-queue",
+              "Needs you",
+              queue.length,
+              h("ol", { class: "list queue" }, queue.map(renderQueueItem)),
+            )
+          : !searching
+            ? h(
+                "section",
+                { "aria-labelledby": "h-queue" },
+                h("h2", { id: "h-queue" }, "Needs you"),
+                h("p", {
+                  class: "empty",
+                  text: "Nothing needs you right now.",
+                }),
+              )
+            : null,
+
+        prs.length
+          ? section(
+              "h-prs",
+              "Pull requests, in merge order",
+              prs.length,
+              h("ol", { class: "list track" }, prs.map(renderPr)),
+            )
+          : null,
+
+        deploys.length
+          ? section(
+              "h-deploys",
+              "Deployments",
+              deploys.length,
+              h("ol", { class: "list track" }, deploys.map(renderDeploy)),
+            )
+          : null,
+
+        waiting.length
+          ? section(
+              "h-wait",
+              "Waiting on others",
+              waiting.length,
+              h("ul", { class: "list track" }, waiting.map(renderWaiting)),
+            )
+          : null,
+
+        deployed.length
+          ? section(
+              "h-deployed",
+              "Deployed",
+              deployed.length,
+              h("ul", { class: "list track" }, deployed.map(renderDeploy)),
+            )
+          : null,
+
+        done.length
+          ? h(
+              "details",
+              {
+                open: S.doneOpen || searching,
+                ontoggle: function (e) {
+                  if (!S.query.trim()) S.doneOpen = e.target.open;
+                },
+              },
+              h(
+                "summary",
+                { id: "done-toggle" },
+                h(
+                  "h2",
+                  null,
+                  "Done",
+                  h("span", { class: "n", text: done.length }),
+                ),
+              ),
+              h("ul", { class: "list track" }, done.map(renderDone)),
+            )
+          : null,
+
+        h(
+          "div",
+          { class: "foot" },
+          h(
+            "p",
+            { class: "keys", "aria-label": "Keyboard shortcuts" },
+            keyHint(["/"], "search"),
+            keyHint(["j", "k"], "move"),
+            keyHint(["h", "l"], "switch session"),
+            keyHint(["space"], "check or answer"),
+            keyHint(["enter"], "open link"),
+          ),
+          h(
+            "div",
+            { class: "acts" },
+            S.confirmArchive
+              ? [
+                  h("button", {
+                    class: "btn quiet",
+                    type: "button",
+                    id: "archive-keep",
+                    text: "Keep",
+                    onclick: function () {
+                      S.confirmArchive = false;
+                      render();
+                    },
+                  }),
+                  h("button", {
+                    class: "btn quiet danger",
+                    type: "button",
+                    id: "archive-confirm",
+                    text: "Archive this session",
+                    onclick: function () {
+                      archive(session);
+                    },
+                  }),
+                ]
+              : h("button", {
+                  class: "btn quiet",
+                  type: "button",
+                  id: "archive",
+                  text: "Archive session",
+                  onclick: function () {
+                    S.confirmArchive = true;
+                    render();
+                  },
+                }),
+          ),
+        ),
+      ];
+    }
+
+    function keyHint(keys, label) {
+      return h(
+        "span",
+        null,
+        keys.map(function (k) {
+          return [h("kbd", { text: k }), " "];
+        }),
+        label,
+      );
+    }
+
+    function agoLabel(iso, stale) {
+      var text = ago(iso);
+      if (!text) return "";
+      return "Updated " + text + (stale ? ", may be out of date" : "");
+    }
+
+    /* One list entry. Rows are the stops of the keyboard cursor. */
+    function row(item, mark, cls, body) {
+      return h(
+        "li",
+        {
+          id: "it-" + item.id,
+          "data-item": item.id,
+          class: cls,
+          tabindex: "-1",
+        },
+        h("span", { class: "ord", "aria-hidden": "true", text: mark }),
+        body,
+      );
+    }
+
+    function context(item) {
+      return [
+        item.why ? h("p", { class: "why", text: str(item.why) }) : null,
+        item.unblocks
+          ? h(
+              "p",
+              { class: "why" },
+              h("b", { text: "Unblocks: " }),
+              str(item.unblocks),
+            )
+          : null,
+        link(item.url, linkName(item)),
+      ];
+    }
+
+    function claudeNote(item) {
+      return item.note
+        ? h(
+            "p",
+            { class: "why" },
+            h("b", { text: "Claude: " }),
+            str(item.note),
+          )
+        : null;
+    }
+
+    function agentNote(u) {
+      return u.by === "agent" && u.note
+        ? h("p", { class: "why" }, h("b", { text: "Agent: " }), str(u.note))
+        : null;
+    }
+
+    /* What becomes of input the user handed back on an open item, from how far the server got
+       in delivering it. */
+    function deliveryHint(item, given) {
+      var hint = deliveryState(item);
+      return h("span", {
+        class: "hint " + hint[0],
+        text: given + " " + hint[1],
+      });
+    }
+
+    function deliveryState(item) {
+      var session = currentSession();
+      if (!item.pending) return ["", "Claude has seen it."];
+      if (item.unconfirmed)
+        return [
+          "bad",
+          "Claude was told " +
+            item.deliveries +
+            " times and has not responded. Tell it in its terminal.",
+        ];
+      if (isEnded(session))
+        return [
+          "warn",
+          "The session has ended. Claude sees this only when it is resumed.",
+        ];
+      if (item.woken) return ["", "Delivered. Waiting for Claude to confirm."];
+      /* Not yet with Claude: no watcher has it, or one has it and has not ended with it. A
+         session without a watcher is between two for a moment after every report, so this
+         warns only when the tab says "Not watching the board" too. */
+      if (!session.unwatched) return ["", "Claude gets it in a moment."];
+      if (item.deliveries > 0)
+        return [
+          "warn",
+          "Claude's watcher took this and stopped before telling Claude. Tell it in its terminal.",
+        ];
+      return [
+        "warn",
+        "Claude is working but not watching the board. It sees this when it next checks.",
+      ];
+    }
+
+    function renderQueueItem(entry) {
+      var item = entry.item;
+      var busy = !!S.writing[item.id];
+      var u = user(item);
+      if (item.kind === "decision")
+        return row(item, entry.n, null, renderDecision(item, u, busy));
+      return row(
+        item,
+        entry.n,
+        u.done ? "handed" : null,
+        h(
+          "div",
+          { class: "body" },
+          h(
+            "label",
+            { class: "check" },
+            h("input", {
+              type: "checkbox",
+              id: "chk-" + item.id,
+              checked: !!u.done,
+              disabled: busy,
+              onchange: function (e) {
+                save(item, { done: e.target.checked });
+              },
+            }),
+            h("span", { class: "title", text: str(item.title) }),
+          ),
+          context(item),
+          claudeNote(item),
+          agentNote(u),
+          u.done
+            ? deliveryHint(
+                item,
+                u.by === "agent" ? "Marked done by an agent." : "Marked done.",
+              )
+            : h(
+                "div",
+                { class: "row" },
+                h("button", {
+                  class: "btn quiet",
+                  type: "button",
+                  id: "copy-" + item.id,
+                  title:
+                    "Copy this task as a prompt for an agent, which then marks it done here",
+                  text: S.copied === item.id ? "Copied" : "Copy for agent",
+                  onclick: function () {
+                    copyForAgent(item);
+                  },
+                }),
+              ),
+        ),
+      );
+    }
+
+    function renderDecision(item, u, busy) {
+      var answered = str(u.answer) && !S.editing[item.id];
+      var body = h(
+        "div",
+        { class: "body" },
+        h(
+          "div",
+          { class: "row" },
+          h("span", { class: "chip warn", text: "Decision" }),
+        ),
+        h("span", { class: "title", text: str(item.title) }),
+        context(item),
+        claudeNote(item),
+      );
+      if (answered) {
+        append(body, [
+          h(
+            "div",
+            { class: "picked" },
+            h("b", { text: "Your answer: " }),
+            str(u.answer),
+          ),
+          h(
+            "div",
+            { class: "row" },
+            deliveryHint(item, "Saved."),
+            h("button", {
+              class: "btn quiet",
+              type: "button",
+              id: "chg-" + item.id,
+              text: "Change",
+              onclick: function () {
+                S.editing[item.id] = true;
+                render();
+              },
+            }),
+          ),
+        ]);
+        return body;
+      }
+      var options = Array.isArray(item.options) ? item.options : [];
+      function answer(text) {
+        delete S.editing[item.id];
+        delete S.drafts[item.id];
+        save(item, { answer: text });
+      }
+      append(body, [
+        options.length
+          ? h(
+              "div",
+              { class: "options" },
+              options.map(function (o, index) {
+                var label = str(o && o.label);
+                return h(
+                  "button",
+                  {
+                    class: "opt",
+                    type: "button",
+                    id: "opt-" + item.id + "-" + index,
+                    disabled: busy,
+                    onclick: function () {
+                      answer(label);
+                    },
+                  },
+                  h("span", { class: "lab", text: label }),
+                  o && o.detail
+                    ? h("span", { class: "det", text: str(o.detail) })
+                    : null,
+                  label && label === str(item.recommended)
+                    ? h("span", {
+                        class: "rec",
+                        text: "Claude recommends this",
+                      })
+                    : null,
+                );
+              }),
+            )
+          : null,
+        h(
+          "form",
+          {
+            class: "answer",
+            onsubmit: function (e) {
+              e.preventDefault();
+              var text = str(S.drafts[item.id]).trim();
+              if (text) {
+                $("it-" + item.id).focus({ preventScroll: true });
+                answer(text);
+              }
+            },
+          },
+          h("input", {
+            type: "text",
+            id: "ans-" + item.id,
+            placeholder: options.length
+              ? "Or type a different answer"
+              : "Type your answer",
+            "aria-label": "Your answer",
+            value: str(S.drafts[item.id]),
+            disabled: busy,
+            oninput: function (e) {
+              S.drafts[item.id] = e.target.value;
+            },
+          }),
+          h("button", {
+            class: "btn",
+            type: "submit",
+            id: "sub-" + item.id,
+            disabled: busy,
+            text: "Save answer",
+          }),
+        ),
+      ]);
+      return body;
+    }
+
+    var PR_STATE = {
+      draft: ["", "Draft"],
+      open: ["accent", "Open"],
+      approved: ["ok", "Approved"],
+      changes_requested: ["bad", "Changes requested"],
+      merged: ["merged", "Merged"],
+      closed: ["bad", "Closed"],
+    };
+    var CHECKS = {
+      passing: ["ok", "Checks passing"],
+      failing: ["bad", "Checks failing"],
+      running: ["warn", "Checks running"],
+    };
+
+    function renderPr(entry) {
+      var item = entry.item;
+      var state = PR_STATE[item.prState] || [
+        "",
+        str(item.prState) || "Unknown",
+      ];
+      var checks = CHECKS[item.checks];
+      var ref = pullRef(item);
+      var gone = item.prState === "merged" || item.prState === "closed";
+      return row(
+        item,
+        entry.n,
+        gone ? "gone" : null,
+        h(
+          "div",
+          { class: "body" },
+          h(
+            "div",
+            { class: "row" },
+            h("span", { class: "ref" }, link(item.url, ref) || ref),
+            h("span", { class: "chip " + state[0], text: state[1] }),
+            checks && !gone
+              ? h("span", { class: "chip " + checks[0], text: checks[1] })
+              : null,
+          ),
+          item.title
+            ? h("span", { class: "title", text: str(item.title) })
+            : null,
+          item.note ? h("p", { class: "why", text: str(item.note) }) : null,
+        ),
+      );
+    }
+
+    var DEPLOY_STATE = {
+      requested: ["", "Requested"],
+      queued: ["", "Queued"],
+      merging: ["accent", "Merging"],
+      deploying: ["warn", "Deploying"],
+      needs_you: ["bad", "Needs you"],
+      succeeded: ["ok", "Deployed"],
+      failed: ["bad", "Failed"],
+      cancelled: ["", "Cancelled"],
+    };
+    var RUN_STATE = {
+      queued: ["", "Queued"],
+      running: ["warn", "Running"],
+      waiting_approval: ["accent", "Awaiting approval"],
+      succeeded: ["ok", "Succeeded"],
+      failed: ["bad", "Failed"],
+      cancelled: ["", "Cancelled"],
+    };
+
+    function isDeployed(item) {
+      return item.deployState === "succeeded" || item.status === "done";
+    }
+
+    function finishedAt(item) {
+      return str(item.resolvedAt) || str(item.updatedAt);
+    }
+
+    function renderDeploy(entry) {
+      var item = entry.item;
+      var state = DEPLOY_STATE[item.deployState] || [
+        "",
+        str(item.deployState) || "Unknown",
+      ];
+      var ref = pullRef(item);
+      var over = isDeployed(item) || item.deployState === "cancelled";
+      var runs = runsOf(item).filter(function (run) {
+        return run && safeUrl(run.url);
+      });
+      return row(
+        item,
+        entry.n,
+        over ? "gone" : null,
+        h(
+          "div",
+          { class: "body" },
+          h(
+            "div",
+            { class: "row" },
+            h("span", { class: "ref" }, link(item.url, ref) || ref),
+            h("span", { class: "chip " + state[0], text: state[1] }),
+          ),
+          item.title
+            ? h("span", { class: "title", text: str(item.title) })
+            : null,
+          runs.length
+            ? h(
+                "ul",
+                { class: "runs", "aria-label": "Workflow runs" },
+                runs.map(function (run) {
+                  var runState = RUN_STATE[run.state];
+                  return h(
+                    "li",
+                    { class: "row" },
+                    link(run.url, str(run.label) || "Workflow run"),
+                    runState
+                      ? h("span", {
+                          class: "chip " + runState[0],
+                          text: runState[1],
+                        })
+                      : null,
+                    run.stage
+                      ? h("span", { class: "stage", text: str(run.stage) })
+                      : null,
+                  );
+                }),
+              )
+            : null,
+          item.note ? h("p", { class: "why", text: str(item.note) }) : null,
+        ),
+      );
+    }
+
+    function renderWaiting(item) {
+      return row(
+        item,
+        "•",
+        null,
+        h(
+          "div",
+          { class: "body" },
+          h("span", { class: "title", text: str(item.title) }),
+          context(item),
+        ),
+      );
+    }
+
+    function renderDone(item) {
+      var u = user(item);
+      return row(
+        item,
+        item.status === "dropped" ? "×" : "✓",
+        "gone",
+        h(
+          "div",
+          { class: "body" },
+          h("span", { class: "title", text: str(item.title) }),
+          item.kind === "decision" && str(u.answer)
+            ? h(
+                "p",
+                { class: "why" },
+                h("b", { text: "Decided: " }),
+                str(u.answer),
+              )
+            : null,
+          item.resolvedAt
+            ? h("span", {
+                class: "hint",
+                "data-ts": str(item.resolvedAt),
+                text: ago(item.resolvedAt),
+              })
+            : null,
+        ),
+      );
+    }
+
+    /* ---------- keyboard ---------- */
+
+    function rows() {
+      return [].filter.call(
+        $("app").querySelectorAll("[data-item]"),
+        function (el) {
+          return el.offsetParent !== null;
+        },
+      );
+    }
+
+    /* Exactly one row is in the tab order: the cursor, or the first row before there is one. */
+    function markCursor() {
+      var list = rows();
+      var current = list.filter(function (el) {
+        return el.getAttribute("data-item") === S.cursor;
+      })[0];
+      list.forEach(function (el) {
+        el.tabIndex = el === (current || list[0]) ? 0 : -1;
+      });
+    }
+
+    function focusCursor() {
+      var list = rows();
+      var target =
+        list.filter(function (el) {
+          return el.tabIndex === 0;
+        })[0] || list[0];
+      if (target) target.focus();
+    }
+
+    function moveCursor(delta, from) {
+      var list = rows();
+      if (!from) return focusCursor();
+      var next = list[list.indexOf(from) + delta];
+      if (next) next.focus();
+    }
+
+    function itemOf(rowEl) {
+      var id = rowEl.getAttribute("data-item");
+      return S.items.filter(function (i) {
+        return i.id === id;
+      })[0];
+    }
+
+    /* Space on a row: tick an action, or step into a decision's choices. */
+    function activate(rowEl) {
+      var item = itemOf(rowEl);
+      if (!item || !isOpen(item)) return false;
+      if (item.kind === "action") {
+        save(item, { done: !user(item).done });
+        return true;
+      }
+      if (item.kind === "decision") {
+        var first = rowEl.querySelector(
+          "button:not(:disabled), input:not(:disabled)",
+        );
+        if (first) first.focus();
+        return true;
+      }
+      return false;
+    }
+
+    document.addEventListener("focusin", function (e) {
+      var rowEl = e.target.closest ? e.target.closest("[data-item]") : null;
+      if (!rowEl || !$("app").contains(rowEl)) return;
+      S.cursor = rowEl.getAttribute("data-item");
+      markCursor();
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.ctrlKey || e.metaKey || e.altKey || S.phase !== "ready") return;
+      var t = e.target;
+      var tag = t.tagName;
+      var search = $("q");
+      var rowEl = t.closest ? t.closest("[data-item]") : null;
+
+      if (tag === "INPUT" && t.type !== "checkbox") {
+        if (t === search) {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            if (S.query) setQuery("");
+            focusCursor();
+          } else if (e.key === "ArrowDown" || e.key === "Enter") {
+            e.preventDefault();
+            var first = rows()[0];
+            if (first) first.focus();
+          }
+        } else if (e.key === "Escape" && rowEl) {
+          rowEl.focus();
+        }
+        return;
+      }
+
+      switch (e.key) {
+        case "/":
+          e.preventDefault();
+          search.focus();
+          search.select();
+          break;
+        case "j":
+        case "ArrowDown":
+          e.preventDefault();
+          moveCursor(1, rowEl);
+          break;
+        case "k":
+        case "ArrowUp":
+          e.preventDefault();
+          moveCursor(-1, rowEl);
+          break;
+        case "h":
+        case "ArrowLeft":
+          e.preventDefault();
+          stepSession(-1);
+          break;
+        case "l":
+        case "ArrowRight":
+          e.preventDefault();
+          stepSession(1);
+          break;
+        case " ":
+          if (t === rowEl && activate(rowEl)) e.preventDefault();
+          break;
+        case "Enter":
+          if (t === rowEl) {
+            var anchor = rowEl.querySelector("a[href]");
+            if (anchor) anchor.click();
+          }
+          break;
+        case "Escape":
+          if (rowEl && t !== rowEl) rowEl.focus();
+          else if (S.query) setQuery("");
+          break;
+      }
+    });
+
+    /* ---------- boot ---------- */
+
+    $("q").addEventListener("input", function (e) {
+      S.query = e.target.value;
+      render();
+    });
+
+    document.addEventListener("focusout", function () {
+      setTimeout(function () {
+        if (S.renderDeferred && !typingInApp()) render();
+      }, 0);
+    });
+
+    window.addEventListener("hashchange", function () {
+      if (S.phase !== "ready") return;
+      chooseSession();
+      render();
+    });
+
+    setInterval(function () {
+      document.querySelectorAll("[data-ts]").forEach(function (el) {
+        var iso = el.getAttribute("data-ts");
+        el.textContent = el.classList.contains("ago")
+          ? agoLabel(iso, el.hasAttribute("data-stale"))
+          : ago(iso);
+      });
+      if (S.phase === "ready" && tabIds() !== S.shownTabs) requestRender();
+    }, 30000);
+
+    function applyBoard(board) {
+      S.itemsBy = {};
+      S.sessions = board.sessions
+        .map(function (session) {
+          S.itemsBy[session.id] = session.items;
+          return session;
+        })
+        .sort(function (a, b) {
+          return str(b.updatedAt).localeCompare(str(a.updatedAt));
+        })
+        .concat((board.unreadable || []).map(unreadableSession));
+      S.phase = "ready";
+      chooseSession();
+      S.items = S.itemsBy[S.sid] || [];
+      requestRender();
+    }
+
+    /* A board the server could not read stays in view as a session of its own, which says so. */
+    function unreadableSession(broken) {
+      S.itemsBy[broken.id] = [];
+      return {
+        id: broken.id,
+        title: "Unreadable board",
+        live: broken.live,
+        unreadable: str(broken.error) || "The server could not read it.",
+        items: [],
+      };
+    }
+
+    function refresh() {
+      return fetch("api/board")
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.text();
+        })
+        .then(function (text) {
+          if (S.offline) {
+            S.offline = false;
+            setNote("");
+          }
+          if (text === S.shownBoard) return;
+          S.shownBoard = text;
+          applyBoard(JSON.parse(text));
+        });
+    }
+
+    function poll() {
+      if (S.polling || document.hidden) return;
+      S.polling = true;
+      refresh()
+        .catch(function () {
+          if (S.offline) return;
+          S.offline = true;
+          setNote(
+            "The board server is not running. Start it with: ~/.claude/skills/board/bin/session-board start",
+          );
+        })
+        .then(function () {
+          S.polling = false;
+        });
+    }
+
+    render();
+    poll();
+    setInterval(poll, POLL_MS);
+    document.addEventListener("visibilitychange", poll);
+  })();
+</script>
