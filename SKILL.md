@@ -15,7 +15,7 @@ From activation until the session ends, the board is the source of truth for wha
 this session. Keep working on the main task as usual; the board runs beside it.
 
 Session id: `${CLAUDE_SESSION_ID}` (use it as `<sid>` below).
-Helper: `~/.claude/skills/board/bin/session-board` (called `sb` below).
+Helper: `~/code-private/claude-code-board/bin/session-board` (called `sb` below).
 
 The board is a page served by a local server that holds the boards of all sessions. Every `sb`
 command starts the server when it is not running, so there is nothing to set up. The user opens

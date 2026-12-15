@@ -689,7 +689,7 @@
     var STALE_AFTER_MIN = 30;
     var POLL_MS = 2000;
     var COPIED_MS = 2000;
-    var SESSION_BOARD = "~/.claude/skills/board/bin/session-board";
+    var SESSION_BOARD = "~/code-private/claude-code-board/bin/session-board";
     var UNSAFE_FOR_CLAUDE =
       /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
     var S = {
@@ -2128,7 +2128,7 @@
           if (S.offline) return;
           S.offline = true;
           setNote(
-            "The board server is not running. Start it with: ~/.claude/skills/board/bin/session-board start",
+            "The board server is not running. Start it with: ~/code-private/claude-code-board/bin/session-board start",
           );
         })
         .then(function () {

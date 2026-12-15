@@ -1,0 +1,163 @@
+# Claude Code board
+
+The session board is a live page that shows what you owe each Claude Code session: pull requests to
+merge, decisions to make, things only you can do. One local server holds the boards of all sessions,
+and agents read and write them through the `session-board` command (called `sb` in `SKILL.md`).
+This repository is the `board` skill, and also the server and the tools that build and install it.
+
+## Repository layout
+
+- `SKILL.md`: the `board` skill, which tells agents how to use the board.
+- `board.html`: the page the server serves.
+- `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
+- `bin/session-board`: the bash CLI that agents and hooks call; it starts the server when it is not running.
+- `bin/board-server`: a shim that runs `.bin/session-board serve`.
+- `crates/`: the Cargo workspace that builds the `session-board` binary: `board-core` (the board's
+  model and storage), `board-server` (the HTTP server) and `board-cli` (the executable, with the
+  `serve` and `install` subcommands).
+- `scripts/build`: builds the binary and places it at `.bin/session-board`.
+- `scripts/bootstrap-manifest`: prints the checksums of the first commit's files, which `install`
+  compares the skill directory against.
+- `tests/`: the Python test suite for the CLI and the server.
+- `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
+  and workspace configuration.
+
+## Prerequisites
+
+On the host:
+
+- `rustup`, which installs the pinned toolchain from `rust-toolchain.toml` on the first build.
+- `curl`, `jq`, `flock` and `setsid`, which `bin/session-board` uses.
+- `jj`, for the update procedure below.
+- Python 3, for the test suite in `tests/`.
+
+## Building
+
+```sh
+scripts/build
+```
+
+This builds a static (musl) release binary with the pinned toolchain and places it atomically at
+`.bin/session-board` in the checkout the script lives in. `bin/board-server` runs that file, and the
+page and the userscript are embedded in it, so rebuild after changing either.
+
+To build the sources of one checkout and place the binary into another, for example from a separate
+workspace into the default checkout, pass `--into`:
+
+```sh
+scripts/build --into ~/code-private/claude-code-board
+```
+
+Replacing the binary never restarts anything. A running server keeps running the old binary until it
+stops (`bin/session-board stop`); the next `bin/session-board` command starts the new one.
+
+## Installing
+
+The board runs from `~/code-private/claude-code-board`. Run this once on the host, never inside an
+agent cage, where it refuses to run:
+
+```sh
+~/code-private/claude-code-board/.bin/session-board install
+```
+
+It does the following:
+
+1. Checks that `~/.claude/skills/board` is still the unmodified copy of the first version of the
+   skill. If it is not, it stops and lists the files that differ.
+2. Moves `~/.claude/skills/board` to `~/.claude/board-skill-backup-<UTC timestamp>`, printing that
+   path, and replaces it with a symlink to the checkout.
+3. Points the `relink` and `ended` hooks in `~/.claude/settings.json` at the checkout's
+   `bin/session-board`.
+4. Updates the board's command path in `~/.claude/skills/deploy-hub/SKILL.md`.
+5. Stops the running board server through `POST /api/shutdown`.
+
+It is safe to run again. The next `bin/session-board` command starts the server from the checkout on
+the same port (7433) and with the same state directory (`~/.claude/session-board`).
+
+## Updating
+
+Build the new version before moving the default checkout to it, so the binary is already in place
+when the checkout changes. On the host:
+
+```sh
+cd ~/code-private/claude-code-board
+jj git fetch
+jj workspace add --name board-build -r main@origin ~/code-private/claude-code-board-build
+~/code-private/claude-code-board-build/scripts/build --into ~/code-private/claude-code-board
+jj new main@origin
+~/code-private/claude-code-board/.bin/session-board install
+jj workspace forget board-build
+rm -rf ~/code-private/claude-code-board-build
+```
+
+The running server takes over only when it stops. `install` stops it, and its next `bin/session-board`
+call starts the new one. Run `bin/session-board stop` yourself when you rebuild without installing.
+
+## First adoption from the Python board
+
+The first commit of this repository, `1c536224a332f317406fdcafb3bbcab0ec340701`, is the skill as it
+was before the Rust server. It has no ignore rule for `.bin/` and `target/`, and jj tracks every new
+file, so a binary placed into a checkout that is still on that commit would be recorded in its
+working-copy change, and deleted again when you move the workspace. The first adoption therefore
+moves first and builds second. Nothing runs from the checkout yet, because the skill directory is
+still a plain copy.
+
+```sh
+cd ~/code-private/claude-code-board
+jj git fetch
+jj new main@origin
+scripts/build
+.bin/session-board install
+```
+
+Every update after that uses the procedure above.
+
+## Rolling back to Python
+
+To go back to the Python server:
+
+```sh
+cd ~/code-private/claude-code-board
+bin/session-board stop
+rm -rf target .bin
+jj new 1c536224a332f317406fdcafb3bbcab0ec340701
+```
+
+`target/` and `.bin/` are deleted first, because the first commit has no ignore rule for them. The
+hook and skill-text paths that `install` wrote exist in both versions, and the next `bin/session-board`
+command starts the Python server on the state directory the Rust server used.
+
+To go all the way back to the original setup:
+
+1. Remove the symlink `~/.claude/skills/board`.
+2. Move the backup directory `install` printed, `~/.claude/board-skill-backup-<UTC timestamp>`, to
+   `~/.claude/skills/board`.
+3. In `~/.claude/settings.json`, set the `relink` and `ended` hook commands back to
+   `~/.claude/skills/board/bin/session-board relink` and `... ended`.
+4. In `~/.claude/skills/deploy-hub/SKILL.md`, change the board's command path back to
+   `~/.claude/skills/board/bin/session-board`.
+
+This works as long as the Rust server writes nothing to the state directory that the Python server
+does not understand.
+
+## Running the tests
+
+```sh
+cargo nextest run --workspace
+```
+
+To run the Python suite in `tests/` against the built binary:
+
+```sh
+scripts/parity-gate
+```
+
+The Python suite starts its own server on a free port with a temporary state directory for every
+test, so it does not touch a running board.
+
+## Security
+
+The board has no authentication. It listens on loopback only, and any local process can read and
+write every board, including an agent in a cage, because cages share the host's network. The `Host`
+header check and the requirement that requests carry JSON only keep web pages in a browser from
+driving the board; they do not protect it from local programs.
