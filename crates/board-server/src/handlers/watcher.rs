@@ -140,7 +140,7 @@ fn look(
     listeners.hear(sid.as_str(), watcher);
     let now = epoch_seconds(locked.at());
     let redeliver_after = locked.app().config.redeliver_after;
-    let reported = delivery::report(&mut board, sid.as_str(), watcher, now, redeliver_after);
+    let reported = delivery::report(&mut board, sid.as_str(), watcher, now, redeliver_after)?;
     if reported.changed {
         locked.save(sid.as_str(), &board)?;
     }
@@ -150,7 +150,7 @@ fn look(
         return Ok(Pass::Answer(report));
     }
 
-    let until = delivery::next_redelivery(&board, redeliver_after).map_or(deadline, |due| {
+    let until = delivery::next_redelivery(&board, redeliver_after)?.map_or(deadline, |due| {
         let due_in = Duration::try_from_secs_f64(due - now).unwrap_or_default();
         deadline.min(Instant::now() + due_in)
     });

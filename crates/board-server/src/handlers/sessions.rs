@@ -17,7 +17,8 @@ pub(crate) fn get(locked: &mut Locked<'_>, sid: &Id) -> Result<Value, Error> {
 pub(crate) fn show(locked: &mut Locked<'_>, sid: &Id) -> Result<Value, Error> {
     let mut board = locked.load(sid)?;
     let unseen: Vec<_> = board
-        .pending_inputs()
+        .pending_inputs()?
+        .into_iter()
         .filter(|(_, delivery)| !delivery.get("shown").is_some_and(is_truthy))
         .collect();
     let any_unseen = !unseen.is_empty();

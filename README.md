@@ -16,6 +16,7 @@ This repository is the `board` skill, and also the server and the tools that bui
   model and storage), `board-server` (the HTTP server) and `board-cli` (the executable, with the
   `serve` and `install` subcommands).
 - `scripts/build`: builds the binary and places it at `.bin/session-board`.
+- `scripts/parity-gate`: runs the Python suite in `tests/` against the built binary.
 - `scripts/bootstrap-manifest`: prints the checksums of the first commit's files, which `install`
   compares the skill directory against.
 - `tests/`: the Python test suite for the CLI and the server.

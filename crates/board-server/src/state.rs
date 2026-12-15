@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use board_core::board::{Board, Fields, Input, Presence};
+use board_core::board::{Board, Fields, Input, MalformedItem, Presence};
 use board_core::config::Config;
 use board_core::deploy::{Deploys, HubPresence};
 use board_core::events::{EventLog, PendingEvents};
@@ -134,7 +134,7 @@ impl Locked<'_> {
     }
 
     /// Logs why a board that was read could not be shown, as `report_unreadable` does.
-    pub fn report_unshowable(&mut self, sid: &str, error: &StoreError) {
+    pub fn report_unshowable(&mut self, sid: &str, error: &Error) {
         let reason = error.to_string();
         let details = chain(error);
         self.boards.unreadable.report(sid, Use::Read, &reason, || {
@@ -201,17 +201,17 @@ impl Locked<'_> {
     }
 
     /// The session as the API shows it.
-    pub fn view(&self, sid: &str, board: &Board) -> Result<Fields, StoreError> {
+    pub fn view(&self, sid: &str, board: &Board) -> Result<Fields, Error> {
         Ok(board.view(
             sid,
             self.presence(sid)?,
             epoch_seconds(self.at),
             self.app.config.redeliver_after,
-        ))
+        )?)
     }
 
     /// The item as the API shows it, if the board has it.
-    pub fn item_view(&self, board: &Board, item_id: &str) -> Option<Fields> {
+    pub fn item_view(&self, board: &Board, item_id: &str) -> Result<Option<Fields>, MalformedItem> {
         board.item_view(
             item_id,
             epoch_seconds(self.at),

@@ -116,3 +116,38 @@ async fn a_session_whose_board_cannot_be_read_is_a_500_with_the_reason() {
     );
     assert_eq!(lines_with(&marker), 1);
 }
+
+#[tokio::test]
+async fn a_board_whose_hand_back_cannot_be_told_is_listed_apart_and_a_request_about_it_fails() {
+    capture_logs();
+    let board = Harness::new();
+    board.write_board("good", &session_board("Good"));
+    let mut odd = session_board("Odd");
+    odd["items"]["merge"] = json!({"kind": "action", "status": "open", "user": "not an object"});
+    board.write_board("unknown-hand-back", &odd);
+
+    for _ in 0..2 {
+        let body = board.get("/api/board").await.json();
+        assert_eq!(body["sessions"].as_array().unwrap().len(), 1);
+        assert_eq!(body["sessions"][0]["id"], "good");
+        assert_eq!(
+            body["unreadable"],
+            json!([{
+                "id": "unknown-hand-back",
+                "error": "item merge holds a `user` that is no object",
+                "live": false,
+            }])
+        );
+    }
+    assert_eq!(
+        lines_with("cannot show the board of session unknown-hand-back"),
+        1
+    );
+
+    let reply = board.get("/api/sessions/unknown-hand-back").await;
+    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        reply.error(),
+        "the board server failed on GET /api/sessions/unknown-hand-back; see its server.log"
+    );
+}

@@ -1,7 +1,7 @@
 //! What a request can fail with, and how each failure is answered.
 
 use axum::http::StatusCode;
-use board_core::board::NoSuchItem;
+use board_core::board::{MalformedItem, NoSuchItem};
 use board_core::delivery::WatcherEndError;
 use board_core::deploy::DeployError;
 use board_core::events::ReadError;
@@ -18,6 +18,8 @@ pub(crate) enum Error {
     Load(#[from] LoadError),
     #[error(transparent)]
     NoSuchItem(#[from] NoSuchItem),
+    #[error(transparent)]
+    Malformed(#[from] MalformedItem),
     #[error(transparent)]
     WatcherEnd(#[from] WatcherEndError),
     #[error(transparent)]
@@ -68,7 +70,8 @@ impl Error {
                 StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
                 refusal.to_string(),
             )),
-            Self::Deploy(DeployError::Store(_))
+            Self::Deploy(DeployError::Store(_) | DeployError::Malformed(_))
+            | Self::Malformed(_)
             | Self::Store(_)
             | Self::Events(_)
             | Self::InvalidTimestamp(_)

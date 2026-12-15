@@ -28,7 +28,7 @@ pub(crate) fn patch(
     let stamp = locked.stamp();
     let mut item = item_or_new(&mut board, item_id);
     let was_open = item.is_open();
-    let held = item.held_input(item_id.as_str());
+    let held = item.held_input(item_id.as_str())?;
     for (key, value) in without(body, &ITEM_DERIVED) {
         item.set(&key, value);
     }
@@ -38,7 +38,7 @@ pub(crate) fn patch(
         item.remove("resolvedAt");
     }
     item.set_updated_at(&stamp);
-    let held_now = item.held_input(item_id.as_str());
+    let held_now = item.held_input(item_id.as_str())?;
     board.session_mut().set_updated_at(&stamp);
     let seq = locked.store().touch(&mut board)?;
     item_or_new(&mut board, item_id).set_seq(seq);
@@ -137,7 +137,7 @@ fn hand_back(
 
 fn item_view(locked: &Locked<'_>, board: &Board, item_id: &Id) -> Result<Value, Error> {
     locked
-        .item_view(board, item_id.as_str())
+        .item_view(board, item_id.as_str())?
         .map(Value::Object)
         .ok_or_else(|| NoSuchItem(item_id.to_string()).into())
 }

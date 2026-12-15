@@ -11,7 +11,9 @@
 //! The views are generic over how they hold their object, so that the same getters serve a view
 //! that borrows it, one that borrows it mutably and one that owns it. Python's weak typing is
 //! part of the behaviour, so a getter takes a field of the wrong type for an absent one, and a
-//! flag is whatever Python takes to be true.
+//! flag is whatever Python takes to be true. The one exception is what the user handed back on an
+//! item that awaits them: a value there that is set but no object leaves it unknown whether the
+//! item was handed back, so everything that needs to know fails with [`MalformedItem`].
 
 use std::borrow::{Borrow, BorrowMut};
 use std::time::Duration;
@@ -186,6 +188,17 @@ impl<F: BorrowMut<Fields>> Session<F> {
 }
 
 impl<F: Borrow<Fields>> User<F> {
+    /// Whether it answers a decision or, for an item of any other kind, marks it done.
+    #[must_use]
+    pub fn completes(&self, kind: Option<&str>) -> bool {
+        let field = if kind == Some("decision") {
+            "answer"
+        } else {
+            "done"
+        };
+        self.fields().is_set(field)
+    }
+
     /// When the user handed the input back, as the board stores it.
     #[must_use]
     pub fn at(&self) -> Option<&str> {
@@ -257,39 +270,44 @@ impl<F: Borrow<Fields>> Item<F> {
         self.is_open() && matches!(self.kind(), Some("action" | "decision"))
     }
 
-    /// Whether the user answered a decision or marked an action done.
-    #[must_use]
-    pub fn handed_back(&self) -> bool {
-        let field = if self.kind() == Some("decision") {
-            "answer"
-        } else {
-            "done"
-        };
-        self.user()
-            .is_some_and(|user| user.get(field).is_some_and(is_truthy))
+    /// Whether the user answered a decision or marked an action done, on the item of that id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MalformedItem`] when the item holds a `user` that is set but no object.
+    pub fn handed_back(&self, item_id: &str) -> Result<bool, MalformedItem> {
+        match self.get("user") {
+            Some(Value::Object(user)) => Ok(User::new(user).completes(self.kind())),
+            Some(user) if is_truthy(user) => Err(MalformedItem(item_id.to_owned())),
+            _ => Ok(false),
+        }
     }
 
-    /// The input the item holds for its session, if any.
-    #[must_use]
-    pub fn held_input(&self, item_id: &str) -> Option<Input> {
+    /// The input the item of that id holds for its session, if any.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MalformedItem`] when the item awaits the user and holds a `user` that is set but
+    /// no object.
+    pub fn held_input(&self, item_id: &str) -> Result<Option<Input>, MalformedItem> {
         if self.is_open()
             && self.kind() == Some("deploy")
             && self.deploy_state() == Some("requested")
         {
-            return Some(Input {
+            return Ok(Some(Input {
                 item: item_id.to_owned(),
                 kind: InputKind::Request,
                 reference: self.request_seq(),
-            });
+            }));
         }
-        if self.awaits_user() && self.handed_back() {
-            return Some(Input {
+        if self.awaits_user() && self.handed_back(item_id)? {
+            return Ok(Some(Input {
                 item: item_id.to_owned(),
                 kind: InputKind::HandBack,
                 reference: self.user().and_then(|user| user.seq()),
-            });
+            }));
         }
-        None
+        Ok(None)
     }
 }
 
@@ -449,6 +467,12 @@ pub struct Presence {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("no item {0} on this board")]
 pub struct NoSuchItem(pub String);
+
+/// An item that awaits the user and holds a `user` that is set but no object, so whether the user
+/// handed it back cannot be told.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("item {0} holds a `user` that is no object")]
+pub struct MalformedItem(pub String);
 
 /// A JSON document that is not the board of a session.
 #[derive(Debug, thiserror::Error)]
@@ -627,43 +651,64 @@ impl Board {
     }
 
     /// The inputs the session has not confirmed, each with its delivery.
-    pub fn pending_inputs(&self) -> impl Iterator<Item = (Input, Delivery)> {
-        self.items().filter_map(|(item_id, item)| {
-            let input = item.held_input(item_id)?;
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MalformedItem`] for the first item whose input cannot be told.
+    pub fn pending_inputs(&self) -> Result<Vec<(Input, Delivery)>, MalformedItem> {
+        let mut pending = Vec::new();
+        for (item_id, item) in self.items() {
+            let Some(input) = item.held_input(item_id)? else {
+                continue;
+            };
             let delivery = self.delivery(&input);
-            (!delivery.confirmed()).then_some((input, delivery))
-        })
+            if !delivery.confirmed() {
+                pending.push((input, delivery));
+            }
+        }
+        Ok(pending)
     }
 
     /// The item as the API shows it: its stored fields, its id and, while the session has not
     /// confirmed the input it holds, how far that got. `None` if there is no such item.
     ///
     /// `now` is in epoch seconds.
-    #[must_use]
-    pub fn item_view(&self, item_id: &str, now: f64, redeliver_after: Duration) -> Option<Fields> {
-        let item = self.item(item_id)?;
-        Some(self.render_item(item_id, &item, now, redeliver_after))
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MalformedItem`] when the input the item holds cannot be told.
+    pub fn item_view(
+        &self,
+        item_id: &str,
+        now: f64,
+        redeliver_after: Duration,
+    ) -> Result<Option<Fields>, MalformedItem> {
+        self.item(item_id)
+            .map(|item| self.render_item(item_id, &item, now, redeliver_after))
+            .transpose()
     }
 
     /// The session as the API shows it: its stored fields, then what is derived from the board
     /// and from `presence`, then its items. `now` is in epoch seconds.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MalformedItem`] for the first item whose input cannot be told.
     pub fn view(
         &self,
         sid: &str,
         presence: Presence,
         now: f64,
         redeliver_after: Duration,
-    ) -> Fields {
-        let items: Vec<Fields> = self
-            .items()
-            .map(|(item_id, item)| self.render_item(item_id, &item, now, redeliver_after))
-            .collect();
-        let needs_you = items
-            .iter()
-            .map(Item::new)
-            .filter(|item| item.awaits_user() && !item.handed_back())
-            .count();
+    ) -> Result<Fields, MalformedItem> {
+        let mut items = Vec::new();
+        let mut needs_you = 0_usize;
+        for (item_id, item) in self.items() {
+            items.push(self.render_item(item_id, &item, now, redeliver_after)?);
+            if item.awaits_user() && !item.handed_back(item_id)? {
+                needs_you += 1;
+            }
+        }
         let unconfirmed = items
             .iter()
             .filter(|item| item.get("unconfirmed").is_some_and(is_truthy))
@@ -680,7 +725,7 @@ impl Board {
             "items".to_owned(),
             Value::Array(items.into_iter().map(Value::Object).collect()),
         );
-        view
+        Ok(view)
     }
 
     fn render_item(
@@ -689,10 +734,10 @@ impl Board {
         item: &Item<&Fields>,
         now: f64,
         redeliver_after: Duration,
-    ) -> Fields {
+    ) -> Result<Fields, MalformedItem> {
         let mut view = item.fields().clone();
         view.insert("id".to_owned(), item_id.into());
-        if let Some(input) = item.held_input(item_id) {
+        if let Some(input) = item.held_input(item_id)? {
             let delivery = self.delivery(&input);
             if !delivery.confirmed() {
                 view.insert("pending".to_owned(), true.into());
@@ -704,7 +749,7 @@ impl Board {
                 );
             }
         }
-        view
+        Ok(view)
     }
 
     // `from_value` and `insert_item` keep these two members objects, so they are always found.
@@ -793,13 +838,72 @@ mod tests {
     }
 
     #[test]
-    fn a_user_that_is_no_object_is_taken_for_none() {
-        let item = Item::new(object(
-            json!({"kind": "action", "status": "open", "user": "done"}),
-        ));
-        assert!(item.user().is_none());
-        assert!(!item.handed_back());
-        assert_eq!(item.held_input("a"), None);
+    fn a_user_that_is_not_set_is_no_hand_back() {
+        for user in [json!(null), json!(""), json!(false), json!(0), json!([])] {
+            let item = Item::new(object(
+                json!({"kind": "action", "status": "open", "user": user}),
+            ));
+            assert!(item.user().is_none(), "{user}");
+            assert_eq!(item.handed_back("a"), Ok(false), "{user}");
+            assert_eq!(item.held_input("a"), Ok(None), "{user}");
+        }
+    }
+
+    #[test]
+    fn a_user_that_is_set_but_no_object_leaves_the_hand_back_unknown() {
+        let malformed = MalformedItem("a".into());
+        for user in [json!("done"), json!(1), json!(true), json!(["done"])] {
+            let item = Item::new(object(
+                json!({"kind": "action", "status": "open", "user": user}),
+            ));
+            assert_eq!(item.handed_back("a"), Err(malformed.clone()), "{user}");
+            assert_eq!(item.held_input("a"), Err(malformed.clone()), "{user}");
+        }
+    }
+
+    #[test]
+    fn a_user_that_is_no_object_on_an_item_that_awaits_nobody_holds_no_input() {
+        for item in [
+            json!({"kind": "note", "status": "open", "user": "done"}),
+            json!({"kind": "action", "status": "done", "user": "done"}),
+        ] {
+            assert_eq!(
+                Item::new(object(item.clone())).held_input("a"),
+                Ok(None),
+                "{item}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_board_with_an_unknown_hand_back_can_neither_be_viewed_nor_delivered() {
+        let board = board(json!({
+            "session": {},
+            "items": {
+                "fine": {"kind": "decision", "status": "open", "user": {"answer": "A", "seq": 1}},
+                "odd": {"kind": "action", "status": "open", "user": "not an object"},
+            },
+        }));
+        let presence = Presence {
+            live: false,
+            listening: false,
+            unwatched: false,
+        };
+        let malformed = MalformedItem("odd".into());
+        assert_eq!(
+            board.view("s", presence, 0.0, REDELIVER_AFTER),
+            Err(malformed.clone())
+        );
+        assert_eq!(
+            board.item_view("odd", 0.0, REDELIVER_AFTER),
+            Err(malformed.clone())
+        );
+        assert!(
+            board
+                .item_view("fine", 0.0, REDELIVER_AFTER)
+                .is_ok_and(|view| view.is_some())
+        );
+        assert_eq!(board.pending_inputs().err(), Some(malformed));
     }
 
     #[test]
@@ -826,7 +930,11 @@ mod tests {
 
     #[test]
     fn a_decision_is_handed_back_by_its_answer_and_an_action_by_done() {
-        let handed_back = |item: Value| Item::new(object(item)).handed_back();
+        let handed_back = |item: Value| {
+            Item::new(object(item))
+                .handed_back("i")
+                .expect("the user is an object or not set")
+        };
         assert!(handed_back(
             json!({"kind": "decision", "user": {"answer": "A"}})
         ));
@@ -851,7 +959,11 @@ mod tests {
 
     #[test]
     fn an_item_holds_a_request_or_a_hand_back() {
-        let held = |item: Value| Item::new(object(item)).held_input("i");
+        let held = |item: Value| {
+            Item::new(object(item))
+                .held_input("i")
+                .expect("the user is an object or not set")
+        };
         assert_eq!(
             held(json!({"kind": "deploy", "deployState": "requested", "requestSeq": 9})),
             Some(Input {
@@ -1019,7 +1131,12 @@ mod tests {
     #[test]
     fn an_item_view_shows_how_far_its_pending_input_got() {
         let board = viewed_board();
-        let view = |id: &str| board.item_view(id, 2000.0, REDELIVER_AFTER).expect("item");
+        let view = |id: &str| {
+            board
+                .item_view(id, 2000.0, REDELIVER_AFTER)
+                .expect("a well-formed item")
+                .expect("item")
+        };
 
         assert_eq!(
             Value::Object(view("gave-up")),
@@ -1068,7 +1185,7 @@ mod tests {
         assert!(
             board
                 .item_view("missing", 2000.0, REDELIVER_AFTER)
-                .is_none()
+                .is_ok_and(|view| view.is_none())
         );
     }
 
@@ -1078,7 +1195,10 @@ mod tests {
             "session": {},
             "items": {"a": {"id": "old", "kind": "action", "status": "open"}},
         }));
-        let view = board.item_view("a", 0.0, REDELIVER_AFTER).expect("item");
+        let view = board
+            .item_view("a", 0.0, REDELIVER_AFTER)
+            .expect("a well-formed item")
+            .expect("item");
         assert_eq!(
             Value::Object(view),
             json!({"id": "a", "kind": "action", "status": "open"})
@@ -1092,7 +1212,9 @@ mod tests {
             listening: false,
             unwatched: true,
         };
-        let view = viewed_board().view("sid", presence, 2000.0, REDELIVER_AFTER);
+        let view = viewed_board()
+            .view("sid", presence, 2000.0, REDELIVER_AFTER)
+            .expect("well-formed items");
 
         assert_eq!(
             keys(&view),
@@ -1139,7 +1261,9 @@ mod tests {
             listening: false,
             unwatched: false,
         };
-        let view = board.view("s", presence, 0.0, REDELIVER_AFTER);
+        let view = board
+            .view("s", presence, 0.0, REDELIVER_AFTER)
+            .expect("well-formed items");
         assert_eq!(view["unconfirmed"], 1);
     }
 
@@ -1156,6 +1280,8 @@ mod tests {
         let board = viewed_board();
         let pending: Vec<_> = board
             .pending_inputs()
+            .expect("well-formed items")
+            .into_iter()
             .map(|(input, delivery)| (input.item, delivery.count()))
             .collect();
         assert_eq!(

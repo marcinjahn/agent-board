@@ -22,7 +22,7 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::board::{Board, Fields, InputKind, Item};
+use crate::board::{Board, Fields, InputKind, Item, MalformedItem};
 use crate::events::{EventLog, PendingEvent, PendingEvents};
 use crate::store::{Store, StoreError};
 use crate::time::format_seconds;
@@ -69,6 +69,8 @@ pub enum DeployError {
     Refused(#[from] Refusal),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error(transparent)]
+    Malformed(#[from] MalformedItem),
 }
 
 /// What the server knows of a session's watcher, which the board does not hold.
@@ -274,10 +276,11 @@ impl<'a, P: Fn(&str) -> HubPresence> Deploys<'a, P> {
     /// longer accepts deploy requests, and its session has ended or cannot have seen the request.
     /// A running session that can have seen it, from a watcher or from `sb show`, may be
     /// deploying the pull request without having said so yet, so it keeps the request.
-    fn is_stranded(&self, sid: &str, board: &Board, item_id: &str) -> Result<bool, StoreError> {
-        let held = board
-            .item(item_id)
-            .and_then(|item| item.held_input(item_id));
+    fn is_stranded(&self, sid: &str, board: &Board, item_id: &str) -> Result<bool, DeployError> {
+        let held = match board.item(item_id) {
+            Some(item) => item.held_input(item_id)?,
+            None => None,
+        };
         let Some(held) = held else {
             return Ok(false);
         };
@@ -294,11 +297,11 @@ impl<'a, P: Fn(&str) -> HubPresence> Deploys<'a, P> {
         (sid, board): &mut (String, Board),
         item_id: &str,
         at: Timestamp,
-    ) -> Result<(), StoreError> {
-        let reference = board
-            .item(item_id)
-            .and_then(|item| item.held_input(item_id))
-            .and_then(|held| held.reference);
+    ) -> Result<(), DeployError> {
+        let reference = match board.item(item_id) {
+            Some(item) => item.held_input(item_id)?.and_then(|held| held.reference),
+            None => None,
+        };
         let seq = self.store.touch(board)?;
         let stamp = format_seconds(at);
         if let Some(mut item) = board.item_mut(item_id) {

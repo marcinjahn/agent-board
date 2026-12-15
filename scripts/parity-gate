@@ -1,0 +1,103 @@
+#!/usr/bin/env -S python3 -I
+"""Runs the Python suite in tests/ against the built server and exits 0 only if it all passes.
+
+The tests that assert what only the Python server could produce are run as expected failures: one of
+them passing fails the run, as does any other test failing.
+"""
+
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TESTS = ROOT / "tests"
+BINARY = ROOT / ".bin" / "session-board"
+
+PYTHON_INTERNALS = {
+    "test_delivery_gaps.OneUnreadableBoard.test_the_board_names_it_as_unreadable": (
+        "asserts the error text of Python's JSON parser"
+    ),
+    "test_delivery_gaps.ABoardThatCannotBeShown"
+    ".test_a_request_about_it_gets_an_error_reply_and_the_failure_is_logged": (
+        "asserts a Python stack trace in server.log"
+    ),
+}
+
+
+def tests_of(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from tests_of(test)
+        else:
+            yield test
+
+
+def expect_failures(suite):
+    """Marks the known tests as expected failures; returns the IDs that the suite does not have."""
+    missing = set(PYTHON_INTERNALS)
+    for test in tests_of(suite):
+        if test.id() in PYTHON_INTERNALS:
+            method = getattr(type(test), test._testMethodName)
+            setattr(type(test), test._testMethodName, unittest.expectedFailure(method))
+            missing.discard(test.id())
+    return missing
+
+
+def silent_notify_send(directory):
+    """A `notify-send` that shows nothing, so that no test reaches the desktop of whoever runs it."""
+    script = directory / "notify-send"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+
+
+def isolate(home):
+    """Keeps the run off the board of a running installation and off the user's desktop."""
+    for name in [name for name in os.environ if name.startswith("SESSION_BOARD_")]:
+        del os.environ[name]
+    os.environ["HOME"] = str(home)
+    bin_dir = home / "bin"
+    bin_dir.mkdir()
+    silent_notify_send(bin_dir)
+    os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}"
+
+
+def main():
+    if not os.access(BINARY, os.X_OK):
+        print(f"parity-gate: {BINARY} is missing; run scripts/build first", file=sys.stderr)
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="parity-gate-home-") as home:
+        isolate(Path(home))
+        sys.path.insert(0, str(TESTS))
+        suite = unittest.defaultTestLoader.discover(str(TESTS), top_level_dir=str(TESTS))
+        missing = expect_failures(suite)
+        if missing:
+            for test_id in sorted(missing):
+                print(f"parity-gate: the suite has no test {test_id}", file=sys.stderr)
+            return 1
+
+        print("Expected to fail, because they assert Python internals:")
+        for test_id, reason in PYTHON_INTERNALS.items():
+            print(f"  {test_id}: {reason}")
+        print(flush=True)
+
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+
+    not_passed = (
+        result.failures, result.errors, result.skipped, result.expectedFailures, result.unexpectedSuccesses
+    )
+    passed = result.testsRun - sum(len(outcomes) for outcomes in not_passed)
+    print(
+        f"parity-gate: {result.testsRun} run, {passed} passed, {len(result.failures)} failed, "
+        f"{len(result.errors)} errors, "
+        f"{len(result.skipped)} skipped, {len(result.expectedFailures)} expected failures, "
+        f"{len(result.unexpectedSuccesses)} unexpected successes"
+    )
+    return 0 if result.wasSuccessful() else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

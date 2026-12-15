@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use board_core::board::{Board, Input, InputKind};
+use board_core::board::{Board, Input, InputKind, MalformedItem};
 use board_core::delivery::reminded;
 use board_core::store::StoreError;
 use board_core::time::{InvalidTimestamp, epoch_seconds, parse};
@@ -55,6 +55,8 @@ enum CheckError {
     InvalidTime(#[from] InvalidTimestamp),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error(transparent)]
+    Malformed(#[from] MalformedItem),
 }
 
 /// Checks the boards every so often until the server stops, and notifies of what is overdue.
@@ -130,7 +132,7 @@ fn overdue_on(
     let now = epoch_seconds(locked.at());
     let due = now - remind_after.as_secs_f64();
     let mut overdue = Vec::new();
-    for (input, delivery) in board.pending_inputs() {
+    for (input, delivery) in board.pending_inputs()? {
         if input.kind != InputKind::HandBack
             || !delivery.may_be_unseen(remind_after, || locked.app().listeners().unheard_for(sid))
             || locked.was_reminded(sid, &input)

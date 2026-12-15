@@ -33,7 +33,8 @@ use serde::Serialize;
 use serde_json::{Number, Value};
 
 use crate::board::{
-    Board, Delivery, Fields, Input, InputKind, Item, MAX_DELIVERIES, NoSuchItem, without,
+    Board, Delivery, Fields, Input, InputKind, Item, MAX_DELIVERIES, MalformedItem, NoSuchItem,
+    User, without,
 };
 use crate::events::{PendingEvent, PendingEvents};
 use crate::json::{is_truthy, python_repr};
@@ -212,15 +213,20 @@ impl Report {
 ///
 /// The events are `delivered`, or `delivered_again` for a reply given again to the watcher that
 /// lost it, requests first.
+///
+/// # Errors
+///
+/// Returns [`MalformedItem`] when the input of an item cannot be told; the board is unchanged.
 pub fn report(
     board: &mut Board,
     sid: &str,
     watcher: &str,
     now: f64,
     redeliver_after: Duration,
-) -> Applied<Report> {
+) -> Result<Applied<Report>, MalformedItem> {
     let due: Vec<(Input, Delivery, &'static str)> = board
-        .pending_inputs()
+        .pending_inputs()?
+        .into_iter()
         .filter_map(|(input, known)| {
             let delivered = known.reported_to(watcher, now, redeliver_after)?;
             let event = if known.count() != 0 && known.watcher() == Some(watcher) {
@@ -274,11 +280,11 @@ pub fn report(
         })
         .collect();
 
-    Applied {
+    Ok(Applied {
         value: report,
         changed,
         events,
-    }
+    })
 }
 
 fn handed_back_entry(item_id: &str, item: &Item<&Fields>) -> Fields {
@@ -308,13 +314,20 @@ fn reference(reference: Option<i64>) -> Value {
 
 /// When the first of the inputs the session was woken with may be reported again, in epoch
 /// seconds, or `None` if none may.
-#[must_use]
-pub fn next_redelivery(board: &Board, redeliver_after: Duration) -> Option<f64> {
-    board
-        .pending_inputs()
+///
+/// # Errors
+///
+/// Returns [`MalformedItem`] when the input of an item cannot be told.
+pub fn next_redelivery(
+    board: &Board,
+    redeliver_after: Duration,
+) -> Result<Option<f64>, MalformedItem> {
+    Ok(board
+        .pending_inputs()?
+        .into_iter()
         .filter(|(_, delivered)| delivered.woke_session() && delivered.count() < MAX_DELIVERIES)
         .map(|(_, delivered)| delivered.redelivery_due(redeliver_after))
-        .reduce(f64::min)
+        .reduce(f64::min))
 }
 
 /// The event of a watcher's start, which is recorded before its board is read: a watcher that
@@ -377,15 +390,19 @@ pub fn is_superseded(board: &Board, watcher: &str) -> bool {
 
 /// Answers a watcher's request: `superseded` when another watcher took the session over, and a
 /// [`report`] otherwise.
+///
+/// # Errors
+///
+/// Returns [`MalformedItem`] as [`report`] does.
 pub fn claim(
     board: &mut Board,
     sid: &str,
     watcher: &str,
     now: f64,
     redeliver_after: Duration,
-) -> Applied<Report> {
+) -> Result<Applied<Report>, MalformedItem> {
     if is_superseded(board, watcher) {
-        return Applied::unchanged(Report::superseded());
+        return Ok(Applied::unchanged(Report::superseded()));
     }
     report(board, sid, watcher, now, redeliver_after)
 }
@@ -599,10 +616,12 @@ pub fn hand_back(
     let mut user = given;
     user.insert("at".to_owned(), at.into());
     user.insert("seq".to_owned(), seq.into());
-    item.set("user", Value::Object(user));
+    let user = User::new(user);
+    let completes = user.completes(item.kind());
+    item.set("user", Value::Object(user.into_fields()));
 
     let mut events = PendingEvents::new();
-    if item.handed_back() {
+    if completes {
         let mut fields = vec![
             ("session", sid.into()),
             ("item", item_id.into()),
@@ -794,7 +813,8 @@ mod tests {
     fn a_report_gives_hand_backs_and_requests_and_counts_their_deliveries() {
         let mut board = board_with_input();
 
-        let applied = report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER);
+        let applied =
+            report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER).expect("well-formed items");
 
         assert!(applied.changed);
         assert_eq!(
@@ -820,7 +840,9 @@ mod tests {
     fn report_events_name_the_input_and_come_requests_first() {
         let mut board = board_with_input();
 
-        let events = report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER).events;
+        let events = report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER)
+            .expect("well-formed items")
+            .events;
 
         let delivered = |item: &str, reference: i64, input: &str| {
             PendingEvent::new(
@@ -849,9 +871,10 @@ mod tests {
     #[test]
     fn the_same_watcher_asking_again_is_delivered_again() {
         let mut board = board_with_input();
-        drop(report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER));
+        drop(report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER).expect("well-formed items"));
 
-        let again = report(&mut board, "s1", "w1", NOW + 1.0, REDELIVER_AFTER);
+        let again =
+            report(&mut board, "s1", "w1", NOW + 1.0, REDELIVER_AFTER).expect("well-formed items");
 
         assert_eq!(
             names(&again.events),
@@ -867,16 +890,18 @@ mod tests {
     #[test]
     fn a_session_woken_with_its_input_waits_for_the_redelivery_delay() {
         let mut board = board_with_input();
-        drop(report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER));
+        drop(report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER).expect("well-formed items"));
         assert!(settle_deliveries(&mut board, "w1", EndReason::HandedBack));
 
-        let early = report(&mut board, "s1", "w2", NOW + 299.0, REDELIVER_AFTER);
+        let early = report(&mut board, "s1", "w2", NOW + 299.0, REDELIVER_AFTER)
+            .expect("well-formed items");
         assert!(!early.changed);
         assert!(!early.value.has_input());
         assert!(early.events.is_empty());
         assert_eq!(early.value.watching, 3);
 
-        let due = report(&mut board, "s1", "w2", NOW + 300.0, REDELIVER_AFTER);
+        let due = report(&mut board, "s1", "w2", NOW + 300.0, REDELIVER_AFTER)
+            .expect("well-formed items");
         assert!(due.changed);
         assert_eq!(names(&due.events), ["delivered", "delivered", "delivered"]);
         assert_eq!(stored(&board, "pick")["count"], 2);
@@ -892,7 +917,8 @@ mod tests {
             }},
         }));
 
-        let applied = report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER);
+        let applied =
+            report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER).expect("well-formed items");
 
         assert_eq!(names(&applied.events), ["delivered"]);
         assert_eq!(
@@ -914,6 +940,7 @@ mod tests {
         });
         let watching = |value: &Value| {
             report(&mut board(value.clone()), "s", "w", NOW, REDELIVER_AFTER)
+                .expect("well-formed items")
                 .value
                 .watching
         };
@@ -924,6 +951,25 @@ mod tests {
 
         let idle_hub = json!({"session": {"acceptsDeployRequests": true}, "items": {}});
         assert_eq!(watching(&idle_hub), 1);
+    }
+
+    #[test]
+    fn an_item_whose_hand_back_cannot_be_told_fails_the_report_and_leaves_the_board() {
+        let mut board = board(json!({
+            "session": {},
+            "items": {
+                "fine": {"kind": "action", "status": "open", "user": {"done": true, "seq": 1}},
+                "odd": {"kind": "action", "status": "open", "user": "not an object"},
+            },
+        }));
+        let before = board.clone();
+        let malformed = MalformedItem("odd".into());
+
+        let reported = report(&mut board, "s", "w", NOW, REDELIVER_AFTER);
+
+        assert_eq!(reported.err(), Some(malformed.clone()));
+        assert_eq!(board, before);
+        assert_eq!(next_redelivery(&board, REDELIVER_AFTER), Err(malformed));
     }
 
     #[test]
@@ -943,12 +989,18 @@ mod tests {
                 "d": {"ref": 4, "count": 1, "watcher": "w", "confirmed": false, "at": 50.0},
             },
         }));
-        assert_eq!(next_redelivery(&board, REDELIVER_AFTER), Some(1100.0));
+        assert_eq!(
+            next_redelivery(&board, REDELIVER_AFTER).expect("well-formed items"),
+            Some(1100.0)
+        );
 
         let none_woken = json!({"ref": 1, "count": 0, "watcher": null, "confirmed": false});
         board.set_delivery("a", delivery(none_woken.clone()));
         board.set_delivery("b", delivery(none_woken));
-        assert_eq!(next_redelivery(&board, REDELIVER_AFTER), None);
+        assert_eq!(
+            next_redelivery(&board, REDELIVER_AFTER).expect("well-formed items"),
+            None
+        );
     }
 
     /// A board whose deliveries were last given to `w1`, apart from one each that is settled
@@ -1085,7 +1137,7 @@ mod tests {
     #[test]
     fn a_hand_back_seen_by_a_watcher_is_confirmed_by_a_note() {
         let mut board = board_with_input();
-        drop(report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER));
+        drop(report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER).expect("well-formed items"));
         let held = hand_back_input("pick", 3);
 
         let applied = confirm(&mut board, "s1", &held, Some(&held));
@@ -1153,7 +1205,7 @@ mod tests {
     #[test]
     fn a_deploy_request_is_confirmed_only_by_a_write_that_ends_it() {
         let mut board = board_with_input();
-        drop(report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER));
+        drop(report(&mut board, "s1", "w1", NOW, REDELIVER_AFTER).expect("well-formed items"));
         let held = Input {
             item: "deploy-r-1".into(),
             kind: InputKind::Request,
@@ -1208,7 +1260,8 @@ mod tests {
         assert!(!take_over(&mut board, "w1"));
         assert_eq!(board.watcher(), Some(&json!("w2")));
 
-        let applied = claim(&mut board, "s1", "w1", NOW, REDELIVER_AFTER);
+        let applied =
+            claim(&mut board, "s1", "w1", NOW, REDELIVER_AFTER).expect("well-formed items");
         assert!(!applied.changed);
         assert!(applied.events.is_empty());
         assert_eq!(
@@ -1217,7 +1270,8 @@ mod tests {
         );
         assert_eq!(board.stored_deliveries().count(), 0);
 
-        let current = claim(&mut board, "s1", "w2", NOW, REDELIVER_AFTER);
+        let current =
+            claim(&mut board, "s1", "w2", NOW, REDELIVER_AFTER).expect("well-formed items");
         assert!(current.value.has_input());
         assert!(!current.value.superseded);
     }
@@ -1226,7 +1280,8 @@ mod tests {
     fn a_session_without_a_watcher_is_claimed_by_any() {
         let mut board = board_with_input();
         assert!(!is_superseded(&board, "w1"));
-        let applied = claim(&mut board, "s1", "w1", NOW, REDELIVER_AFTER);
+        let applied =
+            claim(&mut board, "s1", "w1", NOW, REDELIVER_AFTER).expect("well-formed items");
         assert!(applied.changed);
         assert!(board.watcher().is_none());
     }
