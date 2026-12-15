@@ -1,0 +1,228 @@
+//! A board application over a temporary state directory, driven in process.
+
+#![allow(dead_code, reason = "each test binary uses some of the helpers")]
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use board_core::config::Config;
+use board_core::json::to_file_text;
+use board_server::App;
+use serde_json::Value;
+use tempfile::TempDir;
+use tower::ServiceExt;
+use tracing_subscriber::fmt::MakeWriter;
+
+pub const PORT: u16 = 47433;
+
+pub struct Harness {
+    pub dir: TempDir,
+    pub app: App,
+    pub port: u16,
+}
+
+pub struct Reply {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).expect("a JSON body")
+    }
+
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.body).expect("a UTF-8 body")
+    }
+
+    pub fn error(&self) -> String {
+        self.json()["error"]
+            .as_str()
+            .expect("an error reply")
+            .to_owned()
+    }
+}
+
+impl Harness {
+    pub fn new() -> Self {
+        Self::with_config(|_| {})
+    }
+
+    pub fn with_config(adjust: impl FnOnce(&mut Config)) -> Self {
+        let dir = tempfile::tempdir().expect("a temporary state directory");
+        let mut config = Config {
+            state_dir: dir.path().to_owned(),
+            port: PORT,
+            deploy_owners: BTreeSet::from(["acmegroup".to_owned()]),
+            redeliver_after: Duration::from_secs(300),
+            unwatched_after: Duration::from_secs(60),
+            remind_after: None,
+        };
+        adjust(&mut config);
+        let app = App::new(config);
+        Self {
+            dir,
+            app,
+            port: PORT,
+        }
+    }
+
+    pub fn path(&self, relative: &str) -> PathBuf {
+        self.dir.path().join(relative)
+    }
+
+    pub fn write_board(&self, sid: &str, board: &Value) {
+        self.write_board_text(sid, &to_file_text(board));
+    }
+
+    pub fn write_board_text(&self, sid: &str, text: &str) {
+        let boards = self.path("boards");
+        fs::create_dir_all(&boards).expect("boards directory");
+        fs::write(boards.join(format!("{sid}.json")), text).expect("board file");
+    }
+
+    pub fn read_board(&self, sid: &str) -> Value {
+        let text =
+            fs::read_to_string(self.path(&format!("boards/{sid}.json"))).expect("board file");
+        serde_json::from_str(&text).expect("board JSON")
+    }
+
+    pub fn write_events(&self, events: &[Value]) {
+        let mut lines = String::new();
+        for event in events {
+            lines.push_str(&event.to_string());
+            lines.push('\n');
+        }
+        fs::write(self.path("events.jsonl"), lines).expect("event log");
+    }
+
+    /// The events recorded so far, oldest first.
+    pub fn events(&self) -> Vec<Value> {
+        match fs::read_to_string(self.path("events.jsonl")) {
+            Ok(text) => text
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("event JSON"))
+                .collect(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => panic!("event log: {error}"),
+        }
+    }
+
+    pub async fn send(&self, request: Request<Body>) -> Reply {
+        let response = self
+            .app
+            .router()
+            .oneshot(request)
+            .await
+            .expect("the service never fails");
+        let (parts, body) = response.into_parts();
+        Reply {
+            status: parts.status,
+            headers: parts.headers,
+            body: to_bytes(body, usize::MAX).await.expect("a body").to_vec(),
+        }
+    }
+
+    pub async fn get(&self, path: &str) -> Reply {
+        self.send(
+            self.request(Method::GET, path)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+    }
+
+    pub async fn post(&self, path: &str, body: &Value) -> Reply {
+        self.json_request(Method::POST, path, body).await
+    }
+
+    pub async fn patch(&self, path: &str, body: &Value) -> Reply {
+        self.json_request(Method::PATCH, path, body).await
+    }
+
+    async fn json_request(&self, method: Method, path: &str, body: &Value) -> Reply {
+        let request = self
+            .request(method, path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("request");
+        self.send(request).await
+    }
+
+    /// A request to the board under its own address, to add headers and a body to.
+    pub fn request(&self, method: Method, path: &str) -> axum::http::request::Builder {
+        Self::request_to(&format!("127.0.0.1:{}", self.port), method, path)
+    }
+
+    /// A request to the board under another `Host`.
+    pub fn request_to(host: &str, method: Method, path: &str) -> axum::http::request::Builder {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, host)
+    }
+}
+
+/// What the server logged, as bare messages, of every test in this process.
+pub fn logged() -> String {
+    String::from_utf8(captured().lock().expect("log buffer").clone()).expect("UTF-8 log")
+}
+
+/// Starts capturing log events; a server task runs on another thread than the test, so the
+/// capture is global.
+pub fn capture_logs() {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| {
+        tracing_subscriber::fmt()
+            .with_writer(Capture)
+            .with_ansi(false)
+            .without_time()
+            .with_level(false)
+            .with_target(false)
+            .init();
+    });
+}
+
+fn captured() -> &'static Arc<Mutex<Vec<u8>>> {
+    static BUFFER: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
+    BUFFER.get_or_init(Arc::default)
+}
+
+struct Capture;
+
+struct CaptureWriter;
+
+impl MakeWriter<'_> for Capture {
+    type Writer = CaptureWriter;
+
+    fn make_writer(&self) -> CaptureWriter {
+        CaptureWriter
+    }
+}
+
+impl io::Write for CaptureWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        captured()
+            .lock()
+            .expect("log buffer")
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A file of the repository the board serves.
+pub fn repository_file(name: &str) -> Vec<u8> {
+    fs::read(format!("{}/../../{name}", env!("CARGO_MANIFEST_DIR"))).expect("repository file")
+}

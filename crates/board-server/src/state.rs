@@ -1,0 +1,213 @@
+//! What every request shares, and the lock that serialises the work on the boards.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use board_core::board::{Board, Fields, Presence};
+use board_core::config::Config;
+use board_core::deploy::{Deploys, HubPresence};
+use board_core::events::{EventLog, PendingEvents};
+use board_core::store::{ListedBoard, LoadError, Store, StoreError, UnreadableBoard};
+use board_core::time::{epoch_seconds, format_seconds};
+use jiff::Timestamp;
+use tokio_util::sync::CancellationToken;
+
+use crate::error::chain;
+use crate::presence::Listeners;
+use crate::routes::Id;
+
+pub(crate) struct AppState {
+    pub config: Config,
+    pub shutdown: CancellationToken,
+    events: EventLog,
+    boards: Mutex<Boards>,
+    listeners: Listeners,
+}
+
+/// What only the holder of the board-write lock may touch.
+struct Boards {
+    store: Store,
+    unreadable: UnreadableLog,
+}
+
+impl AppState {
+    pub fn new(config: Config, shutdown: CancellationToken) -> Self {
+        Self {
+            events: EventLog::new(&config.state_dir),
+            boards: Mutex::new(Boards {
+                store: Store::new(&config.state_dir),
+                unreadable: UnreadableLog::default(),
+            }),
+            listeners: Listeners::new(config.unwatched_after),
+            shutdown,
+            config,
+        }
+    }
+
+    pub const fn events(&self) -> &EventLog {
+        &self.events
+    }
+
+    /// Takes the board-write lock, which serialises every change to the boards.
+    pub fn lock(&self) -> Locked<'_> {
+        Locked {
+            app: self,
+            // The authoritative state is on disk, and every change to it is a whole file
+            // replaced at once, so a request that panicked leaves nothing half-done behind.
+            boards: self.boards.lock().unwrap_or_else(PoisonError::into_inner),
+            at: Timestamp::now(),
+        }
+    }
+}
+
+/// The boards, while the board-write lock is held, as of the moment it was taken.
+pub(crate) struct Locked<'a> {
+    app: &'a AppState,
+    boards: MutexGuard<'a, Boards>,
+    at: Timestamp,
+}
+
+impl Locked<'_> {
+    pub fn app(&self) -> &AppState {
+        self.app
+    }
+
+    pub fn at(&self) -> Timestamp {
+        self.at
+    }
+
+    /// The moment as the boards store it.
+    pub fn stamp(&self) -> String {
+        format_seconds(self.at)
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.boards.store
+    }
+
+    /// The board of a session. A board that cannot be read is logged, once until the reason
+    /// changes, however often it is looked at.
+    pub fn load(&mut self, sid: &Id) -> Result<Board, LoadError> {
+        let loaded = self.boards.store.load(sid.as_str());
+        if let Err(LoadError::Unreadable(unreadable)) = &loaded {
+            self.report_unreadable(unreadable);
+        }
+        loaded
+    }
+
+    /// Every board, with the reason for one that cannot be read, which is logged as in
+    /// [`Locked::load`].
+    pub fn all_boards(&mut self) -> Result<Vec<ListedBoard>, StoreError> {
+        let boards = self.boards.store.all_boards()?;
+        for (_, board) in &boards {
+            if let Err(unreadable) = board {
+                self.report_unreadable(unreadable);
+            }
+        }
+        Ok(boards)
+    }
+
+    fn report_unreadable(&mut self, unreadable: &UnreadableBoard) {
+        let file = self.boards.store.board_file(&unreadable.sid);
+        self.boards
+            .unreadable
+            .report(&unreadable.sid, &unreadable.reason, || {
+                format!("cannot read {}: {}", file.display(), unreadable.reason)
+            });
+    }
+
+    /// Logs why a board that was read could not be shown, as `report_unreadable` does.
+    pub fn report_unshowable(&mut self, sid: &str, error: &StoreError) {
+        let reason = error.to_string();
+        let details = chain(error);
+        self.boards.unreadable.report(sid, &reason, || {
+            format!("cannot show the board of session {sid}:\n{details}")
+        });
+    }
+
+    /// Notes that the board of the session can be read again, so a later failure is logged anew.
+    pub fn forget_unreadable(&mut self, sid: &str) {
+        self.boards.unreadable.clear(sid);
+    }
+
+    /// Writes the board of a session and wakes whoever waits for it to change.
+    pub fn save(&self, sid: &str, board: &Board) -> Result<(), StoreError> {
+        self.boards.store.save(sid, board)?;
+        self.app.listeners.wake(sid);
+        Ok(())
+    }
+
+    /// Wakes whoever waits on any board, after an operation that saved boards of its own.
+    pub fn wake_all(&self) {
+        self.app.listeners.wake_all();
+    }
+
+    pub fn record(&self, events: PendingEvents) {
+        events.record(&self.app.events, self.at);
+    }
+
+    /// What is known of a session apart from its board.
+    pub fn presence(&self, sid: &str) -> Result<Presence, StoreError> {
+        Ok(Presence {
+            live: self.boards.store.is_live(sid)?,
+            listening: self.app.listeners.is_listening(sid),
+            unwatched: self.app.listeners.is_unwatched(sid),
+        })
+    }
+
+    /// The session as the API shows it.
+    pub fn view(&self, sid: &str, board: &Board) -> Result<Fields, StoreError> {
+        Ok(board.view(
+            sid,
+            self.presence(sid)?,
+            epoch_seconds(self.at),
+            self.app.config.redeliver_after,
+        ))
+    }
+
+    /// The item as the API shows it, if the board has it.
+    pub fn item_view(&self, board: &Board, item_id: &str) -> Option<Fields> {
+        board.item_view(
+            item_id,
+            epoch_seconds(self.at),
+            self.app.config.redeliver_after,
+        )
+    }
+
+    pub fn deploys(&self) -> Deploys<'_, impl Fn(&str) -> HubPresence> {
+        Deploys::new(
+            &self.boards.store,
+            &self.app.events,
+            &self.app.config.deploy_owners,
+            |sid| HubPresence {
+                listening: self.app.listeners.is_listening(sid),
+                between_watchers: self.app.listeners.is_between_watchers(sid, || {
+                    // The probe has no way to fail, so a lifeline that cannot be probed is
+                    // taken for one of a session that does not run.
+                    self.boards.store.is_live(sid).unwrap_or_else(|error| {
+                        tracing::warn!("cannot tell whether session {sid} runs: {error}");
+                        false
+                    })
+                }),
+            },
+        )
+    }
+}
+
+/// Why each unreadable board could not be read or shown, as last logged, so a board is logged
+/// once and not on every look at it.
+#[derive(Debug, Default)]
+struct UnreadableLog(HashMap<String, String>);
+
+impl UnreadableLog {
+    fn report(&mut self, sid: &str, reason: &str, message: impl FnOnce() -> String) {
+        if self.0.get(sid).is_none_or(|logged| logged != reason) {
+            self.0.insert(sid.to_owned(), reason.to_owned());
+            tracing::warn!("{}", message());
+        }
+    }
+
+    fn clear(&mut self, sid: &str) {
+        self.0.remove(sid);
+    }
+}

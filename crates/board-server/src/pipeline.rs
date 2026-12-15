@@ -1,0 +1,222 @@
+//! What every request goes through, in this order and for unknown paths too: the body is read, and
+//! its input is taken from the query of a GET or the JSON of a POST or PATCH; then the `Host`
+//! guard; then the fixed pages; then the route table; then a 404.
+
+use std::sync::Arc;
+
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::{Request, State};
+use axum::http::header::{CONTENT_TYPE, HOST};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use board_core::board::Fields;
+use board_core::json::to_compact_text;
+use serde_json::{Value, json};
+
+use crate::assets;
+use crate::error::{Error, chain};
+use crate::python;
+use crate::routes::Route;
+use crate::state::AppState;
+
+/// The largest request body that is read. The board's requests are small JSON objects.
+pub(crate) const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+
+const JSON: &str = "application/json";
+const HTML: &str = "text/html; charset=utf-8";
+const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+
+/// A reply: its status, the type of its body and the body.
+struct Reply {
+    status: StatusCode,
+    content_type: &'static str,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn json(status: StatusCode, body: &Value) -> Self {
+        Self {
+            status,
+            content_type: JSON,
+            body: to_compact_text(body).into_bytes(),
+        }
+    }
+
+    fn error(status: StatusCode, message: &str) -> Self {
+        Self::json(status, &json!({"error": message}))
+    }
+}
+
+impl IntoResponse for Reply {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            [(CONTENT_TYPE, HeaderValue::from_static(self.content_type))],
+            self.body,
+        )
+            .into_response()
+    }
+}
+
+/// Answers every request of the board.
+pub(crate) async fn handle(State(app): State<Arc<AppState>>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let reply = match respond(&app, &parts, body).await {
+        Ok(reply) => reply,
+        Err(error) => failure(&parts, &error),
+    };
+    reply.into_response()
+}
+
+/// The reply to a failed request: the one the failure carries, or for one that is the server's
+/// own, a generic one after the failure is logged.
+fn failure(parts: &Parts, error: &Error) -> Reply {
+    if let Some((status, message)) = error.reply() {
+        return Reply::error(status, &message);
+    }
+    let (method, path) = (&parts.method, parts.uri.path());
+    tracing::error!("{method} {path} failed:\n{}", chain(error));
+    Reply::error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &format!("the board server failed on {method} {path}; see its server.log"),
+    )
+}
+
+async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply, Error> {
+    let method = &parts.method;
+    if ![Method::GET, Method::POST, Method::PATCH].contains(method) {
+        return Ok(Reply::error(
+            StatusCode::NOT_IMPLEMENTED,
+            &format!("unsupported method {method}"),
+        ));
+    }
+    let raw = to_bytes(body, MAX_BODY_BYTES)
+        .await
+        .map_err(|_| Error::bad_request("the request body could not be read"))?;
+    let input = if method == Method::GET {
+        query_input(parts.uri.query())
+    } else {
+        json_input(&parts.headers, &raw)?
+    };
+    check_host(&parts.headers, app.config.port)?;
+
+    let path = parts.uri.path();
+    if method == Method::GET {
+        match path {
+            "/" => return fixed_page(assets::PAGE, HTML),
+            "/deploy-hub.user.js" => return fixed_page(assets::USERSCRIPT, JAVASCRIPT),
+            "/health" => {
+                return Ok(Reply::json(
+                    StatusCode::OK,
+                    &json!({"service": "session-board"}),
+                ));
+            }
+            _ => {}
+        }
+    }
+    let route = Route::parse(method, path).ok_or_else(|| {
+        Error::rejected(StatusCode::NOT_FOUND, format!("nothing at {method} {path}"))
+    })?;
+    let app = Arc::clone(app);
+    let value = tokio::task::spawn_blocking(move || route.run(&app, &input)).await??;
+    Ok(Reply::json(StatusCode::OK, &value))
+}
+
+fn fixed_page(name: &'static str, content_type: &'static str) -> Result<Reply, Error> {
+    Ok(Reply {
+        status: StatusCode::OK,
+        content_type,
+        body: assets::read(name)?.into_owned(),
+    })
+}
+
+/// The input of a GET: its query as `parse_qsl` reads it. Percent-escapes and `+` are decoded,
+/// a field without a value is dropped, and of a field that comes twice the last one is kept.
+fn query_input(query: Option<&str>) -> Fields {
+    form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(name, value)| (name.into_owned(), Value::String(value.into_owned())))
+        .collect()
+}
+
+/// The input of a POST or PATCH: its body, which must be a JSON object, and which is `{}` when
+/// there is none. Requiring JSON keeps other web pages from writing here: a browser asks
+/// permission (a CORS preflight, which is never granted) before sending this content type
+/// cross-site.
+fn json_input(headers: &HeaderMap, raw: &Bytes) -> Result<Fields, Error> {
+    let sent = headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(python::strip);
+    if sent != Some(JSON) {
+        return Err(Error::rejected(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "send application/json",
+        ));
+    }
+    if raw.is_empty() {
+        return Ok(Fields::new());
+    }
+    match serde_json::from_slice(raw) {
+        Ok(Value::Object(fields)) => Ok(fields),
+        Ok(_) => Err(Error::bad_request("the body must be a JSON object")),
+        Err(_) => Err(Error::bad_request("the body is not valid JSON")),
+    }
+}
+
+/// A page on another site can reach this port under its own host name (DNS rebinding), so only
+/// the two names of this machine are served.
+fn check_host(headers: &HeaderMap, port: u16) -> Result<(), Error> {
+    let host = headers.get(HOST).map(HeaderValue::as_bytes);
+    let own = |name: &str| host == Some(format!("{name}:{port}").as_bytes());
+    if own("127.0.0.1") || own("localhost") {
+        Ok(())
+    } else {
+        Err(Error::rejected(
+            StatusCode::FORBIDDEN,
+            "open the board at http://127.0.0.1",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_query_is_read_as_parse_qsl_reads_it() {
+        let input = query_input(Some(
+            "url=a%20b+c&url=last&gap=&alone&=x&s=%E2%82%AC&bad=%zz",
+        ));
+        let pairs: Vec<_> = input
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str().unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("url", "last"),
+                ("", "x"),
+                ("s", "\u{20ac}"),
+                ("bad", "%zz")
+            ]
+        );
+        assert!(query_input(None).is_empty());
+    }
+
+    #[test]
+    fn the_content_type_is_matched_before_its_parameters() {
+        let with = |value: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(value));
+            json_input(&headers, &Bytes::from_static(b"{}"))
+        };
+        assert!(with("application/json").is_ok());
+        assert!(with(" application/json ; charset=utf-8").is_ok());
+        assert!(with("Application/JSON").is_err());
+        assert!(with("text/plain").is_err());
+        assert!(json_input(&HeaderMap::new(), &Bytes::new()).is_err());
+    }
+}

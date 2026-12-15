@@ -1,0 +1,117 @@
+//! What a request can fail with, and how each failure is answered.
+
+use axum::http::StatusCode;
+use board_core::board::NoSuchItem;
+use board_core::deploy::DeployError;
+use board_core::events::ReadError;
+use board_core::store::{LoadError, StoreError};
+use board_core::time::InvalidTimestamp;
+use tokio::task::JoinError;
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Error {
+    /// A request the board turns down, with the reply it is given.
+    #[error("{message}")]
+    Rejected { status: StatusCode, message: String },
+    #[error(transparent)]
+    Load(#[from] LoadError),
+    #[error(transparent)]
+    NoSuchItem(#[from] NoSuchItem),
+    #[error(transparent)]
+    Deploy(#[from] DeployError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Events(#[from] ReadError),
+    #[error(transparent)]
+    InvalidTimestamp(#[from] InvalidTimestamp),
+    #[error(transparent)]
+    Serialize(#[from] serde_json::Error),
+    #[error("the file {0} that the server serves is missing")]
+    MissingAsset(&'static str),
+    #[error("the task serving the request did not finish")]
+    Task(#[from] JoinError),
+}
+
+impl Error {
+    pub fn rejected(status: StatusCode, message: impl Into<String>) -> Self {
+        Self::Rejected {
+            status,
+            message: message.into(),
+        }
+    }
+
+    pub fn bad_request(message: impl Into<String>) -> Self {
+        Self::rejected(StatusCode::BAD_REQUEST, message)
+    }
+
+    pub fn conflict(message: impl Into<String>) -> Self {
+        Self::rejected(StatusCode::CONFLICT, message)
+    }
+
+    /// The status and message the failure is answered with, or `None` for one that is the
+    /// server's own and is answered with a generic failure after it is logged.
+    pub fn reply(&self) -> Option<(StatusCode, String)> {
+        match self {
+            Self::Rejected { status, message } => Some((*status, message.clone())),
+            Self::Load(LoadError::NoBoard { .. }) | Self::NoSuchItem(_) => {
+                Some((StatusCode::NOT_FOUND, self.to_string()))
+            }
+            Self::Load(LoadError::Unreadable(_)) => {
+                Some((StatusCode::INTERNAL_SERVER_ERROR, self.to_string()))
+            }
+            Self::Deploy(DeployError::Refused(refusal)) => Some((
+                StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                refusal.to_string(),
+            )),
+            Self::Deploy(DeployError::Store(_))
+            | Self::Store(_)
+            | Self::Events(_)
+            | Self::InvalidTimestamp(_)
+            | Self::Serialize(_)
+            | Self::MissingAsset(_)
+            | Self::Task(_) => None,
+        }
+    }
+}
+
+/// An error and each of its causes, one to a line.
+pub(crate) fn chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        text.push_str("\ncaused by: ");
+        text.push_str(&error.to_string());
+        cause = error.source();
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use board_core::deploy::Refusal;
+
+    use super::*;
+
+    #[test]
+    fn a_refused_deploy_request_keeps_its_status_and_message() {
+        let error = Error::from(DeployError::from(Refusal::NoHub));
+        assert_eq!(
+            error.reply(),
+            Some((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "no deploy hub is listening; start one with /deploy-hub".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_missing_board_is_a_404_and_a_failed_task_is_the_server_own() {
+        let missing = Error::from(LoadError::NoBoard { sid: "s".into() });
+        assert_eq!(
+            missing.reply().map(|(status, _)| status),
+            Some(StatusCode::NOT_FOUND)
+        );
+        assert!(Error::MissingAsset("board.html").reply().is_none());
+    }
+}
