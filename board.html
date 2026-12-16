@@ -1,7 +1,10 @@
 <!doctype html>
 <html lang="en">
 <title>Session Board</title>
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta
+  name="viewport"
+  content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+/>
 <style>
   /* Layout: one roomy column that also fits a narrow side window or a phone. Session tabs on
      top, the session summary, a search bar, then the queue as separate cards in the
@@ -88,9 +91,12 @@
     background: var(--bg);
   }
   .wrap {
-    padding-block: 0 48px;
-    padding-left: max(16px, env(safe-area-inset-left, 0px));
-    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    --pad-left: max(16px, env(safe-area-inset-left, 0px));
+    --pad-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+    padding-left: var(--pad-left);
+    padding-right: var(--pad-right);
     display: flex;
     flex-direction: column;
     gap: 24px;
@@ -637,6 +643,31 @@
       padding-right: 12px;
     }
   }
+  /* Keyed on the pointer, not the width: a narrow desktop window keeps wrapping tabs. */
+  @media (pointer: coarse) {
+    .tabs {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+      margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
+      padding-inline: var(--pad-left) var(--pad-right);
+      scroll-padding-inline: var(--pad-left) var(--pad-right);
+    }
+    .tabs::-webkit-scrollbar {
+      display: none;
+    }
+    .tab {
+      min-height: 44px;
+      max-width: 75vw;
+    }
+    .tab.more {
+      font-size: 14px;
+    }
+    .list > li {
+      scroll-margin-top: calc(96px + env(safe-area-inset-top, 0px));
+    }
+  }
   @media (max-width: 480px) {
     .wrap {
       gap: 20px;
@@ -711,6 +742,7 @@
       confirmArchive: false,
       showEnded: false,
       shownTabs: "",
+      stripSid: null,
       renderDeferred: false,
     };
 
@@ -1127,6 +1159,7 @@
       var nav = $("tabs");
       var list = visibleSessions();
       var ended = endedSessions().length;
+      var scrolled = nav.scrollLeft;
       nav.hidden = list.length < 2 && !ended;
       nav.replaceChildren();
       list.forEach(function (s) {
@@ -1157,7 +1190,12 @@
                 })
               : null,
             n > 0
-              ? h("span", { class: "count", title: "Needs you", text: n })
+              ? h("span", {
+                  class: "count",
+                  title: "Needs you",
+                  "aria-label": n + " need you",
+                  text: n,
+                })
               : null,
           ),
         );
@@ -1177,6 +1215,23 @@
             },
           }),
         );
+      nav.scrollLeft = scrolled;
+      if (!nav.hidden && S.stripSid !== S.sid) revealCurrentTab(nav);
+    }
+
+    /* Moves the strip itself, never the page, and only when the selected session changed:
+       the board re-renders on every refresh and must not pull a strip the user is scrolling. */
+    function revealCurrentTab(nav) {
+      var tab = nav.querySelector('.tab[aria-current="true"]');
+      if (!tab) return;
+      S.stripSid = S.sid;
+      var strip = nav.getBoundingClientRect();
+      var box = tab.getBoundingClientRect();
+      var style = getComputedStyle(nav);
+      var left = strip.left + (parseFloat(style.scrollPaddingLeft) || 0);
+      var right = strip.right - (parseFloat(style.scrollPaddingRight) || 0);
+      if (box.left < left) nav.scrollLeft += box.left - left;
+      else if (box.right > right) nav.scrollLeft += box.right - right;
     }
 
     function needsYou(items) {
