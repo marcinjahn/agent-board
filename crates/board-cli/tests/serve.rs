@@ -683,8 +683,21 @@ mod listen_addresses {
         let listed = entry(&server, &address);
         assert_eq!(listed["class"], "tailnet", "{listed}");
         assert_ne!(listed["problem"], REFUSED, "{listed}");
+        let port = server.port;
         let stderr = stderr_after_shutdown(server);
         assert!(!stderr.contains("not serving"), "{stderr}");
+        if listed["listening"] == true {
+            return;
+        }
+        assert_eq!(listed["listening"], false, "{listed}\n{stderr}");
+        assert!(listed["problem"].is_string(), "{listed}\n{stderr}");
+        let wanted = format!("cannot listen on {address}:{port} yet: ");
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line.contains(&wanted) && line.ends_with("; trying again every 2 s")),
+            "{listed}\n{stderr}"
+        );
     }
 
     #[test]
