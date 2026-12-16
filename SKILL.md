@@ -23,6 +23,10 @@ it when it is not running, so there is nothing to set up. Inside a cage `sb` can
 says so, naming the service: tell the user then. The user opens the board with their shortcut;
 `sb start` prints its address if they ask for it.
 
+The board has no authentication. Anyone who can reach it can read every board and act on it: any
+process on this machine, any agent in a cage, and anyone on a network the board has been configured
+to listen on. Never put secrets, tokens or passwords on the board.
+
 ## Commands
 
 - `sb session <sid>`: creates the session's board, or changes fields of the session.

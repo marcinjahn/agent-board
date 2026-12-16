@@ -20,6 +20,11 @@ const DEFAULT_ENV_FILE: &str = "\
 #SESSION_BOARD_UNWATCHED_AFTER_SECONDS=60
 # Seconds a hand-back waits for a watcher before a desktop reminder; 0 turns reminders off.
 #SESSION_BOARD_REMIND_AFTER_SECONDS=180
+# Extra addresses to listen on besides 127.0.0.1, separated by commas or spaces; 0.0.0.0 listens
+# on every IPv4 interface. No authentication: see the README.
+#SESSION_BOARD_LISTEN_ADDRESSES=
+# Extra host names the board may be opened under, for example a .local name.
+#SESSION_BOARD_HOST_NAMES=
 ";
 
 /// Writes the board service's unit, and creates its environment file when there is none.

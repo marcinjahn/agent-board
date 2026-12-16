@@ -79,7 +79,8 @@ does the following:
    at the checkout's `tests/support.py`, the Python fixture, by its absolute path.
 6. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
    is set) and creates the environment file `~/.config/session-board/session-board.env` when there
-   is none. An existing environment file is never overwritten.
+   is none, with every setting commented out (see "Opening the board on a phone"). An existing
+   environment file is never overwritten.
 7. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
    until it no longer answers and its state directory is free.
 8. Restarts the unit and waits until the board answers.
@@ -101,6 +102,45 @@ directory (`~/.claude/session-board`).
 - `SESSION_BOARD_SERVICE` names the service explicitly. A process with its own `SESSION_BOARD_STATE`
   or `SESSION_BOARD_PORT` and no `SESSION_BOARD_SERVICE` never runs `systemctl`; run `sb serve` for
   such a board, which runs a server in the foreground.
+
+### Opening the board on a phone
+
+By default the board listens on `127.0.0.1` only. To open it from a phone on your LAN, add the
+settings to the environment file `~/.config/session-board/session-board.env`, for example:
+
+```sh
+SESSION_BOARD_LISTEN_ADDRESSES=192.168.1.20
+SESSION_BOARD_HOST_NAMES=laptop.local
+```
+
+- `SESSION_BOARD_LISTEN_ADDRESSES`: extra IP addresses (IPv4 or IPv6) to listen on, separated by
+  commas or spaces. Every listener uses the board's port (7433). An entry that is not an IP address
+  stops the server with a configuration error naming the variable.
+- `SESSION_BOARD_HOST_NAMES`: extra names the board may be opened under, for example a `.local` name
+  or one your router provides. Letters, digits, `-` and `.` only.
+
+Then run `systemctl --user restart session-board.service` and open `http://192.168.1.20:7433/` on the
+phone. If the host runs a firewall, it may need to allow the port.
+
+To see the result, check the journal (`journalctl --user -u session-board.service`), which shows
+`listening on http://<address>:7433/` for each address that is up. The board page also shows a
+"Reachable at ..." line at its foot, with each address and whether it is listening yet.
+`GET /api/addresses` returns the same as JSON.
+
+An address that is not on this machine yet, for example before the network is up after login or on
+another network, is retried every 2 seconds, and the journal says `cannot listen on <address>:7433
+yet: <reason>; trying again every 2 s`. It never stops the board from serving on loopback.
+
+To listen on every interface, write `0.0.0.0` (all IPv4 interfaces, loopback included) or `::` (all
+IPv6 interfaces) explicitly; the board never does it on its own. The `Host` header check accepts
+`127.0.0.1`, `localhost`, each configured listen address and each host name, always with the port.
+It does not accept `0.0.0.0` or `::` as a name, so with them you must list the addresses the phone
+uses in `SESSION_BOARD_HOST_NAMES`; an IPv4 address is a valid entry there.
+
+`install` creates the environment file only when there is none, and never changes an existing one.
+If your file is older, add the two lines by hand. A fresh file has them commented out.
+
+The board has no authentication, so read [Security](#security) before you do this.
 
 ## Updating
 
@@ -184,7 +224,22 @@ touches a running board. No test runs the real `systemctl`; they use a stand-in 
 
 ## Security
 
-The board has no authentication. It listens on loopback only, and any local process can read and
-write every board, including an agent in a cage, because cages share the host's network. The `Host`
-header check and the requirement that requests carry JSON only keep web pages in a browser from
-driving the board; they do not protect it from local programs.
+The board has no authentication and speaks plain HTTP, with no TLS, pairing or token. That is a
+decision, not an omission. Whoever can reach the board can read every session's board (titles,
+goals, items and answers), answer decisions, tick actions as done, archive sessions, and request
+deployments through the deploy hub.
+
+Who can reach it:
+
+- Every process on this machine, including every agent in a cage, because cages share the host's
+  network and reach loopback.
+- Once you set `SESSION_BOARD_LISTEN_ADDRESSES`, everyone on the networks those addresses belong to.
+  Plain HTTP also means that others on the same network can read the traffic.
+
+By default the board listens on `127.0.0.1` only; listening on a LAN is off until you configure it.
+Never put secrets, tokens or passwords on the board, and listen only on networks you trust.
+
+The `Host` header check and the requirement that requests carry JSON only keep web pages in a
+browser from driving the board. They do not protect it from local programs, and they do not protect
+it from other machines that can reach a listen address: those can send any `Host` header and any
+JSON they like.
