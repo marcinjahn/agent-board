@@ -800,6 +800,7 @@
       /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
     var NOTIFY_PREF_KEY = "session-board.browser-notifications";
     var NOTIFIED_KEY = "session-board.notified";
+    var SETTLE_MS = POLL_MS + 1000;
     var S = {
       phase: "loading", // loading | ready
       offline: false,
@@ -825,6 +826,7 @@
       shownTabs: "",
       stripSid: null,
       renderDeferred: false,
+      lastNeedsYou: null,
     };
 
     function $(id) {
@@ -2359,6 +2361,138 @@
       if (e.key === NOTIFY_PREF_KEY || e.key === null) showNotificationControl();
     });
 
+    function itemKey(sid, itemId) {
+      return sid + "/" + itemId;
+    }
+
+    function needsYouKeys() {
+      var keys = Object.create(null);
+      S.sessions.filter(onBoard).forEach(function (s) {
+        needsYou(s).forEach(function (i) {
+          keys[itemKey(s.id, i.id)] = true;
+        });
+      });
+      return keys;
+    }
+
+    /* Item key -> when a tab entered it, shared by every tab of the origin. */
+    function readNotified() {
+      var record = Object.create(null);
+      try {
+        var stored = JSON.parse(storedValue(NOTIFIED_KEY));
+        if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+          Object.keys(stored).forEach(function (key) {
+            record[key] = stored[key];
+          });
+        }
+      } catch (e) {}
+      return record;
+    }
+
+    function writeNotified(record) {
+      storeValue(NOTIFIED_KEY, JSON.stringify(record));
+    }
+
+    function noticeNeedsYou(startedAt) {
+      var current = needsYouKeys();
+      var previous = S.lastNeedsYou;
+      S.lastNeedsYou = current;
+      if (!notificationsOn()) return;
+      var record = readNotified();
+      /* Only entries older than this board can be judged by it: a newer one may be for an item
+         another tab saw after this board was fetched. */
+      Object.keys(record).forEach(function (key) {
+        if (!current[key] && !(record[key] >= startedAt)) delete record[key];
+      });
+      if (!document.hidden) {
+        var now = Date.now();
+        Object.keys(current).forEach(function (key) {
+          if (!(key in record)) record[key] = now;
+        });
+        writeNotified(record);
+        return;
+      }
+      writeNotified(record);
+      if (!previous) return;
+      var fresh = freshNeedsYou(function (key) {
+        return !previous[key] && !(key in record);
+      });
+      if (fresh.length) {
+        setTimeout(function () {
+          settleNotices(fresh);
+        }, SETTLE_MS);
+      }
+    }
+
+    /* The board's needs-you items picked by isFresh, grouped per session in board order. */
+    function freshNeedsYou(isFresh) {
+      return S.sessions
+        .filter(onBoard)
+        .map(function (s) {
+          return {
+            sid: s.id,
+            title: str(s.title) || "Untitled session",
+            items: needsYou(s)
+              .filter(function (i) {
+                return isFresh(itemKey(s.id, i.id));
+              })
+              .map(function (i) {
+                return { id: i.id, title: str(i.title) || "Untitled item" };
+              }),
+          };
+        })
+        .filter(function (group) {
+          return group.items.length;
+        });
+    }
+
+    /* A hidden tab can poll before a visible tab in another window has entered a new item, so it
+       waits a poll interval and notifies only what nobody has entered by then. */
+    function settleNotices(groups) {
+      if (!notificationsOn() || !document.hidden) return;
+      var record = readNotified();
+      var now = Date.now();
+      var due = groups
+        .map(function (group) {
+          var items = group.items.filter(function (i) {
+            var key = itemKey(group.sid, i.id);
+            return !(key in record) && S.lastNeedsYou[key];
+          });
+          items.forEach(function (i) {
+            record[itemKey(group.sid, i.id)] = now;
+          });
+          return { sid: group.sid, title: group.title, items: items };
+        })
+        .filter(function (group) {
+          return group.items.length;
+        });
+      writeNotified(record);
+      due.forEach(raiseNotification);
+    }
+
+    /* The tag lets a second tab raising the same notification replace the first one. Some
+       browsers only allow notifications from a service worker and throw here. */
+    function raiseNotification(group) {
+      var ids = group.items
+        .map(function (i) {
+          return String(i.id);
+        })
+        .sort();
+      try {
+        var notice = new Notification(group.title, {
+          body:
+            group.items.length === 1 ? group.items[0].title : group.items.length + " items need you",
+          tag: "session-board " + group.sid + " " + ids.join(","),
+          silent: true,
+        });
+        notice.onclick = function () {
+          window.focus();
+          openSession(group.sid);
+          notice.close();
+        };
+      } catch (e) {}
+    }
+
     /* ---------- boot ---------- */
 
     $("q").addEventListener("input", function (e) {
@@ -2420,6 +2554,7 @@
     }
 
     function refresh() {
+      var startedAt = Date.now();
       return fetch("api/board")
         .then(function (response) {
           if (!response.ok) throw new Error("HTTP " + response.status);
@@ -2435,6 +2570,7 @@
             applyBoard(JSON.parse(text));
           }
           showNeedsYouCount(needsYouCount());
+          noticeNeedsYou(startedAt);
         });
     }
 
