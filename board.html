@@ -5,6 +5,8 @@
   name="viewport"
   content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
 />
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
 <style>
   /* Layout: one roomy column that also fits a narrow side window or a phone. Session tabs on
      top, the session summary, a search bar, then the queue as separate cards in the
@@ -778,6 +780,7 @@
 
     var STALE_AFTER_MIN = 30;
     var POLL_MS = 2000;
+    var PLAIN_TITLE = "Session Board";
     var COPIED_MS = 2000;
     var SESSION_BOARD = "~/code-private/claude-code-board/bin/session-board";
     var UNSAFE_FOR_CLAUDE =
@@ -787,6 +790,7 @@
       offline: false,
       shownBoard: "",
       shownAddresses: "",
+      shownCount: 0,
       polling: false,
       sessions: [],
       sid: null,
@@ -1344,6 +1348,22 @@
       return S.sessions.filter(onBoard).reduce(function (sum, s) {
         return sum + needsYou(s).length;
       }, 0);
+    }
+
+    /* Title and favicon follow the needs-you count. They are written only when the count
+       changes, and the icon link is replaced rather than edited because some browsers only
+       notice a newly inserted one. */
+    function showNeedsYouCount(count) {
+      if (count === S.shownCount) return;
+      S.shownCount = count;
+      document.title = count > 0 ? "(" + count + ") " + PLAIN_TITLE : PLAIN_TITLE;
+      var current = document.querySelector('link[rel="icon"]');
+      var next = h("link", {
+        rel: "icon",
+        type: "image/svg+xml",
+        href: count > 0 ? "favicon-badge.svg" : "favicon.svg",
+      });
+      current.replaceWith(next);
     }
 
     /* Why the user's input may not reach the session, for a session that waits on it at all:
@@ -2298,9 +2318,11 @@
             S.offline = false;
             setNote("");
           }
-          if (text === S.shownBoard) return;
-          S.shownBoard = text;
-          applyBoard(JSON.parse(text));
+          if (text !== S.shownBoard) {
+            S.shownBoard = text;
+            applyBoard(JSON.parse(text));
+          }
+          showNeedsYouCount(needsYouCount());
         });
     }
 
@@ -2349,6 +2371,7 @@
       S.polling = true;
       refresh()
         .catch(function () {
+          showNeedsYouCount(0);
           if (S.offline) return;
           S.offline = true;
           setNote(
