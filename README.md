@@ -17,7 +17,6 @@ This repository is the `board` skill, and also the server and the tools that bui
   model and storage), `board-server` (the HTTP server) and `board-cli` (the executable: it builds
   the one `session-board` binary, with every `sb` subcommand as well as `serve` and `install`).
 - `scripts/build`: builds the binary and places it at `.bin/session-board`.
-- `scripts/parity-gate`: runs the Python suite in `tests/` against the built binary.
 - `scripts/bootstrap-manifest`: prints the checksums of the first commit's files, which `install`
   compares the skill directory against.
 - `tests/`: the Python test suite for the CLI and the server.
@@ -154,14 +153,8 @@ does not understand.
 cargo nextest run --workspace
 ```
 
-To run the Python suite in `tests/` against the built binary:
-
-```sh
-scripts/parity-gate
-```
-
-The Python suite starts its own server on a free port with a temporary state directory for every
-test, so it does not touch a running board.
+Every test runs its own server on a free port with a temporary state directory and home, so none
+touches a running board.
 
 ## Security
 
