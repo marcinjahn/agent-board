@@ -598,6 +598,11 @@
     background: var(--warn-soft);
     color: var(--warn);
   }
+  .reach {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
   .foot {
     display: flex;
     flex-wrap: wrap;
@@ -700,6 +705,11 @@
       align-items: center;
       min-height: 44px;
     }
+    .reach a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+    }
     a,
     .opt {
       overflow-wrap: anywhere;
@@ -756,6 +766,7 @@
     </div>
   </div>
   <main id="app"></main>
+  <p class="reach" id="reach" hidden></p>
 </div>
 
 <script>
@@ -772,6 +783,7 @@
       phase: "loading", // loading | ready
       offline: false,
       shownBoard: "",
+      shownAddresses: "",
       polling: false,
       sessions: [],
       sid: null,
@@ -2229,6 +2241,7 @@
           : ago(iso);
       });
       if (S.phase === "ready" && tabIds() !== S.shownTabs) requestRender();
+      loadAddresses();
     }, 30000);
 
     function applyBoard(board) {
@@ -2277,6 +2290,46 @@
         });
     }
 
+    /* The footer line naming where the board can be opened from other devices; it stays hidden
+       while the server listens on loopback only. */
+    function loadAddresses() {
+      fetch("api/addresses")
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.text();
+        })
+        .then(function (text) {
+          if (text === S.shownAddresses) return;
+          var reply = JSON.parse(text);
+          var others = (Array.isArray(reply.addresses) ? reply.addresses : []).filter(
+            function (entry) {
+              return entry.kind !== "loopback";
+            },
+          );
+          S.shownAddresses = text;
+          var reach = $("reach");
+          reach.replaceChildren();
+          reach.hidden = !others.length;
+          if (!others.length) return;
+          reach.append("Reachable at ");
+          others.forEach(function (entry, i) {
+            if (i) reach.append(" \u00b7 ");
+            reach.append(reachableAt(entry));
+          });
+        })
+        .catch(function () {});
+    }
+
+    function reachableAt(entry) {
+      var address = str(entry.address);
+      var url = str(entry.url);
+      if (entry.listening === false)
+        return h("span", { title: str(entry.problem) || null }, address + " (not listening yet)");
+      if (url)
+        return h("a", { href: url, text: url.replace(/^http:\/\//, "").replace(/\/$/, "") });
+      return address === "::" ? "all IPv6 interfaces" : "all IPv4 interfaces";
+    }
+
     function poll() {
       if (S.polling || document.hidden) return;
       S.polling = true;
@@ -2295,6 +2348,7 @@
 
     render();
     poll();
+    loadAddresses();
     setInterval(poll, POLL_MS);
     document.addEventListener("visibilitychange", poll);
   })();
