@@ -1165,7 +1165,7 @@
     }
 
     function requestRender() {
-      if (typingInApp()) {
+      if (document.hidden || typingInApp()) {
         S.renderDeferred = true;
         return;
       }
@@ -1257,12 +1257,7 @@
       nav.hidden = list.length < 2 && !ended;
       nav.replaceChildren();
       list.forEach(function (s) {
-        var items = S.itemsBy[s.id];
-        var n = items
-          ? needsYou(items).filter(function (i) {
-              return !handedBack(i);
-            }).length
-          : Number(s.needsYou) || 0;
+        var n = needsYou(s).length;
         var flag = deliveryTrouble(s);
         nav.append(
           h(
@@ -1328,12 +1323,27 @@
       else if (box.right > right) nav.scrollLeft += box.right - right;
     }
 
-    function needsYou(items) {
+    function openActionsAndDecisions(items) {
       return (items || S.items)
         .filter(function (i) {
           return (i.kind === "action" || i.kind === "decision") && isOpen(i);
         })
         .sort(byOrder);
+    }
+
+    /* What needs the user: open actions and decisions not yet handed back. */
+    function needsYou(session) {
+      return openActionsAndDecisions(S.itemsBy[session.id] || []).filter(
+        function (i) {
+          return !handedBack(i);
+        },
+      );
+    }
+
+    function needsYouCount() {
+      return S.sessions.filter(onBoard).reduce(function (sum, s) {
+        return sum + needsYou(s).length;
+      }, 0);
     }
 
     /* Why the user's input may not reach the session, for a session that waits on it at all:
@@ -1347,7 +1357,7 @@
         return ["bad", unconfirmed + " not confirmed by Claude"];
       var waitsOnInput =
         !!session.acceptsDeployRequests ||
-        needsYou(S.itemsBy[session.id] || []).length > 0;
+        openActionsAndDecisions(S.itemsBy[session.id] || []).length > 0;
       if (session.live && session.unwatched && waitsOnInput)
         return ["warn", "Not watching the board"];
       return null;
@@ -1421,7 +1431,7 @@
     }
 
     function renderLists(session) {
-      var allQueue = needsYou();
+      var allQueue = openActionsAndDecisions();
       var queue = numbered(allQueue);
       var prs = numbered(
         S.items
@@ -2226,7 +2236,7 @@
 
     document.addEventListener("focusout", function () {
       setTimeout(function () {
-        if (S.renderDeferred && !typingInApp()) render();
+        if (S.renderDeferred) requestRender();
       }, 0);
     });
 
@@ -2237,12 +2247,13 @@
     });
 
     setInterval(function () {
-      document.querySelectorAll("[data-ts]").forEach(function (el) {
-        var iso = el.getAttribute("data-ts");
-        el.textContent = el.classList.contains("ago")
-          ? agoLabel(iso, el.hasAttribute("data-stale"))
-          : ago(iso);
-      });
+      if (!document.hidden)
+        document.querySelectorAll("[data-ts]").forEach(function (el) {
+          var iso = el.getAttribute("data-ts");
+          el.textContent = el.classList.contains("ago")
+            ? agoLabel(iso, el.hasAttribute("data-stale"))
+            : ago(iso);
+        });
       if (S.phase === "ready" && tabIds() !== S.shownTabs) requestRender();
       loadAddresses();
     }, 30000);
@@ -2334,7 +2345,7 @@
     }
 
     function poll() {
-      if (S.polling || document.hidden) return;
+      if (S.polling) return;
       S.polling = true;
       refresh()
         .catch(function () {
@@ -2353,6 +2364,10 @@
     poll();
     loadAddresses();
     setInterval(poll, POLL_MS);
-    document.addEventListener("visibilitychange", poll);
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) return;
+      if (S.phase === "ready") requestRender();
+      poll();
+    });
   })();
 </script>
