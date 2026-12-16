@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::listen::ListenAddresses;
+use crate::local_name::LocalName;
 
 /// The variable that names the state directory.
 pub const STATE: &str = "SESSION_BOARD_STATE";
@@ -128,22 +129,28 @@ pub struct Config {
 }
 
 impl Config {
-    /// Reads the configuration from the process environment and the user's home directory.
+    /// Reads the configuration from the process environment and the user's home directory, and
+    /// the local name of this machine from its host name. A machine renamed later is picked up
+    /// at the next start.
     ///
     /// # Errors
     ///
     /// Returns [`ConfigError`] when a variable does not parse, or when the state directory is
     /// not set and the home directory is unknown.
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_lookup(
+        let config = Self::from_lookup(
             |name| std::env::var(name).ok(),
             std::env::home_dir().as_deref(),
-        )
+        )?;
+        Ok(Self {
+            listen: config.listen.with_local_name(LocalName::of_this_machine()),
+            ..config
+        })
     }
 
     /// Reads the configuration through `lookup`, which returns the value of a variable if it is
     /// set. `home`, if known, places the default state directory; it is not needed when the
-    /// state directory is set.
+    /// state directory is set. The machine is not read, so the configuration has no local name.
     ///
     /// # Errors
     ///

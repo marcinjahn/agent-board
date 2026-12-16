@@ -9,6 +9,7 @@ pub mod id;
 pub mod json;
 pub mod lifeline;
 pub mod listen;
+pub mod local_name;
 pub mod stats;
 pub mod store;
 pub mod time;

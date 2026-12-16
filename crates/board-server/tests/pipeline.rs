@@ -91,13 +91,7 @@ async fn a_bad_host_with_a_valid_body_is_a_403_even_on_an_unknown_path() {
 #[tokio::test]
 async fn the_host_guard_applies_to_the_health_check_and_accepts_both_names_of_the_machine() {
     let board = Harness::new();
-    for host in [
-        "evil.example",
-        "127.0.0.1",
-        "localhost",
-        "LOCALHOST:47433",
-        "127.0.0.1:47433 ",
-    ] {
+    for host in ["evil.example", "127.0.0.1", "localhost", "127.0.0.1:47433 "] {
         let request = Harness::request_to(host, Method::GET, "/health")
             .body(Body::empty())
             .unwrap();
@@ -117,6 +111,11 @@ async fn the_host_guard_applies_to_the_health_check_and_accepts_both_names_of_th
         .body(Body::empty())
         .unwrap();
     assert_eq!(board.send(localhost).await.status, StatusCode::OK);
+
+    let upper_case = Harness::request_to(&format!("LOCALHOST:{PORT}"), Method::GET, "/health")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(board.send(upper_case).await.status, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -140,6 +139,7 @@ async fn the_host_guard_accepts_the_configured_addresses_and_host_names() {
         "192.168.1.20:47433",
         "[fe80::1]:47433",
         "pc.lan:47433",
+        "PC.LAN:47433",
         "localhost:47433",
     ] {
         assert_eq!(status(host).await, StatusCode::OK, "{host}");
@@ -147,7 +147,6 @@ async fn the_host_guard_accepts_the_configured_addresses_and_host_names() {
     for host in [
         "192.168.1.20",
         "192.168.1.20:1",
-        "PC.LAN:47433",
         "other.lan:47433",
         "0.0.0.0:47433",
     ] {

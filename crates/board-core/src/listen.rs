@@ -8,6 +8,8 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use crate::local_name::LocalName;
+
 /// What kind of network an IP address belongs to.
 ///
 /// A tailnet address is a kind of private address. The board cannot tell a Tailscale address from
@@ -109,6 +111,7 @@ impl PublicAddressRefusal {
 pub struct ListenAddresses {
     addresses: Vec<IpAddr>,
     host_names: Vec<String>,
+    local_name: Option<LocalName>,
     refusal: PublicAddressRefusal,
 }
 
@@ -120,8 +123,16 @@ impl ListenAddresses {
         Self {
             addresses,
             host_names,
+            local_name: None,
             refusal: PublicAddressRefusal::default(),
         }
+    }
+
+    /// Sets the local name of this machine, whose `<host name>.local` and bare host name are then
+    /// accepted as `Host` values.
+    #[must_use]
+    pub fn with_local_name(self, local_name: Option<LocalName>) -> Self {
+        Self { local_name, ..self }
     }
 
     /// Lifts the public-address refusal when `allowed`, or keeps it.
@@ -165,6 +176,12 @@ impl ListenAddresses {
     #[must_use]
     pub fn host_names(&self) -> &[String] {
         &self.host_names
+    }
+
+    /// The local name of this machine, if it has one.
+    #[must_use]
+    pub fn local_name(&self) -> Option<&LocalName> {
+        self.local_name.as_ref()
     }
 
     /// The address of the socket that must bind for the server to start.
@@ -218,21 +235,21 @@ impl ListenAddresses {
 
     /// Whether `host`, the raw value of a `Host` header, names this server on `port`.
     ///
-    /// The comparison is exact and case-sensitive, and a name without the port is not accepted.
+    /// Names (`localhost`, the configured host names and the local name) match in any letter
+    /// case; addresses and the port match exactly, and a value without the port is not accepted.
     /// Unspecified addresses (`0.0.0.0`, `::`) are bind targets, never host names.
     #[must_use]
     pub fn accepts_host(&self, host: &[u8], port: u16) -> bool {
-        let addresses = self
-            .addresses
-            .iter()
-            .filter(|address| !address.is_unspecified())
-            .map(|&address| host_of(address));
-        let names = self.host_names.iter().cloned();
-        ["127.0.0.1".to_owned(), "localhost".to_owned()]
-            .into_iter()
-            .chain(addresses)
-            .chain(names)
-            .any(|name| format!("{name}:{port}").as_bytes() == host)
+        let Ok(host) = std::str::from_utf8(host) else {
+            return false;
+        };
+        let Some((name, host_port)) = host.rsplit_once(':') else {
+            return false;
+        };
+        if host_port != port.to_string() {
+            return false;
+        }
+        self.is_address_of_board(name) || self.is_name_of_board(name)
     }
 
     /// The URL of the board at `address`: `http://a.b.c.d:<port>/`, or `http://[v6]:<port>/`.
@@ -245,6 +262,27 @@ impl ListenAddresses {
     #[must_use]
     pub fn name_url(name: &str, port: u16) -> String {
         format!("http://{name}:{port}/")
+    }
+
+    fn is_address_of_board(&self, name: &str) -> bool {
+        name == "127.0.0.1"
+            || self
+                .addresses
+                .iter()
+                .filter(|address| !address.is_unspecified())
+                .any(|&address| host_of(address) == name)
+    }
+
+    fn is_name_of_board(&self, name: &str) -> bool {
+        let local = self
+            .local_name
+            .iter()
+            .flat_map(|local| [local.name(), local.host_name().to_owned()]);
+        ["localhost".to_owned()]
+            .into_iter()
+            .chain(self.host_names.iter().cloned())
+            .chain(local)
+            .any(|known| known.eq_ignore_ascii_case(name))
     }
 
     fn binds_all_ipv4(&self) -> bool {
@@ -410,16 +448,77 @@ mod tests {
     }
 
     #[test]
-    fn host_names_are_matched_exactly() {
+    fn host_names_are_matched_in_any_letter_case() {
         let listen = listening(&[], &["board.lan", "laptop"]);
         assert!(listen.accepts_host(b"board.lan:7433", 7433));
         assert!(listen.accepts_host(b"laptop:7433", 7433));
+        assert!(listen.accepts_host(b"BOARD.LAN:7433", 7433));
+        assert!(listen.accepts_host(b"Board.lan:7433", 7433));
+        assert!(listen.accepts_host(b"LOCALHOST:7433", 7433));
         assert!(!listen.accepts_host(b"board.lan", 7433));
         assert!(!listen.accepts_host(b"other.lan:7433", 7433));
-        assert!(!listen.accepts_host(b"BOARD.LAN:7433", 7433));
-        assert!(!listen.accepts_host(b"Board.lan:7433", 7433));
         assert!(!listen.accepts_host(b"board.lan:7433 ", 7433));
         assert!(!listen.accepts_host(b" board.lan:7433", 7433));
+    }
+
+    #[test]
+    fn addresses_are_matched_exactly() {
+        let listen = listening(&["fd00::1"], &[]);
+        assert!(listen.accepts_host(b"[fd00::1]:7433", 7433));
+        assert!(!listen.accepts_host(b"[FD00::1]:7433", 7433));
+    }
+
+    #[test]
+    fn a_non_utf8_host_is_refused() {
+        let listen = listening(&[], &["board.lan"]);
+        assert!(!listen.accepts_host(b"board.lan\xff:7433", 7433));
+        assert!(!listen.accepts_host(b"\xff:7433", 7433));
+    }
+
+    #[test]
+    fn the_local_name_and_the_bare_host_name_are_accepted_in_any_letter_case() {
+        let listen =
+            ListenAddresses::default().with_local_name(LocalName::from_host_name("workstation"));
+        for host in [
+            &b"workstation.local:7433"[..],
+            b"WORKSTATION.Local:7433",
+            b"workstation:7433",
+            b"workstation:7433",
+        ] {
+            assert!(listen.accepts_host(host, 7433), "{host:?}");
+        }
+    }
+
+    #[test]
+    fn the_local_name_needs_the_port() {
+        let listen =
+            ListenAddresses::default().with_local_name(LocalName::from_host_name("workstation"));
+        for host in [
+            &b"workstation.local"[..],
+            b"workstation",
+            b"workstation.local:7434",
+            b"workstation:7434",
+            b"workstation.lan:7433",
+            b"workstation.local:7433 ",
+        ] {
+            assert!(!listen.accepts_host(host, 7433), "{host:?}");
+        }
+    }
+
+    #[test]
+    fn without_a_local_name_neither_form_is_accepted() {
+        let listen = ListenAddresses::default().with_local_name(None);
+        assert_eq!(listen.local_name(), None);
+        assert!(!listen.accepts_host(b"workstation.local:7433", 7433));
+        assert!(!listen.accepts_host(b"workstation:7433", 7433));
+        assert!(!ListenAddresses::default().accepts_host(b"workstation:7433", 7433));
+    }
+
+    #[test]
+    fn a_configured_magic_dns_name_is_accepted_in_any_letter_case() {
+        let listen = listening(&[], &["workstation.tail1234.ts.net"]);
+        assert!(listen.accepts_host(b"workstation.tail1234.ts.net:7433", 7433));
+        assert!(listen.accepts_host(b"workstation.TAIL1234.ts.net:7433", 7433));
     }
 
     #[test]
