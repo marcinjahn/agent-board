@@ -58,8 +58,11 @@ impl Desktop {
         for tool in TOOLS {
             symlink(on_path(tool), stubs.path().join(tool)).expect("a tool is linked");
         }
+        let board = Board::new();
+        symlink(board.systemctl_stand_in(), stubs.path().join("systemctl"))
+            .expect("the service stand-in is linked");
         let desktop = Self {
-            board: Board::new(),
+            board,
             stubs,
             profiles: TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a profile directory"),
             terminal: Command::new("sleep")
@@ -336,18 +339,20 @@ fn toggle_reports_a_board_server_that_does_not_start() {
     let desktop = Desktop::new();
     desktop.register_session("s1");
     desktop.umbriel_says("windows", &json!([desktop.terminal_window(960)]));
-    // Without the shim at the server's entry path, nothing starts the server.
-    fs::remove_file(desktop.board.checkout().join("bin/board-server")).expect("the shim goes");
+    desktop
+        .board
+        .service_fails_to_start("Job for board-test.service failed.");
 
     let output = desktop.toggle(true);
 
     assert_eq!(output.code, Some(1), "{output:?}");
     assert_eq!(
         desktop.log("notify.log"),
-        [format!(
-            "Session board|The board server did not start. See {}/server.log.",
-            desktop.board.state().display()
-        )]
+        [
+            "Session board|The board server did not start: cannot start the board service \
+          board-test.service: Job for board-test.service failed.; see `journalctl --user -u \
+          board-test.service`"
+        ]
     );
     assert_eq!(desktop.umbriel_requests(), Vec::<String>::new());
 }
