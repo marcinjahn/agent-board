@@ -2,6 +2,7 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
+use board_core::listen::ListenAddresses;
 use common::{Harness, PORT, repository_file};
 use serde_json::json;
 
@@ -116,6 +117,42 @@ async fn the_host_guard_applies_to_the_health_check_and_accepts_both_names_of_th
         .body(Body::empty())
         .unwrap();
     assert_eq!(board.send(localhost).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_host_guard_accepts_the_configured_addresses_and_host_names() {
+    let board = Harness::with_config(|config| {
+        config.listen = ListenAddresses::new(
+            vec!["192.168.1.20".parse().unwrap(), "fe80::1".parse().unwrap()],
+            vec!["pc.lan".to_owned()],
+        );
+    });
+    let status = |host: &'static str| {
+        let board = &board;
+        async move {
+            let request = Harness::request_to(host, Method::GET, "/health")
+                .body(Body::empty())
+                .unwrap();
+            board.send(request).await.status
+        }
+    };
+    for host in [
+        "192.168.1.20:47433",
+        "[fe80::1]:47433",
+        "pc.lan:47433",
+        "localhost:47433",
+    ] {
+        assert_eq!(status(host).await, StatusCode::OK, "{host}");
+    }
+    for host in [
+        "192.168.1.20",
+        "192.168.1.20:1",
+        "PC.LAN:47433",
+        "other.lan:47433",
+        "0.0.0.0:47433",
+    ] {
+        assert_eq!(status(host).await, StatusCode::FORBIDDEN, "{host}");
+    }
 }
 
 #[tokio::test]

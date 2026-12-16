@@ -38,8 +38,10 @@ impl fmt::Display for Id {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Route {
-    /// The one route that reads nothing the board lock guards.
+    /// Reads the event log, which the board lock does not guard.
     Stats,
+    /// Reads the record of the listen addresses, which the board lock does not guard.
+    Addresses,
     /// A watcher's request for its session's input, which takes the board lock for each look at
     /// the board and waits without it.
     ClaimInput(Id),
@@ -70,6 +72,7 @@ impl Route {
         let segments: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
         let locked = match (method.as_str(), segments.as_slice()) {
             ("GET", ["stats"]) => return Some(Self::Stats),
+            ("GET", ["addresses"]) => return Some(Self::Addresses),
             ("POST", ["sessions", sid, "input"]) => return Some(Self::ClaimInput(Id::parse(sid)?)),
             ("GET", ["board"]) => LockedRoute::Board,
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
@@ -103,6 +106,7 @@ impl Route {
             Self::Stats => {
                 tokio::task::spawn_blocking(move || handlers::stats::get(&app, &input)).await?
             }
+            Self::Addresses => Ok(handlers::addresses::get(&app)),
             Self::ClaimInput(sid) => handlers::watcher::claim_input(app, sid, &input).await,
             Self::Locked(route) => app.with_lock(move |locked| route.run(locked, &input)).await,
         }
@@ -154,6 +158,10 @@ mod tests {
         );
         assert_eq!(parse(&Method::GET, "/api/stats"), Some(Route::Stats));
         assert_eq!(
+            parse(&Method::GET, "/api/addresses"),
+            Some(Route::Addresses)
+        );
+        assert_eq!(
             parse(&Method::POST, "/api/sessions/s/input"),
             Some(Route::ClaimInput(id("s")))
         );
@@ -166,6 +174,7 @@ mod tests {
     #[test]
     fn a_known_path_with_another_method_is_no_route() {
         assert_eq!(parse(&Method::POST, "/api/board"), None);
+        assert_eq!(parse(&Method::POST, "/api/addresses"), None);
         assert_eq!(parse(&Method::GET, "/api/shutdown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/shown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/input"), None);

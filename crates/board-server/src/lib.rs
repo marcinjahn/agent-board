@@ -1,5 +1,6 @@
 //! The board's HTTP application.
 
+mod addresses;
 mod assets;
 mod error;
 mod handlers;
@@ -23,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 
+pub use crate::addresses::{AddressState, ListenStates};
 use crate::notify::Notifier;
 use crate::state::AppState;
 
@@ -69,6 +71,13 @@ impl App {
     /// The service to serve, or to call in a test.
     pub fn router(&self) -> Router {
         self.router.clone()
+    }
+
+    /// The record of which listen addresses are listening, which the code that binds the sockets
+    /// updates.
+    #[must_use]
+    pub fn listen_states(&self) -> &ListenStates {
+        &self.state.listen_states
     }
 
     /// Cancelled when `POST /api/shutdown` is answered, which asks the server to stop.

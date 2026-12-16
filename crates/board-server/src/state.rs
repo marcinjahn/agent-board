@@ -12,6 +12,7 @@ use board_core::time::{epoch_seconds, format_seconds};
 use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
+use crate::addresses::ListenStates;
 use crate::error::{Error, chain};
 use crate::presence::Listeners;
 use crate::routes::Id;
@@ -19,6 +20,7 @@ use crate::routes::Id;
 pub(crate) struct AppState {
     pub config: Config,
     pub shutdown: CancellationToken,
+    pub listen_states: ListenStates,
     events: EventLog,
     boards: Mutex<Boards>,
     listeners: Listeners,
@@ -42,6 +44,7 @@ impl AppState {
                 reminded: HashSet::new(),
             }),
             listeners: Listeners::new(config.unwatched_after),
+            listen_states: ListenStates::new(config.listen.extra()),
             shutdown,
             config,
         }

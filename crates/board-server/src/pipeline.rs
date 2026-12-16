@@ -11,6 +11,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use board_core::board::Fields;
+use board_core::config::Config;
 use board_core::json::to_compact_text;
 use serde_json::{Value, json};
 
@@ -99,7 +100,7 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
     } else {
         json_input(&parts.headers, &raw)?
     };
-    check_host(&parts.headers, app.config.port)?;
+    check_host(&parts.headers, &app.config)?;
 
     let path = parts.uri.path();
     if method == Method::GET {
@@ -166,11 +167,11 @@ fn json_input(headers: &HeaderMap, raw: &Bytes) -> Result<Fields, Error> {
 }
 
 /// A page on another site can reach this port under its own host name (DNS rebinding), so only
-/// the two names of this machine are served.
-fn check_host(headers: &HeaderMap, port: u16) -> Result<(), Error> {
+/// the loopback names of this machine and the addresses and host names the configuration lists
+/// are served.
+fn check_host(headers: &HeaderMap, config: &Config) -> Result<(), Error> {
     let host = headers.get(HOST).map(HeaderValue::as_bytes);
-    let own = |name: &str| host == Some(format!("{name}:{port}").as_bytes());
-    if own("127.0.0.1") || own("localhost") {
+    if host.is_some_and(|host| config.listen.accepts_host(host, config.port)) {
         Ok(())
     } else {
         Err(Error::rejected(
