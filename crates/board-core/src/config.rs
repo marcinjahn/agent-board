@@ -1,8 +1,11 @@
 //! The server configuration, read from `SESSION_BOARD_*` environment variables.
 
 use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use crate::listen::ListenAddresses;
 
 /// The variable that names the state directory.
 pub const STATE: &str = "SESSION_BOARD_STATE";
@@ -12,6 +15,8 @@ const DEPLOY_OWNERS: &str = "SESSION_BOARD_DEPLOY_OWNERS";
 const REDELIVER_AFTER_SECONDS: &str = "SESSION_BOARD_REDELIVER_AFTER_SECONDS";
 const UNWATCHED_AFTER_SECONDS: &str = "SESSION_BOARD_UNWATCHED_AFTER_SECONDS";
 const REMIND_AFTER_SECONDS: &str = "SESSION_BOARD_REMIND_AFTER_SECONDS";
+const LISTEN_ADDRESSES: &str = "SESSION_BOARD_LISTEN_ADDRESSES";
+const HOST_NAMES: &str = "SESSION_BOARD_HOST_NAMES";
 
 const DEFAULT_PORT: u16 = 7433;
 const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
@@ -28,6 +33,16 @@ pub enum ConfigError {
     },
     #[error("{variable} must be a non-negative number of seconds, got {value:?}")]
     InvalidSeconds {
+        variable: &'static str,
+        value: String,
+    },
+    #[error("{variable} must list IP addresses, got {value:?}")]
+    InvalidListenAddress {
+        variable: &'static str,
+        value: String,
+    },
+    #[error("{variable} must list host names, got {value:?}")]
+    InvalidHostName {
         variable: &'static str,
         value: String,
     },
@@ -102,6 +117,8 @@ pub struct Config {
     /// How long a hand-back may wait for a watcher before it is announced; `None` turns the
     /// announcements off.
     pub remind_after: Option<Duration>,
+    /// The addresses to listen on besides loopback, and the host names to answer to.
+    pub listen: ListenAddresses,
 }
 
 impl Config {
@@ -152,6 +169,10 @@ impl Config {
             redeliver_after: seconds(REDELIVER_AFTER_SECONDS, DEFAULT_REDELIVER_AFTER)?,
             unwatched_after: seconds(UNWATCHED_AFTER_SECONDS, DEFAULT_UNWATCHED_AFTER)?,
             remind_after: Some(remind_after).filter(|after| !after.is_zero()),
+            listen: ListenAddresses::new(
+                parse_listen_addresses(&lookup(LISTEN_ADDRESSES).unwrap_or_default())?,
+                parse_host_names(&lookup(HOST_NAMES).unwrap_or_default())?,
+            ),
         })
     }
 }
@@ -180,6 +201,51 @@ fn parse_seconds(variable: &'static str, value: String) -> Result<Duration, Conf
         .ok()
         .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
         .ok_or(ConfigError::InvalidSeconds { variable, value })
+}
+
+/// Splits a list on commas and whitespace, skipping empty entries.
+fn entries(value: &str) -> impl Iterator<Item = &str> {
+    value
+        .split(|character: char| character == ',' || character.is_whitespace())
+        .filter(|entry| !entry.is_empty())
+}
+
+/// Reads the listen addresses, without duplicates and without `127.0.0.1`, which is always bound.
+fn parse_listen_addresses(value: &str) -> Result<Vec<IpAddr>, ConfigError> {
+    let mut addresses = Vec::new();
+    for entry in entries(value) {
+        let address: IpAddr = entry
+            .parse()
+            .map_err(|_| ConfigError::InvalidListenAddress {
+                variable: LISTEN_ADDRESSES,
+                value: entry.to_owned(),
+            })?;
+        if address != IpAddr::V4(Ipv4Addr::LOCALHOST) && !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    Ok(addresses)
+}
+
+/// Reads the host names, lowercased and without duplicates.
+fn parse_host_names(value: &str) -> Result<Vec<String>, ConfigError> {
+    let mut names = Vec::new();
+    for entry in entries(value) {
+        let name = entry.to_lowercase();
+        if !name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '.'))
+        {
+            return Err(ConfigError::InvalidHostName {
+                variable: HOST_NAMES,
+                value: entry.to_owned(),
+            });
+        }
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
 #[cfg(test)]
@@ -215,6 +281,7 @@ mod tests {
                 redeliver_after: Duration::from_secs(300),
                 unwatched_after: Duration::from_secs(60),
                 remind_after: Some(Duration::from_secs(180)),
+                listen: ListenAddresses::default(),
             }
         );
     }
@@ -228,6 +295,8 @@ mod tests {
             (REDELIVER_AFTER_SECONDS, ""),
             (UNWATCHED_AFTER_SECONDS, ""),
             (REMIND_AFTER_SECONDS, ""),
+            (LISTEN_ADDRESSES, ""),
+            (HOST_NAMES, ""),
         ])
         .expect("empty values fall back to the defaults");
         assert_eq!(config, load(&[]).expect("defaults are valid"));
@@ -331,6 +400,8 @@ mod tests {
             (REDELIVER_AFTER_SECONDS, "soon"),
             (UNWATCHED_AFTER_SECONDS, "-1"),
             (REMIND_AFTER_SECONDS, "nan"),
+            (LISTEN_ADDRESSES, "board.lan"),
+            (HOST_NAMES, "not a host name!"),
         ]);
         assert_eq!(
             endpoint.expect("valid"),
@@ -397,5 +468,123 @@ mod tests {
         let config = load(&[(PORT, " 8080 "), (REMIND_AFTER_SECONDS, " 7 ")]).expect("valid");
         assert_eq!(config.port, 8080);
         assert_eq!(config.remind_after, Some(Duration::from_secs(7)));
+    }
+
+    fn ip(text: &str) -> IpAddr {
+        text.parse().expect("an IP address literal")
+    }
+
+    #[test]
+    fn listening_defaults_to_nothing() {
+        let config = load(&[]).expect("defaults are valid");
+        assert_eq!(config.listen, ListenAddresses::default());
+    }
+
+    #[test]
+    fn listen_addresses_and_host_names_are_split_on_commas_and_whitespace() {
+        let config = load(&[
+            (LISTEN_ADDRESSES, " 192.168.1.5,fd00::5 ,, 10.0.0.2\t::\n,"),
+            (HOST_NAMES, "board.lan,laptop  phone-1.local ,"),
+        ])
+        .expect("valid values");
+        assert_eq!(
+            config.listen.addresses(),
+            [ip("192.168.1.5"), ip("fd00::5"), ip("10.0.0.2"), ip("::")]
+        );
+        assert_eq!(
+            config.listen.host_names(),
+            ["board.lan", "laptop", "phone-1.local"]
+        );
+    }
+
+    #[test]
+    fn listen_addresses_drop_duplicates_and_the_always_bound_loopback() {
+        let config = load(&[(
+            LISTEN_ADDRESSES,
+            "10.0.0.2 127.0.0.1 127.0.0.2 10.0.0.2 ::1 fd00::5 fd00:0::5 ::1 0.0.0.0 0.0.0.0",
+        )])
+        .expect("valid values");
+        assert_eq!(
+            config.listen.addresses(),
+            [
+                ip("10.0.0.2"),
+                ip("127.0.0.2"),
+                ip("::1"),
+                ip("fd00::5"),
+                ip("0.0.0.0")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_lone_loopback_address_leaves_nothing_to_listen_on() {
+        let config = load(&[(LISTEN_ADDRESSES, "127.0.0.1")]).expect("valid");
+        assert_eq!(config.listen, ListenAddresses::default());
+    }
+
+    #[test]
+    fn host_names_are_lowercased_and_deduplicated() {
+        let config = load(&[(
+            HOST_NAMES,
+            "Board.LAN laptop BOARD.lan 192.168.1.5 192.168.1.5",
+        )])
+        .expect("valid values");
+        assert_eq!(
+            config.listen.host_names(),
+            ["board.lan", "laptop", "192.168.1.5"]
+        );
+    }
+
+    #[test]
+    fn a_bad_listen_address_is_a_configuration_error() {
+        for bad in [
+            "board.lan",
+            "192.168.1.5:7433",
+            "[fd00::5]",
+            "fd00::5%eth0",
+            "192.168.1",
+            "256.0.0.1",
+            "localhost",
+        ] {
+            let error = load(&[(LISTEN_ADDRESSES, &format!("10.0.0.2 {bad}"))])
+                .expect_err("not an IP address");
+            assert!(
+                matches!(&error, ConfigError::InvalidListenAddress { variable: LISTEN_ADDRESSES, value } if value == bad),
+                "{bad}: {error}"
+            );
+        }
+        assert_eq!(
+            load(&[(LISTEN_ADDRESSES, "10.0.0.2,lan")])
+                .expect_err("not an IP address")
+                .to_string(),
+            "SESSION_BOARD_LISTEN_ADDRESSES must list IP addresses, got \"lan\""
+        );
+    }
+
+    #[test]
+    fn a_bad_host_name_is_a_configuration_error() {
+        for bad in [
+            "board_lan",
+            "board.lan:7433",
+            "http://board.lan",
+            "[fd00::5]",
+            "fd00::5",
+            "board/lan",
+            "bärd.lan",
+            "*.lan",
+        ] {
+            let error =
+                load(&[(HOST_NAMES, &format!("board.lan {bad}"))]).expect_err("not a host name");
+            assert!(
+                matches!(&error, ConfigError::InvalidHostName { variable: HOST_NAMES, value } if value == bad),
+                "{bad}: {error}"
+            );
+        }
+        assert_eq!(
+            load(&[(HOST_NAMES, "board.lan, Bad_Name")])
+                .expect_err("not a host name")
+                .to_string(),
+            "SESSION_BOARD_HOST_NAMES must list host names, got \"Bad_Name\""
+        );
     }
 }

@@ -15,6 +15,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use board_core::config::Config;
 use board_core::json::to_file_text;
+use board_core::listen::ListenAddresses;
 use board_server::App;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -78,6 +79,7 @@ impl Harness {
             redeliver_after: Duration::from_secs(300),
             unwatched_after: Duration::from_secs(60),
             remind_after: None,
+            listen: ListenAddresses::default(),
         };
         adjust(&mut config);
         Self {
