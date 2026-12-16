@@ -4,6 +4,7 @@
 //! environment, so the whole module can be exercised against temporary directories.
 
 pub mod deploy_hub;
+pub mod deploy_watch;
 pub mod server;
 pub mod settings;
 pub mod skill_dir;
@@ -23,6 +24,10 @@ use settings::Hook;
 
 /// How the board's command was spelled before the skill directory became a link to a checkout.
 const OLD_BOARD_COMMAND: &str = "~/.claude/skills/board/bin/session-board";
+/// How `deploy-watch`'s test support names the board's test support: through the `board` skill
+/// link, beside `deploy-watch`'s own directory.
+const DEPLOY_WATCH_FIXTURE_IMPORT: &str =
+    r#"HERE.parent.parent / "board" / "tests" / "support.py""#;
 const INSTALLED_BINARY: &str = "session-board";
 const INSTALLED_BINARY_DIR: &str = ".bin";
 
@@ -89,6 +94,21 @@ impl InstallContext {
     #[must_use]
     pub fn deploy_hub_skill_path(&self) -> PathBuf {
         self.skills_dir().join("deploy-hub").join("SKILL.md")
+    }
+
+    /// The test support of the `deploy-watch` skill.
+    #[must_use]
+    pub fn deploy_watch_test_support_path(&self) -> PathBuf {
+        self.skills_dir()
+            .join("deploy-watch")
+            .join("tests")
+            .join("support.py")
+    }
+
+    /// The Python fixture that starts the board for tests outside this repository.
+    #[must_use]
+    pub fn python_fixture_path(&self) -> PathBuf {
+        self.repo_root.join("tests").join("support.py")
     }
 
     /// The command that runs this checkout's `session-board`: `~`-relative when the
@@ -169,10 +189,11 @@ pub fn run_reporting(
     mut report: impl FnMut(&Action),
 ) -> Result<(), InstallError> {
     refuse_in_cage(ctx.in_cage)?;
-    let steps: [Step; 4] = [
+    let steps: [Step; 5] = [
         skill_dir::install,
         settings::repoint_hooks,
         deploy_hub::update,
+        deploy_watch::repoint_test_support,
         server::stop,
     ];
     for step in steps {
@@ -220,6 +241,14 @@ pub enum Action {
     DeployHubNoBoardCommand { path: PathBuf },
     /// There is no `deploy-hub` skill.
     DeployHubMissing { path: PathBuf },
+    /// The `deploy-watch` test support now loads the Python fixture by its absolute path.
+    DeployWatchRepointed { path: PathBuf, fixture: PathBuf },
+    /// The `deploy-watch` test support already loads the Python fixture by its absolute path.
+    DeployWatchAlreadyRepointed { path: PathBuf, fixture: PathBuf },
+    /// The `deploy-watch` test support loads no board test support.
+    DeployWatchNoFixtureImport { path: PathBuf },
+    /// There is no `deploy-watch` skill.
+    DeployWatchMissing { path: PathBuf },
     /// The board server on the port was asked to stop.
     ServerStopped { port: u16 },
     /// No board server answers on the port.
@@ -286,6 +315,26 @@ impl fmt::Display for Action {
             }
             Self::DeployHubMissing { path } => {
                 write!(f, "no deploy-hub skill at {}; skipped", path.display())
+            }
+            Self::DeployWatchRepointed { path, fixture } => write!(
+                f,
+                "updated {} to load the board's Python fixture {}",
+                path.display(),
+                fixture.display()
+            ),
+            Self::DeployWatchAlreadyRepointed { path, fixture } => write!(
+                f,
+                "{} already loads the board's Python fixture {}",
+                path.display(),
+                fixture.display()
+            ),
+            Self::DeployWatchNoFixtureImport { path } => write!(
+                f,
+                "{} loads no board test support to update; nothing changed",
+                path.display()
+            ),
+            Self::DeployWatchMissing { path } => {
+                write!(f, "no deploy-watch skill at {}; skipped", path.display())
             }
             Self::ServerStopped { port } => write!(
                 f,
@@ -362,6 +411,12 @@ pub enum InstallError {
         path: PathBuf,
         source: serde_json::Error,
     },
+
+    #[error(
+        "the board's Python fixture path {} is not valid UTF-8, so deploy-watch cannot load it",
+        path.display()
+    )]
+    FixturePathNotUtf8 { path: PathBuf },
 
     #[error("failed to stop the board server on port {port}: {source}")]
     Shutdown { port: u16, source: ureq::Error },
@@ -471,6 +526,7 @@ mod tests {
         fixture.ctx.in_cage = true;
         let settings = fixture.settings();
         let deploy_hub = fixture.deploy_hub();
+        let deploy_watch = fixture.deploy_watch();
 
         let error = run(&fixture.ctx).unwrap_err();
 
@@ -478,6 +534,7 @@ mod tests {
         assert!(fs::symlink_metadata(fixture.ctx.skill_dir()).is_err());
         assert_eq!(fixture.settings(), settings);
         assert_eq!(fixture.deploy_hub(), deploy_hub);
+        assert_eq!(fixture.deploy_watch(), deploy_watch);
     }
 
     #[test]
@@ -489,6 +546,8 @@ mod tests {
         let command = ctx.board_command();
         let settings = ctx.settings_path().display().to_string();
         let deploy_hub = ctx.deploy_hub_skill_path().display().to_string();
+        let deploy_watch = ctx.deploy_watch_test_support_path().display().to_string();
+        let python_fixture = ctx.python_fixture_path().display().to_string();
 
         let lines: Vec<String> = run(ctx).unwrap().iter().map(ToString::to_string).collect();
 
@@ -503,6 +562,9 @@ mod tests {
                 format!("repointed the relink hook in {settings} to {command} relink"),
                 format!("repointed the ended hook in {settings} to {command} ended"),
                 format!("updated {deploy_hub} to name {command}"),
+                format!(
+                    "updated {deploy_watch} to load the board's Python fixture {python_fixture}"
+                ),
                 format!(
                     "stopped the board server on port {port}; the next sb call starts the new one"
                 ),
@@ -524,6 +586,7 @@ mod tests {
                 format!("the relink hook in {settings} already runs {command} relink"),
                 format!("the ended hook in {settings} already runs {command} ended"),
                 format!("{deploy_hub} already names {command}"),
+                format!("{deploy_watch} already loads the board's Python fixture {python_fixture}"),
                 format!("no board server answers on port {port}; nothing to stop"),
             ]
         );

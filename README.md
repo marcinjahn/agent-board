@@ -72,7 +72,9 @@ It does the following:
 3. Points the `relink` and `ended` hooks in `~/.claude/settings.json` at the checkout's
    `bin/session-board`.
 4. Updates the board's command path in `~/.claude/skills/deploy-hub/SKILL.md`.
-5. Stops the running board server through `POST /api/shutdown`.
+5. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
+   at the checkout's `tests/support.py`, the Python fixture, by its absolute path.
+6. Stops the running board server through `POST /api/shutdown`.
 
 It is safe to run again. The next `bin/session-board` command starts the server from the checkout on
 the same port (7433) and with the same state directory (`~/.claude/session-board`).
