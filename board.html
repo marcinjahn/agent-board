@@ -2632,8 +2632,6 @@
     function reachableAt(entry, reply) {
       var address = str(entry.address);
       var url = str(entry.url);
-      if (address === "0.0.0.0" || address === "::")
-        return address === "::" ? "all IPv6 interfaces" : "all IPv4 interfaces";
       if (
         entry.class === "public" &&
         entry.listening === false &&
@@ -2642,6 +2640,8 @@
         return h("span", { text: address + " (not served, public address)" });
       if (entry.listening === false)
         return h("span", { title: str(entry.problem) || null }, address + " (not listening yet)");
+      if (address === "0.0.0.0" || address === "::")
+        return address === "::" ? "all IPv6 interfaces" : "all IPv4 interfaces";
       if (url) {
         var anchor = h("a", { href: url, text: url.replace(/^http:\/\//, "").replace(/\/$/, "") });
         if (entry.class !== "tailnet") return anchor;
