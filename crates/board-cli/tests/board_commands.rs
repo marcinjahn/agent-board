@@ -255,23 +255,23 @@ fn read_registry(board: &Board, sid: &str) -> String {
     fs::read_to_string(registry_file(board, sid)).expect("a registry file")
 }
 
-/// Runs the binary as an orphan in a session of its own, so that no process above it has a
-/// controlling terminal, however the tests were started.
+/// Runs the binary with the board's environment as an orphan in a session of its own, so that no
+/// process above it has a controlling terminal, however the tests were started.
 fn sb_without_terminal(board: &Board, args: &[&str], extra_env: &[(&str, &str)]) -> Output {
     const SCRIPT: &str = r#"out=$1; shift; "$@" >"$out/stdout" 2>"$out/stderr" </dev/null; echo $? >"$out/code.tmp"; mv "$out/code.tmp" "$out/code""#;
     let scratch = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a scratch directory");
+    let sb = board.command(args);
     let mut command = Command::new("setsid");
     command
         .args(["-f", "sh", "-c", SCRIPT, "sh"])
         .arg(scratch.path())
-        .arg(board.entry())
-        .args(args)
+        .arg(sb.get_program())
+        .args(sb.get_args())
         .env_clear()
-        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
-        .env("HOME", board.home())
-        .env("SESSION_BOARD_STATE", board.state())
-        .env("SESSION_BOARD_PORT", board.port.to_string())
-        .env("SESSION_BOARD_LIFELINE", "off")
+        .envs(
+            sb.get_envs()
+                .filter_map(|(name, value)| Some((name, value?))),
+        )
         .envs(extra_env.iter().copied());
     assert!(command.status().expect("setsid runs").success());
 
@@ -342,6 +342,7 @@ fn a_new_session_is_registered_with_the_pid_of_claude_when_there_is_no_terminal(
 #[test]
 fn a_session_that_is_registered_keeps_its_registry_file() {
     let board = Board::new();
+    board.start_server();
     ok(&board.sb_with(&["session", "s1", "{}"], "", HOST_PID));
     let file = read_registry(&board, "s1");
 
@@ -357,6 +358,7 @@ fn a_session_that_is_registered_keeps_its_registry_file() {
 #[test]
 fn a_cage_hands_in_the_terminal_pid() {
     let board = Board::new();
+    board.start_server();
 
     ok(&board.sb_with(&["session", "s1", "{}"], "", HOST_PID));
 
@@ -367,6 +369,7 @@ fn a_cage_hands_in_the_terminal_pid() {
 #[test]
 fn a_cage_without_a_host_pid_registers_nothing_and_says_so() {
     let board = Board::new();
+    board.start_server();
 
     let output = board.sb_with(&["session", "s1", "{}"], "", &[("AGENT_CAGE", "1")]);
 
@@ -379,6 +382,7 @@ fn a_cage_without_a_host_pid_registers_nothing_and_says_so() {
 #[test]
 fn a_terminal_pid_that_is_no_number_registers_nothing() {
     let board = Board::new();
+    board.start_server();
 
     let output = board.sb_with(
         &["session", "s1", "{}"],
@@ -393,6 +397,7 @@ fn a_terminal_pid_that_is_no_number_registers_nothing() {
 #[test]
 fn registering_removes_files_not_written_for_more_than_thirty_days() {
     let board = Board::new();
+    board.start_server();
     let sessions = board.state_file("sessions");
     fs::create_dir(&sessions).expect("the registry directory");
     for name in ["old.json", "almost-old.json", "recent.json", "old.txt"] {

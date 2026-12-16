@@ -16,7 +16,7 @@ const WATCHING: Duration = Duration::from_secs(4);
 
 #[test]
 fn a_command_that_needs_the_server_fails_and_starts_none() {
-    let board = Board::without_board_server();
+    let board = Board::without_service();
 
     let output = board.sb(&["session", "s1", "{}"]);
 
@@ -39,7 +39,7 @@ fn a_command_that_needs_the_server_fails_and_starts_none() {
 
 #[test]
 fn a_watcher_keeps_retrying_and_starts_no_server() {
-    let board = Board::without_board_server();
+    let board = Board::without_service();
     let mut watcher = board.start_watcher("s1");
 
     sleep(WATCHING);

@@ -167,7 +167,7 @@ fn watching_an_invalid_session_id_is_a_usage_error() {
 
 #[test]
 fn the_watcher_pauses_between_its_tries_at_a_reply_that_is_no_json() {
-    let board = Board::without_board_server();
+    let board = Board::without_service();
     let stranger = Stranger::start(board.port);
     let mut watcher = board.start_watcher("s1");
 

@@ -3,6 +3,8 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
+mod common;
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -13,6 +15,7 @@ use std::rc::Rc;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
+use common::free_port;
 use rustix::fs::{FlockOperation, flock};
 use rustix::process::{Pid, Signal, kill_process};
 use tempfile::TempDir;
@@ -23,14 +26,6 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 const OPEN_DECISION_BOARD: &str = r#"{"version": 1, "seq": 10,
     "session": {"title": "S", "updatedAt": "2026-12-15T10:00:00Z"},
     "items": {"pick": {"kind": "decision", "status": "open"}}, "deliveries": {}}"#;
-
-fn free_port() -> u16 {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .expect("a free port")
-        .local_addr()
-        .expect("a bound address")
-        .port()
-}
 
 /// `serve` with nothing in its environment but what the test gives it.
 fn command(state: &Path, port: u16, home: &Path) -> Command {

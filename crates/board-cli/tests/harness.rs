@@ -1,4 +1,5 @@
-//! The harness itself: a board that runs its own server, and the helpers that drive it.
+//! The harness itself: a board that runs its own server, the stand-in for the board service, and
+//! the helpers that drive them.
 
 mod common;
 
@@ -130,4 +131,85 @@ fn dropping_a_serving_board_leaves_its_port_silent() {
         TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(1))
             .is_err()
     );
+}
+
+mod the_service_stand_in {
+    use super::*;
+
+    const START: &str = "--user start board-test.service";
+    const STOP: &str = "--user stop board-test.service";
+
+    #[test]
+    fn starts_the_server_on_sb_start() {
+        let board = Board::new();
+        assert!(!board.answers());
+
+        board.start_server();
+
+        assert!(board.answers());
+        assert_eq!(board.systemctl_calls(), [START]);
+    }
+
+    #[test]
+    fn is_not_run_again_by_a_second_start() {
+        let board = Board::new();
+        board.start_server();
+
+        board.start_server();
+
+        assert_eq!(board.systemctl_calls(), [START]);
+    }
+
+    #[test]
+    fn stops_the_server_on_sb_stop() {
+        let board = Board::new();
+        board.start_server();
+
+        let output = board.sb(&["stop"]);
+
+        assert!(output.success(), "{output:?}");
+        assert_eq!(board.systemctl_calls(), [START, STOP]);
+        assert!(
+            wait_until(START_TIMEOUT, || !board.answers()),
+            "the server still answers"
+        );
+    }
+
+    #[test]
+    fn fails_a_start_with_the_text_it_is_given() {
+        let board = Board::new();
+        board.service_fails_to_start("Job for board-test.service failed.");
+
+        let output = board.sb(&["start"]);
+
+        assert!(!output.success(), "{output:?}");
+        assert!(
+            output.stderr.contains("Job for board-test.service failed."),
+            "{output:?}"
+        );
+        assert!(!board.answers());
+    }
+
+    #[test]
+    fn leaves_the_port_silent_when_its_board_is_dropped() {
+        let board = Board::new();
+        board.start_server();
+        let port = board.port;
+
+        drop(board);
+
+        assert!(
+            TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(1))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn free_ports_are_below_the_ephemeral_range() {
+    let low = ephemeral_low();
+
+    for _ in 0..100 {
+        assert!(free_port() < low);
+    }
 }

@@ -6,20 +6,12 @@
 mod common;
 
 use std::fs;
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, TcpStream};
 
-use common::{Board, START_TIMEOUT, pull_url};
+use common::{Board, START_TIMEOUT, free_port, pull_url};
 use serde_json::{Value, json};
 
 const BOARD_VERSION: u64 = 1;
-
-fn free_port() -> u16 {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .expect("a free port")
-        .local_addr()
-        .expect("a bound address")
-        .port()
-}
 
 fn stored(board: &Board, sid: &str) -> Value {
     let text = fs::read_to_string(board.board_file(sid)).expect("a board file");
@@ -267,9 +259,8 @@ mod a_second_server_on_the_same_state_directory {
     }
 
     #[test]
-    fn a_session_command_that_would_start_it_fails_with_the_reason() {
+    fn a_session_command_on_another_port_starts_nothing_and_writes_nothing() {
         let (board, other_port) = setup();
-        board.add_board_server_entry();
 
         let result = board.sb_with(
             &["session", "s1", r#"{"now": "elsewhere"}"#],
@@ -278,7 +269,16 @@ mod a_second_server_on_the_same_state_directory {
         );
 
         assert_eq!(result.code, Some(1), "{result:?}");
-        assert!(result.stderr.contains(&refusal(&board)), "{result:?}");
+        assert_eq!(
+            result.stderr,
+            format!(
+                "session-board: no board server answers on port {other_port}, and nothing starts \
+                 one for this endpoint (SESSION_BOARD_STATE or SESSION_BOARD_PORT is set without \
+                 SESSION_BOARD_SERVICE); run `session-board serve` with the same settings\n"
+            )
+        );
+        let port: u16 = other_port.parse().expect("a port number");
+        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
         assert!(board.show("s1").get("now").is_none());
     }
 }

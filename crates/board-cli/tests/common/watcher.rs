@@ -21,9 +21,10 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    fn start(board: &Board, sid: &str) -> Self {
+    fn start(board: &Board, sid: &str, extra_env: &[(&str, &str)]) -> Self {
         let mut child = board
             .command(&["watch", sid])
+            .envs(extra_env.iter().copied())
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -117,7 +118,12 @@ fn text(reader: Option<JoinHandle<Vec<u8>>>) -> String {
 
 impl Board {
     pub fn start_watcher(&self, sid: &str) -> Watcher {
-        Watcher::start(self, sid)
+        self.start_watcher_with(sid, &[])
+    }
+
+    /// A watcher with `extra_env` on top of the board's environment.
+    pub fn start_watcher_with(&self, sid: &str, extra_env: &[(&str, &str)]) -> Watcher {
+        Watcher::start(self, sid, extra_env)
     }
 
     /// Runs a watcher until it ends; `None` if it was still watching after `timeout`.
@@ -152,7 +158,12 @@ impl Board {
 
     /// A watcher whose request the server holds open.
     pub fn start_listening_watcher(&self, sid: &str) -> Watcher {
-        let watcher = self.start_watcher(sid);
+        self.start_listening_watcher_with(sid, &[])
+    }
+
+    /// A listening watcher with `extra_env` on top of the board's environment.
+    pub fn start_listening_watcher_with(&self, sid: &str, extra_env: &[(&str, &str)]) -> Watcher {
+        let watcher = self.start_watcher_with(sid, extra_env);
         assert!(
             wait_until(REPORT_TIMEOUT, || {
                 self.on_page(sid)

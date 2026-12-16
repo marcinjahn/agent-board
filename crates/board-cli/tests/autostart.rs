@@ -139,7 +139,7 @@ fn serve_refuses_to_run_beside_a_server_on_its_port() {
 
 #[test]
 fn start_without_an_entry_path_gives_up_after_five_seconds() {
-    let board = Board::without_board_server();
+    let board = Board::without_service();
     let began = Instant::now();
 
     let output = board.sb(&["start"]);

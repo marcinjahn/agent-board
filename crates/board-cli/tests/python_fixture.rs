@@ -121,7 +121,7 @@ fn run_fixture_tests(board: &Board, unittest_args: &[&str]) -> Run {
 
 /// A checkout without the board's server entry, with a copy of the workspace's fixture in it.
 fn board_with_fixture() -> Board {
-    let board = Board::without_board_server();
+    let board = Board::without_service();
     fs::create_dir(board.checkout().join("tests")).expect("the tests directory");
     fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/support.py"),

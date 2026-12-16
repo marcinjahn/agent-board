@@ -3,8 +3,10 @@
 //! port, a state directory and a home directory of its own, so none of them can reach a board
 //! that is in use.
 //!
-//! A board made with [`Board::serving`] runs the server itself, as the binary's `serve` command,
-//! and is driven over HTTP and through the CLI, as the page and the sessions drive it.
+//! A board made with [`Board::new`] is on the host, and its server is a stand-in for the board's
+//! systemd user service, which `sb` starts through `systemctl --user`. A board made with
+//! [`Board::serving`] runs the server itself, as the binary's `serve` command, and is driven over
+//! HTTP and through the CLI, as the page and the sessions drive it.
 
 #![allow(dead_code, reason = "each test file uses its own part of the harness")]
 #![allow(
@@ -16,10 +18,14 @@
 mod cli;
 mod fixtures;
 mod http;
+mod service;
 mod watcher;
 
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
+use std::hash::{BuildHasher, Hasher, RandomState};
+use std::iter;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -33,7 +39,10 @@ use tempfile::TempDir;
 use ureq::Agent;
 
 pub use fixtures::{pull_url, wait_until};
+pub use service::TEST_SERVICE;
 pub use watcher::Watcher;
+
+use service::StandIn;
 
 pub const DEPLOY_OWNER: &str = "acmegroup";
 pub const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -51,6 +60,16 @@ pub const NEVER_REDELIVER_SECONDS: &str = "3600";
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
+/// How often a board's first server is started on a fresh port when its port was taken.
+const FIRST_START_ATTEMPTS: u32 = 5;
+/// How long a restarted server waits for its port to be released.
+const PORT_RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
+const PORT_TAKEN: &str = "cannot listen on 127.0.0.1:";
+const LOWEST_PORT: u16 = 10_000;
+const DEFAULT_EPHEMERAL_LOW: u16 = 32_768;
+const FREE_PORT_CANDIDATES: u32 = 1_000;
+/// The port of the board in use, which no test may take.
+const LIVE_PORT: u16 = 7433;
 
 /// What a run of the binary left behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,15 +102,26 @@ impl Output {
     }
 }
 
+/// Who runs a board's server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Runner {
+    /// The stand-in service, which `sb` starts on the host through `systemctl --user`.
+    Service,
+    /// Nobody: the board has its own state directory and port and no service.
+    Nobody,
+    /// The test, as a child process of its own.
+    Test,
+}
+
 pub struct Board {
     checkout: TempDir,
     state: TempDir,
     home: TempDir,
+    stand_in: StandIn,
     pub port: u16,
     /// Set on top of the defaults of every run of the binary, the server included.
     extra_env: Vec<(String, String)>,
-    /// Whether the board runs its server itself, rather than leaving it to `sb start`.
-    serving: bool,
+    runner: Runner,
     server: RefCell<Option<Child>>,
     /// Held for the rest of the test, which is what keeps the sessions running.
     lifelines: RefCell<Vec<File>>,
@@ -99,15 +129,48 @@ pub struct Board {
 }
 
 impl Board {
-    /// A checkout with the board server's entry path, `bin/board-server`.
+    /// A board on the host whose server is the stand-in service: nothing runs until something
+    /// starts the service.
     pub fn new() -> Self {
-        let board = Self::without_board_server();
-        copy_from_workspace("bin/board-server", &board.checkout.path().join("bin"));
-        board
+        Self::run_by(Runner::Service)
     }
 
-    /// A checkout in which `bin/board-server` is missing.
-    pub fn without_board_server() -> Self {
+    /// A board with its own state directory and port and no service, whose server nobody starts.
+    pub fn without_service() -> Self {
+        Self::run_by(Runner::Nobody)
+    }
+
+    /// A board that runs its own server, with no service to start one.
+    pub fn serving() -> Self {
+        Self::serving_with(&[])
+    }
+
+    /// A serving board whose server and every run of the binary have `env` on top of the
+    /// defaults of a deploy hub test. A later pair for the same name wins.
+    pub fn serving_with(env: &[(&str, &str)]) -> Self {
+        let mut board = Self::run_by(Runner::Test);
+        board.extra_env = [
+            ("SESSION_BOARD_DEPLOY_OWNERS", DEPLOY_OWNER),
+            ("SESSION_BOARD_REDELIVER_AFTER_SECONDS", REDELIVER_SECONDS),
+        ]
+        .iter()
+        .chain(env)
+        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+        let mut attempts = 1;
+        loop {
+            match board.launch() {
+                Launch::Answers => return board,
+                Launch::PortTaken if attempts < FIRST_START_ATTEMPTS => {
+                    attempts += 1;
+                    board.port = free_port();
+                }
+                Launch::PortTaken | Launch::Failed => board.fail_to_start(),
+            }
+        }
+    }
+
+    fn run_by(runner: Runner) -> Self {
         let checkout = temp_dir();
         let root = checkout.path();
         fs::create_dir(root.join(".bin")).expect("the .bin directory");
@@ -118,39 +181,20 @@ impl Board {
             fs::copy(binary, &link).expect("a copy of the binary");
         }
         copy_from_workspace("bin/session-board", &root.join("bin"));
+        let state = temp_dir();
+        let stand_in = StandIn::new(temp_dir(), root, state.path());
         Self {
             checkout,
-            state: temp_dir(),
+            state,
             home: temp_dir(),
+            stand_in,
             port: free_port(),
             extra_env: Vec::new(),
-            serving: false,
+            runner,
             server: RefCell::new(None),
             lifelines: RefCell::new(Vec::new()),
             agent: http::agent(),
         }
-    }
-
-    /// A board that runs its own server, with nothing to start one else: no `bin/board-server`.
-    pub fn serving() -> Self {
-        Self::serving_with(&[])
-    }
-
-    /// A serving board whose server and every run of the binary have `env` on top of the
-    /// defaults of a deploy hub test. A later pair for the same name wins.
-    pub fn serving_with(env: &[(&str, &str)]) -> Self {
-        let mut board = Self::without_board_server();
-        board.serving = true;
-        board.extra_env = [
-            ("SESSION_BOARD_DEPLOY_OWNERS", DEPLOY_OWNER),
-            ("SESSION_BOARD_REDELIVER_AFTER_SECONDS", REDELIVER_SECONDS),
-        ]
-        .iter()
-        .chain(env)
-        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
-        .collect();
-        board.start_serving();
-        board
     }
 
     pub fn checkout(&self) -> &Path {
@@ -200,24 +244,76 @@ impl Board {
         command
             .args(args)
             .env_clear()
-            .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+            .envs(self.path().map(|path| ("PATH", path)))
             .env("HOME", self.home())
             .env("SESSION_BOARD_STATE", self.state())
             .env("SESSION_BOARD_PORT", self.port.to_string())
             .env("SESSION_BOARD_LIFELINE", "off")
-            .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0")
-            .envs(self.extra_env.iter().map(|(name, value)| (name, value)));
+            .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0");
+        if self.runner == Runner::Service {
+            command.env("SESSION_BOARD_SERVICE", TEST_SERVICE);
+        }
+        command.envs(self.extra_env.iter().map(|(name, value)| (name, value)));
         command
     }
 
-    /// Starts the board's own server and waits until it answers, which a restart after
-    /// [`Board::stop_serving`] does with the state the first one left.
+    /// The test's `PATH`, behind the stand-in's directory on a board whose server is the service.
+    fn path(&self) -> Option<OsString> {
+        let path = std::env::var_os("PATH");
+        if self.runner != Runner::Service {
+            return path;
+        }
+        let rest = path.unwrap_or_default();
+        let directories = iter::once(self.tools().to_owned()).chain(std::env::split_paths(&rest));
+        Some(std::env::join_paths(directories).expect("a PATH"))
+    }
+
+    /// The directory of the `systemctl` stand-in and of what it keeps.
+    pub fn tools(&self) -> &Path {
+        self.stand_in.dir()
+    }
+
+    /// The `systemctl` stand-in, for a test that builds its own `PATH`.
+    pub fn systemctl_stand_in(&self) -> PathBuf {
+        self.stand_in.script()
+    }
+
+    /// The arguments of every run of the stand-in, one line each.
+    pub fn systemctl_calls(&self) -> Vec<String> {
+        self.stand_in.calls()
+    }
+
+    /// Makes every later start of the service fail with `stderr`.
+    pub fn service_fails_to_start(&self, stderr: &str) {
+        self.stand_in.fail_start(stderr);
+    }
+
+    /// Makes every later start of the service succeed without starting a server.
+    pub fn service_starts_nothing(&self) {
+        self.stand_in.start_nothing();
+    }
+
+    /// Starts the board's own server and waits until it answers. A restart after
+    /// [`Board::stop_serving`] keeps the port and the state the first server left, and waits for
+    /// the port to be released if it is still in use.
     pub fn start_serving(&self) {
+        let deadline = Instant::now() + PORT_RELEASE_TIMEOUT;
+        loop {
+            match self.launch() {
+                Launch::Answers => return,
+                Launch::PortTaken if Instant::now() < deadline => sleep(POLL),
+                Launch::PortTaken | Launch::Failed => self.fail_to_start(),
+            }
+        }
+    }
+
+    fn launch(&self) -> Launch {
         let log = OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.state_file("server.log"))
             .expect("the server log");
+        let logged_before = self.server_log().len();
         let child = self
             .command(&["serve"])
             .stdin(Stdio::null())
@@ -229,19 +325,33 @@ impl Board {
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
             if self.is_healthy() {
-                return;
+                return Launch::Answers;
             }
             let ended = self
                 .server
                 .borrow_mut()
                 .as_mut()
                 .and_then(|server| server.try_wait().expect("the server's status"));
-            if ended.is_some() || Instant::now() >= deadline {
-                self.kill_server();
-                panic!("the board server did not start: {}", self.server_log());
+            if ended.is_some() {
+                self.server.borrow_mut().take();
+                let log = self.server_log();
+                let logged = log.get(logged_before..).unwrap_or_default();
+                return if logged.contains(PORT_TAKEN) {
+                    Launch::PortTaken
+                } else {
+                    Launch::Failed
+                };
+            }
+            if Instant::now() >= deadline {
+                return Launch::Failed;
             }
             sleep(POLL);
         }
+    }
+
+    fn fail_to_start(&self) -> ! {
+        self.kill_server();
+        panic!("the board server did not start: {}", self.server_log());
     }
 
     /// Ends the board's own server with SIGTERM, as a session's machine does, and waits for it.
@@ -259,11 +369,6 @@ impl Board {
             }
             sleep(POLL);
         }
-    }
-
-    /// Puts `bin/board-server` into the checkout, for a test of what starts the server.
-    pub fn add_board_server_entry(&self) {
-        copy_from_workspace("bin/board-server", &self.checkout().join("bin"));
     }
 
     /// What the server wrote while it ran, empty if it never did.
@@ -300,24 +405,36 @@ impl Board {
         text.replace(&path_text(self.checkout()), "[checkout]")
             .replace(&path_text(self.state()), "[state]")
             .replace(&path_text(self.home()), "[home]")
+            .replace(&path_text(self.tools()), "[tools]")
             .replace(&self.port.to_string(), "[port]")
     }
 }
 
 impl Drop for Board {
     fn drop(&mut self) {
-        // The server is stopped through the binary that started it. Nothing is left running
-        // once the port no longer accepts connections.
-        if self.serving {
+        if self.runner == Runner::Test {
             self.stop_serving();
             return;
         }
+        // The server is stopped through the binary, as a user stops it, and the stand-in's
+        // server is killed if that did not end it, so that no server outlives its test.
         self.sb(&["stop"]);
         let deadline = Instant::now() + STOP_TIMEOUT;
         while self.answers() && Instant::now() < deadline {
             sleep(POLL);
         }
+        if self.runner == Runner::Service {
+            self.stand_in.kill_server();
+        }
     }
+}
+
+/// How a start of the board's own server ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    Answers,
+    PortTaken,
+    Failed,
 }
 
 fn path_text(path: &Path) -> String {
@@ -337,10 +454,34 @@ fn copy_from_workspace(relative: &str, into: &Path) {
     fs::copy(&source, into.join(name)).expect("a copy of the workspace file");
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .expect("a free port")
-        .local_addr()
-        .expect("a bound address")
-        .port()
+/// A port that nothing listens on, for a server that the test starts later.
+///
+/// The kernel hands out ports of its ephemeral range as the local end of every outgoing
+/// connection, so one of them can be taken between this check and the server's bind. Below the
+/// range only a listener takes a port, which leaves a race with another test only, made unlikely
+/// by drawing the candidates at random.
+pub fn free_port() -> u16 {
+    let low = ephemeral_low();
+    assert!(
+        low > LOWEST_PORT,
+        "the ephemeral port range starts at {low}, which leaves no port from {LOWEST_PORT} below it"
+    );
+    let seed = RandomState::new();
+    (0..FREE_PORT_CANDIDATES)
+        .map(|attempt| {
+            let mut hasher = seed.build_hasher();
+            hasher.write_u32(attempt);
+            let offset = hasher.finish() % u64::from(low - LOWEST_PORT);
+            LOWEST_PORT + u16::try_from(offset).expect("an offset below the range")
+        })
+        .find(|&port| port != LIVE_PORT && TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok())
+        .expect("a free port below the ephemeral range")
+}
+
+/// The first port of the kernel's ephemeral range.
+pub fn ephemeral_low() -> u16 {
+    fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
+        .ok()
+        .and_then(|range| range.split_whitespace().next()?.parse().ok())
+        .unwrap_or(DEFAULT_EPHEMERAL_LOW)
 }
