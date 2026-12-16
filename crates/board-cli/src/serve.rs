@@ -1,23 +1,18 @@
 //! The `serve` command: the board server, run in the foreground.
 
-use std::fs::{self, File, OpenOptions};
 use std::future::IntoFuture;
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use board_core::config::{Config, ConfigError};
 use board_core::store::{Store, StoreError};
 use board_server::App;
-use rustix::fs::{FlockOperation, flock};
-use rustix::io::Errno;
 use tokio::net::{TcpListener, TcpSocket};
 use tokio::runtime::Builder;
 
 use crate::logging;
-
-const LOCK_FILE: &str = "server.lock";
+use crate::state_lock::{self, StateLockError};
 
 /// A board that was not written for this long is dropped at start-up.
 const BOARD_MAX_AGE: Duration = Duration::from_hours(30 * 24);
@@ -32,14 +27,8 @@ const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 pub enum ServeError {
     #[error(transparent)]
     Config(#[from] ConfigError),
-    #[error("cannot {action} {}: {source}", path.display())]
-    StateDir {
-        action: &'static str,
-        path: PathBuf,
-        source: io::Error,
-    },
-    #[error("another board server uses the state directory {}", state_dir.display())]
-    StateDirInUse { state_dir: PathBuf },
+    #[error(transparent)]
+    StateLock(#[from] StateLockError),
     #[error("cannot listen on 127.0.0.1:{port}: {source}")]
     Listen { port: u16, source: io::Error },
     #[error(transparent)]
@@ -64,8 +53,9 @@ pub fn run() -> Result<(), ServeError> {
     logging::init();
     let config = Config::from_env()?;
     // The lock comes before the bind: the port keeps apart only servers that listen on the same
-    // one, and two servers on one state directory would overwrite each other's boards.
-    let _state_lock = lock_state_dir(&config.state_dir)?;
+    // one, and two servers on one state directory would overwrite each other's boards. It is a
+    // BSD `flock` so that the Python server, which takes the same one, excludes this one too.
+    let _state_lock = state_lock::acquire(&config.state_dir)?;
 
     let runtime = Builder::new_multi_thread()
         .enable_all()
@@ -76,36 +66,6 @@ pub fn run() -> Result<(), ServeError> {
     // waited for either: the process is about to end.
     runtime.shutdown_background();
     served
-}
-
-/// Takes the lock that every board server holds on its state directory, and returns the file
-/// that holds it until the process ends, however it ends.
-///
-/// This is a BSD `flock`, as the Python server takes it, so that a server of either kind
-/// excludes the other.
-fn lock_state_dir(state_dir: &Path) -> Result<File, ServeError> {
-    let state_dir_error = |action, path: &Path| {
-        let path = path.to_owned();
-        move |source| ServeError::StateDir {
-            action,
-            path,
-            source,
-        }
-    };
-    fs::create_dir_all(state_dir).map_err(state_dir_error("create", state_dir))?;
-    let lock_file = state_dir.join(LOCK_FILE);
-    let holder = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(&lock_file)
-        .map_err(state_dir_error("open", &lock_file))?;
-    match flock(&holder, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(holder),
-        Err(Errno::WOULDBLOCK) => Err(ServeError::StateDirInUse {
-            state_dir: state_dir.to_owned(),
-        }),
-        Err(error) => Err(state_dir_error("lock", &lock_file)(error.into())),
-    }
 }
 
 fn listen(port: u16) -> io::Result<TcpListener> {

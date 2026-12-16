@@ -1,0 +1,511 @@
+//! The board's systemd user service: its name, who runs the server for a process, and a runner
+//! for `systemctl --user`.
+
+use std::fmt;
+use std::io;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use board_core::config;
+
+pub const DEFAULT_SERVICE: &str = "session-board.service";
+pub const SERVICE_VARIABLE: &str = "SESSION_BOARD_SERVICE";
+
+const CAGE_VARIABLE: &str = "AGENT_CAGE";
+const SERVICE_SUFFIX: &str = ".service";
+
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "{SERVICE_VARIABLE} must be the name of a systemd service, ending in .service, got {value:?}"
+)]
+pub struct InvalidService {
+    value: String,
+}
+
+/// The name of a systemd user service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Service(String);
+
+impl Service {
+    /// Accepts a non-empty name of ASCII letters, digits and `:_.@-\`, that does not start with
+    /// `-` and ends with `.service`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidService`] for any other value.
+    pub fn parse(value: &str) -> Result<Self, InvalidService> {
+        let valid = value.ends_with(SERVICE_SUFFIX)
+            && !value.starts_with('-')
+            && value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ":_.@-\\".contains(c));
+        if valid {
+            Ok(Self(value.to_owned()))
+        } else {
+            Err(InvalidService {
+                value: value.to_owned(),
+            })
+        }
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for Service {
+    fn default() -> Self {
+        Self(DEFAULT_SERVICE.to_owned())
+    }
+}
+
+impl fmt::Display for Service {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Who runs the board server for a process, decided once from the environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerControl {
+    /// The server is the host's service, and this process starts and stops it through
+    /// `systemctl --user`.
+    Unit(Service),
+    /// The server is the host's service, but this process runs in an agent cage: it only talks
+    /// to the server and never starts or stops it.
+    Cage(Service),
+    /// The process has its own state directory or port and no service: the server is one that
+    /// somebody runs by hand with `session-board serve`. Nothing ever starts or stops it, and
+    /// the process never runs `systemctl`.
+    Manual,
+}
+
+impl ServerControl {
+    /// Reads the decision from the process environment.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidService`] when `SESSION_BOARD_SERVICE` is not a service name.
+    pub fn from_env() -> Result<Self, InvalidService> {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    /// Reads the decision through `lookup`; an empty value counts as unset.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidService`] when `SESSION_BOARD_SERVICE` is not a service name.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, InvalidService> {
+        let get = |name: &str| lookup(name).filter(|value| !value.is_empty());
+        let service = get(SERVICE_VARIABLE);
+        let own_endpoint = get(config::STATE).is_some() || get(config::PORT).is_some();
+        if service.is_none() && own_endpoint {
+            return Ok(Self::Manual);
+        }
+        let service = service
+            .map(|name| Service::parse(&name))
+            .transpose()?
+            .unwrap_or_default();
+        if get(CAGE_VARIABLE).is_some() {
+            Ok(Self::Cage(service))
+        } else {
+            Ok(Self::Unit(service))
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SystemctlError {
+    #[error("cannot run {}: {source}", program.display())]
+    NotRunnable { program: PathBuf, source: io::Error },
+    #[error("{detail}")]
+    Failed { command: String, detail: String },
+}
+
+impl SystemctlError {
+    /// The `systemctl --user` arguments that failed, when the program ran at all.
+    #[must_use]
+    pub fn command(&self) -> Option<&str> {
+        match self {
+            Self::NotRunnable { .. } => None,
+            Self::Failed { command, .. } => Some(command),
+        }
+    }
+}
+
+/// Runs `systemctl --user`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Systemctl {
+    program: PathBuf,
+}
+
+impl Default for Systemctl {
+    fn default() -> Self {
+        Self::new("systemctl")
+    }
+}
+
+impl Systemctl {
+    pub fn new(program: impl Into<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+        }
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`SystemctlError`] when `systemctl` cannot run or exits with a failure.
+    pub fn start(&self, service: &Service) -> Result<(), SystemctlError> {
+        self.succeed(&["start", service.name()])
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`SystemctlError`] when `systemctl` cannot run or exits with a failure.
+    pub fn stop(&self, service: &Service) -> Result<(), SystemctlError> {
+        self.succeed(&["stop", service.name()])
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`SystemctlError`] when `systemctl` cannot run or exits with a failure.
+    pub fn restart(&self, service: &Service) -> Result<(), SystemctlError> {
+        self.succeed(&["restart", service.name()])
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`SystemctlError`] when `systemctl` cannot run or exits with a failure.
+    pub fn enable(&self, service: &Service) -> Result<(), SystemctlError> {
+        self.succeed(&["enable", service.name()])
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`SystemctlError`] when `systemctl` cannot run or exits with a failure.
+    pub fn daemon_reload(&self) -> Result<(), SystemctlError> {
+        self.succeed(&["daemon-reload"])
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`SystemctlError`] when `systemctl` cannot run or exits with a failure.
+    pub fn show_environment(&self) -> Result<(), SystemctlError> {
+        self.succeed(&["show-environment"])
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`SystemctlError`] only when `systemctl` cannot run; any exit status other than
+    /// success means the service is not active.
+    pub fn is_active(&self, service: &Service) -> Result<bool, SystemctlError> {
+        self.probe(&["is-active", "--quiet", service.name()])
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`SystemctlError`] only when `systemctl` cannot run; any exit status other than
+    /// success means the service is not enabled.
+    pub fn is_enabled(&self, service: &Service) -> Result<bool, SystemctlError> {
+        self.probe(&["is-enabled", "--quiet", service.name()])
+    }
+
+    fn succeed(&self, args: &[&str]) -> Result<(), SystemctlError> {
+        let output = self.run(args)?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let last_line = String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .map(str::trim)
+            .rfind(|line| !line.is_empty())
+            .map(str::to_owned);
+        let detail = last_line.unwrap_or_else(|| match output.status.code() {
+            Some(code) => format!("systemctl exited with status {code}"),
+            None => "killed by a signal".to_owned(),
+        });
+        Err(SystemctlError::Failed {
+            command: args.join(" "),
+            detail,
+        })
+    }
+
+    fn probe(&self, args: &[&str]) -> Result<bool, SystemctlError> {
+        Ok(self.run(args)?.status.success())
+    }
+
+    fn run(&self, args: &[&str]) -> Result<std::process::Output, SystemctlError> {
+        Command::new(&self.program)
+            .arg("--user")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|source| SystemctlError::NotRunnable {
+                program: self.program.clone(),
+                source,
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    use super::*;
+
+    fn control(variables: &[(&str, &str)]) -> ServerControl {
+        let variables: HashMap<String, String> = variables
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        ServerControl::from_lookup(|name| variables.get(name).cloned()).expect("valid environment")
+    }
+
+    fn service(name: &str) -> Service {
+        Service::parse(name).expect("valid service")
+    }
+
+    #[test]
+    fn server_control_follows_the_environment() {
+        let board_test = || service("board-test.service");
+        let cases = [
+            (
+                "nothing set",
+                vec![],
+                ServerControl::Unit(Service::default()),
+            ),
+            (
+                "only a state directory",
+                vec![(config::STATE, "/srv/board")],
+                ServerControl::Manual,
+            ),
+            (
+                "only a port",
+                vec![(config::PORT, "8080")],
+                ServerControl::Manual,
+            ),
+            (
+                "state directory and a service",
+                vec![
+                    (config::STATE, "/srv/board"),
+                    (SERVICE_VARIABLE, "board-test.service"),
+                ],
+                ServerControl::Unit(board_test()),
+            ),
+            (
+                "port and a service",
+                vec![
+                    (config::PORT, "8080"),
+                    (SERVICE_VARIABLE, "board-test.service"),
+                ],
+                ServerControl::Unit(board_test()),
+            ),
+            (
+                "empty values",
+                vec![
+                    (config::STATE, ""),
+                    (config::PORT, ""),
+                    (SERVICE_VARIABLE, ""),
+                ],
+                ServerControl::Unit(Service::default()),
+            ),
+            (
+                "empty values around a port",
+                vec![
+                    (config::STATE, ""),
+                    (config::PORT, "8080"),
+                    (SERVICE_VARIABLE, ""),
+                ],
+                ServerControl::Manual,
+            ),
+            (
+                "cage with nothing else",
+                vec![(CAGE_VARIABLE, "1")],
+                ServerControl::Cage(Service::default()),
+            ),
+            (
+                "cage with a port",
+                vec![(CAGE_VARIABLE, "1"), (config::PORT, "8080")],
+                ServerControl::Manual,
+            ),
+            (
+                "cage with a port and a service",
+                vec![
+                    (CAGE_VARIABLE, "1"),
+                    (config::PORT, "8080"),
+                    (SERVICE_VARIABLE, "board-test.service"),
+                ],
+                ServerControl::Cage(board_test()),
+            ),
+            (
+                "empty cage variable",
+                vec![(CAGE_VARIABLE, "")],
+                ServerControl::Unit(Service::default()),
+            ),
+        ];
+        for (name, variables, expected) in cases {
+            assert_eq!(control(&variables), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn invalid_service_variable_is_an_error() {
+        let error = ServerControl::from_lookup(|name| {
+            (name == SERVICE_VARIABLE).then(|| "board.timer".to_owned())
+        })
+        .expect_err("not a service");
+        assert_eq!(
+            error.to_string(),
+            "SESSION_BOARD_SERVICE must be the name of a systemd service, ending in .service, \
+             got \"board.timer\""
+        );
+    }
+
+    #[test]
+    fn service_names_are_validated() {
+        for valid in ["session-board.service", "board-test.service", "a@b.service"] {
+            assert_eq!(Service::parse(valid).expect(valid).name(), valid);
+        }
+        for invalid in [
+            "",
+            ".",
+            "-x.service",
+            "x.timer",
+            "a b.service",
+            "x/y.service",
+        ] {
+            assert!(Service::parse(invalid).is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn default_service_is_the_board_unit() {
+        assert_eq!(Service::default().to_string(), DEFAULT_SERVICE);
+    }
+
+    struct StandIn {
+        dir: tempfile::TempDir,
+    }
+
+    impl StandIn {
+        fn new(status: i32, stderr: &str) -> Self {
+            let dir = tempfile::tempdir().expect("temporary directory");
+            fs::write(dir.path().join("stderr.txt"), stderr).expect("stderr text");
+            let script = format!(
+                "#!/bin/sh\n\
+                 here=$(dirname \"$0\")\n\
+                 echo \"$*\" >> \"$here/calls.log\"\n\
+                 cat \"$here/stderr.txt\" >&2\n\
+                 exit {status}\n"
+            );
+            let program = dir.path().join("systemctl");
+            fs::write(&program, script).expect("script");
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
+            Self { dir }
+        }
+
+        fn systemctl(&self) -> Systemctl {
+            Systemctl::new(self.dir.path().join("systemctl"))
+        }
+
+        fn calls(&self) -> Vec<String> {
+            fs::read_to_string(self.dir.path().join("calls.log"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        }
+    }
+
+    #[test]
+    fn each_method_runs_its_user_command() {
+        let stand_in = StandIn::new(0, "");
+        let systemctl = stand_in.systemctl();
+        let unit = service("x.service");
+        systemctl.start(&unit).expect("start");
+        systemctl.stop(&unit).expect("stop");
+        systemctl.restart(&unit).expect("restart");
+        systemctl.enable(&unit).expect("enable");
+        systemctl.daemon_reload().expect("daemon-reload");
+        systemctl.show_environment().expect("show-environment");
+        assert!(systemctl.is_active(&unit).expect("is-active"));
+        assert!(systemctl.is_enabled(&unit).expect("is-enabled"));
+        assert_eq!(
+            stand_in.calls(),
+            [
+                "--user start x.service",
+                "--user stop x.service",
+                "--user restart x.service",
+                "--user enable x.service",
+                "--user daemon-reload",
+                "--user show-environment",
+                "--user is-active --quiet x.service",
+                "--user is-enabled --quiet x.service",
+            ]
+        );
+    }
+
+    #[test]
+    fn probes_report_any_failing_status_as_false() {
+        let stand_in = StandIn::new(3, "inactive\n");
+        let systemctl = stand_in.systemctl();
+        let unit = service("x.service");
+        assert!(!systemctl.is_active(&unit).expect("is-active"));
+        assert!(!systemctl.is_enabled(&unit).expect("is-enabled"));
+    }
+
+    #[test]
+    fn failed_command_reports_the_last_stderr_line() {
+        let stand_in = StandIn::new(1, "first\n  Unit x.service not found.  \n\n");
+        let error = stand_in
+            .systemctl()
+            .start(&service("x.service"))
+            .expect_err("failing start");
+        assert!(matches!(error, SystemctlError::Failed { .. }));
+        assert_eq!(error.to_string(), "Unit x.service not found.");
+        assert_eq!(error.command(), Some("start x.service"));
+    }
+
+    #[test]
+    fn failed_command_without_stderr_reports_the_status() {
+        let stand_in = StandIn::new(4, "");
+        let error = stand_in
+            .systemctl()
+            .daemon_reload()
+            .expect_err("failing daemon-reload");
+        assert_eq!(error.to_string(), "systemctl exited with status 4");
+        assert_eq!(error.command(), Some("daemon-reload"));
+    }
+
+    #[test]
+    fn missing_program_is_not_runnable() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let program = dir.path().join("absent");
+        let error = Systemctl::new(&program)
+            .start(&service("x.service"))
+            .expect_err("missing program");
+        assert!(matches!(error, SystemctlError::NotRunnable { .. }));
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("cannot run {}: ", program.display()))
+        );
+        assert_eq!(error.command(), None);
+        assert!(
+            Systemctl::new(&program)
+                .is_active(&service("x.service"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn default_systemctl_is_found_on_the_path() {
+        assert_eq!(Systemctl::default(), Systemctl::new(Path::new("systemctl")));
+    }
+}

@@ -13,3 +13,5 @@ mod logging;
 pub mod procfs;
 pub mod registry;
 pub mod serve;
+pub mod service;
+pub mod state_lock;

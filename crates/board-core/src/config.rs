@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const STATE: &str = "SESSION_BOARD_STATE";
-const PORT: &str = "SESSION_BOARD_PORT";
+/// The variable that names the state directory.
+pub const STATE: &str = "SESSION_BOARD_STATE";
+/// The variable that names the server port.
+pub const PORT: &str = "SESSION_BOARD_PORT";
 const DEPLOY_OWNERS: &str = "SESSION_BOARD_DEPLOY_OWNERS";
 const REDELIVER_AFTER_SECONDS: &str = "SESSION_BOARD_REDELIVER_AFTER_SECONDS";
 const UNWATCHED_AFTER_SECONDS: &str = "SESSION_BOARD_UNWATCHED_AFTER_SECONDS";
