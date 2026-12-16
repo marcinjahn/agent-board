@@ -20,9 +20,11 @@ rustix = { workspace = true, features = ["param", "process"] }
 serde_json.workspace = true
 sha2.workspace = true
 signal-hook.workspace = true
+socket2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 ureq.workspace = true

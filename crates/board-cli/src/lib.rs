@@ -14,4 +14,5 @@ pub mod procfs;
 pub mod registry;
 pub mod serve;
 pub mod service;
+mod sockets;
 pub mod state_lock;

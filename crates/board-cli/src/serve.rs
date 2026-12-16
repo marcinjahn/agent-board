@@ -2,22 +2,20 @@
 
 use std::future::IntoFuture;
 use std::io::{self, Write};
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use board_core::config::{Config, ConfigError};
 use board_core::store::{Store, StoreError};
 use board_server::App;
-use tokio::net::{TcpListener, TcpSocket};
 use tokio::runtime::Builder;
 
 use crate::logging;
+use crate::sockets;
 use crate::state_lock::{self, StateLockError};
 
 /// A board that was not written for this long is dropped at start-up.
 const BOARD_MAX_AGE: Duration = Duration::from_hours(30 * 24);
-
-const LISTEN_BACKLOG: u32 = 1024;
 
 /// How long a stop request lets the server finish what is in flight. Requests that a watcher
 /// holds open are not waited for; they are dropped with the process.
@@ -29,8 +27,11 @@ pub enum ServeError {
     Config(#[from] ConfigError),
     #[error(transparent)]
     StateLock(#[from] StateLockError),
-    #[error("cannot listen on 127.0.0.1:{port}: {source}")]
-    Listen { port: u16, source: io::Error },
+    #[error("cannot listen on {address}: {source}")]
+    Listen {
+        address: SocketAddr,
+        source: io::Error,
+    },
     #[error(transparent)]
     CleanUp(#[from] StoreError),
     #[error("cannot start the runtime: {0}")]
@@ -68,16 +69,14 @@ pub fn run() -> Result<(), ServeError> {
     served
 }
 
-fn listen(port: u16) -> io::Result<TcpListener> {
-    let socket = TcpSocket::new_v4()?;
-    socket.set_reuseaddr(true)?;
-    socket.bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))?;
-    socket.listen(LISTEN_BACKLOG)
-}
-
 async fn serve(config: Config) -> Result<(), ServeError> {
     let port = config.port;
-    let listener = listen(port).map_err(|source| ServeError::Listen { port, source })?;
+    let primary = config.listen.primary();
+    let extra = config.listen.extra();
+    let listener = sockets::bind(primary, port).map_err(|source| ServeError::Listen {
+        address: SocketAddr::new(primary, port),
+        source,
+    })?;
 
     let store = Store::new(&config.state_dir);
     store.remove_unfinished_writes()?;
@@ -85,6 +84,9 @@ async fn serve(config: Config) -> Result<(), ServeError> {
 
     let app = App::new(config);
     let reminders = app.spawn_background();
+    for address in extra {
+        sockets::serve_extra(&app, address, port);
+    }
 
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "Session board: http://127.0.0.1:{port}/")

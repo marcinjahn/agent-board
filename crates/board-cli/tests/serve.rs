@@ -7,7 +7,7 @@ mod common;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
@@ -120,9 +120,22 @@ impl Server {
         )
     }
 
+    fn start_with(env: &[(&str, &str)]) -> Self {
+        Self::start_on_with(
+            Rc::new(tempfile::tempdir().expect("state directory")),
+            free_port(),
+            env,
+        )
+    }
+
     fn start_on(state: Rc<TempDir>, port: u16) -> Self {
+        Self::start_on_with(state, port, &[])
+    }
+
+    fn start_on_with(state: Rc<TempDir>, port: u16, env: &[(&str, &str)]) -> Self {
         let home = tempfile::tempdir().expect("home directory");
         let mut child = command(state.path(), port, home.path())
+            .envs(env.iter().copied())
             .spawn()
             .expect("the server starts");
         let mut stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
@@ -144,18 +157,35 @@ impl Server {
 
     /// Sends a request and leaves its reply unread.
     fn send(&self, method: &str, path: &str, body: &str) -> TcpStream {
-        let mut stream =
-            TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).expect("connected to the server");
+        let host = format!("127.0.0.1:{}", self.port);
+        self.send_to(Ipv4Addr::LOCALHOST.into(), &host, method, path, body)
+    }
+
+    /// Sends a request to `address` on the server's port, naming `host` in its `Host` header, and
+    /// leaves its reply unread.
+    fn send_to(
+        &self,
+        address: IpAddr,
+        host: &str,
+        method: &str,
+        path: &str,
+        body: &str,
+    ) -> TcpStream {
+        let mut stream = TcpStream::connect((address, self.port)).expect("connected to the server");
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\n\
              Content-Type: application/json\r\nContent-Length: {length}\r\n\
              Connection: close\r\n\r\n{body}",
-            port = self.port,
             length = body.len(),
         )
         .expect("request sent");
         stream
+    }
+
+    /// The whole reply to a `GET` sent to `address` with the given `Host` header.
+    fn get_from(&self, address: IpAddr, host: &str, path: &str) -> String {
+        read_to_end(&mut self.send_to(address, host, "GET", path, ""))
     }
 
     /// The whole reply to a request.
@@ -377,4 +407,198 @@ fn a_log_line_has_the_time_the_prefix_and_the_message_only() {
         message.starts_with(&format!("cannot read {}: ", broken.display())),
         "{line}"
     );
+}
+
+mod listen_addresses {
+    use super::*;
+
+    const LISTEN_ADDRESSES: &str = "SESSION_BOARD_LISTEN_ADDRESSES";
+    const HOST_NAMES: &str = "SESSION_BOARD_HOST_NAMES";
+
+    const LAN: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
+    const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+    /// What the server reports on `GET /api/addresses`.
+    fn addresses(server: &Server) -> Vec<serde_json::Value> {
+        let reply = server.get("/api/addresses");
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        let mut document: serde_json::Value =
+            serde_json::from_str(body(&reply)).expect("a JSON document");
+        match document["addresses"].take() {
+            serde_json::Value::Array(entries) => entries,
+            other => panic!("addresses is not a list: {other}"),
+        }
+    }
+
+    fn entry(server: &Server, address: &str) -> serde_json::Value {
+        addresses(server)
+            .into_iter()
+            .find(|entry| entry["address"] == address)
+            .unwrap_or_else(|| panic!("no entry for {address}"))
+    }
+
+    /// What the server wrote to stderr, once it has stopped at a shutdown request.
+    fn stderr_after_shutdown(mut server: Server) -> String {
+        server.request("POST", "/api/shutdown", "{}");
+        assert!(server.wait_for_exit(STOP_TIMEOUT).success());
+        read_to_end(&mut server.child.stderr.take().expect("piped stderr"))
+    }
+
+    fn assert_health(reply: &str) {
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert_eq!(body(reply), r#"{"service": "session-board"}"#);
+    }
+
+    fn wait_until(what: &str, within: Duration, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + within;
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn with_no_listen_addresses_only_loopback_answers() {
+        let server = Server::start();
+
+        let entries = addresses(&server);
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0]["address"], "127.0.0.1");
+        assert!(TcpStream::connect((LAN, server.port)).is_err());
+        let foreign = server.get_from(LOOPBACK, &format!("127.0.0.2:{}", server.port), "/health");
+        assert!(foreign.starts_with("HTTP/1.1 403"), "{foreign}");
+        assert_eq!(stderr_after_shutdown(server), "");
+    }
+
+    #[test]
+    fn a_configured_address_serves_the_board_under_its_own_host() {
+        let server = Server::start_with(&[(LISTEN_ADDRESSES, "127.0.0.2")]);
+        let port = server.port;
+
+        assert_health(&server.get_from(LAN, &format!("127.0.0.2:{port}"), "/health"));
+        let other_name = server.get_from(LAN, &format!("evil.example:{port}"), "/health");
+        assert!(other_name.starts_with("HTTP/1.1 403"), "{other_name}");
+        let other_port = server.get_from(LAN, &format!("127.0.0.2:{}", port ^ 1), "/health");
+        assert!(other_port.starts_with("HTTP/1.1 403"), "{other_port}");
+        let listed = entry(&server, "127.0.0.2");
+        assert_eq!(listed["listening"], true);
+        assert_eq!(listed["url"], format!("http://127.0.0.2:{port}/"));
+        let stderr = stderr_after_shutdown(server);
+        assert!(
+            stderr.contains(&format!(
+                " board-server: listening on http://127.0.0.2:{port}/\n"
+            )),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn a_host_name_is_accepted() {
+        let server = Server::start_with(&[(HOST_NAMES, "board.test")]);
+
+        let reply = server.get_from(LOOPBACK, &format!("board.test:{}", server.port), "/health");
+
+        assert_health(&reply);
+    }
+
+    #[test]
+    fn an_address_that_cannot_be_bound_leaves_loopback_serving() {
+        let server = Server::start_with(&[(LISTEN_ADDRESSES, "192.0.2.1")]);
+        let port = server.port;
+
+        assert_health(&server.get("/health"));
+        let listed = entry(&server, "192.0.2.1");
+        assert_eq!(listed["listening"], false);
+        assert!(listed["problem"].is_string(), "{listed}");
+        sleep(Duration::from_secs(5));
+        assert_eq!(entry(&server, "192.0.2.1")["listening"], false);
+        let stderr = stderr_after_shutdown(server);
+        let wanted = format!("cannot listen on 192.0.2.1:{port} yet: ");
+        let lines: Vec<_> = stderr.lines().collect();
+        assert_eq!(lines.len(), 1, "{stderr}");
+        assert!(lines[0].contains(&wanted), "{stderr}");
+        assert!(lines[0].ends_with("; trying again every 2 s"), "{stderr}");
+    }
+
+    #[test]
+    fn an_address_that_frees_up_is_bound_by_the_retry() {
+        let port = free_port();
+        let holder = TcpListener::bind((LAN, port)).expect("the address is free");
+        let server = Server::start_on_with(
+            Rc::new(tempfile::tempdir().expect("state directory")),
+            port,
+            &[(LISTEN_ADDRESSES, "127.0.0.2")],
+        );
+        assert_eq!(entry(&server, "127.0.0.2")["listening"], false);
+
+        drop(holder);
+
+        wait_until(
+            "the address was never bound",
+            Duration::from_secs(5),
+            || entry(&server, "127.0.0.2")["listening"] == true,
+        );
+        assert_health(&server.get_from(LAN, &format!("127.0.0.2:{port}"), "/health"));
+    }
+
+    #[test]
+    fn all_ipv4_interfaces_replace_the_loopback_socket() {
+        let server =
+            Server::start_with(&[(LISTEN_ADDRESSES, "0.0.0.0"), (HOST_NAMES, "127.0.0.2")]);
+        let port = server.port;
+
+        assert_health(&server.get("/health"));
+        assert_health(&server.get_from(LAN, &format!("127.0.0.2:{port}"), "/health"));
+        let all = entry(&server, "0.0.0.0");
+        assert_eq!(all["listening"], true);
+        assert!(all.get("url").is_none(), "{all}");
+    }
+
+    #[test]
+    fn an_ipv6_address_gets_a_socket_of_its_own() {
+        if let Err(error) = TcpListener::bind("[::1]:0") {
+            eprintln!("no IPv6 loopback here: {error}");
+            return;
+        }
+        let server = Server::start_with(&[(LISTEN_ADDRESSES, "::1")]);
+        let port = server.port;
+
+        assert_health(&server.get_from(
+            IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+            &format!("[::1]:{port}"),
+            "/health",
+        ));
+        assert_health(&server.get("/health"));
+    }
+
+    #[test]
+    fn a_listen_address_that_is_not_an_ip_address_ends_the_server_with_the_reason() {
+        let state = tempfile::tempdir().expect("state directory");
+        let home = tempfile::tempdir().expect("home directory");
+        let mut serve = command(state.path(), free_port(), home.path());
+        serve.env(LISTEN_ADDRESSES, "pc.lan");
+
+        let exit = run_to_exit(serve);
+
+        assert_eq!(exit.status.code(), Some(1));
+        assert_eq!(exit.stdout, "");
+        assert_eq!(
+            exit.stderr,
+            "board-server: SESSION_BOARD_LISTEN_ADDRESSES must list IP addresses, got \"pc.lan\"\n"
+        );
+    }
+
+    #[test]
+    fn the_shutdown_request_ends_a_server_with_a_listen_address() {
+        let mut server = Server::start_with(&[(LISTEN_ADDRESSES, "127.0.0.2")]);
+        assert_eq!(entry(&server, "127.0.0.2")["listening"], true);
+
+        let reply = server.request("POST", "/api/shutdown", "{}");
+        let asked = Instant::now();
+        let status = server.wait_for_exit(STOP_TIMEOUT);
+
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(status.success(), "{status}");
+        assert!(asked.elapsed() < STOP_TIMEOUT);
+    }
 }
