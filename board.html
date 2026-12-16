@@ -1,9 +1,7 @@
+<!doctype html>
+<html lang="en">
 <title>Session Board</title>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<link
-  rel="stylesheet"
-  href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
-/>
 <style>
   /* Layout: one roomy column that also fits a narrow side window or a phone. Session tabs on
      top, the session summary, a search bar, then the queue as separate cards in the
@@ -25,8 +23,8 @@
     --merged: #6e40b8;
     --merged-soft: #ebe2f8;
     --neutral-soft: #e9edf1;
-    --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+    --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
     --control: 40px;
   }
   @media (prefers-color-scheme: dark) {
@@ -476,6 +474,8 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    /* Keeps the bottom margin the browser's default form style gave. */
+    margin: 0 0 1em;
   }
   .answer input {
     flex: 1 1 200px;
