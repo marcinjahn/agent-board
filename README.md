@@ -147,6 +147,26 @@ If your file is older, add the two lines by hand. A fresh file has them commente
 
 The board has no authentication, so read [Security](#security) before you do this.
 
+### Browser notifications
+
+The board page can raise a browser notification when an item starts needing you: an open action or
+decision that is not handed back, in a live session. They are off until you switch them on with the
+control at the foot of the page, which is when the browser asks for permission. The choice is
+remembered in that browser. Switching off stops them without changing the browser's permission.
+
+- Items already waiting when the page loads do not notify. Each item notifies once, and again if it
+  is done and later opened again. Several items of one session arriving together give one
+  notification with their number.
+- Nothing is notified while a board tab is visible, in any window. With several board tabs open,
+  each item notifies once. Clicking a notification brings up the board on that session. There is no
+  sound.
+- They need a secure origin: they work at `http://127.0.0.1:7433/` or `http://localhost:7433/` on the
+  computer that runs the board, not on a phone or over the LAN, where the control says why. The two
+  loopback names are separate origins to the browser, so a board open under both can notify once
+  from each.
+- They come only from an open board tab, with no service worker or push, and are independent of the
+  desktop reminders.
+
 ## Updating
 
 Build the new version before moving the default checkout to it, so the binary is already in place

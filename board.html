@@ -605,6 +605,18 @@
     font-size: 13px;
     color: var(--muted);
   }
+  .notify {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .notify[hidden] {
+    display: none;
+  }
   .foot {
     display: flex;
     flex-wrap: wrap;
@@ -771,6 +783,7 @@
     </div>
   </div>
   <main id="app"></main>
+  <div class="notify" id="notify" hidden></div>
   <p class="reach" id="reach" hidden></p>
 </div>
 
@@ -785,12 +798,16 @@
     var SESSION_BOARD = "~/code-private/claude-code-board/bin/session-board";
     var UNSAFE_FOR_CLAUDE =
       /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
+    var NOTIFY_PREF_KEY = "session-board.browser-notifications";
+    var NOTIFIED_KEY = "session-board.notified";
     var S = {
       phase: "loading", // loading | ready
       offline: false,
       shownBoard: "",
       shownAddresses: "",
       shownCount: 0,
+      shownNotify: "",
+      notifyAsking: false,
       polling: false,
       sessions: [],
       sid: null,
@@ -2247,6 +2264,101 @@
       }
     });
 
+    /* ---------- browser notifications ---------- */
+
+    /* A browser may refuse storage altogether; that reads as nothing stored. */
+    function storedValue(key) {
+      try {
+        return window.localStorage.getItem(key);
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function storeValue(key, value) {
+      try {
+        if (value === null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, value);
+      } catch (e) {}
+    }
+
+    function notificationsUnavailable() {
+      if (!window.isSecureContext)
+        return "Browser notifications are unavailable here: this address is not a secure origin. They work at the board's loopback address on the computer that runs it.";
+      if (!("Notification" in window))
+        return "Browser notifications are unavailable: this browser does not offer them.";
+      if (Notification.permission === "denied")
+        return "Browser notifications are unavailable: they are blocked for this page in the browser's settings.";
+      return "";
+    }
+
+    function notificationsOn() {
+      return (
+        !notificationsUnavailable() &&
+        storedValue(NOTIFY_PREF_KEY) === "on" &&
+        Notification.permission === "granted"
+      );
+    }
+
+    function showNotificationControl() {
+      var reason = notificationsUnavailable();
+      var state = reason || (S.notifyAsking ? "asking" : notificationsOn() ? "on" : "off");
+      if (state === S.shownNotify) return;
+      S.shownNotify = state;
+      var box = $("notify");
+      box.replaceChildren();
+      box.hidden = false;
+      if (reason) {
+        box.append(reason);
+        return;
+      }
+      var on = state === "on";
+      box.append(
+        h("span", { text: "Browser notifications are " + (on ? "on." : "off.") }),
+        h("button", {
+          type: "button",
+          class: "btn quiet",
+          disabled: state === "asking",
+          text: on ? "Turn off" : "Turn on",
+          onclick: function () {
+            switchNotifications(!on);
+          },
+        }),
+      );
+    }
+
+    /* Only switching on asks the browser; switching off leaves its permission alone. */
+    function switchNotifications(on) {
+      if (!on) {
+        storeValue(NOTIFY_PREF_KEY, null);
+        storeValue(NOTIFIED_KEY, null);
+        showNotificationControl();
+        return;
+      }
+      if (Notification.permission === "granted") {
+        storeValue(NOTIFY_PREF_KEY, "on");
+        showNotificationControl();
+        return;
+      }
+      S.notifyAsking = true;
+      showNotificationControl();
+      new Promise(function (resolve) {
+        resolve(Notification.requestPermission());
+      })
+        .then(function (result) {
+          if (result === "granted") storeValue(NOTIFY_PREF_KEY, "on");
+        })
+        .catch(function () {})
+        .then(function () {
+          S.notifyAsking = false;
+          showNotificationControl();
+        });
+    }
+
+    window.addEventListener("storage", function (e) {
+      if (e.key === NOTIFY_PREF_KEY || e.key === null) showNotificationControl();
+    });
+
     /* ---------- boot ---------- */
 
     $("q").addEventListener("input", function (e) {
@@ -2380,16 +2492,19 @@
         })
         .then(function () {
           S.polling = false;
+          showNotificationControl();
         });
     }
 
     render();
+    showNotificationControl();
     poll();
     loadAddresses();
     setInterval(poll, POLL_MS);
     document.addEventListener("visibilitychange", function () {
       if (document.hidden) return;
       if (S.phase === "ready") requestRender();
+      showNotificationControl();
       poll();
     });
   })();
