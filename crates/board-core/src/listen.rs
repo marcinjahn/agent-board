@@ -2,14 +2,114 @@
 //!
 //! The server always serves the loopback address `127.0.0.1`; the addresses and host names
 //! configured here extend that to other machines on the network.
+//!
+//! Every address is classified as a private address, a tailnet address or a public address. The
+//! public-address refusal keeps the server off public addresses unless it is lifted.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// What kind of network an IP address belongs to.
+///
+/// A tailnet address is a kind of private address. The board cannot tell a Tailscale address from
+/// another user of the shared range `100.64.0.0/10` and does not try: every address in the shared
+/// range, and in Tailscale's IPv6 range `fd7a:115c:a1e0::/48`, counts as a tailnet address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressClass {
+    /// Loopback, link-local, RFC 1918 and unique-local addresses.
+    Private,
+    /// An address in the shared range `100.64.0.0/10` or in `fd7a:115c:a1e0::/48`.
+    Tailnet,
+    /// Every other address, including the unspecified, multicast and documentation addresses.
+    Public,
+}
+
+impl AddressClass {
+    /// Classifies `address`. An IPv4-mapped IPv6 address is classified as the IPv4 address it
+    /// embeds.
+    #[must_use]
+    pub fn of(address: IpAddr) -> Self {
+        match address {
+            IpAddr::V4(address) => Self::of_ipv4(address),
+            IpAddr::V6(address) => address
+                .to_ipv4_mapped()
+                .map_or_else(|| Self::of_ipv6(address), Self::of_ipv4),
+        }
+    }
+
+    /// Whether the address is a private address or a tailnet address.
+    #[must_use]
+    pub fn is_private(self) -> bool {
+        self != Self::Public
+    }
+
+    /// The name the server reports for this class: `private`, `tailnet` or `public`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Private => "private",
+            Self::Tailnet => "tailnet",
+            Self::Public => "public",
+        }
+    }
+
+    fn of_ipv4(address: Ipv4Addr) -> Self {
+        let [first, second, ..] = address.octets();
+        if first == 100 && second & 0b1100_0000 == 0b0100_0000 {
+            Self::Tailnet
+        } else if address.is_loopback() || address.is_private() || address.is_link_local() {
+            Self::Private
+        } else {
+            Self::Public
+        }
+    }
+
+    fn of_ipv6(address: Ipv6Addr) -> Self {
+        if address.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0] {
+            Self::Tailnet
+        } else if address.is_loopback()
+            || address.is_unicast_link_local()
+            || address.is_unique_local()
+        {
+            Self::Private
+        } else {
+            Self::Public
+        }
+    }
+}
+
+/// Whether the server refuses to listen on public addresses.
+///
+/// The public-address refusal is on unless it is lifted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PublicAddressRefusal {
+    lifted: bool,
+}
+
+impl PublicAddressRefusal {
+    /// Whether the public-address refusal is lifted.
+    #[must_use]
+    pub fn is_lifted(self) -> bool {
+        self.lifted
+    }
+
+    /// Whether the server must not listen on, or serve connections arriving on, `address`.
+    ///
+    /// Unspecified addresses (`0.0.0.0`, `::`) are wildcard bind targets and never refused
+    /// themselves.
+    #[must_use]
+    pub fn refuses(self, address: IpAddr) -> bool {
+        !self.lifted
+            && !address.is_unspecified()
+            && AddressClass::of(address) == AddressClass::Public
+    }
+}
 
 /// The extra addresses to listen on and the extra host names to answer to, beyond loopback.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListenAddresses {
     addresses: Vec<IpAddr>,
     host_names: Vec<String>,
+    refusal: PublicAddressRefusal,
 }
 
 impl ListenAddresses {
@@ -20,7 +120,39 @@ impl ListenAddresses {
         Self {
             addresses,
             host_names,
+            refusal: PublicAddressRefusal::default(),
         }
+    }
+
+    /// Lifts the public-address refusal when `allowed`, or keeps it.
+    #[must_use]
+    pub fn allow_public_addresses(self, allowed: bool) -> Self {
+        Self {
+            refusal: PublicAddressRefusal { lifted: allowed },
+            ..self
+        }
+    }
+
+    /// Whether the server refuses to listen on public addresses.
+    #[must_use]
+    pub fn refusal(&self) -> PublicAddressRefusal {
+        self.refusal
+    }
+
+    /// Whether `0.0.0.0` or `::` is among the configured addresses.
+    #[must_use]
+    pub fn wildcard_configured(&self) -> bool {
+        self.binds_all_ipv4() || self.binds_all_ipv6()
+    }
+
+    /// The configured addresses that the public-address refusal refuses, in configured order.
+    #[must_use]
+    pub fn refused(&self) -> Vec<IpAddr> {
+        self.addresses
+            .iter()
+            .copied()
+            .filter(|&address| self.refusal.refuses(address))
+            .collect()
     }
 
     /// The configured addresses, in configured order.
@@ -49,7 +181,7 @@ impl ListenAddresses {
     }
 
     /// The configured addresses that need a socket of their own besides [`Self::primary`], in
-    /// configured order.
+    /// configured order. Addresses the public-address refusal refuses are left out.
     #[must_use]
     pub fn extra(&self) -> Vec<IpAddr> {
         self.addresses
@@ -57,6 +189,7 @@ impl ListenAddresses {
             .copied()
             .filter(|&address| address != IpAddr::V4(Ipv4Addr::UNSPECIFIED))
             .filter(|&address| !self.covers(address))
+            .filter(|&address| !self.refusal.refuses(address))
             .collect()
     }
 
@@ -314,5 +447,290 @@ mod tests {
             ListenAddresses::name_url("board.lan", 7433),
             "http://board.lan:7433/"
         );
+    }
+
+    fn class(text: &str) -> AddressClass {
+        AddressClass::of(ip(text))
+    }
+
+    fn assert_class(expected: AddressClass, addresses: &[&str]) {
+        for address in addresses {
+            assert_eq!(class(address), expected, "{address}");
+        }
+    }
+
+    #[test]
+    fn ipv4_private_ranges_end_where_they_should() {
+        use AddressClass::{Private, Public};
+        assert_class(
+            Private,
+            &[
+                "127.0.0.0",
+                "127.0.0.1",
+                "127.255.255.255",
+                "10.0.0.0",
+                "10.255.255.255",
+                "172.16.0.0",
+                "172.31.255.255",
+                "192.168.0.0",
+                "192.168.255.255",
+                "169.254.0.0",
+                "169.254.255.255",
+            ],
+        );
+        assert_class(
+            Public,
+            &[
+                "126.255.255.255",
+                "128.0.0.0",
+                "9.255.255.255",
+                "11.0.0.0",
+                "172.15.255.255",
+                "172.32.0.0",
+                "192.167.255.255",
+                "192.169.0.0",
+                "169.253.255.255",
+                "169.255.0.0",
+            ],
+        );
+    }
+
+    #[test]
+    fn the_ipv4_shared_range_is_a_tailnet() {
+        assert_class(
+            AddressClass::Tailnet,
+            &["100.64.0.0", "100.101.102.103", "100.127.255.255"],
+        );
+        assert_class(AddressClass::Public, &["100.63.255.255", "100.128.0.0"]);
+    }
+
+    #[test]
+    fn ipv6_private_ranges_end_where_they_should() {
+        use AddressClass::{Private, Public};
+        assert_class(
+            Private,
+            &[
+                "::1",
+                "fc00::",
+                "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                "fd00::5",
+                "fe80::",
+                "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            ],
+        );
+        assert_class(
+            Public,
+            &[
+                "fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                "fe00::",
+                "fec0::",
+            ],
+        );
+    }
+
+    #[test]
+    fn the_ipv6_tailnet_range_is_inside_unique_local() {
+        assert_class(
+            AddressClass::Tailnet,
+            &[
+                "fd7a:115c:a1e0::",
+                "fd7a:115c:a1e0:ab12:4843:cd96:6258:b240",
+                "fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff",
+            ],
+        );
+        assert_class(
+            AddressClass::Private,
+            &[
+                "fd7a:115c:a1df:ffff:ffff:ffff:ffff:ffff",
+                "fd7a:115c:a1e1::",
+                "fd7a:115d:a1e0::",
+                "fd7b:115c:a1e0::",
+            ],
+        );
+    }
+
+    #[test]
+    fn tailscale_addresses_are_tailnet_addresses() {
+        assert_class(
+            AddressClass::Tailnet,
+            &["100.101.102.103", "fd7a:115c:a1e0:ab12:4843:cd96:6258:b240"],
+        );
+    }
+
+    #[test]
+    fn an_ipv4_mapped_address_is_classified_as_the_ipv4_address_it_embeds() {
+        assert_class(
+            AddressClass::Private,
+            &["::ffff:192.168.1.5", "::ffff:127.0.0.1"],
+        );
+        assert_class(AddressClass::Tailnet, &["::ffff:100.64.0.1"]);
+        assert_class(AddressClass::Public, &["::ffff:8.8.8.8", "::ffff:0.0.0.0"]);
+    }
+
+    #[test]
+    fn globally_routable_addresses_are_public() {
+        assert_class(
+            AddressClass::Public,
+            &[
+                "8.8.8.8",
+                "1.1.1.1",
+                "2606:4700:4700::1111",
+                "2a00:1450:4001::1",
+            ],
+        );
+    }
+
+    #[test]
+    fn special_purpose_addresses_are_public() {
+        assert_class(
+            AddressClass::Public,
+            &[
+                "0.0.0.0",
+                "0.1.2.3",
+                "::",
+                "224.0.0.1",
+                "239.255.255.255",
+                "255.255.255.255",
+                "ff02::1",
+                "192.0.2.1",
+                "198.51.100.1",
+                "203.0.113.5",
+                "2001:db8::1",
+                "64:ff9b::808:808",
+                "2002:c000:204::1",
+                "2001::1",
+                "::192.168.1.5",
+            ],
+        );
+    }
+
+    #[test]
+    fn classes_are_named_and_tailnets_count_as_private() {
+        assert_eq!(AddressClass::Private.as_str(), "private");
+        assert_eq!(AddressClass::Tailnet.as_str(), "tailnet");
+        assert_eq!(AddressClass::Public.as_str(), "public");
+        assert!(AddressClass::Private.is_private());
+        assert!(AddressClass::Tailnet.is_private());
+        assert!(!AddressClass::Public.is_private());
+    }
+
+    #[test]
+    fn the_refusal_refuses_public_addresses_only() {
+        let refusal = ListenAddresses::default().refusal();
+        assert!(!refusal.is_lifted());
+        for public in [
+            "8.8.8.8",
+            "203.0.113.5",
+            "2a00:1450:4001::1",
+            "::ffff:8.8.8.8",
+        ] {
+            assert!(refusal.refuses(ip(public)), "{public}");
+        }
+        for allowed in [
+            "127.0.0.1",
+            "192.168.1.5",
+            "100.64.0.1",
+            "fd7a:115c:a1e0::1",
+            "fd00::5",
+            "::1",
+            "fe80::1",
+            "0.0.0.0",
+            "::",
+        ] {
+            assert!(!refusal.refuses(ip(allowed)), "{allowed}");
+        }
+    }
+
+    #[test]
+    fn a_lifted_refusal_refuses_nothing() {
+        let refusal = ListenAddresses::default()
+            .allow_public_addresses(true)
+            .refusal();
+        assert!(refusal.is_lifted());
+        for address in [
+            "8.8.8.8",
+            "203.0.113.5",
+            "2a00:1450:4001::1",
+            "0.0.0.0",
+            "::",
+        ] {
+            assert!(!refusal.refuses(ip(address)), "{address}");
+        }
+    }
+
+    #[test]
+    fn the_refusal_is_on_by_default_and_can_be_switched_back() {
+        assert!(!ListenAddresses::default().refusal().is_lifted());
+        assert!(!listening(&[], &[]).refusal().is_lifted());
+        let lifted = listening(&[], &[]).allow_public_addresses(true);
+        assert!(lifted.refusal().is_lifted());
+        assert!(!lifted.allow_public_addresses(false).refusal().is_lifted());
+    }
+
+    #[test]
+    fn a_public_address_gets_no_socket_unless_the_refusal_is_lifted() {
+        let addresses = [
+            "192.168.1.5",
+            "203.0.113.5",
+            "100.64.0.1",
+            "fd7a:115c:a1e0::1",
+        ];
+        let refusing = listening(&addresses, &[]);
+        assert_eq!(
+            refusing.extra(),
+            [ip("192.168.1.5"), ip("100.64.0.1"), ip("fd7a:115c:a1e0::1")]
+        );
+
+        let lifted = refusing.allow_public_addresses(true);
+        assert_eq!(
+            lifted.extra(),
+            [
+                ip("192.168.1.5"),
+                ip("203.0.113.5"),
+                ip("100.64.0.1"),
+                ip("fd7a:115c:a1e0::1")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_address_is_still_configured_and_accepted_as_a_host() {
+        let listen = listening(&["203.0.113.5"], &[]);
+        assert_eq!(listen.addresses(), [ip("203.0.113.5")]);
+        assert!(listen.accepts_host(b"203.0.113.5:7433", 7433));
+        assert_eq!(listen.primary(), ip("127.0.0.1"));
+        assert_eq!(listen.served_by(ip("203.0.113.5")), ip("203.0.113.5"));
+    }
+
+    #[test]
+    fn refused_lists_exactly_the_refused_addresses_in_configured_order() {
+        let listen = listening(
+            &[
+                "2a00:1450:4001::1",
+                "192.168.1.5",
+                "0.0.0.0",
+                "203.0.113.5",
+                "::",
+                "100.64.0.1",
+            ],
+            &[],
+        );
+        assert_eq!(
+            listen.refused(),
+            [ip("2a00:1450:4001::1"), ip("203.0.113.5")]
+        );
+        assert_eq!(
+            listen.allow_public_addresses(true).refused(),
+            [] as [IpAddr; 0]
+        );
+        assert_eq!(ListenAddresses::default().refused(), [] as [IpAddr; 0]);
+    }
+
+    #[test]
+    fn a_wildcard_is_configured_when_either_is_listed() {
+        assert!(!ListenAddresses::default().wildcard_configured());
+        assert!(!listening(&["192.168.1.5", "fd00::5"], &[]).wildcard_configured());
+        assert!(listening(&["0.0.0.0"], &[]).wildcard_configured());
+        assert!(listening(&["192.168.1.5", "::"], &[]).wildcard_configured());
     }
 }

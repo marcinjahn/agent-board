@@ -17,6 +17,7 @@ const UNWATCHED_AFTER_SECONDS: &str = "SESSION_BOARD_UNWATCHED_AFTER_SECONDS";
 const REMIND_AFTER_SECONDS: &str = "SESSION_BOARD_REMIND_AFTER_SECONDS";
 const LISTEN_ADDRESSES: &str = "SESSION_BOARD_LISTEN_ADDRESSES";
 const HOST_NAMES: &str = "SESSION_BOARD_HOST_NAMES";
+const ALLOW_PUBLIC_ADDRESSES: &str = "SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES";
 
 const DEFAULT_PORT: u16 = 7433;
 const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
@@ -43,6 +44,11 @@ pub enum ConfigError {
     },
     #[error("{variable} must list host names, got {value:?}")]
     InvalidHostName {
+        variable: &'static str,
+        value: String,
+    },
+    #[error("{variable} must be 1, true or yes to switch it on, or 0, false or no, got {value:?}")]
+    InvalidSwitch {
         variable: &'static str,
         value: String,
     },
@@ -161,6 +167,9 @@ impl Config {
             lookup(variable).map_or(Ok(default), |value| parse_seconds(variable, value))
         };
         let remind_after = seconds(REMIND_AFTER_SECONDS, DEFAULT_REMIND_AFTER)?;
+        let allow_public_addresses = lookup(ALLOW_PUBLIC_ADDRESSES).map_or(Ok(false), |value| {
+            parse_switch(ALLOW_PUBLIC_ADDRESSES, value)
+        })?;
 
         Ok(Self {
             state_dir,
@@ -172,7 +181,8 @@ impl Config {
             listen: ListenAddresses::new(
                 parse_listen_addresses(&lookup(LISTEN_ADDRESSES).unwrap_or_default())?,
                 parse_host_names(&lookup(HOST_NAMES).unwrap_or_default())?,
-            ),
+            )
+            .allow_public_addresses(allow_public_addresses),
         })
     }
 }
@@ -201,6 +211,26 @@ fn parse_seconds(variable: &'static str, value: String) -> Result<Duration, Conf
         .ok()
         .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
         .ok_or(ConfigError::InvalidSeconds { variable, value })
+}
+
+/// Reads an on/off variable: `1`, `true` and `yes` switch it on, `0`, `false`, `no` and an empty
+/// value keep it off, in any case and with surrounding whitespace.
+fn parse_switch(variable: &'static str, value: String) -> Result<bool, ConfigError> {
+    let word = value.trim();
+    if ["1", "true", "yes"]
+        .iter()
+        .any(|on| word.eq_ignore_ascii_case(on))
+    {
+        Ok(true)
+    } else if word.is_empty()
+        || ["0", "false", "no"]
+            .iter()
+            .any(|off| word.eq_ignore_ascii_case(off))
+    {
+        Ok(false)
+    } else {
+        Err(ConfigError::InvalidSwitch { variable, value })
+    }
 }
 
 /// Splits a list on commas and whitespace, skipping empty entries.
@@ -297,6 +327,7 @@ mod tests {
             (REMIND_AFTER_SECONDS, ""),
             (LISTEN_ADDRESSES, ""),
             (HOST_NAMES, ""),
+            (ALLOW_PUBLIC_ADDRESSES, ""),
         ])
         .expect("empty values fall back to the defaults");
         assert_eq!(config, load(&[]).expect("defaults are valid"));
@@ -402,6 +433,7 @@ mod tests {
             (REMIND_AFTER_SECONDS, "nan"),
             (LISTEN_ADDRESSES, "board.lan"),
             (HOST_NAMES, "not a host name!"),
+            (ALLOW_PUBLIC_ADDRESSES, "maybe"),
         ]);
         assert_eq!(
             endpoint.expect("valid"),
@@ -585,6 +617,51 @@ mod tests {
                 .expect_err("not a host name")
                 .to_string(),
             "SESSION_BOARD_HOST_NAMES must list host names, got \"Bad_Name\""
+        );
+    }
+
+    #[test]
+    fn the_public_address_refusal_holds_unless_lifted() {
+        for unset in [
+            &[][..],
+            &[(ALLOW_PUBLIC_ADDRESSES, "")],
+            &[(ALLOW_PUBLIC_ADDRESSES, "  ")],
+        ] {
+            let config = load(unset).expect("valid");
+            assert!(!config.listen.refusal().is_lifted(), "{unset:?}");
+        }
+    }
+
+    #[test]
+    fn affirmative_spellings_lift_the_public_address_refusal() {
+        for on in ["1", "true", "yes", " yes ", "TRUE", "Yes", "\t1\n"] {
+            let config = load(&[(ALLOW_PUBLIC_ADDRESSES, on)]).expect("valid");
+            assert!(config.listen.refusal().is_lifted(), "{on:?}");
+        }
+    }
+
+    #[test]
+    fn negative_spellings_keep_the_public_address_refusal() {
+        for off in ["0", "false", "no", " no ", "FALSE", "No"] {
+            let config = load(&[(ALLOW_PUBLIC_ADDRESSES, off)]).expect("valid");
+            assert!(!config.listen.refusal().is_lifted(), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn a_bad_switch_is_a_configuration_error() {
+        for bad in ["maybe", "2", "on", "y", "truee"] {
+            let error = load(&[(ALLOW_PUBLIC_ADDRESSES, bad)]).expect_err("not a switch");
+            assert!(
+                matches!(&error, ConfigError::InvalidSwitch { variable: ALLOW_PUBLIC_ADDRESSES, value } if value == bad),
+                "{bad}: {error}"
+            );
+        }
+        assert_eq!(
+            load(&[(ALLOW_PUBLIC_ADDRESSES, "maybe")])
+                .expect_err("not a switch")
+                .to_string(),
+            "SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES must be 1, true or yes to switch it on, or 0, false or no, got \"maybe\""
         );
     }
 }

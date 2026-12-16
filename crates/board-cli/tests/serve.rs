@@ -5,9 +5,11 @@
 
 mod common;
 
+use std::collections::hash_map::RandomState;
 use std::fs::{self, File, OpenOptions};
+use std::hash::BuildHasher;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
@@ -545,19 +547,32 @@ mod listen_addresses {
         assert_health(&reply);
     }
 
+    /// A unique-local IPv6 address that no interface of this machine can have: it is private, so
+    /// the server accepts it, yet binding it fails.
+    fn unassigned_private_address() -> Ipv6Addr {
+        let random = |salt: u8| u128::from(RandomState::new().hash_one(salt));
+        let bits = random(0) << 64 | random(1);
+        Ipv6Addr::from(bits & (u128::MAX >> 8) | 0xfd << 120)
+    }
+
     #[test]
     fn an_address_that_cannot_be_bound_leaves_loopback_serving() {
-        let server = Server::start_with(&[(LISTEN_ADDRESSES, "192.0.2.1")]);
+        if let Err(error) = TcpListener::bind("[::1]:0") {
+            eprintln!("no IPv6 loopback here: {error}");
+            return;
+        }
+        let address = unassigned_private_address().to_string();
+        let server = Server::start_with(&[(LISTEN_ADDRESSES, &address)]);
         let port = server.port;
 
         assert_health(&server.get("/health"));
-        let listed = entry(&server, "192.0.2.1");
+        let listed = entry(&server, &address);
         assert_eq!(listed["listening"], false);
         assert!(listed["problem"].is_string(), "{listed}");
         sleep(Duration::from_secs(5));
-        assert_eq!(entry(&server, "192.0.2.1")["listening"], false);
+        assert_eq!(entry(&server, &address)["listening"], false);
         let stderr = stderr_after_shutdown(server);
-        let wanted = format!("cannot listen on 192.0.2.1:{port} yet: ");
+        let wanted = format!("cannot listen on [{address}]:{port} yet: ");
         let lines: Vec<_> = stderr.lines().collect();
         assert_eq!(lines.len(), 1, "{stderr}");
         assert!(lines[0].contains(&wanted), "{stderr}");
