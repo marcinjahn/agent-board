@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 jiff.workspace = true
 regex.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["system"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -10,8 +10,10 @@ axum.workspace = true
 board-core.workspace = true
 form_urlencoded.workspace = true
 jiff.workspace = true
+qrcode.workspace = true
 rust-embed.workspace = true
 serde_json.workspace = true
+socket2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -19,6 +21,7 @@ tower-http = { workspace = true, features = ["limit", "set-header"] }
 tracing.workspace = true
 
 [dev-dependencies]
+rqrr.workspace = true
 tempfile.workspace = true
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber.workspace = true
