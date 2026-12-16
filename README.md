@@ -19,7 +19,8 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `scripts/build`: builds the binary and places it at `.bin/session-board`.
 - `scripts/bootstrap-manifest`: prints the checksums of the first commit's files, which `install`
   compares the skill directory against.
-- `tests/`: the Python test suite for the CLI and the server.
+- `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
+  starts the board with `bin/session-board serve`. Every board test is in Rust.
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -31,7 +32,7 @@ On the host:
 - `setsid`, which the board uses to start the server and lifelines detached.
 - `curl`, `jq` and `flock`, needed only to roll back to the Python and bash board.
 - `jj`, for the update procedure below.
-- Python 3, for the test suite in `tests/`.
+- Python 3, only for the tests of skills that use the Python fixture (`deploy-watch`).
 
 ## Building
 
