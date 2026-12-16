@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the static session-board binary with the pinned toolchain and installs it at
-# <checkout>/.bin/session-board, where bin/board-server looks for it. <checkout> defaults to the
+# <checkout>/.bin/session-board, where bin/session-board looks for it. <checkout> defaults to the
 # checkout this script lives in; --into builds this checkout's sources for another one.
 set -euo pipefail
 

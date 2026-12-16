@@ -10,9 +10,8 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `SKILL.md`: the `board` skill, which tells agents how to use the board.
 - `board.html`: the page the server serves.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
-- `bin/session-board`: a shim that runs `.bin/session-board`, the CLI that agents and hooks call; it
-  starts the server when it is not running.
-- `bin/board-server`: a shim that runs `.bin/session-board serve`.
+- `bin/session-board`: a shim that runs `.bin/session-board`, the CLI that agents and hooks call; on
+  the host it starts the board service when it is needed and not running.
 - `crates/`: the Cargo workspace that builds the `session-board` binary: `board-core` (the board's
   model and storage), `board-server` (the HTTP server) and `board-cli` (the executable: it builds
   the one `session-board` binary, with every `sb` subcommand as well as `serve` and `install`).
@@ -29,7 +28,9 @@ This repository is the `board` skill, and also the server and the tools that bui
 On the host:
 
 - `rustup`, which installs the pinned toolchain from `rust-toolchain.toml` on the first build.
-- `setsid`, which the board uses to start the server and lifelines detached.
+- `tmux`, which `install` checks for and later features use.
+- systemd with user services (`systemctl --user`), which runs the board server; `install` checks it.
+- `setsid`, which the board uses to start lifelines detached.
 - `curl`, `jq` and `flock`, needed only to roll back to the Python and bash board.
 - `jj`, for the update procedure below.
 - Python 3, only for the tests of skills that use the Python fixture (`deploy-watch`).
@@ -41,7 +42,7 @@ scripts/build
 ```
 
 This builds a static (musl) release binary with the pinned toolchain and places it atomically at
-`.bin/session-board` in the checkout the script lives in. `bin/board-server` runs that file, and the
+`.bin/session-board` in the checkout the script lives in. `bin/session-board` runs that file, and the
 page and the userscript are embedded in it, so rebuild after changing either.
 
 To build the sources of one checkout and place the binary into another, for example from a separate
@@ -51,8 +52,8 @@ workspace into the default checkout, pass `--into`:
 scripts/build --into ~/code-private/claude-code-board
 ```
 
-Replacing the binary never restarts anything. A running server keeps running the old binary until it
-stops (`bin/session-board stop`); the next `bin/session-board` command starts the new one.
+Replacing the binary never restarts anything. The running service keeps running the old binary until
+it is restarted: `install` restarts it, or run `systemctl --user restart session-board.service`.
 
 ## Installing
 
@@ -63,7 +64,9 @@ agent cage, where it refuses to run:
 ~/code-private/claude-code-board/.bin/session-board install
 ```
 
-It does the following:
+Before anything changes it checks that `tmux` (`tmux -V`) and systemd user services
+(`systemctl --user show-environment`) are available; if either is missing, it stops there. Then it
+does the following:
 
 1. Checks that `~/.claude/skills/board` is still the unmodified copy of the first version of the
    skill. If it is not, it stops and lists the files that differ.
@@ -74,10 +77,30 @@ It does the following:
 4. Updates the board's command path in `~/.claude/skills/deploy-hub/SKILL.md`.
 5. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
    at the checkout's `tests/support.py`, the Python fixture, by its absolute path.
-6. Stops the running board server through `POST /api/shutdown`.
+6. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
+   is set) and creates the environment file `~/.config/session-board/session-board.env` when there
+   is none. An existing environment file is never overwritten.
+7. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
+   until it no longer answers and its state directory is free.
+8. Restarts the unit and waits until the board answers.
 
-It is safe to run again. The next `bin/session-board` command starts the server from the checkout on
-the same port (7433) and with the same state directory (`~/.claude/session-board`).
+It is safe to run again, and every later run restarts the unit, which is how a new build goes live.
+The board then runs as `session-board.service` on the same port (7433) and with the same state
+directory (`~/.claude/session-board`).
+
+### The board service
+
+- Status: `systemctl --user status session-board.service`.
+- Logs: `journalctl --user -u session-board.service`.
+- Settings go into the environment file `~/.config/session-board/session-board.env`; then run
+  `systemctl --user restart session-board.service`.
+- The service restarts by itself after a crash and after `POST /api/shutdown`.
+- On the host, `sb start` and `sb stop` map onto the service, and an `sb` command starts it when the
+  server does not answer. Inside a cage `sb` only talks to the server: `sb stop` refuses there, and
+  the other commands fail with a message naming the service when the server does not answer.
+- `SESSION_BOARD_SERVICE` names the service explicitly. A process with its own `SESSION_BOARD_STATE`
+  or `SESSION_BOARD_PORT` and no `SESSION_BOARD_SERVICE` never runs `systemctl`; run `sb serve` for
+  such a board, which runs a server in the foreground.
 
 ## Updating
 
@@ -95,8 +118,7 @@ jj workspace forget board-build
 rm -rf ~/code-private/claude-code-board-build
 ```
 
-The running server takes over only when it stops. `install` stops it, and its next `bin/session-board`
-call starts the new one. Run `bin/session-board stop` yourself when you rebuild without installing.
+`install` restarts the service, which runs the new build; watchers reconnect by themselves.
 
 ## First adoption from the Python board
 
@@ -157,7 +179,8 @@ cargo nextest run --workspace
 ```
 
 Every test runs its own server on a free port with a temporary state directory and home, so none
-touches a running board.
+touches a running board. No test runs the real `systemctl`; they use a stand-in service named
+`board-test.service`.
 
 ## Security
 

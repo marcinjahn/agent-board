@@ -17,9 +17,11 @@ this session. Keep working on the main task as usual; the board runs beside it.
 Session id: `${CLAUDE_SESSION_ID}` (use it as `<sid>` below).
 Helper: `~/code-private/claude-code-board/bin/session-board` (called `sb` below).
 
-The board is a page served by a local server that holds the boards of all sessions. Every `sb`
-command starts the server when it is not running, so there is nothing to set up. The user opens
-the board with their shortcut; `sb start` prints its address if they ask for it.
+The board is a page served by a local server that holds the boards of all sessions. The server is
+the systemd user service `session-board.service` on the host. On the host, an `sb` command starts
+it when it is not running, so there is nothing to set up. Inside a cage `sb` cannot start it and
+says so, naming the service: tell the user then. The user opens the board with their shortcut;
+`sb start` prints its address if they ask for it.
 
 ## Commands
 

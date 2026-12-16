@@ -1,5 +1,5 @@
-//! `bin/board-server` and `bin/session-board`, the shell shims that run the installed binary. Each
-//! test runs a copy of the shim inside a fake checkout, so none of them depends on a build.
+//! `bin/session-board`, the shell shim that runs the installed binary. Each test runs a copy of the
+//! shim inside a fake checkout, so none of them depends on a build.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -14,49 +14,27 @@ use tempfile::TempDir;
 const STAND_IN: &str =
     "#!/bin/sh\nprintf '%s:' \"$$\"\nfor arg in \"$@\"; do printf ' [%s]' \"$arg\"; done\necho\n";
 
-/// A shim and the arguments it puts in front of the ones it is given.
-#[derive(Clone, Copy)]
-struct Shim {
-    name: &'static str,
-    leading_args: &'static [&'static str],
-}
+const SHIM_NAME: &str = "session-board";
 
-const BOARD_SERVER: Shim = Shim {
-    name: "board-server",
-    leading_args: &["serve"],
-};
-const SESSION_BOARD: Shim = Shim {
-    name: "session-board",
-    leading_args: &[],
-};
-
-impl Shim {
-    /// What the stand-in binary prints after its PID when the shim is run with `args`.
-    fn printed_arguments(self, args: &[&str]) -> String {
-        let bracketed: String = self
-            .leading_args
-            .iter()
-            .chain(args)
-            .map(|arg| [" [", arg, "]"].concat())
-            .collect();
-        format!("{bracketed}\n")
-    }
+/// What the stand-in binary prints after its PID when the shim is run with `args`.
+fn printed_arguments(args: &[&str]) -> String {
+    let bracketed: String = args.iter().map(|arg| [" [", arg, "]"].concat()).collect();
+    format!("{bracketed}\n")
 }
 
 struct FakeCheckout {
     dir: TempDir,
-    shim: Shim,
 }
 
 impl FakeCheckout {
-    fn new(shim: Shim) -> Self {
+    fn new() -> Self {
         let dir = TempDir::new().expect("a temporary directory");
         fs::create_dir(dir.path().join("bin")).expect("the bin directory");
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../bin")
-            .join(shim.name);
-        fs::copy(source, dir.path().join("bin").join(shim.name)).expect("a copy of the shim");
-        Self { dir, shim }
+            .join(SHIM_NAME);
+        fs::copy(source, dir.path().join("bin").join(SHIM_NAME)).expect("a copy of the shim");
+        Self { dir }
     }
 
     fn with_binary(self) -> Self {
@@ -72,7 +50,7 @@ impl FakeCheckout {
     }
 
     fn shim(&self) -> PathBuf {
-        self.dir.path().join("bin").join(self.shim.name)
+        self.dir.path().join("bin").join(SHIM_NAME)
     }
 }
 
@@ -91,8 +69,9 @@ fn printed_by_stand_in(output: &Output) -> (String, String) {
     (pid.to_owned(), rest.to_owned())
 }
 
-fn missing_binary(shim: Shim) {
-    let checkout = FakeCheckout::new(shim);
+#[test]
+fn a_missing_binary_is_reported_on_stderr() {
+    let checkout = FakeCheckout::new();
 
     let output = run(&checkout.shim(), &[]);
 
@@ -104,15 +83,15 @@ fn missing_binary(shim: Shim) {
         .canonicalize()
         .expect("the checkout path");
     let expected = format!(
-        "{name}: {root}/.bin/session-board is missing; run the install step described in {root}/README.md\n",
-        name = shim.name,
+        "session-board: {root}/.bin/session-board is missing; run the install step described in {root}/README.md\n",
         root = root.display(),
     );
     assert_eq!(String::from_utf8_lossy(&output.stderr), expected);
 }
 
-fn binary_not_executable(shim: Shim) {
-    let checkout = FakeCheckout::new(shim).with_binary();
+#[test]
+fn a_binary_that_is_not_executable_counts_as_missing() {
+    let checkout = FakeCheckout::new().with_binary();
     fs::set_permissions(checkout.binary(), Permissions::from_mode(0o644)).expect("a plain file");
 
     let output = run(&checkout.shim(), &[]);
@@ -121,9 +100,10 @@ fn binary_not_executable(shim: Shim) {
     assert!(String::from_utf8_lossy(&output.stderr).contains("is missing"));
 }
 
-fn binary_executed_in_place(shim: Shim) {
+#[test]
+fn the_binary_is_executed_in_place_of_the_shim_with_the_arguments() {
     let args = ["", "--flag", "two words", "*", "-"];
-    let checkout = FakeCheckout::new(shim).with_binary();
+    let checkout = FakeCheckout::new().with_binary();
     let child = Command::new(checkout.shim())
         .args(args)
         .stdin(Stdio::null())
@@ -137,86 +117,42 @@ fn binary_executed_in_place(shim: Shim) {
     assert!(output.status.success());
     let (pid, printed) = printed_by_stand_in(&output);
     assert_eq!(pid, shim_pid.to_string());
-    assert_eq!(printed, shim.printed_arguments(&args));
+    assert_eq!(printed, printed_arguments(&args));
 }
 
-fn arguments_kept(shim: Shim) {
-    let checkout = FakeCheckout::new(shim).with_binary();
+#[test]
+fn no_arguments_are_added_or_dropped() {
+    let checkout = FakeCheckout::new().with_binary();
 
     let without = run(&checkout.shim(), &[]);
     let empty = run(&checkout.shim(), &[""]);
 
-    assert_eq!(printed_by_stand_in(&without).1, shim.printed_arguments(&[]));
-    assert_eq!(printed_by_stand_in(&empty).1, shim.printed_arguments(&[""]));
+    assert_eq!(printed_by_stand_in(&without).1, printed_arguments(&[]));
+    assert_eq!(printed_by_stand_in(&empty).1, printed_arguments(&[""]));
 }
 
-fn found_through_directory_link(shim: Shim) {
-    let checkout = FakeCheckout::new(shim).with_binary();
+#[test]
+fn the_binary_is_found_through_a_symlinked_directory() {
+    let checkout = FakeCheckout::new().with_binary();
     let links = TempDir::new().expect("a temporary directory");
     let link = links.path().join("link");
     symlink(checkout.dir.path(), &link).expect("a symlink to the checkout");
 
-    let output = run(&link.join("bin").join(shim.name), &["arg"]);
+    let output = run(&link.join("bin").join(SHIM_NAME), &["arg"]);
 
     assert!(output.status.success());
-    assert_eq!(
-        printed_by_stand_in(&output).1,
-        shim.printed_arguments(&["arg"])
-    );
+    assert_eq!(printed_by_stand_in(&output).1, printed_arguments(&["arg"]));
 }
 
-fn found_through_shim_link(shim: Shim) {
-    let checkout = FakeCheckout::new(shim).with_binary();
+#[test]
+fn the_binary_is_found_through_a_symlinked_shim() {
+    let checkout = FakeCheckout::new().with_binary();
     let links = TempDir::new().expect("a temporary directory");
-    let link = links.path().join(shim.name);
+    let link = links.path().join(SHIM_NAME);
     symlink(checkout.shim(), &link).expect("a symlink to the shim");
 
     let output = run(&link, &["arg"]);
 
     assert!(output.status.success());
-    assert_eq!(
-        printed_by_stand_in(&output).1,
-        shim.printed_arguments(&["arg"])
-    );
+    assert_eq!(printed_by_stand_in(&output).1, printed_arguments(&["arg"]));
 }
-
-macro_rules! shim_tests {
-    ($module:ident, $shim:expr) => {
-        mod $module {
-            use super::*;
-
-            #[test]
-            fn a_missing_binary_is_reported_on_stderr() {
-                missing_binary($shim);
-            }
-
-            #[test]
-            fn a_binary_that_is_not_executable_counts_as_missing() {
-                binary_not_executable($shim);
-            }
-
-            #[test]
-            fn the_binary_is_executed_in_place_of_the_shim_with_the_arguments() {
-                binary_executed_in_place($shim);
-            }
-
-            #[test]
-            fn no_arguments_are_added_or_dropped() {
-                arguments_kept($shim);
-            }
-
-            #[test]
-            fn the_binary_is_found_through_a_symlinked_directory() {
-                found_through_directory_link($shim);
-            }
-
-            #[test]
-            fn the_binary_is_found_through_a_symlinked_shim() {
-                found_through_shim_link($shim);
-            }
-        }
-    };
-}
-
-shim_tests!(board_server, BOARD_SERVER);
-shim_tests!(session_board, SESSION_BOARD);
