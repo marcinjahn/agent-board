@@ -20,14 +20,17 @@ use axum::Router;
 use axum::http::HeaderValue;
 use axum::http::header::CACHE_CONTROL;
 use board_core::config::Config;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio_util::sync::CancellationToken;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 pub use crate::addresses::{AddressState, ListenStates};
+pub use crate::name_check::{NameCheckSettings, NameCheckSources};
 use crate::notify::Notifier;
 use crate::state::AppState;
+
+const DEFAULT_NOTIFY_PROGRAM: &str = "notify-send";
 
 /// The board server minus its socket: the service that answers every request, and the handle
 /// that stops it.
@@ -44,15 +47,25 @@ impl App {
     /// for the host names of its port only.
     #[must_use]
     pub fn new(config: Config) -> Self {
-        Self::with_notify_program(config, "notify-send")
+        Self::build(config, DEFAULT_NOTIFY_PROGRAM, NameCheckSettings::default())
     }
 
     /// As [`App::new`], with desktop notifications shown by `program` in place of the
     /// `notify-send` found on `PATH`.
     #[must_use]
     pub fn with_notify_program(config: Config, program: impl Into<OsString>) -> Self {
+        Self::build(config, program, NameCheckSettings::default())
+    }
+
+    /// As [`App::new`], with the name check asking as `settings` say.
+    #[must_use]
+    pub fn with_name_check(config: Config, settings: NameCheckSettings) -> Self {
+        Self::build(config, DEFAULT_NOTIFY_PROGRAM, settings)
+    }
+
+    fn build(config: Config, program: impl Into<OsString>, name_check: NameCheckSettings) -> Self {
         let shutdown = CancellationToken::new();
-        let state = Arc::new(AppState::new(config, shutdown.clone()));
+        let state = Arc::new(AppState::new(config, shutdown.clone(), name_check));
         let router = Router::new()
             .fallback(pipeline::handle)
             .with_state(Arc::clone(&state))
@@ -88,17 +101,44 @@ impl App {
     }
 
     /// Starts what the server does on its own, apart from answering requests: reminding the user
-    /// of input that nobody has picked up, unless the configuration turns that off. It runs on
-    /// the current Tokio runtime until the shutdown handle is cancelled, and the handle returned
-    /// finishes then. `None` if there is nothing to run.
+    /// of input that nobody has picked up, unless the configuration turns that off, and checking
+    /// that the local name is answered with the board's addresses, when the machine has a local
+    /// name. They run on the current Tokio runtime until the shutdown handle is cancelled, and the
+    /// handle returned finishes once all of them have. `None` if there is nothing to run.
     #[must_use]
     pub fn spawn_background(&self) -> Option<JoinHandle<()>> {
-        let remind_after = self.state.config.remind_after?;
-        Some(tokio::spawn(reminders::remind_forever(
-            Arc::clone(&self.state),
-            self.notifier.clone(),
-            remind_after,
-            self.shutdown.clone(),
-        )))
+        let mut tasks = JoinSet::new();
+        if let Some(remind_after) = self.state.config.remind_after {
+            tasks.spawn(reminders::remind_forever(
+                Arc::clone(&self.state),
+                self.notifier.clone(),
+                remind_after,
+                self.shutdown.clone(),
+            ));
+        }
+        if self.state.config.listen.local_name().is_some() {
+            tasks.spawn(name_check::schedule::run(
+                Arc::clone(&self.state),
+                self.shutdown.clone(),
+            ));
+        }
+        if tasks.is_empty() {
+            return None;
+        }
+        Some(tokio::spawn(async move {
+            let mut panicked = None;
+            while let Some(finished) = tasks.join_next().await {
+                if let Err(error) = finished
+                    && error.is_panic()
+                {
+                    panicked.get_or_insert(error.into_panic());
+                }
+            }
+            // Resuming does not run the panic hook again, so the panic is reported once, and the
+            // handle fails as the task's own handle would.
+            if let Some(payload) = panicked {
+                std::panic::resume_unwind(payload);
+            }
+        }))
     }
 }

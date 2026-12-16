@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use board_core::listen::ListenAddresses;
+
 /// Where one listen address stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddressState {
@@ -48,6 +50,20 @@ impl ListenStates {
     }
 }
 
+/// Whether the configured `address` is served: not refused, and served by the primary socket,
+/// which the server cannot start without, or by a socket that `states` records as listening.
+pub(crate) fn is_listening(
+    listen: &ListenAddresses,
+    states: &HashMap<IpAddr, AddressState>,
+    address: IpAddr,
+) -> bool {
+    if listen.refusal().refuses(address) {
+        return false;
+    }
+    let socket = listen.served_by(address);
+    socket == listen.primary() || states.get(&socket) == Some(&AddressState::Listening)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,5 +92,30 @@ mod tests {
         let states = ListenStates::new([ip("::")]);
         states.clone().set(ip("::"), AddressState::Listening);
         assert_eq!(states.snapshot()[&ip("::")], AddressState::Listening);
+    }
+
+    #[test]
+    fn an_address_listens_when_its_socket_does_and_it_is_not_refused() {
+        let listen = ListenAddresses::new(
+            vec![ip("192.168.1.20"), ip("192.168.1.21"), ip("203.0.113.5")],
+            vec![],
+        );
+        let states = HashMap::from([
+            (ip("192.168.1.20"), AddressState::Listening),
+            (ip("192.168.1.21"), AddressState::Failed("busy".to_owned())),
+            (ip("203.0.113.5"), AddressState::Listening),
+        ]);
+
+        assert!(is_listening(&listen, &states, ip("192.168.1.20")));
+        assert!(!is_listening(&listen, &states, ip("192.168.1.21")));
+        assert!(!is_listening(&listen, &states, ip("203.0.113.5")));
+        assert!(!is_listening(&listen, &HashMap::new(), ip("192.168.1.20")));
+    }
+
+    #[test]
+    fn an_address_served_by_the_wildcard_listens_with_it() {
+        let listen = ListenAddresses::new(vec![ip("0.0.0.0"), ip("10.0.0.5")], vec![]);
+        assert!(is_listening(&listen, &HashMap::new(), ip("10.0.0.5")));
+        assert!(is_listening(&listen, &HashMap::new(), ip("0.0.0.0")));
     }
 }

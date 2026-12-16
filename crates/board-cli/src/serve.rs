@@ -95,7 +95,7 @@ async fn serve(config: Config) -> Result<(), ServeError> {
     store.remove_boards_older_than(BOARD_MAX_AGE)?;
 
     let app = App::new(config);
-    let reminders = app.spawn_background();
+    let background = app.spawn_background();
     for address in extra {
         sockets::serve_extra(&app, address, port, refusal);
     }
@@ -121,9 +121,9 @@ async fn serve(config: Config) -> Result<(), ServeError> {
         } => {}
     }
 
-    if let Some(reminders) = reminders {
+    if let Some(background) = background {
         // A reminder task that panicked has reported that already.
-        let _ = reminders.await;
+        let _ = background.await;
     }
     Ok(())
 }

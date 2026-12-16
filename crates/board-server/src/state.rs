@@ -14,6 +14,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::addresses::ListenStates;
 use crate::error::{Error, chain};
+use crate::name_check::NameCheckSettings;
+use crate::name_check::schedule::NameCheck;
 use crate::presence::Listeners;
 use crate::routes::Id;
 
@@ -21,6 +23,7 @@ pub(crate) struct AppState {
     pub config: Config,
     pub shutdown: CancellationToken,
     pub listen_states: ListenStates,
+    pub name_check: NameCheck,
     events: EventLog,
     boards: Mutex<Boards>,
     listeners: Listeners,
@@ -35,7 +38,7 @@ struct Boards {
 }
 
 impl AppState {
-    pub fn new(config: Config, shutdown: CancellationToken) -> Self {
+    pub fn new(config: Config, shutdown: CancellationToken, name_check: NameCheckSettings) -> Self {
         Self {
             events: EventLog::new(&config.state_dir),
             boards: Mutex::new(Boards {
@@ -45,6 +48,7 @@ impl AppState {
             }),
             listeners: Listeners::new(config.unwatched_after),
             listen_states: ListenStates::new(config.listen.extra()),
+            name_check: NameCheck::new(name_check),
             shutdown,
             config,
         }

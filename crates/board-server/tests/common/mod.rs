@@ -7,7 +7,9 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket as StdUdpSocket};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -16,9 +18,11 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use board_core::config::Config;
 use board_core::json::to_file_text;
 use board_core::listen::ListenAddresses;
-use board_server::App;
+use board_server::{App, NameCheckSettings};
 use serde_json::Value;
 use tempfile::TempDir;
+use tokio::net::UdpSocket;
+use tokio::task::JoinHandle;
 use tower::ServiceExt;
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -59,15 +63,29 @@ impl Harness {
     }
 
     pub fn with_config(adjust: impl FnOnce(&mut Config)) -> Self {
-        Self::build(adjust, App::new)
+        Self::with_name_check(adjust, unanswered_name_check())
     }
 
     /// A board whose desktop notifications are shown by `program`.
+    ///
+    /// The application takes the default name-check settings, which ask the mDNS group, so the
+    /// configuration must have no local name: without one, the name check never runs.
     pub fn with_notify_program(
         adjust: impl FnOnce(&mut Config),
         program: impl Into<OsString>,
     ) -> Self {
-        Self::build(adjust, |config| App::with_notify_program(config, program))
+        Self::build(adjust, |config| {
+            assert!(
+                config.listen.local_name().is_none(),
+                "a board with a notify program must not run the name check"
+            );
+            App::with_notify_program(config, program)
+        })
+    }
+
+    /// A board whose name check asks as `settings` say, such as a [`StandInResponder`].
+    pub fn with_name_check(adjust: impl FnOnce(&mut Config), settings: NameCheckSettings) -> Self {
+        Self::build(adjust, |config| App::with_name_check(config, settings))
     }
 
     fn build(adjust: impl FnOnce(&mut Config), app: impl FnOnce(Config) -> App) -> Self {
@@ -183,6 +201,105 @@ impl Harness {
             .uri(path)
             .header(header::HOST, host)
     }
+}
+
+/// Name-check settings that ask a loopback port on which nothing answers, so that no test sends
+/// to the mDNS group.
+pub fn unanswered_name_check() -> NameCheckSettings {
+    let socket = StdUdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback UDP socket");
+    let port = socket.local_addr().expect("a bound socket").port();
+    NameCheckSettings {
+        destination: SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
+        ..NameCheckSettings::default()
+    }
+}
+
+/// An mDNS responder on loopback that answers every query with fixed addresses, or never answers,
+/// and counts the queries.
+pub struct StandInResponder {
+    destination: SocketAddrV4,
+    queries: Arc<AtomicUsize>,
+    task: JoinHandle<()>,
+}
+
+impl StandInResponder {
+    /// A responder that answers the name in every query with `addresses`.
+    pub async fn answering(addresses: Vec<IpAddr>) -> Self {
+        Self::start(Some(addresses)).await
+    }
+
+    /// A responder that receives queries and never answers.
+    pub async fn silent() -> Self {
+        Self::start(None).await
+    }
+
+    async fn start(answers: Option<Vec<IpAddr>>) -> Self {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("a loopback UDP socket");
+        let SocketAddr::V4(destination) = socket.local_addr().expect("a bound socket") else {
+            unreachable!("bound to an IPv4 address");
+        };
+        let queries = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&queries);
+        let task = tokio::spawn(async move {
+            let mut buffer = vec![0; 512];
+            while let Ok((length, sender)) = socket.recv_from(&mut buffer).await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                if let Some(addresses) = &answers {
+                    let response = response(&buffer[..length], addresses);
+                    let _ = socket.send_to(&response, sender).await;
+                }
+            }
+        });
+        Self {
+            destination,
+            queries,
+            task,
+        }
+    }
+
+    /// Where to send queries to it.
+    pub fn destination(&self) -> SocketAddrV4 {
+        self.destination
+    }
+
+    /// How many queries have arrived.
+    pub fn queries(&self) -> usize {
+        self.queries.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for StandInResponder {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// The response to `query`, which has one question: its ID and question echoed, with one answer
+/// per address for the name of the question.
+fn response(query: &[u8], addresses: &[IpAddr]) -> Vec<u8> {
+    const NAME_OF_THE_QUESTION: [u8; 2] = [0xc0, 0x0c];
+    const CLASS_IN: u16 = 1;
+    const TTL: u32 = 10;
+    let mut packet = query.to_vec();
+    packet[2..4].copy_from_slice(&0x8400u16.to_be_bytes());
+    let count = u16::try_from(addresses.len()).expect("a few addresses");
+    packet[6..8].copy_from_slice(&count.to_be_bytes());
+    for address in addresses {
+        let (record_type, data): (u16, Vec<u8>) = match address {
+            IpAddr::V4(address) => (1, address.octets().to_vec()),
+            IpAddr::V6(address) => (28, address.octets().to_vec()),
+        };
+        packet.extend_from_slice(&NAME_OF_THE_QUESTION);
+        packet.extend_from_slice(&record_type.to_be_bytes());
+        packet.extend_from_slice(&CLASS_IN.to_be_bytes());
+        packet.extend_from_slice(&TTL.to_be_bytes());
+        let length = u16::try_from(data.len()).expect("a short address");
+        packet.extend_from_slice(&length.to_be_bytes());
+        packet.extend_from_slice(&data);
+    }
+    packet
 }
 
 /// What the server logged, as bare messages, of every test in this process.
