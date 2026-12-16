@@ -107,6 +107,34 @@ async fn all_ipv4_interfaces_cover_the_ipv4_addresses_and_have_no_url() {
 }
 
 #[tokio::test]
+async fn all_ipv6_interfaces_serve_the_ipv6_addresses_in_the_state_of_their_socket() {
+    let board = configured(&["::", "fd00::5"], &[]);
+    let states = board.app.listen_states();
+    let covered = async |board: &Harness| addresses(board).await["addresses"][2].clone();
+
+    let waiting = covered(&board).await;
+    assert_eq!(waiting["address"], "fd00::5");
+    assert_eq!(waiting["url"], "http://[fd00::5]:47433/");
+    assert_eq!(waiting["listening"], false);
+    assert!(waiting.get("problem").is_none());
+
+    states.set(ip("::"), AddressState::Failed("busy".to_owned()));
+    let failed = covered(&board).await;
+    assert_eq!(failed["listening"], false);
+    assert_eq!(failed["problem"], "busy");
+    assert_eq!(
+        failed.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["address", "kind", "url", "listening", "problem"]
+    );
+
+    states.set(ip("::"), AddressState::Listening);
+    let listening = addresses(&board).await;
+    assert_eq!(listening["addresses"][1]["listening"], true);
+    assert_eq!(listening["addresses"][2]["listening"], true);
+    assert!(listening["addresses"][2].get("problem").is_none());
+}
+
+#[tokio::test]
 async fn an_ipv6_address_is_written_in_brackets_in_its_url() {
     let board = configured(&["fe80::1"], &[]);
     assert_eq!(

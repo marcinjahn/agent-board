@@ -3,7 +3,7 @@
 //! The server always serves the loopback address `127.0.0.1`; the addresses and host names
 //! configured here extend that to other machines on the network.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// The extra addresses to listen on and the extra host names to answer to, beyond loopback.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -60,10 +60,27 @@ impl ListenAddresses {
             .collect()
     }
 
-    /// Whether `address` is served through [`Self::primary`] without a socket of its own.
+    /// Whether `address` is served through another socket without one of its own.
     #[must_use]
     pub fn covers(&self, address: IpAddr) -> bool {
-        self.binds_all_ipv4() && address.is_ipv4()
+        self.served_by(address) != address
+    }
+
+    /// The address of the socket that serves the configured `address`.
+    ///
+    /// `0.0.0.0` serves every other IPv4 address and `::` every other IPv6 address, because
+    /// Linux refuses a specific listener next to the wildcard of its family on the same port.
+    /// Neither wildcard serves the other family. Every other address is served by its own
+    /// socket.
+    #[must_use]
+    pub fn served_by(&self, address: IpAddr) -> IpAddr {
+        match address {
+            IpAddr::V4(_) if self.binds_all_ipv4() => self.primary(),
+            IpAddr::V6(address) if self.binds_all_ipv6() && !address.is_unspecified() => {
+                IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+            }
+            _ => address,
+        }
     }
 
     /// Whether `host`, the raw value of a `Host` header, names this server on `port`.
@@ -99,6 +116,10 @@ impl ListenAddresses {
 
     fn binds_all_ipv4(&self) -> bool {
         self.addresses.contains(&IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+    }
+
+    fn binds_all_ipv6(&self) -> bool {
+        self.addresses.contains(&IpAddr::V6(Ipv6Addr::UNSPECIFIED))
     }
 }
 
@@ -170,6 +191,36 @@ mod tests {
         assert_eq!(listen.extra(), [ip("::")]);
         assert!(!listen.covers(ip("::")));
         assert!(!listen.covers(ip("192.168.1.5")));
+    }
+
+    #[test]
+    fn all_ipv6_interfaces_cover_the_other_ipv6_addresses_in_either_order() {
+        for addresses in [["fd00::5", "::"], ["::", "fd00::5"]] {
+            let listen = listening(&addresses, &[]);
+            assert_eq!(listen.primary(), ip("127.0.0.1"));
+            assert_eq!(listen.extra(), [ip("::")]);
+            assert!(listen.covers(ip("fd00::5")));
+            assert!(!listen.covers(ip("::")));
+            assert_eq!(listen.served_by(ip("fd00::5")), ip("::"));
+            assert_eq!(listen.served_by(ip("::")), ip("::"));
+        }
+    }
+
+    #[test]
+    fn each_wildcard_covers_only_its_own_family() {
+        let listen = listening(&["0.0.0.0", "192.168.1.5", "::", "fd00::5"], &[]);
+        assert_eq!(listen.primary(), ip("0.0.0.0"));
+        assert_eq!(listen.extra(), [ip("::")]);
+        assert_eq!(listen.served_by(ip("192.168.1.5")), ip("0.0.0.0"));
+        assert_eq!(listen.served_by(ip("0.0.0.0")), ip("0.0.0.0"));
+        assert_eq!(listen.served_by(ip("fd00::5")), ip("::"));
+
+        let ipv6_only = listening(&["::", "192.168.1.5"], &[]);
+        assert_eq!(ipv6_only.extra(), [ip("::"), ip("192.168.1.5")]);
+        assert_eq!(ipv6_only.served_by(ip("192.168.1.5")), ip("192.168.1.5"));
+
+        let ipv4_only = listening(&["0.0.0.0", "fd00::5"], &[]);
+        assert_eq!(ipv4_only.served_by(ip("fd00::5")), ip("fd00::5"));
     }
 
     #[test]

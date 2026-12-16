@@ -134,8 +134,11 @@ yet: <reason>; trying again every 2 s`. It never stops the board from serving on
 To listen on every interface, write `0.0.0.0` (all IPv4 interfaces, loopback included) or `::` (all
 IPv6 interfaces) explicitly; the board never does it on its own. The `Host` header check accepts
 `127.0.0.1`, `localhost`, each configured listen address and each host name, always with the port.
-It does not accept `0.0.0.0` or `::` as a name, so with them you must list the addresses the phone
-uses in `SESSION_BOARD_HOST_NAMES`; an IPv4 address is a valid entry there.
+It does not accept `0.0.0.0` or `::` as a name, so with them you must list the address the phone
+uses: under `0.0.0.0`, its IPv4 address in either `SESSION_BOARD_LISTEN_ADDRESSES` or
+`SESSION_BOARD_HOST_NAMES`; under `::`, its IPv6 address in `SESSION_BOARD_LISTEN_ADDRESSES`, because
+host names accept no `:`. An address listed next to `0.0.0.0` or `::` is served through that socket
+and gets no socket of its own.
 
 `install` creates the environment file only when there is none, and never changes an existing one.
 If your file is older, add the two lines by hand. A fresh file has them commented out.

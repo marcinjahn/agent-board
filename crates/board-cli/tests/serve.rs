@@ -572,6 +572,32 @@ mod listen_addresses {
     }
 
     #[test]
+    fn all_ipv6_interfaces_serve_the_other_ipv6_addresses() {
+        for address in ["[::1]:0", "[::]:0"] {
+            if let Err(error) = TcpListener::bind(address) {
+                eprintln!("cannot bind {address} here: {error}");
+                return;
+            }
+        }
+        let server = Server::start_with(&[(LISTEN_ADDRESSES, "::1 ::")]);
+        let port = server.port;
+
+        assert_health(&server.get_from(
+            IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+            &format!("[::1]:{port}"),
+            "/health",
+        ));
+        wait_until(
+            "the IPv6 wildcard was never bound",
+            Duration::from_secs(5),
+            || entry(&server, "::")["listening"] == true,
+        );
+        assert_eq!(entry(&server, "::1")["listening"], true);
+        let stderr = stderr_after_shutdown(server);
+        assert!(!stderr.contains("cannot listen"), "{stderr}");
+    }
+
+    #[test]
     fn a_listen_address_that_is_not_an_ip_address_ends_the_server_with_the_reason() {
         let state = tempfile::tempdir().expect("state directory");
         let home = tempfile::tempdir().expect("home directory");

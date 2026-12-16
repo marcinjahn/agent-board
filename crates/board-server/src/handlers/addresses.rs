@@ -20,8 +20,9 @@ pub(crate) fn get(app: &AppState) -> Value {
         "listening": true,
     })];
     for &address in listen.addresses() {
-        let state = states.get(&address);
-        let served = address == listen.primary() || listen.covers(address);
+        let socket = listen.served_by(address);
+        let primary = socket == listen.primary();
+        let state = states.get(&socket);
         let mut entry = Map::new();
         entry.insert("address".to_owned(), json!(address.to_string()));
         entry.insert("kind".to_owned(), json!("listen address"));
@@ -30,9 +31,9 @@ pub(crate) fn get(app: &AppState) -> Value {
         }
         entry.insert(
             "listening".to_owned(),
-            json!(served || state == Some(&AddressState::Listening)),
+            json!(primary || state == Some(&AddressState::Listening)),
         );
-        if let (false, Some(AddressState::Failed(problem))) = (served, state) {
+        if let (false, Some(AddressState::Failed(problem))) = (primary, state) {
             entry.insert("problem".to_owned(), json!(problem));
         }
         entries.push(Value::Object(entry));
