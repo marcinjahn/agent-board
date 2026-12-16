@@ -11,6 +11,7 @@ pub mod json_io;
 pub mod liveness;
 mod logging;
 pub mod procfs;
+mod refusing_listener;
 pub mod registry;
 pub mod serve;
 pub mod service;

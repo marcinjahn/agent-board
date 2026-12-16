@@ -460,17 +460,24 @@ mod listen_addresses {
 
     const LISTEN_ADDRESSES: &str = "SESSION_BOARD_LISTEN_ADDRESSES";
     const HOST_NAMES: &str = "SESSION_BOARD_HOST_NAMES";
+    const ALLOW_PUBLIC_ADDRESSES: &str = "SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES";
+
+    /// A public address that is assigned to no machine, so it is never bound or connected to.
+    const PUBLIC: &str = "203.0.113.5";
+    const REFUSED: &str = "not served, public address";
 
     const LAN: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
     const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
     /// What the server reports on `GET /api/addresses`.
-    fn addresses(server: &Server) -> Vec<serde_json::Value> {
+    fn document(server: &Server) -> serde_json::Value {
         let reply = server.get("/api/addresses");
         assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
-        let mut document: serde_json::Value =
-            serde_json::from_str(body(&reply)).expect("a JSON document");
-        match document["addresses"].take() {
+        serde_json::from_str(body(&reply)).expect("a JSON document")
+    }
+
+    fn addresses(server: &Server) -> Vec<serde_json::Value> {
+        match document(server)["addresses"].take() {
             serde_json::Value::Array(entries) => entries,
             other => panic!("addresses is not a list: {other}"),
         }
@@ -577,6 +584,107 @@ mod listen_addresses {
         assert_eq!(lines.len(), 1, "{stderr}");
         assert!(lines[0].contains(&wanted), "{stderr}");
         assert!(lines[0].ends_with("; trying again every 2 s"), "{stderr}");
+    }
+
+    fn assert_refused(listed: &serde_json::Value) {
+        assert_eq!(listed["listening"], false, "{listed}");
+        assert_eq!(listed["problem"], REFUSED, "{listed}");
+        assert_eq!(listed["class"], "public", "{listed}");
+        assert!(listed.get("url").is_none(), "{listed}");
+    }
+
+    #[test]
+    fn a_public_address_is_refused_without_a_bind() {
+        let server = Server::start_with(&[(LISTEN_ADDRESSES, PUBLIC)]);
+
+        assert_refused(&entry(&server, PUBLIC));
+        assert_health(&server.get("/health"));
+        let stderr = stderr_after_shutdown(server);
+        assert!(
+            stderr.contains(&format!(
+                " board-server: not serving {PUBLIC}: it is a public address; set SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES=1 to serve public addresses\n"
+            )),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains(&format!("cannot listen on {PUBLIC}")),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn a_public_address_next_to_a_wildcard_is_refused() {
+        let server = Server::start_with(&[(LISTEN_ADDRESSES, &format!("0.0.0.0 {PUBLIC}"))]);
+
+        let reported = document(&server);
+        drop(server);
+
+        assert_eq!(reported["wildcardConfigured"], true, "{reported}");
+        let listed = reported["addresses"]
+            .as_array()
+            .and_then(|entries| entries.iter().find(|entry| entry["address"] == PUBLIC))
+            .unwrap_or_else(|| panic!("no entry for {PUBLIC}: {reported}"));
+        assert_refused(listed);
+    }
+
+    #[test]
+    fn with_public_addresses_allowed_a_public_address_is_bound() {
+        let server =
+            Server::start_with(&[(LISTEN_ADDRESSES, PUBLIC), (ALLOW_PUBLIC_ADDRESSES, "1")]);
+        let port = server.port;
+
+        assert_eq!(document(&server)["publicAddressesAllowed"], true);
+        let listed = entry(&server, PUBLIC);
+        assert_eq!(listed["listening"], false, "{listed}");
+        assert!(listed["problem"].is_string(), "{listed}");
+        assert_ne!(listed["problem"], REFUSED, "{listed}");
+        let stderr = stderr_after_shutdown(server);
+        assert!(
+            stderr.contains(
+                " board-server: public addresses are allowed (SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES): the board may be reachable from the internet, with no authentication\n"
+            ),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("cannot listen on {PUBLIC}:{port} yet: ")),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn a_bad_allow_public_addresses_value_ends_the_server_with_the_reason() {
+        let state = tempfile::tempdir().expect("state directory");
+        let home = tempfile::tempdir().expect("home directory");
+        let mut serve = command(state.path(), free_port(), home.path());
+        serve.env(ALLOW_PUBLIC_ADDRESSES, "maybe");
+
+        let exit = run_to_exit(serve);
+
+        assert_eq!(exit.status.code(), Some(1));
+        assert_eq!(exit.stdout, "");
+        assert_eq!(
+            exit.stderr,
+            "board-server: SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES must be 1, true or yes to switch it on, or 0, false or no, got \"maybe\"\n"
+        );
+    }
+
+    /// An address in `100.64.0.0/10`, which this machine may or may not have.
+    fn shared_range_address() -> Ipv4Addr {
+        let host = RandomState::new().hash_one("shared range") & u64::from(u32::MAX >> 10);
+        let host = u32::try_from(host).expect("22 bits fit in an IPv4 address");
+        Ipv4Addr::from(host | 100 << 24 | 64 << 16)
+    }
+
+    #[test]
+    fn a_shared_range_address_is_not_refused() {
+        let address = shared_range_address().to_string();
+        let server = Server::start_with(&[(LISTEN_ADDRESSES, &address)]);
+
+        let listed = entry(&server, &address);
+        assert_eq!(listed["class"], "tailnet", "{listed}");
+        assert_ne!(listed["problem"], REFUSED, "{listed}");
+        let stderr = stderr_after_shutdown(server);
+        assert!(!stderr.contains("not serving"), "{stderr}");
     }
 
     #[test]

@@ -6,11 +6,13 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-use board_core::listen::ListenAddresses;
+use board_core::listen::{ListenAddresses, PublicAddressRefusal};
 use board_server::{AddressState, App, ListenStates};
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
+
+use crate::refusing_listener::RefusingListener;
 
 const LISTEN_BACKLOG: i32 = 1024;
 
@@ -48,15 +50,17 @@ pub fn bind(address: IpAddr, port: u16) -> io::Result<TcpListener> {
 /// Serves the board on `address`, besides the socket the server cannot start without.
 ///
 /// One bind is attempted now. An address that cannot be bound is retried in the background and
-/// never stops the other sockets from serving. Everything ends with the shutdown of `app`.
+/// never stops the other sockets from serving. Connections that `refusal` refuses are closed.
+/// Everything ends with the shutdown of `app`.
 ///
 /// # Panics
 ///
 /// Panics when called outside a Tokio runtime.
-pub fn serve_extra(app: &App, address: IpAddr, port: u16) {
+pub fn serve_extra(app: &App, address: IpAddr, port: u16, refusal: PublicAddressRefusal) {
     let extra = Extra {
         address,
         port,
+        refusal,
         app: app.router(),
         states: app.listen_states().clone(),
         stop: app.shutdown().clone(),
@@ -74,6 +78,7 @@ pub fn serve_extra(app: &App, address: IpAddr, port: u16) {
 struct Extra {
     address: IpAddr,
     port: u16,
+    refusal: PublicAddressRefusal,
     app: axum::Router,
     states: ListenStates,
     stop: CancellationToken,
@@ -103,6 +108,7 @@ impl Extra {
         tokio::spawn(async move {
             // A held request keeps its connection open, which a graceful shutdown would wait
             // for; the task is dropped with the runtime instead.
+            let listener = RefusingListener::new(listener, self.refusal);
             let served = axum::serve(listener, self.app.clone())
                 .with_graceful_shutdown(self.stop.clone().cancelled_owned())
                 .into_future()
