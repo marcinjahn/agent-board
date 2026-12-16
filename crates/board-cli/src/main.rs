@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use board_cli::commands::{self, ClientCommand, Command, Failure};
 use board_cli::context::Context;
 use board_cli::install::{self, InstallContext};
-use board_core::config::parse_port;
+use board_core::config::Endpoint;
 
 fn main() -> ExitCode {
     let command = match commands::parse(env::args_os()) {
@@ -50,8 +50,10 @@ fn run_install() -> anyhow::Result<()> {
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(Into::into);
-    let port = parse_port(env::var("SESSION_BOARD_PORT").ok())?;
-    let ctx = InstallContext::for_binary(&env::current_exe()?, home, port, in_cage)?;
+    let config_home = env::var_os("XDG_CONFIG_HOME").map(Into::into);
+    let endpoint = Endpoint::from_lookup(|name| env::var(name).ok(), home.as_deref())?;
+    let ctx =
+        InstallContext::for_binary(&env::current_exe()?, home, endpoint, config_home, in_cage)?;
     install::run_reporting(&ctx, |action| println!("{action}"))?;
     Ok(())
 }

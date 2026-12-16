@@ -356,6 +356,7 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::Systemctl;
     use tempfile::TempDir;
 
     const FILES: [(&str, &str); 3] = [
@@ -394,9 +395,16 @@ mod tests {
             let repo_root = root.path().join("repo");
             fs::create_dir_all(home.join(".claude/skills")).unwrap();
             fs::create_dir_all(&repo_root).unwrap();
+            let tools = root.path().join("tools");
+            let state_dir = root.path().join("state");
+            let config_home = root.path().join("config");
             Self {
                 _root: root,
                 ctx: InstallContext {
+                    state_dir,
+                    config_home,
+                    systemctl: Systemctl::new(tools.join("systemctl")),
+                    tmux: tools.join("tmux"),
                     home,
                     repo_root,
                     port: 0,

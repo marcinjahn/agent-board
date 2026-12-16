@@ -5,7 +5,9 @@
 
 pub mod deploy_hub;
 pub mod deploy_watch;
+pub mod prerequisites;
 pub mod server;
+pub mod service_files;
 pub mod settings;
 pub mod skill_dir;
 #[cfg(test)]
@@ -20,6 +22,8 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::checkout::Checkout;
+use crate::service::{Service, Systemctl};
+use board_core::config::Endpoint;
 use settings::Hook;
 
 /// How the board's command was spelled before the skill directory became a link to a checkout.
@@ -30,6 +34,7 @@ const DEPLOY_WATCH_FIXTURE_IMPORT: &str =
     r#"HERE.parent.parent / "board" / "tests" / "support.py""#;
 const INSTALLED_BINARY: &str = "session-board";
 const INSTALLED_BINARY_DIR: &str = ".bin";
+const DEFAULT_TMUX: &str = "tmux";
 
 /// The locations `install` works on.
 #[derive(Debug, Clone)]
@@ -38,14 +43,23 @@ pub struct InstallContext {
     pub home: PathBuf,
     /// The root of this repository's checkout.
     pub repo_root: PathBuf,
+    /// The directory holding the board's state.
+    pub state_dir: PathBuf,
     /// The port the board server being replaced listens on.
     pub port: u16,
+    /// The directory that holds per-user configuration, `$XDG_CONFIG_HOME` or `~/.config`.
+    pub config_home: PathBuf,
+    /// Runs `systemctl --user`.
+    pub systemctl: Systemctl,
+    /// The `tmux` program.
+    pub tmux: PathBuf,
     /// Whether `install` runs inside an agent cage.
     pub in_cage: bool,
 }
 
 impl InstallContext {
-    /// The context for the installed binary `exe` of a checkout.
+    /// The context for the installed binary `exe` of a checkout. `config_home` is the value of
+    /// `XDG_CONFIG_HOME`; anything but an absolute path counts as unset.
     ///
     /// # Errors
     ///
@@ -54,16 +68,48 @@ impl InstallContext {
     pub fn for_binary(
         exe: &Path,
         home: Option<PathBuf>,
-        port: u16,
+        endpoint: Endpoint,
+        config_home: Option<PathBuf>,
         in_cage: bool,
     ) -> Result<Self, InstallError> {
         refuse_in_cage(in_cage)?;
+        let home = home.ok_or(InstallError::UnknownHome)?;
+        let config_home = config_home
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(".config"));
         Ok(Self {
-            home: home.ok_or(InstallError::UnknownHome)?,
             repo_root: locate_checkout(exe)?,
-            port,
+            state_dir: endpoint.state_dir,
+            port: endpoint.port,
+            config_home,
+            systemctl: Systemctl::default(),
+            tmux: PathBuf::from(DEFAULT_TMUX),
+            home,
             in_cage,
         })
+    }
+
+    /// The board service `install` sets up.
+    #[must_use]
+    pub fn service(&self) -> Service {
+        Service::default()
+    }
+
+    /// The systemd user unit of the board service.
+    #[must_use]
+    pub fn unit_path(&self) -> PathBuf {
+        self.config_home
+            .join("systemd")
+            .join("user")
+            .join(self.service().name())
+    }
+
+    /// The environment file the board service reads its settings from.
+    #[must_use]
+    pub fn env_file_path(&self) -> PathBuf {
+        self.config_home
+            .join("session-board")
+            .join("session-board.env")
     }
 
     /// The directory holding the user's Claude configuration.
@@ -189,11 +235,13 @@ pub fn run_reporting(
     mut report: impl FnMut(&Action),
 ) -> Result<(), InstallError> {
     refuse_in_cage(ctx.in_cage)?;
-    let steps: [Step; 5] = [
+    let steps: [Step; 7] = [
+        prerequisites::check,
         skill_dir::install,
         settings::repoint_hooks,
         deploy_hub::update,
         deploy_watch::repoint_test_support,
+        service_files::install,
         server::stop,
     ];
     for step in steps {
@@ -207,6 +255,10 @@ pub fn run_reporting(
 /// One thing `install` did, or found already done. Displays as one report line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
+    /// tmux runs.
+    TmuxFound { version: String },
+    /// The user's systemd answers `systemctl --user`.
+    SystemdUserAvailable,
     /// The skill directory already links to the checkout.
     SkillDirAlreadyLinked {
         skill_dir: PathBuf,
@@ -249,6 +301,16 @@ pub enum Action {
     DeployWatchNoFixtureImport { path: PathBuf },
     /// There is no `deploy-watch` skill.
     DeployWatchMissing { path: PathBuf },
+    /// The board service's unit was written for the first time.
+    UnitWritten { path: PathBuf },
+    /// The board service's unit differed and was rewritten.
+    UnitUpdated { path: PathBuf },
+    /// The board service's unit already had the text `install` writes.
+    UnitUnchanged { path: PathBuf },
+    /// The board service's environment file was created with its default text.
+    EnvFileCreated { path: PathBuf },
+    /// The board service's environment file exists and was left alone.
+    EnvFileKept { path: PathBuf },
     /// The board server on the port was asked to stop.
     ServerStopped { port: u16 },
     /// No board server answers on the port.
@@ -256,8 +318,14 @@ pub enum Action {
 }
 
 impl fmt::Display for Action {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one report line per action, with nothing to share between them"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::TmuxFound { version } => write!(f, "tmux found: {version}"),
+            Self::SystemdUserAvailable => write!(f, "systemd user services are available"),
             Self::SkillDirAlreadyLinked {
                 skill_dir,
                 repo_root,
@@ -336,6 +404,25 @@ impl fmt::Display for Action {
             Self::DeployWatchMissing { path } => {
                 write!(f, "no deploy-watch skill at {}; skipped", path.display())
             }
+            Self::UnitWritten { path } => {
+                write!(f, "wrote the board service unit {}", path.display())
+            }
+            Self::UnitUpdated { path } => {
+                write!(f, "updated the board service unit {}", path.display())
+            }
+            Self::UnitUnchanged { path } => {
+                write!(f, "the board service unit {} is up to date", path.display())
+            }
+            Self::EnvFileCreated { path } => write!(
+                f,
+                "created the board service's environment file {}",
+                path.display()
+            ),
+            Self::EnvFileKept { path } => write!(
+                f,
+                "kept the board service's environment file {} as it is",
+                path.display()
+            ),
             Self::ServerStopped { port } => write!(
                 f,
                 "stopped the board server on port {port}; the next sb call starts the new one"
@@ -418,6 +505,24 @@ pub enum InstallError {
     )]
     FixturePathNotUtf8 { path: PathBuf },
 
+    #[error("tmux is not available ({detail}); install the tmux package, then run install again")]
+    TmuxMissing { detail: String },
+
+    #[error(
+        "systemd user services are not available ({detail}); the board server runs as a systemd \
+         user service, so install systemd and make sure `systemctl --user` works in your \
+         session, then run install again"
+    )]
+    SystemdUserUnavailable { detail: String },
+
+    #[error(
+        "the path {} cannot be written into a systemd unit (it contains whitespace, a quote, \
+         a backslash or a control character); move the checkout or the configuration home to a \
+         plain path",
+        path.display()
+    )]
+    UnitPath { path: PathBuf },
+
     #[error("failed to stop the board server on port {port}: {source}")]
     Shutdown { port: u16, source: ureq::Error },
 }
@@ -439,6 +544,26 @@ mod tests {
 
     use super::*;
     use test_support::{Fixture, StubServer, settings_text, unused_port};
+
+    fn endpoint(port: u16) -> Endpoint {
+        Endpoint {
+            state_dir: PathBuf::from("/srv/board-state"),
+            port,
+        }
+    }
+
+    fn context_for(
+        fixture: &Fixture,
+        config_home: Option<&str>,
+    ) -> Result<InstallContext, InstallError> {
+        InstallContext::for_binary(
+            &fixture.installed_binary(),
+            Some(fixture.ctx.home.clone()),
+            endpoint(4),
+            config_home.map(PathBuf::from),
+            false,
+        )
+    }
 
     #[test]
     fn a_checkout_in_the_home_directory_gets_the_tilde_command() {
@@ -464,17 +589,36 @@ mod tests {
     fn the_checkout_is_found_from_its_installed_binary() {
         let fixture = Fixture::bare(unused_port());
 
-        let context = InstallContext::for_binary(
-            &fixture.installed_binary(),
-            Some(fixture.ctx.home.clone()),
-            4,
-            false,
-        )
-        .unwrap();
+        let context = context_for(&fixture, None).unwrap();
 
         assert_eq!(context.repo_root, fixture.ctx.repo_root);
         assert_eq!(context.home, fixture.ctx.home);
         assert_eq!(context.port, 4);
+        assert_eq!(context.state_dir, PathBuf::from("/srv/board-state"));
+        assert_eq!(context.systemctl, Systemctl::default());
+        assert_eq!(context.tmux, PathBuf::from("tmux"));
+    }
+
+    #[test]
+    fn an_absolute_config_home_is_used_and_anything_else_falls_back_to_the_home() {
+        let fixture = Fixture::bare(unused_port());
+        let fallback = fixture.ctx.home.join(".config");
+
+        let context = context_for(&fixture, Some("/xdg/config")).unwrap();
+        assert_eq!(context.config_home, PathBuf::from("/xdg/config"));
+        assert_eq!(
+            context.unit_path(),
+            PathBuf::from("/xdg/config/systemd/user/session-board.service")
+        );
+        assert_eq!(
+            context.env_file_path(),
+            PathBuf::from("/xdg/config/session-board/session-board.env")
+        );
+
+        for unusable in [None, Some(""), Some("relative/config")] {
+            let context = context_for(&fixture, unusable).unwrap();
+            assert_eq!(context.config_home, fallback, "{unusable:?}");
+        }
     }
 
     #[test]
@@ -486,13 +630,15 @@ mod tests {
         let home = Some(fixture.ctx.home.clone());
 
         for exe in [&elsewhere, &incomplete] {
-            let error = InstallContext::for_binary(exe, home.clone(), 4, false).unwrap_err();
+            let error = InstallContext::for_binary(exe, home.clone(), endpoint(4), None, false)
+                .unwrap_err();
             assert!(matches!(error, InstallError::NotInstalledBinary), "{error}");
         }
 
         fs::remove_file(fixture.ctx.repo_root.join("SKILL.md")).unwrap();
         let error =
-            InstallContext::for_binary(&fixture.installed_binary(), home, 4, false).unwrap_err();
+            InstallContext::for_binary(&fixture.installed_binary(), home, endpoint(4), None, false)
+                .unwrap_err();
         assert!(matches!(error, InstallError::NotInstalledBinary), "{error}");
         assert_eq!(
             error.to_string(),
@@ -506,7 +652,8 @@ mod tests {
         let fixture = Fixture::bare(unused_port());
 
         let error =
-            InstallContext::for_binary(&fixture.installed_binary(), None, 4, false).unwrap_err();
+            InstallContext::for_binary(&fixture.installed_binary(), None, endpoint(4), None, false)
+                .unwrap_err();
 
         assert!(matches!(error, InstallError::UnknownHome), "{error}");
     }
@@ -514,7 +661,8 @@ mod tests {
     #[test]
     fn a_cage_is_refused_before_anything_else() {
         let error =
-            InstallContext::for_binary(Path::new("/nonexistent"), None, 4, true).unwrap_err();
+            InstallContext::for_binary(Path::new("/nonexistent"), None, endpoint(4), None, true)
+                .unwrap_err();
         assert!(matches!(error, InstallError::InCage), "{error}");
         assert_eq!(
             error.to_string(),
@@ -532,6 +680,8 @@ mod tests {
 
         assert!(matches!(error, InstallError::InCage), "{error}");
         assert!(fs::symlink_metadata(fixture.ctx.skill_dir()).is_err());
+        assert!(!fixture.ctx.config_home.exists());
+        assert_eq!(fixture.systemctl_calls(), Vec::<String>::new());
         assert_eq!(fixture.settings(), settings);
         assert_eq!(fixture.deploy_hub(), deploy_hub);
         assert_eq!(fixture.deploy_watch(), deploy_watch);
@@ -548,12 +698,16 @@ mod tests {
         let deploy_hub = ctx.deploy_hub_skill_path().display().to_string();
         let deploy_watch = ctx.deploy_watch_test_support_path().display().to_string();
         let python_fixture = ctx.python_fixture_path().display().to_string();
+        let unit = ctx.unit_path().display().to_string();
+        let env_file = ctx.env_file_path().display().to_string();
 
         let lines: Vec<String> = run(ctx).unwrap().iter().map(ToString::to_string).collect();
 
         assert_eq!(
             lines,
             [
+                "tmux found: tmux 3.4".to_owned(),
+                "systemd user services are available".to_owned(),
                 format!(
                     "linked {} to {}",
                     ctx.skill_dir().display(),
@@ -565,6 +719,8 @@ mod tests {
                 format!(
                     "updated {deploy_watch} to load the board's Python fixture {python_fixture}"
                 ),
+                format!("wrote the board service unit {unit}"),
+                format!("created the board service's environment file {env_file}"),
                 format!(
                     "stopped the board server on port {port}; the next sb call starts the new one"
                 ),
@@ -578,6 +734,8 @@ mod tests {
         assert_eq!(
             lines,
             [
+                "tmux found: tmux 3.4".to_owned(),
+                "systemd user services are available".to_owned(),
                 format!(
                     "skill directory {} already links to {}",
                     ctx.skill_dir().display(),
@@ -587,6 +745,8 @@ mod tests {
                 format!("the ended hook in {settings} already runs {command} ended"),
                 format!("{deploy_hub} already names {command}"),
                 format!("{deploy_watch} already loads the board's Python fixture {python_fixture}"),
+                format!("the board service unit {unit} is up to date"),
+                format!("kept the board service's environment file {env_file} as it is"),
                 format!("no board server answers on port {port}; nothing to stop"),
             ]
         );
@@ -604,8 +764,9 @@ mod tests {
             matches!(error, InstallError::SettingsMissing { .. }),
             "{error}"
         );
-        assert_eq!(reported.len(), 1);
-        assert!(reported[0].starts_with("linked "));
+        assert_eq!(reported.len(), 3);
+        assert!(reported[2].starts_with("linked "));
+        assert!(!fixture.ctx.unit_path().exists());
         assert!(!fixture.ctx.deploy_hub_skill_path().exists());
     }
 }

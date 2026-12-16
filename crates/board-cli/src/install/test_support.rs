@@ -1,9 +1,10 @@
-//! Temporary homes, checkouts and a stub board server for the tests of `install`. Nothing
-//! here reads the process environment, and every port is one the test picked.
+//! Temporary homes, checkouts, stand-in programs and a stub board server for the tests of
+//! `install`. Nothing here reads the process environment, and every port is one the test picked.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use super::InstallContext;
+use crate::service::Systemctl;
 
 pub const OLD_COMMAND: &str = "~/.claude/skills/board/bin/session-board";
 
@@ -88,7 +90,13 @@ board_support = importlib.util.module_from_spec(_board_support)
 _board_support.loader.exec_module(board_support)
 "#;
 
-/// A temporary home next to a checkout, which is inside the home or outside it.
+/// A `tmux` stand-in that reports a version.
+const TMUX_SCRIPT: &str = "#!/bin/sh\necho 'tmux 3.4'\n";
+/// A `systemctl` stand-in that records its arguments, one call per line.
+const SYSTEMCTL_SCRIPT: &str = "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/systemctl.log\"\n";
+
+/// A temporary home next to a checkout, which is inside the home or outside it, with its own
+/// state directory, configuration home and stand-ins for `tmux` and `systemctl`.
 pub struct Fixture {
     _root: TempDir,
     pub ctx: InstallContext,
@@ -112,6 +120,14 @@ impl Fixture {
     }
 
     fn build(root: TempDir, home: PathBuf, repo_root: PathBuf, port: u16) -> Self {
+        let tools = root.path().join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        let tmux = tools.join("tmux");
+        let systemctl = tools.join("systemctl");
+        write_program(&tmux, TMUX_SCRIPT);
+        write_program(&systemctl, SYSTEMCTL_SCRIPT);
+        let state_dir = root.path().join("state");
+        let config_home = root.path().join("config");
         fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(repo_root.join("bin")).unwrap();
         fs::create_dir_all(repo_root.join(".bin")).unwrap();
@@ -125,7 +141,11 @@ impl Fixture {
             ctx: InstallContext {
                 home,
                 repo_root,
+                state_dir,
                 port,
+                config_home,
+                systemctl: Systemctl::new(systemctl),
+                tmux,
                 in_cage: false,
             },
         }
@@ -172,6 +192,50 @@ impl Fixture {
     pub fn installed_binary(&self) -> PathBuf {
         self.ctx.repo_root.join(".bin/session-board")
     }
+
+    /// Makes `tmux` exit with a failure after printing `stderr`.
+    pub fn fail_tmux(&self, stderr: &str) {
+        write_program(&self.ctx.tmux, &failing_script(stderr));
+    }
+
+    /// Makes `tmux` a program that does not exist.
+    pub fn remove_tmux(&mut self) {
+        self.ctx.tmux = self.tools_dir().join("absent-tmux");
+    }
+
+    /// Makes `systemctl` exit with a failure after printing `stderr`.
+    pub fn fail_systemctl(&mut self, stderr: &str) {
+        let program = self.tools_dir().join("failing-systemctl");
+        write_program(&program, &failing_script(stderr));
+        self.ctx.systemctl = Systemctl::new(program);
+    }
+
+    /// Makes `systemctl` a program that does not exist.
+    pub fn remove_systemctl(&mut self) {
+        self.ctx.systemctl = Systemctl::new(self.tools_dir().join("absent-systemctl"));
+    }
+
+    /// The arguments of every `systemctl` call so far, one string per call.
+    pub fn systemctl_calls(&self) -> Vec<String> {
+        fs::read_to_string(self.tools_dir().join("systemctl.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn tools_dir(&self) -> PathBuf {
+        self.ctx.tmux.parent().unwrap().to_path_buf()
+    }
+}
+
+fn failing_script(stderr: &str) -> String {
+    format!("#!/bin/sh\necho '{stderr}' >&2\nexit 1\n")
+}
+
+fn write_program(path: &Path, script: &str) {
+    fs::write(path, script).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// Backdates the file's modification time, so that a later rewrite shows.
