@@ -605,6 +605,13 @@
     font-size: 13px;
     color: var(--muted);
   }
+  .reach-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 4px;
+    font-size: 13px;
+  }
   .notify {
     display: flex;
     flex-wrap: wrap;
@@ -785,6 +792,7 @@
   <main id="app"></main>
   <div class="notify" id="notify" hidden></div>
   <p class="reach" id="reach" hidden></p>
+  <div class="reach-warnings" id="reach-warnings" hidden></div>
 </div>
 
 <script>
@@ -2574,8 +2582,9 @@
         });
     }
 
-    /* The footer line naming where the board can be opened from other devices; it stays hidden
-       while the server listens on loopback only. */
+    /* The footer line naming where the board can be opened from other devices, and the warnings
+       about how widely it listens; both stay hidden while the server listens on loopback only
+       and the public-address refusal is in force. */
     function loadAddresses() {
       fetch("api/addresses")
         .then(function (response) {
@@ -2594,24 +2603,51 @@
           var reach = $("reach");
           reach.replaceChildren();
           reach.hidden = !others.length;
-          if (!others.length) return;
-          reach.append("Reachable at ");
-          others.forEach(function (entry, i) {
-            if (i) reach.append(" \u00b7 ");
-            reach.append(reachableAt(entry));
+          if (others.length) {
+            reach.append("Reachable at ");
+            others.forEach(function (entry, i) {
+              if (i) reach.append(" \u00b7 ");
+              reach.append(reachableAt(entry, reply));
+            });
+          }
+          var warnings = [];
+          if (reply.wildcardConfigured === true)
+            warnings.push(
+              "The board listens on every network this machine joins (0.0.0.0 or ::), with no authentication. Listing specific addresses is safer.",
+            );
+          if (reply.publicAddressesAllowed === true)
+            warnings.push(
+              "Public addresses are allowed (SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES): the board may be reachable from the internet, with no authentication.",
+            );
+          var box = $("reach-warnings");
+          box.replaceChildren();
+          warnings.forEach(function (warning) {
+            box.append(h("p", { class: "note", text: warning }));
           });
+          box.hidden = !warnings.length;
         })
         .catch(function () {});
     }
 
-    function reachableAt(entry) {
+    function reachableAt(entry, reply) {
       var address = str(entry.address);
       var url = str(entry.url);
+      if (address === "0.0.0.0" || address === "::")
+        return address === "::" ? "all IPv6 interfaces" : "all IPv4 interfaces";
+      if (
+        entry.class === "public" &&
+        entry.listening === false &&
+        reply.publicAddressesAllowed !== true
+      )
+        return h("span", { text: address + " (not served, public address)" });
       if (entry.listening === false)
         return h("span", { title: str(entry.problem) || null }, address + " (not listening yet)");
-      if (url)
-        return h("a", { href: url, text: url.replace(/^http:\/\//, "").replace(/\/$/, "") });
-      return address === "::" ? "all IPv6 interfaces" : "all IPv4 interfaces";
+      if (url) {
+        var anchor = h("a", { href: url, text: url.replace(/^http:\/\//, "").replace(/\/$/, "") });
+        if (entry.class !== "tailnet") return anchor;
+        return h("span", null, anchor, " (tailnet address, reachable wherever that network reaches)");
+      }
+      return h("span", { text: address + " (public address, no link)" });
     }
 
     function poll() {
