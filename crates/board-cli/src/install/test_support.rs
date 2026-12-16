@@ -2,12 +2,14 @@
 //! `install`. Nothing here reads the process environment, and every port is one the test picked.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tempfile::TempDir;
 
@@ -92,8 +94,26 @@ _board_support.loader.exec_module(board_support)
 
 /// A `tmux` stand-in that reports a version.
 const TMUX_SCRIPT: &str = "#!/bin/sh\necho 'tmux 3.4'\n";
-/// A `systemctl` stand-in that records its arguments, one call per line.
-const SYSTEMCTL_SCRIPT: &str = "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/systemctl.log\"\n";
+/// A `systemctl` stand-in that records its arguments, one call per line, and keeps the unit's
+/// state in marker files beside itself: `enabled`, and `active` holding the time of the last
+/// restart in nanoseconds since the epoch. A file `fail-<subcommand>` makes that subcommand print
+/// the file's text to stderr and fail.
+const SYSTEMCTL_SCRIPT: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+echo "$*" >> "$here/systemctl.log"
+if [ -e "$here/fail-$2" ]; then
+    cat "$here/fail-$2" >&2
+    exit 1
+fi
+case "$2" in
+    is-active) [ -e "$here/active" ] || exit 3 ;;
+    is-enabled) [ -e "$here/enabled" ] || exit 1 ;;
+    enable) touch "$here/enabled" ;;
+    restart) date +%s%N > "$here/active" ;;
+esac
+"#;
+const ACTIVE_MARKER: &str = "active";
+const ENABLED_MARKER: &str = "enabled";
 
 /// A temporary home next to a checkout, which is inside the home or outside it, with its own
 /// state directory, configuration home and stand-ins for `tmux` and `systemctl`.
@@ -210,6 +230,41 @@ impl Fixture {
         self.ctx.systemctl = Systemctl::new(program);
     }
 
+    /// Makes `systemctl {subcommand}` exit with a failure after printing `stderr`.
+    pub fn fail_systemctl_command(&self, subcommand: &str, stderr: &str) {
+        fs::write(
+            self.tools_dir().join(format!("fail-{subcommand}")),
+            format!("{stderr}\n"),
+        )
+        .unwrap();
+    }
+
+    /// The file whose presence makes the unit active; the `systemctl` stand-in's `restart`
+    /// creates it.
+    pub fn active_marker(&self) -> PathBuf {
+        self.tools_dir().join(ACTIVE_MARKER)
+    }
+
+    /// Makes the unit active, as if a session had started it before.
+    pub fn mark_active(&self) {
+        fs::write(self.active_marker(), "").unwrap();
+    }
+
+    /// Makes the unit enabled, as if an earlier install had enabled it.
+    pub fn mark_enabled(&self) {
+        fs::write(self.tools_dir().join(ENABLED_MARKER), "").unwrap();
+    }
+
+    /// When the `systemctl` stand-in last restarted the unit.
+    pub fn restarted_at(&self) -> SystemTime {
+        let nanos: u64 = fs::read_to_string(self.active_marker())
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        UNIX_EPOCH + Duration::from_nanos(nanos)
+    }
+
     /// Makes `systemctl` a program that does not exist.
     pub fn remove_systemctl(&mut self) {
         self.ctx.systemctl = Systemctl::new(self.tools_dir().join("absent-systemctl"));
@@ -270,6 +325,7 @@ pub struct Request {
     pub path: String,
     headers: Vec<(String, String)>,
     pub body: String,
+    pub received_at: SystemTime,
 }
 
 impl Request {
@@ -281,71 +337,149 @@ impl Request {
     }
 }
 
-const STUB_DEADLINE: Duration = Duration::from_secs(10);
+const HEALTH_BODY: &str = r#"{"service": "session-board"}"#;
+const STUB_POLL: Duration = Duration::from_millis(5);
+const STUB_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A board server that answers `/health` with a given body and every other request with
-/// `{"stopping": true}`, for a set number of connections.
+/// What a stub board server does with `POST /api/shutdown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnShutdown {
+    /// Answers it and stops listening, as a board server does.
+    Exit,
+    /// Answers it and keeps serving.
+    Ignore,
+}
+
+/// A board server that answers every `/health` request with the board's health body and every
+/// other request with `{"stopping": true}`, and records what it received. It serves until it
+/// exits on a shutdown request or is dropped.
 pub struct StubServer {
     pub port: u16,
-    requests: JoinHandle<Vec<Request>>,
+    requests: Arc<Mutex<Vec<Request>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl StubServer {
-    pub fn start(health_body: &'static str, connections: usize) -> Self {
+    /// A server listening on a port of its own from the start.
+    pub fn start(on_shutdown: OnShutdown) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let requests = thread::spawn(move || {
-            let deadline = Instant::now() + STUB_DEADLINE;
-            let mut seen = Vec::new();
-            while seen.len() < connections && Instant::now() < deadline {
-                match listener.accept() {
-                    Ok((stream, _)) => seen.push(serve_one(stream, health_body)),
-                    Err(_) => thread::sleep(Duration::from_millis(5)),
-                }
-            }
-            seen
-        });
-        Self { port, requests }
+        Self::spawn(port, on_shutdown, move |_| Some(listener))
     }
 
-    /// Waits for the server to handle its connections and returns the requests it got.
-    pub fn finish(self) -> Vec<Request> {
-        self.requests.join().unwrap()
+    /// A server that starts listening on `port` only once `trigger` exists, as the service's
+    /// server appears once `systemctl` has started the unit.
+    pub fn start_when(trigger: PathBuf, port: u16, on_shutdown: OnShutdown) -> Self {
+        Self::spawn(port, on_shutdown, move |stop| {
+            while !stop.load(Ordering::Relaxed) {
+                if trigger.exists()
+                    && let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+                {
+                    return Some(listener);
+                }
+                thread::sleep(STUB_POLL);
+            }
+            None
+        })
+    }
+
+    fn spawn(
+        port: u16,
+        on_shutdown: OnShutdown,
+        listen: impl FnOnce(&AtomicBool) -> Option<TcpListener> + Send + 'static,
+    ) -> Self {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = thread::spawn({
+            let requests = Arc::clone(&requests);
+            let stop = Arc::clone(&stop);
+            move || {
+                if let Some(listener) = listen(&stop) {
+                    serve(&listener, &stop, on_shutdown, &requests);
+                }
+            }
+        });
+        Self {
+            port,
+            requests,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    /// The requests received so far, in the order they arrived.
+    pub fn requests(&self) -> Vec<Request> {
+        self.requests.lock().unwrap().clone()
     }
 }
 
-fn serve_one(stream: TcpStream, health_body: &str) -> Request {
-    stream.set_nonblocking(false).unwrap();
-    stream.set_read_timeout(Some(STUB_DEADLINE)).unwrap();
+impl Drop for StubServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn serve(
+    listener: &TcpListener,
+    stop: &AtomicBool,
+    on_shutdown: OnShutdown,
+    requests: &Mutex<Vec<Request>>,
+) {
+    listener.set_nonblocking(true).unwrap();
+    while !stop.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let Ok(request) = serve_one(stream) else {
+                    continue;
+                };
+                let exits = request.path == "/api/shutdown" && on_shutdown == OnShutdown::Exit;
+                requests.lock().unwrap().push(request);
+                if exits {
+                    return;
+                }
+            }
+            Err(_) => thread::sleep(STUB_POLL),
+        }
+    }
+}
+
+fn serve_one(stream: TcpStream) -> io::Result<Request> {
+    let received_at = SystemTime::now();
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(STUB_READ_TIMEOUT))?;
     let mut reader = BufReader::new(stream);
+    let malformed = || io::Error::new(io::ErrorKind::InvalidData, "malformed request");
 
     let mut line = String::new();
-    reader.read_line(&mut line).unwrap();
+    reader.read_line(&mut line)?;
     let mut parts = line.split_whitespace();
-    let method = parts.next().unwrap().to_owned();
-    let path = parts.next().unwrap().to_owned();
+    let method = parts.next().ok_or_else(malformed)?.to_owned();
+    let path = parts.next().ok_or_else(malformed)?.to_owned();
 
     let mut headers = Vec::new();
     loop {
         line.clear();
-        reader.read_line(&mut line).unwrap();
+        reader.read_line(&mut line)?;
         let line = line.trim_end();
         if line.is_empty() {
             break;
         }
-        let (name, value) = line.split_once(':').unwrap();
+        let (name, value) = line.split_once(':').ok_or_else(malformed)?;
         headers.push((name.to_owned(), value.trim().to_owned()));
     }
     let length = headers
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-        .map_or(0, |(_, value)| value.parse().unwrap());
+        .map_or(Ok(0), |(_, value)| value.parse().map_err(|_| malformed()))?;
     let mut body = vec![0; length];
-    reader.read_exact(&mut body).unwrap();
+    reader.read_exact(&mut body)?;
 
     let reply = if path == "/health" {
-        health_body
+        HEALTH_BODY
     } else {
         r#"{"stopping": true}"#
     };
@@ -354,12 +488,13 @@ fn serve_one(stream: TcpStream, health_body: &str) -> Request {
          Connection: close\r\n\r\n{reply}",
         reply.len()
     );
-    reader.get_mut().write_all(response.as_bytes()).unwrap();
+    reader.get_mut().write_all(response.as_bytes())?;
 
-    Request {
+    Ok(Request {
         method,
         path,
         headers,
-        body: String::from_utf8(body).unwrap(),
-    }
+        body: String::from_utf8_lossy(&body).into_owned(),
+        received_at,
+    })
 }

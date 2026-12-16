@@ -6,7 +6,7 @@
 pub mod deploy_hub;
 pub mod deploy_watch;
 pub mod prerequisites;
-pub mod server;
+pub mod service;
 pub mod service_files;
 pub mod settings;
 pub mod skill_dir;
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::checkout::Checkout;
-use crate::service::{Service, Systemctl};
+use crate::service::{Service, Systemctl, SystemctlError};
 use board_core::config::Endpoint;
 use settings::Hook;
 
@@ -45,7 +45,7 @@ pub struct InstallContext {
     pub repo_root: PathBuf,
     /// The directory holding the board's state.
     pub state_dir: PathBuf,
-    /// The port the board server being replaced listens on.
+    /// The port the board server listens on.
     pub port: u16,
     /// The directory that holds per-user configuration, `$XDG_CONFIG_HOME` or `~/.config`.
     pub config_home: PathBuf,
@@ -242,7 +242,7 @@ pub fn run_reporting(
         deploy_hub::update,
         deploy_watch::repoint_test_support,
         service_files::install,
-        server::stop,
+        service::start,
     ];
     for step in steps {
         for action in step(ctx)? {
@@ -311,10 +311,17 @@ pub enum Action {
     EnvFileCreated { path: PathBuf },
     /// The board service's environment file exists and was left alone.
     EnvFileKept { path: PathBuf },
-    /// The board server on the port was asked to stop.
-    ServerStopped { port: u16 },
-    /// No board server answers on the port.
-    NoServer { port: u16 },
+    /// The board service was already enabled.
+    ServiceAlreadyEnabled { unit: Service },
+    /// The board service was enabled, so it starts with the user's session.
+    ServiceEnabled { unit: Service },
+    /// A board server that the service does not run was stopped, to free the port and the state
+    /// directory for the service.
+    ForeignServerStopped { port: u16 },
+    /// The running board service was restarted and its server answers.
+    ServiceRestarted { unit: Service, port: u16 },
+    /// The board service was started and its server answers.
+    ServiceStarted { unit: Service, port: u16 },
 }
 
 impl fmt::Display for Action {
@@ -423,13 +430,22 @@ impl fmt::Display for Action {
                 "kept the board service's environment file {} as it is",
                 path.display()
             ),
-            Self::ServerStopped { port } => write!(
-                f,
-                "stopped the board server on port {port}; the next sb call starts the new one"
-            ),
-            Self::NoServer { port } => {
-                write!(f, "no board server answers on port {port}; nothing to stop")
+            Self::ServiceAlreadyEnabled { unit } => write!(f, "{unit} is already enabled"),
+            Self::ServiceEnabled { unit } => {
+                write!(f, "enabled {unit}, so it starts with your user session")
             }
+            Self::ForeignServerStopped { port } => write!(
+                f,
+                "stopped the board server on port {port}, which the service does not run"
+            ),
+            Self::ServiceRestarted { unit, port } => write!(
+                f,
+                "restarted {unit}; the board answers at http://127.0.0.1:{port}/"
+            ),
+            Self::ServiceStarted { unit, port } => write!(
+                f,
+                "started {unit}; the board answers at http://127.0.0.1:{port}/"
+            ),
         }
     }
 }
@@ -525,6 +541,32 @@ pub enum InstallError {
 
     #[error("failed to stop the board server on port {port}: {source}")]
     Shutdown { port: u16, source: ureq::Error },
+
+    #[error(
+        "the board server on port {port} still answers {limit} s after it was asked to stop; \
+         stop it, then run install again",
+        limit = service::STOP_LIMIT.as_secs()
+    )]
+    ServerDidNotStop { port: u16 },
+
+    #[error(
+        "a board server still holds the state directory {}; stop it, then run install again",
+        state_dir.display()
+    )]
+    StateDirLocked { state_dir: PathBuf },
+
+    #[error("`systemctl --user {command}` failed: {source}")]
+    Systemctl {
+        command: String,
+        source: SystemctlError,
+    },
+
+    #[error(
+        "{unit} was started, but no board server answers on port {port} after {limit} s; see \
+         `journalctl --user -u {unit}`",
+        limit = service::START_LIMIT.as_secs()
+    )]
+    ServiceNotAnswering { unit: Service, port: u16 },
 }
 
 impl InstallError {
@@ -543,7 +585,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use test_support::{Fixture, StubServer, settings_text, unused_port};
+    use test_support::{Fixture, OnShutdown, StubServer, settings_text, unused_port};
 
     fn endpoint(port: u16) -> Endpoint {
         Endpoint {
@@ -689,16 +731,17 @@ mod tests {
 
     #[test]
     fn every_step_runs_in_order_and_a_second_run_changes_nothing() {
-        let stub = StubServer::start(r#"{"service": "session-board"}"#, 2);
-        let port = stub.port;
+        let port = unused_port();
         let fixture = Fixture::prepared(port);
+        let _unit_server = StubServer::start_when(fixture.active_marker(), port, OnShutdown::Exit);
         let ctx = &fixture.ctx;
+        let unit = ctx.service();
         let command = ctx.board_command();
         let settings = ctx.settings_path().display().to_string();
         let deploy_hub = ctx.deploy_hub_skill_path().display().to_string();
         let deploy_watch = ctx.deploy_watch_test_support_path().display().to_string();
         let python_fixture = ctx.python_fixture_path().display().to_string();
-        let unit = ctx.unit_path().display().to_string();
+        let unit_file = ctx.unit_path().display().to_string();
         let env_file = ctx.env_file_path().display().to_string();
 
         let lines: Vec<String> = run(ctx).unwrap().iter().map(ToString::to_string).collect();
@@ -719,15 +762,13 @@ mod tests {
                 format!(
                     "updated {deploy_watch} to load the board's Python fixture {python_fixture}"
                 ),
-                format!("wrote the board service unit {unit}"),
+                format!("wrote the board service unit {unit_file}"),
                 format!("created the board service's environment file {env_file}"),
-                format!(
-                    "stopped the board server on port {port}; the next sb call starts the new one"
-                ),
+                format!("enabled {unit}, so it starts with your user session"),
+                format!("started {unit}; the board answers at http://127.0.0.1:{port}/"),
             ]
         );
         assert_eq!(fixture.settings(), settings_text(&command));
-        assert_eq!(stub.finish().len(), 2);
 
         let lines: Vec<String> = run(ctx).unwrap().iter().map(ToString::to_string).collect();
 
@@ -745,9 +786,10 @@ mod tests {
                 format!("the ended hook in {settings} already runs {command} ended"),
                 format!("{deploy_hub} already names {command}"),
                 format!("{deploy_watch} already loads the board's Python fixture {python_fixture}"),
-                format!("the board service unit {unit} is up to date"),
+                format!("the board service unit {unit_file} is up to date"),
                 format!("kept the board service's environment file {env_file} as it is"),
-                format!("no board server answers on port {port}; nothing to stop"),
+                format!("{unit} is already enabled"),
+                format!("restarted {unit}; the board answers at http://127.0.0.1:{port}/"),
             ]
         );
     }
