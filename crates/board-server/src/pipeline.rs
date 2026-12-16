@@ -27,6 +27,9 @@ pub(crate) const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const JSON: &str = "application/json";
 const HTML: &str = "text/html; charset=utf-8";
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+const SVG: &str = "image/svg+xml";
+const ICO: &str = "image/x-icon";
+const PNG: &str = "image/png";
 
 /// A reply: its status, the type of its body and the body.
 struct Reply {
@@ -107,6 +110,10 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
         match path {
             "/" => return fixed_page(assets::PAGE, HTML),
             "/deploy-hub.user.js" => return fixed_page(assets::USERSCRIPT, JAVASCRIPT),
+            "/favicon.svg" => return fixed_page(assets::FAVICON, SVG),
+            "/favicon-badge.svg" => return fixed_page(assets::FAVICON_BADGE, SVG),
+            "/favicon.ico" => return fixed_page(assets::FAVICON_ICO, ICO),
+            "/apple-touch-icon.png" => return fixed_page(assets::APPLE_TOUCH_ICON, PNG),
             "/health" => {
                 return Ok(Reply::json(
                     StatusCode::OK,

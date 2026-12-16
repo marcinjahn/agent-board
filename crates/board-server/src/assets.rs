@@ -1,4 +1,4 @@
-//! The page and the userscript, which the server serves from the repository root.
+//! The page, the userscript and the icons, which the server serves from the repository root.
 
 use std::borrow::Cow;
 
@@ -12,10 +12,18 @@ use crate::error::Error;
 #[folder = "../.."]
 #[include = "board.html"]
 #[include = "deploy-hub.user.js"]
+#[include = "icons/favicon.svg"]
+#[include = "icons/favicon-badge.svg"]
+#[include = "icons/favicon.ico"]
+#[include = "icons/apple-touch-icon.png"]
 struct Assets;
 
 pub(crate) const PAGE: &str = "board.html";
 pub(crate) const USERSCRIPT: &str = "deploy-hub.user.js";
+pub(crate) const FAVICON: &str = "icons/favicon.svg";
+pub(crate) const FAVICON_BADGE: &str = "icons/favicon-badge.svg";
+pub(crate) const FAVICON_ICO: &str = "icons/favicon.ico";
+pub(crate) const APPLE_TOUCH_ICON: &str = "icons/apple-touch-icon.png";
 
 pub(crate) fn read(name: &'static str) -> Result<Cow<'static, [u8]>, Error> {
     Assets::get(name)

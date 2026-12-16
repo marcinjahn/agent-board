@@ -185,6 +185,30 @@ async fn the_page_and_the_userscript_are_served_from_the_repository() {
 }
 
 #[tokio::test]
+async fn the_icons_are_served_from_the_repository() {
+    let board = Harness::new();
+    for (path, content_type, file) in [
+        ("/favicon.svg", "image/svg+xml", "icons/favicon.svg"),
+        (
+            "/favicon-badge.svg",
+            "image/svg+xml",
+            "icons/favicon-badge.svg",
+        ),
+        ("/favicon.ico", "image/x-icon", "icons/favicon.ico"),
+        (
+            "/apple-touch-icon.png",
+            "image/png",
+            "icons/apple-touch-icon.png",
+        ),
+    ] {
+        let icon = board.get(path).await;
+        assert_eq!(icon.status, StatusCode::OK, "{path}");
+        assert_eq!(icon.headers[header::CONTENT_TYPE], content_type, "{path}");
+        assert_eq!(icon.body, repository_file(file), "{path}");
+    }
+}
+
+#[tokio::test]
 async fn a_known_path_with_another_method_is_a_404_not_a_405() {
     let board = Harness::new();
     let reply = board.post("/api/board", &json!({})).await;

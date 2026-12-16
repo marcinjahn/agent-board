@@ -10,6 +10,8 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `SKILL.md`: the `board` skill, which tells agents how to use the board.
 - `board.html`: the page the server serves.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
+- `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
+  `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
 - `bin/session-board`: a shim that runs `.bin/session-board`, the CLI that agents and hooks call; on
   the host it starts the board service when it is needed and not running.
 - `crates/`: the Cargo workspace that builds the `session-board` binary: `board-core` (the board's

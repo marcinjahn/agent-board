@@ -188,6 +188,21 @@ impl Server {
         read_to_end(&mut self.send_to(address, host, "GET", path, ""))
     }
 
+    /// The whole reply to a `GET` sent to `address` with the given `Host` header, split into its
+    /// head and its body, which need not be text.
+    fn get_bytes_from(&self, address: IpAddr, host: &str, path: &str) -> (String, Vec<u8>) {
+        let mut reply = Vec::new();
+        self.send_to(address, host, "GET", path, "")
+            .read_to_end(&mut reply)
+            .expect("the reply");
+        let split = reply
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("a head and a body");
+        let head = String::from_utf8(reply[..split].to_vec()).expect("a text head");
+        (head, reply[split + 4..].to_vec())
+    }
+
     /// The whole reply to a request.
     fn request(&self, method: &str, path: &str, body: &str) -> String {
         read_to_end(&mut self.send(method, path, body))
@@ -407,6 +422,35 @@ fn a_log_line_has_the_time_the_prefix_and_the_message_only() {
         message.starts_with(&format!("cannot read {}: ", broken.display())),
         "{line}"
     );
+}
+
+#[test]
+fn the_icons_are_served_with_their_types_and_only_to_the_board_s_own_host() {
+    let server = Server::start();
+    let own_host = format!("127.0.0.1:{}", server.port);
+    let foreign_host = format!("evil.example:{}", server.port);
+    let loopback = Ipv4Addr::LOCALHOST.into();
+
+    for (path, content_type) in [
+        ("favicon.svg", "image/svg+xml"),
+        ("favicon-badge.svg", "image/svg+xml"),
+        ("favicon.ico", "image/x-icon"),
+        ("apple-touch-icon.png", "image/png"),
+    ] {
+        let file = fs::read(format!("{}/../../icons/{path}", env!("CARGO_MANIFEST_DIR")))
+            .expect("the icon file");
+
+        let (head, body) = server.get_bytes_from(loopback, &own_host, &format!("/{path}"));
+        assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
+        assert!(
+            head.contains(&format!("\r\ncontent-type: {content_type}")),
+            "{path}: {head}"
+        );
+        assert_eq!(body, file, "{path}");
+
+        let (head, _) = server.get_bytes_from(loopback, &foreign_host, &format!("/{path}"));
+        assert!(head.starts_with("HTTP/1.1 403"), "{path}: {head}");
+    }
 }
 
 mod listen_addresses {
