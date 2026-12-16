@@ -4,6 +4,7 @@ mod addresses;
 mod assets;
 mod error;
 mod handlers;
+mod name_check;
 mod notify;
 mod pipeline;
 mod presence;
