@@ -112,14 +112,16 @@ settings to the environment file `~/.config/session-board/session-board.env`, fo
 
 ```sh
 SESSION_BOARD_LISTEN_ADDRESSES=192.168.1.20
-SESSION_BOARD_HOST_NAMES=laptop.local
+SESSION_BOARD_HOST_NAMES=laptop.lan
 ```
 
 - `SESSION_BOARD_LISTEN_ADDRESSES`: extra IP addresses (IPv4 or IPv6) to listen on, separated by
   commas or spaces. Every listener uses the board's port (7433). An entry that is not an IP address
   stops the server with a configuration error naming the variable.
-- `SESSION_BOARD_HOST_NAMES`: extra names the board may be opened under, for example a `.local` name
-  or one your router provides. Letters, digits, `-` and `.` only.
+- `SESSION_BOARD_HOST_NAMES`: extra names the board may be opened under, for example one your router
+  provides or a MagicDNS name. `<host name>.local` and the bare host name of the machine are
+  accepted without being listed (see [Local name and QR code](#local-name-and-qr-code)). Letters,
+  digits, `-` and `.` only.
 
 Then run `systemctl --user restart session-board.service` and open `http://192.168.1.20:7433/` on the
 phone. If the host runs a firewall, it may need to allow the port.
@@ -128,8 +130,10 @@ To see the result, check the journal (`journalctl --user -u session-board.servic
 `listening on http://<address>:7433/` for each address that is up. The board page also shows a
 "Reachable at ..." line at its foot, with each address and whether it is listening yet.
 `GET /api/addresses` returns the same as JSON. Each entry has a `class` (`private`, `tailnet` or
-`public`), and the top level has `publicAddressesAllowed` and `wildcardConfigured`; the other fields
-are unchanged.
+`public`), and the top level has `publicAddressesAllowed` and `wildcardConfigured`. The entry for
+the local name has a `nameCheck`, an entry that can go on a phone has a `qrCode`, and at most one
+entry has `phoneLink: true`; [Local name and QR code](#local-name-and-qr-code) explains them. The
+other fields are unchanged.
 
 An address that is not on this machine yet, for example before the network is up after login or on
 another network, is retried every 2 seconds, and the journal says `cannot listen on <address>:7433
@@ -137,7 +141,8 @@ yet: <reason>; trying again every 2 s`. It never stops the board from serving on
 
 To listen on every interface, write `0.0.0.0` (all IPv4 interfaces, loopback included) or `::` (all
 IPv6 interfaces) explicitly; the board never does it on its own. The `Host` header check accepts
-`127.0.0.1`, `localhost`, each configured listen address and each host name, always with the port.
+`127.0.0.1`, `localhost`, each configured listen address, each host name, the local name and the
+bare host name, always with the port. Names match in any letter case; addresses match exactly.
 It does not accept `0.0.0.0` or `::` as a name, so with them you must list the address the phone
 uses: under `0.0.0.0`, its IPv4 address in either `SESSION_BOARD_LISTEN_ADDRESSES` or
 `SESSION_BOARD_HOST_NAMES`; under `::`, its IPv6 address in `SESSION_BOARD_LISTEN_ADDRESSES`, because
@@ -188,6 +193,86 @@ If you listened on a public address, or reached the board on one through a wildc
 longer serves it there until you set `SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES=1`. Boards on loopback and
 private addresses are not affected.
 
+### Local name and QR code
+
+The board reads the machine's host name when it starts (the kernel host name; with a full name such
+as `pc.example.com`, its first label) and accepts two names without any setting:
+
+- the local name, `http://<host name>.local:7433/`;
+- the bare host name, `http://<host name>:7433/`.
+
+Nothing is written to the environment file. Names in the `Host` header match in any letter case, and
+the port is always required. A host name that is not a valid DNS name, and `localhost`, give no
+local name. After renaming the machine, run `systemctl --user restart session-board.service`.
+
+The board publishes nothing through mDNS. The name is answered by the PC's own mDNS responder, which
+is Avahi on Fedora and most Linux desktops, and the board never needs root.
+
+The board checks that the local name really leads to it. It sends its own one-shot mDNS query for
+the name from each private IPv4 address it listens on, not from loopback, tailnet, IPv6 or wildcard
+addresses, and compares the answers with those addresses. It checks at start, every 5 minutes, and
+when the page asks for the addresses while the last result is more than a minute old or the
+addresses changed. It never delays start-up or a request. The result is the `nameCheck` of the
+local-name entry in `GET /api/addresses`:
+
+- `pending`: no result yet.
+- `passed`: the name answered with one of the board's addresses.
+- `other addresses`: the name answered, but only with other addresses. This happens when the
+  responder renamed the machine to `<host name>-2` after a name conflict.
+- `not answered`: nothing answered.
+
+That query on the local network is the only outbound traffic of the board, and it stays on the local
+link.
+
+The local-name entry exists only when the board listens on a private IPv4 address other than
+loopback and tailnet addresses. In `GET /api/addresses`, every entry that can go on a phone has a
+`qrCode`, a relative path to its QR code: the local name, each listening private or tailnet listen
+address other than loopback, and each host name with a link. `GET /api/qr?address=<entry address>`
+returns that code as an SVG drawn by the board, with nothing loaded from the internet, and 404 for
+anything else, such as a wildcard, a public address or an address the board does not serve.
+
+The phone link is the local name when the name check passed. Otherwise it is the first listening
+private address that is neither loopback nor a tailnet address, otherwise the first listening
+tailnet address, otherwise there is none. The local name is never used for a tailnet address. At
+most one entry has `phoneLink: true`.
+
+On a computer with a mouse or trackpad, the "Reachable at ..." line ends with "Open on phone" when
+there is a phone link; with loopback only there is none, and a touch screen never shows it. It opens
+a panel with the QR code and the link as text, with a Copy button. With more than one link, buttons
+switch between the local name, each listening private address and each configured host name. Under
+the local name the panel says "If this does not open on your phone, use the address instead." When
+the name check did not pass, one line says so and points here, and the code shows the address. A
+tailnet address is labelled as reachable wherever that network reaches. Some phones, older Android
+versions among them, do not resolve `.local` names and the board cannot detect that; use the switch
+and scan the address instead.
+
+#### When the local name does not answer
+
+The panel's line says when the name check did not pass. On the PC,
+`avahi-resolve -n <host name>.local` shows whether the name resolves, and
+`systemctl status avahi-daemon` whether the responder runs. If it does not, enable it once, which
+needs root:
+
+```sh
+sudo systemctl enable --now avahi-daemon
+```
+
+On Debian or Ubuntu, install it first with `sudo apt install avahi-daemon`. The firewall must allow
+mDNS (UDP 5353); on Fedora, if the zone does not already allow it:
+
+```sh
+sudo firewall-cmd --permanent --add-service=mdns && sudo firewall-cmd --reload
+```
+
+After that, the board notices within a couple of minutes while its page is open, or at the next
+5-minute check.
+
+#### Home-screen shortcut
+
+Open the local name's URL on the phone and add it to the home screen from the browser's menu. The
+shortcut shows the board's icon and keeps working when the PC's address changes, because it uses the
+name. It is a bookmark: no app is installed.
+
 ### Reaching the board over Tailscale
 
 Tailnet addresses are private, and the board never refuses them; that is fixed, not a setting. To
@@ -201,6 +286,15 @@ reach the board from a device in your tailnet:
 Nothing adds the address automatically, and the board does not detect or call Tailscale. If Tailscale
 starts after the board, the address shows as "not listening yet" and is served once it can be bound;
 the board retries every 2 seconds.
+
+The machine's short name works without configuration: `http://<host name>:7433/` is accepted
+because the bare host name is, and Tailscale's short name is the host name, unless the machine was
+renamed in Tailscale. The full MagicDNS name (`<machine>.<tailnet>.ts.net`, shown by
+`tailscale status` or the admin console) and the short name of a renamed machine go into
+`SESSION_BOARD_HOST_NAMES`, for example `SESSION_BOARD_HOST_NAMES=mypc.tail1234.ts.net`.
+
+The "Open on phone" panel offers the tailnet address with its own QR code, never the local name for
+it. Its default code prefers the local network.
 
 Listening on a tailnet address makes the board reachable from outside your local network, from
 wherever a device of the tailnet is. There is still no authentication, so tailnet membership is the

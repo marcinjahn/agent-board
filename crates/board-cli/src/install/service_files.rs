@@ -29,7 +29,9 @@ const DEFAULT_ENV_FILE: &str = "\
 # Public addresses are refused, even under 0.0.0.0 or ::. Private addresses are not: on a cafe,
 # hotel or office network a wildcard exposes the board to everyone there, so list addresses.
 #SESSION_BOARD_LISTEN_ADDRESSES=
-# Extra host names the board may be opened under, for example a .local name.
+# Extra host names the board may be opened under, for example one your router provides or the
+# full MagicDNS name of this machine. <host name>.local and the bare host name are accepted
+# without being listed.
 #SESSION_BOARD_HOST_NAMES=
 # WARNING: setting this to 1 lifts the refusal of public addresses and may put the board, with no
 # authentication, on the internet. Leave it unset unless you mean to do that.
