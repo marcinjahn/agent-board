@@ -44,11 +44,8 @@ pub fn run(ctx: &Context) -> Result<ExitCode, Failure> {
         notify("No Claude Code session in view has a board. Run /board in one.");
         return Ok(ExitCode::SUCCESS);
     };
-    if Client::new(ctx).ensure_server().is_err() {
-        notify(&format!(
-            "The board server did not start. See {}.",
-            state_dir.join("server.log").display()
-        ));
+    if let Err(error) = Client::new(ctx).ensure_server() {
+        notify(&format!("The board server did not start: {error}"));
         return Err(Failure::silent(1));
     }
     layout::make_room_beside(&umbriel, state_dir, &terminal, &windows).map_err(failure)?;

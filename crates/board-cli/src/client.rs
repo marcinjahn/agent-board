@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use ureq::http::Request;
 use ureq::{Agent, Error as TransportError, http};
 
-use crate::autostart::{self, NotStarted};
+use crate::availability::{self, NoServer};
 use crate::context::Context;
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
@@ -59,8 +59,9 @@ impl NoAnswer {
 /// Why a request to the board server failed. The text is what the user is told.
 #[derive(Debug, thiserror::Error)]
 pub enum RequestError {
+    /// No server answers and none could be started from here.
     #[error(transparent)]
-    NotStarted(#[from] NotStarted),
+    NoServer(#[from] NoServer),
     /// The server answered with an error status.
     #[error("{message}")]
     Rejected { status: u16, message: String },
@@ -119,7 +120,8 @@ struct Reply {
     body: String,
 }
 
-/// The board server at the endpoint of a [`Context`]. Requests start it when it does not answer.
+/// The board server at the endpoint of a [`Context`]. Requests make sure it answers first, and
+/// start it only where the context says that is done from here.
 pub struct Client<'a> {
     ctx: &'a Context,
     agent: Agent,
@@ -140,13 +142,14 @@ impl<'a> Client<'a> {
         probe(&self.agent, self.ctx.endpoint.port)
     }
 
-    /// Starts the board server unless it runs.
+    /// Makes sure the board server answers, starting its service when that is done from here.
     ///
     /// # Errors
     ///
-    /// Returns [`NotStarted`] when no server answers in time; the reason has been printed.
-    pub fn ensure_server(&self) -> Result<(), NotStarted> {
-        autostart::ensure_server(self.ctx, self)
+    /// Returns [`NoServer`] when no server answers and none can be started, or the service does
+    /// not answer in time.
+    pub fn ensure_server(&self) -> Result<(), NoServer> {
+        availability::ensure_server(self.ctx, self)
     }
 
     /// Sends `body`, a JSON text that is `{}` by default, to `/api/<path>` and returns the
@@ -154,7 +157,7 @@ impl<'a> Client<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`RequestError`] when the server cannot be started, does not answer, or answers
+    /// Returns [`RequestError`] when no server answers and none can be started, it does not answer, or answers
     /// with an error status.
     pub fn request(
         &self,
@@ -311,6 +314,7 @@ mod tests {
 
     use super::*;
     use crate::checkout::Checkout;
+    use crate::service::{ServerControl, Systemctl};
 
     const HEALTH: &str = r#"{"service": "session-board"}"#;
 
@@ -379,6 +383,8 @@ mod tests {
                     state_dir: "/nonexistent/state".into(),
                     port: self.port,
                 },
+                control: ServerControl::Manual,
+                systemctl: Systemctl::new("/nonexistent/systemctl"),
             }
         }
 
@@ -622,6 +628,17 @@ mod tests {
 
         assert_eq!(failure.to_string(), "taken");
         assert!(!failure.transient());
+    }
+
+    #[test]
+    fn a_missing_server_is_a_transient_failure() {
+        let error = RequestError::from(NoServer::Manual { port: 7433 });
+        let text = error.to_string();
+
+        let failure = HeldFailure::from(error);
+
+        assert_eq!(failure.to_string(), text);
+        assert!(failure.transient());
     }
 
     #[test]

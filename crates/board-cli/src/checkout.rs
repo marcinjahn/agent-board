@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// A checkout of the board's repository, which holds the executables the commands start.
+/// A checkout of the board's repository, which holds the launcher the skill and the hooks call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checkout {
     root: PathBuf,
@@ -39,12 +39,6 @@ impl Checkout {
         &self.root
     }
 
-    /// The board server's executable.
-    #[must_use]
-    pub fn board_server(&self) -> PathBuf {
-        self.root.join("bin/board-server")
-    }
-
     /// The `session-board` launcher the skill and the hooks call.
     #[must_use]
     pub fn session_board(&self) -> PathBuf {
@@ -68,12 +62,8 @@ mod tests {
     }
 
     #[test]
-    fn the_executables_are_found_below_the_root() {
+    fn the_launcher_is_found_below_the_root() {
         let checkout = Checkout::of_binary(Path::new("/opt/board/.bin/session-board"));
-        assert_eq!(
-            checkout.board_server(),
-            PathBuf::from("/opt/board/bin/board-server")
-        );
         assert_eq!(
             checkout.session_board(),
             PathBuf::from("/opt/board/bin/session-board")

@@ -1,6 +1,6 @@
 //! Command-line interface of the session board.
 
-pub mod autostart;
+pub mod availability;
 pub mod checkout;
 pub mod client;
 pub mod commands;

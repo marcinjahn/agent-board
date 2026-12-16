@@ -250,6 +250,7 @@ mod tests {
     use super::super::umbriel::test_support::StubUmbriel;
     use super::*;
     use crate::checkout::Checkout;
+    use crate::service::{ServerControl, Systemctl};
 
     fn ids(windows: &[Value]) -> Vec<&str> {
         windows
@@ -446,6 +447,8 @@ mod tests {
                     state_dir: state.path().to_owned(),
                     port: 1,
                 },
+                control: ServerControl::Manual,
+                systemctl: Systemctl::new("/nonexistent/systemctl"),
             };
             Self { state, ctx }
         }
