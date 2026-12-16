@@ -22,9 +22,18 @@ const DEFAULT_ENV_FILE: &str = "\
 #SESSION_BOARD_REMIND_AFTER_SECONDS=180
 # Extra addresses to listen on besides 127.0.0.1, separated by commas or spaces; 0.0.0.0 listens
 # on every IPv4 interface. No authentication: see the README.
+# A tailnet address (Tailscale's 100.x.y.z, from `tailscale ip -4`) can be listed here. That makes
+# the board reachable, with no authentication, by every device in the tailnet. Other services use
+# the 100.64.0.0/10 range too; the board serves any address in it that is listed or that a
+# wildcard covers.
+# Public addresses are refused, even under 0.0.0.0 or ::. Private addresses are not: on a cafe,
+# hotel or office network a wildcard exposes the board to everyone there, so list addresses.
 #SESSION_BOARD_LISTEN_ADDRESSES=
 # Extra host names the board may be opened under, for example a .local name.
 #SESSION_BOARD_HOST_NAMES=
+# WARNING: setting this to 1 lifts the refusal of public addresses and may put the board, with no
+# authentication, on the internet. Leave it unset unless you mean to do that.
+#SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES=
 ";
 
 /// Writes the board service's unit, and creates its environment file when there is none.

@@ -25,7 +25,9 @@ says so, naming the service: tell the user then. The user opens the board with t
 
 The board has no authentication. Anyone who can reach it can read every board and act on it: any
 process on this machine, any agent in a cage, and anyone on a network the board has been configured
-to listen on. Never put secrets, tokens or passwords on the board.
+to listen on. Public addresses are refused unless the user explicitly allows them, but listening on a
+tailnet (Tailscale) address opens the board to every device in that tailnet. Never put secrets,
+tokens or passwords on the board.
 
 ## Commands
 
