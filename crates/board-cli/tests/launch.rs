@@ -351,10 +351,13 @@ fn the_control_socket_directory_is_private_and_the_socket_goes_away_at_exit() {
     let metadata = fs::symlink_metadata(&socket).expect("the control socket");
     assert!(metadata.file_type().is_socket());
     assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+    let lock = sandbox.socket_dir().join("private.lock");
+    assert!(lock.exists());
 
     terminal.write(b"\r");
     assert_eq!(launcher.wait().code(), Some(0));
     assert!(!socket.exists());
+    assert!(!lock.exists());
 }
 
 #[test]

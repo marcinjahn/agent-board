@@ -10,11 +10,17 @@ use std::str::FromStr;
 
 use tokio::net::UnixStream;
 
+mod claim;
+
+pub use claim::{ClaimError, NameClaim};
+
 /// Overrides `XDG_RUNTIME_DIR` as the directory that holds the control sockets' directory.
 pub const RUNTIME_DIR_VARIABLE: &str = "SESSION_BOARD_RUNTIME_DIR";
 const XDG_RUNTIME_DIR_VARIABLE: &str = "XDG_RUNTIME_DIR";
 const SOCKETS_SUBDIRECTORY: &str = "session-board";
 const SOCKET_EXTENSION: &str = "sock";
+const LOCK_EXTENSION: &str = "lock";
+const ERROR_EXTENSION: &str = "error";
 const DIRECTORY_MODE: u32 = 0o700;
 
 /// The directory that holds the control sockets, private to the user.
@@ -77,6 +83,45 @@ impl SocketDirectory {
         self.path.join(format!("{name}.{SOCKET_EXTENSION}"))
     }
 
+    /// `<path>/<name>.lock`, the file whose lock claims the name.
+    #[must_use]
+    pub fn lock_path(&self, name: &SessionName) -> PathBuf {
+        self.path.join(format!("{name}.{LOCK_EXTENSION}"))
+    }
+
+    /// `<path>/<name>.error`, where a launcher that failed leaves its error.
+    #[must_use]
+    pub fn error_path(&self, name: &SessionName) -> PathBuf {
+        self.path.join(format!("{name}.{ERROR_EXTENSION}"))
+    }
+
+    /// The names of the sessions that have a control socket, sorted. Entries that are not
+    /// `<valid name>.sock` are skipped, a socket nothing owns included: telling those apart is
+    /// [`Self::remove_if_leftover`]'s business. A missing directory holds no sessions.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error when the directory cannot be read.
+    pub fn sessions(&self) -> io::Result<Vec<SessionName>> {
+        let entries = match std::fs::read_dir(&self.path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let suffix = format!(".{SOCKET_EXTENSION}");
+        let mut sessions = Vec::new();
+        for entry in entries {
+            let file_name = entry?.file_name();
+            let session = file_name
+                .to_str()
+                .and_then(|file_name| file_name.strip_suffix(&suffix))
+                .and_then(|name| name.parse().ok());
+            sessions.extend(session);
+        }
+        sessions.sort();
+        Ok(sessions)
+    }
+
     /// Connects to the control socket of session `name`.
     pub(crate) async fn connect(&self, name: &SessionName) -> io::Result<UnixStream> {
         UnixStream::connect(self.socket_path(name)).await
@@ -90,7 +135,10 @@ pub enum SocketDirectoryError {
 }
 
 /// The name of a controllable session, safe to use as a file name.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(try_from = "String", into = "String")]
 pub struct SessionName(String);
 
 const MAX_NAME_LENGTH: usize = 64;
@@ -122,6 +170,20 @@ impl FromStr for SessionName {
             return Err(InvalidSessionName::InvalidStart);
         }
         Ok(Self(name.to_owned()))
+    }
+}
+
+impl TryFrom<String> for SessionName {
+    type Error = InvalidSessionName;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        name.parse()
+    }
+}
+
+impl From<SessionName> for String {
+    fn from(name: SessionName) -> Self {
+        name.0
     }
 }
 
@@ -273,6 +335,77 @@ mod tests {
         let result = directory.ensure();
 
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotADirectory);
+    }
+
+    #[test]
+    fn the_lock_and_error_paths_sit_next_to_the_socket() {
+        let lookup = lookup_in(&[(RUNTIME_DIR_VARIABLE, "/tmp/board")]);
+        let directory = SocketDirectory::from_lookup(lookup).unwrap();
+        let name: SessionName = "work-1".parse().unwrap();
+
+        assert_eq!(
+            directory.lock_path(&name),
+            Path::new("/tmp/board/session-board/work-1.lock")
+        );
+        assert_eq!(
+            directory.error_path(&name),
+            Path::new("/tmp/board/session-board/work-1.error")
+        );
+    }
+
+    #[test]
+    fn the_sessions_are_the_valid_names_of_the_socket_entries_sorted() {
+        let runtime = tempfile::tempdir().unwrap();
+        let directory = SocketDirectory {
+            path: runtime.path().to_owned(),
+        };
+        let files = [
+            "b.sock",
+            "a.sock",
+            "B.sock",
+            "a.lock",
+            "a.error",
+            "c.lock",
+            ".d.sock",
+            ".a.error.123",
+            "-e.sock",
+            "two words.sock",
+            ".sock",
+            "sock",
+            "f.sock.bak",
+            "g.SOCK",
+            "h.sock",
+        ];
+        for file in files {
+            std::fs::write(runtime.path().join(file), b"").unwrap();
+        }
+
+        let sessions = directory.sessions().unwrap();
+
+        let names: Vec<_> = sessions.iter().map(SessionName::as_str).collect();
+        assert_eq!(names, ["B", "a", "b", "h"]);
+    }
+
+    #[test]
+    fn a_missing_directory_has_no_sessions() {
+        let runtime = tempfile::tempdir().unwrap();
+        let directory = SocketDirectory {
+            path: runtime.path().join("missing"),
+        };
+
+        assert_eq!(directory.sessions().unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn a_session_name_is_written_and_read_as_text_and_checked_on_reading() {
+        let name: SessionName = "work-1".parse().unwrap();
+
+        let json = serde_json::to_string(&name).unwrap();
+        let back: SessionName = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(json, "\"work-1\"");
+        assert_eq!(back, name);
+        assert!(serde_json::from_str::<SessionName>("\"../x\"").is_err());
     }
 
     #[test]

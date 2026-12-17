@@ -2,6 +2,7 @@
 
 pub mod attach;
 pub mod client;
+pub mod error_file;
 pub mod host;
 pub mod ledger;
 pub mod protocol;
