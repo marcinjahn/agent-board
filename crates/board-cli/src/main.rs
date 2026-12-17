@@ -4,6 +4,7 @@ use std::env;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use board_cli::cage;
 use board_cli::commands::{self, ClientCommand, Command, Failure, session_host};
 use board_cli::context::Context;
 use board_cli::install::{self, InstallContext};
@@ -70,7 +71,7 @@ fn report(failure: &Failure) -> ExitCode {
 }
 
 fn run_install() -> anyhow::Result<()> {
-    let in_cage = env::var_os("AGENT_CAGE").is_some_and(|value| !value.is_empty());
+    let in_cage = cage::in_this_cage();
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(Into::into);

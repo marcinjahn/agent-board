@@ -16,6 +16,7 @@ use board_session_host::pty;
 use board_session_host::resize;
 use board_session_host::socket_dir::{SessionName, SocketDirectory, SocketDirectoryError};
 
+use crate::cage;
 use crate::commands::Failure;
 
 /// The exit status of a shell for a program that is not found.
@@ -164,13 +165,8 @@ fn trampoline_exit_code(error: &io::Error) -> u8 {
     }
 }
 
-/// Whether `lookup` says the process runs inside an agent cage.
-fn in_cage(lookup: impl Fn(&str) -> Option<OsString>) -> bool {
-    lookup("AGENT_CAGE").is_some_and(|value| !value.is_empty())
-}
-
 fn refuse_in_cage(command: &str, reason: &str) -> Result<(), Failure> {
-    if in_cage(|name| env::var_os(name)) {
+    if cage::in_this_cage() {
         return Err(Failure::new(format!(
             "{command} runs on the host, not inside a cage: {reason}; run it in a terminal on the \
              host"
@@ -195,24 +191,6 @@ fn session_name(command: &str, name: &str) -> Result<SessionName, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn lookup_of(value: Option<&'static str>) -> impl Fn(&str) -> Option<OsString> {
-        move |name| {
-            assert_eq!(name, "AGENT_CAGE");
-            value.map(OsString::from)
-        }
-    }
-
-    #[test]
-    fn a_set_agent_cage_variable_means_a_cage() {
-        assert!(in_cage(lookup_of(Some("1"))));
-    }
-
-    #[test]
-    fn an_empty_or_unset_agent_cage_variable_means_the_host() {
-        assert!(!in_cage(lookup_of(Some(""))));
-        assert!(!in_cage(lookup_of(None)));
-    }
 
     #[test]
     fn the_host_location_runs_claude_and_the_cage_location_runs_claude_cage() {

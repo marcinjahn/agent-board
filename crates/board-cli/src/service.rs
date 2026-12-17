@@ -8,10 +8,11 @@ use std::process::{Command, Stdio};
 
 use board_core::config;
 
+use crate::cage;
+
 pub const DEFAULT_SERVICE: &str = "session-board.service";
 pub const SERVICE_VARIABLE: &str = "SESSION_BOARD_SERVICE";
 
-const CAGE_VARIABLE: &str = "AGENT_CAGE";
 const SERVICE_SUFFIX: &str = ".service";
 
 #[derive(Debug, thiserror::Error)]
@@ -107,7 +108,7 @@ impl ServerControl {
             .map(|name| Service::parse(&name))
             .transpose()?
             .unwrap_or_default();
-        if get(CAGE_VARIABLE).is_some() {
+        if cage::in_cage(&lookup) {
             Ok(Self::Cage(service))
         } else {
             Ok(Self::Unit(service))
@@ -258,6 +259,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::cage::CAGE_VARIABLE;
 
     fn control(variables: &[(&str, &str)]) -> ServerControl {
         let variables: HashMap<String, String> = variables

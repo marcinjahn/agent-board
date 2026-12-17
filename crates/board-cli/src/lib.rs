@@ -1,6 +1,7 @@
 //! Command-line interface of the session board.
 
 pub mod availability;
+pub mod cage;
 pub mod checkout;
 pub mod client;
 pub mod commands;

@@ -13,6 +13,7 @@ use board_core::time::format_seconds;
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
+use crate::cage;
 use crate::commands::Failure;
 use crate::context::Context;
 use crate::procfs;
@@ -35,7 +36,7 @@ const NO_HOST_PID: &str = "session-board: this cage was started by an agent-cage
 /// cage hands in its launcher's pid. A cage that does not has no terminal pid, which is printed.
 #[must_use]
 pub fn terminal_pid() -> Option<String> {
-    if env_text("AGENT_CAGE").is_none() {
+    if !cage::in_this_cage() {
         return session_leader_of_terminal()
             .or_else(|| env_text("CLAUDE_PID"))
             .or_else(|| procfs::parent(process::id()).map(|pid| pid.to_string()));
