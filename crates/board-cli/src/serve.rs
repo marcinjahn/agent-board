@@ -122,7 +122,7 @@ async fn serve(config: Config) -> Result<(), ServeError> {
     }
 
     if let Some(background) = background {
-        // A reminder task that panicked has reported that already.
+        // A background task that panicked has reported that already.
         let _ = background.await;
     }
     Ok(())

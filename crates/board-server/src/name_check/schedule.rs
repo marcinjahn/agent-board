@@ -30,10 +30,6 @@ struct CheckResult {
 }
 
 /// The name check as a request sees it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no endpoint reports the name check yet")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NameCheckStatus {
     /// No result for the current addresses yet.
@@ -41,10 +37,6 @@ pub(crate) enum NameCheckStatus {
     Done(NameCheckOutcome),
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no endpoint reports the name check yet")
-)]
 impl NameCheckStatus {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -87,10 +79,6 @@ impl NameCheck {
     /// The last result if it was found for exactly `sources`, without waiting for the network.
     /// The background loop is woken to check again when there is no such result or it is older
     /// than the maximum age; with no sources there is nothing to check.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no endpoint reports the name check yet")
-    )]
     pub(crate) fn status(&self, sources: &[Ipv4Addr]) -> NameCheckStatus {
         if sources.is_empty() {
             return NameCheckStatus::Pending;
