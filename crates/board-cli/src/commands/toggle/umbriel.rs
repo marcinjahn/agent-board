@@ -118,16 +118,6 @@ impl Umbriel {
         self.run(&args, Stdio::inherit()).map(drop)
     }
 
-    /// Waits until the window manager has applied what was asked of it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`UmbrielError`] when `umbriel settle` fails.
-    pub fn settle(&self) -> Result<(), UmbrielError> {
-        self.run(&[OsString::from("settle")], Stdio::inherit())
-            .map(drop)
-    }
-
     fn json(&self, subcommand: &str) -> Result<Value, UmbrielError> {
         let args = [subcommand, "--json"].map(OsString::from);
         let stdout = self.run(&args, Stdio::inherit())?;
@@ -209,7 +199,12 @@ pub(super) mod test_support {
                  dir=$(dirname \"$0\")\n\
                  echo \"$*\" >>\"$dir/calls\"\n\
                  [ -f \"$dir/$1.fail\" ] && exit 3\n\
-                 [ -f \"$dir/$1.out\" ] && cat \"$dir/$1.out\"\n\
+                 if [ -f \"$dir/$1.later\" ] && [ -f \"$dir/$1.asked\" ]; then\n\
+                 cat \"$dir/$1.later\"\n\
+                 elif [ -f \"$dir/$1.out\" ]; then\n\
+                 cat \"$dir/$1.out\"\n\
+                 fi\n\
+                 touch \"$dir/$1.asked\"\n\
                  exit 0\n",
             )
             .expect("stub is written");
@@ -221,6 +216,13 @@ pub(super) mod test_support {
         /// Makes `umbriel <subcommand> ...` print `stdout`.
         pub fn reply(self, subcommand: &str, stdout: &str) -> Self {
             fs::write(self.dir.path().join(format!("{subcommand}.out")), stdout)
+                .expect("reply is written");
+            self
+        }
+
+        /// Makes every `umbriel <subcommand> ...` after the first print `stdout` instead.
+        pub fn reply_after_first(self, subcommand: &str, stdout: &str) -> Self {
+            fs::write(self.dir.path().join(format!("{subcommand}.later")), stdout)
                 .expect("reply is written");
             self
         }
@@ -298,8 +300,7 @@ mod tests {
             .failing("windows")
             .failing("outputs")
             .failing("config")
-            .failing("msg")
-            .failing("settle");
+            .failing("msg");
         let umbriel = stub.client();
 
         assert!(matches!(
@@ -322,7 +323,6 @@ mod tests {
             umbriel.msg(["window-close", "w1"]),
             Err(UmbrielError::Failed { .. })
         ));
-        assert!(matches!(umbriel.settle(), Err(UmbrielError::Failed { .. })));
     }
 
     #[test]
@@ -407,20 +407,13 @@ mod tests {
     }
 
     #[test]
-    fn messages_and_settling_discard_their_output() {
-        let stub = StubUmbriel::new()
-            .reply("msg", "noise\n")
-            .reply("settle", "noise\n");
-        let umbriel = stub.client();
+    fn a_message_discards_its_output() {
+        let stub = StubUmbriel::new().reply("msg", "noise\n");
 
-        umbriel
+        stub.client()
             .msg(["window-set-primary-extent", "0.6"])
             .expect("msg succeeds");
-        umbriel.settle().expect("settle succeeds");
 
-        assert_eq!(
-            stub.calls(),
-            ["msg window-set-primary-extent 0.6", "settle"]
-        );
+        assert_eq!(stub.calls(), ["msg window-set-primary-extent 0.6"]);
     }
 }

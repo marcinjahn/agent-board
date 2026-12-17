@@ -157,7 +157,7 @@ impl Desktop {
     fn umbriel_requests(&self) -> Vec<String> {
         self.log("umbriel.log")
             .into_iter()
-            .filter(|call| call.starts_with("msg ") || call == "settle")
+            .filter(|call| call.starts_with("msg "))
             .collect()
     }
 
@@ -212,11 +212,7 @@ fn toggle_narrows_the_terminal_and_opens_the_board_in_the_boards_own_browser() {
     assert!(output.success(), "{output:?}");
     assert_eq!(
         desktop.umbriel_requests(),
-        [
-            "msg window-focus w1",
-            "msg window-set-primary-extent 0.75",
-            "settle"
-        ]
+        ["msg window-focus w1", "msg window-set-primary-extent 0.75"]
     );
     let note = fs::read_to_string(desktop.note_path("w1")).expect("a note");
     assert_eq!(note, "{\n  \"extent\": 0.5\n}\n");
@@ -272,8 +268,7 @@ fn toggle_closes_the_boards_and_gives_the_terminal_its_width_back() {
         [
             "msg window-close b1",
             "msg window-focus w1",
-            "msg window-set-primary-extent 0.5",
-            "settle"
+            "msg window-set-primary-extent 0.5"
         ]
     );
     assert!(!desktop.note_path("w1").exists());

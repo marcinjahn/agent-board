@@ -7,7 +7,8 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 
@@ -18,6 +19,9 @@ use super::umbriel::{Umbriel, UmbrielError, jq_text};
 const TERMINAL_EXTENT: f64 = 0.75;
 const NOTE_MAX_AGE_DAYS: u64 = 30;
 const DAY: Duration = Duration::from_hours(24);
+/// How long a window gets to redraw at the size it was asked to take.
+const RESIZE_DEADLINE: Duration = Duration::from_secs(1);
+const RESIZE_POLL: Duration = Duration::from_millis(15);
 
 #[derive(Debug, thiserror::Error)]
 pub enum LayoutError {
@@ -51,11 +55,50 @@ fn layout_file(state_dir: &Path, id: &str) -> PathBuf {
 /// Umbriel resizes only the focused window, so sizing a window focuses it first.
 fn set_extent(umbriel: &Umbriel, id: &str, extent: &str) -> Result<(), UmbrielError> {
     umbriel.msg(["window-focus", id])?;
-    umbriel.msg(["window-set-primary-extent", extent])?;
-    umbriel.settle()
+    umbriel.msg(["window-set-primary-extent", extent])
 }
 
-/// The extent a window had when it was `width` pixels wide on `output`.
+fn window_width(umbriel: &Umbriel, id: &str) -> Result<f64, LayoutError> {
+    first_matching(&umbriel.windows()?, |window| {
+        jq_text(window.get("id").unwrap_or(&Value::Null)) == id
+    })
+    .and_then(|window| window.get("w")?.as_f64())
+    .ok_or_else(|| LayoutError::NotMeasurable {
+        window: id.to_owned(),
+        what: "its width",
+    })
+}
+
+/// The width of a window that was `before` pixels wide, once it has taken the size it was since
+/// asked to take.
+///
+/// Umbriel reports the width a window last drew itself at, which trails a resize until the
+/// window redraws. The window has caught up when its width has left `before` and stopped
+/// changing. A window still `before` pixels wide after `deadline` was asked for the width it
+/// already had.
+fn width_after_resize(
+    umbriel: &Umbriel,
+    id: &str,
+    before: f64,
+    deadline: Duration,
+) -> Result<f64, LayoutError> {
+    let same = |a: f64, b: f64| (a - b).abs() < 0.5;
+    let give_up = Instant::now() + deadline;
+    let mut width = window_width(umbriel, id)?;
+    while Instant::now() < give_up {
+        sleep(RESIZE_POLL);
+        let next = window_width(umbriel, id)?;
+        let caught_up = same(next, width) && !same(next, before);
+        width = next;
+        if caught_up {
+            break;
+        }
+    }
+    Ok(width)
+}
+
+/// The extent a window had when it was `width` pixels wide on `output`, before it was resized to
+/// [`TERMINAL_EXTENT`].
 ///
 /// Umbriel reports a window's width in pixels but takes it as a fraction of the strip, and the
 /// two differ by the gap and border around the window. That difference is read off the window
@@ -72,11 +115,7 @@ fn extent_at_width(
     };
     let gap: f64 = serde_json::from_str(&umbriel.config_get("layout.gap")?)
         .map_err(|_| not_measurable("layout.gap"))?;
-    let now = first_matching(&umbriel.windows()?, |window| {
-        jq_text(window.get("id").unwrap_or(&Value::Null)) == id
-    })
-    .and_then(|window| window.get("w")?.as_f64())
-    .ok_or_else(|| not_measurable("its width"))?;
+    let now = width_after_resize(umbriel, id, width, RESIZE_DEADLINE)?;
     let usable = first_matching(&umbriel.outputs()?, |candidate| {
         candidate.get("name").and_then(Value::as_str) == Some(output)
     })
@@ -295,8 +334,36 @@ mod tests {
         assert!((extent - 0.593_75).abs() < f64::EPSILON, "{extent}");
         assert_eq!(
             stub.calls(),
-            ["config get layout.gap", "windows --json", "outputs --json"]
+            [
+                "config get layout.gap",
+                "windows --json",
+                "windows --json",
+                "outputs --json"
+            ]
         );
+    }
+
+    #[test]
+    fn a_window_that_has_not_redrawn_yet_is_waited_for() {
+        let stub = StubUmbriel::new()
+            .reply("windows", r#"[{"id": "w1", "w": 600}]"#)
+            .reply_after_first("windows", r#"[{"id": "w1", "w": 900}]"#);
+
+        let width = width_after_resize(&stub.client(), "w1", 600.0, Duration::from_secs(10))
+            .expect("measured");
+
+        assert!((width - 900.0).abs() < f64::EPSILON, "{width}");
+        assert_eq!(stub.calls().len(), 3, "the new width is seen twice");
+    }
+
+    #[test]
+    fn a_window_that_keeps_its_width_is_measured_at_it() {
+        let stub = StubUmbriel::new().reply("windows", r#"[{"id": "w1", "w": 600}]"#);
+
+        let width = width_after_resize(&stub.client(), "w1", 600.0, Duration::from_millis(40))
+            .expect("measured");
+
+        assert!((width - 600.0).abs() < f64::EPSILON, "{width}");
     }
 
     #[test]
@@ -327,12 +394,8 @@ mod tests {
         make_room_beside(&stub.client(), state.path(), "w1", &[tiled("w1")]).expect("room is made");
 
         assert_eq!(
-            stub.calls()[..3],
-            [
-                "msg window-focus w1",
-                "msg window-set-primary-extent 0.75",
-                "settle"
-            ]
+            stub.calls()[..2],
+            ["msg window-focus w1", "msg window-set-primary-extent 0.75"]
         );
         assert_eq!(note_text(&state, "w1"), "{\n  \"extent\": 0.59375\n}\n");
     }
@@ -347,7 +410,7 @@ mod tests {
         make_room_beside(&stub.client(), state.path(), "w1", &[window]).expect("room is made");
 
         assert_eq!(note_text(&state, "w1"), "{\"maximized\": true}\n");
-        assert_eq!(stub.calls().len(), 3, "nothing is measured");
+        assert_eq!(stub.calls().len(), 2, "nothing is measured");
     }
 
     #[test]
@@ -386,7 +449,7 @@ mod tests {
         assert_eq!(note_text(&state, "w1"), "{\"extent\": 0.5}\n");
         assert_eq!(
             stub.calls().len(),
-            3,
+            2,
             "the terminal is narrowed all the same"
         );
     }
@@ -453,10 +516,8 @@ mod tests {
             [
                 "msg window-focus w1",
                 "msg window-set-primary-extent 0.59375",
-                "settle",
                 "msg window-focus w2",
                 "msg window-set-primary-extent 1",
-                "settle",
                 "msg window-focus w4",
                 "msg window-toggle-maximize",
                 "msg window-focus w5",
