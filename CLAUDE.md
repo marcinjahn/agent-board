@@ -31,9 +31,9 @@ cargo deny check advisories bans licenses sources
 ## Lints
 
 - `unsafe_code` is forbidden, and clippy `pedantic` is on, which `-D warnings` turns into errors.
-- `unwrap` and `expect` are denied. `clippy.toml` allows them inside tests, but not in the helper
-  modules of integration tests (`crates/*/tests/common/mod.rs`), which need
-  `#![allow(clippy::expect_used, reason = "...")]`.
+- `unwrap` and `expect` are denied. `clippy.toml` allows them only inside `#[test]` functions
+  and `#[cfg(test)]` code, so an integration test file whose helpers use them starts with
+  `#![allow(clippy::expect_used, reason = "...")]`, as most files under `crates/*/tests/` do.
 - `rust-toolchain.toml` and `rust-version` in `Cargo.toml` pin the same version; change them together.
 
 ## Page and assets
