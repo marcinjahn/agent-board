@@ -6,17 +6,17 @@ use std::time::Duration;
 
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
-use tokio::runtime::Builder;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::mpsc;
 
+use crate::client::{self, ClientError, Connection};
 use crate::ledger::ModeLedger;
-use crate::protocol::{self, Hello, Message, ProtocolError, Role};
-use crate::socket_dir::{ConnectFailure, SessionName, SocketDirectory};
+use crate::protocol::{self, Message, ProtocolError, Role};
+use crate::socket_dir::{SessionName, SocketDirectory};
 use crate::terminal::{self, RawMode, TerminalEvent, TerminalLink};
 
-/// How long the session host has to answer the handshake and, after it, to send the first message.
-const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the session host has to send the snapshot, or the refusal, after the handshake.
+const JOIN_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the terminal has to take the bytes that return it to default modes.
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 /// How many messages the reader of the control socket runs ahead of the relay.
@@ -44,47 +44,25 @@ pub fn attach(options: AttachOptions) -> Result<u8, AttachError> {
     let AttachOptions { socket_dir, name } = options;
     require_terminals(&io::stdin(), &io::stdout())?;
 
-    let runtime = Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|source| AttachError::Connect {
-            name: name.clone(),
-            source,
-        })?;
-    let result = runtime.block_on(async {
-        let stream = socket_dir
-            .connect(&name)
-            .await
-            .map_err(|failure| connect_error(&name, failure))?;
+    client::run(async {
+        let Connection { stream, .. } =
+            client::connect(&socket_dir, &name, Role::DesktopViewer).await?;
         join(stream, rustix::stdio::stdin(), rustix::stdio::stdout()).await
-    });
-    runtime.shutdown_background();
-    result
+    })
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum AttachError {
-    #[error("attach needs a terminal on its standard input and output")]
+    #[error("needs a terminal on its standard input and output")]
     NotATerminal,
-    #[error("there is no session named {0}")]
-    NoSuchSession(SessionName),
-    #[error("nothing answers on the control socket of session {0}")]
-    NotAnswering(SessionName),
     #[error("{0}")]
     Refused(String),
-    #[error("the session host did not answer in time")]
-    Timeout,
-    #[error(transparent)]
-    Protocol(#[from] ProtocolError),
     #[error("the session host went away")]
     SessionHostGone,
     #[error("the terminal: {0}")]
     Terminal(io::Error),
-    #[error("cannot reach session {name}: {source}")]
-    Connect {
-        name: SessionName,
-        source: io::Error,
-    },
+    #[error(transparent)]
+    Client(#[from] ClientError),
 }
 
 fn require_terminals(input: &impl IsTerminal, output: &impl IsTerminal) -> Result<(), AttachError> {
@@ -95,46 +73,19 @@ fn require_terminals(input: &impl IsTerminal, output: &impl IsTerminal) -> Resul
     }
 }
 
-fn connect_error(name: &SessionName, failure: ConnectFailure) -> AttachError {
-    match failure {
-        ConnectFailure::NoSuchSession => AttachError::NoSuchSession(name.clone()),
-        ConnectFailure::NotAnswering => AttachError::NotAnswering(name.clone()),
-        ConnectFailure::Other(source) => AttachError::Connect {
-            name: name.clone(),
-            source,
-        },
-    }
-}
-
-/// Performs the handshake on `stream`, takes the terminal on `input` and `output` over once the
-/// session host has accepted the viewer, and relays until the viewer leaves.
+/// Takes the terminal on `input` and `output` over once the session host has sent the snapshot,
+/// and relays until the viewer leaves. `stream` is a connection whose handshake is done.
 async fn join(
     mut stream: UnixStream,
     input: BorrowedFd<'_>,
     output: BorrowedFd<'_>,
 ) -> Result<u8, AttachError> {
-    tokio::time::timeout(
-        REPLY_TIMEOUT,
-        protocol::open(&mut stream, &Hello::new(Role::DesktopViewer)),
-    )
-    .await
-    .map_err(|_| AttachError::Timeout)??;
-
-    let first = tokio::time::timeout(REPLY_TIMEOUT, protocol::read_message(&mut stream))
+    let snapshot = tokio::time::timeout(JOIN_TIMEOUT, first_snapshot(&mut stream))
         .await
-        .map_err(|_| AttachError::Timeout)??;
-    let modes = match first {
-        Some(Message::Modes(modes)) => modes,
-        Some(Message::Refused { reason }) => return Err(AttachError::Refused(reason)),
-        Some(Message::Exit { exit_code }) => return Ok(exit_code),
-        Some(_) => {
-            return Err(ProtocolError::Io(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the session host did not start with the modes",
-            ))
-            .into());
-        }
-        None => return Err(AttachError::SessionHostGone),
+        .map_err(|_| ClientError::Timeout)??;
+    let snapshot = match snapshot {
+        Welcome::Snapshot(snapshot) => snapshot,
+        Welcome::Exit(exit_code) => return Ok(exit_code),
     };
 
     // Signals are taken before the terminal is changed, so that none can end the process with the
@@ -152,7 +103,7 @@ async fn join(
         ledger: ModeLedger::new(),
     };
 
-    let departure = viewer.relay(modes).await;
+    let departure = viewer.relay(snapshot).await;
 
     let restored = if departure.restores_terminal() {
         viewer.leave(&raw).await
@@ -162,6 +113,30 @@ async fn join(
     departure
         .into_result()
         .and_then(|exit_code| restored.map(|()| exit_code))
+}
+
+/// What the session host first sends a joining viewer that matters.
+enum Welcome {
+    Snapshot(Vec<u8>),
+    /// The program ended before the viewer joined.
+    Exit(u8),
+}
+
+/// Reads until the snapshot, a refusal or the end of the program, ignoring everything before it:
+/// the session information, the size, and messages of a type this build does not know.
+async fn first_snapshot(stream: &mut UnixStream) -> Result<Welcome, AttachError> {
+    loop {
+        match protocol::read_message(stream)
+            .await
+            .map_err(ClientError::from)?
+        {
+            Some(Message::Snapshot(snapshot)) => return Ok(Welcome::Snapshot(snapshot)),
+            Some(Message::Refused { reason }) => return Err(AttachError::Refused(reason)),
+            Some(Message::Exit { exit_code }) => return Ok(Welcome::Exit(exit_code)),
+            Some(_) => {}
+            None => return Err(AttachError::SessionHostGone),
+        }
+    }
 }
 
 /// Why the viewer left.
@@ -188,7 +163,7 @@ impl Departure {
             Self::Signal(kind) => Ok(signal_exit_code(kind)),
             Self::HungUp => Ok(signal_exit_code(SignalKind::hangup())),
             Self::SessionHostGone => Err(AttachError::SessionHostGone),
-            Self::ProtocolFailed(error) => Err(AttachError::Protocol(error)),
+            Self::ProtocolFailed(error) => Err(ClientError::Protocol(error).into()),
         }
     }
 }
@@ -208,10 +183,10 @@ struct Viewer<'fd> {
 }
 
 impl Viewer<'_> {
-    /// Brings the terminal into the program's modes, announces its size and relays both ways.
-    async fn relay(&mut self, modes: Vec<u8>) -> Departure {
-        self.ledger.feed(&modes);
-        if self.terminal.write(modes).await.is_err() {
+    /// Brings the terminal to the session's state, announces its size and relays both ways.
+    async fn relay(&mut self, snapshot: Vec<u8>) -> Departure {
+        self.ledger.feed(&snapshot);
+        if self.terminal.write(snapshot).await.is_err() {
             return Departure::HungUp;
         }
         self.send_size().await;
@@ -271,7 +246,7 @@ impl Viewer<'_> {
 
     async fn send_size(&mut self) {
         if let Ok(size) = terminal::window_size(self.input) {
-            self.send(Message::Size(size)).await;
+            self.send(Message::ViewerSize(size)).await;
         }
     }
 
@@ -366,8 +341,11 @@ mod tests {
     use rustix::fs::{Mode, OFlags};
     use rustix::termios::Termios;
 
+    use tokio::io::AsyncWriteExt;
+
     use super::*;
     use crate::Size;
+    use crate::protocol::{SessionInfo, SessionLocation};
     use crate::pty::Pty;
 
     const PATIENCE: Duration = Duration::from_secs(10);
@@ -409,15 +387,17 @@ mod tests {
         }
     }
 
-    fn same_settings(left: &Termios, right: &Termios) -> bool {
-        format!("{left:?}") == format!("{right:?}")
+    /// A frame of a message type no version defines.
+    fn frame(message_type: u16, payload: &[u8]) -> Vec<u8> {
+        let length = u32::try_from(payload.len() + 2).unwrap();
+        let mut frame = length.to_be_bytes().to_vec();
+        frame.extend_from_slice(&message_type.to_be_bytes());
+        frame.extend_from_slice(payload);
+        frame
     }
 
-    async fn accept_viewer(host: &mut UnixStream) {
-        let opened = protocol::accept(host, &Hello::new(Role::SessionHost))
-            .await
-            .unwrap();
-        assert_eq!(opened.peer, Hello::new(Role::DesktopViewer));
+    fn same_settings(left: &Termios, right: &Termios) -> bool {
+        format!("{left:?}") == format!("{right:?}")
     }
 
     async fn next_message(host: &mut UnixStream) -> Message {
@@ -473,27 +453,10 @@ mod tests {
         ));
         assert!(matches!(
             failed.into_result(),
-            Err(AttachError::Protocol(ProtocolError::TruncatedFrame))
+            Err(AttachError::Client(ClientError::Protocol(
+                ProtocolError::TruncatedFrame
+            )))
         ));
-    }
-
-    #[test]
-    fn connect_failures_map_to_the_errors_that_name_the_session() {
-        let name: SessionName = "work".parse().unwrap();
-
-        let missing = connect_error(&name, ConnectFailure::NoSuchSession);
-        let silent = connect_error(&name, ConnectFailure::NotAnswering);
-        let other = connect_error(
-            &name,
-            ConnectFailure::Other(io::ErrorKind::PermissionDenied.into()),
-        );
-
-        assert!(matches!(missing, AttachError::NoSuchSession(missing) if missing == name));
-        assert!(matches!(silent, AttachError::NotAnswering(silent) if silent == name));
-        assert_eq!(
-            other.to_string(),
-            "cannot reach session work: permission denied"
-        );
     }
 
     #[test]
@@ -506,7 +469,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_joined_viewer_replays_the_modes_announces_its_size_and_relays_both_ways() {
+    async fn a_joined_viewer_applies_the_snapshot_announces_its_size_and_relays_both_ways() {
         let terminal = TestTerminal::open();
         let before = terminal.settings();
         let (viewer, mut host) = UnixStream::pair().unwrap();
@@ -516,11 +479,13 @@ mod tests {
         assert_ne!(reset, Vec::<u8>::new());
 
         let host = async {
-            accept_viewer(&mut host).await;
-            protocol::write_message(&mut host, &Message::Modes(ALTERNATE_SCREEN.to_vec()))
+            protocol::write_message(&mut host, &Message::Snapshot(ALTERNATE_SCREEN.to_vec()))
                 .await
                 .unwrap();
-            assert_eq!(next_message(&mut host).await, Message::Size(TERMINAL_SIZE));
+            assert_eq!(
+                next_message(&mut host).await,
+                Message::ViewerSize(TERMINAL_SIZE)
+            );
             terminal.master().write_all(b"ls\r").unwrap();
             assert_eq!(
                 next_message(&mut host).await,
@@ -546,13 +511,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn everything_before_the_snapshot_is_ignored() {
+        let terminal = TestTerminal::open();
+        let (viewer, mut host) = UnixStream::pair().unwrap();
+        let before_the_snapshot = [
+            Message::SessionInfo(SessionInfo {
+                name: "work".to_owned(),
+                location: SessionLocation::Host,
+                directory: "/".to_owned(),
+                program_pid: 1,
+                session_host_pids: vec![2],
+                size: TERMINAL_SIZE,
+                viewers: Vec::new(),
+                size_owner: None,
+            }),
+            Message::Size(TERMINAL_SIZE),
+            Message::Responder { responder: false },
+        ];
+
+        let host = async {
+            for message in &before_the_snapshot {
+                protocol::write_message(&mut host, message).await.unwrap();
+            }
+            host.write_all(&frame(999, b"from a later version"))
+                .await
+                .unwrap();
+            protocol::write_message(&mut host, &Message::Snapshot(ALTERNATE_SCREEN.to_vec()))
+                .await
+                .unwrap();
+            next_message(&mut host).await;
+            protocol::write_message(&mut host, &Message::Exit { exit_code: 0 })
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(terminal.join(viewer), host);
+
+        assert_eq!(result.unwrap(), 0);
+        let mut written = vec![0; ALTERNATE_SCREEN.len()];
+        terminal.master().read_exact(&mut written).unwrap();
+        assert_eq!(written, ALTERNATE_SCREEN);
+    }
+
+    #[tokio::test]
+    async fn a_program_that_ended_before_the_snapshot_leaves_with_its_exit_code() {
+        let terminal = TestTerminal::open();
+        let before = terminal.settings();
+        let (viewer, mut host) = UnixStream::pair().unwrap();
+
+        let host = async {
+            protocol::write_message(&mut host, &Message::Exit { exit_code: 4 })
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(terminal.join(viewer), host);
+
+        assert_eq!(result.unwrap(), 4);
+        assert!(same_settings(&terminal.settings(), &before));
+    }
+
+    #[tokio::test]
+    async fn a_session_host_that_closes_before_the_snapshot_is_gone() {
+        let terminal = TestTerminal::open();
+        let (viewer, host) = UnixStream::pair().unwrap();
+        drop(host);
+
+        let result = terminal.join(viewer).await;
+
+        assert!(matches!(result, Err(AttachError::SessionHostGone)));
+    }
+
+    #[tokio::test]
     async fn a_refused_join_leaves_the_terminal_untouched() {
         let terminal = TestTerminal::open();
         let before = terminal.settings();
         let (viewer, mut host) = UnixStream::pair().unwrap();
 
         let host = async {
-            accept_viewer(&mut host).await;
             let refused = Message::Refused {
                 reason: "another viewer is attached".to_owned(),
             };
@@ -574,8 +608,7 @@ mod tests {
         let (viewer, mut host) = UnixStream::pair().unwrap();
 
         let host = async {
-            accept_viewer(&mut host).await;
-            protocol::write_message(&mut host, &Message::Modes(Vec::new()))
+            protocol::write_message(&mut host, &Message::Snapshot(Vec::new()))
                 .await
                 .unwrap();
             next_message(&mut host).await;
@@ -594,8 +627,7 @@ mod tests {
         let (viewer, mut host) = UnixStream::pair().unwrap();
 
         let host = async {
-            accept_viewer(&mut host).await;
-            protocol::write_message(&mut host, &Message::Modes(Vec::new()))
+            protocol::write_message(&mut host, &Message::Snapshot(Vec::new()))
                 .await
                 .unwrap();
             next_message(&mut host).await;

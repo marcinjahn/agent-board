@@ -23,7 +23,6 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use board_session_host::protocol::SizeChange;
 use clap::{Parser, Subcommand};
 
 use crate::context::Context;
@@ -117,13 +116,6 @@ pub enum Command {
     /// Join a controllable session as its desktop viewer
     #[command(hide = true)]
     Attach { name: String },
-    /// Change a controllable session's size
-    #[command(hide = true)]
-    Resize {
-        name: String,
-        #[arg(value_parser = parse_size_change)]
-        change: SizeChange,
-    },
     /// Make a pseudo-terminal the terminal of a program and run it, for the session host
     #[command(hide = true)]
     PtyTrampoline {
@@ -229,15 +221,6 @@ pub enum ClientCommand {
         #[arg(hide = true, allow_hyphen_values = true)]
         _extra: Vec<String>,
     },
-}
-
-fn parse_size_change(value: &str) -> Result<SizeChange, String> {
-    match value {
-        "narrower" => Ok(SizeChange::Narrower),
-        "phone" => Ok(SizeChange::Phone),
-        "restore" => Ok(SizeChange::Restore),
-        _ => Err(format!("{value} is not narrower, phone or restore")),
-    }
 }
 
 /// Reads the command line, whose first element is the program's name.
@@ -601,34 +584,13 @@ mod tests {
     }
 
     #[test]
-    fn attach_and_resize_take_a_session_name() {
+    fn attach_takes_a_session_name() {
         assert_eq!(
             parse_line(&["attach", "work"]).expect("a command"),
             Command::Attach {
                 name: "work".to_owned()
             }
         );
-        for (word, change) in [
-            ("narrower", SizeChange::Narrower),
-            ("phone", SizeChange::Phone),
-            ("restore", SizeChange::Restore),
-        ] {
-            assert_eq!(
-                parse_line(&["resize", "work", word]).expect("a command"),
-                Command::Resize {
-                    name: "work".to_owned(),
-                    change
-                },
-                "{word}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_unknown_resize_change_or_a_missing_argument_is_a_usage_error() {
-        assert_usage_error(&["resize", "work", "wider"]);
-        assert_usage_error(&["resize", "work", "Phone"]);
-        assert_usage_error(&["resize", "work"]);
         assert_usage_error(&["attach"]);
     }
 

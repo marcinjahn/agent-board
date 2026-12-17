@@ -1,41 +1,60 @@
-//! Framing, messages and the version handshake of the control socket.
+//! Framing, messages and the version handshake of the control socket, protocol version 1.
+//!
+//! Version 1 is the first released version: from its release on a change within it only adds, and
+//! anything that cannot be additive is a new version.
 //!
 //! A frame is a 4-byte big-endian length, a 2-byte big-endian message type and the payload. The
 //! length counts the message type and the payload.
 
+use std::fmt;
 use std::io;
+use std::str::FromStr;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::Size;
 
 /// The protocol versions this build speaks.
-pub const SUPPORTED_VERSIONS: &[u16] = &[0];
+pub const SUPPORTED_VERSIONS: &[u16] = &[1];
 /// The longest payload of one frame.
 pub const MAX_PAYLOAD: usize = 1 << 20;
 
 const LENGTH_BYTES: usize = 4;
 const TYPE_BYTES: usize = 2;
 
+// Types 3 and 7 are retired and never reused.
 const HELLO: u16 = 1;
 const REFUSED: u16 = 2;
-const MODES: u16 = 3;
 const OUTPUT: u16 = 4;
 const INPUT: u16 = 5;
 const SIZE: u16 = 6;
-const RESIZE: u16 = 7;
 const EXIT: u16 = 8;
+const SESSION_INFO: u16 = 9;
+const VIEWER_SIZE: u16 = 10;
+const SNAPSHOT: u16 = 11;
+const TAKE_SIZE: u16 = 12;
+const RESPONDER: u16 = 13;
+const RESYNC: u16 = 14;
+const MESSAGE: u16 = 15;
+const JOIN: u16 = 16;
+const DETACH: u16 = 17;
+const DETACHED: u16 = 18;
 
 /// What a peer is to the session host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Role {
     SessionHost,
+    /// Joins the session as a desktop viewer at once.
     DesktopViewer,
+    /// A board server's connection, which becomes a browser viewer when it sends `Join`.
     Server,
+    /// Receives the session information and nothing else.
     Listing,
-    Resize,
+    /// Receives the session information, then makes requests of the session host.
+    Detach,
     /// A role a later version added.
     #[serde(other)]
     Unknown,
@@ -59,32 +78,130 @@ impl Hello {
     }
 }
 
-/// How a `Resize` message asks the session size to change.
+/// Where a controllable session runs, which decides the program it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SizeChange {
-    Narrower,
-    Phone,
-    Restore,
+#[serde(rename_all = "lowercase")]
+pub enum SessionLocation {
+    Host,
+    Cage,
+}
+
+impl SessionLocation {
+    /// The program a session of this location runs.
+    #[must_use]
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Host => "claude",
+            Self::Cage => "claude-cage",
+        }
+    }
+}
+
+impl fmt::Display for SessionLocation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Host => "host",
+            Self::Cage => "cage",
+        })
+    }
+}
+
+impl FromStr for SessionLocation {
+    type Err = InvalidSessionLocation;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "host" => Ok(Self::Host),
+            "cage" => Ok(Self::Cage),
+            _ => Err(InvalidSessionLocation(value.to_owned())),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("the session location is host or cage, not {0}")]
+pub struct InvalidSessionLocation(String);
+
+/// What kind of viewer is attached to a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewerKind {
+    Desktop,
+    Browser,
+}
+
+/// One viewer attached to a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewerInfo {
+    /// Unique for the session's lifetime; the launching terminal has id 0.
+    pub id: u64,
+    pub kind: ViewerKind,
+    /// Whether this is the terminal the session was launched from.
+    pub launching: bool,
+}
+
+/// What a session host tells every connection first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub name: String,
+    pub location: SessionLocation,
+    /// The directory the program was started in, as lossy UTF-8.
+    pub directory: String,
+    /// The process id of the trampoline, which becomes the program.
+    pub program_pid: u32,
+    /// The session host's own process id followed by its ancestors, nearest first, as recorded
+    /// when it started.
+    pub session_host_pids: Vec<u32>,
+    pub size: Size,
+    pub viewers: Vec<ViewerInfo>,
+    /// The id of the viewer whose terminal sets the session size.
+    pub size_owner: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
     Hello(Hello),
+    /// The session host closes the connection after it.
     Refused {
         reason: String,
     },
-    /// The mode ledger's replay for a joining viewer.
-    Modes(Vec<u8>),
     /// The program's output.
     Output(Vec<u8>),
     /// Input for the program.
     Input(Vec<u8>),
+    /// The session size.
     Size(Size),
-    Resize(SizeChange),
-    /// The launcher's exit code.
+    /// The program ended with this status.
     Exit {
         exit_code: u8,
+    },
+    SessionInfo(SessionInfo),
+    /// The size of the sending viewer's own terminal.
+    ViewerSize(Size),
+    /// Bytes that bring a terminal of the session size to the session's current modes and screen.
+    /// A snapshot longer than [`MAX_PAYLOAD`] is sent as several consecutive messages, applied in
+    /// order.
+    Snapshot(Vec<u8>),
+    /// Makes the sending viewer the size owner, at this size.
+    TakeSize(Size),
+    /// Whether the receiving viewer is now the responder.
+    Responder {
+        responder: bool,
+    },
+    /// The receiving viewer's pending output was dropped: it resets its terminal, then applies the
+    /// snapshot that follows.
+    Resync,
+    /// A whole message for the message box.
+    Message {
+        text: String,
+    },
+    /// Makes a server connection a browser viewer.
+    Join,
+    /// Asks the session host to let go of every desktop viewer.
+    Detach,
+    /// How many desktop viewers were let go.
+    Detached {
+        desktop_viewers: u32,
     },
 }
 
@@ -94,14 +211,29 @@ struct RefusedBody {
 }
 
 #[derive(Serialize, Deserialize)]
-struct ResizeBody {
-    change: SizeChange,
-}
-
-#[derive(Serialize, Deserialize)]
 struct ExitBody {
     exit_code: u8,
 }
+
+#[derive(Serialize, Deserialize)]
+struct ResponderBody {
+    responder: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct MessageBody {
+    text: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct DetachedBody {
+    desktop_viewers: u32,
+}
+
+/// The payload of a message that carries nothing yet: an object that later versions may add
+/// fields to.
+#[derive(Serialize, Deserialize)]
+struct EmptyBody {}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProtocolError {
@@ -278,66 +410,114 @@ fn truncated(error: io::Error) -> ProtocolError {
 
 /// `None` for a message type this build does not know.
 fn decode(message_type: u16, payload: Vec<u8>) -> Result<Option<Message>, ProtocolError> {
-    let malformed = |source| ProtocolError::Malformed {
-        message_type,
-        source,
-    };
     Ok(Some(match message_type {
-        HELLO => Message::Hello(serde_json::from_slice(&payload).map_err(malformed)?),
+        HELLO => Message::Hello(parse(message_type, &payload)?),
         REFUSED => Message::Refused {
-            reason: serde_json::from_slice::<RefusedBody>(&payload)
-                .map_err(malformed)?
-                .reason,
+            reason: parse::<RefusedBody>(message_type, &payload)?.reason,
         },
-        MODES => Message::Modes(payload),
         OUTPUT => Message::Output(payload),
         INPUT => Message::Input(payload),
-        SIZE => Message::Size(serde_json::from_slice(&payload).map_err(malformed)?),
-        RESIZE => Message::Resize(
-            serde_json::from_slice::<ResizeBody>(&payload)
-                .map_err(malformed)?
-                .change,
-        ),
+        SIZE => Message::Size(parse(message_type, &payload)?),
         EXIT => Message::Exit {
-            exit_code: serde_json::from_slice::<ExitBody>(&payload)
-                .map_err(malformed)?
-                .exit_code,
+            exit_code: parse::<ExitBody>(message_type, &payload)?.exit_code,
+        },
+        SESSION_INFO => Message::SessionInfo(parse(message_type, &payload)?),
+        VIEWER_SIZE => Message::ViewerSize(parse(message_type, &payload)?),
+        SNAPSHOT => Message::Snapshot(payload),
+        TAKE_SIZE => Message::TakeSize(parse(message_type, &payload)?),
+        RESPONDER => Message::Responder {
+            responder: parse::<ResponderBody>(message_type, &payload)?.responder,
+        },
+        RESYNC => {
+            parse::<EmptyBody>(message_type, &payload)?;
+            Message::Resync
+        }
+        MESSAGE => Message::Message {
+            text: parse::<MessageBody>(message_type, &payload)?.text,
+        },
+        JOIN => {
+            parse::<EmptyBody>(message_type, &payload)?;
+            Message::Join
+        }
+        DETACH => {
+            parse::<EmptyBody>(message_type, &payload)?;
+            Message::Detach
+        }
+        DETACHED => Message::Detached {
+            desktop_viewers: parse::<DetachedBody>(message_type, &payload)?.desktop_viewers,
         },
         _ => return Ok(None),
     }))
 }
 
 fn encode(message: &Message) -> Result<(u16, Vec<u8>), ProtocolError> {
-    let json = |message_type, result: serde_json::Result<Vec<u8>>| {
-        result
-            .map(|payload| (message_type, payload))
-            .map_err(|source| ProtocolError::Malformed {
-                message_type,
-                source,
-            })
-    };
-    match message {
-        Message::Hello(hello) => json(HELLO, serde_json::to_vec(hello)),
-        Message::Refused { reason } => json(
+    Ok(match message {
+        Message::Hello(hello) => (HELLO, to_json(HELLO, hello)?),
+        Message::Refused { reason } => (
             REFUSED,
-            serde_json::to_vec(&RefusedBody {
-                reason: reason.clone(),
-            }),
+            to_json(
+                REFUSED,
+                &RefusedBody {
+                    reason: reason.clone(),
+                },
+            )?,
         ),
-        Message::Modes(bytes) => Ok((MODES, bytes.clone())),
-        Message::Output(bytes) => Ok((OUTPUT, bytes.clone())),
-        Message::Input(bytes) => Ok((INPUT, bytes.clone())),
-        Message::Size(size) => json(SIZE, serde_json::to_vec(size)),
-        Message::Resize(change) => {
-            json(RESIZE, serde_json::to_vec(&ResizeBody { change: *change }))
-        }
-        Message::Exit { exit_code } => json(
+        Message::Output(bytes) => (OUTPUT, bytes.clone()),
+        Message::Input(bytes) => (INPUT, bytes.clone()),
+        Message::Size(size) => (SIZE, to_json(SIZE, size)?),
+        Message::Exit { exit_code } => (
             EXIT,
-            serde_json::to_vec(&ExitBody {
-                exit_code: *exit_code,
-            }),
+            to_json(
+                EXIT,
+                &ExitBody {
+                    exit_code: *exit_code,
+                },
+            )?,
         ),
-    }
+        Message::SessionInfo(info) => (SESSION_INFO, to_json(SESSION_INFO, info)?),
+        Message::ViewerSize(size) => (VIEWER_SIZE, to_json(VIEWER_SIZE, size)?),
+        Message::Snapshot(bytes) => (SNAPSHOT, bytes.clone()),
+        Message::TakeSize(size) => (TAKE_SIZE, to_json(TAKE_SIZE, size)?),
+        Message::Responder { responder } => (
+            RESPONDER,
+            to_json(
+                RESPONDER,
+                &ResponderBody {
+                    responder: *responder,
+                },
+            )?,
+        ),
+        Message::Resync => (RESYNC, to_json(RESYNC, &EmptyBody {})?),
+        Message::Message { text } => (
+            MESSAGE,
+            to_json(MESSAGE, &MessageBody { text: text.clone() })?,
+        ),
+        Message::Join => (JOIN, to_json(JOIN, &EmptyBody {})?),
+        Message::Detach => (DETACH, to_json(DETACH, &EmptyBody {})?),
+        Message::Detached { desktop_viewers } => (
+            DETACHED,
+            to_json(
+                DETACHED,
+                &DetachedBody {
+                    desktop_viewers: *desktop_viewers,
+                },
+            )?,
+        ),
+    })
+}
+
+fn parse<T: DeserializeOwned>(message_type: u16, payload: &[u8]) -> Result<T, ProtocolError> {
+    serde_json::from_slice(payload).map_err(|source| ProtocolError::Malformed {
+        message_type,
+        source,
+    })
+}
+
+fn to_json<T: Serialize>(message_type: u16, value: &T) -> Result<Vec<u8>, ProtocolError> {
+    serde_json::to_vec(value).map_err(|source| ProtocolError::Malformed {
+        message_type,
+        source,
+    })
 }
 
 #[cfg(test)]
@@ -363,26 +543,65 @@ mod tests {
         Ok(messages)
     }
 
+    fn size(cols: u16, rows: u16) -> Size {
+        Size { cols, rows }
+    }
+
+    fn session_info() -> SessionInfo {
+        SessionInfo {
+            name: "api".to_owned(),
+            location: SessionLocation::Cage,
+            directory: "/home/user/code/api".to_owned(),
+            program_pid: 4242,
+            session_host_pids: vec![4240, 4100, 4099, 1],
+            size: size(113, 53),
+            viewers: vec![
+                ViewerInfo {
+                    id: 0,
+                    kind: ViewerKind::Desktop,
+                    launching: true,
+                },
+                ViewerInfo {
+                    id: 3,
+                    kind: ViewerKind::Browser,
+                    launching: false,
+                },
+            ],
+            size_owner: Some(0),
+        }
+    }
+
     #[tokio::test]
     async fn every_message_round_trips() {
         let messages = [
             Message::Hello(Hello::new(Role::DesktopViewer)),
             Message::Refused {
-                reason: "another viewer is attached".to_owned(),
+                reason: "unknown role".to_owned(),
             },
-            Message::Modes(b"\x1b[?1049h".to_vec()),
             Message::Output(vec![0, 1, 2, 255]),
+            Message::Output(Vec::new()),
             Message::Input(b"ls\r".to_vec()),
-            Message::Size(Size {
-                cols: 120,
-                rows: 40,
-            }),
-            Message::Resize(SizeChange::Narrower),
-            Message::Resize(SizeChange::Phone),
-            Message::Resize(SizeChange::Restore),
+            Message::Size(size(120, 40)),
             Message::Exit { exit_code: 0 },
             Message::Exit { exit_code: 255 },
-            Message::Output(Vec::new()),
+            Message::SessionInfo(session_info()),
+            Message::SessionInfo(SessionInfo {
+                size_owner: None,
+                viewers: Vec::new(),
+                ..session_info()
+            }),
+            Message::ViewerSize(size(80, 24)),
+            Message::Snapshot(b"\x1b[?1049h".to_vec()),
+            Message::TakeSize(size(46, 30)),
+            Message::Responder { responder: true },
+            Message::Responder { responder: false },
+            Message::Resync,
+            Message::Message {
+                text: "run the tests \"now\"\n".to_owned(),
+            },
+            Message::Join,
+            Message::Detach,
+            Message::Detached { desktop_viewers: 2 },
         ];
         let (mut writer, mut reader) = duplex(64 * 1024);
 
@@ -415,20 +634,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_message_has_its_type_code_and_payload() {
+        let cases = [
+            (
+                Message::Refused {
+                    reason: "unknown role".to_owned(),
+                },
+                frame(2, br#"{"reason":"unknown role"}"#),
+            ),
+            (Message::Output(b"out".to_vec()), frame(4, b"out")),
+            (
+                Message::Size(size(113, 53)),
+                frame(6, br#"{"cols":113,"rows":53}"#),
+            ),
+            (
+                Message::ViewerSize(size(80, 24)),
+                frame(10, br#"{"cols":80,"rows":24}"#),
+            ),
+            (Message::Snapshot(b"snap".to_vec()), frame(11, b"snap")),
+            (
+                Message::TakeSize(size(46, 30)),
+                frame(12, br#"{"cols":46,"rows":30}"#),
+            ),
+            (
+                Message::Responder { responder: true },
+                frame(13, br#"{"responder":true}"#),
+            ),
+            (Message::Resync, frame(14, b"{}")),
+            (
+                Message::Message {
+                    text: "hi".to_owned(),
+                },
+                frame(15, br#"{"text":"hi"}"#),
+            ),
+            (Message::Join, frame(16, b"{}")),
+            (Message::Detach, frame(17, b"{}")),
+            (
+                Message::Detached { desktop_viewers: 1 },
+                frame(18, br#"{"desktop_viewers":1}"#),
+            ),
+        ];
+
+        for (message, expected) in cases {
+            let mut written = Vec::new();
+
+            write_message(&mut written, &message).await.unwrap();
+
+            assert_eq!(written, expected, "{message:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_hello_is_written_as_json_with_kebab_case_roles() {
+        let roles = [
+            (Role::SessionHost, "session-host"),
+            (Role::DesktopViewer, "desktop-viewer"),
+            (Role::Server, "server"),
+            (Role::Listing, "listing"),
+            (Role::Detach, "detach"),
+        ];
+
+        for (role, name) in roles {
+            let mut written = Vec::new();
+
+            write_message(&mut written, &Message::Hello(Hello::new(role)))
+                .await
+                .unwrap();
+
+            let json = format!(r#"{{"versions":[1],"role":"{name}"}}"#);
+            assert_eq!(written, frame(1, json.as_bytes()));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_session_information_is_written_with_all_its_fields() {
         let mut written = Vec::new();
 
-        write_message(
-            &mut written,
-            &Message::Hello(Hello::new(Role::DesktopViewer)),
-        )
-        .await
-        .unwrap();
+        write_message(&mut written, &Message::SessionInfo(session_info()))
+            .await
+            .unwrap();
 
-        assert_eq!(
-            written,
-            frame(1, br#"{"versions":[0],"role":"desktop-viewer"}"#)
-        );
+        let json = br#"{"name":"api","location":"cage","directory":"/home/user/code/api","program_pid":4242,"session_host_pids":[4240,4100,4099,1],"size":{"cols":113,"rows":53},"viewers":[{"id":0,"kind":"desktop","launching":true},{"id":3,"kind":"browser","launching":false}],"size_owner":0}"#;
+        assert_eq!(written, frame(9, json));
+    }
+
+    #[tokio::test]
+    async fn a_session_without_a_size_owner_writes_null() {
+        let info = SessionInfo {
+            viewers: Vec::new(),
+            size_owner: None,
+            ..session_info()
+        };
+        let mut written = Vec::new();
+
+        write_message(&mut written, &Message::SessionInfo(info))
+            .await
+            .unwrap();
+
+        let payload = &written[LENGTH_BYTES + TYPE_BYTES..];
+        assert!(payload.ends_with(br#""viewers":[],"size_owner":null}"#));
     }
 
     #[tokio::test]
@@ -450,23 +754,80 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unknown_json_fields_are_ignored() {
-        let mut bytes = frame(6, br#"{"cols":80,"rows":24,"pixels":[1,2]}"#);
-        bytes.extend(frame(8, br#"{"exit_code":7,"signal":null}"#));
-        bytes.extend(frame(7, br#"{"change":"restore","animated":true}"#));
-        bytes.extend(frame(2, br#"{"reason":"busy","retry_after":3}"#));
+    async fn the_retired_types_are_skipped_as_unknown() {
+        let mut bytes = frame(3, b"\x1b[?1049h");
+        bytes.extend(frame(4, b"between"));
+        bytes.extend(frame(7, br#"{"change":"restore"}"#));
+        bytes.extend(frame(5, b"after"));
 
         let messages = read_all(&bytes).await.unwrap();
 
         assert_eq!(
             messages,
             [
-                Message::Size(Size { cols: 80, rows: 24 }),
-                Message::Exit { exit_code: 7 },
-                Message::Resize(SizeChange::Restore),
+                Message::Output(b"between".to_vec()),
+                Message::Input(b"after".to_vec())
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_json_fields_are_ignored_in_every_json_payload() {
+        let info = br#"{"name":"api","location":"host","directory":"/d","program_pid":7,"session_host_pids":[6],"size":{"cols":80,"rows":24,"pixels":1},"viewers":[{"id":0,"kind":"desktop","launching":true,"since":"now"}],"size_owner":null,"uptime":3}"#;
+        let frames = [
+            frame(1, br#"{"versions":[1],"role":"server","features":["x"]}"#),
+            frame(2, br#"{"reason":"busy","retry_after":3}"#),
+            frame(6, br#"{"cols":80,"rows":24,"pixels":[1,2]}"#),
+            frame(8, br#"{"exit_code":7,"signal":null}"#),
+            frame(9, info),
+            frame(10, br#"{"cols":90,"rows":30,"dpi":2}"#),
+            frame(12, br#"{"cols":46,"rows":30,"reason":"phone"}"#),
+            frame(13, br#"{"responder":false,"since":4}"#),
+            frame(14, br#"{"after":"snapshot"}"#),
+            frame(15, br#"{"text":"hi","urgent":true}"#),
+            frame(16, br#"{"token":"x"}"#),
+            frame(17, br#"{"force":true}"#),
+            frame(18, br#"{"desktop_viewers":2,"browser_viewers":1}"#),
+        ];
+
+        let messages = read_all(&frames.concat()).await.unwrap();
+
+        assert_eq!(
+            messages,
+            [
+                Message::Hello(Hello {
+                    versions: vec![1],
+                    role: Role::Server
+                }),
                 Message::Refused {
                     reason: "busy".to_owned()
                 },
+                Message::Size(size(80, 24)),
+                Message::Exit { exit_code: 7 },
+                Message::SessionInfo(SessionInfo {
+                    name: "api".to_owned(),
+                    location: SessionLocation::Host,
+                    directory: "/d".to_owned(),
+                    program_pid: 7,
+                    session_host_pids: vec![6],
+                    size: size(80, 24),
+                    viewers: vec![ViewerInfo {
+                        id: 0,
+                        kind: ViewerKind::Desktop,
+                        launching: true
+                    }],
+                    size_owner: None,
+                }),
+                Message::ViewerSize(size(90, 30)),
+                Message::TakeSize(size(46, 30)),
+                Message::Responder { responder: false },
+                Message::Resync,
+                Message::Message {
+                    text: "hi".to_owned()
+                },
+                Message::Join,
+                Message::Detach,
+                Message::Detached { desktop_viewers: 2 },
             ]
         );
     }
@@ -475,7 +836,7 @@ mod tests {
     async fn an_unknown_role_and_extra_hello_fields_are_tolerated() {
         let bytes = frame(
             1,
-            br#"{"versions":[0,1],"role":"telepath","features":["x"]}"#,
+            br#"{"versions":[1,2],"role":"telepath","features":["x"]}"#,
         );
 
         let messages = read_all(&bytes).await.unwrap();
@@ -483,10 +844,34 @@ mod tests {
         assert_eq!(
             messages,
             [Message::Hello(Hello {
-                versions: vec![0, 1],
+                versions: vec![1, 2],
                 role: Role::Unknown
             })]
         );
+    }
+
+    #[test]
+    fn the_session_location_names_its_program_and_converts_to_and_from_text() {
+        assert_eq!(SessionLocation::Host.program(), "claude");
+        assert_eq!(SessionLocation::Cage.program(), "claude-cage");
+        assert_eq!(SessionLocation::Host.to_string(), "host");
+        assert_eq!(SessionLocation::Cage.to_string(), "cage");
+        assert_eq!(
+            "host".parse::<SessionLocation>().unwrap(),
+            SessionLocation::Host
+        );
+        assert_eq!(
+            "cage".parse::<SessionLocation>().unwrap(),
+            SessionLocation::Cage
+        );
+        for value in ["", "Host", "cage ", "claude"] {
+            let error = value.parse::<SessionLocation>().unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                format!("the session location is host or cage, not {value}")
+            );
+        }
     }
 
     #[tokio::test]
@@ -535,12 +920,12 @@ mod tests {
         let payload = vec![7; MAX_PAYLOAD];
         let mut written = Vec::new();
 
-        write_message(&mut written, &Message::Output(payload.clone()))
+        write_message(&mut written, &Message::Snapshot(payload.clone()))
             .await
             .unwrap();
         let messages = read_all(&written).await.unwrap();
 
-        assert_eq!(messages, [Message::Output(payload)]);
+        assert_eq!(messages, [Message::Snapshot(payload)]);
     }
 
     #[tokio::test]
@@ -598,20 +983,20 @@ mod tests {
 
     #[test]
     fn the_highest_common_version_is_negotiated() {
+        assert_eq!(negotiate(&[1], &[1, 2]), Some(1));
         assert_eq!(negotiate(&[0, 1, 2], &[1, 2, 3]), Some(2));
-        assert_eq!(negotiate(&[0], &[0]), Some(0));
-        assert_eq!(negotiate(&[2, 0], &[0, 2]), Some(2));
+        assert_eq!(negotiate(&[2, 1], &[1, 2]), Some(2));
     }
 
     #[test]
     fn no_version_is_negotiated_without_a_common_one() {
-        assert_eq!(negotiate(&[0], &[1]), None);
-        assert_eq!(negotiate(&[0], &[]), None);
-        assert_eq!(negotiate(&[], &[0]), None);
+        assert_eq!(negotiate(&[1], &[0]), None);
+        assert_eq!(negotiate(&[1], &[]), None);
+        assert_eq!(negotiate(&[], &[1]), None);
     }
 
     #[tokio::test]
-    async fn open_and_accept_agree_on_version_0() {
+    async fn open_and_accept_agree_on_version_1() {
         let (mut connecting, mut accepting) = duplex(1024);
         let viewer = Hello::new(Role::DesktopViewer);
         let host = Hello::new(Role::SessionHost);
@@ -622,17 +1007,41 @@ mod tests {
         );
 
         let (opened, accepted) = (opened.unwrap(), accepted.unwrap());
-        assert_eq!(opened.version, 0);
+        assert_eq!(opened.version, 1);
         assert_eq!(opened.peer, host);
-        assert_eq!(accepted.version, 0);
+        assert_eq!(accepted.version, 1);
         assert_eq!(accepted.peer, viewer);
+    }
+
+    #[tokio::test]
+    async fn open_against_a_peer_that_speaks_only_version_0_fails_with_its_versions() {
+        let (mut connecting, mut accepting) = duplex(1024);
+        let viewer = Hello::new(Role::DesktopViewer);
+        let old_host = Hello {
+            versions: vec![0],
+            role: Role::SessionHost,
+        };
+
+        let (opened, accepted) = tokio::join!(
+            open(&mut connecting, &viewer),
+            accept(&mut accepting, &old_host)
+        );
+
+        assert!(matches!(
+            opened,
+            Err(ProtocolError::NoCommonVersion { ours, theirs }) if ours == [1] && theirs == [0]
+        ));
+        assert!(matches!(
+            accepted,
+            Err(ProtocolError::NoCommonVersion { ours, theirs }) if ours == [0] && theirs == [1]
+        ));
     }
 
     #[tokio::test]
     async fn accept_answers_a_peer_with_no_common_version_and_both_sides_fail() {
         let (mut connecting, mut accepting) = duplex(1024);
         let viewer = Hello {
-            versions: vec![1],
+            versions: vec![2],
             role: Role::DesktopViewer,
         };
         let host = Hello::new(Role::SessionHost);
@@ -644,11 +1053,11 @@ mod tests {
 
         assert!(matches!(
             opened,
-            Err(ProtocolError::NoCommonVersion { ours, theirs }) if ours == [1] && theirs == [0]
+            Err(ProtocolError::NoCommonVersion { ours, theirs }) if ours == [2] && theirs == [1]
         ));
         assert!(matches!(
             accepted,
-            Err(ProtocolError::NoCommonVersion { ours, theirs }) if ours == [0] && theirs == [1]
+            Err(ProtocolError::NoCommonVersion { ours, theirs }) if ours == [1] && theirs == [2]
         ));
     }
 

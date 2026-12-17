@@ -1,12 +1,12 @@
 //! The session host: runs a program on a pseudo-terminal, passes the launching terminal through to it and serves the session's control socket.
 
 pub mod attach;
+pub mod client;
 pub mod host;
 pub mod ledger;
 pub mod protocol;
 pub mod pty;
 pub mod recording;
-pub mod resize;
 pub mod snapshot;
 pub mod socket_dir;
 pub mod terminal;

@@ -9,7 +9,6 @@ use std::time::Instant;
 
 use board_session_host::Size;
 use jiff::Timestamp;
-use rustix::process::Signal;
 use serde_json::Value;
 
 use pty::{
@@ -240,34 +239,6 @@ fn attach_refuses_an_unknown_session_and_inside_a_cage() {
 }
 
 #[test]
-fn resize_changes_the_session_size_and_restores_it() {
-    let sandbox = Sandbox::new();
-    let reports = report_dir();
-    let (_launching, mut launcher) = launch_recording_program(&sandbox, "resized", reports.path());
-    let sizes = reports.path().join("sizes");
-
-    assert_eq!(resize(&sandbox, "resized", "narrower"), "79x24\n");
-    wait_for_line(&sizes, "24 79");
-    assert_eq!(resize(&sandbox, "resized", "restore"), "80x24\n");
-    assert_eq!(resize(&sandbox, "resized", "phone"), "46x30\n");
-    wait_for_line(&sizes, "30 46");
-    assert_eq!(resize(&sandbox, "resized", "restore"), "80x24\n");
-
-    launcher.signal(Signal::TERM);
-    assert_eq!(launcher.wait().code(), Some(143));
-}
-
-fn resize(sandbox: &Sandbox, name: &str, change: &str) -> String {
-    let output = sandbox
-        .command(["resize", name, change])
-        .output()
-        .expect("resize runs");
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
-    String::from_utf8(output.stdout).expect("UTF-8")
-}
-
-#[test]
 fn a_recording_holds_the_exact_output_with_sizes_and_times() {
     const FIRST: &[u8] = b"first \x1b[1mbold\x1b[0m\n";
     const SECOND: &[u8] = b"second \x1b[7mpart\x1b[0m\n";
@@ -278,6 +249,7 @@ fn a_recording_holds_the_exact_output_with_sizes_and_times() {
         "claude",
         "#!/bin/sh\n\
          stty raw -echo\n\
+         trap 'touch \"$1/resized\"' WINCH\n\
          printf 'first \\033[1mbold\\033[0m\\n'\n\
          while [ ! -e \"$1/go\" ]; do sleep 0.05; done\n\
          printf 'second \\033[7mpart\\033[0m\\n'\n\
@@ -298,7 +270,8 @@ fn a_recording_holds_the_exact_output_with_sizes_and_times() {
     );
     terminal.wait_for(FIRST);
 
-    assert_eq!(resize(&sandbox, "recorded", "narrower"), "79x24\n");
+    terminal.set_size(Size { cols: 79, rows: 24 });
+    wait_for_file(&reports.path().join("resized"));
     fs::write(reports.path().join("go"), "").expect("the go file");
     let status = launcher.wait();
 

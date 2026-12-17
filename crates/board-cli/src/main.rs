@@ -37,7 +37,6 @@ fn main() -> ExitCode {
             location_and_args,
         )),
         Command::Attach { name } => finish(session_host::run_attach(&name)),
-        Command::Resize { name, change } => finish(session_host::run_resize(&name, change)),
         Command::PtyTrampoline {
             slave,
             program_and_args,

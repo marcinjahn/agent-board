@@ -9,10 +9,10 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::Size;
-use crate::protocol::{self, Hello, Message, Role, SizeChange};
+use crate::protocol::{self, Hello, Message, Role};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-const RESIZE_TIMEOUT: Duration = Duration::from_secs(5);
+const REFUSAL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Messages queued for a desktop viewer; a full queue holds up the session's output.
 const VIEWER_QUEUE: usize = 64;
 /// How long accepting pauses after a failure, such as running out of descriptors.
@@ -26,17 +26,8 @@ pub(super) struct ViewerId(pub(super) u64);
 #[derive(Debug)]
 pub(super) enum Request {
     Join(Joining),
-    ViewerSize {
-        viewer: ViewerId,
-        size: Size,
-    },
-    ViewerLeft {
-        viewer: ViewerId,
-    },
-    Resize {
-        change: SizeChange,
-        reply: oneshot::Sender<Size>,
-    },
+    ViewerSize { viewer: ViewerId, size: Size },
+    ViewerLeft { viewer: ViewerId },
 }
 
 /// A desktop viewer asking to join.
@@ -83,28 +74,15 @@ async fn serve(mut stream: UnixStream, endpoints: Endpoints) {
     };
     match opened.peer.role {
         Role::DesktopViewer => serve_viewer(stream, endpoints).await,
-        Role::Resize => serve_resize(stream, &endpoints.requests).await,
-        _ => {}
+        _ => refuse_role(&mut stream).await,
     }
 }
 
-async fn serve_resize(mut stream: UnixStream, requests: &mpsc::Sender<Request>) {
-    let Ok(Ok(Some(Message::Resize(change)))) =
-        timeout(RESIZE_TIMEOUT, protocol::read_message(&mut stream)).await
-    else {
-        return;
+async fn refuse_role(stream: &mut UnixStream) {
+    let refused = Message::Refused {
+        reason: "unknown role".to_owned(),
     };
-    let (reply, size) = oneshot::channel();
-    if requests
-        .send(Request::Resize { change, reply })
-        .await
-        .is_err()
-    {
-        return;
-    }
-    if let Ok(size) = size.await {
-        let _ = protocol::write_message(&mut stream, &Message::Size(size)).await;
-    }
+    let _ = timeout(REFUSAL_TIMEOUT, protocol::write_message(stream, &refused)).await;
 }
 
 async fn serve_viewer(stream: UnixStream, endpoints: Endpoints) {
@@ -143,7 +121,7 @@ async fn serve_viewer(stream: UnixStream, endpoints: Endpoints) {
             Ok(Some(Message::Input(bytes))) => {
                 let _ = endpoints.input.send(bytes);
             }
-            Ok(Some(Message::Size(size))) => {
+            Ok(Some(Message::ViewerSize(size))) => {
                 let request = Request::ViewerSize { viewer, size };
                 if endpoints.requests.send(request).await.is_err() {
                     return;
@@ -157,4 +135,33 @@ async fn serve_viewer(stream: UnixStream, endpoints: Endpoints) {
         .requests
         .send(Request::ViewerLeft { viewer })
         .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_role_that_is_not_served_is_refused_and_the_connection_closed() {
+        for role in [Role::Server, Role::Listing, Role::Detach, Role::Unknown] {
+            let (mut peer, host) = UnixStream::pair().unwrap();
+            let (requests, _requests) = mpsc::channel(1);
+            let (input, _input) = mpsc::unbounded_channel();
+            let serving = tokio::spawn(serve(host, Endpoints { requests, input }));
+
+            protocol::open(&mut peer, &Hello::new(role)).await.unwrap();
+            let refusal = protocol::read_message(&mut peer).await.unwrap();
+            let closed = protocol::read_message(&mut peer).await.unwrap();
+
+            assert_eq!(
+                refusal,
+                Some(Message::Refused {
+                    reason: "unknown role".to_owned()
+                }),
+                "{role:?}"
+            );
+            assert_eq!(closed, None, "{role:?}");
+            serving.await.unwrap();
+        }
+    }
 }

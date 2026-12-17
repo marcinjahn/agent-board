@@ -19,10 +19,10 @@ use tokio::time::{Instant, Sleep};
 use super::connection::{Joining, Request, ViewerId};
 use super::exit;
 use super::master::Master;
-use super::sizing::{self, SessionSize};
+use super::sizing;
 use crate::Size;
 use crate::ledger::ModeLedger;
-use crate::protocol::{MAX_PAYLOAD, Message, SizeChange};
+use crate::protocol::{MAX_PAYLOAD, Message};
 use crate::recording::{Recorder, RecordingError};
 use crate::socket_dir::SessionName;
 use crate::terminal::{self, RawMode, TerminalEvent, TerminalLink};
@@ -132,7 +132,7 @@ pub(super) struct Session<'fd> {
     signals: Signals,
     ledger: ModeLedger,
     recorder: Option<Recorder>,
-    size: SessionSize,
+    size: Size,
     nudge: Option<Nudge>,
 }
 
@@ -155,7 +155,7 @@ impl<'fd> Session<'fd> {
             signals: parts.signals,
             ledger: ModeLedger::new(),
             recorder: parts.recorder,
-            size: SessionSize::new(parts.size),
+            size: parts.size,
             nudge: None,
         }
     }
@@ -288,11 +288,6 @@ impl<'fd> Session<'fd> {
                 }
                 Ok(())
             }
-            Request::Resize { change, reply } => {
-                let applied = self.change_size(change);
-                let _ = reply.send(self.size.current());
-                applied
-            }
         };
         applied.err().map(Ending::Failed)
     }
@@ -312,7 +307,7 @@ impl<'fd> Session<'fd> {
             return;
         }
         if outgoing
-            .try_send(Message::Modes(self.ledger.replay()))
+            .try_send(Message::Snapshot(self.ledger.replay()))
             .is_err()
         {
             let _ = reply.send(None);
@@ -345,8 +340,7 @@ impl<'fd> Session<'fd> {
         };
         let first = !viewer.sized;
         viewer.sized = true;
-        if first && size == self.size.current() {
-            self.size.forget_change();
+        if first && size == self.size {
             self.nudge = Some(Nudge {
                 due: Box::pin(tokio::time::sleep(NUDGE_DELAY)),
                 size,
@@ -359,24 +353,15 @@ impl<'fd> Session<'fd> {
 
     fn apply_reported_size(&mut self, size: Size) -> io::Result<()> {
         self.nudge = None;
-        self.size.forget_change();
         self.apply_size(size)
     }
 
-    fn change_size(&mut self, change: SizeChange) -> io::Result<()> {
-        if let Some(nudge) = self.nudge.take() {
-            self.apply_size(nudge.size)?;
-        }
-        let target = self.size.change(change);
-        self.apply_size(target)
-    }
-
     fn apply_size(&mut self, size: Size) -> io::Result<()> {
-        if size == self.size.current() {
+        if size == self.size {
             return Ok(());
         }
         self.master.set_size(size)?;
-        self.size.set_current(size);
+        self.size = size;
         self.record(|recorder| recorder.size_change(size));
         Ok(())
     }

@@ -1,4 +1,4 @@
-//! The session-host commands: `launch`, `attach`, `resize` and the internal `pty-trampoline`.
+//! The session-host commands: `launch`, `attach` and the internal `pty-trampoline`.
 //!
 //! They work on the control sockets in the runtime directory and never on a board server, so none
 //! of them needs a [`Context`](crate::context::Context).
@@ -11,9 +11,8 @@ use std::process::ExitCode;
 
 use board_session_host::attach::{self, AttachOptions};
 use board_session_host::host::{self, LaunchOptions};
-use board_session_host::protocol::SizeChange;
+use board_session_host::protocol::SessionLocation;
 use board_session_host::pty;
-use board_session_host::resize;
 use board_session_host::socket_dir::{SessionName, SocketDirectory, SocketDirectoryError};
 
 use crate::cage;
@@ -24,31 +23,16 @@ const NOT_FOUND_EXIT: u8 = 127;
 /// The exit status of a shell for a program that cannot be run.
 const NOT_RUNNABLE_EXIT: u8 = 126;
 
-/// Where a controllable session runs, which decides the program it runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SessionLocation {
-    Host,
-    Cage,
-}
-
-impl SessionLocation {
-    fn parse(value: &OsStr) -> Result<Self, Failure> {
-        match value.to_str() {
-            Some("host") => Ok(Self::Host),
-            Some("cage") => Ok(Self::Cage),
-            _ => Err(Failure::new(format!(
+fn session_location(value: &OsStr) -> Result<SessionLocation, Failure> {
+    value
+        .to_str()
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(|| {
+            Failure::new(format!(
                 "launch: the session location is host or cage, not {}",
                 value.display()
-            ))),
-        }
-    }
-
-    fn program(self) -> &'static str {
-        match self {
-            Self::Host => "claude",
-            Self::Cage => "claude-cage",
-        }
-    }
+            ))
+        })
 }
 
 /// Runs the program of the session location, the first of `location_and_args`, as a controllable
@@ -74,7 +58,7 @@ pub fn run_launch(
         &name.map_or_else(|| std::process::id().to_string(), str::to_owned),
     )?;
     let mut words = location_and_args.into_iter();
-    let location = SessionLocation::parse(&words.next().unwrap_or_default())?;
+    let location = session_location(&words.next().unwrap_or_default())?;
     let args = words.collect();
     let trampoline = env::current_exe().map_err(|error| {
         Failure::new(format!(
@@ -114,26 +98,6 @@ pub fn run_attach(name: &str) -> Result<ExitCode, Failure> {
     let code = attach::attach(AttachOptions { socket_dir, name })
         .map_err(|error| Failure::new(format!("attach: {error}")))?;
     Ok(ExitCode::from(code))
-}
-
-/// Changes the size of session `name` and prints the session size as `<cols>x<rows>`.
-///
-/// # Errors
-///
-/// Fails inside a cage, without a runtime directory, for a name that is not valid, and when the
-/// session host cannot be asked.
-pub fn run_resize(name: &str, change: SizeChange) -> Result<ExitCode, Failure> {
-    refuse_in_cage(
-        "resize",
-        "a cage cannot reach the sessions' control sockets",
-    )?;
-    let socket_dir = socket_directory("resize")?;
-    let name = session_name("resize", name)?;
-
-    let size = resize::resize(&socket_dir, &name, change)
-        .map_err(|error| Failure::new(format!("resize: {error}")))?;
-    println!("{}x{}", size.cols, size.rows);
-    Ok(ExitCode::SUCCESS)
 }
 
 /// Runs the program, the first of `program_and_args`, with the rest as its arguments and `slave`
@@ -194,8 +158,8 @@ mod tests {
 
     #[test]
     fn the_host_location_runs_claude_and_the_cage_location_runs_claude_cage() {
-        let host = SessionLocation::parse(OsStr::new("host")).expect("a location");
-        let cage = SessionLocation::parse(OsStr::new("cage")).expect("a location");
+        let host = session_location(OsStr::new("host")).expect("a location");
+        let cage = session_location(OsStr::new("cage")).expect("a location");
 
         assert_eq!(host.program(), "claude");
         assert_eq!(cage.program(), "claude-cage");
@@ -204,7 +168,7 @@ mod tests {
     #[test]
     fn any_other_location_is_refused() {
         for value in ["", "Host", "cage ", "claude", "-x"] {
-            let failure = SessionLocation::parse(OsStr::new(value)).expect_err("not a location");
+            let failure = session_location(OsStr::new(value)).expect_err("not a location");
 
             assert_eq!(
                 failure.message(),

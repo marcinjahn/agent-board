@@ -78,28 +78,8 @@ impl SocketDirectory {
     }
 
     /// Connects to the control socket of session `name`.
-    pub(crate) async fn connect(&self, name: &SessionName) -> Result<UnixStream, ConnectFailure> {
-        Ok(UnixStream::connect(self.socket_path(name)).await?)
-    }
-}
-
-/// Why a control socket could not be connected to.
-#[derive(Debug)]
-pub(crate) enum ConnectFailure {
-    /// The socket file is missing.
-    NoSuchSession,
-    /// The socket file is there but nothing listens on it, as after its session host died.
-    NotAnswering,
-    Other(io::Error),
-}
-
-impl From<io::Error> for ConnectFailure {
-    fn from(error: io::Error) -> Self {
-        match error.kind() {
-            io::ErrorKind::NotFound => Self::NoSuchSession,
-            io::ErrorKind::ConnectionRefused => Self::NotAnswering,
-            _ => Self::Other(error),
-        }
+    pub(crate) async fn connect(&self, name: &SessionName) -> io::Result<UnixStream> {
+        UnixStream::connect(self.socket_path(name)).await
     }
 }
 
@@ -293,19 +273,6 @@ mod tests {
         let result = directory.ensure();
 
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotADirectory);
-    }
-
-    #[test]
-    fn a_missing_socket_is_a_missing_session_and_a_refused_connection_is_no_answer() {
-        let missing = ConnectFailure::from(io::Error::from(io::ErrorKind::NotFound));
-        let refused = ConnectFailure::from(io::Error::from(io::ErrorKind::ConnectionRefused));
-        let other = ConnectFailure::from(io::Error::from(io::ErrorKind::PermissionDenied));
-
-        assert!(matches!(missing, ConnectFailure::NoSuchSession));
-        assert!(matches!(refused, ConnectFailure::NotAnswering));
-        assert!(
-            matches!(other, ConnectFailure::Other(error) if error.kind() == io::ErrorKind::PermissionDenied)
-        );
     }
 
     #[test]
