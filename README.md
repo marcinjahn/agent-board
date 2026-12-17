@@ -16,8 +16,10 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `bin/session-board`: a shim that runs `.bin/session-board`, the CLI that agents and hooks call; on
   the host it starts the board service when it is needed and not running.
 - `crates/`: the Cargo workspace that builds the `session-board` binary: `board-core` (the board's
-  model and storage), `board-server` (the HTTP server) and `board-cli` (the executable: it builds
-  the one `session-board` binary, with every `sb` subcommand as well as `serve` and `install`).
+  model and storage), `board-server` (the HTTP server), `board-session-host` (the session host:
+  runs a program on a pseudo-terminal, passes the launching terminal through to it and serves the
+  session's control socket) and `board-cli` (the executable: it builds the one `session-board`
+  binary, with every `sb` subcommand as well as `serve` and `install`).
 - `scripts/build`: builds the binary and places it at `.bin/session-board`.
 - `scripts/bootstrap-manifest`: prints the checksums of the first commit's files, which `install`
   compares the skill directory against.

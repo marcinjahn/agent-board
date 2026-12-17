@@ -9,6 +9,8 @@ directory links to it, `session-board.service` serves it on port 7433, and its s
 `~/.claude/session-board`. Never work in that checkout. Never run `install`, `scripts/build --into`
 that checkout, or the README's "Updating" steps; only the user does. Never use port 7433, the real
 state directory or the real unit.
+Never use the real `$XDG_RUNTIME_DIR/session-board` directory either: the control sockets of the
+user's own sessions live there.
 
 To run a server yourself, give it its own `SESSION_BOARD_STATE` and `SESSION_BOARD_PORT`, and stop
 only the processes you started.
@@ -59,3 +61,8 @@ cargo deny check advisories bans licenses sources
   `unanswered_name_check()` or `StandInResponder` from the server harness; a test that runs the
   binary must not listen on a private IPv4 address that is up on the machine.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
+- Session-host tests run the real binary with stand-in programs on a real pseudo-terminal, through
+  the support in `crates/board-cli/tests/pty/`. They give the control sockets a temporary runtime
+  directory through `SESSION_BOARD_RUNTIME_DIR` (keep it short: a socket path is limited to 107
+  bytes), never the real `$XDG_RUNTIME_DIR`. Never run real `claude` or `claude-cage` through the
+  session host: a test's `PATH` holds only stand-ins of those names and the system directories.
