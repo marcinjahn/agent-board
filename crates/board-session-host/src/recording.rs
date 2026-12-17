@@ -1,11 +1,11 @@
-//! Recording a session's output with its sizes and timestamps.
+//! Recording a session's output with its sizes and timestamps, and reading a recording back.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Size;
 
@@ -29,9 +29,36 @@ pub enum RecordingError {
     Exists(PathBuf),
     #[error("cannot write the recording in {dir}: {source}")]
     Io { dir: PathBuf, source: io::Error },
+    #[error("cannot read the recording in {dir}: {source}")]
+    Read { dir: PathBuf, source: io::Error },
+    #[error("the recording in {dir} is invalid at event {line}: {problem}")]
+    Invalid {
+        dir: PathBuf,
+        /// The 1-based line of the event in the events file; one past the last for a problem
+        /// found at the end.
+        line: usize,
+        problem: InvalidRecording,
+    },
 }
 
-#[derive(Serialize)]
+/// What makes a recording unreadable.
+#[derive(Debug, thiserror::Error)]
+pub enum InvalidRecording {
+    #[error("not an event: {0}")]
+    NotAnEvent(serde_json::Error),
+    #[error("the recording does not begin with a start event")]
+    NoStart,
+    #[error("a second start event")]
+    SecondStart,
+    #[error("an event after the end event")]
+    AfterEnd,
+    #[error("the offset is {found}, but the output before it is {expected} bytes")]
+    Offset { expected: u64, found: u64 },
+    #[error("the output events cover {covered} bytes, but the output file holds {length}")]
+    OutputLength { covered: u64, length: u64 },
+}
+
+#[derive(Serialize, Deserialize)]
 struct Line {
     #[serde(flatten)]
     event: Event,
@@ -39,7 +66,7 @@ struct Line {
     offset: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "lowercase")]
 enum Event {
     Start { cols: u16, rows: u16 },
@@ -166,6 +193,135 @@ fn line(event: Event, offset: u64) -> Vec<u8> {
         .unwrap_or_else(|error| unreachable!("an event is always serialisable: {error}"));
     bytes.push(b'\n');
     bytes
+}
+
+/// A recording read back from its directory, its events in the order they were recorded.
+#[derive(Debug)]
+pub struct Recording {
+    events: Vec<RecordedEvent>,
+}
+
+/// One recorded event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedEvent {
+    /// When the event was recorded, as written in the recording.
+    pub time: String,
+    /// The position in the program's output at which the event happened.
+    pub offset: u64,
+    pub kind: RecordedKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordedKind {
+    /// The recording began with the session at this size.
+    Start(Size),
+    /// A chunk of the program's output.
+    Output(Vec<u8>),
+    /// The session changed to this size.
+    Size(Size),
+    /// The program exited with this code.
+    End(u8),
+}
+
+impl Recording {
+    /// Reads the recording in `dir`, which may be still in progress and so without an end.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordingError::Read`] when a file cannot be read, and
+    /// [`RecordingError::Invalid`] when the events are malformed, out of order, or do not account
+    /// for the output file exactly.
+    pub fn open(dir: &Path) -> Result<Self, RecordingError> {
+        let read_error = |source| RecordingError::Read {
+            dir: dir.to_owned(),
+            source,
+        };
+        let output = fs::read(dir.join(OUTPUT_FILE)).map_err(read_error)?;
+        let events = fs::read_to_string(dir.join(EVENTS_FILE)).map_err(read_error)?;
+        let lines: Vec<&str> = events.lines().collect();
+        let invalid = |line, problem| RecordingError::Invalid {
+            dir: dir.to_owned(),
+            line,
+            problem,
+        };
+
+        let mut recorded = Vec::with_capacity(lines.len());
+        let mut position: u64 = 0;
+        let mut ended = false;
+        for (index, text) in lines.iter().enumerate() {
+            let number = index + 1;
+            let line: Line = serde_json::from_str(text)
+                .map_err(|error| invalid(number, InvalidRecording::NotAnEvent(error)))?;
+            if ended {
+                return Err(invalid(number, InvalidRecording::AfterEnd));
+            }
+            if line.offset != position {
+                return Err(invalid(
+                    number,
+                    InvalidRecording::Offset {
+                        expected: position,
+                        found: line.offset,
+                    },
+                ));
+            }
+            let kind = match (index, line.event) {
+                (0, Event::Start { cols, rows }) => RecordedKind::Start(Size { cols, rows }),
+                (0, _) => return Err(invalid(number, InvalidRecording::NoStart)),
+                (_, Event::Start { .. }) => {
+                    return Err(invalid(number, InvalidRecording::SecondStart));
+                }
+                (_, Event::Output { length }) => {
+                    let chunk = usize::try_from(position)
+                        .ok()
+                        .and_then(|start| output.get(start..start.checked_add(length)?))
+                        .ok_or_else(|| {
+                            invalid(
+                                number,
+                                InvalidRecording::OutputLength {
+                                    covered: position.saturating_add(length as u64),
+                                    length: output.len() as u64,
+                                },
+                            )
+                        })?;
+                    position += length as u64;
+                    RecordedKind::Output(chunk.to_vec())
+                }
+                (_, Event::Size { cols, rows }) => RecordedKind::Size(Size { cols, rows }),
+                (_, Event::End { exit_code }) => {
+                    ended = true;
+                    RecordedKind::End(exit_code)
+                }
+            };
+            recorded.push(RecordedEvent {
+                time: line.time,
+                offset: line.offset,
+                kind,
+            });
+        }
+        if recorded.is_empty() {
+            return Err(invalid(1, InvalidRecording::NoStart));
+        }
+        if position != output.len() as u64 {
+            return Err(invalid(
+                lines.len() + 1,
+                InvalidRecording::OutputLength {
+                    covered: position,
+                    length: output.len() as u64,
+                },
+            ));
+        }
+        Ok(Self { events: recorded })
+    }
+
+    #[must_use]
+    pub fn events(&self) -> &[RecordedEvent] {
+        &self.events
+    }
+
+    #[must_use]
+    pub fn into_events(self) -> Vec<RecordedEvent> {
+        self.events
+    }
 }
 
 #[cfg(test)]
@@ -321,5 +477,253 @@ mod tests {
             b"partial"
         );
         assert_eq!(events_in(dir.path()).len(), 2);
+    }
+
+    fn recorded(dir: &Path) -> Vec<(u64, RecordedKind)> {
+        Recording::open(dir)
+            .expect("a readable recording")
+            .into_events()
+            .into_iter()
+            .map(|event| (event.offset, event.kind))
+            .collect()
+    }
+
+    fn invalid_problem(dir: &Path) -> (usize, InvalidRecording) {
+        match Recording::open(dir) {
+            Err(RecordingError::Invalid { line, problem, .. }) => (line, problem),
+            other => panic!("expected an invalid recording, got {other:?}"),
+        }
+    }
+
+    fn write_recording(dir: &Path, output: &[u8], events: &[Value]) {
+        fs::write(dir.join(OUTPUT_FILE), output).expect("output");
+        let lines: String = events
+            .iter()
+            .map(|event| event.to_string() + "\n")
+            .collect();
+        fs::write(dir.join(EVENTS_FILE), lines).expect("events");
+    }
+
+    #[test]
+    fn a_recording_reads_back_what_the_recorder_wrote() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut recorder = Recorder::create(dir.path(), size(120, 40)).expect("create");
+        recorder.output(b"alpha ").expect("first chunk");
+        recorder.size_change(size(100, 30)).expect("size change");
+        recorder.output(b"beta\r\n").expect("second chunk");
+        recorder.end(3).expect("end");
+
+        let events = recorded(dir.path());
+
+        assert_eq!(
+            events,
+            [
+                (0, RecordedKind::Start(size(120, 40))),
+                (0, RecordedKind::Output(b"alpha ".to_vec())),
+                (6, RecordedKind::Size(size(100, 30))),
+                (6, RecordedKind::Output(b"beta\r\n".to_vec())),
+                (12, RecordedKind::End(3)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_recording_keeps_the_time_of_every_event() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut recorder = Recorder::create(dir.path(), size(80, 24)).expect("create");
+        recorder.output(b"a").expect("chunk");
+
+        let recording = Recording::open(dir.path()).expect("a readable recording");
+
+        let written: Vec<String> = events_in(dir.path())
+            .iter()
+            .map(|event| event["time"].as_str().expect("a time text").to_owned())
+            .collect();
+        let read: Vec<String> = recording
+            .events()
+            .iter()
+            .map(|event| event.time.clone())
+            .collect();
+        assert_eq!(read, written);
+    }
+
+    #[test]
+    fn a_recording_in_progress_reads_without_an_end() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut recorder = Recorder::create(dir.path(), size(80, 24)).expect("create");
+        recorder.output(b"partial").expect("chunk");
+
+        let events = recorded(dir.path());
+
+        assert_eq!(
+            events,
+            [
+                (0, RecordedKind::Start(size(80, 24))),
+                (0, RecordedKind::Output(b"partial".to_vec())),
+            ]
+        );
+    }
+
+    #[test]
+    fn output_with_every_byte_value_reads_back_exactly() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let bytes: Vec<u8> = (0..=u8::MAX).collect();
+        let mut recorder = Recorder::create(dir.path(), size(80, 24)).expect("create");
+        recorder.output(&bytes).expect("chunk");
+
+        let events = recorded(dir.path());
+
+        assert_eq!(events[1], (0, RecordedKind::Output(bytes)));
+    }
+
+    #[test]
+    fn a_missing_recording_cannot_be_read() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+
+        let result = Recording::open(dir.path());
+
+        assert!(matches!(result, Err(RecordingError::Read { .. })));
+    }
+
+    #[test]
+    fn an_output_event_beyond_the_output_file_is_rejected() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        write_recording(
+            dir.path(),
+            b"abc",
+            &[
+                json!({"event": "start", "time": "t", "offset": 0, "cols": 80, "rows": 24}),
+                json!({"event": "output", "time": "t", "offset": 0, "length": 4}),
+            ],
+        );
+
+        let (line, problem) = invalid_problem(dir.path());
+
+        assert_eq!(line, 2);
+        assert!(matches!(
+            problem,
+            InvalidRecording::OutputLength {
+                covered: 4,
+                length: 3
+            }
+        ));
+    }
+
+    #[test]
+    fn output_the_events_do_not_cover_is_rejected() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        write_recording(
+            dir.path(),
+            b"abcdef",
+            &[
+                json!({"event": "start", "time": "t", "offset": 0, "cols": 80, "rows": 24}),
+                json!({"event": "output", "time": "t", "offset": 0, "length": 4}),
+            ],
+        );
+
+        let (line, problem) = invalid_problem(dir.path());
+
+        assert_eq!(line, 3);
+        assert!(matches!(
+            problem,
+            InvalidRecording::OutputLength {
+                covered: 4,
+                length: 6
+            }
+        ));
+    }
+
+    #[test]
+    fn an_offset_that_does_not_follow_the_output_before_it_is_rejected() {
+        for (offset, line) in [(2, 3), (5, 3)] {
+            let dir = tempfile::tempdir().expect("a temporary directory");
+            write_recording(
+                dir.path(),
+                b"abcdef",
+                &[
+                    json!({"event": "start", "time": "t", "offset": 0, "cols": 80, "rows": 24}),
+                    json!({"event": "output", "time": "t", "offset": 0, "length": 3}),
+                    json!({"event": "output", "time": "t", "offset": offset, "length": 3}),
+                ],
+            );
+
+            let problem = invalid_problem(dir.path());
+
+            assert_eq!(problem.0, line);
+            assert!(
+                matches!(problem.1, InvalidRecording::Offset { expected: 3, found } if found == offset)
+            );
+        }
+    }
+
+    #[test]
+    fn a_size_event_away_from_the_output_position_is_rejected() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        write_recording(
+            dir.path(),
+            b"abc",
+            &[
+                json!({"event": "start", "time": "t", "offset": 0, "cols": 80, "rows": 24}),
+                json!({"event": "output", "time": "t", "offset": 0, "length": 3}),
+                json!({"event": "size", "time": "t", "offset": 1, "cols": 81, "rows": 24}),
+            ],
+        );
+
+        let (line, problem) = invalid_problem(dir.path());
+
+        assert_eq!(line, 3);
+        assert!(matches!(
+            problem,
+            InvalidRecording::Offset {
+                expected: 3,
+                found: 1
+            }
+        ));
+    }
+
+    #[test]
+    fn a_recording_must_begin_with_its_only_start_and_stop_at_its_end() {
+        let start = json!({"event": "start", "time": "t", "offset": 0, "cols": 80, "rows": 24});
+        let end = json!({"event": "end", "time": "t", "offset": 0, "exit_code": 0});
+        let cases = [
+            (vec![], 1, "empty"),
+            (vec![end.clone()], 1, "no start"),
+            (vec![start.clone(), start.clone()], 2, "second start"),
+            (vec![start, end.clone(), end], 3, "after the end"),
+        ];
+
+        for (events, expected_line, name) in cases {
+            let dir = tempfile::tempdir().expect("a temporary directory");
+            write_recording(dir.path(), b"", &events);
+
+            let (line, problem) = invalid_problem(dir.path());
+
+            assert_eq!(line, expected_line, "{name}");
+            assert!(
+                matches!(
+                    (name, problem),
+                    ("empty" | "no start", InvalidRecording::NoStart)
+                        | ("second start", InvalidRecording::SecondStart)
+                        | ("after the end", InvalidRecording::AfterEnd)
+                ),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_that_is_not_an_event_is_rejected() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        fs::write(dir.path().join(OUTPUT_FILE), b"").expect("output");
+        fs::write(
+            dir.path().join(EVENTS_FILE),
+            "{\"event\":\"start\",\"time\":\"t\",\"offset\":0,\"cols\":80,\"rows\":24}\n{\"event\":\"paused\"}\n",
+        )
+        .expect("events");
+
+        let (line, problem) = invalid_problem(dir.path());
+
+        assert_eq!(line, 2);
+        assert!(matches!(problem, InvalidRecording::NotAnEvent(_)));
     }
 }

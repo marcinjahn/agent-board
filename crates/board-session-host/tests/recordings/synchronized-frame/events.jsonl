@@ -1,0 +1,6 @@
+{"event":"start","cols":20,"rows":5,"time":"2026-01-01T00:00:00.000Z","offset":0}
+{"event":"output","length":67,"time":"2026-01-01T00:00:01.000Z","offset":0}
+{"event":"output","length":15,"time":"2026-01-01T00:00:02.000Z","offset":67}
+{"event":"output","length":15,"time":"2026-01-01T00:00:03.000Z","offset":82}
+{"event":"output","length":23,"time":"2026-01-01T00:00:04.000Z","offset":97}
+{"event":"end","exit_code":0,"time":"2026-01-01T00:00:05.000Z","offset":120}

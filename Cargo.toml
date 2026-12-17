@@ -42,6 +42,7 @@ tokio-util = "0.7.19"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["fmt"] }
 ureq = { version = "3.6.0", default-features = false }
+vt100 = "0.18.1"
 vte = "0.15.0"
 
 assert_cmd = "2.2.2"

@@ -9,6 +9,17 @@ const KITTY_STACK_LIMIT: usize = 16;
 
 const MOUSE_MODES: [u16; 7] = [1000, 1002, 1003, 1005, 1006, 1015, 1016];
 
+/// Resets for every mode a ledger can track, for a terminal whose ledger is unknown.
+///
+/// It ends a synchronized update, restores the full-screen scroll region without moving the
+/// cursor, leaves the alternate screen, shows the cursor in its default style, turns off every
+/// mouse mode and encoding, focus reporting, bracketed paste and colour-scheme reports, returns the
+/// cursor keys, the keypad and modifyOtherKeys to normal, pops the whole kitty keyboard stack (which
+/// also clears its flags) and resets the drawing attributes. The title is left alone.
+pub const FIXED_RESET: &[u8] = b"\x1b[?2026l\x1b7\x1b[r\x1b8\x1b[?1049l\x1b[?25h\x1b[0 q\
+    \x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\
+    \x1b[?1004l\x1b[?2004l\x1b[?2031l\x1b[?1l\x1b>\x1b[>4m\x1b[<99u\x1b[0m";
+
 /// Follows a program's output and records the terminal modes it has switched on, so that a viewer
 /// joining later can be brought into the same modes and a viewer leaving can be returned to
 /// defaults.
@@ -30,6 +41,9 @@ impl ModeLedger {
     }
 
     /// Bytes that put a terminal in default modes into the recorded modes. Empty when every mode is at its default.
+    ///
+    /// A synchronized update and the scroll region are not replayed: the scroll region homes the
+    /// cursor, so whoever draws the screen places it.
     #[must_use]
     pub fn replay(&self) -> Vec<u8> {
         self.modes.replay()
@@ -39,6 +53,44 @@ impl ModeLedger {
     #[must_use]
     pub fn reset(&self) -> Vec<u8> {
         self.modes.reset()
+    }
+
+    /// Whether the program is inside a synchronized update (DEC private mode 2026).
+    #[must_use]
+    pub fn in_synchronized_update(&self) -> bool {
+        self.modes.synchronized_update
+    }
+
+    /// The scroll region as 1-based, inclusive top and bottom rows; `None` for the full screen.
+    ///
+    /// The region is kept as the program set it, since the ledger does not know the screen size: a
+    /// region covering the whole screen is kept too, and an omitted bottom is [`u16::MAX`], which
+    /// terminals clamp to the last row.
+    #[must_use]
+    pub fn scroll_region(&self) -> Option<(u16, u16)> {
+        self.modes.scroll_region
+    }
+
+    /// Forgets the scroll region, as a terminal does when its size changes.
+    pub fn clear_scroll_region(&mut self) {
+        self.modes.scroll_region = None;
+    }
+
+    /// Whether bracketed paste is on.
+    #[must_use]
+    pub fn bracketed_paste(&self) -> bool {
+        self.modes.bracketed_paste
+    }
+
+    /// The kitty keyboard flags in effect on the active screen; 0 when none are set.
+    #[must_use]
+    pub fn kitty_flags(&self) -> u32 {
+        let kitty = if self.modes.alternate_screen.is_some() {
+            &self.modes.alternate_kitty
+        } else {
+            &self.modes.main_kitty
+        };
+        u32::from(kitty.current())
     }
 }
 
@@ -94,6 +146,10 @@ impl KittyKeyboard {
         }
     }
 
+    fn current(&self) -> u16 {
+        self.pushed.last().copied().unwrap_or(self.bottom)
+    }
+
     fn modify(&mut self, flags: u16, mode: u16) {
         let current = self.pushed.last_mut().unwrap_or(&mut self.bottom);
         match mode {
@@ -138,6 +194,13 @@ struct Keyboard {
     modify_other_keys: u16,
 }
 
+/// Events the terminal reports to the program.
+#[derive(Default)]
+struct Reports {
+    focus: bool,
+    colour_scheme: bool,
+}
+
 #[derive(Default)]
 struct Modes {
     cursor: Cursor,
@@ -145,8 +208,10 @@ struct Modes {
     /// Mouse tracking and encoding modes that are on. Every tracking mode numbers below every
     /// encoding mode, so iterating the set lists tracking first.
     mouse: BTreeSet<u16>,
-    focus_reporting: bool,
+    reports: Reports,
     bracketed_paste: bool,
+    synchronized_update: bool,
+    scroll_region: Option<(u16, u16)>,
     alternate_screen: Option<AlternateScreen>,
     title: Option<Vec<u8>>,
     main_kitty: KittyKeyboard,
@@ -166,8 +231,10 @@ impl Modes {
         match mode {
             1 => self.keyboard.application_cursor_keys = on,
             25 => self.cursor.hidden = !on,
-            1004 => self.focus_reporting = on,
+            1004 => self.reports.focus = on,
             2004 => self.bracketed_paste = on,
+            2026 => self.synchronized_update = on,
+            2031 => self.reports.colour_scheme = on,
             mode if MOUSE_MODES.contains(&mode) => {
                 if on {
                     self.mouse.insert(mode);
@@ -220,11 +287,14 @@ impl Modes {
         for mode in &self.mouse {
             push_str(&mut out, &format!("\x1b[?{mode}h"));
         }
-        if self.focus_reporting {
+        if self.reports.focus {
             push_str(&mut out, "\x1b[?1004h");
         }
         if self.bracketed_paste {
             push_str(&mut out, "\x1b[?2004h");
+        }
+        if self.reports.colour_scheme {
+            push_str(&mut out, "\x1b[?2031h");
         }
         if self.keyboard.modify_other_keys != 0 {
             push_str(
@@ -243,6 +313,13 @@ impl Modes {
     /// The title is left alone: the terminal's original title is unknown.
     fn reset(&self) -> Vec<u8> {
         let mut out = Vec::new();
+        if self.synchronized_update {
+            push_str(&mut out, "\x1b[?2026l");
+        }
+        if self.scroll_region.is_some() {
+            // Saved and restored around because setting the region homes the cursor.
+            push_str(&mut out, "\x1b7\x1b[r\x1b8");
+        }
         if self.keyboard.application_cursor_keys {
             push_str(&mut out, "\x1b[?1l");
         }
@@ -258,11 +335,14 @@ impl Modes {
         for mode in &self.mouse {
             push_str(&mut out, &format!("\x1b[?{mode}l"));
         }
-        if self.focus_reporting {
+        if self.reports.focus {
             push_str(&mut out, "\x1b[?1004l");
         }
         if self.bracketed_paste {
             push_str(&mut out, "\x1b[?2004l");
+        }
+        if self.reports.colour_scheme {
+            push_str(&mut out, "\x1b[?2031l");
         }
         if self.keyboard.modify_other_keys != 0 {
             push_str(&mut out, "\x1b[>4m");
@@ -325,6 +405,18 @@ impl Perform for Modes {
                 let mode = defaulting_to_one(values.next());
                 self.active_kitty().modify(flags, mode);
             }
+            ([], 'r') => {
+                let top = values.next().unwrap_or(0);
+                let bottom = values.next().unwrap_or(0);
+                self.scroll_region = match (top, bottom) {
+                    (0, 0) => None,
+                    (top, bottom) => Some((
+                        defaulting_to_one(Some(top)),
+                        if bottom == 0 { u16::MAX } else { bottom },
+                    )),
+                };
+            }
+            ([b'!'], 'p') => self.scroll_region = None,
             _ => {}
         }
     }
@@ -355,15 +447,19 @@ mod tests {
     /// Every mode set at once: kitty state on both screens, the alternate screen, and every other
     /// mode, with the title last.
     const ALL_MODES: &[u8] = b"\x1b[=2;1u\x1b[>5u\x1b[>9u\x1b[?1049h\x1b[>3u\
-        \x1b[?1h\x1b=\x1b[?25l\x1b[4 q\x1b[?1003;1006h\x1b[?1004h\x1b[?2004h\x1b[>4;2m\
+        \x1b[?1h\x1b=\x1b[?25l\x1b[4 q\x1b[?1003;1006h\x1b[?1004h\x1b[?2004h\x1b[?2031h\x1b[>4;2m\
         \x1b]2;a title\x07";
 
     const ALL_MODES_REPLAY: &[u8] = b"\x1b[=2;1u\x1b[>5u\x1b[>9u\x1b[?1049h\x1b[>3u\
-        \x1b[?1h\x1b=\x1b[?25l\x1b[4 q\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>4;2m\
-        \x1b]2;a title\x1b\\";
+        \x1b[?1h\x1b=\x1b[?25l\x1b[4 q\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2031h\
+        \x1b[>4;2m\x1b]2;a title\x1b\\";
 
     const ALL_MODES_RESET: &[u8] = b"\x1b[?1l\x1b>\x1b[?25h\x1b[0 q\x1b[?1003l\x1b[?1006l\
-        \x1b[?1004l\x1b[?2004l\x1b[>4m\x1b[<1u\x1b[?1049l\x1b[<2u\x1b[=0;1u";
+        \x1b[?1004l\x1b[?2004l\x1b[?2031l\x1b[>4m\x1b[<1u\x1b[?1049l\x1b[<2u\x1b[=0;1u";
+
+    /// What the ledger follows beyond the replayed modes: a scroll region and an open synchronized
+    /// update.
+    const REGION_AND_UPDATE: &[u8] = b"\x1b[3;20r\x1b[?2026h";
 
     /// A mode's name, the stream that sets it, what the replay then holds, and the stream that undoes it.
     type Row = (&'static str, &'static [u8], &'static [u8], &'static [u8]);
@@ -466,6 +562,12 @@ mod tests {
                 b"\x1b[5 q",
                 b"\x1b[ q",
             ),
+            (
+                "colour-scheme reports",
+                b"\x1b[?2031h",
+                b"\x1b[?2031h",
+                b"\x1b[?2031l",
+            ),
             ("modifyOtherKeys", b"\x1b[>4;2m", b"\x1b[>4;2m", b"\x1b[>4m"),
             (
                 "modifyOtherKeys set to zero",
@@ -557,7 +659,7 @@ mod tests {
 
     #[test]
     fn modes_outside_the_table_are_ignored() {
-        let ledger = fed(b"\x1b[?7l\x1b[?12h\x1b[?1048h\x1b[?2026h\x1b[4h\x1b[1;31m");
+        let ledger = fed(b"\x1b[?7l\x1b[?12h\x1b[?1048h\x1b[?2027h\x1b[4h\x1b[1;31m");
 
         assert_eq!(ledger.replay(), b"");
         assert_eq!(ledger.reset(), b"");
@@ -810,5 +912,227 @@ mod tests {
 
         assert_eq!(ledger.replay(), b"\x1b]2;a title\x1b\\");
         assert_eq!(ledger.reset(), b"");
+    }
+
+    #[test]
+    fn a_synchronized_update_is_followed_but_never_replayed() {
+        let mut ledger = fed(b"\x1b[?2026h");
+
+        assert!(ledger.in_synchronized_update());
+        assert_eq!(ledger.replay(), b"");
+        assert_eq!(ledger.reset(), b"\x1b[?2026l");
+
+        ledger.feed(b"\x1b[?2026l");
+
+        assert!(!ledger.in_synchronized_update());
+        assert_eq!(ledger.reset(), b"");
+    }
+
+    #[test]
+    fn a_synchronized_update_split_at_any_position_is_recognised() {
+        let sequence = b"\x1b[?2026h";
+
+        for split in 0..=sequence.len() {
+            let mut ledger = ModeLedger::new();
+
+            ledger.feed(&sequence[..split]);
+            ledger.feed(&sequence[split..]);
+
+            assert!(ledger.in_synchronized_update(), "split at {split}");
+        }
+    }
+
+    #[test]
+    fn look_alikes_of_a_synchronized_update_inside_strings_change_nothing() {
+        let ledger =
+            fed(b"\x1b]2;[?2026h\x07\x1b_[?2026h\x1b\\\x1bP[?2026h\x1b\\\x1b^[?2026h\x1b\\");
+
+        assert!(!ledger.in_synchronized_update());
+        assert_eq!(ledger.reset(), b"");
+    }
+
+    #[test]
+    fn a_scroll_region_is_followed_but_never_replayed() {
+        let ledger = fed(b"\x1b[3;20r");
+
+        assert_eq!(ledger.scroll_region(), Some((3, 20)));
+        assert_eq!(ledger.replay(), b"");
+        assert_eq!(ledger.reset(), b"\x1b7\x1b[r\x1b8");
+    }
+
+    #[test]
+    fn a_later_scroll_region_replaces_the_earlier_one() {
+        let ledger = fed(b"\x1b[3;20r\x1b[2;5r");
+
+        assert_eq!(ledger.scroll_region(), Some((2, 5)));
+    }
+
+    #[test]
+    fn omitted_scroll_region_bounds_stand_for_the_first_and_last_rows() {
+        assert_eq!(fed(b"\x1b[;20r").scroll_region(), Some((1, 20)));
+        assert_eq!(fed(b"\x1b[5r").scroll_region(), Some((5, u16::MAX)));
+        assert_eq!(fed(b"\x1b[5;0r").scroll_region(), Some((5, u16::MAX)));
+    }
+
+    #[test]
+    fn a_scroll_region_is_cleared_by_a_region_without_bounds() {
+        for clear in [&b"\x1b[r"[..], b"\x1b[;r", b"\x1b[0;0r"] {
+            let ledger = fed(&[&b"\x1b[3;20r"[..], clear].concat());
+
+            assert_eq!(ledger.scroll_region(), None, "{clear:?}");
+            assert_eq!(ledger.reset(), b"", "{clear:?}");
+        }
+    }
+
+    #[test]
+    fn a_scroll_region_is_cleared_by_a_full_and_a_soft_reset() {
+        for clear in [&b"\x1bc"[..], b"\x1b[!p"] {
+            let ledger = fed(&[&b"\x1b[3;20r"[..], clear].concat());
+
+            assert_eq!(ledger.scroll_region(), None, "{clear:?}");
+        }
+    }
+
+    #[test]
+    fn clearing_the_scroll_region_forgets_it() {
+        let mut ledger = fed(b"\x1b[3;20r");
+
+        ledger.clear_scroll_region();
+
+        assert_eq!(ledger.scroll_region(), None);
+        assert_eq!(ledger.reset(), b"");
+    }
+
+    #[test]
+    fn a_restore_of_private_modes_is_not_a_scroll_region() {
+        let ledger = fed(b"\x1b[?2004r\x1b[>3;4r");
+
+        assert_eq!(ledger.scroll_region(), None);
+    }
+
+    #[test]
+    fn a_scroll_region_split_at_any_position_is_recognised() {
+        let sequence = b"\x1b[12;34r";
+
+        for split in 0..=sequence.len() {
+            let mut ledger = ModeLedger::new();
+
+            ledger.feed(&sequence[..split]);
+            ledger.feed(&sequence[split..]);
+
+            assert_eq!(ledger.scroll_region(), Some((12, 34)), "split at {split}");
+        }
+    }
+
+    #[test]
+    fn look_alikes_of_a_scroll_region_inside_strings_change_nothing() {
+        let ledger = fed(b"\x1b]2;[3;20r\x07\x1b_[3;20r\x1b\\\x1bP[3;20r\x1b\\\x1bX[3;20r\x1b\\");
+
+        assert_eq!(ledger.scroll_region(), None);
+    }
+
+    #[test]
+    fn the_reset_ends_the_update_and_restores_the_region_before_leaving_the_alternate_screen() {
+        let ledger = fed(b"\x1b[?1049h\x1b[3;20r\x1b[?2026h");
+
+        assert_eq!(ledger.reset(), b"\x1b[?2026l\x1b7\x1b[r\x1b8\x1b[?1049l");
+    }
+
+    #[test]
+    fn colour_scheme_reports_split_at_any_position_are_recognised() {
+        let sequence = b"\x1b[?2031h";
+
+        for split in 0..=sequence.len() {
+            let mut ledger = ModeLedger::new();
+
+            ledger.feed(&sequence[..split]);
+            ledger.feed(&sequence[split..]);
+
+            assert_eq!(ledger.replay(), sequence, "split at {split}");
+        }
+    }
+
+    #[test]
+    fn look_alikes_of_colour_scheme_reports_inside_strings_change_nothing() {
+        let ledger = fed(b"\x1b_[?2031h\x1b\\\x1bP[?2031h\x1b\\\x1b^[?2031h\x1b\\");
+
+        assert_eq!(ledger.replay(), b"");
+    }
+
+    #[test]
+    fn bracketed_paste_is_reported_while_on() {
+        let mut ledger = fed(b"\x1b[?2004h");
+
+        assert!(ledger.bracketed_paste());
+
+        ledger.feed(b"\x1b[?2004l");
+
+        assert!(!ledger.bracketed_paste());
+    }
+
+    #[test]
+    fn the_kitty_flags_are_zero_when_nothing_is_set() {
+        assert_eq!(ModeLedger::new().kitty_flags(), 0);
+    }
+
+    #[test]
+    fn the_kitty_flags_are_the_top_of_the_active_screens_stack() {
+        let mut ledger = fed(b"\x1b[=2;1u");
+
+        assert_eq!(ledger.kitty_flags(), 2);
+
+        ledger.feed(b"\x1b[>1u\x1b[>5u");
+
+        assert_eq!(ledger.kitty_flags(), 5);
+
+        ledger.feed(b"\x1b[?1049h");
+
+        assert_eq!(ledger.kitty_flags(), 0);
+
+        ledger.feed(b"\x1b[>3u");
+
+        assert_eq!(ledger.kitty_flags(), 3);
+
+        ledger.feed(b"\x1b[?1049l");
+
+        assert_eq!(ledger.kitty_flags(), 5);
+    }
+
+    #[test]
+    fn the_fixed_reset_covers_every_reset_the_ledger_can_emit() {
+        for screen in ["47", "1047", "1049"] {
+            let everything = [
+                ALL_MODES,
+                format!("\x1b[?{screen}h").as_bytes(),
+                REGION_AND_UPDATE,
+            ]
+            .concat();
+            let mut ledger = fed(&everything);
+            let reset = ledger.reset();
+
+            ledger.feed(FIXED_RESET);
+
+            assert_eq!(ledger.reset(), b"", "alternate screen {screen}");
+            for body in reset
+                .split(|&byte| byte == 0x1b)
+                .filter(|body| !body.is_empty())
+            {
+                let sequence = [&b"\x1b"[..], body].concat();
+                // Popping the whole kitty stack also clears its flags, and leaving 1049 leaves the
+                // alternate screen whichever number entered it.
+                let covering = if sequence.ends_with(b"u") {
+                    b"\x1b[<99u".to_vec()
+                } else if sequence == format!("\x1b[?{screen}l").as_bytes() {
+                    b"\x1b[?1049l".to_vec()
+                } else {
+                    sequence.clone()
+                };
+                assert!(
+                    contains(FIXED_RESET, &covering),
+                    "alternate screen {screen}: {}",
+                    String::from_utf8_lossy(&sequence)
+                );
+            }
+        }
     }
 }

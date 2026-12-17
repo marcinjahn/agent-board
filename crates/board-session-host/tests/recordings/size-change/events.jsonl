@@ -1,0 +1,6 @@
+{"event":"start","cols":20,"rows":6,"time":"2026-01-01T00:00:00.000Z","offset":0}
+{"event":"output","length":45,"time":"2026-01-01T00:00:01.000Z","offset":0}
+{"event":"size","cols":30,"rows":8,"time":"2026-01-01T00:00:02.000Z","offset":45}
+{"event":"output","length":56,"time":"2026-01-01T00:00:03.000Z","offset":45}
+{"event":"output","length":6,"time":"2026-01-01T00:00:04.000Z","offset":101}
+{"event":"end","exit_code":0,"time":"2026-01-01T00:00:05.000Z","offset":107}
