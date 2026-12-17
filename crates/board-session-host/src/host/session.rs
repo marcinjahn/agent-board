@@ -791,6 +791,7 @@ async fn elapsed(timer: &mut Option<Pin<Box<Sleep>>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error_file::Outcome;
 
     #[test]
     fn the_farewell_resets_the_terminal_and_tells_how_to_rejoin() {
@@ -851,9 +852,16 @@ mod tests {
     fn a_program_that_ends_before_a_server_connected_is_reported_with_its_plain_output() {
         let name: SessionName = "api".parse().unwrap();
 
-        let report = finished(Ending::Exited(3), false).report(&name);
+        let report = finished(Ending::Exited(3), false).report(&name).unwrap();
 
-        assert_eq!(report, Some(ErrorReport::ended(&name, 3, b"boom\n")));
+        assert_eq!(report.name, name);
+        assert_eq!(
+            report.outcome,
+            Outcome::Ended {
+                exit_code: 3,
+                output: "boom\n".to_owned()
+            }
+        );
     }
 
     #[test]
