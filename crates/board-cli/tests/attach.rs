@@ -530,8 +530,8 @@ fn attach_refuses_an_unknown_session_and_inside_a_cage() {
     terminal.wait_for(b"session-board: attach: there is no session named nowhere\r\n");
     assert_refused(
         &caged,
-        "attach runs on the host, not inside a cage: a cage cannot reach the sessions' control \
-         sockets; run it in a terminal on the host",
+        "attach: this runs on the host, not inside a cage: a cage cannot reach the sessions' \
+         control sockets; run it in a terminal on the host",
     );
 }
 
@@ -561,7 +561,8 @@ fn a_recording_holds_the_exact_output_with_sizes_and_times() {
             "recorded",
             "--record",
             path_arg(&recording),
-            "host",
+            "--host",
+            "--",
             path_arg(reports.path()),
         ],
     );

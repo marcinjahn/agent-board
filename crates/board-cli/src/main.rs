@@ -9,6 +9,7 @@ use board_cli::commands::{self, ClientCommand, Command, Failure, session_host};
 use board_cli::context::Context;
 use board_cli::install::{self, InstallContext};
 use board_core::config::Endpoint;
+use board_session_host::protocol::SessionLocation;
 
 fn main() -> ExitCode {
     let command = match commands::parse(env::args_os()) {
@@ -28,15 +29,27 @@ fn main() -> ExitCode {
             }
         },
         Command::Launch {
+            host,
             name,
             record,
-            location_and_args,
-        } => finish(session_host::run_launch(
-            name.as_deref(),
-            record,
-            location_and_args,
-        )),
+            args,
+            ..
+        } => {
+            let location = if host {
+                SessionLocation::Host
+            } else {
+                SessionLocation::Cage
+            };
+            finish(session_host::run_launch(
+                name.as_deref(),
+                record,
+                location,
+                args,
+            ))
+        }
+        Command::List => finish(session_host::run_list()),
         Command::Attach { name } => finish(session_host::run_attach(&name)),
+        Command::Detach { name } => finish(session_host::run_detach(&name)),
         Command::PtyTrampoline {
             slave,
             program_and_args,

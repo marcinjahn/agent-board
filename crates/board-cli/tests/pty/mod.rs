@@ -222,8 +222,10 @@ pub fn contains(haystack: &[u8], needle: &[u8]) -> bool {
             .any(|window| window == needle)
 }
 
+/// The arguments of `launch` on the host, which run the `claude` stand-in with `program_args`; the
+/// `--` keeps a program argument that is spelt like an option of the launcher the program's.
 pub fn launch_args<'a>(name: &'a str, program_args: &[&'a str]) -> Vec<&'a str> {
-    let mut args = vec!["launch", "--name", name, "host"];
+    let mut args = vec!["launch", "--name", name, "--host", "--"];
     args.extend_from_slice(program_args);
     args
 }

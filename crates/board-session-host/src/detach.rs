@@ -15,7 +15,10 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 pub enum DetachError {
     #[error(transparent)]
     Client(#[from] ClientError),
-    #[error("the session host closed without answering")]
+    #[error(
+        "the session host closed the connection without saying it let go of the viewers; it may \
+         have refused, or the session may have ended"
+    )]
     NoReply,
 }
 

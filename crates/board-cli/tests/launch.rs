@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use board_session_host::Size;
 use rustix::process::Signal;
+use tempfile::TempDir;
 
 use pty::{
     Running, Sandbox, Terminal, assert_refused, assert_same_settings, contains, launch_args,
@@ -285,8 +286,8 @@ fn launch_is_refused_inside_a_cage() {
 
     assert_refused(
         &output,
-        "launch runs on the host, not inside a cage: a cage has its own runtime directory, so its \
-         sessions could not be reached; run it in a terminal on the host",
+        "launch: this runs on the host, not inside a cage: a cage has its own runtime directory, so \
+         its session could not be reached from the host; run it in a terminal on the host",
     );
     assert!(!sandbox.socket_dir().exists());
     assert!(!sandbox.a_default_stand_in_ran());
@@ -304,26 +305,25 @@ fn launch_is_refused_without_a_runtime_directory() {
 
     assert_refused(
         &output,
-        "launch needs $XDG_RUNTIME_DIR for the sessions' control sockets, and it is not set",
+        "launch: $XDG_RUNTIME_DIR is not set, and the sessions' control sockets live there",
     );
     assert!(!sandbox.socket_dir().exists());
     assert!(!sandbox.a_default_stand_in_ran());
 }
 
 #[test]
-fn launch_is_refused_for_an_invalid_session_location() {
+fn launch_refuses_host_and_cage_together() {
     let sandbox = Sandbox::new();
 
     let output = sandbox
-        .command(["launch", "--name", "located", "nowhere"])
+        .command(["launch", "--host", "--cage"])
         .output()
         .expect("the launcher runs");
 
-    assert_refused(
-        &output,
-        "launch: the session location is host or cage, not nowhere",
-    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
     assert!(!sandbox.socket_dir().exists());
+    assert!(!sandbox.a_default_stand_in_ran());
 }
 
 #[test]
@@ -354,7 +354,7 @@ fn launch_is_refused_without_a_terminal() {
 
     assert_refused(
         &output,
-        "launch: launch needs a terminal on its standard input and output",
+        "launch: needs a terminal on its standard input and output",
     );
     assert!(!sandbox.socket_dir().exists());
     assert!(!sandbox.a_default_stand_in_ran());
@@ -430,4 +430,93 @@ fn a_change_of_the_launching_terminals_size_reaches_the_program() {
     wait_for_line(&reports.path().join("sizes"), "30 100");
     launcher.signal(Signal::TERM);
     assert_eq!(launcher.wait().code(), Some(143));
+}
+
+/// A sandbox whose `claude` and `claude-cage` write their own name and their arguments, one per
+/// line, to the file `ran` of the returned report directory.
+fn recording_stand_ins() -> (Sandbox, TempDir) {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    for program in ["claude", "claude-cage"] {
+        sandbox.stand_in(
+            program,
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' '{program}' \"$@\" >'{}'\n",
+                reports.path().join("ran").display()
+            ),
+        );
+    }
+    (sandbox, reports)
+}
+
+/// Runs `launch` with `words` on a terminal and returns the program that ran, followed by what it
+/// was given.
+fn launched(words: &[&str]) -> Vec<String> {
+    let (sandbox, reports) = recording_stand_ins();
+    let terminal = Terminal::new(SIZE);
+    let mut command = vec!["launch", "--name", "located"];
+    command.extend_from_slice(words);
+
+    let status = sandbox.start(&terminal, command).wait();
+
+    assert_eq!(status.code(), Some(0));
+    read(&reports.path().join("ran"))
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn launch_runs_the_cage_program_unless_told_otherwise() {
+    assert_eq!(launched(&[]), ["claude-cage"]);
+    assert_eq!(launched(&["--cage"]), ["claude-cage"]);
+    assert_eq!(launched(&["--host"]), ["claude"]);
+}
+
+#[test]
+fn launch_gives_the_program_the_arguments_from_the_first_word_that_is_not_its_option() {
+    assert_eq!(
+        launched(&["--resume", "x"]),
+        ["claude-cage", "--resume", "x"]
+    );
+    assert_eq!(
+        launched(&["--host", "-c", "fix it"]),
+        ["claude", "-c", "fix it"]
+    );
+    assert_eq!(launched(&["--hots"]), ["claude-cage", "--hots"]);
+    assert_eq!(
+        launched(&["--host", "foo", "--name", "x"]),
+        ["claude", "foo", "--name", "x"]
+    );
+    assert_eq!(
+        launched(&["foo", "--", "bar"]),
+        ["claude-cage", "foo", "--", "bar"]
+    );
+}
+
+#[test]
+fn a_leading_double_hyphen_ends_the_options_of_launch() {
+    assert_eq!(launched(&["--", "host"]), ["claude-cage", "host"]);
+    assert_eq!(launched(&["--", "--help"]), ["claude-cage", "--help"]);
+}
+
+#[test]
+fn launch_names_the_session_before_a_double_hyphen_and_not_after_it() {
+    let (sandbox, reports) = recording_stand_ins();
+    sandbox.stand_in(
+        "claude-cage",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >'{}'\nprintf READY\nhead -c 1 >/dev/null\n",
+            reports.path().join("ran").display()
+        ),
+    );
+    let terminal = Terminal::new(SIZE);
+    let mut launcher = sandbox.start(&terminal, ["launch", "--name", "x", "--", "--name", "y"]);
+    terminal.wait_for(b"READY");
+
+    assert!(sandbox.socket_path("x").exists());
+    assert!(!sandbox.socket_path("y").exists());
+    terminal.write(b"\r");
+    assert_eq!(launcher.wait().code(), Some(0));
+    assert_eq!(read(&reports.path().join("ran")), "--name\ny\n");
 }

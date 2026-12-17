@@ -59,7 +59,7 @@ pub struct LaunchOptions {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
-    #[error("launch needs a terminal on its standard input and output")]
+    #[error("needs a terminal on its standard input and output")]
     NotATerminal,
     #[error("a session named {0} is already running")]
     NameInUse(SessionName),

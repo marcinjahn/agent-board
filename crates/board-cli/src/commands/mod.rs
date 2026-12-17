@@ -102,20 +102,29 @@ pub enum Command {
     /// Make the home directory use this checkout (run on the host)
     Install,
     /// Run a program as a controllable session, and be its session host
-    #[command(hide = true)]
     Launch {
+        /// Run `claude` on the host
+        #[arg(long, conflicts_with = "cage")]
+        host: bool,
+        /// Run `claude-cage`, which is the default
+        #[arg(long)]
+        cage: bool,
+        /// The session's name
         #[arg(long)]
         name: Option<String>,
-        #[arg(long)]
+        #[arg(long, hide = true)]
         record: Option<PathBuf>,
-        /// `host` or `cage`, then what the program is given verbatim: hyphen values, options and
-        /// `--` included
-        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
-        location_and_args: Vec<OsString>,
+        /// What the program is given verbatim: it starts at the first word that is not an option
+        /// of the launcher, and a `--` before it is not part of it
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
     },
+    /// List the running controllable sessions
+    List,
     /// Join a controllable session as its desktop viewer
-    #[command(hide = true)]
     Attach { name: String },
+    /// Make a session let go of its desktop viewers
+    Detach { name: String },
     /// Make a pseudo-terminal the terminal of a program and run it, for the session host
     #[command(hide = true)]
     PtyTrampoline {
@@ -531,60 +540,191 @@ mod tests {
         values.iter().map(OsString::from).collect()
     }
 
-    fn launch(words: &[&str]) -> (Option<String>, Option<PathBuf>, Vec<OsString>) {
+    /// The command a `launch` line is read as, with the options of the launcher that it gives.
+    fn launch(words: &[&str]) -> Command {
         let mut line = vec!["launch"];
         line.extend_from_slice(words);
-        match parse_line(&line) {
-            Ok(Command::Launch {
-                name,
-                record,
-                location_and_args,
-            }) => (name, record, location_and_args),
-            other => panic!("{line:?} is not a launch: {other:?}"),
+        let command = parse_line(&line).expect("a command");
+        assert!(matches!(command, Command::Launch { .. }), "{line:?}");
+        command
+    }
+
+    fn launching(host: bool, cage: bool, name: Option<&str>, args: &[&str]) -> Command {
+        Command::Launch {
+            host,
+            cage,
+            name: name.map(str::to_owned),
+            record: None,
+            args: os_strings(args),
         }
     }
 
     #[test]
-    fn launch_takes_its_options_before_the_session_location() {
-        assert_eq!(launch(&["host"]), (None, None, os_strings(&["host"])));
+    fn launch_without_options_runs_in_the_cage_with_no_arguments() {
+        assert_eq!(launch(&[]), launching(false, false, None, &[]));
+    }
+
+    #[test]
+    fn launch_takes_a_location_a_name_and_a_hidden_recording() {
+        assert_eq!(launch(&["--host"]), launching(true, false, None, &[]));
+        assert_eq!(launch(&["--cage"]), launching(false, true, None, &[]));
         assert_eq!(
-            launch(&["--name", "work", "--record", "/tmp/rec", "cage"]),
-            (
-                some("work"),
-                Some(PathBuf::from("/tmp/rec")),
-                os_strings(&["cage"])
+            launch(&["--name", "work", "--host"]),
+            launching(true, false, Some("work"), &[])
+        );
+        assert_eq!(
+            launch(&["--name=work"]),
+            launching(false, false, Some("work"), &[])
+        );
+        assert_eq!(
+            launch(&["--record", "/tmp/rec", "--cage"]),
+            Command::Launch {
+                host: false,
+                cage: true,
+                name: None,
+                record: Some(PathBuf::from("/tmp/rec")),
+                args: vec![],
+            }
+        );
+        assert_eq!(
+            launch(&["--record=/tmp/rec"]),
+            Command::Launch {
+                host: false,
+                cage: false,
+                name: None,
+                record: Some(PathBuf::from("/tmp/rec")),
+                args: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn launch_refuses_the_host_and_the_cage_together() {
+        assert_usage_error(&["launch", "--host", "--cage"]);
+        assert_usage_error(&["launch", "--cage", "--name", "x", "--host"]);
+    }
+
+    #[test]
+    fn launch_gives_the_first_word_that_is_not_an_option_and_all_after_it_to_the_program() {
+        assert_eq!(
+            launch(&["foo", "--host", "--name", "x", "-c", "--", "bar"]),
+            launching(
+                false,
+                false,
+                None,
+                &["foo", "--host", "--name", "x", "-c", "--", "bar"]
+            )
+        );
+        assert_eq!(
+            launch(&["--host", "foo", "--name", "x"]),
+            launching(true, false, None, &["foo", "--name", "x"])
+        );
+        assert_eq!(
+            launch(&["--name", "x", "host", "cage"]),
+            launching(false, false, Some("x"), &["host", "cage"])
+        );
+    }
+
+    #[test]
+    fn launch_gives_an_unknown_option_and_all_after_it_to_the_program() {
+        assert_eq!(
+            launch(&["--resume", "x"]),
+            launching(false, false, None, &["--resume", "x"])
+        );
+        assert_eq!(
+            launch(&["--host", "-c", "fix it"]),
+            launching(true, false, None, &["-c", "fix it"])
+        );
+        assert_eq!(
+            launch(&["--hots"]),
+            launching(false, false, None, &["--hots"])
+        );
+        assert_eq!(
+            launch(&["--name", "x", "--resume", "--cage", "--name=y"]),
+            launching(false, false, Some("x"), &["--resume", "--cage", "--name=y"])
+        );
+        assert_eq!(
+            launch(&["--model=opus", "--record", "r"]),
+            launching(false, false, None, &["--model=opus", "--record", "r"])
+        );
+    }
+
+    #[test]
+    fn launch_gives_an_unknown_short_option_or_cluster_to_the_program() {
+        for word in ["-c", "-cx", "-xc", "-hx", "-ch", "-hh", "-x=y"] {
+            assert_eq!(
+                launch(&[word, "y"]),
+                launching(false, false, None, &[word, "y"]),
+                "{word}"
+            );
+            assert_eq!(
+                launch(&["--host", word]),
+                launching(true, false, None, &[word]),
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_launch_option_that_is_misused_is_a_usage_error() {
+        assert_usage_error(&["launch", "--host=x"]);
+        assert_usage_error(&["launch", "--host", "--host"]);
+        assert_usage_error(&["launch", "--name"]);
+        assert_usage_error(&["launch", "--name", "a", "--name", "b"]);
+        assert_usage_error(&["launch", "--record"]);
+    }
+
+    #[test]
+    fn launch_knows_no_abbreviations() {
+        for word in ["--hos", "--ho", "--ca", "--nam", "--rec", "--he"] {
+            assert_eq!(
+                launch(&[word, "x"]),
+                launching(false, false, None, &[word, "x"]),
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_leading_double_hyphen_ends_the_options_of_launch_and_is_not_passed_on() {
+        assert_eq!(launch(&["--"]), launching(false, false, None, &[]));
+        assert_eq!(
+            launch(&["--", "host"]),
+            launching(false, false, None, &["host"])
+        );
+        assert_eq!(
+            launch(&["--name", "x", "--", "--name", "y"]),
+            launching(false, false, Some("x"), &["--name", "y"])
+        );
+        assert_eq!(
+            launch(&["--host", "--", "--help"]),
+            launching(true, false, None, &["--help"])
+        );
+        assert_eq!(
+            launch(&["--", "--host", "--cage", "--cwd", "d", "-h"]),
+            launching(
+                false,
+                false,
+                None,
+                &["--host", "--cage", "--cwd", "d", "-h"]
             )
         );
     }
 
     #[test]
-    fn launch_gives_everything_after_the_location_to_the_program_verbatim() {
+    fn launch_keeps_a_later_double_hyphen_among_the_program_s_arguments() {
         assert_eq!(
-            launch(&["host", "--resume", "-x", "--name", "other", "plain"]).2,
-            os_strings(&["host", "--resume", "-x", "--name", "other", "plain"])
+            launch(&["foo", "--", "bar"]),
+            launching(false, false, None, &["foo", "--", "bar"])
         );
         assert_eq!(
-            launch(&["--name", "work", "host", "--name", "other"]),
-            (some("work"), None, os_strings(&["host", "--name", "other"]))
-        );
-    }
-
-    #[test]
-    fn launch_keeps_the_double_hyphen_among_the_program_s_arguments() {
-        assert_eq!(
-            launch(&["host", "--", "-x"]).2,
-            os_strings(&["host", "--", "-x"])
+            launch(&["--", "foo", "--", "--"]),
+            launching(false, false, None, &["foo", "--", "--"])
         );
         assert_eq!(
-            launch(&["host", "a", "--", "-x", "--"]).2,
-            os_strings(&["host", "a", "--", "-x", "--"])
+            launch(&["--", "--", "x"]),
+            launching(false, false, None, &["--", "x"])
         );
-    }
-
-    #[test]
-    fn launch_without_a_session_location_is_a_usage_error() {
-        assert_usage_error(&["launch"]);
-        assert_usage_error(&["launch", "--name", "work"]);
     }
 
     #[test]
@@ -596,6 +736,49 @@ mod tests {
             }
         );
         assert_usage_error(&["attach"]);
+        assert_usage_error(&["attach", "a", "b"]);
+    }
+
+    #[test]
+    fn detach_takes_a_session_name() {
+        assert_eq!(
+            parse_line(&["detach", "work"]).expect("a command"),
+            Command::Detach {
+                name: "work".to_owned()
+            }
+        );
+        assert_usage_error(&["detach"]);
+        assert_usage_error(&["detach", "a", "b"]);
+    }
+
+    #[test]
+    fn list_takes_no_arguments() {
+        assert_eq!(parse_line(&["list"]).expect("a command"), Command::List);
+        assert_usage_error(&["list", "work"]);
+    }
+
+    #[test]
+    fn only_the_internal_commands_and_options_are_hidden() {
+        use clap::CommandFactory;
+
+        let cli = Cli::command();
+        for name in ["launch", "list", "attach", "detach"] {
+            let command = cli.find_subcommand(name).expect("a subcommand");
+            assert!(!command.is_hide_set(), "{name}");
+        }
+        for name in ["pty-trampoline", "terminal-guard"] {
+            let command = cli.find_subcommand(name).expect("a subcommand");
+            assert!(command.is_hide_set(), "{name}");
+        }
+        let launch = cli.find_subcommand("launch").expect("a subcommand");
+        for option in launch.get_arguments() {
+            assert_eq!(
+                option.is_hide_set(),
+                option.get_id() == "record",
+                "{}",
+                option.get_id()
+            );
+        }
     }
 
     #[test]

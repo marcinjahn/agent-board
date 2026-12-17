@@ -1,17 +1,20 @@
-//! The session-host commands: `launch`, `attach` and the internal `pty-trampoline` and `terminal-guard`.
+//! The session-host commands: `launch`, `list`, `attach`, `detach` and the internal
+//! `pty-trampoline` and `terminal-guard`.
 //!
 //! They work on the control sockets in the runtime directory and never on a board server, so none
 //! of them needs a [`Context`](crate::context::Context).
 
 use std::env;
-use std::ffi::{OsStr, OsString};
-use std::io;
+use std::ffi::OsString;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use board_session_host::attach::{self, AttachOptions};
+use board_session_host::detach;
 use board_session_host::host::{self, LaunchOptions};
-use board_session_host::protocol::SessionLocation;
+use board_session_host::list::{self, Listed, ListedState};
+use board_session_host::protocol::{SUPPORTED_VERSIONS, SessionLocation, ViewerKind};
 use board_session_host::pty;
 use board_session_host::socket_dir::{SessionName, SocketDirectory, SocketDirectoryError};
 
@@ -24,44 +27,35 @@ const NOT_FOUND_EXIT: u8 = 127;
 /// The exit status of a shell for a program that cannot be run.
 const NOT_RUNNABLE_EXIT: u8 = 126;
 const INIT_PID: u32 = 1;
+/// Why `list`, `attach` and `detach` are refused inside a cage.
+const CAGE_CANNOT_REACH_SESSIONS: &str = "a cage cannot reach the sessions' control sockets";
+/// What `list` says when there is no session to list.
+const NO_SESSIONS: &str = "no controllable sessions are running";
+/// Separates the columns of the listing.
+const COLUMN_GAP: &str = "  ";
 
-fn session_location(value: &OsStr) -> Result<SessionLocation, Failure> {
-    value
-        .to_str()
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| {
-            Failure::new(format!(
-                "launch: the session location is host or cage, not {}",
-                value.display()
-            ))
-        })
-}
-
-/// Runs the program of the session location, the first of `location_and_args`, as a controllable
-/// session named `name`, which is the launcher's process ID when it is not given. The rest of
-/// `location_and_args` is what the program is given. Returns the program's exit status.
+/// Runs the program of `location`, given `args`, as a controllable session named `name`, which is
+/// the launcher's process ID when it is not given. Returns the program's exit status.
 ///
 /// # Errors
 ///
-/// Fails inside a cage, without a runtime directory, for a name or a session location that is not
-/// valid, and when the session cannot be hosted.
+/// Fails inside a cage, without a runtime directory, for a name that is not valid, and when the
+/// session cannot be hosted.
 pub fn run_launch(
     name: Option<&str>,
     record: Option<PathBuf>,
-    location_and_args: Vec<OsString>,
+    location: SessionLocation,
+    args: Vec<OsString>,
 ) -> Result<ExitCode, Failure> {
     refuse_in_cage(
         "launch",
-        "a cage has its own runtime directory, so its sessions could not be reached",
+        "a cage has its own runtime directory, so its session could not be reached from the host",
     )?;
     let socket_dir = socket_directory("launch")?;
     let name = session_name(
         "launch",
         &name.map_or_else(|| std::process::id().to_string(), str::to_owned),
     )?;
-    let mut words = location_and_args.into_iter();
-    let location = session_location(&words.next().unwrap_or_default())?;
-    let args = words.collect();
     let trampoline = env::current_exe().map_err(|error| {
         Failure::new(format!(
             "launch: cannot find the session-board executable: {error}"
@@ -88,6 +82,22 @@ pub fn run_launch(
     Ok(ExitCode::from(code))
 }
 
+/// Prints the running controllable sessions, or says that there are none.
+///
+/// # Errors
+///
+/// Fails inside a cage, without a runtime directory, when the directory of the control sockets
+/// cannot be read, and when the listing cannot be written.
+pub fn run_list() -> Result<ExitCode, Failure> {
+    refuse_in_cage("list", CAGE_CANNOT_REACH_SESSIONS)?;
+    let socket_dir = socket_directory("list")?;
+
+    let listed = list::list(&socket_dir).map_err(|error| Failure::new(format!("list: {error}")))?;
+    writeln!(io::stdout().lock(), "{}", listing(&listed))
+        .map_err(|error| Failure::new(format!("list: cannot write the listing: {error}")))?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Joins session `name` as its desktop viewer, and returns the exit status of the viewer.
 ///
 /// The terminal's input may still be read by a thread of the library afterwards, so the process
@@ -98,16 +108,31 @@ pub fn run_launch(
 /// Fails inside a cage, without a runtime directory, for a name that is not valid, and when the
 /// session cannot be joined.
 pub fn run_attach(name: &str) -> Result<ExitCode, Failure> {
-    refuse_in_cage(
-        "attach",
-        "a cage cannot reach the sessions' control sockets",
-    )?;
+    refuse_in_cage("attach", CAGE_CANNOT_REACH_SESSIONS)?;
     let socket_dir = socket_directory("attach")?;
     let name = session_name("attach", name)?;
 
     let code = attach::attach(AttachOptions { socket_dir, name })
         .map_err(|error| Failure::new(format!("attach: {error}")))?;
     Ok(ExitCode::from(code))
+}
+
+/// Makes session `name` let go of its desktop viewers, and says how many it let go.
+///
+/// # Errors
+///
+/// Fails inside a cage, without a runtime directory, for a name that is not valid, and when the
+/// session cannot be asked.
+pub fn run_detach(name: &str) -> Result<ExitCode, Failure> {
+    refuse_in_cage("detach", CAGE_CANNOT_REACH_SESSIONS)?;
+    let socket_dir = socket_directory("detach")?;
+    let name = session_name("detach", name)?;
+
+    let let_go = detach::detach(&socket_dir, &name)
+        .map_err(|error| Failure::new(format!("detach: {error}")))?;
+    writeln!(io::stdout().lock(), "{}", detached(&name, let_go))
+        .map_err(|error| Failure::new(format!("detach: cannot write the result: {error}")))?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Runs the program, the first of `program_and_args`, with the rest as its arguments and `slave`
@@ -165,8 +190,8 @@ fn trampoline_exit_code(error: &io::Error) -> u8 {
 fn refuse_in_cage(command: &str, reason: &str) -> Result<(), Failure> {
     if cage::in_this_cage() {
         return Err(Failure::new(format!(
-            "{command} runs on the host, not inside a cage: {reason}; run it in a terminal on the \
-             host"
+            "{command}: this runs on the host, not inside a cage: {reason}; run it in a terminal on \
+             the host"
         )));
     }
     Ok(())
@@ -175,7 +200,7 @@ fn refuse_in_cage(command: &str, reason: &str) -> Result<(), Failure> {
 fn socket_directory(command: &str) -> Result<SocketDirectory, Failure> {
     SocketDirectory::from_lookup(|name| env::var_os(name)).map_err(|error| match error {
         SocketDirectoryError::NoRuntimeDirectory => Failure::new(format!(
-            "{command} needs $XDG_RUNTIME_DIR for the sessions' control sockets, and it is not set"
+            "{command}: $XDG_RUNTIME_DIR is not set, and the sessions' control sockets live there"
         )),
     })
 }
@@ -185,30 +210,243 @@ fn session_name(command: &str, name: &str) -> Result<SessionName, Failure> {
         .map_err(|error| Failure::new(format!("{command}: {error}")))
 }
 
+/// What `detach` says once session `name` has let go of `desktop_viewers` desktop viewers.
+fn detached(name: &SessionName, desktop_viewers: u32) -> String {
+    let let_go = match desktop_viewers {
+        0 => "it had no desktop viewer".to_owned(),
+        1 => "1 desktop viewer let go".to_owned(),
+        count => format!("{count} desktop viewers let go"),
+    };
+    format!("session {name} carries on; {let_go}")
+}
+
+/// The listing: a header and a line per session with its columns padded to the widest entry, or
+/// the statement that there is no session.
+fn listing(listed: &[Listed]) -> String {
+    if listed.is_empty() {
+        return NO_SESSIONS.to_owned();
+    }
+    let header = ["NAME", "WHERE", "SIZE", "VIEWERS", "DIRECTORY"].map(str::to_owned);
+    let rows: Vec<[String; 5]> = std::iter::once(header)
+        .chain(listed.iter().map(row))
+        .collect();
+    let widths: [usize; 4] = std::array::from_fn(|column| {
+        rows.iter()
+            .map(|row| row[column].chars().count())
+            .max()
+            .unwrap_or_default()
+    });
+    rows.iter()
+        .map(|row| {
+            let padded = row
+                .iter()
+                .zip(widths)
+                .map(|(cell, width)| format!("{cell:<width$}"));
+            padded
+                .chain(std::iter::once(row[4].clone()))
+                .collect::<Vec<_>>()
+                .join(COLUMN_GAP)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The cells of one session; a session that cannot be described says why in the last one.
+fn row(listed: &Listed) -> [String; 5] {
+    let name = listed.name.to_string();
+    match &listed.state {
+        ListedState::Running(info) => [
+            name,
+            info.location.to_string(),
+            format!("{}x{}", info.size.cols, info.size.rows),
+            viewers(info.viewers.iter().map(|viewer| viewer.kind)),
+            info.directory.clone(),
+        ],
+        ListedState::Incompatible { versions } => {
+            let reason = format!(
+                "cannot be reached: started by a session-board that speaks protocol version{} {}; \
+                 this one speaks {}",
+                if versions.len() == 1 { "" } else { "s" },
+                join(versions),
+                join(SUPPORTED_VERSIONS),
+            );
+            unavailable(name, reason)
+        }
+        ListedState::NotAnswering => unavailable(name, "not answering".to_owned()),
+        ListedState::Unreadable(reason) => unavailable(name, format!("cannot be read: {reason}")),
+    }
+}
+
+fn unavailable(name: String, reason: String) -> [String; 5] {
+    [name, "-".to_owned(), "-".to_owned(), "-".to_owned(), reason]
+}
+
+fn join(versions: &[u16]) -> String {
+    versions
+        .iter()
+        .map(u16::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `none`, or the number of desktop viewers and of browser viewers that there are.
+fn viewers(kinds: impl Iterator<Item = ViewerKind>) -> String {
+    let (desktop, browser) = kinds.fold((0, 0), |(desktop, browser), kind| match kind {
+        ViewerKind::Desktop => (desktop + 1, browser),
+        ViewerKind::Browser => (desktop, browser + 1),
+    });
+    let counts: Vec<String> = [(desktop, "desktop"), (browser, "browser")]
+        .into_iter()
+        .filter(|&(count, _)| count > 0)
+        .map(|(count, kind)| format!("{count} {kind}"))
+        .collect();
+    if counts.is_empty() {
+        "none".to_owned()
+    } else {
+        counts.join(", ")
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use board_session_host::Size;
+    use board_session_host::protocol::{SessionInfo, ViewerInfo};
+
     use super::*;
 
-    #[test]
-    fn the_host_location_runs_claude_and_the_cage_location_runs_claude_cage() {
-        let host = session_location(OsStr::new("host")).expect("a location");
-        let cage = session_location(OsStr::new("cage")).expect("a location");
+    fn name(value: &str) -> SessionName {
+        value.parse().expect("a session name")
+    }
 
-        assert_eq!(host.program(), "claude");
-        assert_eq!(cage.program(), "claude-cage");
+    fn running(
+        session: &str,
+        location: SessionLocation,
+        size: Size,
+        kinds: &[ViewerKind],
+        directory: &str,
+    ) -> Listed {
+        Listed {
+            name: name(session),
+            state: ListedState::Running(SessionInfo {
+                name: session.to_owned(),
+                location,
+                directory: directory.to_owned(),
+                program_pid: 4242,
+                session_host_pids: vec![4240],
+                size,
+                viewers: kinds
+                    .iter()
+                    .zip(0..)
+                    .map(|(&kind, id)| ViewerInfo {
+                        id,
+                        kind,
+                        launching: id == 0,
+                    })
+                    .collect(),
+                size_owner: Some(0),
+            }),
+        }
+    }
+
+    fn unlisted(session: &str, state: ListedState) -> Listed {
+        Listed {
+            name: name(session),
+            state,
+        }
     }
 
     #[test]
-    fn any_other_location_is_refused() {
-        for value in ["", "Host", "cage ", "claude", "-x"] {
-            let failure = session_location(OsStr::new(value)).expect_err("not a location");
+    fn no_sessions_are_said_so() {
+        assert_eq!(listing(&[]), "no controllable sessions are running");
+    }
 
-            assert_eq!(
-                failure.message(),
-                Some(format!("launch: the session location is host or cage, not {value}").as_str())
-            );
-            assert_eq!(failure.code(), 1);
-        }
+    #[test]
+    fn sessions_are_listed_in_columns_padded_to_the_widest_entry() {
+        let listed = [
+            running(
+                "api",
+                SessionLocation::Cage,
+                Size {
+                    cols: 113,
+                    rows: 53,
+                },
+                &[ViewerKind::Desktop],
+                "/home/user/code/api",
+            ),
+            running(
+                "docs",
+                SessionLocation::Host,
+                Size { cols: 98, rows: 53 },
+                &[
+                    ViewerKind::Desktop,
+                    ViewerKind::Desktop,
+                    ViewerKind::Browser,
+                ],
+                "/home/user/code/docs",
+            ),
+            unlisted("old", ListedState::Incompatible { versions: vec![0] }),
+            unlisted("stuck", ListedState::NotAnswering),
+            unlisted(
+                "odd",
+                ListedState::Unreadable("it closed without describing the session".to_owned()),
+            ),
+        ];
+
+        let expected = "\
+NAME   WHERE  SIZE    VIEWERS               DIRECTORY
+api    cage   113x53  1 desktop             /home/user/code/api
+docs   host   98x53   2 desktop, 1 browser  /home/user/code/docs
+old    -      -       -                     cannot be reached: started by a session-board that speaks protocol version 0; this one speaks 1
+stuck  -      -       -                     not answering
+odd    -      -       -                     cannot be read: it closed without describing the session";
+        assert_eq!(listing(&listed), expected);
+    }
+
+    #[test]
+    fn a_session_host_that_offers_several_versions_says_so() {
+        let row = row(&unlisted(
+            "new",
+            ListedState::Incompatible {
+                versions: vec![2, 3],
+            },
+        ));
+
+        assert_eq!(
+            row[4],
+            "cannot be reached: started by a session-board that speaks protocol versions 2, 3; \
+             this one speaks 1"
+        );
+    }
+
+    #[test]
+    fn viewers_are_counted_by_kind() {
+        use ViewerKind::{Browser, Desktop};
+
+        assert_eq!(viewers([].into_iter()), "none");
+        assert_eq!(viewers([Desktop].into_iter()), "1 desktop");
+        assert_eq!(viewers([Browser, Browser].into_iter()), "2 browser");
+        assert_eq!(
+            viewers([Browser, Desktop, Desktop].into_iter()),
+            "2 desktop, 1 browser"
+        );
+    }
+
+    #[test]
+    fn a_detach_says_how_many_desktop_viewers_were_let_go() {
+        let work = name("work");
+
+        assert_eq!(
+            detached(&work, 0),
+            "session work carries on; it had no desktop viewer"
+        );
+        assert_eq!(
+            detached(&work, 1),
+            "session work carries on; 1 desktop viewer let go"
+        );
+        assert_eq!(
+            detached(&work, 2),
+            "session work carries on; 2 desktop viewers let go"
+        );
     }
 
     #[test]
