@@ -19,6 +19,14 @@ mod master;
 mod queries;
 mod session;
 mod sizing;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the session does not queue its viewers' output yet"
+    )
+)]
+mod viewer_queue;
 
 use std::ffi::OsString;
 use std::io::{self, IsTerminal};

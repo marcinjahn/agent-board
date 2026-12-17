@@ -1,0 +1,326 @@
+//! The outgoing queue of one viewer.
+//!
+//! The session pushes without ever waiting, so a viewer that reads slowly cannot hold the session
+//! up: when the queue would overflow it is emptied and reports it, and the session resynchronises
+//! that viewer alone.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tokio::sync::Notify;
+
+use crate::protocol::{MAX_PAYLOAD, Message};
+
+/// The most payload bytes a viewer's queue holds. It exceeds the largest single message, so a
+/// resynchronisation always fits in an emptied queue.
+pub(super) const VIEWER_QUEUE_BYTES: usize = 4 * 1024 * 1024;
+const _: () = assert!(VIEWER_QUEUE_BYTES > MAX_PAYLOAD);
+
+/// What a message other than output counts for: they are all small.
+const SMALL_MESSAGE_COST: usize = 64;
+
+/// What became of a pushed message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pushed {
+    Queued,
+    /// The message did not fit: the queue was emptied and the message dropped with it.
+    Overflowed,
+    /// The queue no longer takes messages.
+    Closed,
+}
+
+/// A handle on one viewer's queue, shared by the session that pushes and the writer that pops.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ViewerQueue {
+    shared: Arc<Shared>,
+}
+
+#[derive(Debug, Default)]
+struct Shared {
+    state: Mutex<State>,
+    /// Holds a permit while there may be something for the single popping task to find.
+    wake: Notify,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    messages: VecDeque<Message>,
+    bytes: usize,
+    closed: bool,
+}
+
+impl ViewerQueue {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Queues `message` unless it does not fit in the budget; then the queue is emptied instead
+    /// and the caller is expected to resynchronise the viewer.
+    pub(super) fn push(&self, message: Message) -> Pushed {
+        let cost = cost(&message);
+        let mut state = self.state();
+        if state.closed {
+            return Pushed::Closed;
+        }
+        if cost > VIEWER_QUEUE_BYTES - state.bytes {
+            state.clear();
+            return Pushed::Overflowed;
+        }
+        state.bytes += cost;
+        state.messages.push_back(message);
+        drop(state);
+        self.shared.wake.notify_one();
+        Pushed::Queued
+    }
+
+    /// Accepts no more messages; what is queued can still be popped.
+    pub(super) fn close(&self) {
+        self.state().closed = true;
+        self.shared.wake.notify_one();
+    }
+
+    /// Empties the queue and closes it.
+    pub(super) fn discard(&self) {
+        let mut state = self.state();
+        state.clear();
+        state.closed = true;
+        drop(state);
+        self.shared.wake.notify_one();
+    }
+
+    /// The next message, waiting while the queue is empty and open; `None` once it is closed and
+    /// empty. Meant for one task at a time.
+    pub(super) async fn pop(&self) -> Option<Message> {
+        loop {
+            {
+                let mut state = self.state();
+                if let Some(message) = state.messages.pop_front() {
+                    state.bytes -= cost(&message);
+                    return Some(message);
+                }
+                if state.closed {
+                    return None;
+                }
+            }
+            self.shared.wake.notified().await;
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.state().messages.is_empty()
+    }
+
+    pub(super) fn len_bytes(&self) -> usize {
+        self.state().bytes
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        // The state is consistent between its updates, so a panicking holder leaves nothing to
+        // repair.
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl State {
+    fn clear(&mut self) {
+        self.messages.clear();
+        self.bytes = 0;
+    }
+}
+
+fn cost(message: &Message) -> usize {
+    match message {
+        Message::Output(bytes) => bytes.len(),
+        _ => SMALL_MESSAGE_COST,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use super::*;
+
+    const SOON: Duration = Duration::from_secs(5);
+
+    fn output(len: usize) -> Message {
+        Message::Output(vec![b'x'; len])
+    }
+
+    fn exit(exit_code: u8) -> Message {
+        Message::Exit { exit_code }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn messages_come_out_in_the_order_they_went_in() {
+        let queue = ViewerQueue::new();
+        assert_eq!(queue.push(exit(1)), Pushed::Queued);
+        assert_eq!(queue.push(output(3)), Pushed::Queued);
+        assert_eq!(queue.push(exit(2)), Pushed::Queued);
+
+        assert_eq!(queue.pop().await, Some(exit(1)));
+        assert_eq!(queue.pop().await, Some(output(3)));
+        assert_eq!(queue.pop().await, Some(exit(2)));
+        assert!(queue.is_empty());
+        assert_eq!(queue.len_bytes(), 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn bytes_are_counted_by_payload_and_released_on_pop() {
+        let queue = ViewerQueue::new();
+        queue.push(output(100));
+        queue.push(exit(0));
+        assert_eq!(queue.len_bytes(), 100 + SMALL_MESSAGE_COST);
+
+        queue.pop().await;
+        assert_eq!(queue.len_bytes(), SMALL_MESSAGE_COST);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn pushing_never_waits_even_when_nothing_reads() {
+        let queue = ViewerQueue::new();
+        // No await point: on a current-thread runtime nothing else could make progress, so this
+        // only returns if every push does.
+        let pushed: Vec<Pushed> = (0..10).map(|_| queue.push(output(MAX_PAYLOAD))).collect();
+
+        assert_eq!(pushed[..4], [Pushed::Queued; 4]);
+        assert_eq!(pushed[4], Pushed::Overflowed);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn overflow_empties_the_queue_and_later_pushes_are_accepted() {
+        let queue = ViewerQueue::new();
+        for _ in 0..4 {
+            assert_eq!(queue.push(output(MAX_PAYLOAD)), Pushed::Queued);
+        }
+
+        assert_eq!(queue.push(output(1)), Pushed::Overflowed);
+        assert!(queue.is_empty());
+        assert_eq!(queue.len_bytes(), 0);
+
+        assert_eq!(queue.push(output(MAX_PAYLOAD)), Pushed::Queued);
+        assert_eq!(queue.pop().await, Some(output(MAX_PAYLOAD)));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_message_larger_than_the_remaining_budget_overflows_a_nearly_empty_queue() {
+        let queue = ViewerQueue::new();
+        assert_eq!(queue.push(output(100)), Pushed::Queued);
+
+        assert_eq!(
+            queue.push(output(VIEWER_QUEUE_BYTES - 50)),
+            Pushed::Overflowed
+        );
+        assert!(queue.is_empty());
+        assert_eq!(queue.len_bytes(), 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_message_that_exactly_fills_the_budget_fits() {
+        let queue = ViewerQueue::new();
+        assert_eq!(queue.push(output(VIEWER_QUEUE_BYTES - 5)), Pushed::Queued);
+        assert_eq!(queue.push(output(5)), Pushed::Queued);
+        assert_eq!(queue.len_bytes(), VIEWER_QUEUE_BYTES);
+        assert_eq!(queue.push(output(1)), Pushed::Overflowed);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn close_lets_the_queue_drain_and_then_ends_it() {
+        let queue = ViewerQueue::new();
+        queue.push(exit(1));
+        queue.push(exit(2));
+        queue.close();
+
+        assert_eq!(queue.push(exit(3)), Pushed::Closed);
+        assert_eq!(queue.pop().await, Some(exit(1)));
+        assert_eq!(queue.pop().await, Some(exit(2)));
+        assert_eq!(queue.pop().await, None);
+        assert_eq!(queue.pop().await, None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn discard_drops_what_is_queued_and_ends_at_once() {
+        let queue = ViewerQueue::new();
+        queue.push(output(10));
+        queue.push(exit(1));
+        queue.discard();
+
+        assert!(queue.is_empty());
+        assert_eq!(queue.len_bytes(), 0);
+        assert_eq!(queue.push(exit(2)), Pushed::Closed);
+        assert_eq!(timeout(SOON, queue.pop()).await, Ok(None));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_waiting_pop_wakes_on_push() {
+        let queue = ViewerQueue::new();
+        let waiting = tokio::spawn({
+            let queue = queue.clone();
+            async move { queue.pop().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+
+        queue.push(exit(7));
+
+        assert_eq!(
+            timeout(SOON, waiting).await.unwrap().unwrap(),
+            Some(exit(7))
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_waiting_pop_wakes_on_close() {
+        let queue = ViewerQueue::new();
+        let waiting = tokio::spawn({
+            let queue = queue.clone();
+            async move { queue.pop().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+
+        queue.close();
+
+        assert_eq!(timeout(SOON, waiting).await.unwrap().unwrap(), None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_waiting_pop_wakes_on_discard() {
+        let queue = ViewerQueue::new();
+        let waiting = tokio::spawn({
+            let queue = queue.clone();
+            async move { queue.pop().await }
+        });
+        tokio::task::yield_now().await;
+
+        queue.discard();
+
+        assert_eq!(timeout(SOON, waiting).await.unwrap().unwrap(), None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_pop_keeps_waiting_when_an_overflow_left_the_queue_empty() {
+        let queue = ViewerQueue::new();
+        queue.push(output(1));
+        queue.push(output(VIEWER_QUEUE_BYTES));
+        assert!(queue.is_empty());
+        let waiting = tokio::spawn({
+            let queue = queue.clone();
+            async move { queue.pop().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+
+        queue.push(exit(9));
+
+        assert_eq!(
+            timeout(SOON, waiting).await.unwrap().unwrap(),
+            Some(exit(9))
+        );
+    }
+}
