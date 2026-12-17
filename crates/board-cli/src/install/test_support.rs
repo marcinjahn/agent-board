@@ -92,8 +92,6 @@ board_support = importlib.util.module_from_spec(_board_support)
 _board_support.loader.exec_module(board_support)
 "#;
 
-/// A `tmux` stand-in that reports a version.
-const TMUX_SCRIPT: &str = "#!/bin/sh\necho 'tmux 3.4'\n";
 /// A `systemctl` stand-in that records its arguments, one call per line, and keeps the unit's
 /// state in marker files beside itself: `enabled`, and `active` holding the time of the last
 /// restart in nanoseconds since the epoch. A file `fail-<subcommand>` makes that subcommand print
@@ -116,9 +114,10 @@ const ACTIVE_MARKER: &str = "active";
 const ENABLED_MARKER: &str = "enabled";
 
 /// A temporary home next to a checkout, which is inside the home or outside it, with its own
-/// state directory, configuration home and stand-ins for `tmux` and `systemctl`.
+/// state directory, configuration home and a stand-in for `systemctl`.
 pub struct Fixture {
     _root: TempDir,
+    tools: PathBuf,
     pub ctx: InstallContext,
 }
 
@@ -142,9 +141,7 @@ impl Fixture {
     fn build(root: TempDir, home: PathBuf, repo_root: PathBuf, port: u16) -> Self {
         let tools = root.path().join("tools");
         fs::create_dir_all(&tools).unwrap();
-        let tmux = tools.join("tmux");
         let systemctl = tools.join("systemctl");
-        write_program(&tmux, TMUX_SCRIPT);
         write_program(&systemctl, SYSTEMCTL_SCRIPT);
         let state_dir = root.path().join("state");
         let config_home = root.path().join("config");
@@ -158,6 +155,7 @@ impl Fixture {
         let home = fs::canonicalize(home).unwrap();
         Self {
             _root: root,
+            tools,
             ctx: InstallContext {
                 home,
                 repo_root,
@@ -165,7 +163,6 @@ impl Fixture {
                 port,
                 config_home,
                 systemctl: Systemctl::new(systemctl),
-                tmux,
                 in_cage: false,
             },
         }
@@ -211,16 +208,6 @@ impl Fixture {
 
     pub fn installed_binary(&self) -> PathBuf {
         self.ctx.repo_root.join(".bin/session-board")
-    }
-
-    /// Makes `tmux` exit with a failure after printing `stderr`.
-    pub fn fail_tmux(&self, stderr: &str) {
-        write_program(&self.ctx.tmux, &failing_script(stderr));
-    }
-
-    /// Makes `tmux` a program that does not exist.
-    pub fn remove_tmux(&mut self) {
-        self.ctx.tmux = self.tools_dir().join("absent-tmux");
     }
 
     /// Makes `systemctl` exit with a failure after printing `stderr`.
@@ -279,8 +266,8 @@ impl Fixture {
             .collect()
     }
 
-    fn tools_dir(&self) -> PathBuf {
-        self.ctx.tmux.parent().unwrap().to_path_buf()
+    fn tools_dir(&self) -> &Path {
+        &self.tools
     }
 }
 

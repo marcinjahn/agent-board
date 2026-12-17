@@ -34,7 +34,6 @@ const DEPLOY_WATCH_FIXTURE_IMPORT: &str =
     r#"HERE.parent.parent / "board" / "tests" / "support.py""#;
 const INSTALLED_BINARY: &str = "session-board";
 const INSTALLED_BINARY_DIR: &str = ".bin";
-const DEFAULT_TMUX: &str = "tmux";
 
 /// The locations `install` works on.
 #[derive(Debug, Clone)]
@@ -51,8 +50,6 @@ pub struct InstallContext {
     pub config_home: PathBuf,
     /// Runs `systemctl --user`.
     pub systemctl: Systemctl,
-    /// The `tmux` program.
-    pub tmux: PathBuf,
     /// Whether `install` runs inside an agent cage.
     pub in_cage: bool,
 }
@@ -83,7 +80,6 @@ impl InstallContext {
             port: endpoint.port,
             config_home,
             systemctl: Systemctl::default(),
-            tmux: PathBuf::from(DEFAULT_TMUX),
             home,
             in_cage,
         })
@@ -255,8 +251,6 @@ pub fn run_reporting(
 /// One thing `install` did, or found already done. Displays as one report line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    /// tmux runs.
-    TmuxFound { version: String },
     /// The user's systemd answers `systemctl --user`.
     SystemdUserAvailable,
     /// The skill directory already links to the checkout.
@@ -331,7 +325,6 @@ impl fmt::Display for Action {
     )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TmuxFound { version } => write!(f, "tmux found: {version}"),
             Self::SystemdUserAvailable => write!(f, "systemd user services are available"),
             Self::SkillDirAlreadyLinked {
                 skill_dir,
@@ -521,9 +514,6 @@ pub enum InstallError {
     )]
     FixturePathNotUtf8 { path: PathBuf },
 
-    #[error("tmux is not available ({detail}); install the tmux package, then run install again")]
-    TmuxMissing { detail: String },
-
     #[error(
         "systemd user services are not available ({detail}); the board server runs as a systemd \
          user service, so install systemd and make sure `systemctl --user` works in your \
@@ -638,7 +628,6 @@ mod tests {
         assert_eq!(context.port, 4);
         assert_eq!(context.state_dir, PathBuf::from("/srv/board-state"));
         assert_eq!(context.systemctl, Systemctl::default());
-        assert_eq!(context.tmux, PathBuf::from("tmux"));
     }
 
     #[test]
@@ -749,7 +738,6 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "tmux found: tmux 3.4".to_owned(),
                 "systemd user services are available".to_owned(),
                 format!(
                     "linked {} to {}",
@@ -775,7 +763,6 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "tmux found: tmux 3.4".to_owned(),
                 "systemd user services are available".to_owned(),
                 format!(
                     "skill directory {} already links to {}",
@@ -806,8 +793,8 @@ mod tests {
             matches!(error, InstallError::SettingsMissing { .. }),
             "{error}"
         );
-        assert_eq!(reported.len(), 3);
-        assert!(reported[2].starts_with("linked "));
+        assert_eq!(reported.len(), 2);
+        assert!(reported[1].starts_with("linked "));
         assert!(!fixture.ctx.unit_path().exists());
         assert!(!fixture.ctx.deploy_hub_skill_path().exists());
     }

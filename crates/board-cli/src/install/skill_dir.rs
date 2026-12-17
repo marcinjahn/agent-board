@@ -404,7 +404,6 @@ mod tests {
                     state_dir,
                     config_home,
                     systemctl: Systemctl::new(tools.join("systemctl")),
-                    tmux: tools.join("tmux"),
                     home,
                     repo_root,
                     port: 0,
