@@ -9,6 +9,14 @@ mod connection;
 mod control_socket;
 mod exit;
 mod master;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the session does not filter its viewers' output yet"
+    )
+)]
+mod queries;
 mod session;
 mod sizing;
 
