@@ -4,7 +4,6 @@ mod pty;
 
 use std::fs;
 use std::path::Path;
-use std::process::Output;
 use std::thread;
 use std::time::Instant;
 
@@ -12,9 +11,11 @@ use board_session_host::Size;
 use jiff::Timestamp;
 use rustix::process::Signal;
 use serde_json::Value;
-use tempfile::TempDir;
 
-use pty::{PATIENCE, POLL, Running, Sandbox, Terminal, assert_same_settings};
+use pty::{
+    PATIENCE, POLL, Running, Sandbox, Terminal, assert_refused, assert_same_settings, contains,
+    launch_args, path_arg, report_dir, wait_for_line,
+};
 
 const LAUNCH_SIZE: Size = Size { cols: 80, rows: 24 };
 const ATTACH_SIZE: Size = Size {
@@ -50,37 +51,6 @@ const RECORDING_PROGRAM: &str = "#!/bin/sh\n\
     while [ ! -e \"$1/quit\" ]; do sleep 0.05; done\n\
     exit 5\n";
 
-fn launch_args<'a>(name: &'a str, program_args: &[&'a str]) -> Vec<&'a str> {
-    let mut args = vec!["launch", "--name", name, "host"];
-    args.extend_from_slice(program_args);
-    args
-}
-
-fn report_dir() -> TempDir {
-    TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a report directory")
-}
-
-fn path_arg(path: &Path) -> &str {
-    path.to_str().expect("a UTF-8 path")
-}
-
-/// Waits until the file at `path` holds a line equal to `line`.
-fn wait_for_line(path: &Path, line: &str) {
-    let deadline = Instant::now() + PATIENCE;
-    loop {
-        let content = fs::read_to_string(path).unwrap_or_default();
-        if content.lines().any(|candidate| candidate == line) {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{} never held the line {line:?}; it holds {content:?}",
-            path.display()
-        );
-        thread::sleep(POLL);
-    }
-}
-
 fn wait_for_file(path: &Path) {
     let deadline = Instant::now() + PATIENCE;
     while !path.exists() {
@@ -112,21 +82,6 @@ fn wait_for_all(terminal: &Terminal, sequences: &[&[u8]]) -> Vec<u8> {
         terminal.wait_for(sequence);
     }
     terminal.output()
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
-}
-
-fn assert_refused(output: &Output, message: &str) {
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        format!("session-board: {message}\n")
-    );
-    assert!(output.stdout.is_empty(), "{output:?}");
 }
 
 /// Starts the recording program on a launching terminal of `LAUNCH_SIZE` and returns once it is

@@ -7,15 +7,14 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::Path;
-use std::process::Output;
-use std::thread;
-use std::time::Instant;
 
 use board_session_host::Size;
 use rustix::process::Signal;
-use tempfile::TempDir;
 
-use pty::{PATIENCE, POLL, Running, Sandbox, Terminal, assert_same_settings};
+use pty::{
+    Running, Sandbox, Terminal, assert_refused, assert_same_settings, contains, launch_args,
+    path_arg, report_dir, wait_for_line,
+};
 
 const SIZE: Size = Size { cols: 97, rows: 31 };
 const BRACKETED_PASTE_ON: &[u8] = b"\x1b[?2004h";
@@ -28,20 +27,6 @@ const READY_THEN_A_LINE: &str = "#!/bin/sh\nprintf READY\nhead -c 1 >/dev/null\n
 /// Prints `READY`, then runs until it is ended.
 const READY_THEN_SLEEP: &str = "#!/bin/sh\nprintf READY\nexec sleep 30\n";
 
-fn launch_args<'a>(name: &'a str, program_args: &[&'a str]) -> Vec<&'a str> {
-    let mut args = vec!["launch", "--name", name, "host"];
-    args.extend_from_slice(program_args);
-    args
-}
-
-fn report_dir() -> TempDir {
-    TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a report directory")
-}
-
-fn path_arg(path: &Path) -> &str {
-    path.to_str().expect("a UTF-8 path")
-}
-
 fn read(path: &Path) -> String {
     fs::read_to_string(path).expect("a report")
 }
@@ -50,44 +35,12 @@ fn mode_of(path: &Path) -> u32 {
     fs::metadata(path).expect("the file").permissions().mode() & 0o777
 }
 
-/// Waits until the file at `path` holds a line equal to `line`.
-fn wait_for_line(path: &Path, line: &str) {
-    let deadline = Instant::now() + PATIENCE;
-    loop {
-        let content = fs::read_to_string(path).unwrap_or_default();
-        if content.lines().any(|candidate| candidate == line) {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{} never held the line {line:?}; it holds {content:?}",
-            path.display()
-        );
-        thread::sleep(POLL);
-    }
-}
-
 fn after<'a>(haystack: &'a [u8], marker: &[u8]) -> &'a [u8] {
     let start = haystack
         .windows(marker.len())
         .position(|window| window == marker)
         .expect("the marker is there");
     &haystack[start + marker.len()..]
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
-}
-
-fn assert_refused(output: &Output, message: &str) {
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        format!("session-board: {message}\n")
-    );
-    assert!(output.stdout.is_empty(), "{output:?}");
 }
 
 #[test]

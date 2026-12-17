@@ -216,11 +216,51 @@ fn read_master(pty: &Pty, output: &Output, stop: &AtomicBool) {
     }
 }
 
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+pub fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     needle.is_empty()
         || haystack
             .windows(needle.len())
             .any(|window| window == needle)
+}
+
+pub fn launch_args<'a>(name: &'a str, program_args: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec!["launch", "--name", name, "host"];
+    args.extend_from_slice(program_args);
+    args
+}
+
+pub fn report_dir() -> TempDir {
+    TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a report directory")
+}
+
+pub fn path_arg(path: &Path) -> &str {
+    path.to_str().expect("a UTF-8 path")
+}
+
+/// Waits until the file at `path` holds a line equal to `line`.
+pub fn wait_for_line(path: &Path, line: &str) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let content = fs::read_to_string(path).unwrap_or_default();
+        if content.lines().any(|candidate| candidate == line) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{} never held the line {line:?}; it holds {content:?}",
+            path.display()
+        );
+        thread::sleep(POLL);
+    }
+}
+
+pub fn assert_refused(output: &std::process::Output, message: &str) {
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!("session-board: {message}\n")
+    );
+    assert!(output.stdout.is_empty(), "{output:?}");
 }
 
 /// Asserts that two terminal settings are the same, naming every field that differs.
