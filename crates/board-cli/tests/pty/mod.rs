@@ -9,7 +9,7 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::ffi::{OsStr, OsString};
-use std::fmt::Debug;
+use std::fmt::{Debug, Write as _};
 use std::fs::{self, Permissions};
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::fd::OwnedFd;
@@ -23,12 +23,21 @@ use std::time::{Duration, Instant};
 
 use board_session_host::Size;
 use board_session_host::pty::Pty;
+use board_session_host::socket_dir::{RUNTIME_DIR_VARIABLE, SocketDirectory};
 use board_session_host::terminal::set_window_size;
 use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::termios::Termios;
 use tempfile::TempDir;
+
+mod peer;
+
+#[allow(
+    unused_imports,
+    reason = "each test file uses its own part of the support"
+)]
+pub use peer::{ConnectError, FakeSessionHost, Frame, Peer, RawClient, frame_type};
 
 /// How long any awaited condition may take.
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -255,6 +264,16 @@ pub fn wait_for_line(path: &Path, line: &str) {
     }
 }
 
+/// Waits until `condition` holds, for a condition that is neither some output nor a line in a
+/// file, such as a file that appears or a session that is listed. `what` names it in the failure.
+pub fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration, what: &str) {
+    let deadline = Instant::now() + timeout;
+    while !condition() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(POLL);
+    }
+}
+
 pub fn assert_refused(output: &std::process::Output, message: &str) {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(
@@ -414,6 +433,14 @@ impl Sandbox {
         attach
     }
 
+    /// The directory of the control sockets, found the way the binary finds it in this sandbox.
+    pub fn socket_directory(&self) -> SocketDirectory {
+        SocketDirectory::from_lookup(|variable| {
+            (variable == RUNTIME_DIR_VARIABLE).then(|| self.runtime.path().as_os_str().to_owned())
+        })
+        .expect("the sandbox has a runtime directory")
+    }
+
     /// `<runtime>/session-board`, the directory of the control sockets.
     pub fn socket_dir(&self) -> PathBuf {
         self.runtime.path().join("session-board")
@@ -467,6 +494,151 @@ fn unused_port() -> u16 {
             return port;
         }
     }
+}
+
+/// The answer to a terminal query that the query stand-in reports is one line, `answer:` followed
+/// by the hex of the bytes that came back (nothing after the colon when none did).
+pub const ANSWER_PREFIX: &str = "answer:";
+/// The title the screen stand-in sets.
+pub const SCREEN_TITLE: &str = "harbor lamp";
+/// The words the screen stand-in draws, each as (row, column, text) with rows and columns counted
+/// from 1.
+pub const SCREEN_WORDS: [(u16, u16, &str); 3] = [
+    (3, 5, "amber orchard"),
+    (8, 20, "quiet violin"),
+    (12, 2, "seven lanterns"),
+];
+/// What the screen stand-in prints, at the top left corner, when its screen is drawn.
+pub const SCREEN_DRAWN: &str = "DRAWN";
+
+/// Shell for the stand-ins that read raw input: `byte` prints the next byte of standard input as
+/// two hex digits, and nothing when there is none (the end of the input or a read timeout), and
+/// `read_line` puts the next non-empty line, ended by a carriage return or a line feed, in `line`
+/// as hex, and fails at the end of the input.
+const RAW_INPUT: &str = "\
+byte() { dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'; }\n\
+read_line() {\n\
+  line=\n\
+  while :; do\n\
+    b=$(byte)\n\
+    case $b in\n\
+      '') return 1 ;;\n\
+      0d|0a) [ -n \"$line\" ] && return 0 ;;\n\
+      *) line=$line$b ;;\n\
+    esac\n\
+  done\n\
+}\n";
+/// `quit` and `again` in hex, to compare with what `read_line` and a byte sequence give.
+const QUIT_HEX: &str = "71756974";
+const AGAIN_HEX: &str = "616761696e";
+/// How long the query stand-in waits for each byte of the answer, in tenths of a second.
+const ANSWER_TIMEOUT_TENTHS: u32 = 50;
+
+/// The program that asks its terminal who it is and records what it hears.
+///
+/// It switches the terminal to raw, prints `READY`, writes the query `ESC [ c`, reads the answer
+/// up to its final `c` (giving up after five seconds of silence) and appends it to `report` as
+/// `answer:<hex>`. Every input line `again` makes it ask once more; `quit` ends it with status 0.
+pub fn query_stand_in(report: &Path) -> String {
+    format!(
+        "#!/bin/sh\n\
+         report={report}\n\
+         {RAW_INPUT}\
+         query() {{\n\
+           printf '\\033[c'\n\
+           stty min 0 time {ANSWER_TIMEOUT_TENTHS}\n\
+           answer=\n\
+           while :; do\n\
+             b=$(byte)\n\
+             [ -n \"$b\" ] || break\n\
+             answer=$answer$b\n\
+             [ \"$b\" = 63 ] && break\n\
+           done\n\
+           stty min 1 time 0\n\
+           printf '{ANSWER_PREFIX}%s\\n' \"$answer\" >>\"$report\"\n\
+         }}\n\
+         stty raw -echo\n\
+         printf READY\n\
+         query\n\
+         while read_line; do\n\
+           case $line in\n\
+             {AGAIN_HEX}) query ;;\n\
+             {QUIT_HEX}) exit 0 ;;\n\
+           esac\n\
+         done\n",
+        report = shell_quote(report),
+    )
+}
+
+/// The program that draws a full-screen interface.
+///
+/// It enters the alternate screen, turns on bracketed paste and the mouse modes 1002 and 1006,
+/// sets the title [`SCREEN_TITLE`], clears the screen and writes each of [`SCREEN_WORDS`] at its
+/// place, then prints [`SCREEN_DRAWN`] in the top left corner. After that it appends every byte
+/// it is sent, as it arrives, to `report`, until it has been sent `quit` (which is reported too),
+/// and then exits with status 0 without undoing any of the modes.
+pub fn screen_stand_in(report: &Path) -> String {
+    let words = SCREEN_WORDS
+        .iter()
+        .fold(String::new(), |mut words, (row, column, text)| {
+            writeln!(words, "printf '\\033[{row};{column}H%s' '{text}'")
+                .expect("a string takes text");
+            words
+        });
+    format!(
+        "#!/bin/sh\n\
+         report={report}\n\
+         stty raw -echo\n\
+         printf '\\033[?1049h\\033[?2004h\\033[?1002h\\033[?1006h'\n\
+         printf '\\033]2;{SCREEN_TITLE}\\007\\033[2J'\n\
+         {words}\
+         printf '\\033[1;1H{SCREEN_DRAWN}'\n\
+         seen=\n\
+         while :; do\n\
+           b=$(dd bs=1 count=1 2>/dev/null | tee -a \"$report\" | od -An -tx1 | tr -d ' \\n')\n\
+           [ -n \"$b\" ] || exit 0\n\
+           seen=$seen$b\n\
+           case $seen in *{QUIT_HEX}) exit 0 ;; esac\n\
+         done\n",
+        report = shell_quote(report),
+    )
+}
+
+/// The program that reports the size of its terminal: it prints `READY`, appends the output of
+/// `stty size` (rows, then columns) to `report` each time it is told that the size changed, and
+/// otherwise waits until it is ended.
+pub fn size_stand_in(report: &Path) -> String {
+    format!(
+        "#!/bin/sh\n\
+         trap 'stty size >>{report}' WINCH\n\
+         printf READY\n\
+         while :; do sleep 0.05; done\n",
+        report = shell_quote(report),
+    )
+}
+
+/// The program that produces a large stream of output on demand: it prints `READY` and waits for
+/// a line of input, then writes `lines` lines of `bytes_per_line` bytes each (the line ending
+/// included, and untranslated), prints `DONE`, and exits with status 0 after one more line of
+/// input. Its terminal does not echo.
+pub fn chatty_stand_in(bytes_per_line: usize, lines: usize) -> String {
+    let filler = bytes_per_line.saturating_sub(1);
+    format!(
+        "#!/bin/sh\n\
+         stty -echo -opost\n\
+         fill=$(head -c {filler} /dev/zero | tr '\\0' x)\n\
+         printf READY\n\
+         read -r start\n\
+         i=0\n\
+         while [ \"$i\" -lt {lines} ]; do printf '%s\\n' \"$fill\"; i=$((i + 1)); done\n\
+         printf DONE\n\
+         read -r end\n"
+    )
+}
+
+/// `path` as one word of shell, however it is spelt.
+fn shell_quote(path: &Path) -> String {
+    format!("'{}'", path_arg(path).replace('\'', "'\\''"))
 }
 
 /// A process the test started, killed by its own process ID if it still runs when dropped.
