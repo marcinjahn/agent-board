@@ -1,1 +1,155 @@
 //! The session's pseudo-terminal and the trampoline that puts the program on it.
+
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use rustix::fs::{Mode, OFlags};
+use rustix::pty::OpenptFlags;
+
+use crate::Size;
+use crate::terminal;
+
+/// The hidden subcommand of the binary that runs [`run_trampoline`].
+pub const TRAMPOLINE_COMMAND: &str = "pty-trampoline";
+
+/// The master side of a session's pseudo-terminal, and the path of its slave side.
+///
+/// The session host never opens the slave itself. Once every process that holds it has closed it,
+/// reading the master fails with `EIO` or returns no bytes.
+#[derive(Debug)]
+pub struct Pty {
+    master: OwnedFd,
+    slave: PathBuf,
+}
+
+impl Pty {
+    /// Opens a pseudo-terminal of the given size.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the system cannot allocate a pseudo-terminal or set its size.
+    pub fn open(size: Size) -> io::Result<Self> {
+        let master =
+            rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
+        rustix::pty::grantpt(&master)?;
+        rustix::pty::unlockpt(&master)?;
+        let slave = PathBuf::from(OsStr::from_bytes(
+            rustix::pty::ptsname(&master, Vec::new())?.to_bytes(),
+        ));
+        terminal::set_window_size(master.as_fd(), size)?;
+        Ok(Self { master, slave })
+    }
+
+    #[must_use]
+    pub fn master(&self) -> BorrowedFd<'_> {
+        self.master.as_fd()
+    }
+
+    #[must_use]
+    pub fn into_master(self) -> OwnedFd {
+        self.master
+    }
+
+    #[must_use]
+    pub fn slave_path(&self) -> &Path {
+        &self.slave
+    }
+
+    /// `<trampoline> pty-trampoline <slave> -- <program> [args...]` with null standard streams, so
+    /// that the trampoline never holds the launching terminal. The caller may add environment or a
+    /// working directory and spawns it.
+    ///
+    /// It must not be made a process group leader: `setsid` fails for one.
+    #[must_use]
+    pub fn program_command(
+        &self,
+        trampoline: &Path,
+        program: &OsStr,
+        args: &[OsString],
+    ) -> Command {
+        let mut command = Command::new(trampoline);
+        command
+            .arg(TRAMPOLINE_COMMAND)
+            .arg(&self.slave)
+            .arg("--")
+            .arg(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+}
+
+/// Runs in the trampoline process: makes `slave` the controlling terminal and the standard streams
+/// of a new session, then replaces the process with `program`, resolved on `PATH`.
+///
+/// Returns only on failure.
+#[must_use]
+pub fn run_trampoline(slave: &Path, program: &OsStr, args: &[OsString]) -> io::Error {
+    match attach_slave(slave) {
+        Ok(()) => Command::new(program).args(args).exec(),
+        Err(error) => error,
+    }
+}
+
+fn attach_slave(slave: &Path) -> io::Result<()> {
+    rustix::process::setsid()?;
+    // Without O_NOCTTY, opening a terminal makes it the controlling terminal of a session leader
+    // that has none.
+    let slave = rustix::fs::open(slave, OFlags::RDWR, Mode::empty())?;
+    rustix::stdio::dup2_stdin(&slave)?;
+    rustix::stdio::dup2_stdout(&slave)?;
+    rustix::stdio::dup2_stderr(&slave)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: Size = Size { cols: 97, rows: 31 };
+
+    #[test]
+    fn opening_a_pty_sets_its_size_and_exposes_the_slave() {
+        let pty = Pty::open(SIZE).expect("a pty opens");
+
+        let size = terminal::window_size(pty.master()).expect("the master has a size");
+
+        assert_eq!(size, SIZE);
+        assert!(pty.slave_path().exists());
+    }
+
+    #[test]
+    fn the_program_command_runs_the_trampoline_with_the_slave_and_the_program() {
+        let pty = Pty::open(SIZE).expect("a pty opens");
+        let args = [
+            OsString::from("--flag"),
+            OsString::from("--"),
+            OsString::from("value"),
+        ];
+
+        let command =
+            pty.program_command(Path::new("/opt/session-board"), OsStr::new("claude"), &args);
+
+        assert_eq!(command.get_program(), "/opt/session-board");
+        let arguments: Vec<&OsStr> = command.get_args().collect();
+        assert_eq!(
+            arguments,
+            [
+                OsStr::new(TRAMPOLINE_COMMAND),
+                pty.slave_path().as_os_str(),
+                OsStr::new("--"),
+                OsStr::new("claude"),
+                OsStr::new("--flag"),
+                OsStr::new("--"),
+                OsStr::new("value"),
+            ]
+        );
+    }
+}
