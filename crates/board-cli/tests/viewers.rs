@@ -19,7 +19,7 @@ use rustix::process::Signal;
 use pty::{
     ANSWER_PREFIX, PATIENCE, POLL, Peer, Running, SCREEN_DRAWN, Sandbox, Terminal,
     assert_same_settings, chatty_stand_in, contains, launch_args, path_arg, query_stand_in,
-    report_dir, screen_stand_in, wait_for_line, wait_until,
+    report_dir, screen_stand_in, size_stand_in, wait_for_line, wait_until,
 };
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -42,17 +42,6 @@ const LINE_PROGRAM: &str = "#!/bin/sh\n\
       printf 'heard:%s\\n' \"$line\"\n\
     done\n";
 const LINE_PROGRAM_EXIT: u8 = 3;
-
-/// Prints `READY` and, whenever it is told that its terminal size changed, appends the output of
-/// `stty size` (rows, then columns) to the file given as its first argument. It reads the size once
-/// the signal's handler has run, so a change signalled while it handled another is reported too.
-const SIZE_PROGRAM: &str = "#!/bin/sh\n\
-    trap 'told=1' WINCH\n\
-    printf READY\n\
-    while :; do\n\
-      if [ -n \"$told\" ]; then told=; stty size >>\"$1\"; fi\n\
-      sleep 0.05\n\
-    done\n";
 
 /// Switches its terminal to raw, prints `READY`, and appends every byte it is sent to the file given
 /// as its first argument, until it has been sent `quit`; then it exits 0. It turns no mode on.
@@ -316,7 +305,7 @@ fn a_desktop_viewer_takes_the_size_by_typing_and_not_by_joining_or_by_focus_and_
     let sandbox = Sandbox::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
-    let (launching, _launcher) = launch(&sandbox, "typed", SIZE, SIZE_PROGRAM, &sizes);
+    let (launching, _launcher) = launch(&sandbox, "typed", SIZE, &size_stand_in(&sizes), &sizes);
     let at_start = session_info(&sandbox, "typed");
     assert_eq!((at_start.size_owner, at_start.size), (Some(0), SIZE));
     let mut observer = join_browser(&sandbox, "typed");
@@ -352,7 +341,7 @@ fn a_browser_viewer_takes_the_size_it_asks_for_and_the_launching_terminal_takes_
     let sandbox = Sandbox::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
-    let (launching, _launcher) = launch(&sandbox, "asked", SIZE, SIZE_PROGRAM, &sizes);
+    let (launching, _launcher) = launch(&sandbox, "asked", SIZE, &size_stand_in(&sizes), &sizes);
     let mut browser = join_browser(&sandbox, "asked");
     let id = viewer_ids(&session_info(&sandbox, "asked"), ViewerKind::Browser)[0];
 
@@ -377,7 +366,8 @@ fn without_a_desktop_viewer_a_browser_viewers_input_or_message_makes_it_the_owne
     let sandbox = Sandbox::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
-    let (mut launching, _launcher) = launch(&sandbox, "browsed", SIZE, SIZE_PROGRAM, &sizes);
+    let (mut launching, _launcher) =
+        launch(&sandbox, "browsed", SIZE, &size_stand_in(&sizes), &sizes);
     let viewer = Terminal::new(SIZE);
     let mut attach = sandbox.attach(&viewer, "browsed");
     let mut typing = join_browser(&sandbox, "browsed");
@@ -415,7 +405,7 @@ fn when_the_owner_leaves_nobody_owns_the_size_until_a_desktop_viewer_joins() {
     let sandbox = Sandbox::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
-    let (_launching, _launcher) = launch(&sandbox, "left", SIZE, SIZE_PROGRAM, &sizes);
+    let (_launching, _launcher) = launch(&sandbox, "left", SIZE, &size_stand_in(&sizes), &sizes);
     let leaving = Terminal::new(LARGER);
     let mut leaving_attach = sandbox.attach(&leaving, "left");
     leaving.write(b"x");
@@ -452,7 +442,7 @@ fn the_session_follows_the_owners_terminal_size_and_not_another_viewers() {
     let sandbox = Sandbox::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
-    let (launching, _launcher) = launch(&sandbox, "followed", SIZE, SIZE_PROGRAM, &sizes);
+    let (launching, _launcher) = launch(&sandbox, "followed", SIZE, &size_stand_in(&sizes), &sizes);
     let mut observer = join_browser(&sandbox, "followed");
     let viewer = Terminal::new(ATTACHED);
     let _attach = sandbox.attach(&viewer, "followed");

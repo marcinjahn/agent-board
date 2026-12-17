@@ -605,14 +605,18 @@ pub fn screen_stand_in(report: &Path) -> String {
 }
 
 /// The program that reports the size of its terminal: it prints `READY`, appends the output of
-/// `stty size` (rows, then columns) to `report` each time it is told that the size changed, and
-/// otherwise waits until it is ended.
+/// `stty size` (rows, then columns) to `report` after it is told that the size changed, and
+/// otherwise waits until it is ended. It reads the size once the signal's handler has run, so a
+/// change signalled while it handled another is reported too, and the last size always is.
 pub fn size_stand_in(report: &Path) -> String {
     format!(
         "#!/bin/sh\n\
-         trap 'stty size >>{report}' WINCH\n\
+         trap 'told=1' WINCH\n\
          printf READY\n\
-         while :; do sleep 0.05; done\n",
+         while :; do\n\
+           if [ -n \"$told\" ]; then told=; stty size >>{report}; fi\n\
+           sleep 0.05\n\
+         done\n",
         report = shell_quote(report),
     )
 }
