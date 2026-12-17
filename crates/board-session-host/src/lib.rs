@@ -2,15 +2,20 @@
 
 pub mod attach;
 pub mod client;
+pub mod detach;
 pub mod error_file;
 pub mod host;
 pub mod ledger;
+pub mod list;
 pub mod protocol;
 pub mod pty;
 pub mod recording;
 pub mod snapshot;
 pub mod socket_dir;
 pub mod terminal;
+
+#[cfg(test)]
+mod test_support;
 
 /// A terminal's size in character cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

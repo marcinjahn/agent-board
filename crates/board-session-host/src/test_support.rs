@@ -1,0 +1,106 @@
+//! A fake session host for the client commands' tests: it listens on a control socket in a
+//! temporary directory and speaks the protocol from a thread of its own, so that the synchronous
+//! commands can run their own runtime against it.
+
+use std::future::Future;
+use std::os::unix::net::UnixListener as StdUnixListener;
+use std::thread::{self, JoinHandle};
+
+use tokio::net::{UnixListener, UnixStream};
+use tokio::runtime::Builder;
+
+use crate::Size;
+use crate::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionLocation, ViewerInfo, ViewerKind,
+};
+use crate::socket_dir::{RUNTIME_DIR_VARIABLE, SessionName, SocketDirectory};
+
+pub struct Fixture {
+    _runtime_dir: tempfile::TempDir,
+    pub dir: SocketDirectory,
+}
+
+impl Fixture {
+    pub fn new() -> Self {
+        let runtime_dir = tempfile::tempdir().unwrap();
+        let root = runtime_dir.path().as_os_str().to_owned();
+        let dir = SocketDirectory::from_lookup(|variable| {
+            (variable == RUNTIME_DIR_VARIABLE).then(|| root.clone())
+        })
+        .unwrap();
+        dir.ensure().unwrap();
+        Self {
+            _runtime_dir: runtime_dir,
+            dir,
+        }
+    }
+
+    /// Binds the control socket of session `name`.
+    pub fn bind(&self, name: &SessionName) -> StdUnixListener {
+        StdUnixListener::bind(self.dir.socket_path(name)).unwrap()
+    }
+
+    /// Leaves the control socket file of session `name` behind with nothing listening on it.
+    pub fn leave_socket(&self, name: &SessionName) {
+        drop(self.bind(name));
+    }
+
+    /// Serves one connection on `listener`: answers the handshake with `hello`, then hands the
+    /// stream to `script`. Joining the handle surfaces a panic of the script.
+    pub fn serve<Script, Done>(
+        listener: StdUnixListener,
+        hello: Hello,
+        script: Script,
+    ) -> JoinHandle<()>
+    where
+        Script: FnOnce(UnixStream) -> Done + Send + 'static,
+        Done: Future<Output = ()>,
+    {
+        listener.set_nonblocking(true).unwrap();
+        thread::spawn(move || {
+            let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(async move {
+                let listener = UnixListener::from_std(listener).unwrap();
+                let (mut stream, _) = listener.accept().await.unwrap();
+                if protocol::accept(&mut stream, &hello).await.is_ok() {
+                    script(stream).await;
+                }
+            });
+        })
+    }
+}
+
+pub fn name(name: &str) -> SessionName {
+    name.parse().unwrap()
+}
+
+pub fn session_host_hello() -> Hello {
+    Hello::new(Role::SessionHost)
+}
+
+pub fn session_info(name: &SessionName) -> SessionInfo {
+    SessionInfo {
+        name: name.to_string(),
+        location: SessionLocation::Cage,
+        directory: "/home/user/code/api".to_owned(),
+        program_pid: 4242,
+        session_host_pids: vec![4240, 4100, 4099, 1],
+        size: Size {
+            cols: 113,
+            rows: 53,
+        },
+        viewers: vec![ViewerInfo {
+            id: 0,
+            kind: ViewerKind::Desktop,
+            launching: true,
+        }],
+        size_owner: Some(0),
+    }
+}
+
+/// A script for a session host that sends the session information and nothing else.
+pub async fn send_info(mut stream: UnixStream, info: SessionInfo) {
+    protocol::write_message(&mut stream, &Message::SessionInfo(info))
+        .await
+        .unwrap();
+}

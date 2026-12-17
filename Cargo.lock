@@ -231,6 +231,7 @@ name = "board-session-host"
 version = "0.1.0"
 dependencies = [
  "board-core",
+ "futures-util",
  "jiff",
  "rustix",
  "serde",
