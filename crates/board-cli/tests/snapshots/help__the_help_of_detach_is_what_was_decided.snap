@@ -1,0 +1,23 @@
+---
+source: crates/board-cli/tests/help.rs
+expression: "help_of(&[\"detach\", \"--help\"], false)"
+---
+Make every terminal let go of a session, which carries on.
+
+Usage: session-board detach <NAME>
+
+Arguments:
+  <NAME>  The session's name, as session-board list shows it
+
+Options:
+  -h, --help  Print this help
+
+Every terminal showing the session lets go of it, the one it was launched
+from included: that one shows a note and can then be closed. Rejoin with
+session-board attach <NAME>.
+
+Example:
+  session-board detach api
+
+Good to know:
+  Run this on the host, not inside a cage.

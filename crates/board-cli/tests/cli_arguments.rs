@@ -7,7 +7,20 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
-const USAGE: &str = "session-board: usage: session-board session <sid> [json] | item <sid> <id> [json] | show <sid> | done <sid> <id> [note] | watch <sid> | stats [sid] | start | stop | serve | toggle | relink | ended\n";
+const USAGE: &str = "session-board: usage: session-board <command> [arguments]
+
+Sessions you can leave and rejoin:
+  launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
+  list
+  attach <NAME>
+  detach <NAME>
+See 'session-board <command> --help' for any of these four.
+
+The board:
+  session <sid> [json]    item <sid> <id> [json]    show <sid>
+  done <sid> <id> [note]  watch <sid>               stats [sid]
+  start  stop  serve  toggle  relink  ended
+";
 
 fn session_board(args: &[&str], port: &str) -> Output {
     let home = TempDir::new().expect("a temporary directory");
@@ -26,7 +39,13 @@ fn stderr(output: &Output) -> String {
 
 #[test]
 fn an_unknown_subcommand_prints_the_usage_and_fails() {
-    for args in [&["nope"][..], &[], &["--help"], &["-h"]] {
+    for args in [
+        &["nope"][..],
+        &[],
+        &["--help", "x"],
+        &["help"],
+        &["--version"],
+    ] {
         let output = session_board(args, "47001");
         assert_eq!(stderr(&output), USAGE, "{args:?}");
         assert_eq!(output.status.code(), Some(1), "{args:?}");

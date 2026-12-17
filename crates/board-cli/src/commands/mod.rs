@@ -6,6 +6,7 @@
 
 pub mod done;
 pub mod ended;
+mod help;
 pub mod item;
 pub mod lifeline;
 pub mod relink;
@@ -23,11 +24,13 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{ArgAction, ColorChoice, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::context::Context;
+use help::USAGE;
 
-const USAGE: &str = "usage: session-board session <sid> [json] | item <sid> <id> [json] | show <sid> | done <sid> <id> [note] | watch <sid> | stats [sid] | start | stop | serve | toggle | relink | ended";
+/// The commands that have a `--help` of their own.
+const LAUNCHER_COMMANDS: [&str; 4] = ["launch", "list", "attach", "detach"];
 
 /// Why a command failed, and with what exit status.
 ///
@@ -77,8 +80,9 @@ impl Failure {
     }
 }
 
-/// The command line. Help and version flags are not options of the launcher, so they are
-/// arguments like any other, and end up as a usage error where they are not a positional.
+/// The command line. Help and version flags are not options of the board's commands, so they are
+/// arguments like any other, and end up as a usage error where they are not a positional. The
+/// launcher's commands, which [`command`] gives a help flag, are the exception.
 #[derive(Debug, Parser)]
 #[command(
     name = "session-board",
@@ -101,33 +105,61 @@ pub enum Command {
     },
     /// Make the home directory use this checkout (run on the host)
     Install,
-    /// Run a program as a controllable session, and be its session host
+    #[command(
+        about = help::LAUNCH_ABOUT,
+        override_usage = help::LAUNCH_USAGE,
+        help_template = help::LAUNCH_TEMPLATE,
+        after_help = help::LAUNCH_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
     Launch {
-        /// Run `claude` on the host
-        #[arg(long, conflicts_with = "cage")]
-        host: bool,
-        /// Run `claude-cage`, which is the default
+        /// Run claude-cage, in a new cage (the default)
         #[arg(long)]
         cage: bool,
-        /// The session's name
-        #[arg(long)]
+        /// Run claude on the host instead
+        #[arg(long, conflicts_with = "cage")]
+        host: bool,
+        #[arg(long, value_name = "NAME", help = help::LAUNCH_NAME_HELP)]
         name: Option<String>,
-        /// The directory to start the program in
-        #[arg(long)]
+        /// Start in DIR instead of the current directory
+        #[arg(long, value_name = "DIR")]
         cwd: Option<PathBuf>,
         #[arg(long, hide = true)]
         record: Option<PathBuf>,
-        /// What the program is given verbatim: it starts at the first word that is not an option
-        /// of the launcher, and a `--` before it is not part of it
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = help::LAUNCH_ARGS_HELP)]
         args: Vec<OsString>,
     },
-    /// List the running controllable sessions
+    #[command(
+        about = help::LIST_ABOUT,
+        help_template = help::LIST_TEMPLATE,
+        after_help = help::LIST_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
     List,
-    /// Join a controllable session as its desktop viewer
-    Attach { name: String },
-    /// Make a session let go of its desktop viewers
-    Detach { name: String },
+    #[command(
+        about = help::ATTACH_ABOUT,
+        help_template = help::ATTACH_TEMPLATE,
+        after_help = help::ATTACH_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Attach {
+        #[arg(help = help::SESSION_NAME_HELP)]
+        name: String,
+    },
+    #[command(
+        about = help::DETACH_ABOUT,
+        help_template = help::DETACH_TEMPLATE,
+        after_help = help::DETACH_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Detach {
+        #[arg(help = help::SESSION_NAME_HELP)]
+        name: String,
+    },
     /// Make a pseudo-terminal the terminal of a program and run it, for the session host
     #[command(hide = true)]
     PtyTrampoline {
@@ -239,19 +271,96 @@ pub enum ClientCommand {
     },
 }
 
+/// What a command line asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Parsed {
+    /// Run the command.
+    Run(Command),
+    /// Print this text on standard output and succeed, without running anything.
+    Help(String),
+}
+
+/// The command line as `clap` knows it: the commands of the launcher have the help flag that the
+/// board's commands, which read `--help` as an argument, do not.
+fn command() -> clap::Command {
+    let help = || {
+        clap::Arg::new("help")
+            .short('h')
+            .long("help")
+            .action(ArgAction::Help)
+            .help("Print this help")
+    };
+    LAUNCHER_COMMANDS
+        .into_iter()
+        .fold(Cli::command(), |command, name| {
+            command.mut_subcommand(name, |subcommand| subcommand.arg(help()))
+        })
+}
+
 /// Reads the command line, whose first element is the program's name.
 ///
 /// # Errors
 ///
-/// Any line that is not a known subcommand with its arguments fails with the usage message.
-pub fn parse<I, T>(args: I) -> Result<Command, Failure>
+/// Any line that is not a known subcommand with its arguments fails. A launcher command says what
+/// is wrong with its own line and points to its help; any other line fails with the usage
+/// message.
+pub fn parse<I, T>(args: I) -> Result<Parsed, Failure>
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    Cli::try_parse_from(args)
-        .map(|cli| cli.command)
-        .map_err(|_| Failure::new(USAGE))
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    if is_top_level_help(&args) {
+        return Ok(Parsed::Help(USAGE.to_owned()));
+    }
+    let read = command()
+        .try_get_matches_from(&args)
+        .and_then(|matches| Cli::from_arg_matches(&matches));
+    match read {
+        Ok(cli) => Ok(Parsed::Run(cli.command)),
+        Err(error) if error.kind() == clap::error::ErrorKind::DisplayHelp => Ok(Parsed::Help(
+            error.render().to_string().trim_end().to_owned(),
+        )),
+        Err(error) => Err(launcher_command(&args).map_or_else(
+            || Failure::new(USAGE),
+            |name| launcher_failure(name, &error),
+        )),
+    }
+}
+
+/// `--help` or `-h` on its own asks for the top-level help; after a command it is that command's
+/// argument.
+fn is_top_level_help(args: &[OsString]) -> bool {
+    matches!(args, [_, flag] if flag == "--help" || flag == "-h")
+}
+
+/// The launcher command a command line is for, which `clap`'s error does not say: the first
+/// argument after the program's name, when it is exactly the name of one.
+fn launcher_command(args: &[OsString]) -> Option<&'static str> {
+    let word = args.get(1)?;
+    LAUNCHER_COMMANDS.into_iter().find(|name| word == name)
+}
+
+/// What is wrong with a line of the launcher command `name`, its usage, and where to read more.
+fn launcher_failure(name: &str, error: &clap::Error) -> Failure {
+    let rendered = error.render().to_string();
+    let reason = rendered
+        .split("\n\n")
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches("error: ")
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut full = command();
+    full.build();
+    let usage = full
+        .find_subcommand_mut(name)
+        .map_or_default(|subcommand| subcommand.render_usage().to_string());
+    Failure::new(format!(
+        "{name}: {reason}\n{usage}\nsee 'session-board {name} --help'"
+    ))
 }
 
 /// Runs `command`, which returns the exit status of the process when it did not fail.
@@ -293,8 +402,22 @@ fn non_empty(value: Option<String>) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn parse_line(words: &[&str]) -> Result<Command, Failure> {
+    fn parse_line_or_help(words: &[&str]) -> Result<Parsed, Failure> {
         parse(std::iter::once("session-board").chain(words.iter().copied()))
+    }
+
+    fn parse_line(words: &[&str]) -> Result<Command, Failure> {
+        parse_line_or_help(words).map(|parsed| match parsed {
+            Parsed::Run(command) => command,
+            Parsed::Help(_) => panic!("{words:?} is a request for help"),
+        })
+    }
+
+    fn help(words: &[&str]) -> String {
+        match parse_line_or_help(words) {
+            Ok(Parsed::Help(text)) => text,
+            other => panic!("{words:?} is not a request for help: {other:?}"),
+        }
     }
 
     fn client(words: &[&str]) -> ClientCommand {
@@ -322,12 +445,34 @@ mod tests {
         assert_eq!(failure.code(), 1, "{words:?}");
     }
 
+    /// The message of the failure of a line of the launcher command `name`.
+    fn launcher_error(words: &[&str], name: &str) -> String {
+        let mut line = vec![name];
+        line.extend_from_slice(words);
+        let failure = parse_line(&line).expect_err("not a command line");
+        assert_eq!(failure.code(), 1, "{line:?}");
+        failure.message().expect("a message").to_owned()
+    }
+
     #[test]
-    fn the_usage_line_is_the_one_of_the_shell_launcher() {
+    fn the_usage_names_the_launcher_commands_and_the_board_commands() {
         assert_eq!(
             USAGE,
-            "usage: session-board session <sid> [json] | item <sid> <id> [json] | show <sid> | done <sid> <id> [note] | watch <sid> | stats [sid] | start | stop | serve | toggle | relink | ended"
+            "usage: session-board <command> [arguments]
+
+Sessions you can leave and rejoin:
+  launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
+  list
+  attach <NAME>
+  detach <NAME>
+See 'session-board <command> --help' for any of these four.
+
+The board:
+  session <sid> [json]    item <sid> <id> [json]    show <sid>
+  done <sid> <id> [note]  watch <sid>               stats [sid]
+  start  stop  serve  toggle  relink  ended"
         );
+        assert!(USAGE.lines().all(|line| line.len() <= 80));
     }
 
     #[test]
@@ -336,8 +481,8 @@ mod tests {
             &[][..],
             &["nope"],
             &[""],
-            &["--help"],
-            &["-h"],
+            &["--help", "x"],
+            &["-h", "--help"],
             &["help"],
             &["--version"],
             &["-V"],
@@ -629,8 +774,17 @@ mod tests {
 
     #[test]
     fn launch_refuses_the_host_and_the_cage_together() {
-        assert_usage_error(&["launch", "--host", "--cage"]);
-        assert_usage_error(&["launch", "--cage", "--name", "x", "--host"]);
+        assert_eq!(
+            launcher_error(&["--host", "--cage"], "launch"),
+            "launch: the argument '--host' cannot be used with '--cage'\n\
+             Usage: session-board launch [OPTIONS] [--] [ARGS]...\n\
+             see 'session-board launch --help'"
+        );
+        let message = launcher_error(&["--cage", "--name", "x", "--host"], "launch");
+        assert!(
+            message.starts_with("launch: the argument '--cage' cannot"),
+            "{message}"
+        );
     }
 
     #[test]
@@ -680,7 +834,7 @@ mod tests {
 
     #[test]
     fn launch_gives_an_unknown_short_option_or_cluster_to_the_program() {
-        for word in ["-c", "-cx", "-xc", "-hx", "-ch", "-hh", "-x=y"] {
+        for word in ["-c", "-cx", "-xc", "-hx", "-ch", "-x=y"] {
             assert_eq!(
                 launch(&[word, "y"]),
                 launching(false, false, None, &[word, "y"]),
@@ -695,15 +849,20 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_option_that_is_misused_is_a_usage_error() {
-        assert_usage_error(&["launch", "--host=x"]);
-        assert_usage_error(&["launch", "--host", "--host"]);
-        assert_usage_error(&["launch", "--name"]);
-        assert_usage_error(&["launch", "--name", "a", "--name", "b"]);
-        assert_usage_error(&["launch", "--record"]);
-        assert_usage_error(&["launch", "--cwd"]);
-        assert_usage_error(&["launch", "--cwd", "a", "--cwd", "b"]);
-        assert_usage_error(&["launch", "--cwd=a", "--cwd=b"]);
+    fn a_launch_option_that_is_misused_is_a_failure_of_launch() {
+        for words in [
+            &["--host=x"][..],
+            &["--host", "--host"],
+            &["--name"],
+            &["--name", "a", "--name", "b"],
+            &["--record"],
+            &["--cwd"],
+            &["--cwd", "a", "--cwd", "b"],
+            &["--cwd=a", "--cwd=b"],
+        ] {
+            let message = launcher_error(words, "launch");
+            assert!(message.starts_with("launch: "), "{words:?}: {message}");
+        }
     }
 
     #[test]
@@ -769,8 +928,18 @@ mod tests {
                 name: "work".to_owned()
             }
         );
-        assert_usage_error(&["attach"]);
-        assert_usage_error(&["attach", "a", "b"]);
+        assert_eq!(
+            launcher_error(&[], "attach"),
+            "attach: the following required arguments were not provided: <NAME>\n\
+             Usage: session-board attach <NAME>\n\
+             see 'session-board attach --help'"
+        );
+        assert_eq!(
+            launcher_error(&["a", "b"], "attach"),
+            "attach: unexpected argument 'b' found\n\
+             Usage: session-board attach <NAME>\n\
+             see 'session-board attach --help'"
+        );
     }
 
     #[test]
@@ -781,21 +950,127 @@ mod tests {
                 name: "work".to_owned()
             }
         );
-        assert_usage_error(&["detach"]);
-        assert_usage_error(&["detach", "a", "b"]);
+        assert_eq!(
+            launcher_error(&[], "detach"),
+            "detach: the following required arguments were not provided: <NAME>\n\
+             Usage: session-board detach <NAME>\n\
+             see 'session-board detach --help'"
+        );
+        assert!(
+            launcher_error(&["a", "b"], "detach").starts_with("detach: unexpected argument 'b'")
+        );
     }
 
     #[test]
     fn list_takes_no_arguments() {
         assert_eq!(parse_line(&["list"]).expect("a command"), Command::List);
-        assert_usage_error(&["list", "work"]);
+        assert_eq!(
+            launcher_error(&["--bogus"], "list"),
+            "list: unexpected argument '--bogus' found\n\
+             Usage: session-board list\n\
+             see 'session-board list --help'"
+        );
+        assert!(launcher_error(&["work"], "list").starts_with("list: unexpected argument 'work'"));
+    }
+
+    #[test]
+    fn help_on_its_own_is_the_top_level_usage() {
+        assert_eq!(help(&["--help"]), USAGE);
+        assert_eq!(help(&["-h"]), USAGE);
+    }
+
+    #[test]
+    fn help_after_a_board_command_is_still_its_argument() {
+        assert_eq!(
+            client(&["session", "--help"]),
+            ClientCommand::Session {
+                sid: some("--help"),
+                json: None,
+                _extra: vec![]
+            }
+        );
+        assert_eq!(
+            client(&["show", "s", "-h"]),
+            ClientCommand::Show {
+                sid: some("s"),
+                _extra: extra(&["-h"])
+            }
+        );
+    }
+
+    #[test]
+    fn a_launcher_command_shows_its_help_for_either_spelling() {
+        for name in LAUNCHER_COMMANDS {
+            let long = help(&[name, "--help"]);
+            assert_eq!(help(&[name, "-h"]), long, "{name}");
+            assert!(
+                long.contains(&format!("Usage: session-board {name}")),
+                "{name}"
+            );
+            assert!(long.lines().all(|line| line.len() <= 80), "{name}");
+        }
+        assert!(help(&["launch", "--host", "--name", "x", "--help"]).starts_with("Start Claude"));
+    }
+
+    #[test]
+    fn a_double_hyphen_hands_help_to_the_program() {
+        assert_eq!(
+            launch(&["--", "--help"]),
+            launching(false, false, None, &["--help"])
+        );
+        assert_eq!(
+            launch(&["--", "-h"]),
+            launching(false, false, None, &["-h"])
+        );
+        assert_eq!(
+            launch(&["foo", "--help"]),
+            launching(false, false, None, &["foo", "--help"])
+        );
+    }
+
+    #[test]
+    fn the_help_of_launch_does_not_show_the_recording() {
+        let text = help(&["launch", "--help"]);
+        assert!(!text.contains("record"), "{text}");
+    }
+
+    #[test]
+    fn an_error_belongs_to_the_launcher_command_named_first() {
+        let words = |line: &[&str]| -> Vec<OsString> { os_strings(line) };
+        for name in LAUNCHER_COMMANDS {
+            assert_eq!(
+                launcher_command(&words(&["session-board", name])),
+                Some(name)
+            );
+            assert_eq!(
+                launcher_command(&words(&["session-board", name, "x", "--bogus"])),
+                Some(name)
+            );
+        }
+        for line in [
+            &["session-board"][..],
+            &["session-board", ""],
+            &["session-board", "Launch"],
+            &["session-board", "launch2"],
+            &["session-board", "--launch"],
+            &["session-board", "show", "launch"],
+            &["session-board", "-x", "launch"],
+            &["session-board", "--", "list"],
+            &["session-board", "pty-trampoline", "list"],
+        ] {
+            assert_eq!(launcher_command(&words(line)), None, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_board_command_that_is_misused_prints_the_top_level_usage() {
+        assert_usage_error(&["terminal-guard", "extra"]);
+        assert_usage_error(&["nope", "launch"]);
     }
 
     #[test]
     fn only_the_internal_commands_and_options_are_hidden() {
-        use clap::CommandFactory;
-
-        let cli = Cli::command();
+        let cli = command();
         for name in ["launch", "list", "attach", "detach"] {
             let command = cli.find_subcommand(name).expect("a subcommand");
             assert!(!command.is_hide_set(), "{name}");

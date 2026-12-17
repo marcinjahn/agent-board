@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use board_cli::cage;
-use board_cli::commands::{self, ClientCommand, Command, Failure, session_host};
+use board_cli::commands::{self, ClientCommand, Command, Failure, Parsed, session_host};
 use board_cli::context::Context;
 use board_cli::install::{self, InstallContext};
 use board_core::config::Endpoint;
@@ -13,7 +13,8 @@ use board_session_host::protocol::SessionLocation;
 
 fn main() -> ExitCode {
     let command = match commands::parse(env::args_os()) {
-        Ok(command) => command,
+        Ok(Parsed::Run(command)) => command,
+        Ok(Parsed::Help(text)) => return print_help(&text),
         Err(failure) => return report(&failure),
     };
     match command {
@@ -59,6 +60,13 @@ fn main() -> ExitCode {
         Command::TerminalGuard => session_host::run_terminal_guard(),
         Command::Client(command) => run_client(command),
     }
+}
+
+/// Prints help on standard output, which may be a pipe that is closed already: that does not
+/// make asking for help fail.
+fn print_help(text: &str) -> ExitCode {
+    let _ = writeln!(io::stdout(), "{text}");
+    ExitCode::SUCCESS
 }
 
 fn run_client(command: ClientCommand) -> ExitCode {

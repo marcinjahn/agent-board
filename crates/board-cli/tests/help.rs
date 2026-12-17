@@ -1,0 +1,187 @@
+//! What `session-board` prints for `--help`, and how it reports a mistake in a launcher command.
+//! Nothing here starts a session or a server, and the binary gets neither a terminal nor a
+//! runtime directory.
+
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+use std::process::{Command, Output, Stdio};
+
+use tempfile::TempDir;
+
+const LAUNCHER_COMMANDS: [&str; 4] = ["launch", "list", "attach", "detach"];
+
+fn session_board(args: &[&str], in_cage: bool) -> Output {
+    let home = TempDir::new().expect("a temporary directory");
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("session-board"));
+    command
+        .args(args)
+        .env_clear()
+        .env("HOME", home.path())
+        .env("SESSION_BOARD_STATE", home.path().join("state"))
+        .env("SESSION_BOARD_PORT", "47001")
+        .stdin(Stdio::null());
+    if in_cage {
+        command.env("AGENT_CAGE", "1");
+    }
+    command.output().expect("the binary runs")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// The help `args` asks for, after checking that it is a success with nothing on standard error.
+fn help_of(args: &[&str], in_cage: bool) -> String {
+    let output = session_board(args, in_cage);
+    assert_eq!(output.status.code(), Some(0), "{args:?}");
+    assert_eq!(stderr(&output), "", "{args:?}");
+    stdout(&output)
+}
+
+#[test]
+fn the_help_of_launch_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["launch", "--help"], false));
+}
+
+#[test]
+fn the_help_of_list_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["list", "--help"], false));
+}
+
+#[test]
+fn the_help_of_attach_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["attach", "--help"], false));
+}
+
+#[test]
+fn the_help_of_detach_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["detach", "--help"], false));
+}
+
+#[test]
+fn the_top_level_help_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["--help"], false));
+}
+
+#[test]
+fn the_short_flag_is_the_same_help() {
+    for args in [&["launch"][..], &["list"], &["attach"], &["detach"], &[]] {
+        let mut long = args.to_vec();
+        long.push("--help");
+        let mut short = args.to_vec();
+        short.push("-h");
+        assert_eq!(help_of(&short, false), help_of(&long, false), "{args:?}");
+    }
+}
+
+#[test]
+fn help_needs_no_terminal_no_server_and_works_inside_a_cage() {
+    for args in [
+        &["--help"][..],
+        &["launch", "--help"],
+        &["list", "--help"],
+        &["attach", "--help"],
+        &["detach", "--help"],
+    ] {
+        let outside = help_of(args, false);
+        assert!(!outside.is_empty(), "{args:?}");
+        assert_eq!(help_of(args, true), outside, "{args:?}");
+    }
+}
+
+#[test]
+fn the_flag_is_help_wherever_the_launcher_reads_its_options() {
+    let help = help_of(&["launch", "--help"], false);
+    for args in [
+        &["launch", "--host", "--help"][..],
+        &["launch", "--name", "x", "-h"],
+        &["launch", "--help", "--bogus"],
+    ] {
+        assert_eq!(help_of(args, false), help, "{args:?}");
+    }
+    assert_eq!(
+        help_of(&["attach", "--help", "name"], false),
+        help_of(&["attach", "--help"], false)
+    );
+}
+
+#[test]
+fn no_line_of_any_help_is_longer_than_80_columns() {
+    let mut texts = vec![help_of(&["--help"], false)];
+    texts.extend(
+        LAUNCHER_COMMANDS
+            .iter()
+            .map(|name| help_of(&[name, "--help"], false)),
+    );
+    for text in texts {
+        for line in text.lines() {
+            assert!(line.chars().count() <= 80, "{line}");
+        }
+    }
+}
+
+#[test]
+fn the_help_has_no_colour() {
+    for name in LAUNCHER_COMMANDS {
+        assert!(
+            !help_of(&[name, "--help"], false).contains('\u{1b}'),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_mistake_in_a_launcher_command_names_the_command_its_usage_and_its_help() {
+    for (args, expected) in [
+        (
+            &["launch", "--host", "--cage"][..],
+            "session-board: launch: the argument '--host' cannot be used with '--cage'\n\
+             Usage: session-board launch [OPTIONS] [--] [ARGS]...\n\
+             see 'session-board launch --help'\n",
+        ),
+        (
+            &["attach"],
+            "session-board: attach: the following required arguments were not provided: <NAME>\n\
+             Usage: session-board attach <NAME>\n\
+             see 'session-board attach --help'\n",
+        ),
+        (
+            &["list", "--bogus"],
+            "session-board: list: unexpected argument '--bogus' found\n\
+             Usage: session-board list\n\
+             see 'session-board list --help'\n",
+        ),
+    ] {
+        let output = session_board(args, false);
+        assert_eq!(stderr(&output), expected, "{args:?}");
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn a_board_command_still_reads_help_as_an_argument() {
+    for (args, usage) in [
+        (
+            &["item", "--help"][..],
+            "usage: session-board item <session-id> <item-id> [json]",
+        ),
+        (
+            &["done", "-h"],
+            "usage: session-board done <session-id> <item-id> [note]",
+        ),
+    ] {
+        let output = session_board(args, false);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert_eq!(
+            stderr(&output),
+            format!("session-board: {usage}\n"),
+            "{args:?}"
+        );
+    }
+}
