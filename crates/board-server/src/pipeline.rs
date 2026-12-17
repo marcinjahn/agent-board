@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::assets;
 use crate::error::{Error, chain};
+use crate::handlers;
 use crate::python;
 use crate::routes::Route;
 use crate::state::AppState;
@@ -114,6 +115,7 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             "/favicon-badge.svg" => return fixed_page(assets::FAVICON_BADGE, SVG),
             "/favicon.ico" => return fixed_page(assets::FAVICON_ICO, ICO),
             "/apple-touch-icon.png" => return fixed_page(assets::APPLE_TOUCH_ICON, PNG),
+            "/api/qr" => return qr_code(app, &input),
             "/health" => {
                 return Ok(Reply::json(
                     StatusCode::OK,
@@ -128,6 +130,15 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
     })?;
     let value = route.serve(Arc::clone(app), input).await?;
     Ok(Reply::json(StatusCode::OK, &value))
+}
+
+fn qr_code(app: &AppState, input: &Fields) -> Result<Reply, Error> {
+    let address = input.get("address").and_then(Value::as_str);
+    Ok(Reply {
+        status: StatusCode::OK,
+        content_type: SVG,
+        body: handlers::qr::svg(app, address)?.into_bytes(),
+    })
 }
 
 fn fixed_page(name: &'static str, content_type: &'static str) -> Result<Reply, Error> {

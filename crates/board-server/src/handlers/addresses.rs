@@ -35,10 +35,6 @@ pub(crate) fn get(app: &AppState) -> Value {
 }
 
 /// An address a phone can be pointed at, with the link the QR code encodes.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the QR code route does not read them yet")
-)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PhoneLink {
     pub address: String,
@@ -46,10 +42,6 @@ pub(crate) struct PhoneLink {
 }
 
 /// The addresses that carry a QR code in the reply of [`get`], in the order of the reply.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the QR code route does not use them yet")
-)]
 pub(crate) fn phone_links(app: &AppState) -> Vec<PhoneLink> {
     entries(app)
         .into_iter()
