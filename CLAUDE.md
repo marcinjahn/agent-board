@@ -45,14 +45,17 @@ cargo deny check advisories bans licenses sources
 
 ## Tests
 
-- Tests are black-box: they run the real binary through `Board` in `crates/board-cli/tests/common/`,
-  or the application in process through `Harness` in `crates/board-server/tests/common/mod.rs`. Use
-  them rather than starting a server by hand.
-- A test never uses the real `systemctl`, state directory, home or port 7433; `Board` already
-  guarantees this.
+- Unit tests sit in the modules they test. Integration tests run the real binary, mostly through
+  `Board` in `crates/board-cli/tests/common/` (`crates/board-cli/tests/serve.rs` has its own
+  `Server`), or the application in process through `Harness` in
+  `crates/board-server/tests/common/mod.rs`. Start servers in new integration tests through these
+  rather than by hand, so they stay isolated.
 - A public address a test listens on comes from a documentation range (`203.0.113.x`,
   `2001:db8::`).
-- The name check sends to the real mDNS group (`224.0.0.251:5353`) when a `<host>.local` name is
-  configured, and no setting turns it off. A test that configures such a name must point it at a
-  loopback stand-in: `unanswered_name_check()` or `StandInResponder` in the server harness.
+- The name check runs whenever the machine has a local name, which the binary takes from the kernel
+  host name, and sends to the real mDNS group (`224.0.0.251:5353`) from every listening private,
+  non-loopback IPv4 listen address; nothing in the environment disables or redirects it. An
+  in-process test that gives the config a local name (`with_local_name`) must use
+  `unanswered_name_check()` or `StandInResponder` from the server harness; a test that runs the
+  binary must not listen on a private IPv4 address that is up on the machine.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
