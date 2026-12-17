@@ -24,6 +24,16 @@ const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 #[derive(Debug)]
 pub(super) enum Request {
     Open(Opening),
+    /// A viewer's input for the program.
+    Input {
+        id: ViewerId,
+        bytes: Vec<u8>,
+    },
+    /// A browser viewer asks to own the session size, at this size.
+    TakeSize {
+        id: ViewerId,
+        size: Size,
+    },
     /// A server connection becomes a browser viewer.
     Join {
         id: ViewerId,
@@ -70,16 +80,9 @@ pub(super) struct Opening {
     pub(super) reply: oneshot::Sender<ViewerId>,
 }
 
-/// Where connections deliver what they receive.
-#[derive(Debug, Clone)]
-pub(super) struct Endpoints {
-    pub(super) requests: mpsc::Sender<Request>,
-    /// Input for the program.
-    pub(super) input: mpsc::UnboundedSender<Vec<u8>>,
-}
-
-/// Accepts connections for as long as it runs, serving each one that comes from this user.
-pub(super) async fn accept_connections(listener: UnixListener, endpoints: Endpoints) {
+/// Accepts connections for as long as it runs, serving each one that comes from this user, and
+/// hands what they ask to `requests`.
+pub(super) async fn accept_connections(listener: UnixListener, requests: mpsc::Sender<Request>) {
     let uid = rustix::process::getuid().as_raw();
     loop {
         match listener.accept().await {
@@ -88,7 +91,7 @@ pub(super) async fn accept_connections(listener: UnixListener, endpoints: Endpoi
                     .peer_cred()
                     .is_ok_and(|credentials| credentials.uid() == uid)
                 {
-                    tokio::spawn(serve(stream, endpoints.clone()));
+                    tokio::spawn(serve(stream, requests.clone()));
                 }
             }
             Err(_) => tokio::time::sleep(ACCEPT_BACKOFF).await,
@@ -96,17 +99,17 @@ pub(super) async fn accept_connections(listener: UnixListener, endpoints: Endpoi
     }
 }
 
-async fn serve(mut stream: UnixStream, endpoints: Endpoints) {
+async fn serve(mut stream: UnixStream, requests: mpsc::Sender<Request>) {
     let ours = Hello::new(Role::SessionHost);
     let handshake = timeout(HANDSHAKE_TIMEOUT, protocol::accept(&mut stream, &ours));
     let Ok(Ok(opened)) = handshake.await else {
         return;
     };
     match opened.peer.role {
-        Role::DesktopViewer => serve_role(stream, endpoints, Served::DesktopViewer).await,
-        Role::Server => serve_role(stream, endpoints, Served::Server).await,
-        Role::Listing => serve_role(stream, endpoints, Served::Listing).await,
-        Role::Detach => serve_role(stream, endpoints, Served::Detach).await,
+        Role::DesktopViewer => serve_role(stream, requests, Served::DesktopViewer).await,
+        Role::Server => serve_role(stream, requests, Served::Server).await,
+        Role::Listing => serve_role(stream, requests, Served::Listing).await,
+        Role::Detach => serve_role(stream, requests, Served::Detach).await,
         _ => refuse_role(&mut stream).await,
     }
 }
@@ -120,7 +123,7 @@ async fn refuse_role(stream: &mut UnixStream) {
 
 /// Hands the connection to the session, which writes to it through its queue, and relays what the
 /// peer sends until the connection ends.
-async fn serve_role(stream: UnixStream, endpoints: Endpoints, role: Served) {
+async fn serve_role(stream: UnixStream, requests: mpsc::Sender<Request>, role: Served) {
     let (mut reader, writer) = stream.into_split();
     let queue = ViewerQueue::new();
     let drained = Arc::new(Notify::new());
@@ -132,12 +135,7 @@ async fn serve_role(stream: UnixStream, endpoints: Endpoints, role: Served) {
         writer,
         reply,
     };
-    if endpoints
-        .requests
-        .send(Request::Open(opening))
-        .await
-        .is_err()
-    {
+    if requests.send(Request::Open(opening)).await.is_err() {
         return;
     }
     let Ok(id) = opened.await else {
@@ -153,11 +151,11 @@ async fn serve_role(stream: UnixStream, endpoints: Endpoints, role: Served) {
             () = drained.notified() => break,
         };
         let request = match message {
-            Ok(Some(Message::Input(bytes))) if viewing => {
-                let _ = endpoints.input.send(bytes);
-                continue;
-            }
+            Ok(Some(Message::Input(bytes))) if viewing => Request::Input { id, bytes },
             Ok(Some(Message::ViewerSize(size))) if viewing => Request::ViewerSize { id, size },
+            Ok(Some(Message::TakeSize(size))) if viewing && role == Served::Server => {
+                Request::TakeSize { id, size }
+            }
             Ok(Some(Message::Message { text })) if viewing && role == Served::Server => {
                 Request::Message { id, text }
             }
@@ -169,11 +167,11 @@ async fn serve_role(stream: UnixStream, endpoints: Endpoints, role: Served) {
             Ok(Some(_)) => continue,
             Ok(None) | Err(_) => break,
         };
-        if endpoints.requests.send(request).await.is_err() {
+        if requests.send(request).await.is_err() {
             return;
         }
     }
-    let _ = endpoints.requests.send(Request::Closed { id }).await;
+    let _ = requests.send(Request::Closed { id }).await;
 }
 
 /// Writes what the session queues for the connection, until the queue is closed and drained, and
@@ -200,19 +198,16 @@ mod tests {
     struct Fixture {
         peer: UnixStream,
         requests: mpsc::Receiver<Request>,
-        input: mpsc::UnboundedReceiver<Vec<u8>>,
         serving: JoinHandle<()>,
     }
 
     fn start() -> Fixture {
         let (peer, host) = UnixStream::pair().unwrap();
         let (requests, requests_queue) = mpsc::channel(8);
-        let (input, input_queue) = mpsc::unbounded_channel();
         Fixture {
             peer,
             requests: requests_queue,
-            input: input_queue,
-            serving: tokio::spawn(serve(host, Endpoints { requests, input })),
+            serving: tokio::spawn(serve(host, requests)),
         }
     }
 
@@ -292,9 +287,13 @@ mod tests {
 
         send(&mut served.peer, Message::Input(b"ls\r".to_vec())).await;
         send(&mut served.peer, Message::ViewerSize(SIZE)).await;
+        send(&mut served.peer, Message::TakeSize(SIZE)).await;
         drop(served.peer);
 
-        assert_eq!(served.input.recv().await, Some(b"ls\r".to_vec()));
+        assert!(matches!(
+            served.requests.recv().await,
+            Some(Request::Input { id: ViewerId(4), bytes }) if bytes == b"ls\r"
+        ));
         assert!(matches!(
             served.requests.recv().await,
             Some(Request::ViewerSize {
@@ -319,6 +318,7 @@ mod tests {
         send(&mut served.peer, Message::Join).await;
         send(&mut served.peer, Message::Join).await;
         send(&mut served.peer, Message::Input(b"late".to_vec())).await;
+        send(&mut served.peer, Message::TakeSize(SIZE)).await;
         drop(served.peer);
 
         assert!(matches!(
@@ -327,11 +327,20 @@ mod tests {
         ));
         assert!(matches!(
             served.requests.recv().await,
+            Some(Request::Input { id: ViewerId(2), bytes }) if bytes == b"late"
+        ));
+        assert!(matches!(
+            served.requests.recv().await,
+            Some(Request::TakeSize {
+                id: ViewerId(2),
+                size: SIZE
+            })
+        ));
+        assert!(matches!(
+            served.requests.recv().await,
             Some(Request::Closed { id: ViewerId(2) })
         ));
         served.serving.await.unwrap();
-        assert_eq!(served.input.recv().await, Some(b"late".to_vec()));
-        assert_eq!(served.input.recv().await, None);
     }
 
     #[tokio::test]

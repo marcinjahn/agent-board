@@ -1,14 +1,16 @@
 //! Who the session serves: the launching terminal, and every connection that was let in, with the
-//! viewer each one became.
+//! viewer each one became, and which of the viewers owns the session size.
 
 use std::collections::BTreeMap;
 
 use tokio::task::JoinHandle;
 
+use super::queries::Filtered;
+use super::sizing::SizeOwner;
 use super::viewer_queue::{Pushed, ViewerQueue};
 use crate::Size;
 use crate::protocol::{MAX_PAYLOAD, Message, ViewerInfo, ViewerKind};
-use crate::terminal::TerminalLink;
+use crate::terminal::{OutputPermit, TerminalGone, TerminalLink};
 
 /// Identifies a connection, and the viewer it becomes, for the session's lifetime: ids are never
 /// reused.
@@ -16,11 +18,16 @@ use crate::terminal::TerminalLink;
 pub(super) struct ViewerId(pub(super) u64);
 
 /// The launching terminal's id.
-const LAUNCHING: ViewerId = ViewerId(0);
+pub(super) const LAUNCHING: ViewerId = ViewerId(0);
 
 struct Launching {
     link: TerminalLink,
     size: Option<Size>,
+    /// While the terminal is shown the notice instead of the program's output: what returns it from
+    /// the modes it had when it was last shown the output to default ones.
+    noticed: Option<Vec<u8>>,
+    /// Bytes for the terminal that go before any later output, written as soon as it has room.
+    waiting: Vec<u8>,
 }
 
 /// A connection on the control socket that the session serves.
@@ -34,6 +41,8 @@ pub(super) struct Connection {
 struct RemoteViewer {
     kind: ViewerKind,
     size: Option<Size>,
+    /// Shown the notice instead of the program's output; only ever a desktop viewer.
+    noticed: bool,
 }
 
 impl Connection {
@@ -45,6 +54,12 @@ impl Connection {
         }
         self.queue.close();
         self.writer
+    }
+
+    fn is_desktop_viewer(&self) -> bool {
+        self.viewer
+            .as_ref()
+            .is_some_and(|viewer| viewer.kind == ViewerKind::Desktop)
     }
 }
 
@@ -65,6 +80,8 @@ pub(super) struct Viewers {
     let_go: Option<TerminalLink>,
     connections: BTreeMap<ViewerId, Connection>,
     next: u64,
+    /// Kept here so that it never names a viewer that is gone.
+    owner: SizeOwner,
 }
 
 impl Viewers {
@@ -73,11 +90,27 @@ impl Viewers {
             launching: Some(Launching {
                 link,
                 size: Some(size),
+                noticed: None,
+                waiting: Vec::new(),
             }),
             let_go: None,
             connections: BTreeMap::new(),
             next: LAUNCHING.0 + 1,
+            owner: SizeOwner::launched(),
         }
+    }
+
+    pub(super) fn owner(&self) -> SizeOwner {
+        self.owner
+    }
+
+    pub(super) fn owner_mut(&mut self) -> &mut SizeOwner {
+        &mut self.owner
+    }
+
+    /// The viewer sent the program's terminal queries: the size owner.
+    pub(super) fn responder(&self) -> Option<ViewerId> {
+        self.owner.owner()
     }
 
     pub(super) fn launching(&self) -> Option<&TerminalLink> {
@@ -88,15 +121,18 @@ impl Viewers {
         self.launching.as_mut().map(|launching| &mut launching.link)
     }
 
-    pub(super) fn take_launching(&mut self) -> Option<TerminalLink> {
-        self.launching.take().map(|launching| launching.link)
+    /// Removes the launching terminal, and gives its link with the bytes still waiting for it.
+    pub(super) fn take_launching(&mut self) -> Option<(TerminalLink, Vec<u8>)> {
+        let launching = self.launching.take()?;
+        self.owner.left(LAUNCHING);
+        Some((launching.link, launching.waiting))
     }
 
     /// Makes the launching terminal let go: it stops being a viewer, but its link stays, for its
-    /// input to be read, and is given here.
-    pub(super) fn let_go_launching(&mut self) -> Option<&TerminalLink> {
-        let link = self.take_launching()?;
-        Some(&*self.let_go.insert(link))
+    /// input to be read, and is given here with the bytes still waiting for it.
+    pub(super) fn let_go_launching(&mut self) -> Option<(&TerminalLink, Vec<u8>)> {
+        let (link, waiting) = self.take_launching()?;
+        Some((&*self.let_go.insert(link), waiting))
     }
 
     pub(super) fn let_go_mut(&mut self) -> Option<&mut TerminalLink> {
@@ -111,6 +147,64 @@ impl Viewers {
     pub(super) fn set_launching_size(&mut self, size: Size) {
         if let Some(launching) = &mut self.launching {
             launching.size = Some(size);
+        }
+    }
+
+    /// Room for the program's next output in the launching terminal's queue, while it is attached
+    /// and shown the output.
+    pub(super) fn output_room(
+        &self,
+    ) -> Option<impl Future<Output = Result<OutputPermit, TerminalGone>> + use<>> {
+        let launching = self
+            .launching
+            .as_ref()
+            .filter(|launching| launching.noticed.is_none())?;
+        Some(launching.link.reserve())
+    }
+
+    /// Room in the launching terminal's queue for the bytes waiting for it, while there are any.
+    pub(super) fn waiting_room(
+        &self,
+    ) -> Option<impl Future<Output = Result<OutputPermit, TerminalGone>> + use<>> {
+        let launching = self
+            .launching
+            .as_ref()
+            .filter(|launching| !launching.waiting.is_empty())?;
+        Some(launching.link.reserve())
+    }
+
+    /// Queues `bytes` for the launching terminal, to be written as soon as it has room and before
+    /// any later output. Nothing waits for the terminal.
+    pub(super) fn queue_for_launching(&mut self, bytes: &[u8]) {
+        if let Some(launching) = &mut self.launching {
+            launching.waiting.extend_from_slice(bytes);
+        }
+    }
+
+    /// Queues a step of the program's output for the launching terminal, while it is shown the
+    /// output, as [`queue_for_launching`](Self::queue_for_launching) does.
+    pub(super) fn queue_output_for_launching(&mut self, output: &Filtered) {
+        let responder = self.responder() == Some(LAUNCHING);
+        if let Some(launching) = self
+            .launching
+            .as_mut()
+            .filter(|launching| launching.noticed.is_none())
+        {
+            launching
+                .waiting
+                .extend_from_slice(share(output, responder));
+        }
+    }
+
+    /// Writes the bytes waiting for the launching terminal and then `output`, in the room held.
+    pub(super) fn write_launching(&mut self, room: OutputPermit, output: &[u8]) {
+        let Some(launching) = &mut self.launching else {
+            return;
+        };
+        let mut bytes = std::mem::take(&mut launching.waiting);
+        bytes.extend_from_slice(output);
+        if !bytes.is_empty() {
+            room.write(bytes);
         }
     }
 
@@ -134,7 +228,11 @@ impl Viewers {
     pub(super) fn join(&mut self, id: ViewerId, kind: ViewerKind) -> bool {
         match self.connections.get_mut(&id) {
             Some(connection) if connection.viewer.is_none() => {
-                connection.viewer = Some(RemoteViewer { kind, size: None });
+                connection.viewer = Some(RemoteViewer {
+                    kind,
+                    size: None,
+                    noticed: false,
+                });
                 true
             }
             _ => false,
@@ -150,10 +248,6 @@ impl Viewers {
     }
 
     /// The size viewer `id` last reported.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "nothing decides by a viewer's own size yet")
-    )]
     pub(super) fn size(&self, id: ViewerId) -> Option<Size> {
         if id == LAUNCHING {
             return self.launching.as_ref()?.size;
@@ -161,44 +255,135 @@ impl Viewers {
         self.connections.get(&id)?.viewer.as_ref()?.size
     }
 
+    /// Whether viewer `id` is shown the notice instead of the program's output.
+    pub(super) fn noticed(&self, id: ViewerId) -> bool {
+        if id == LAUNCHING {
+            return self
+                .launching
+                .as_ref()
+                .is_some_and(|launching| launching.noticed.is_some());
+        }
+        self.remote(id).is_some_and(|viewer| viewer.noticed)
+    }
+
+    /// Starts showing desktop viewer `id` the notice instead of the program's output. `reset`
+    /// returns a terminal from the modes the output set so far to default ones: the launching
+    /// terminal is written it before it is caught up, as an attached viewer resets its own terminal
+    /// on `Resync`.
+    pub(super) fn start_notice(&mut self, id: ViewerId, reset: Vec<u8>) {
+        if id == LAUNCHING {
+            if let Some(launching) = &mut self.launching {
+                launching.noticed = Some(reset);
+            }
+        } else if let Some(viewer) = self.remote_desktop_mut(id) {
+            viewer.noticed = true;
+        }
+    }
+
+    /// Shows desktop viewer `id` `notice`: the launching terminal is written it directly, an
+    /// attached viewer gets it as output.
+    pub(super) fn show_notice(&mut self, id: ViewerId, notice: Vec<u8>) {
+        if id == LAUNCHING {
+            self.queue_for_launching(&notice);
+        } else if self.send(id, Message::Output(notice.clone())) == Delivery::Overflowed {
+            // The notice clears the terminal, so what was dropped no longer matters.
+            self.send(id, Message::Output(notice));
+        }
+    }
+
+    /// Stops showing desktop viewer `id` the notice, and catches it up with `screen`: the launching
+    /// terminal is written its reset and the screen directly, an attached viewer gets `Resync` and
+    /// the screen as `Snapshot` messages.
+    pub(super) fn end_notice(&mut self, id: ViewerId, screen: &[u8]) {
+        if id == LAUNCHING {
+            if let Some(reset) = self
+                .launching
+                .as_mut()
+                .and_then(|launching| launching.noticed.take())
+            {
+                self.queue_for_launching(&[reset.as_slice(), screen].concat());
+            }
+        } else if let Some(viewer) = self.remote_desktop_mut(id) {
+            viewer.noticed = false;
+            self.send_snapshot(id, true, screen);
+        }
+    }
+
+    fn remote_desktop_mut(&mut self, id: ViewerId) -> Option<&mut RemoteViewer> {
+        self.connections
+            .get_mut(&id)?
+            .viewer
+            .as_mut()
+            .filter(|viewer| viewer.kind == ViewerKind::Desktop)
+    }
+
+    /// Every desktop viewer attached now, the launching terminal first.
+    pub(super) fn desktop_viewers(&self) -> Vec<ViewerId> {
+        let launching = self.launching.as_ref().map(|_| LAUNCHING);
+        let remote = self
+            .connections
+            .iter()
+            .filter(|(_, connection)| connection.is_desktop_viewer())
+            .map(|(&id, _)| id);
+        launching.into_iter().chain(remote).collect()
+    }
+
+    /// Whether any desktop viewer is attached.
+    pub(super) fn has_desktop_viewer(&self) -> bool {
+        self.launching.is_some() || self.connections.values().any(Connection::is_desktop_viewer)
+    }
+
     /// Removes connection `id`, dropping everything still queued for it.
     pub(super) fn remove(&mut self, id: ViewerId) {
         if let Some(connection) = self.connections.remove(&id) {
+            self.owner.left(id);
             connection.queue.discard();
         }
     }
 
-    /// The kind of viewer connection `id` is; `None` for a connection that has not joined.
+    /// The kind of viewer `id` is; `None` for a connection that has not joined.
     pub(super) fn kind(&self, id: ViewerId) -> Option<ViewerKind> {
-        Some(self.connections.get(&id)?.viewer.as_ref()?.kind)
+        if id == LAUNCHING {
+            return self.launching.as_ref().map(|_| ViewerKind::Desktop);
+        }
+        Some(self.remote(id)?.kind)
+    }
+
+    fn remote(&self, id: ViewerId) -> Option<&RemoteViewer> {
+        self.connections.get(&id)?.viewer.as_ref()
     }
 
     /// Removes connection `id` at once, and queues `message`, if any, as the last thing it is sent
     /// before it ends. Nobody waits for it to be written.
     pub(super) fn let_go(&mut self, id: ViewerId, message: Option<Message>) {
         if let Some(connection) = self.connections.remove(&id) {
+            self.owner.left(id);
             drop(connection.close_after(message));
         }
     }
 
     /// Removes every desktop viewer that is a connection, and gives them.
     pub(super) fn take_desktop_connections(&mut self) -> Vec<Connection> {
-        self.connections
-            .extract_if(.., |_, connection| {
+        let taken: Vec<(ViewerId, Connection)> = self
+            .connections
+            .extract_if(.., |_, connection| connection.is_desktop_viewer())
+            .collect();
+        taken
+            .into_iter()
+            .map(|(id, connection)| {
+                self.owner.left(id);
                 connection
-                    .viewer
-                    .as_ref()
-                    .is_some_and(|viewer| viewer.kind == ViewerKind::Desktop)
             })
-            .map(|(_, connection)| connection)
             .collect()
     }
 
     /// Removes every connection, joined or not, and gives them.
     pub(super) fn take_connections(&mut self) -> Vec<Connection> {
-        std::mem::take(&mut self.connections)
-            .into_values()
-            .collect()
+        let taken = std::mem::take(&mut self.connections);
+        for &id in taken.keys() {
+            self.owner.left(id);
+        }
+        taken.into_values().collect()
     }
 
     /// Pushes `message` to connection `id`, joined or not; a connection that no longer takes
@@ -219,16 +404,47 @@ impl Viewers {
 
     /// Pushes `message` to every remote viewer, and gives those whose queue overflowed.
     pub(super) fn broadcast(&mut self, message: &Message) -> Vec<ViewerId> {
+        self.push_to_viewers(|_, _| Some(vec![message.clone()]))
+    }
+
+    /// Pushes a step of the program's output to every remote viewer that is shown it: the whole
+    /// output to the responder, the output without terminal queries to every other viewer. Gives
+    /// those whose queue overflowed.
+    pub(super) fn broadcast_output(&mut self, output: &Filtered) -> Vec<ViewerId> {
+        let responder = self.responder();
+        self.push_to_viewers(|id, viewer| {
+            if viewer.noticed {
+                return None;
+            }
+            let bytes = share(output, responder == Some(id));
+            Some(
+                bytes
+                    .chunks(MAX_PAYLOAD)
+                    .map(|piece| Message::Output(piece.to_vec()))
+                    .collect(),
+            )
+        })
+    }
+
+    /// Pushes to every remote viewer the messages `messages` gives for it, and gives those whose
+    /// queue overflowed. A viewer whose queue overflowed is given nothing more.
+    fn push_to_viewers(
+        &mut self,
+        messages: impl Fn(ViewerId, &RemoteViewer) -> Option<Vec<Message>>,
+    ) -> Vec<ViewerId> {
         let mut overflowed = Vec::new();
         let mut gone = Vec::new();
         for (&id, connection) in &self.connections {
-            if connection.viewer.is_none() {
+            let Some(viewer) = &connection.viewer else {
                 continue;
-            }
-            match connection.queue.push(message.clone()) {
-                Pushed::Queued => {}
-                Pushed::Overflowed => overflowed.push(id),
-                Pushed::Closed => gone.push(id),
+            };
+            for message in messages(id, viewer).into_iter().flatten() {
+                match connection.queue.push(message) {
+                    Pushed::Queued => continue,
+                    Pushed::Overflowed => overflowed.push(id),
+                    Pushed::Closed => gone.push(id),
+                }
+                break;
             }
         }
         for id in gone {
@@ -267,6 +483,16 @@ impl Viewers {
             })
         });
         launching.into_iter().chain(remote).collect()
+    }
+}
+
+/// What a viewer is sent of a step of the program's output: all of it for the responder, the rest
+/// without terminal queries.
+pub(super) fn share(output: &Filtered, responder: bool) -> &[u8] {
+    if responder {
+        &output.all
+    } else {
+        &output.without_queries
     }
 }
 
@@ -330,6 +556,191 @@ mod tests {
             kind,
             launching,
         }
+    }
+
+    /// A step of output holding a device attributes query.
+    fn with_query() -> Filtered {
+        Filtered {
+            all: b"a\x1b[cb".to_vec(),
+            without_queries: b"ab".to_vec(),
+        }
+    }
+
+    fn output(bytes: &[u8]) -> Message {
+        Message::Output(bytes.to_vec())
+    }
+
+    #[tokio::test]
+    async fn only_the_responder_is_sent_the_queries_as_the_responder_changes() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let (desktop, browser) = (ViewerQueue::new(), ViewerQueue::new());
+        let desktop_id = connect(&mut viewers, &desktop);
+        let browser_id = connect(&mut viewers, &browser);
+        viewers.join(desktop_id, ViewerKind::Desktop);
+        viewers.join(browser_id, ViewerKind::Browser);
+
+        assert_eq!(viewers.responder(), Some(LAUNCHING));
+        assert_eq!(viewers.broadcast_output(&with_query()), []);
+        let _ = viewers.owner_mut().take(browser_id, None);
+        assert_eq!(viewers.broadcast_output(&with_query()), []);
+        let _ = viewers.owner_mut().take(desktop_id, None);
+        assert_eq!(viewers.broadcast_output(&with_query()), []);
+
+        assert_eq!(
+            drain(&desktop).await,
+            [output(b"ab"), output(b"ab"), output(b"a\x1b[cb")]
+        );
+        assert_eq!(
+            drain(&browser).await,
+            [output(b"ab"), output(b"a\x1b[cb"), output(b"ab")]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_launching_terminal_is_queued_the_queries_only_as_the_responder() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let desktop_id = connect(&mut viewers, &ViewerQueue::new());
+        viewers.join(desktop_id, ViewerKind::Desktop);
+
+        viewers.queue_output_for_launching(&with_query());
+        let _ = viewers.owner_mut().take(desktop_id, None);
+        viewers.queue_output_for_launching(&with_query());
+
+        let (_, waiting) = viewers.take_launching().unwrap();
+        assert_eq!(waiting, b"a\x1b[cbab");
+    }
+
+    #[tokio::test]
+    async fn bytes_waiting_for_the_launching_terminal_are_written_before_the_output() {
+        use std::io::Read;
+
+        let (pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        viewers.queue_for_launching(b"notice");
+
+        let room = timeout(SOON, viewers.waiting_room().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        viewers.write_launching(room, b"output");
+
+        assert!(viewers.waiting_room().is_none());
+        let mut master = std::fs::File::from(pty.master().try_clone_to_owned().unwrap());
+        let mut written = vec![0; b"noticeoutput".len()];
+        master.read_exact(&mut written).unwrap();
+        assert_eq!(written, b"noticeoutput");
+    }
+
+    #[tokio::test]
+    async fn a_viewer_shown_the_notice_is_sent_no_output() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::new();
+        let id = connect(&mut viewers, &queue);
+        viewers.join(id, ViewerKind::Desktop);
+
+        viewers.start_notice(id, b"reset".to_vec());
+        viewers.start_notice(LAUNCHING, b"reset".to_vec());
+        assert_eq!(viewers.broadcast_output(&with_query()), []);
+        viewers.queue_output_for_launching(&with_query());
+
+        assert!(viewers.noticed(id));
+        assert!(viewers.noticed(LAUNCHING));
+        assert!(viewers.output_room().is_none());
+        assert_eq!(drain(&queue).await, []);
+        assert_eq!(viewers.take_launching().unwrap().1, b"");
+    }
+
+    #[tokio::test]
+    async fn a_viewer_is_shown_the_notice_and_caught_up_in_its_own_way() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::new();
+        let id = connect(&mut viewers, &queue);
+        viewers.join(id, ViewerKind::Desktop);
+
+        for viewer in [LAUNCHING, id] {
+            viewers.start_notice(viewer, b"[reset]".to_vec());
+            viewers.show_notice(viewer, b"[notice]".to_vec());
+            viewers.end_notice(viewer, b"[screen]");
+        }
+        assert_eq!(viewers.broadcast_output(&with_query()), []);
+        viewers.queue_output_for_launching(&with_query());
+
+        assert!(!viewers.noticed(LAUNCHING));
+        assert!(!viewers.noticed(id));
+        assert_eq!(
+            viewers.take_launching().unwrap().1,
+            b"[notice][reset][screen]a\x1b[cb"
+        );
+        assert_eq!(
+            drain(&queue).await,
+            [
+                output(b"[notice]"),
+                Message::Resync,
+                Message::Snapshot(b"[screen]".to_vec()),
+                output(b"ab"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_browser_viewer_is_never_noticed() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let id = connect(&mut viewers, &ViewerQueue::new());
+        viewers.join(id, ViewerKind::Browser);
+
+        viewers.start_notice(id, Vec::new());
+
+        assert!(!viewers.noticed(id));
+    }
+
+    #[tokio::test]
+    async fn the_owner_is_forgotten_however_it_goes() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let ids: Vec<ViewerId> = (0..3)
+            .map(|_| {
+                let id = connect(&mut viewers, &ViewerQueue::new());
+                viewers.join(id, ViewerKind::Desktop);
+                id
+            })
+            .collect();
+
+        assert!(viewers.let_go_launching().is_some());
+        assert_eq!(viewers.responder(), None);
+        let _ = viewers.owner_mut().take(ids[0], None);
+        viewers.remove(ids[0]);
+        assert_eq!(viewers.responder(), None);
+        let _ = viewers.owner_mut().take(ids[1], None);
+        viewers.let_go(ids[1], None);
+        assert_eq!(viewers.responder(), None);
+        let _ = viewers.owner_mut().take(ids[2], None);
+        drop(viewers.take_desktop_connections());
+        assert_eq!(viewers.responder(), None);
+        assert!(!viewers.has_desktop_viewer());
+    }
+
+    #[tokio::test]
+    async fn the_desktop_viewers_are_the_launching_terminal_and_joined_desktop_connections() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let desktop = connect(&mut viewers, &ViewerQueue::new());
+        let browser = connect(&mut viewers, &ViewerQueue::new());
+        let _waiting = connect(&mut viewers, &ViewerQueue::new());
+        viewers.join(desktop, ViewerKind::Desktop);
+        viewers.join(browser, ViewerKind::Browser);
+
+        assert_eq!(viewers.desktop_viewers(), [LAUNCHING, desktop]);
+        assert_eq!(viewers.kind(LAUNCHING), Some(ViewerKind::Desktop));
+        drop(viewers.take_launching());
+        viewers.remove(desktop);
+        assert_eq!(viewers.desktop_viewers(), []);
+        assert!(!viewers.has_desktop_viewer());
+        assert_eq!(viewers.kind(LAUNCHING), None);
     }
 
     #[tokio::test]

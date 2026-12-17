@@ -306,7 +306,7 @@ async fn every_connection_is_told_about_the_session_first_and_a_server_joins_as_
     );
     assert_eq!(desktop_info.size, LAUNCH_SIZE);
     assert_eq!(desktop_info.viewers, std::slice::from_ref(&launching));
-    assert_eq!(desktop_info.size_owner, None);
+    assert_eq!(desktop_info.size_owner, Some(0));
     assert_eq!(
         server_info,
         SessionInfo {
@@ -323,6 +323,10 @@ async fn every_connection_is_told_about_the_session_first_and_a_server_joins_as_
         next_message(&mut server).await,
         Message::Snapshot(_)
     ));
+    assert_eq!(
+        next_message(&mut server).await,
+        Message::Responder { responder: false }
+    );
     // The program's terminal echoes what it is typed, which every viewer is shown.
     protocol::write_message(&mut desktop, &Message::Input(b"typed\r".to_vec()))
         .await
@@ -347,7 +351,8 @@ async fn read_to_end(stream: &mut UnixStream) -> Vec<Message> {
     }
 }
 
-/// Joins a server connection to the session as a browser viewer, past its catch-up.
+/// Joins a server connection to the session as a browser viewer, past its catch-up and its word
+/// that it is not the responder.
 async fn join_as_browser(sandbox: &Sandbox, name: &str) -> UnixStream {
     let mut server = connect(sandbox, name, Role::Server).await;
     session_info(&mut server).await;
@@ -359,6 +364,10 @@ async fn join_as_browser(sandbox: &Sandbox, name: &str) -> UnixStream {
         next_message(&mut server).await,
         Message::Snapshot(_)
     ));
+    assert_eq!(
+        next_message(&mut server).await,
+        Message::Responder { responder: false }
+    );
     server
 }
 

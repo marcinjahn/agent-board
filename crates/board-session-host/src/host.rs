@@ -1,9 +1,10 @@
 //! The session host: the launcher's process, which owns the session's pseudo-terminal.
 //!
-//! The launching terminal is passed through: bytes go both ways unaltered, no key is reserved and
-//! the session host sets no mode of its own. It stays the first desktop viewer until it hangs up,
-//! and the session goes on without it. Any number of desktop and browser viewers may join through
-//! the control socket, alongside the launching terminal or without it.
+//! The launching terminal is passed through: no key is reserved and the session host sets no mode
+//! of its own. It stays the first desktop viewer until it hangs up, and the session goes on without
+//! it. Any number of desktop and browser viewers may join through the control socket, alongside the
+//! launching terminal or without it. One viewer at a time owns the session size, and only that
+//! viewer is sent the program's terminal queries.
 
 mod connection;
 mod control_socket;
@@ -11,13 +12,6 @@ mod exit;
 mod guard;
 mod master;
 mod message_box;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the session does not filter its viewers' output yet"
-    )
-)]
 mod queries;
 mod session;
 mod sizing;
@@ -37,7 +31,6 @@ use crate::pty::Pty;
 use crate::recording::{Recorder, RecordingError};
 use crate::socket_dir::{SessionName, SocketDirectory};
 use crate::terminal::{self, RawMode, TerminalLink};
-use connection::Endpoints;
 use guard::Guard;
 use master::Master;
 use session::{Ending, Identity, Parts, Session, Signals};
@@ -147,11 +140,7 @@ async fn run(
 
         let input = master::spawn_input_writer(Arc::clone(&master));
         let (requests, requests_queue) = mpsc::channel(QUEUED_REQUESTS);
-        let endpoints = Endpoints {
-            requests,
-            input: input.clone(),
-        };
-        let accepting = tokio::spawn(connection::accept_connections(listener, endpoints));
+        let accepting = tokio::spawn(connection::accept_connections(listener, requests));
         let session = Session::new(Parts {
             identity: Identity {
                 name: options.name,

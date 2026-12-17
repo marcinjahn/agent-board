@@ -20,11 +20,12 @@ use super::connection::{Opening, Request, Served};
 use super::exit;
 use super::master::Master;
 use super::message_box;
-use super::sizing;
-use super::viewers::{Connection, Delivery, ViewerId, Viewers};
+use super::queries::{Filtered, QueryFilter};
+use super::sizing::{self, Change, Review};
+use super::viewers::{self, Connection, Delivery, LAUNCHING, ViewerId, Viewers};
 use crate::Size;
 use crate::ledger::ModeLedger;
-use crate::protocol::{MAX_PAYLOAD, Message, SessionInfo, SessionLocation, ViewerInfo, ViewerKind};
+use crate::protocol::{Message, SessionInfo, SessionLocation, ViewerInfo, ViewerKind};
 use crate::recording::{Recorder, RecordingError};
 use crate::socket_dir::SessionName;
 use crate::terminal::{self, OutputPermit, RawMode, TerminalEvent, TerminalGone, TerminalLink};
@@ -93,7 +94,12 @@ pub(super) struct Identity {
 }
 
 impl Identity {
-    fn info(&self, size: Size, viewers: Vec<ViewerInfo>) -> SessionInfo {
+    fn info(
+        &self,
+        size: Size,
+        viewers: Vec<ViewerInfo>,
+        size_owner: Option<ViewerId>,
+    ) -> SessionInfo {
         SessionInfo {
             name: self.name.to_string(),
             location: self.location,
@@ -102,7 +108,7 @@ impl Identity {
             session_host_pids: self.session_host_pids.clone(),
             size,
             viewers,
-            size_owner: None,
+            size_owner: size_owner.map(|id| id.0),
         }
     }
 }
@@ -149,6 +155,7 @@ pub(super) struct Session<'fd> {
     quiet: Option<Pin<Box<Sleep>>>,
     signals: Signals,
     ledger: ModeLedger,
+    filter: QueryFilter,
     recorder: Option<Recorder>,
     /// The size every viewer is told about.
     size: Size,
@@ -175,6 +182,7 @@ impl<'fd> Session<'fd> {
             quiet: None,
             signals: parts.signals,
             ledger: ModeLedger::new(),
+            filter: QueryFilter::new(),
             recorder: parts.recorder,
             size: parts.size,
             master_size: parts.size,
@@ -195,17 +203,23 @@ impl<'fd> Session<'fd> {
     }
 
     async fn step(&mut self) -> Option<Ending> {
-        let room = self.viewers.launching().map(TerminalLink::reserve);
+        let room = self.viewers.output_room();
+        let waiting_room = self.viewers.waiting_room();
         tokio::select! {
             output = next_output(&self.master, &mut self.buffer, room), if self.master_open => {
                 self.on_master_output(output).await
             }
-            event = terminal_event(&mut self.viewers) => {
-                if let Some(event) = event {
-                    self.on_terminal_event(event).await;
+            room = reserved(waiting_room) => {
+                match room {
+                    Ok(room) => self.viewers.write_launching(room, &[]),
+                    Err(TerminalGone) => self.hang_up().await,
                 }
                 None
             }
+            event = terminal_event(&mut self.viewers) => match event {
+                Some(event) => self.on_terminal_event(event).await.err().map(Ending::Failed),
+                None => None,
+            },
             Some(request) = self.requests.recv() => self.on_request(request).await,
             status = self.child.wait(), if self.exited.is_none() => self.on_exit(status),
             () = elapsed(&mut self.quiet) => self.exited.map(Ending::Exited),
@@ -237,11 +251,15 @@ impl<'fd> Session<'fd> {
         match read {
             Ok(0) => {
                 self.master_open = false;
+                let held = self.filter.flush();
+                if let Err(error) = self.deliver(&held, room) {
+                    return Some(Ending::Failed(error));
+                }
                 self.exited.map(Ending::Exited)
             }
             Ok(length) => {
                 let chunk = self.buffer[..length].to_vec();
-                if let Err(error) = self.relay_output(chunk, room) {
+                if let Err(error) = self.relay_output(&chunk, room) {
                     return Some(Ending::Failed(error));
                 }
                 if let Some(quiet) = &mut self.quiet {
@@ -255,28 +273,46 @@ impl<'fd> Session<'fd> {
 
     /// Feeds the ledger and the recording before any viewer is sent the chunk, so that the ledger
     /// covers everything a viewer has seen. Nothing here waits for a viewer.
-    fn relay_output(&mut self, chunk: Vec<u8>, room: Option<OutputPermit>) -> io::Result<()> {
-        self.ledger.feed(&chunk);
-        self.record(|recorder| recorder.output(&chunk));
-        let pieces: Vec<Message> = chunk
-            .chunks(MAX_PAYLOAD)
-            .map(|piece| Message::Output(piece.to_vec()))
-            .collect();
+    fn relay_output(&mut self, chunk: &[u8], room: Option<OutputPermit>) -> io::Result<()> {
+        self.ledger.feed(chunk);
+        self.record(|recorder| recorder.output(chunk));
+        let output = self.filter.filter(chunk);
+        self.deliver(&output, room)
+    }
+
+    /// Sends a step of the program's output to every viewer that is shown it, the launching
+    /// terminal through `room`: the responder gets all of it, every other viewer the output
+    /// without terminal queries.
+    fn deliver(&mut self, output: &Filtered, room: Option<OutputPermit>) -> io::Result<()> {
         if let Some(room) = room {
-            room.write(chunk);
+            let responder = self.viewers.responder() == Some(LAUNCHING);
+            self.viewers
+                .write_launching(room, viewers::share(output, responder));
         }
-        for piece in &pieces {
-            for id in self.viewers.broadcast(piece) {
-                self.resynchronise(id)?;
-            }
+        for id in self.viewers.broadcast_output(output) {
+            self.resynchronise(id)?;
         }
         Ok(())
     }
 
-    /// Brings a viewer whose queue overflowed back to the session's current state.
+    /// Brings a viewer whose queue overflowed back to the session's current state, or to the
+    /// notice it is shown.
     fn resynchronise(&mut self, id: ViewerId) -> io::Result<()> {
+        if self.viewers.noticed(id) {
+            self.show_notice(id);
+            return Ok(());
+        }
         let snapshot = self.catch_up()?;
         self.viewers.send_snapshot(id, true, &snapshot);
+        Ok(())
+    }
+
+    /// Sends `message` to viewer `id`, after a resynchronisation if its queue overflowed.
+    fn send_or_resynchronise(&mut self, id: ViewerId, message: Message) -> io::Result<()> {
+        if self.viewers.send(id, message.clone()) == Delivery::Overflowed {
+            self.resynchronise(id)?;
+            self.viewers.send(id, message);
+        }
         Ok(())
     }
 
@@ -298,22 +334,76 @@ impl<'fd> Session<'fd> {
         Ok(())
     }
 
-    async fn on_terminal_event(&mut self, event: TerminalEvent) {
+    async fn on_terminal_event(&mut self, event: TerminalEvent) -> io::Result<()> {
         match event {
-            TerminalEvent::Input(bytes) => {
-                let _ = self.input.send(bytes);
+            TerminalEvent::Input(bytes) => self.on_input(LAUNCHING, bytes),
+            TerminalEvent::Gone => {
+                self.hang_up().await;
+                Ok(())
             }
-            TerminalEvent::Gone => self.hang_up().await,
+        }
+    }
+
+    /// Delivers viewer `id`'s input to the program. Typing at a desktop viewer takes the size; the
+    /// input that takes it is not delivered while the viewer is shown the notice, as it was typed
+    /// without the program's screen in sight.
+    fn on_input(&mut self, id: ViewerId, bytes: Vec<u8>) -> io::Result<()> {
+        match self.viewers.kind(id) {
+            Some(ViewerKind::Desktop) if sizing::takes_size(&bytes) => {
+                let noticed = self.viewers.noticed(id);
+                let size = self.viewers.size(id);
+                let change = self.viewers.owner_mut().take(id, size);
+                self.apply(change)?;
+                if noticed {
+                    return Ok(());
+                }
+            }
+            Some(ViewerKind::Desktop) => {}
+            Some(ViewerKind::Browser) => self.on_browser_input(id)?,
+            None => return Ok(()),
+        }
+        let _ = self.input.send(bytes);
+        Ok(())
+    }
+
+    fn on_browser_input(&mut self, id: ViewerId) -> io::Result<()> {
+        let desktop_attached = self.viewers.has_desktop_viewer();
+        let change = self.viewers.owner_mut().browser_input(id, desktop_attached);
+        self.apply(change).map(drop)
+    }
+
+    fn on_take_size(&mut self, id: ViewerId, size: Size) -> io::Result<()> {
+        if self.viewers.kind(id) != Some(ViewerKind::Browser) {
+            return Ok(());
+        }
+        let change = self.viewers.owner_mut().take(id, Some(size));
+        self.apply(change).map(drop)
+    }
+
+    /// Tells the previous and the new responder, and applies the size the session takes. Returns
+    /// whether the session size changed.
+    fn apply(&mut self, change: Change) -> io::Result<bool> {
+        if let Some(handover) = change.handover {
+            for (id, responder) in [(handover.from, false), (handover.to, true)] {
+                // The launching terminal answers queries without being told.
+                if let Some(id) = id.filter(|&id| id != LAUNCHING) {
+                    self.send_or_resynchronise(id, Message::Responder { responder })?;
+                }
+            }
+        }
+        match change.size {
+            Some(size) => self.set_size(size),
+            None => Ok(false),
         }
     }
 
     /// Drops the launching terminal and carries on without it, leaving the terminal clean where it
     /// is still there.
     async fn hang_up(&mut self) {
-        let Some(link) = self.viewers.take_launching() else {
+        let Some((link, waiting)) = self.viewers.take_launching() else {
             return;
         };
-        release_terminal(link, self.ledger.reset()).await;
+        release_terminal(link, [waiting, self.ledger.reset()].concat()).await;
         let _ = self.raw_mode.restore();
     }
 
@@ -325,24 +415,67 @@ impl<'fd> Session<'fd> {
         match terminal::window_size(self.terminal) {
             Ok(size) => {
                 self.viewers.set_launching_size(size);
-                self.set_size(size)
+                self.on_viewer_size(LAUNCHING, ViewerKind::Desktop, size)
             }
             Err(_) => Ok(()),
+        }
+    }
+
+    /// Viewer `id`'s terminal is now `size`: the session follows the owner's desktop terminal, and
+    /// any other desktop viewer is shown the notice or caught up as it now fits.
+    fn on_viewer_size(&mut self, id: ViewerId, kind: ViewerKind, size: Size) -> io::Result<()> {
+        let change = self.viewers.owner().resized(id, kind, size);
+        let resized = self.apply(change)?;
+        if !resized && kind == ViewerKind::Desktop {
+            self.review_notice(id, false)?;
+        }
+        Ok(())
+    }
+
+    /// Shows desktop viewer `id` the notice, or catches it up, as its size against the session
+    /// size calls for. After a change of the session size the program redraws by itself, so a
+    /// viewer caught up then needs no redraw of its own.
+    fn review_notice(&mut self, id: ViewerId, session_resized: bool) -> io::Result<()> {
+        let noticed = self.viewers.noticed(id);
+        match sizing::review(noticed, self.viewers.size(id), self.size) {
+            Review::Unchanged => {}
+            Review::Notice => {
+                if !noticed {
+                    self.viewers.start_notice(id, self.ledger.reset());
+                }
+                self.show_notice(id);
+            }
+            Review::CatchUp => {
+                let screen = if session_resized {
+                    self.ledger.replay()
+                } else {
+                    self.catch_up()?
+                };
+                self.viewers.end_notice(id, &screen);
+            }
+        }
+        Ok(())
+    }
+
+    /// Shows desktop viewer `id` the notice for its size and the session size.
+    fn show_notice(&mut self, id: ViewerId) {
+        if let Some(size) = self.viewers.size(id) {
+            let notice = sizing::notice(size, self.size, &self.identity.name);
+            self.viewers.show_notice(id, notice);
         }
     }
 
     async fn on_request(&mut self, request: Request) -> Option<Ending> {
         let handled = match request {
             Request::Open(opening) => self.open(opening),
+            Request::Input { id, bytes } => self.on_input(id, bytes),
+            Request::TakeSize { id, size } => self.on_take_size(id, size),
             Request::Join { id } => self.join(id, ViewerKind::Browser),
             Request::ViewerSize { id, size } => match self.viewers.set_size(id, size) {
-                Some(ViewerKind::Desktop) => self.set_size(size),
-                Some(ViewerKind::Browser) | None => Ok(()),
+                Some(kind) => self.on_viewer_size(id, kind, size),
+                None => Ok(()),
             },
-            Request::Message { id, text } => {
-                self.on_message(id, &text);
-                Ok(())
-            }
+            Request::Message { id, text } => self.on_message(id, &text),
             Request::Detach { id } => {
                 self.detach(id).await;
                 Ok(())
@@ -364,7 +497,9 @@ impl<'fd> Session<'fd> {
             writer,
             reply,
         } = opening;
-        let info = self.identity.info(self.size, self.viewers.info());
+        let info = self
+            .identity
+            .info(self.size, self.viewers.info(), self.viewers.responder());
         let id = self.viewers.connect(queue, writer);
         if reply.send(id).is_err() {
             self.viewers.remove(id);
@@ -382,16 +517,18 @@ impl<'fd> Session<'fd> {
     }
 
     /// Delivers a browser viewer's message to the program as one paste, followed by Enter.
-    fn on_message(&self, id: ViewerId, text: &str) {
+    fn on_message(&mut self, id: ViewerId, text: &str) -> io::Result<()> {
         if self.viewers.kind(id) != Some(ViewerKind::Browser) {
-            return;
+            return Ok(());
         }
+        self.on_browser_input(id)?;
         let input = message_box::encode(
             text,
             self.ledger.bracketed_paste(),
             self.ledger.kitty_flags(),
         );
         let _ = self.input.send(input);
+        Ok(())
     }
 
     /// Lets go of every desktop viewer, the launching terminal included, and tells the connection
@@ -418,31 +555,36 @@ impl<'fd> Session<'fd> {
     /// host; what is typed is read and thrown away.
     async fn let_go_launching_terminal(&mut self) {
         let farewell = farewell(&self.ledger.reset(), &self.identity.name);
-        if let Some(link) = self.viewers.let_go_launching() {
-            let _ = timeout(RELEASE_TIMEOUT, link.write(farewell)).await;
+        if let Some((link, waiting)) = self.viewers.let_go_launching() {
+            let _ = timeout(RELEASE_TIMEOUT, link.write([waiting, farewell].concat())).await;
         }
     }
 
-    /// Registers the viewer and queues its catch-up in one step, so that it is sent every output
-    /// chunk the catch-up does not cover, and no other.
+    /// Registers the viewer and queues its catch-up and whether it is the responder in one step, so
+    /// that it is sent every output chunk the catch-up does not cover, and no other.
     fn join(&mut self, id: ViewerId, kind: ViewerKind) -> io::Result<()> {
         if !self.viewers.join(id, kind) {
             return Ok(());
+        }
+        if kind == ViewerKind::Desktop {
+            self.viewers.owner_mut().desktop_joined(id);
         }
         let snapshot = self.catch_up()?;
         match self.viewers.send(id, Message::Size(self.size)) {
             Delivery::Queued => self.viewers.send_snapshot(id, false, &snapshot),
             Delivery::Overflowed => self.viewers.send_snapshot(id, true, &snapshot),
-            Delivery::Gone => {}
+            Delivery::Gone => return Ok(()),
         }
-        Ok(())
+        let responder = self.viewers.responder() == Some(id);
+        self.send_or_resynchronise(id, Message::Responder { responder })
     }
 
-    /// Makes `size` the session size and tells every viewer. A different size makes the program
-    /// redraw by itself, so a pending nudge is dropped.
-    fn set_size(&mut self, size: Size) -> io::Result<()> {
+    /// Makes `size` the session size, tells every viewer and shows every desktop viewer the notice
+    /// or its screen as it now fits. A different size makes the program redraw by itself, so a
+    /// pending nudge is dropped. Returns whether the size changed.
+    fn set_size(&mut self, size: Size) -> io::Result<bool> {
         if size == self.size {
-            return Ok(());
+            return Ok(false);
         }
         self.nudge = None;
         self.resize_master(size)?;
@@ -450,7 +592,10 @@ impl<'fd> Session<'fd> {
         for id in self.viewers.broadcast(&Message::Size(size)) {
             self.resynchronise(id)?;
         }
-        Ok(())
+        for id in self.viewers.desktop_viewers() {
+            self.review_notice(id, true)?;
+        }
+        Ok(true)
     }
 
     fn resize_master(&mut self, size: Size) -> io::Result<()> {
@@ -490,10 +635,13 @@ impl<'fd> Session<'fd> {
             Ending::Exited(code) => Some(Message::Exit { exit_code: *code }),
             Ending::Signalled(_) | Ending::Failed(_) => None,
         };
+        let held = self.filter.flush();
+        let _ = self.viewers.broadcast_output(&held);
+        self.viewers.queue_output_for_launching(&held);
         let connections = release_connections(self.viewers.take_connections(), exit);
         let launching = async {
-            if let Some(link) = self.viewers.take_launching() {
-                release_terminal(link, self.ledger.reset()).await;
+            if let Some((link, waiting)) = self.viewers.take_launching() {
+                release_terminal(link, [waiting, self.ledger.reset()].concat()).await;
             } else if let Some(link) = self.viewers.take_let_go() {
                 release_terminal(link, Vec::new()).await;
             }
@@ -587,6 +735,16 @@ async fn terminal_event(viewers: &mut Viewers) -> Option<TerminalEvent> {
     }
 }
 
+/// Waits for room in the launching terminal's queue, while it is asked for.
+async fn reserved(
+    room: Option<impl Future<Output = Result<OutputPermit, TerminalGone>>>,
+) -> Result<OutputPermit, TerminalGone> {
+    match room {
+        Some(room) => room.await,
+        None => future::pending().await,
+    }
+}
+
 async fn elapsed(timer: &mut Option<Pin<Box<Sleep>>>) {
     match timer {
         Some(timer) => timer.as_mut().await,
@@ -629,7 +787,7 @@ mod tests {
         }];
 
         assert_eq!(
-            identity.info(size, viewers.clone()),
+            identity.info(size, viewers.clone(), Some(LAUNCHING)),
             SessionInfo {
                 name: "api".to_owned(),
                 location: SessionLocation::Cage,
@@ -638,7 +796,7 @@ mod tests {
                 session_host_pids: vec![4240, 4100, 1],
                 size,
                 viewers,
-                size_owner: None,
+                size_owner: Some(0),
             }
         );
     }
