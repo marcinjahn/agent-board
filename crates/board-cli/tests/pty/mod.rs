@@ -36,8 +36,6 @@ pub const PATIENCE: Duration = Duration::from_secs(10);
 pub const POLL: Duration = Duration::from_millis(10);
 /// How long the reader waits before reading a master that had nothing to give.
 const READ_BACKOFF: Duration = Duration::from_millis(10);
-/// How long `attach` waits before trying again a session that still has a desktop viewer.
-const ATTACH_RETRY: Duration = Duration::from_millis(50);
 const READ_CHUNK: usize = 4096;
 /// The port of the board in use, which no test may take.
 const LIVE_PORT: u16 = 7433;
@@ -126,15 +124,10 @@ impl Terminal {
 
     /// The output so far, once it contains `needle`.
     pub fn wait_for(&self, needle: &[u8]) -> Vec<u8> {
-        self.wait_for_after(0, needle)
-    }
-
-    /// The output so far, once the part of it from `start` on contains `needle`.
-    fn wait_for_after(&self, start: usize, needle: &[u8]) -> Vec<u8> {
         let deadline = Instant::now() + PATIENCE;
         let mut bytes = self.output.bytes.lock().expect("the output");
         loop {
-            if contains(bytes.get(start..).unwrap_or_default(), needle) {
+            if contains(&bytes, needle) {
                 return bytes.clone();
             }
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
@@ -157,6 +150,12 @@ impl Terminal {
     /// terminal.
     pub fn termios(&self) -> Termios {
         rustix::termios::tcgetattr(self.open_slave()).expect("the terminal's settings")
+    }
+
+    /// Stops reading the output, as a terminal emulator that hangs does: what is written to the
+    /// terminal fills it up, and then writing blocks.
+    pub fn stall(&mut self) {
+        self.stop_reading();
     }
 
     /// Closes the master, as a terminal emulator does when its window is closed: the kernel hangs
@@ -404,35 +403,13 @@ impl Sandbox {
         Running::spawn(self.session_command(terminal, args))
     }
 
-    /// Starts `attach <name>` on `terminal` once the session has no desktop viewer left.
-    ///
-    /// The session host notices a hang-up of its launching terminal asynchronously, so `attach`
-    /// may be refused for a while after it. Returns once `attach` has switched `terminal` to raw
-    /// mode, which it does only once it is the desktop viewer, or once it has ended otherwise
-    /// than refused.
-    pub fn attach_when_headless(&self, terminal: &Terminal, name: &str) -> Running {
-        let refusal = format!("session {name} already has a desktop viewer");
+    /// Starts `attach <name>` on `terminal`, and returns once `attach` has switched `terminal` to
+    /// raw mode, which it does only once it has joined, or once it has ended.
+    pub fn attach(&self, terminal: &Terminal, name: &str) -> Running {
         let detached = terminal.termios();
-        let deadline = Instant::now() + PATIENCE;
-        loop {
-            let start = terminal.output().len();
-            let mut attach = self.start(terminal, ["attach", name]);
-            let Some(status) = joined_or_ended(&mut attach, terminal, &detached) else {
-                return attach;
-            };
-            if status.code() != Some(1) {
-                return attach;
-            }
-            let shown = terminal.wait_for_after(start, b"\n");
-            if !contains(&shown[start..], refusal.as_bytes()) {
-                return attach;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "session {name} kept its desktop viewer"
-            );
-            thread::sleep(ATTACH_RETRY);
-        }
+        let mut attach = self.start(terminal, ["attach", name]);
+        joined_or_ended(&mut attach, terminal, &detached);
+        attach
     }
 
     /// `<runtime>/session-board`, the directory of the control sockets.

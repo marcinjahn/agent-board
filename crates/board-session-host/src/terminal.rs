@@ -123,7 +123,7 @@ impl TerminalLink {
     /// The reader sends [`TerminalEvent::Input`] chunks of up to 4096 bytes, then
     /// [`TerminalEvent::Gone`] on end of file or any read error. The writer writes every queued
     /// chunk fully, then sends `Gone` on the first write error. The output queue holds 16 chunks,
-    /// so a slow terminal slows [`write`](TerminalLink::write).
+    /// so a slow terminal slows [`write`](TerminalLink::write) and [`reserve`](TerminalLink::reserve).
     ///
     /// The reader thread is not joined: it may stay blocked in `read` until the process exits.
     ///
@@ -173,6 +173,23 @@ impl TerminalLink {
         self.output.send(bytes).await.map_err(|_| TerminalGone)
     }
 
+    /// Waits for room for one more chunk in the output queue and holds it, so that the chunk can
+    /// be queued later without waiting. The returned future does not borrow the link.
+    ///
+    /// # Errors
+    ///
+    /// Fails once the writer has stopped.
+    pub fn reserve(&self) -> impl Future<Output = Result<OutputPermit, TerminalGone>> + use<> {
+        let output = self.output.clone();
+        async move {
+            output
+                .reserve_owned()
+                .await
+                .map(OutputPermit)
+                .map_err(|_| TerminalGone)
+        }
+    }
+
     /// Stops accepting output and waits until everything queued is written, or `within` passes.
     pub async fn close(self, within: Duration) {
         let Self {
@@ -182,6 +199,17 @@ impl TerminalLink {
         } = self;
         drop(output);
         let _ = tokio::time::timeout(within, writer_done).await;
+    }
+}
+
+/// Room for one chunk in a [`TerminalLink`]'s output queue.
+#[derive(Debug)]
+pub struct OutputPermit(mpsc::OwnedPermit<Vec<u8>>);
+
+impl OutputPermit {
+    /// Queues `bytes` for the terminal in the room held.
+    pub fn write(self, bytes: Vec<u8>) {
+        self.0.send(bytes);
     }
 }
 
@@ -380,6 +408,59 @@ mod tests {
             .expect("the write is queued");
 
         assert_eq!(read_exactly(&mut master_file(&pty), bytes.len()), bytes);
+    }
+
+    #[tokio::test]
+    async fn a_reserved_chunk_reaches_the_terminal_unaltered() {
+        let (pty, slave) = open_pair();
+        let _raw = RawMode::enter(slave.as_fd()).expect("raw mode is entered");
+        let link = TerminalLink::new(slave.as_fd(), slave.as_fd()).expect("the link starts");
+        let bytes = b"reserved\r\n".to_vec();
+
+        let permit = link.reserve().await.expect("room is reserved");
+        permit.write(bytes.clone());
+
+        assert_eq!(read_exactly(&mut master_file(&pty), bytes.len()), bytes);
+    }
+
+    #[tokio::test]
+    async fn reserving_waits_while_the_terminal_does_not_take_output() {
+        let (_pty, slave) = open_pair();
+        let _raw = RawMode::enter(slave.as_fd()).expect("raw mode is entered");
+        let link = TerminalLink::new(slave.as_fd(), slave.as_fd()).expect("the link starts");
+        let chunk = vec![b'x'; 64 * 1024];
+
+        // Nothing reads the master, so the writer blocks and the queue fills up.
+        let filled = tokio::time::timeout(PATIENCE, async {
+            while let Ok(permit) =
+                tokio::time::timeout(Duration::from_millis(200), link.reserve()).await
+            {
+                permit.expect("room is reserved").write(chunk.clone());
+            }
+        })
+        .await;
+
+        assert!(filled.is_ok(), "the queue never filled up");
+    }
+
+    #[tokio::test]
+    async fn reserving_fails_once_the_writer_has_stopped() {
+        let (pty, slave) = open_pair();
+        let mut link = TerminalLink::new(slave.as_fd(), slave.as_fd()).expect("the link starts");
+        drop(pty);
+        tokio::time::timeout(PATIENCE, link.event())
+            .await
+            .expect("an event arrives");
+
+        let failed = tokio::time::timeout(PATIENCE, async {
+            while let Ok(permit) = link.reserve().await {
+                permit.write(b"data".to_vec());
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+
+        assert!(failed.is_ok(), "reserving eventually fails");
     }
 
     #[tokio::test]

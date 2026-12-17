@@ -7,6 +7,8 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use board_session_host::Size;
 use rustix::process::Signal;
@@ -204,6 +206,48 @@ fn the_terminal_is_restored_and_reset_on_a_termination_signal() {
         reset.escape_ascii()
     );
     assert!(!sandbox.socket_path("terminated").exists());
+}
+
+#[test]
+fn a_stalled_launching_terminal_holds_up_only_the_program() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    sandbox.stand_in(
+        "claude",
+        "#!/bin/sh\n\
+         printf READY\n\
+         while [ ! -e \"$1/go\" ]; do sleep 0.05; done\n\
+         exec cat /dev/zero\n",
+    );
+    let mut terminal = Terminal::new(SIZE);
+    let mut launcher = sandbox.start(
+        &terminal,
+        launch_args("stalled", &[path_arg(reports.path())]),
+    );
+    terminal.wait_for(b"READY");
+
+    terminal.stall();
+    fs::write(reports.path().join("go"), "").expect("the go file");
+    // Endless output fills the terminal and the launcher's queue for it in far less time.
+    thread::sleep(Duration::from_millis(500));
+    let viewer = Terminal::new(SIZE);
+    let mut attach = sandbox.attach(&viewer, "stalled");
+    let joined = attach.try_wait().is_none();
+    let signalled = Instant::now();
+    launcher.signal(Signal::TERM);
+    let status = launcher.wait();
+
+    assert!(
+        joined,
+        "a viewer joins while the launching terminal is stalled"
+    );
+    assert_eq!(status.code(), Some(143));
+    assert!(
+        signalled.elapsed() < Duration::from_secs(5),
+        "the launcher took {:?} to end",
+        signalled.elapsed()
+    );
+    attach.wait();
 }
 
 #[test]

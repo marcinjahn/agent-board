@@ -1,9 +1,9 @@
 //! The session host: the launcher's process, which owns the session's pseudo-terminal.
 //!
 //! The launching terminal is passed through: bytes go both ways unaltered, no key is reserved and
-//! the session host sets no mode of its own. It stays the first desktop viewer until it hangs up;
-//! the session then goes on headless, and one desktop viewer at a time may join through the control
-//! socket.
+//! the session host sets no mode of its own. It stays the first desktop viewer until it hangs up,
+//! and the session goes on without it. Any number of desktop and browser viewers may join through
+//! the control socket, alongside the launching terminal or without it.
 
 mod connection;
 mod control_socket;
@@ -19,14 +19,8 @@ mod master;
 mod queries;
 mod session;
 mod sizing;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the session does not queue its viewers' output yet"
-    )
-)]
 mod viewer_queue;
+mod viewers;
 
 use std::ffi::OsString;
 use std::io::{self, IsTerminal};
@@ -36,13 +30,14 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
+use crate::protocol::SessionLocation;
 use crate::pty::Pty;
 use crate::recording::{Recorder, RecordingError};
 use crate::socket_dir::{SessionName, SocketDirectory};
 use crate::terminal::{self, RawMode, TerminalLink};
 use connection::Endpoints;
 use master::Master;
-use session::{Ending, Parts, Session, Signals};
+use session::{Ending, Identity, Parts, Session, Signals};
 
 /// Requests from connections waiting for the session's event loop.
 const QUEUED_REQUESTS: usize = 64;
@@ -56,6 +51,11 @@ pub struct LaunchOptions {
     /// The executable that dispatches `pty-trampoline`: `std::env::current_exe()` in production.
     pub trampoline: PathBuf,
     pub record: Option<PathBuf>,
+    pub location: SessionLocation,
+    /// The directory the program is started in.
+    pub directory: PathBuf,
+    /// The launcher's own process id followed by its ancestors, nearest first.
+    pub session_host_pids: Vec<u32>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -126,6 +126,9 @@ async fn run(
     let child = tokio::process::Command::from(command)
         .spawn()
         .map_err(LaunchError::Start)?;
+    let program_pid = child
+        .id()
+        .ok_or_else(|| LaunchError::Start(io::Error::other("the program has no process id")))?;
 
     let input = master::spawn_input_writer(Arc::clone(&master));
     let (requests, requests_queue) = mpsc::channel(QUEUED_REQUESTS);
@@ -135,7 +138,13 @@ async fn run(
     };
     let accepting = tokio::spawn(connection::accept_connections(listener, endpoints));
     let session = Session::new(Parts {
-        name: options.name,
+        identity: Identity {
+            name: options.name,
+            location: options.location,
+            directory: options.directory,
+            program_pid,
+            session_host_pids: options.session_host_pids,
+        },
         terminal: stdin,
         raw_mode,
         link,

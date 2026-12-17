@@ -30,13 +30,15 @@ pub(super) enum Pushed {
 }
 
 /// A handle on one viewer's queue, shared by the session that pushes and the writer that pops.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(super) struct ViewerQueue {
     shared: Arc<Shared>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Shared {
+    /// The most payload bytes the queue holds.
+    budget: usize,
     state: Mutex<State>,
     /// Holds a permit while there may be something for the single popping task to find.
     wake: Notify,
@@ -51,7 +53,17 @@ struct State {
 
 impl ViewerQueue {
     pub(super) fn new() -> Self {
-        Self::default()
+        Self::with_budget(VIEWER_QUEUE_BYTES)
+    }
+
+    pub(super) fn with_budget(budget: usize) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                budget,
+                state: Mutex::default(),
+                wake: Notify::new(),
+            }),
+        }
     }
 
     /// Queues `message` unless it does not fit in the budget; then the queue is emptied instead
@@ -62,7 +74,7 @@ impl ViewerQueue {
         if state.closed {
             return Pushed::Closed;
         }
-        if cost > VIEWER_QUEUE_BYTES - state.bytes {
+        if cost > self.shared.budget - state.bytes {
             state.clear();
             return Pushed::Overflowed;
         }
@@ -106,11 +118,13 @@ impl ViewerQueue {
         }
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
         self.state().messages.is_empty()
     }
 
-    pub(super) fn len_bytes(&self) -> usize {
+    #[cfg(test)]
+    fn len_bytes(&self) -> usize {
         self.state().bytes
     }
 

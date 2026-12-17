@@ -8,8 +8,12 @@ use std::thread;
 use std::time::Instant;
 
 use board_session_host::Size;
+use board_session_host::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionLocation, ViewerInfo, ViewerKind,
+};
 use jiff::Timestamp;
 use serde_json::Value;
+use tokio::net::UnixStream;
 
 use pty::{
     PATIENCE, POLL, Running, Sandbox, Terminal, assert_refused, assert_same_settings, contains,
@@ -62,17 +66,40 @@ fn wait_for_file(path: &Path) {
     }
 }
 
-fn refusal_line(name: &str) -> String {
-    format!("session-board: attach: session {name} already has a desktop viewer\r\n")
+/// Connects to session `name` in `role`, past the handshake.
+async fn connect(sandbox: &Sandbox, name: &str, role: Role) -> UnixStream {
+    let mut stream = UnixStream::connect(sandbox.socket_path(name))
+        .await
+        .expect("the session answers");
+    protocol::open(&mut stream, &Hello::new(role))
+        .await
+        .expect("the handshake");
+    stream
 }
 
-/// The output of a terminal without the refusals of the attempts that came before the join.
-fn without_refusals<'a>(mut output: &'a [u8], name: &str) -> &'a [u8] {
-    let refusal = refusal_line(name);
-    while let Some(rest) = output.strip_prefix(refusal.as_bytes()) {
-        output = rest;
+async fn next_message(stream: &mut UnixStream) -> Message {
+    tokio::time::timeout(PATIENCE, protocol::read_message(stream))
+        .await
+        .expect("a message in time")
+        .expect("a readable message")
+        .expect("the connection is open")
+}
+
+async fn session_info(stream: &mut UnixStream) -> SessionInfo {
+    match next_message(stream).await {
+        Message::SessionInfo(info) => info,
+        other => panic!("the first message is not the session information: {other:?}"),
     }
-    output
+}
+
+/// Reads output until it contains `needle`.
+async fn wait_for_output(stream: &mut UnixStream, needle: &[u8]) {
+    let mut output = Vec::new();
+    while !contains(&output, needle) {
+        if let Message::Output(bytes) = next_message(stream).await {
+            output.extend(bytes);
+        }
+    }
 }
 
 /// Waits until `terminal` has shown every sequence, and returns what it showed.
@@ -138,13 +165,12 @@ fn attach_rejoins_with_the_modes_replayed_and_its_size_applied() {
     launching.hang_up();
     let attaching = Terminal::new(ATTACH_SIZE);
 
-    let attach = sandbox.attach_when_headless(&attaching, "rejoined");
+    let attach = sandbox.attach(&attaching, "rejoined");
 
     let output = wait_for_all(&attaching, MODES_ON);
-    let joined = without_refusals(&output, "rejoined");
-    let replay = &joined[..MODES_ON.concat().len()];
+    let replay = &output[..MODES_ON.concat().len()];
     for mode in MODES_ON {
-        assert!(contains(replay, mode), "{}", joined.escape_ascii());
+        assert!(contains(replay, mode), "{}", output.escape_ascii());
     }
     wait_for_line(&reports.path().join("sizes"), "30 100");
     attaching.write(b"hello\r");
@@ -161,7 +187,7 @@ fn attach_leaves_with_the_programs_exit_status_and_restores_its_terminal() {
     launching.hang_up();
     let attaching = Terminal::new(ATTACH_SIZE);
     let before = attaching.termios();
-    let mut attach = sandbox.attach_when_headless(&attaching, "leaving");
+    let mut attach = sandbox.attach(&attaching, "leaving");
     wait_for_all(&attaching, MODES_ON);
 
     attaching.write(b"quit\r");
@@ -186,7 +212,7 @@ fn attach_at_the_same_size_nudges_the_program_to_redraw() {
     launching.hang_up();
     let attaching = Terminal::new(LAUNCH_SIZE);
 
-    let attach = sandbox.attach_when_headless(&attaching, "nudged");
+    let attach = sandbox.attach(&attaching, "nudged");
 
     let sizes = reports.path().join("sizes");
     wait_for_line(&sizes, "24 80");
@@ -198,23 +224,112 @@ fn attach_at_the_same_size_nudges_the_program_to_redraw() {
 }
 
 #[test]
-fn a_second_desktop_viewer_is_refused() {
+fn a_second_desktop_viewer_joins_alongside_the_first() {
     let sandbox = Sandbox::new();
     let reports = report_dir();
-    let (launching, mut launcher) = launch_recording_program(&sandbox, "taken", reports.path());
+    let (mut launching, mut launcher) =
+        launch_recording_program(&sandbox, "shared", reports.path());
+    launching.hang_up();
+    let first = Terminal::new(ATTACH_SIZE);
     let second = Terminal::new(ATTACH_SIZE);
-    let before = second.termios();
 
-    let status = sandbox.start(&second, ["attach", "taken"]).wait();
+    let mut first_attach = sandbox.attach(&first, "shared");
+    let mut second_attach = sandbox.attach(&second, "shared");
+    wait_for_all(&first, MODES_ON);
+    wait_for_all(&second, MODES_ON);
 
-    assert_eq!(status.code(), Some(1));
-    second.wait_for(refusal_line("taken").as_bytes());
-    assert_same_settings(&before, &second.termios());
-    assert!(launcher.try_wait().is_none(), "the session runs on");
-    launching.write(b"still here\r");
-    wait_for_line(&reports.path().join("input"), "still here");
-    launching.write(b"quit\r");
+    assert!(
+        second_attach.try_wait().is_none(),
+        "the second viewer stays"
+    );
+    // The program's terminal echoes what it is typed, so each line shows on both viewers.
+    first.write(b"from the first\r");
+    wait_for_line(&reports.path().join("input"), "from the first");
+    second.write(b"from the second\r");
+    wait_for_line(&reports.path().join("input"), "from the second");
+    for viewer in [&first, &second] {
+        viewer.wait_for(b"from the first");
+        viewer.wait_for(b"from the second");
+    }
+    second.write(b"quit\r");
+    assert_eq!(second_attach.wait().code(), Some(5));
+    assert_eq!(first_attach.wait().code(), Some(5));
     assert_eq!(launcher.wait().code(), Some(5));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn every_connection_is_told_about_the_session_first_and_a_server_joins_as_a_browser_viewer() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let working_dir = report_dir();
+    sandbox.stand_in(
+        "claude",
+        "#!/bin/sh\necho $$ >\"$1/pid\"\nprintf READY\nexec sleep 30\n",
+    );
+    let terminal = Terminal::new(LAUNCH_SIZE);
+    let mut command = sandbox.session_command(
+        &terminal,
+        launch_args("described", &[path_arg(reports.path())]),
+    );
+    command.current_dir(working_dir.path());
+    let launcher = Running::spawn(command);
+    terminal.wait_for(b"READY");
+
+    let mut desktop = connect(&sandbox, "described", Role::DesktopViewer).await;
+    let desktop_info = session_info(&mut desktop).await;
+    let mut server = connect(&sandbox, "described", Role::Server).await;
+    let server_info = session_info(&mut server).await;
+
+    let launching = ViewerInfo {
+        id: 0,
+        kind: ViewerKind::Desktop,
+        launching: true,
+    };
+    let attached = ViewerInfo {
+        id: 1,
+        kind: ViewerKind::Desktop,
+        launching: false,
+    };
+    let launcher_pid = u32::try_from(launcher.pid().as_raw_nonzero().get()).expect("a pid");
+    let program_pid = fs::read_to_string(reports.path().join("pid")).expect("the program's pid");
+    let directory = fs::canonicalize(working_dir.path()).expect("the working directory");
+    assert_eq!(desktop_info.name, "described");
+    assert_eq!(desktop_info.location, SessionLocation::Host);
+    assert_eq!(
+        desktop_info.directory,
+        directory.to_str().expect("a UTF-8 path")
+    );
+    assert_eq!(desktop_info.program_pid.to_string(), program_pid.trim());
+    assert_eq!(
+        desktop_info.session_host_pids[..2],
+        [launcher_pid, std::process::id()]
+    );
+    assert_eq!(desktop_info.size, LAUNCH_SIZE);
+    assert_eq!(desktop_info.viewers, std::slice::from_ref(&launching));
+    assert_eq!(desktop_info.size_owner, None);
+    assert_eq!(
+        server_info,
+        SessionInfo {
+            viewers: vec![launching, attached],
+            ..desktop_info
+        }
+    );
+
+    protocol::write_message(&mut server, &Message::Join)
+        .await
+        .expect("the join is sent");
+    assert_eq!(next_message(&mut server).await, Message::Size(LAUNCH_SIZE));
+    assert!(matches!(
+        next_message(&mut server).await,
+        Message::Snapshot(_)
+    ));
+    // The program's terminal echoes what it is typed, which every viewer is shown.
+    protocol::write_message(&mut desktop, &Message::Input(b"typed\r".to_vec()))
+        .await
+        .expect("the input is sent");
+    wait_for_output(&mut server, b"typed").await;
+    wait_for_output(&mut desktop, b"typed").await;
+    terminal.wait_for(b"typed");
 }
 
 #[test]

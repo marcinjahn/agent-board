@@ -5,6 +5,7 @@ use std::future;
 use std::io;
 use std::os::fd::BorrowedFd;
 use std::os::raw::c_int;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::ExitStatus;
 use std::sync::Arc;
@@ -13,27 +14,28 @@ use std::time::Duration;
 use tokio::process::Child;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
 use tokio::time::{Instant, Sleep};
 
-use super::connection::{Joining, Request, ViewerId};
+use super::connection::{Opening, Request, Served};
 use super::exit;
 use super::master::Master;
 use super::sizing;
+use super::viewers::{Connection, Delivery, ViewerId, Viewers};
 use crate::Size;
 use crate::ledger::ModeLedger;
-use crate::protocol::{MAX_PAYLOAD, Message};
+use crate::protocol::{MAX_PAYLOAD, Message, SessionInfo, SessionLocation, ViewerInfo, ViewerKind};
 use crate::recording::{Recorder, RecordingError};
 use crate::socket_dir::SessionName;
-use crate::terminal::{self, RawMode, TerminalEvent, TerminalLink};
+use crate::terminal::{self, OutputPermit, RawMode, TerminalEvent, TerminalGone, TerminalLink};
 
 const READ_CHUNK: usize = 64 * 1024;
 /// How long output must pause after the program exits before the session ends, since a
 /// descendant may still hold the terminal open.
 const QUIET_AFTER_EXIT: Duration = Duration::from_millis(200);
-/// How long a nudged session stays one column off before the viewer's size is applied again.
+/// How long a nudge holds the pseudo-terminal one column off before the session size is applied
+/// again.
 const NUDGE_DELAY: Duration = Duration::from_millis(200);
-/// How long a departing viewer is given to take its last messages.
+/// How long the launching terminal and the connections are given to take their last messages.
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Why the session ended.
@@ -78,30 +80,35 @@ impl Signals {
     }
 }
 
-/// The terminal the session currently shows on, if any.
-enum DesktopViewer {
-    /// The terminal the launcher was started in.
-    Launching(TerminalLink),
-    Attached(AttachedViewer),
+/// What a session tells about itself besides its size and viewers, fixed when it started.
+#[derive(Debug, Clone)]
+pub(super) struct Identity {
+    pub(super) name: SessionName,
+    pub(super) location: SessionLocation,
+    pub(super) directory: PathBuf,
+    pub(super) program_pid: u32,
+    /// The session host's own process id followed by its ancestors, nearest first.
+    pub(super) session_host_pids: Vec<u32>,
 }
 
-struct AttachedViewer {
-    id: ViewerId,
-    outgoing: mpsc::Sender<Message>,
-    writer: JoinHandle<()>,
-    /// Whether it has reported its size yet.
-    sized: bool,
-}
-
-/// The viewer's size, applied again once the nudge has made the program redraw.
-struct Nudge {
-    due: Pin<Box<Sleep>>,
-    size: Size,
+impl Identity {
+    fn info(&self, size: Size, viewers: Vec<ViewerInfo>) -> SessionInfo {
+        SessionInfo {
+            name: self.name.to_string(),
+            location: self.location,
+            directory: self.directory.to_string_lossy().into_owned(),
+            program_pid: self.program_pid,
+            session_host_pids: self.session_host_pids.clone(),
+            size,
+            viewers,
+            size_owner: None,
+        }
+    }
 }
 
 /// What the event loop is given when the program has started.
 pub(super) struct Parts<'fd> {
-    pub(super) name: SessionName,
+    pub(super) identity: Identity,
     /// The launching terminal's standard input.
     pub(super) terminal: BorrowedFd<'fd>,
     pub(super) raw_mode: RawMode,
@@ -115,12 +122,22 @@ pub(super) struct Parts<'fd> {
     pub(super) size: Size,
 }
 
+/// The program's next output, read once the launching terminal had room for it.
+enum MasterOutput {
+    Read {
+        read: io::Result<usize>,
+        /// Room for the output in the launching terminal's queue, while it is attached.
+        room: Option<OutputPermit>,
+    },
+    /// The launching terminal stopped taking output.
+    LaunchingTerminalGone,
+}
+
 pub(super) struct Session<'fd> {
-    name: SessionName,
+    identity: Identity,
     terminal: BorrowedFd<'fd>,
     raw_mode: RawMode,
-    desktop: Option<DesktopViewer>,
-    next_viewer: u64,
+    viewers: Viewers,
     master: Arc<Master>,
     master_open: bool,
     buffer: Vec<u8>,
@@ -132,18 +149,21 @@ pub(super) struct Session<'fd> {
     signals: Signals,
     ledger: ModeLedger,
     recorder: Option<Recorder>,
+    /// The size every viewer is told about.
     size: Size,
-    nudge: Option<Nudge>,
+    /// The pseudo-terminal's size, which a nudge holds one column off `size` for a while.
+    master_size: Size,
+    /// When the pseudo-terminal goes back to `size` after a nudge.
+    nudge: Option<Pin<Box<Sleep>>>,
 }
 
 impl<'fd> Session<'fd> {
     pub(super) fn new(parts: Parts<'fd>) -> Self {
         Self {
-            name: parts.name,
+            identity: parts.identity,
             terminal: parts.terminal,
             raw_mode: parts.raw_mode,
-            desktop: Some(DesktopViewer::Launching(parts.link)),
-            next_viewer: 0,
+            viewers: Viewers::new(parts.link, parts.size),
             master: parts.master,
             master_open: true,
             buffer: vec![0; READ_CHUNK],
@@ -156,11 +176,12 @@ impl<'fd> Session<'fd> {
             ledger: ModeLedger::new(),
             recorder: parts.recorder,
             size: parts.size,
+            master_size: parts.size,
             nudge: None,
         }
     }
 
-    /// Runs the session until it ends, then shuts it down in order: the attached viewer, the
+    /// Runs the session until it ends, then shuts it down in order: the connections and the
     /// launching terminal, the terminal settings and the recording.
     pub(super) async fn run(mut self) -> Ending {
         let ending = loop {
@@ -173,20 +194,21 @@ impl<'fd> Session<'fd> {
     }
 
     async fn step(&mut self) -> Option<Ending> {
+        let room = self.viewers.launching().map(TerminalLink::reserve);
         tokio::select! {
-            read = self.master.read(&mut self.buffer), if self.master_open => {
-                self.on_master_read(read).await
+            output = next_output(&self.master, &mut self.buffer, room), if self.master_open => {
+                self.on_master_output(output).await
             }
-            event = launching_terminal_event(&mut self.desktop) => {
+            event = launching_terminal_event(&mut self.viewers) => {
                 self.on_terminal_event(event).await;
                 None
             }
             Some(request) = self.requests.recv() => self.on_request(request),
             status = self.child.wait(), if self.exited.is_none() => self.on_exit(status),
             () = elapsed(&mut self.quiet) => self.exited.map(Ending::Exited),
-            size = nudge_due(&mut self.nudge) => {
+            () = elapsed(&mut self.nudge) => {
                 self.nudge = None;
-                self.apply_size(size).err().map(Ending::Failed)
+                self.resize_master(self.size).err().map(Ending::Failed)
             }
             Some(()) = self.signals.window_change.recv() => {
                 self.on_window_change().err().map(Ending::Failed)
@@ -201,7 +223,14 @@ impl<'fd> Session<'fd> {
         }
     }
 
-    async fn on_master_read(&mut self, read: io::Result<usize>) -> Option<Ending> {
+    async fn on_master_output(&mut self, output: MasterOutput) -> Option<Ending> {
+        let (read, room) = match output {
+            MasterOutput::Read { read, room } => (read, room),
+            MasterOutput::LaunchingTerminalGone => {
+                self.hang_up().await;
+                return None;
+            }
+        };
         match read {
             Ok(0) => {
                 self.master_open = false;
@@ -209,7 +238,9 @@ impl<'fd> Session<'fd> {
             }
             Ok(length) => {
                 let chunk = self.buffer[..length].to_vec();
-                self.relay_output(chunk).await;
+                if let Err(error) = self.relay_output(chunk, room) {
+                    return Some(Ending::Failed(error));
+                }
                 if let Some(quiet) = &mut self.quiet {
                     quiet.as_mut().reset(Instant::now() + QUIET_AFTER_EXIT);
                 }
@@ -220,27 +251,48 @@ impl<'fd> Session<'fd> {
     }
 
     /// Feeds the ledger and the recording before any viewer is sent the chunk, so that the ledger
-    /// covers everything a viewer has seen.
-    async fn relay_output(&mut self, chunk: Vec<u8>) {
+    /// covers everything a viewer has seen. Nothing here waits for a viewer.
+    fn relay_output(&mut self, chunk: Vec<u8>, room: Option<OutputPermit>) -> io::Result<()> {
         self.ledger.feed(&chunk);
         self.record(|recorder| recorder.output(&chunk));
-        match &self.desktop {
-            Some(DesktopViewer::Launching(link)) => {
-                if link.write(chunk).await.is_err() {
-                    self.hang_up().await;
-                }
-            }
-            Some(DesktopViewer::Attached(viewer)) => {
-                for piece in chunk.chunks(MAX_PAYLOAD) {
-                    let output = Message::Output(piece.to_vec());
-                    if viewer.outgoing.send(output).await.is_err() {
-                        self.desktop = None;
-                        break;
-                    }
-                }
-            }
-            None => {}
+        let pieces: Vec<Message> = chunk
+            .chunks(MAX_PAYLOAD)
+            .map(|piece| Message::Output(piece.to_vec()))
+            .collect();
+        if let Some(room) = room {
+            room.write(chunk);
         }
+        for piece in &pieces {
+            for id in self.viewers.broadcast(piece) {
+                self.resynchronise(id)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Brings a viewer whose queue overflowed back to the session's current state.
+    fn resynchronise(&mut self, id: ViewerId) -> io::Result<()> {
+        let snapshot = self.catch_up()?;
+        self.viewers.send_snapshot(id, true, &snapshot);
+        Ok(())
+    }
+
+    /// What brings a terminal of the session size to the session's current state: the modes
+    /// replayed, and the program made to redraw its screen.
+    fn catch_up(&mut self) -> io::Result<Vec<u8>> {
+        self.redraw()?;
+        Ok(self.ledger.replay())
+    }
+
+    /// Makes the program redraw by holding the pseudo-terminal one column off the session size for
+    /// a while. A redraw already on its way serves too.
+    fn redraw(&mut self) -> io::Result<()> {
+        if self.nudge.is_some() {
+            return Ok(());
+        }
+        self.resize_master(sizing::nudge(self.size))?;
+        self.nudge = Some(Box::pin(tokio::time::sleep(NUDGE_DELAY)));
+        Ok(())
     }
 
     async fn on_terminal_event(&mut self, event: TerminalEvent) {
@@ -252,116 +304,104 @@ impl<'fd> Session<'fd> {
         }
     }
 
-    /// Drops the launching terminal and goes on headless, leaving the terminal clean where it is
-    /// still there.
+    /// Drops the launching terminal and carries on without it, leaving the terminal clean where it
+    /// is still there.
     async fn hang_up(&mut self) {
-        if !matches!(self.desktop, Some(DesktopViewer::Launching(_))) {
+        let Some(link) = self.viewers.take_launching() else {
             return;
-        }
-        if let Some(DesktopViewer::Launching(link)) = self.desktop.take() {
-            release_terminal(link, self.ledger.reset()).await;
-        }
+        };
+        release_terminal(link, self.ledger.reset()).await;
         let _ = self.raw_mode.restore();
     }
 
     fn on_window_change(&mut self) -> io::Result<()> {
-        if !matches!(self.desktop, Some(DesktopViewer::Launching(_))) {
+        if self.viewers.launching().is_none() {
             return Ok(());
         }
         // A terminal that cannot report its size is going away, which its link reports.
         match terminal::window_size(self.terminal) {
-            Ok(size) => self.apply_reported_size(size),
+            Ok(size) => {
+                self.viewers.set_launching_size(size);
+                self.set_size(size)
+            }
             Err(_) => Ok(()),
         }
     }
 
     fn on_request(&mut self, request: Request) -> Option<Ending> {
-        let applied = match request {
-            Request::Join(joining) => {
-                self.join(joining);
-                Ok(())
-            }
-            Request::ViewerSize { viewer, size } => self.on_viewer_size(viewer, size),
-            Request::ViewerLeft { viewer } => {
-                if self.attached_viewer(viewer).is_some() {
-                    self.desktop = None;
-                }
+        let handled = match request {
+            Request::Open(opening) => self.open(opening),
+            Request::Join { id } => self.join(id, ViewerKind::Browser),
+            Request::ViewerSize { id, size } => match self.viewers.set_size(id, size) {
+                Some(ViewerKind::Desktop) => self.set_size(size),
+                Some(ViewerKind::Browser) | None => Ok(()),
+            },
+            Request::Closed { id } => {
+                self.viewers.remove(id);
                 Ok(())
             }
         };
-        applied.err().map(Ending::Failed)
+        handled.err().map(Ending::Failed)
     }
 
-    /// Takes the replay and registers the viewer in one step, so that the viewer is sent every
-    /// output chunk the replay does not cover, and no other.
-    fn join(&mut self, joining: Joining) {
-        let Joining {
-            outgoing,
+    /// Registers a connection and tells it about the session before anything else; a desktop
+    /// viewer joins in the same step.
+    fn open(&mut self, opening: Opening) -> io::Result<()> {
+        let Opening {
+            role,
+            queue,
             writer,
             reply,
-        } = joining;
-        if self.desktop.is_some() {
-            let reason = format!("session {} already has a desktop viewer", self.name);
-            let _ = outgoing.try_send(Message::Refused { reason });
-            let _ = reply.send(None);
-            return;
-        }
-        if outgoing
-            .try_send(Message::Snapshot(self.ledger.replay()))
-            .is_err()
-        {
-            let _ = reply.send(None);
-            return;
-        }
-        let id = ViewerId(self.next_viewer);
-        self.next_viewer += 1;
-        if reply.send(Some(id)).is_ok() {
-            self.desktop = Some(DesktopViewer::Attached(AttachedViewer {
-                id,
-                outgoing,
-                writer,
-                sized: false,
-            }));
-        }
-    }
-
-    fn attached_viewer(&mut self, id: ViewerId) -> Option<&mut AttachedViewer> {
-        match &mut self.desktop {
-            Some(DesktopViewer::Attached(viewer)) if viewer.id == id => Some(viewer),
-            _ => None,
-        }
-    }
-
-    /// The first size a viewer reports also makes the program redraw for it: applying a different
-    /// size does that by itself, the same size needs a nudge.
-    fn on_viewer_size(&mut self, viewer: ViewerId, size: Size) -> io::Result<()> {
-        let Some(viewer) = self.attached_viewer(viewer) else {
+        } = opening;
+        let info = self.identity.info(self.size, self.viewers.info());
+        let id = self.viewers.connect(queue, writer);
+        if reply.send(id).is_err() {
+            self.viewers.remove(id);
             return Ok(());
-        };
-        let first = !viewer.sized;
-        viewer.sized = true;
-        if first && size == self.size {
-            self.nudge = Some(Nudge {
-                due: Box::pin(tokio::time::sleep(NUDGE_DELAY)),
-                size,
-            });
-            self.apply_size(sizing::nudge(size))
-        } else {
-            self.apply_reported_size(size)
+        }
+        self.viewers.send(id, Message::SessionInfo(info));
+        match role {
+            Served::DesktopViewer => self.join(id, ViewerKind::Desktop),
+            Served::Server => Ok(()),
         }
     }
 
-    fn apply_reported_size(&mut self, size: Size) -> io::Result<()> {
-        self.nudge = None;
-        self.apply_size(size)
+    /// Registers the viewer and queues its catch-up in one step, so that it is sent every output
+    /// chunk the catch-up does not cover, and no other.
+    fn join(&mut self, id: ViewerId, kind: ViewerKind) -> io::Result<()> {
+        if !self.viewers.join(id, kind) {
+            return Ok(());
+        }
+        let snapshot = self.catch_up()?;
+        match self.viewers.send(id, Message::Size(self.size)) {
+            Delivery::Queued => self.viewers.send_snapshot(id, false, &snapshot),
+            Delivery::Overflowed => self.viewers.send_snapshot(id, true, &snapshot),
+            Delivery::Gone => {}
+        }
+        Ok(())
     }
 
-    fn apply_size(&mut self, size: Size) -> io::Result<()> {
+    /// Makes `size` the session size and tells every viewer. A different size makes the program
+    /// redraw by itself, so a pending nudge is dropped.
+    fn set_size(&mut self, size: Size) -> io::Result<()> {
         if size == self.size {
             return Ok(());
         }
-        self.master.set_size(size)?;
+        self.nudge = None;
+        self.resize_master(size)?;
         self.size = size;
+        for id in self.viewers.broadcast(&Message::Size(size)) {
+            self.resynchronise(id)?;
+        }
+        Ok(())
+    }
+
+    fn resize_master(&mut self, size: Size) -> io::Result<()> {
+        if size == self.master_size {
+            return Ok(());
+        }
+        self.master.set_size(size)?;
+        self.master_size = size;
         self.record(|recorder| recorder.size_change(size));
         Ok(())
     }
@@ -389,19 +429,17 @@ impl<'fd> Session<'fd> {
     }
 
     async fn shut_down(mut self, ending: &Ending) {
-        match self.desktop.take() {
-            Some(DesktopViewer::Attached(viewer)) => {
-                let exit_code = match ending {
-                    Ending::Exited(code) => Some(*code),
-                    Ending::Signalled(_) | Ending::Failed(_) => None,
-                };
-                release_viewer(viewer, exit_code).await;
-            }
-            Some(DesktopViewer::Launching(link)) => {
+        let exit = match ending {
+            Ending::Exited(code) => Some(Message::Exit { exit_code: *code }),
+            Ending::Signalled(_) | Ending::Failed(_) => None,
+        };
+        let connections = release_connections(self.viewers.take_connections(), exit);
+        let launching = async {
+            if let Some(link) = self.viewers.take_launching() {
                 release_terminal(link, self.ledger.reset()).await;
             }
-            None => {}
-        }
+        };
+        tokio::join!(connections, launching);
         let _ = self.raw_mode.restore();
         if let Some(recorder) = self.recorder.take() {
             let _ = recorder.end(ending.exit_code());
@@ -425,26 +463,46 @@ async fn release_terminal(link: TerminalLink, reset: Vec<u8>) {
         .await;
 }
 
-/// Sends `Exit` to an attached viewer when there is an exit code, then closes its connection once
-/// everything queued is written, giving up on a viewer that does not take it in time.
-async fn release_viewer(viewer: AttachedViewer, exit_code: Option<u8>) {
-    let AttachedViewer {
-        outgoing, writer, ..
-    } = viewer;
-    let _ = tokio::time::timeout(RELEASE_TIMEOUT, async move {
-        if let Some(exit_code) = exit_code {
-            let _ = outgoing.send(Message::Exit { exit_code }).await;
+/// Queues `exit` for every connection after everything else and closes them, then waits for
+/// their writers, giving up on connections that do not take it all in time.
+async fn release_connections(connections: Vec<Connection>, exit: Option<Message>) {
+    let writers: Vec<_> = connections
+        .into_iter()
+        .map(|connection| connection.close_after(exit.clone()))
+        .collect();
+    let _ = tokio::time::timeout(RELEASE_TIMEOUT, async {
+        for writer in writers {
+            let _ = writer.await;
         }
-        drop(outgoing);
-        let _ = writer.await;
     })
     .await;
 }
 
-async fn launching_terminal_event(desktop: &mut Option<DesktopViewer>) -> TerminalEvent {
-    match desktop {
-        Some(DesktopViewer::Launching(link)) => link.event().await,
-        _ => future::pending().await,
+/// Waits for room in the launching terminal's queue, while it is attached, and then reads the
+/// program's output: a launching terminal that does not keep up holds the program up, and nothing
+/// else.
+async fn next_output(
+    master: &Master,
+    buffer: &mut [u8],
+    room: Option<impl Future<Output = Result<OutputPermit, TerminalGone>>>,
+) -> MasterOutput {
+    let room = match room {
+        Some(room) => match room.await {
+            Ok(permit) => Some(permit),
+            Err(TerminalGone) => return MasterOutput::LaunchingTerminalGone,
+        },
+        None => None,
+    };
+    MasterOutput::Read {
+        read: master.read(buffer).await,
+        room,
+    }
+}
+
+async fn launching_terminal_event(viewers: &mut Viewers) -> TerminalEvent {
+    match viewers.launching_mut() {
+        Some(link) => link.event().await,
+        None => future::pending().await,
     }
 }
 
@@ -455,12 +513,41 @@ async fn elapsed(timer: &mut Option<Pin<Box<Sleep>>>) {
     }
 }
 
-async fn nudge_due(nudge: &mut Option<Nudge>) -> Size {
-    match nudge {
-        Some(nudge) => {
-            nudge.due.as_mut().await;
-            nudge.size
-        }
-        None => future::pending().await,
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_session_information_holds_the_identity_the_size_and_the_viewers() {
+        let identity = Identity {
+            name: "api".parse().unwrap(),
+            location: SessionLocation::Cage,
+            directory: PathBuf::from("/home/user/code/api"),
+            program_pid: 4242,
+            session_host_pids: vec![4240, 4100, 1],
+        };
+        let size = Size {
+            cols: 113,
+            rows: 53,
+        };
+        let viewers = vec![ViewerInfo {
+            id: 0,
+            kind: ViewerKind::Desktop,
+            launching: true,
+        }];
+
+        assert_eq!(
+            identity.info(size, viewers.clone()),
+            SessionInfo {
+                name: "api".to_owned(),
+                location: SessionLocation::Cage,
+                directory: "/home/user/code/api".to_owned(),
+                program_pid: 4242,
+                session_host_pids: vec![4240, 4100, 1],
+                size,
+                viewers,
+                size_owner: None,
+            }
+        );
     }
 }
