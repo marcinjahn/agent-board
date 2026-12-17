@@ -1,0 +1,501 @@
+//! The session host run for real: test-owned pseudo-terminals, the `session-board` binary started
+//! as the session leader on one of them, stand-in programs for `claude` and `claude-cage`, and a
+//! temporary runtime directory for the control sockets.
+//!
+//! The binary gets a controlling terminal without any `unsafe` in the tests: it is its own
+//! trampoline, started as `session-board pty-trampoline <slave> -- session-board <args>`.
+
+#![allow(dead_code, reason = "each test file uses its own part of the support")]
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+use std::ffi::{OsStr, OsString};
+use std::fmt::Debug;
+use std::fs::{self, Permissions};
+use std::net::{Ipv4Addr, TcpListener};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use board_session_host::Size;
+use board_session_host::pty::Pty;
+use board_session_host::terminal::set_window_size;
+use rustix::fs::{Mode, OFlags};
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, kill_process};
+use rustix::termios::Termios;
+use tempfile::TempDir;
+
+/// How long any awaited condition may take.
+pub const PATIENCE: Duration = Duration::from_secs(10);
+/// How often a process's state or a file is checked while waiting for it.
+pub const POLL: Duration = Duration::from_millis(10);
+/// How long the reader waits before reading a master that had nothing to give.
+const READ_BACKOFF: Duration = Duration::from_millis(10);
+/// How long `attach` waits before trying again a session that still has a desktop viewer.
+const ATTACH_RETRY: Duration = Duration::from_millis(50);
+const READ_CHUNK: usize = 4096;
+/// The port of the board in use, which no test may take.
+const LIVE_PORT: u16 = 7433;
+/// The only directories that follow the stand-ins on a test's `PATH`.
+const SYSTEM_PATH: &str = "/usr/bin:/bin";
+/// The default stand-in, which shows that a test started a program it did not replace.
+const NOT_REPLACED: &str = "#!/bin/sh\ntouch \"$(dirname \"$0\")/not-replaced\"\nexit 99\n";
+
+/// A pseudo-terminal the test owns: the test holds the master, as a terminal emulator would, and
+/// the processes it starts get the slave.
+pub struct Terminal {
+    /// The only holder of the master besides the reader thread, which has let go of it once
+    /// joined; `None` once hung up.
+    pty: Option<Arc<Pty>>,
+    slave: PathBuf,
+    size: Size,
+    output: Arc<Output>,
+    stop: Arc<AtomicBool>,
+    reader: Option<JoinHandle<()>>,
+}
+
+/// Everything read from the master so far, and a signal for those waiting on it.
+#[derive(Default)]
+struct Output {
+    bytes: Mutex<Vec<u8>>,
+    grown: Condvar,
+}
+
+impl Terminal {
+    pub fn new(size: Size) -> Self {
+        let pty = Arc::new(Pty::open(size).expect("a pseudo-terminal opens"));
+        let flags = rustix::fs::fcntl_getfl(pty.master()).expect("the master's flags");
+        rustix::fs::fcntl_setfl(pty.master(), flags | OFlags::NONBLOCK)
+            .expect("the master is made non-blocking");
+        let output = Arc::new(Output::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader = {
+            let pty = Arc::clone(&pty);
+            let output = Arc::clone(&output);
+            let stop = Arc::clone(&stop);
+            thread::Builder::new()
+                .name("master-reader".into())
+                .spawn(move || read_master(&pty, &output, &stop))
+                .expect("the reader starts")
+        };
+        Self {
+            slave: pty.slave_path().to_owned(),
+            pty: Some(pty),
+            size,
+            output,
+            stop,
+            reader: Some(reader),
+        }
+    }
+
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
+    pub fn slave_path(&self) -> &Path {
+        &self.slave
+    }
+
+    /// Types `bytes` into the terminal.
+    pub fn write(&self, mut bytes: &[u8]) {
+        let deadline = Instant::now() + PATIENCE;
+        while !bytes.is_empty() {
+            match rustix::io::write(self.pty().master(), bytes) {
+                Ok(written) => bytes = &bytes[written..],
+                Err(Errno::INTR) => {}
+                Err(Errno::AGAIN) if Instant::now() < deadline => thread::sleep(POLL),
+                Err(error) => panic!("the terminal does not take input: {error}"),
+            }
+        }
+    }
+
+    /// Changes the terminal's size, as a terminal emulator does when its window is resized.
+    pub fn set_size(&self, size: Size) {
+        set_window_size(self.pty().master(), size).expect("the terminal's size is set");
+    }
+
+    /// Everything the terminal has shown so far.
+    pub fn output(&self) -> Vec<u8> {
+        self.output.bytes.lock().expect("the output").clone()
+    }
+
+    /// The output so far, once it contains `needle`.
+    pub fn wait_for(&self, needle: &[u8]) -> Vec<u8> {
+        self.wait_for_after(0, needle)
+    }
+
+    /// The output so far, once the part of it from `start` on contains `needle`.
+    fn wait_for_after(&self, start: usize, needle: &[u8]) -> Vec<u8> {
+        let deadline = Instant::now() + PATIENCE;
+        let mut bytes = self.output.bytes.lock().expect("the output");
+        loop {
+            if contains(bytes.get(start..).unwrap_or_default(), needle) {
+                return bytes.clone();
+            }
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                panic!(
+                    "the terminal did not show \"{}\"; it showed \"{}\"",
+                    needle.escape_ascii(),
+                    bytes.escape_ascii()
+                );
+            };
+            bytes = self
+                .output
+                .grown
+                .wait_timeout(bytes, left)
+                .expect("the output")
+                .0;
+        }
+    }
+
+    /// The terminal's current settings, read from the slave without making it a controlling
+    /// terminal.
+    pub fn termios(&self) -> Termios {
+        rustix::termios::tcgetattr(self.open_slave()).expect("the terminal's settings")
+    }
+
+    /// Closes the master, as a terminal emulator does when its window is closed: the kernel hangs
+    /// up the slave.
+    pub fn hang_up(&mut self) {
+        self.stop_reading();
+        let pty = self.pty.take().expect("the terminal has not hung up yet");
+        drop(Arc::into_inner(pty).expect("nothing else holds the master"));
+    }
+
+    fn pty(&self) -> &Pty {
+        self.pty.as_deref().expect("the terminal has not hung up")
+    }
+
+    fn open_slave(&self) -> OwnedFd {
+        rustix::fs::open(
+            &self.slave,
+            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .expect("the slave opens")
+    }
+
+    fn stop_reading(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(reader) = self.reader.take() {
+            reader.join().expect("the reader ends cleanly");
+        }
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        self.stop_reading();
+    }
+}
+
+/// Reads the master until told to stop. The master is non-blocking because closing it while this
+/// thread blocks in `read` would not release it, and the slave would never hang up.
+fn read_master(pty: &Pty, output: &Output, stop: &AtomicBool) {
+    let mut buffer = [0; READ_CHUNK];
+    while !stop.load(Ordering::Relaxed) {
+        match rustix::io::read(pty.master(), &mut buffer) {
+            Ok(read) if read > 0 => {
+                output
+                    .bytes
+                    .lock()
+                    .expect("the output")
+                    .extend_from_slice(&buffer[..read]);
+                output.grown.notify_all();
+            }
+            Err(Errno::INTR) => {}
+            // `EAGAIN` while there is nothing to read, and `EIO` while no process has the slave
+            // open, which a process started later may do again.
+            _ => thread::sleep(READ_BACKOFF),
+        }
+    }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    needle.is_empty()
+        || haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+}
+
+/// Asserts that two terminal settings are the same, naming every field that differs.
+pub fn assert_same_settings(before: &Termios, after: &Termios) {
+    let differences: Vec<String> = [
+        difference("input modes", &before.input_modes, &after.input_modes),
+        difference("output modes", &before.output_modes, &after.output_modes),
+        difference("control modes", &before.control_modes, &after.control_modes),
+        difference("local modes", &before.local_modes, &after.local_modes),
+        difference(
+            "line discipline",
+            &before.line_discipline,
+            &after.line_discipline,
+        ),
+        difference(
+            "special codes",
+            &format!("{:?}", before.special_codes),
+            &format!("{:?}", after.special_codes),
+        ),
+        difference("input speed", &before.input_speed(), &after.input_speed()),
+        difference(
+            "output speed",
+            &before.output_speed(),
+            &after.output_speed(),
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    assert!(
+        differences.is_empty(),
+        "the terminal settings differ:\n{}",
+        differences.join("\n")
+    );
+}
+
+fn difference<T: PartialEq + Debug + ?Sized>(field: &str, before: &T, after: &T) -> Option<String> {
+    (before != after).then(|| format!("{field}: {before:?} before, {after:?} after"))
+}
+
+/// The surroundings of the session host's processes: stand-ins for the programs it runs, a home,
+/// a state directory, an unused port and a runtime directory for the control sockets. Nothing of
+/// the test's own environment reaches the processes.
+pub struct Sandbox {
+    binary: PathBuf,
+    stand_ins: TempDir,
+    home: TempDir,
+    state: TempDir,
+    /// Under the system's temporary directory, which keeps socket paths short.
+    runtime: TempDir,
+    port: u16,
+}
+
+impl Sandbox {
+    /// A sandbox whose `claude` and `claude-cage` only record that they ran and exit 99.
+    pub fn new() -> Self {
+        let sandbox = Self {
+            binary: assert_cmd::cargo::cargo_bin!("session-board").to_owned(),
+            stand_ins: temp_dir(),
+            home: temp_dir(),
+            state: temp_dir(),
+            runtime: TempDir::new().expect("a runtime directory"),
+            port: unused_port(),
+        };
+        sandbox.stand_in("claude", NOT_REPLACED);
+        sandbox.stand_in("claude-cage", NOT_REPLACED);
+        sandbox
+    }
+
+    /// Writes the stand-in program `name`, a `/bin/sh` script.
+    pub fn stand_in(&self, name: &str, script: &str) {
+        let path = self.stand_ins.path().join(name);
+        fs::write(&path, script).expect("a stand-in is written");
+        fs::set_permissions(&path, Permissions::from_mode(0o755)).expect("a stand-in is runnable");
+    }
+
+    /// Whether a stand-in that no test replaced has run.
+    pub fn a_default_stand_in_ran(&self) -> bool {
+        self.stand_ins.path().join("not-replaced").exists()
+    }
+
+    /// Exactly the environment every process the sandbox starts gets.
+    pub fn env(&self) -> Vec<(OsString, OsString)> {
+        let mut path = self.stand_ins.path().as_os_str().to_owned();
+        path.push(":");
+        path.push(SYSTEM_PATH);
+        [
+            ("PATH", path),
+            ("HOME", self.home.path().into()),
+            ("SESSION_BOARD_STATE", self.state.path().into()),
+            ("SESSION_BOARD_PORT", self.port.to_string().into()),
+            ("SESSION_BOARD_RUNTIME_DIR", self.runtime.path().into()),
+            ("TERM", "xterm-256color".into()),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.into(), value))
+        .collect()
+    }
+
+    /// The binary run with `args` and no terminal: its standard input is empty.
+    pub fn command<I, S>(&self, args: I) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let mut command = Command::new(&self.binary);
+        command
+            .args(args)
+            .env_clear()
+            .envs(self.env())
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// The binary run with `args` as the session leader on `terminal`, which is its controlling
+    /// terminal and its standard streams. Its process ID is the one of the spawned command.
+    pub fn session_command<I, S>(&self, terminal: &Terminal, args: I) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let args: Vec<OsString> = args
+            .into_iter()
+            .map(|arg| arg.as_ref().to_owned())
+            .collect();
+        let mut command =
+            terminal
+                .pty()
+                .program_command(&self.binary, self.binary.as_os_str(), &args);
+        command.env_clear().envs(self.env());
+        command
+    }
+
+    /// Starts the binary with `args` as the session leader on `terminal`.
+    pub fn start<I, S>(&self, terminal: &Terminal, args: I) -> Running
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        Running::spawn(self.session_command(terminal, args))
+    }
+
+    /// Starts `attach <name>` on `terminal` once the session has no desktop viewer left.
+    ///
+    /// The session host notices a hang-up of its launching terminal asynchronously, so `attach`
+    /// may be refused for a while after it. Returns once `attach` has switched `terminal` to raw
+    /// mode, which it does only once it is the desktop viewer, or once it has ended otherwise
+    /// than refused.
+    pub fn attach_when_headless(&self, terminal: &Terminal, name: &str) -> Running {
+        let refusal = format!("session {name} already has a desktop viewer");
+        let detached = terminal.termios();
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let start = terminal.output().len();
+            let mut attach = self.start(terminal, ["attach", name]);
+            let Some(status) = joined_or_ended(&mut attach, terminal, &detached) else {
+                return attach;
+            };
+            if status.code() != Some(1) {
+                return attach;
+            }
+            let shown = terminal.wait_for_after(start, b"\n");
+            if !contains(&shown[start..], refusal.as_bytes()) {
+                return attach;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "session {name} kept its desktop viewer"
+            );
+            thread::sleep(ATTACH_RETRY);
+        }
+    }
+
+    /// `<runtime>/session-board`, the directory of the control sockets.
+    pub fn socket_dir(&self) -> PathBuf {
+        self.runtime.path().join("session-board")
+    }
+
+    pub fn socket_path(&self, name: &str) -> PathBuf {
+        self.socket_dir().join(format!("{name}.sock"))
+    }
+}
+
+/// Waits until `attach` has switched `terminal` away from the `detached` settings, which gives
+/// `None`, or has ended, which gives its status.
+fn joined_or_ended(
+    attach: &mut Running,
+    terminal: &Terminal,
+    detached: &Termios,
+) -> Option<ExitStatus> {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        if let Some(status) = attach.try_wait() {
+            return Some(status);
+        }
+        if !same_settings(&terminal.termios(), detached) {
+            return None;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "attach neither joined its session nor ended"
+        );
+        thread::sleep(POLL);
+    }
+}
+
+fn same_settings(left: &Termios, right: &Termios) -> bool {
+    format!("{left:?}") == format!("{right:?}")
+}
+
+fn temp_dir() -> TempDir {
+    TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a temporary directory")
+}
+
+/// A port nothing listens on, never the live board's: nothing the session host runs should use
+/// it, but it must not reach a board that is in use if it does.
+fn unused_port() -> u16 {
+    loop {
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|listener| listener.local_addr())
+            .expect("an unused port")
+            .port();
+        if port != LIVE_PORT {
+            return port;
+        }
+    }
+}
+
+/// A process the test started, killed by its own process ID if it still runs when dropped.
+pub struct Running {
+    child: Child,
+}
+
+impl Running {
+    pub fn spawn(mut command: Command) -> Self {
+        Self {
+            child: command.spawn().expect("the process starts"),
+        }
+    }
+
+    pub fn pid(&self) -> Pid {
+        Pid::from_child(&self.child)
+    }
+
+    pub fn signal(&self, signal: Signal) {
+        kill_process(self.pid(), signal).expect("the process is signalled");
+    }
+
+    pub fn try_wait(&mut self) -> Option<ExitStatus> {
+        self.child.try_wait().expect("the process's status")
+    }
+
+    /// Waits for the process to end.
+    pub fn wait(&mut self) -> ExitStatus {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            if let Some(status) = self.try_wait() {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "process {} did not end",
+                self.pid().as_raw_nonzero()
+            );
+            thread::sleep(POLL);
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = kill_process(self.pid(), Signal::KILL);
+            let _ = self.child.wait();
+        }
+    }
+}

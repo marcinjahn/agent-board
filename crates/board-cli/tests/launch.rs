@@ -1,0 +1,433 @@
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+mod pty;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::path::Path;
+use std::process::Output;
+use std::thread;
+use std::time::Instant;
+
+use board_session_host::Size;
+use rustix::process::Signal;
+use tempfile::TempDir;
+
+use pty::{PATIENCE, POLL, Running, Sandbox, Terminal, assert_same_settings};
+
+const SIZE: Size = Size { cols: 97, rows: 31 };
+const BRACKETED_PASTE_ON: &[u8] = b"\x1b[?2004h";
+const BRACKETED_PASTE_OFF: &[u8] = b"\x1b[?2004l";
+const ALTERNATE_SCREEN_ON: &[u8] = b"\x1b[?1049h";
+const ALTERNATE_SCREEN_OFF: &[u8] = b"\x1b[?1049l";
+
+/// Prints `READY`, then waits for a line of input and exits 0.
+const READY_THEN_A_LINE: &str = "#!/bin/sh\nprintf READY\nhead -c 1 >/dev/null\n";
+/// Prints `READY`, then runs until it is ended.
+const READY_THEN_SLEEP: &str = "#!/bin/sh\nprintf READY\nexec sleep 30\n";
+
+fn launch_args<'a>(name: &'a str, program_args: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec!["launch", "--name", name, "host"];
+    args.extend_from_slice(program_args);
+    args
+}
+
+fn report_dir() -> TempDir {
+    TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a report directory")
+}
+
+fn path_arg(path: &Path) -> &str {
+    path.to_str().expect("a UTF-8 path")
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).expect("a report")
+}
+
+fn mode_of(path: &Path) -> u32 {
+    fs::metadata(path).expect("the file").permissions().mode() & 0o777
+}
+
+/// Waits until the file at `path` holds a line equal to `line`.
+fn wait_for_line(path: &Path, line: &str) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let content = fs::read_to_string(path).unwrap_or_default();
+        if content.lines().any(|candidate| candidate == line) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{} never held the line {line:?}; it holds {content:?}",
+            path.display()
+        );
+        thread::sleep(POLL);
+    }
+}
+
+fn after<'a>(haystack: &'a [u8], marker: &[u8]) -> &'a [u8] {
+    let start = haystack
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .expect("the marker is there");
+    &haystack[start + marker.len()..]
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+fn assert_refused(output: &Output, message: &str) {
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!("session-board: {message}\n")
+    );
+    assert!(output.stdout.is_empty(), "{output:?}");
+}
+
+#[test]
+fn the_program_gets_a_controlling_terminal_the_terminal_size_and_the_launchers_environment() {
+    let sandbox = Sandbox::new();
+    sandbox.stand_in(
+        "claude",
+        "#!/bin/sh\n\
+         cut -d' ' -f6-8 /proc/$$/stat >\"$1/stat\"\n\
+         echo $$ >\"$1/pid\"\n\
+         stty size >\"$1/size\"\n\
+         pwd -P >\"$1/pwd\"\n\
+         cat /proc/$$/environ >\"$1/environ\"\n",
+    );
+    let reports = report_dir();
+    let working_dir = report_dir();
+    let terminal = Terminal::new(SIZE);
+    let mut command = sandbox.session_command(
+        &terminal,
+        launch_args("environment", &[path_arg(reports.path())]),
+    );
+    command.current_dir(working_dir.path());
+    let mut launcher = Running::spawn(command);
+
+    let status = launcher.wait();
+
+    assert_eq!(status.code(), Some(0));
+    let pid = read(&reports.path().join("pid")).trim().to_owned();
+    let stat = read(&reports.path().join("stat"));
+    let [session, tty_nr, foreground_group] = stat.split_whitespace().collect::<Vec<_>>()[..]
+    else {
+        panic!("three fields of the program's stat: {stat:?}");
+    };
+    assert_eq!(session, pid, "the program leads its own session");
+    assert_eq!(
+        foreground_group, pid,
+        "the program is the terminal's foreground"
+    );
+    assert_ne!(tty_nr, "0", "the program has a controlling terminal");
+    assert_eq!(
+        read(&reports.path().join("size")),
+        format!("{} {}\n", SIZE.rows, SIZE.cols)
+    );
+    let canonical = fs::canonicalize(working_dir.path()).expect("the working directory");
+    assert_eq!(
+        read(&reports.path().join("pwd")),
+        format!("{}\n", canonical.display())
+    );
+    let environ = fs::read(reports.path().join("environ")).expect("the environment");
+    let environment: BTreeSet<&[u8]> = environ
+        .split(|&byte| byte == 0)
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    let given: Vec<Vec<u8>> = sandbox
+        .env()
+        .iter()
+        .map(|(name, value)| [name.as_bytes(), b"=", value.as_bytes()].concat())
+        .collect();
+    let expected: BTreeSet<&[u8]> = given.iter().map(Vec::as_slice).collect();
+    assert_eq!(environment, expected);
+}
+
+#[test]
+fn bytes_pass_through_unaltered_in_both_directions() {
+    let sandbox = Sandbox::new();
+    sandbox.stand_in(
+        "claude",
+        "#!/bin/sh\nstty raw -echo\nprintf READY\ncat \"$1\"\nhead -c 256 >\"$2\"\n",
+    );
+    let files = report_dir();
+    let fixture_path = files.path().join("fixture");
+    let received_path = files.path().join("received");
+    let fixture: Vec<u8> = (0..=u8::MAX).collect();
+    fs::write(&fixture_path, &fixture).expect("the fixture is written");
+    let expected_output = [b"READY".as_slice(), &fixture].concat();
+    let terminal = Terminal::new(SIZE);
+    let mut launcher = sandbox.start(
+        &terminal,
+        launch_args(
+            "bytes",
+            &[path_arg(&fixture_path), path_arg(&received_path)],
+        ),
+    );
+    terminal.wait_for(&expected_output);
+
+    terminal.write(&fixture);
+    let status = launcher.wait();
+
+    assert_eq!(status.code(), Some(0));
+    assert_eq!(terminal.output(), expected_output);
+    assert_eq!(
+        fs::read(&received_path).expect("the received bytes"),
+        fixture
+    );
+}
+
+#[test]
+fn the_launcher_exits_with_the_programs_exit_status() {
+    let sandbox = Sandbox::new();
+    sandbox.stand_in("claude", "#!/bin/sh\nexit 7\n");
+    let terminal = Terminal::new(SIZE);
+
+    let status = sandbox.start(&terminal, launch_args("status", &[])).wait();
+
+    assert_eq!(status.code(), Some(7));
+}
+
+#[test]
+fn a_program_killed_by_a_signal_gives_128_plus_the_signal() {
+    let sandbox = Sandbox::new();
+    sandbox.stand_in("claude", "#!/bin/sh\nkill -TERM $$\nexit 0\n");
+    let terminal = Terminal::new(SIZE);
+
+    let status = sandbox.start(&terminal, launch_args("killed", &[])).wait();
+
+    assert_eq!(status.code(), Some(143));
+}
+
+#[test]
+fn the_terminal_settings_are_restored_when_the_program_ends() {
+    let sandbox = Sandbox::new();
+    sandbox.stand_in(
+        "claude",
+        "#!/bin/sh\nprintf '\\033[?2004h\\033[?1049h'\nexit 0\n",
+    );
+    let terminal = Terminal::new(SIZE);
+    let before = terminal.termios();
+
+    let status = sandbox
+        .start(&terminal, launch_args("restored", &[]))
+        .wait();
+
+    assert_eq!(status.code(), Some(0));
+    assert_same_settings(&before, &terminal.termios());
+}
+
+#[test]
+fn the_terminal_is_restored_and_reset_on_a_termination_signal() {
+    let sandbox = Sandbox::new();
+    sandbox.stand_in(
+        "claude",
+        "#!/bin/sh\nprintf '\\033[?2004h\\033[?1049hREADY'\nexec sleep 30\n",
+    );
+    let terminal = Terminal::new(SIZE);
+    let before = terminal.termios();
+    let mut launcher = sandbox.start(&terminal, launch_args("terminated", &[]));
+    let shown = terminal.wait_for(b"READY");
+    assert!(contains(&shown, BRACKETED_PASTE_ON) && contains(&shown, ALTERNATE_SCREEN_ON));
+
+    launcher.signal(Signal::TERM);
+    let status = launcher.wait();
+
+    assert_eq!(status.code(), Some(143));
+    assert_same_settings(&before, &terminal.termios());
+    terminal.wait_for(BRACKETED_PASTE_OFF);
+    let output = terminal.wait_for(ALTERNATE_SCREEN_OFF);
+    let reset = after(&output, b"READY");
+    assert!(
+        contains(reset, BRACKETED_PASTE_OFF) && contains(reset, ALTERNATE_SCREEN_OFF),
+        "{}",
+        reset.escape_ascii()
+    );
+    assert!(!sandbox.socket_path("terminated").exists());
+}
+
+#[test]
+fn the_program_is_found_on_path_and_gets_its_arguments_verbatim() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let arguments = reports.path().join("arguments");
+    sandbox.stand_in(
+        "claude",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >'{}'\n",
+            arguments.display()
+        ),
+    );
+    let terminal = Terminal::new(SIZE);
+
+    let status = sandbox
+        .start(&terminal, launch_args("n", &["--", "--resume", "-x"]))
+        .wait();
+
+    assert_eq!(status.code(), Some(0));
+    assert_eq!(read(&arguments), "--\n--resume\n-x\n");
+    assert!(!sandbox.a_default_stand_in_ran());
+}
+
+#[test]
+fn launch_is_refused_inside_a_cage() {
+    let sandbox = Sandbox::new();
+
+    let output = sandbox
+        .command(launch_args("caged", &[]))
+        .env("AGENT_CAGE", "1")
+        .output()
+        .expect("the launcher runs");
+
+    assert_refused(
+        &output,
+        "launch runs on the host, not inside a cage: a cage has its own runtime directory, so its \
+         sessions could not be reached; run it in a terminal on the host",
+    );
+    assert!(!sandbox.socket_dir().exists());
+    assert!(!sandbox.a_default_stand_in_ran());
+}
+
+#[test]
+fn launch_is_refused_without_a_runtime_directory() {
+    let sandbox = Sandbox::new();
+
+    let output = sandbox
+        .command(launch_args("nowhere", &[]))
+        .env_remove("SESSION_BOARD_RUNTIME_DIR")
+        .output()
+        .expect("the launcher runs");
+
+    assert_refused(
+        &output,
+        "launch needs $XDG_RUNTIME_DIR for the sessions' control sockets, and it is not set",
+    );
+    assert!(!sandbox.socket_dir().exists());
+    assert!(!sandbox.a_default_stand_in_ran());
+}
+
+#[test]
+fn launch_is_refused_for_an_invalid_session_location() {
+    let sandbox = Sandbox::new();
+
+    let output = sandbox
+        .command(["launch", "--name", "located", "nowhere"])
+        .output()
+        .expect("the launcher runs");
+
+    assert_refused(
+        &output,
+        "launch: the session location is host or cage, not nowhere",
+    );
+    assert!(!sandbox.socket_dir().exists());
+}
+
+#[test]
+fn launch_is_refused_for_an_invalid_session_name() {
+    let sandbox = Sandbox::new();
+
+    let output = sandbox
+        .command(launch_args("a/b", &[]))
+        .output()
+        .expect("the launcher runs");
+
+    assert_refused(
+        &output,
+        "launch: a session name may only hold letters, digits, '.', '_' and '-'",
+    );
+    assert!(!sandbox.socket_dir().exists());
+    assert!(!sandbox.a_default_stand_in_ran());
+}
+
+#[test]
+fn launch_is_refused_without_a_terminal() {
+    let sandbox = Sandbox::new();
+
+    let output = sandbox
+        .command(launch_args("detached", &[]))
+        .output()
+        .expect("the launcher runs");
+
+    assert_refused(
+        &output,
+        "launch: launch needs a terminal on its standard input and output",
+    );
+    assert!(!sandbox.socket_dir().exists());
+    assert!(!sandbox.a_default_stand_in_ran());
+}
+
+#[test]
+fn launch_is_refused_for_the_name_of_a_running_session() {
+    let sandbox = Sandbox::new();
+    sandbox.stand_in("claude", READY_THEN_SLEEP);
+    let first_terminal = Terminal::new(SIZE);
+    let second_terminal = Terminal::new(SIZE);
+    let mut first = sandbox.start(&first_terminal, launch_args("taken", &[]));
+    first_terminal.wait_for(b"READY");
+
+    let status = sandbox
+        .start(&second_terminal, launch_args("taken", &[]))
+        .wait();
+
+    assert_eq!(status.code(), Some(1));
+    second_terminal
+        .wait_for(b"session-board: launch: a session named taken is already running\r\n");
+    assert!(first.try_wait().is_none(), "the first session runs on");
+    assert!(sandbox.socket_path("taken").exists());
+    first.signal(Signal::TERM);
+    assert_eq!(first.wait().code(), Some(143));
+}
+
+#[test]
+fn the_control_socket_directory_is_private_and_the_socket_goes_away_at_exit() {
+    let sandbox = Sandbox::new();
+    sandbox.stand_in("claude", READY_THEN_A_LINE);
+    let terminal = Terminal::new(SIZE);
+    let mut launcher = sandbox.start(&terminal, launch_args("private", &[]));
+    terminal.wait_for(b"READY");
+    let socket = sandbox.socket_path("private");
+
+    assert_eq!(mode_of(&sandbox.socket_dir()), 0o700);
+    let metadata = fs::symlink_metadata(&socket).expect("the control socket");
+    assert!(metadata.file_type().is_socket());
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+
+    terminal.write(b"\r");
+    assert_eq!(launcher.wait().code(), Some(0));
+    assert!(!socket.exists());
+}
+
+#[test]
+fn a_change_of_the_launching_terminals_size_reaches_the_program() {
+    let sandbox = Sandbox::new();
+    sandbox.stand_in(
+        "claude",
+        "#!/bin/sh\n\
+         trap 'stty size >>\"$1/sizes\"' WINCH\n\
+         printf READY\n\
+         while :; do sleep 0.05; done\n",
+    );
+    let reports = report_dir();
+    let terminal = Terminal::new(SIZE);
+    let mut launcher = sandbox.start(
+        &terminal,
+        launch_args("resized", &[path_arg(reports.path())]),
+    );
+    terminal.wait_for(b"READY");
+
+    terminal.set_size(Size {
+        cols: 100,
+        rows: 30,
+    });
+
+    wait_for_line(&reports.path().join("sizes"), "30 100");
+    launcher.signal(Signal::TERM);
+    assert_eq!(launcher.wait().code(), Some(143));
+}
