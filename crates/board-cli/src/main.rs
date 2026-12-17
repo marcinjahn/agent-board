@@ -1,9 +1,10 @@
 //! The `session-board` executable.
 
 use std::env;
+use std::io::{self, Write};
 use std::process::ExitCode;
 
-use board_cli::commands::{self, ClientCommand, Command, Failure};
+use board_cli::commands::{self, ClientCommand, Command, Failure, session_host};
 use board_cli::context::Context;
 use board_cli::install::{self, InstallContext};
 use board_core::config::Endpoint;
@@ -25,6 +26,21 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Command::Launch {
+            name,
+            record,
+            location_and_args,
+        } => finish(session_host::run_launch(
+            name.as_deref(),
+            record,
+            location_and_args,
+        )),
+        Command::Attach { name } => finish(session_host::run_attach(&name)),
+        Command::Resize { name, change } => finish(session_host::run_resize(&name, change)),
+        Command::PtyTrampoline {
+            slave,
+            program_and_args,
+        } => finish(session_host::run_pty_trampoline(&slave, program_and_args)),
         Command::Client(command) => run_client(command),
     }
 }
@@ -34,13 +50,21 @@ fn run_client(command: ClientCommand) -> ExitCode {
         Ok(ctx) => ctx,
         Err(error) => return report(&Failure::new(error.to_string())),
     };
-    commands::run(&ctx, command).unwrap_or_else(|failure| report(&failure))
+    finish(commands::run(&ctx, command))
+}
+
+/// The exit status of a command that ended with `result`, after reporting its failure.
+fn finish(result: Result<ExitCode, Failure>) -> ExitCode {
+    result.unwrap_or_else(|failure| report(&failure))
 }
 
 /// Prints what `failure` says, if it says anything, and returns its exit status.
+///
+/// Standard error may be a terminal that hung up, so a write that fails is ignored instead of
+/// panicking.
 fn report(failure: &Failure) -> ExitCode {
     if let Some(message) = failure.message() {
-        eprintln!("session-board: {message}");
+        let _ = writeln!(io::stderr(), "session-board: {message}");
     }
     ExitCode::from(failure.code())
 }

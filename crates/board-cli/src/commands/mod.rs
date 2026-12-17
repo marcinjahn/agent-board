@@ -11,6 +11,7 @@ pub mod lifeline;
 pub mod relink;
 pub mod serve;
 pub mod session;
+pub mod session_host;
 pub mod show;
 pub mod start;
 pub mod stats;
@@ -19,8 +20,10 @@ pub mod toggle;
 pub mod watch;
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
+use board_session_host::protocol::SizeChange;
 use clap::{Parser, Subcommand};
 
 use crate::context::Context;
@@ -99,6 +102,36 @@ pub enum Command {
     },
     /// Make the home directory use this checkout (run on the host)
     Install,
+    /// Run a program as a controllable session, and be its session host
+    #[command(hide = true)]
+    Launch {
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        record: Option<PathBuf>,
+        /// `host` or `cage`, then what the program is given verbatim: hyphen values, options and
+        /// `--` included
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        location_and_args: Vec<OsString>,
+    },
+    /// Join a controllable session as its desktop viewer
+    #[command(hide = true)]
+    Attach { name: String },
+    /// Change a controllable session's size
+    #[command(hide = true)]
+    Resize {
+        name: String,
+        #[arg(value_parser = parse_size_change)]
+        change: SizeChange,
+    },
+    /// Make a pseudo-terminal the terminal of a program and run it, for the session host
+    #[command(hide = true)]
+    PtyTrampoline {
+        slave: PathBuf,
+        /// The program, then what it is given verbatim, after a `--`
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        program_and_args: Vec<OsString>,
+    },
     #[command(flatten)]
     Client(ClientCommand),
 }
@@ -196,6 +229,15 @@ pub enum ClientCommand {
         #[arg(hide = true, allow_hyphen_values = true)]
         _extra: Vec<String>,
     },
+}
+
+fn parse_size_change(value: &str) -> Result<SizeChange, String> {
+    match value {
+        "narrower" => Ok(SizeChange::Narrower),
+        "phone" => Ok(SizeChange::Phone),
+        "restore" => Ok(SizeChange::Restore),
+        _ => Err(format!("{value} is not narrower, phone or restore")),
+    }
 }
 
 /// Reads the command line, whose first element is the program's name.
@@ -496,6 +538,136 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn os_strings(values: &[&str]) -> Vec<OsString> {
+        values.iter().map(OsString::from).collect()
+    }
+
+    fn launch(words: &[&str]) -> (Option<String>, Option<PathBuf>, Vec<OsString>) {
+        let mut line = vec!["launch"];
+        line.extend_from_slice(words);
+        match parse_line(&line) {
+            Ok(Command::Launch {
+                name,
+                record,
+                location_and_args,
+            }) => (name, record, location_and_args),
+            other => panic!("{line:?} is not a launch: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn launch_takes_its_options_before_the_session_location() {
+        assert_eq!(launch(&["host"]), (None, None, os_strings(&["host"])));
+        assert_eq!(
+            launch(&["--name", "work", "--record", "/tmp/rec", "cage"]),
+            (
+                some("work"),
+                Some(PathBuf::from("/tmp/rec")),
+                os_strings(&["cage"])
+            )
+        );
+    }
+
+    #[test]
+    fn launch_gives_everything_after_the_location_to_the_program_verbatim() {
+        assert_eq!(
+            launch(&["host", "--resume", "-x", "--name", "other", "plain"]).2,
+            os_strings(&["host", "--resume", "-x", "--name", "other", "plain"])
+        );
+        assert_eq!(
+            launch(&["--name", "work", "host", "--name", "other"]),
+            (some("work"), None, os_strings(&["host", "--name", "other"]))
+        );
+    }
+
+    #[test]
+    fn launch_keeps_the_double_hyphen_among_the_program_s_arguments() {
+        assert_eq!(
+            launch(&["host", "--", "-x"]).2,
+            os_strings(&["host", "--", "-x"])
+        );
+        assert_eq!(
+            launch(&["host", "a", "--", "-x", "--"]).2,
+            os_strings(&["host", "a", "--", "-x", "--"])
+        );
+    }
+
+    #[test]
+    fn launch_without_a_session_location_is_a_usage_error() {
+        assert_usage_error(&["launch"]);
+        assert_usage_error(&["launch", "--name", "work"]);
+    }
+
+    #[test]
+    fn attach_and_resize_take_a_session_name() {
+        assert_eq!(
+            parse_line(&["attach", "work"]).expect("a command"),
+            Command::Attach {
+                name: "work".to_owned()
+            }
+        );
+        for (word, change) in [
+            ("narrower", SizeChange::Narrower),
+            ("phone", SizeChange::Phone),
+            ("restore", SizeChange::Restore),
+        ] {
+            assert_eq!(
+                parse_line(&["resize", "work", word]).expect("a command"),
+                Command::Resize {
+                    name: "work".to_owned(),
+                    change
+                },
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_resize_change_or_a_missing_argument_is_a_usage_error() {
+        assert_usage_error(&["resize", "work", "wider"]);
+        assert_usage_error(&["resize", "work", "Phone"]);
+        assert_usage_error(&["resize", "work"]);
+        assert_usage_error(&["attach"]);
+    }
+
+    #[test]
+    fn the_trampoline_keeps_a_double_hyphen_among_the_program_s_arguments() {
+        assert_eq!(
+            parse_line(&[
+                "pty-trampoline",
+                "/dev/pts/3",
+                "--",
+                "prog",
+                "-x",
+                "--",
+                "y"
+            ])
+            .expect("a command"),
+            Command::PtyTrampoline {
+                slave: PathBuf::from("/dev/pts/3"),
+                program_and_args: os_strings(&["prog", "-x", "--", "y"]),
+            }
+        );
+    }
+
+    #[test]
+    fn the_trampoline_needs_a_slave_and_a_program() {
+        assert_usage_error(&["pty-trampoline"]);
+        assert_usage_error(&["pty-trampoline", "/dev/pts/3"]);
+        assert_usage_error(&["pty-trampoline", "/dev/pts/3", "--"]);
+    }
+
+    #[test]
+    fn the_trampoline_runs_a_program_without_arguments() {
+        assert_eq!(
+            parse_line(&["pty-trampoline", "/dev/pts/3", "--", "prog"]).expect("a command"),
+            Command::PtyTrampoline {
+                slave: PathBuf::from("/dev/pts/3"),
+                program_and_args: os_strings(&["prog"]),
+            }
+        );
     }
 
     #[test]
