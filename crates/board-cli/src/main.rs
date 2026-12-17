@@ -41,6 +41,7 @@ fn main() -> ExitCode {
             slave,
             program_and_args,
         } => finish(session_host::run_pty_trampoline(&slave, program_and_args)),
+        Command::TerminalGuard => session_host::run_terminal_guard(),
         Command::Client(command) => run_client(command),
     }
 }

@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 
 use rustix::fs::{Mode, OFlags};
 use rustix::pty::OpenptFlags;
+use rustix::termios::Termios;
 
 use crate::Size;
 use crate::terminal;
@@ -34,6 +35,28 @@ impl Pty {
     ///
     /// Fails when the system cannot allocate a pseudo-terminal or set its size.
     pub fn open(size: Size) -> io::Result<Self> {
+        let pty = Self::allocate()?;
+        terminal::set_window_size(pty.master.as_fd(), size)?;
+        Ok(pty)
+    }
+
+    /// Opens a pseudo-terminal of the given size whose settings start as `settings`, so that a
+    /// program on it begins with the terminal the launcher was started in.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the system cannot allocate a pseudo-terminal or apply the settings or the size.
+    pub fn open_with_settings(size: Size, settings: &Termios) -> io::Result<Self> {
+        let pty = Self::allocate()?;
+        // The settings are applied through the master, as the size is, and not through an
+        // opened slave: once the last descriptor of a slave that was opened closes, reading the
+        // master fails with `EIO` until the program opens the slave again.
+        terminal::apply_settings(pty.master.as_fd(), settings)?;
+        terminal::set_window_size(pty.master.as_fd(), size)?;
+        Ok(pty)
+    }
+
+    fn allocate() -> io::Result<Self> {
         let master =
             rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
         rustix::pty::grantpt(&master)?;
@@ -41,7 +64,6 @@ impl Pty {
         let slave = PathBuf::from(OsStr::from_bytes(
             rustix::pty::ptsname(&master, Vec::new())?.to_bytes(),
         ));
-        terminal::set_window_size(master.as_fd(), size)?;
         Ok(Self { master, slave })
     }
 
@@ -112,6 +134,8 @@ fn attach_slave(slave: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support;
+    use rustix::termios::{InputModes, LocalModes};
 
     const SIZE: Size = Size { cols: 97, rows: 31 };
 
@@ -123,6 +147,40 @@ mod tests {
 
         assert_eq!(size, SIZE);
         assert!(pty.slave_path().exists());
+    }
+
+    #[test]
+    fn a_pty_opened_with_settings_starts_with_them() {
+        let default = Pty::open(SIZE).expect("a pty opens");
+        let mut settings = terminal::settings(open_slave(&default).as_fd()).expect("settings");
+        settings.input_modes.toggle(InputModes::IUTF8);
+        settings.local_modes.toggle(LocalModes::ECHO);
+
+        let pty = Pty::open_with_settings(SIZE, &settings).expect("a pty opens");
+
+        let slave = open_slave(&pty);
+        let applied = terminal::settings(slave.as_fd()).expect("settings");
+        assert!(test_support::same_settings(&applied, &settings));
+        let untouched = terminal::settings(open_slave(&default).as_fd()).expect("settings");
+        assert!(!test_support::same_settings(&applied, &untouched));
+        assert_eq!(
+            terminal::window_size(pty.master()).expect("a size"),
+            SIZE,
+            "the size is set as well"
+        );
+    }
+
+    #[test]
+    fn a_pty_opened_with_settings_is_not_hung_up_before_a_program_opens_the_slave() {
+        let default = Pty::open(SIZE).expect("a pty opens");
+        let settings = terminal::settings(open_slave(&default).as_fd()).expect("settings");
+        let pty = Pty::open_with_settings(SIZE, &settings).expect("a pty opens");
+        let flags = rustix::fs::fcntl_getfl(pty.master()).expect("the master's flags");
+        rustix::fs::fcntl_setfl(pty.master(), flags | OFlags::NONBLOCK).expect("non-blocking");
+
+        let read = rustix::io::read(pty.master(), &mut [0; 16]);
+
+        assert_eq!(read, Err(rustix::io::Errno::AGAIN));
     }
 
     #[test]
@@ -151,5 +209,14 @@ mod tests {
                 OsStr::new("value"),
             ]
         );
+    }
+
+    fn open_slave(pty: &Pty) -> OwnedFd {
+        rustix::fs::open(
+            pty.slave_path(),
+            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .expect("the slave opens")
     }
 }

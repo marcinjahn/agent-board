@@ -61,6 +61,26 @@ impl Drop for RawMode {
     }
 }
 
+/// The settings of the terminal on `fd`.
+///
+/// # Errors
+///
+/// Fails when `fd` is not a terminal.
+pub fn settings(fd: BorrowedFd<'_>) -> io::Result<Termios> {
+    Ok(rustix::termios::tcgetattr(fd)?)
+}
+
+/// Applies `settings` to the terminal on `fd` at once.
+///
+/// # Errors
+///
+/// Fails when `fd` is not a terminal, or the terminal rejects the settings, for example because it
+/// is gone or its process group is orphaned.
+pub fn apply_settings(fd: BorrowedFd<'_>, settings: &Termios) -> io::Result<()> {
+    rustix::termios::tcsetattr(fd, OptionalActions::Now, settings)?;
+    Ok(())
+}
+
 /// The size of the terminal on `fd`.
 ///
 /// # Errors

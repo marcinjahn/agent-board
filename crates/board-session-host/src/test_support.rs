@@ -6,6 +6,7 @@ use std::future::Future;
 use std::os::unix::net::UnixListener as StdUnixListener;
 use std::thread::{self, JoinHandle};
 
+use rustix::termios::Termios;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::runtime::Builder;
 
@@ -103,4 +104,16 @@ pub async fn send_info(mut stream: UnixStream, info: SessionInfo) {
     protocol::write_message(&mut stream, &Message::SessionInfo(info))
         .await
         .unwrap();
+}
+
+/// Whether two terminal settings are the same in every field.
+pub fn same_settings(a: &Termios, b: &Termios) -> bool {
+    a.input_modes == b.input_modes
+        && a.output_modes == b.output_modes
+        && a.control_modes == b.control_modes
+        && a.local_modes == b.local_modes
+        && a.line_discipline == b.line_discipline
+        && format!("{:?}", a.special_codes) == format!("{:?}", b.special_codes)
+        && a.input_speed() == b.input_speed()
+        && a.output_speed() == b.output_speed()
 }

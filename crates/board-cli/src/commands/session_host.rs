@@ -1,4 +1,4 @@
-//! The session-host commands: `launch`, `attach` and the internal `pty-trampoline`.
+//! The session-host commands: `launch`, `attach` and the internal `pty-trampoline` and `terminal-guard`.
 //!
 //! They work on the control sockets in the runtime directory and never on a board server, so none
 //! of them needs a [`Context`](crate::context::Context).
@@ -129,6 +129,12 @@ pub fn run_pty_trampoline(
         format!("cannot start {}: {error}", program.display()),
         trampoline_exit_code(&error),
     ))
+}
+
+/// Runs the terminal guard of a session host until the session host releases it or dies, and
+/// returns its exit status.
+pub fn run_terminal_guard() -> ExitCode {
+    ExitCode::from(host::run_terminal_guard())
 }
 
 /// `pid` followed by its ancestors, nearest first, up to and including pid 1 or the first one

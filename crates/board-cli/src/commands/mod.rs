@@ -124,6 +124,10 @@ pub enum Command {
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         program_and_args: Vec<OsString>,
     },
+    /// Put the launching terminal back in order if the session host is killed, for the session
+    /// host
+    #[command(hide = true)]
+    TerminalGuard,
     #[command(flatten)]
     Client(ClientCommand),
 }
@@ -630,6 +634,15 @@ mod tests {
                 program_and_args: os_strings(&["prog"]),
             }
         );
+    }
+
+    #[test]
+    fn the_terminal_guard_takes_no_arguments() {
+        assert_eq!(
+            parse_line(&["terminal-guard"]).expect("a command"),
+            Command::TerminalGuard
+        );
+        assert_usage_error(&["terminal-guard", "extra"]);
     }
 
     #[test]
