@@ -612,6 +612,45 @@
     margin-top: 4px;
     font-size: 13px;
   }
+  .open-on-phone,
+  .phone-panel {
+    display: none;
+  }
+  /* A phone link is for scanning from a desktop screen; the phone itself has nothing to scan. */
+  @media (pointer: fine) {
+    .open-on-phone {
+      display: inline-flex;
+      align-items: center;
+    }
+    .phone-panel {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+      margin-top: 8px;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      font-size: 13px;
+    }
+    .phone-panel[hidden] {
+      display: none;
+    }
+  }
+  .phone-panel p {
+    margin: 0;
+  }
+  .phone-qr {
+    box-sizing: content-box;
+    padding: 12px;
+    border-radius: 8px;
+    background: #fff;
+  }
+  .phone-url {
+    font-family: var(--mono);
+    overflow-wrap: anywhere;
+  }
   .notify {
     display: flex;
     flex-wrap: wrap;
@@ -792,6 +831,7 @@
   <main id="app"></main>
   <div class="notify" id="notify" hidden></div>
   <p class="reach" id="reach" hidden></p>
+  <div class="phone-panel" id="phone-panel" hidden></div>
   <div class="reach-warnings" id="reach-warnings" hidden></div>
 </div>
 
@@ -814,6 +854,10 @@
       offline: false,
       shownBoard: "",
       shownAddresses: "",
+      phoneEntries: [],
+      phoneNameEntry: null,
+      phoneOpen: false,
+      phoneSelected: "",
       shownCount: 0,
       shownNotify: "",
       notifyAsking: false,
@@ -2209,6 +2253,11 @@
       window.visualViewport.addEventListener("resize", keepFieldInView);
 
     document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && S.phoneOpen) {
+        e.preventDefault();
+        closePhonePanel();
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey || S.phase !== "ready") return;
       var t = e.target;
       var tag = t.tagName;
@@ -2582,9 +2631,9 @@
         });
     }
 
-    /* The footer line naming where the board can be opened from other devices, and the warnings
-       about how widely it listens; both stay hidden while the server listens on loopback only
-       and the public-address refusal is in force. */
+    /* The footer line naming where the board can be opened from other devices, with the control
+       that opens the phone panel, and the warnings about how widely it listens; all stay hidden
+       while the server listens on loopback only and the public-address refusal is in force. */
     function loadAddresses() {
       fetch("api/addresses")
         .then(function (response) {
@@ -2600,6 +2649,7 @@
             },
           );
           S.shownAddresses = text;
+          updatePhoneLink(others);
           var reach = $("reach");
           reach.replaceChildren();
           reach.hidden = !others.length;
@@ -2609,7 +2659,9 @@
               if (i) reach.append(" \u00b7 ");
               reach.append(reachableAt(entry, reply));
             });
+            if (phoneLinkEntry()) reach.append(" ", phoneButton());
           }
+          renderPhonePanel();
           var warnings = [];
           if (reply.wildcardConfigured === true)
             warnings.push(
@@ -2627,6 +2679,167 @@
           box.hidden = !warnings.length;
         })
         .catch(function () {});
+    }
+
+    function hasQrCode(entry) {
+      return typeof entry.qrCode === "string" && entry.qrCode !== "";
+    }
+
+    function phoneLinkEntry() {
+      return S.phoneEntries.filter(function (entry) {
+        return entry.phoneLink === true;
+      })[0];
+    }
+
+    function phoneEntry(address) {
+      return S.phoneEntries.filter(function (entry) {
+        return str(entry.address) === address;
+      })[0];
+    }
+
+    /* Keeps the chosen link across refreshes while it can still go on a phone; the panel closes
+       when no link is left to offer. */
+    function updatePhoneLink(others) {
+      S.phoneEntries = others.filter(hasQrCode);
+      S.phoneNameEntry =
+        others.filter(function (entry) {
+          return typeof entry.nameCheck === "string";
+        })[0] || null;
+      var link = phoneLinkEntry();
+      if (!link) {
+        S.phoneOpen = false;
+        S.phoneSelected = "";
+      } else if (!phoneEntry(S.phoneSelected)) {
+        S.phoneSelected = str(link.address);
+      }
+    }
+
+    function phoneButton() {
+      return h("button", {
+        type: "button",
+        class: "btn quiet open-on-phone",
+        "aria-expanded": S.phoneOpen ? "true" : "false",
+        "aria-controls": "phone-panel",
+        text: "Open on phone",
+        onclick: togglePhonePanel,
+      });
+    }
+
+    function togglePhonePanel() {
+      S.phoneOpen = !S.phoneOpen;
+      if (S.phoneOpen) S.phoneSelected = str(phoneLinkEntry().address);
+      renderPhonePanel();
+    }
+
+    function closePhonePanel() {
+      S.phoneOpen = false;
+      renderPhonePanel();
+      var button = $("reach").querySelector(".open-on-phone");
+      if (button) button.focus();
+    }
+
+    function selectPhoneEntry(address) {
+      S.phoneSelected = address;
+      renderPhonePanel();
+      $("phone-panel").querySelector("[aria-pressed=\"true\"]").focus();
+    }
+
+    function renderPhonePanel() {
+      var panel = $("phone-panel");
+      var entry = S.phoneOpen ? phoneEntry(S.phoneSelected) : null;
+      var button = $("reach").querySelector(".open-on-phone");
+      if (button) button.setAttribute("aria-expanded", entry ? "true" : "false");
+      panel.replaceChildren();
+      panel.hidden = !entry;
+      if (!entry) return;
+      var url = str(entry.url);
+      append(panel, [
+        S.phoneEntries.length > 1
+          ? h(
+              "div",
+              { class: "row", role: "group", "aria-label": "Link to open" },
+              S.phoneEntries.map(function (other) {
+                var address = str(other.address);
+                return h("button", {
+                  type: "button",
+                  class: "btn quiet",
+                  "aria-pressed": address === S.phoneSelected ? "true" : "false",
+                  text: address,
+                  onclick: function () {
+                    selectPhoneEntry(address);
+                  },
+                });
+              }),
+            )
+          : null,
+        h("img", {
+          class: "phone-qr",
+          src: entry.qrCode,
+          alt: "QR code of " + url,
+          width: "200",
+          height: "200",
+        }),
+        h(
+          "div",
+          { class: "row" },
+          h("a", { class: "phone-url", href: url, text: url }),
+          h("button", {
+            type: "button",
+            class: "btn quiet",
+            text: "Copy",
+            onclick: function (e) {
+              var copy = e.currentTarget;
+              copyText(url).then(function () {
+                copy.textContent = "Copied";
+                setTimeout(function () {
+                  copy.textContent = "Copy";
+                }, COPIED_MS);
+              }, function () {});
+            },
+          }),
+        ),
+        typeof entry.nameCheck === "string"
+          ? h("p", {
+              class: "hint",
+              text: "If this does not open on your phone, use the address instead.",
+            })
+          : null,
+        entry.class === "tailnet"
+          ? h("p", {
+              class: "hint",
+              text: "Tailnet address: reachable wherever that network reaches.",
+            })
+          : null,
+        phoneNameReason(),
+        h("button", {
+          type: "button",
+          class: "btn quiet",
+          text: "Close",
+          onclick: closePhonePanel,
+        }),
+      ]);
+    }
+
+    /* Why the code shows the address although the board has a local name, once the name check
+       has run and not passed. */
+    function phoneNameReason() {
+      var named = S.phoneNameEntry;
+      if (!named) return null;
+      var name = str(named.address);
+      var readme = " See \"Local name and QR code\" in the board's README.";
+      var reason;
+      if (named.nameCheck === "not answered")
+        reason =
+          name +
+          " did not answer on this network, so the code shows the address." +
+          " Is an mDNS responder such as Avahi running on this PC?";
+      else if (named.nameCheck === "other addresses")
+        reason =
+          name +
+          " answers on this network with another address than the board's, so the code shows the" +
+          " address.";
+      else return null;
+      return h("p", { class: "hint warn", text: reason + readme });
     }
 
     function reachableAt(entry, reply) {
