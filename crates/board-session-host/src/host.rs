@@ -26,10 +26,11 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
+use crate::error_file;
 use crate::protocol::SessionLocation;
 use crate::pty::Pty;
 use crate::recording::{Recorder, RecordingError};
-use crate::socket_dir::{SessionName, SocketDirectory};
+use crate::socket_dir::{SessionName, SessionNaming, SocketDirectory};
 use crate::terminal::{self, RawMode, TerminalLink};
 use guard::Guard;
 use master::Master;
@@ -41,7 +42,9 @@ pub use guard::run_terminal_guard;
 const QUEUED_REQUESTS: usize = 64;
 
 pub struct LaunchOptions {
-    pub name: SessionName,
+    /// Where the session's name comes from. A session whose name was given leaves an error file
+    /// when its program ends before a board server connected.
+    pub naming: SessionNaming,
     pub socket_dir: SocketDirectory,
     /// `claude` or `claude-cage`, or a stand-in in tests; resolved on PATH by the trampoline.
     pub program: OsString,
@@ -63,6 +66,8 @@ pub enum LaunchError {
     NotATerminal,
     #[error("a session named {0} is already running")]
     NameInUse(SessionName),
+    #[error("no free session name for this directory; give one with --name")]
+    NoFreeName,
     #[error("cannot prepare the control socket directory {path}: {source}")]
     SocketDirectory { path: PathBuf, source: io::Error },
     #[error("cannot listen on {path}: {source}")]
@@ -115,7 +120,11 @@ async fn run(
 ) -> Result<u8, LaunchError> {
     let size = terminal::window_size(stdin).map_err(LaunchError::Terminal)?;
     let settings = terminal::settings(stdin).map_err(LaunchError::Terminal)?;
-    let (socket_file, listener) = control_socket::bind(&options.socket_dir, &options.name)?;
+    let control_socket::Bound {
+        file: socket_file,
+        listener,
+        name,
+    } = control_socket::bind(&options.socket_dir, &options.naming)?;
     let recorder = options
         .record
         .as_deref()
@@ -143,7 +152,7 @@ async fn run(
         let accepting = tokio::spawn(connection::accept_connections(listener, requests));
         let session = Session::new(Parts {
             identity: Identity {
-                name: options.name,
+                name: name.clone(),
                 location: options.location,
                 directory: options.directory,
                 program_pid,
@@ -161,10 +170,16 @@ async fn run(
             size,
         });
 
-        let ending = session.run().await;
+        let finished = session.run().await;
         accepting.abort();
+        if matches!(options.naming, SessionNaming::Given(_))
+            && let Some(report) = finished.report(&name)
+        {
+            // Nobody is left to tell when this fails: standard error may be a closed terminal.
+            let _ = error_file::write(&options.socket_dir, &report);
+        }
         drop(socket_file);
-        match ending {
+        match finished.ending {
             Ending::Exited(code) | Ending::Signalled(code) => Ok(code),
             Ending::Failed(error) => Err(LaunchError::Internal(error)),
         }

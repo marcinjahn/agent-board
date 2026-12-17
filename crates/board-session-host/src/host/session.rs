@@ -24,6 +24,7 @@ use super::queries::{Filtered, QueryFilter};
 use super::sizing::{self, Change, Review};
 use super::viewers::{self, Connection, Delivery, LAUNCHING, ViewerId, Viewers};
 use crate::Size;
+use crate::error_file::{ErrorReport, OutputTail};
 use crate::ledger::ModeLedger;
 use crate::protocol::{Message, SessionInfo, SessionLocation, ViewerInfo, ViewerKind};
 use crate::recording::{Recorder, RecordingError};
@@ -55,6 +56,28 @@ impl Ending {
         match self {
             Self::Exited(code) | Self::Signalled(code) => *code,
             Self::Failed(_) => 1,
+        }
+    }
+}
+
+/// How a session went, once it has ended.
+pub(super) struct Finished {
+    pub(super) ending: Ending,
+    /// The end of the program's raw output.
+    output_tail: OutputTail,
+    /// Whether a board server completed the handshake with the session.
+    server_connected: bool,
+}
+
+impl Finished {
+    /// What the launcher of session `name` leaves for the board server that asked for it, when the
+    /// program ended before any board server connected.
+    pub(super) fn report(&self, name: &SessionName) -> Option<ErrorReport> {
+        match self.ending {
+            Ending::Exited(code) if !self.server_connected => {
+                Some(ErrorReport::ended(name, code, self.output_tail.as_bytes()))
+            }
+            _ => None,
         }
     }
 }
@@ -157,6 +180,8 @@ pub(super) struct Session<'fd> {
     ledger: ModeLedger,
     filter: QueryFilter,
     recorder: Option<Recorder>,
+    output_tail: OutputTail,
+    server_connected: bool,
     /// The size every viewer is told about.
     size: Size,
     /// The pseudo-terminal's size, which a nudge holds one column off `size` for a while.
@@ -184,6 +209,8 @@ impl<'fd> Session<'fd> {
             ledger: ModeLedger::new(),
             filter: QueryFilter::new(),
             recorder: parts.recorder,
+            output_tail: OutputTail::new(),
+            server_connected: false,
             size: parts.size,
             master_size: parts.size,
             nudge: None,
@@ -192,14 +219,18 @@ impl<'fd> Session<'fd> {
 
     /// Runs the session until it ends, then shuts it down in order: the connections and the
     /// launching terminal, the terminal settings and the recording.
-    pub(super) async fn run(mut self) -> Ending {
+    pub(super) async fn run(mut self) -> Finished {
         let ending = loop {
             if let Some(ending) = self.step().await {
                 break ending;
             }
         };
         self.shut_down(&ending).await;
-        ending
+        Finished {
+            ending,
+            output_tail: self.output_tail,
+            server_connected: self.server_connected,
+        }
     }
 
     async fn step(&mut self) -> Option<Ending> {
@@ -271,9 +302,10 @@ impl<'fd> Session<'fd> {
         }
     }
 
-    /// Feeds the ledger and the recording before any viewer is sent the chunk, so that the ledger
+    /// Feeds the ledger, the recording and the output tail before any viewer is sent the chunk, so that the ledger
     /// covers everything a viewer has seen. Nothing here waits for a viewer.
     fn relay_output(&mut self, chunk: &[u8], room: Option<OutputPermit>) -> io::Result<()> {
+        self.output_tail.push(chunk);
         self.ledger.feed(chunk);
         self.record(|recorder| recorder.output(chunk));
         let output = self.filter.filter(chunk);
@@ -512,7 +544,11 @@ impl<'fd> Session<'fd> {
                 self.viewers.let_go(id, None);
                 Ok(())
             }
-            Served::Server | Served::Detach => Ok(()),
+            Served::Server => {
+                self.server_connected = true;
+                Ok(())
+            }
+            Served::Detach => Ok(()),
         }
     }
 
@@ -630,7 +666,7 @@ impl<'fd> Session<'fd> {
         }
     }
 
-    async fn shut_down(mut self, ending: &Ending) {
+    async fn shut_down(&mut self, ending: &Ending) {
         let exit = match ending {
             Ending::Exited(code) => Some(Message::Exit { exit_code: *code }),
             Ending::Signalled(_) | Ending::Failed(_) => None,
@@ -799,5 +835,43 @@ mod tests {
                 size_owner: Some(0),
             }
         );
+    }
+
+    fn finished(ending: Ending, server_connected: bool) -> Finished {
+        let mut output_tail = OutputTail::new();
+        output_tail.push(b"\x1b[31mboom\x1b[0m\r\n");
+        Finished {
+            ending,
+            output_tail,
+            server_connected,
+        }
+    }
+
+    #[test]
+    fn a_program_that_ends_before_a_server_connected_is_reported_with_its_plain_output() {
+        let name: SessionName = "api".parse().unwrap();
+
+        let report = finished(Ending::Exited(3), false).report(&name);
+
+        assert_eq!(report, Some(ErrorReport::ended(&name, 3, b"boom\n")));
+    }
+
+    #[test]
+    fn nothing_is_reported_once_a_server_connected_or_when_the_program_did_not_end_by_itself() {
+        let name: SessionName = "api".parse().unwrap();
+        let endings = [
+            (Ending::Exited(0), true),
+            (Ending::Exited(3), true),
+            (Ending::Signalled(143), false),
+            (Ending::Failed(io::Error::other("x")), false),
+        ];
+
+        for (ending, server_connected) in endings {
+            let described = format!("{ending:?}, server connected: {server_connected}");
+
+            let report = finished(ending, server_connected).report(&name);
+
+            assert_eq!(report, None, "{described}");
+        }
     }
 }

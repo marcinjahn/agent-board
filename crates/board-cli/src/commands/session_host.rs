@@ -12,11 +12,14 @@ use std::process::ExitCode;
 
 use board_session_host::attach::{self, AttachOptions};
 use board_session_host::detach;
+use board_session_host::error_file::{self, ErrorReport};
 use board_session_host::host::{self, LaunchOptions};
 use board_session_host::list::{self, Listed, ListedState};
 use board_session_host::protocol::{SUPPORTED_VERSIONS, SessionLocation, ViewerKind};
 use board_session_host::pty;
-use board_session_host::socket_dir::{SessionName, SocketDirectory, SocketDirectoryError};
+use board_session_host::socket_dir::{
+    SessionName, SessionNaming, SocketDirectory, SocketDirectoryError,
+};
 
 use crate::cage;
 use crate::commands::Failure;
@@ -34,15 +37,20 @@ const NO_SESSIONS: &str = "no controllable sessions are running";
 /// Separates the columns of the listing.
 const COLUMN_GAP: &str = "  ";
 
-/// Runs the program of `location`, given `args`, as a controllable session named `name`, which is
-/// the launcher's process ID when it is not given. Returns the program's exit status.
+/// Runs the program of `location`, given `args`, as a controllable session, in the directory
+/// `cwd` or else the one the launcher runs in. The session is named `name`, or after that
+/// directory when it is not given. Returns the program's exit status.
+///
+/// A launcher given a name leaves its error in the error file of that name when it fails, and
+/// removes the one an earlier launcher of the name left.
 ///
 /// # Errors
 ///
-/// Fails inside a cage, without a runtime directory, for a name that is not valid, and when the
-/// session cannot be hosted.
+/// Fails inside a cage, without a runtime directory, for a name that is not valid, when the
+/// directory cannot be entered, and when the session cannot be hosted.
 pub fn run_launch(
     name: Option<&str>,
+    cwd: Option<&Path>,
     record: Option<PathBuf>,
     location: SessionLocation,
     args: Vec<OsString>,
@@ -52,24 +60,83 @@ pub fn run_launch(
         "a cage has its own runtime directory, so its session could not be reached from the host",
     )?;
     let socket_dir = socket_directory("launch")?;
-    let name = session_name(
-        "launch",
-        &name.map_or_else(|| std::process::id().to_string(), str::to_owned),
-    )?;
-    let trampoline = env::current_exe().map_err(|error| {
-        Failure::new(format!(
-            "launch: cannot find the session-board executable: {error}"
-        ))
-    })?;
-    let directory = env::current_dir().map_err(|error| {
-        Failure::new(format!(
-            "launch: cannot read the current directory: {error}"
-        ))
-    })?;
+    let name = name.map(|name| session_name("launch", name)).transpose()?;
+    if let Some(name) = &name {
+        let _ = error_file::remove(&socket_dir, name);
+    }
 
-    let code = host::launch(LaunchOptions {
-        name,
-        socket_dir,
+    let hosted = host_session(&socket_dir, name.clone(), cwd, record, location, args);
+    match hosted {
+        Ok(code) => Ok(ExitCode::from(code)),
+        Err(error) => {
+            if let Some(name) = &name {
+                leave_error(&socket_dir, &ErrorReport::failed(name, error.to_string()));
+            }
+            Err(Failure::new(format!("launch: {error}")))
+        }
+    }
+}
+
+/// Why a launch failed, worded as the launcher reports it and as its error file gives it.
+#[derive(Debug, thiserror::Error)]
+enum LaunchFailure {
+    #[error("cannot change to directory {}: {source}", directory.display())]
+    ChangeDirectory {
+        directory: PathBuf,
+        source: io::Error,
+    },
+    #[error("cannot find the recording directory {}: {source}", directory.display())]
+    RecordingDirectory {
+        directory: PathBuf,
+        source: io::Error,
+    },
+    #[error("cannot find the session-board executable: {0}")]
+    Executable(io::Error),
+    #[error("cannot read the current directory: {0}")]
+    CurrentDirectory(io::Error),
+    #[error(transparent)]
+    Host(#[from] host::LaunchError),
+}
+
+/// Leaves `report` for whoever asked for the session. A failure to is ignored: there is nobody to
+/// tell, as standard error may be a closed terminal.
+fn leave_error(socket_dir: &SocketDirectory, report: &ErrorReport) {
+    let _ = socket_dir
+        .ensure()
+        .and_then(|()| error_file::write(socket_dir, report));
+}
+
+fn host_session(
+    socket_dir: &SocketDirectory,
+    name: Option<SessionName>,
+    cwd: Option<&Path>,
+    record: Option<PathBuf>,
+    location: SessionLocation,
+    args: Vec<OsString>,
+) -> Result<u8, LaunchFailure> {
+    // A relative recording directory is relative to where the launcher was run.
+    let record = record
+        .map(|directory| {
+            std::path::absolute(&directory)
+                .map_err(|source| LaunchFailure::RecordingDirectory { directory, source })
+        })
+        .transpose()?;
+    if let Some(directory) = cwd {
+        env::set_current_dir(directory).map_err(|source| LaunchFailure::ChangeDirectory {
+            directory: directory.to_owned(),
+            source,
+        })?;
+    }
+    let trampoline = env::current_exe().map_err(LaunchFailure::Executable)?;
+    let directory = env::current_dir().map_err(LaunchFailure::CurrentDirectory)?;
+    let naming = match name {
+        Some(name) => SessionNaming::Given(name),
+        None => SessionNaming::from_directory(&directory),
+    };
+
+    Ok(host::launch(LaunchOptions {
+        naming,
+        socket_dir: socket_dir.clone(),
         program: location.program().into(),
         args,
         trampoline,
@@ -77,9 +144,7 @@ pub fn run_launch(
         location,
         directory,
         session_host_pids: self_and_ancestors(std::process::id(), procfs::parent),
-    })
-    .map_err(|error| Failure::new(format!("launch: {error}")))?;
-    Ok(ExitCode::from(code))
+    })?)
 }
 
 /// Prints the running controllable sessions, or says that there are none.

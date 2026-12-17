@@ -112,6 +112,9 @@ pub enum Command {
         /// The session's name
         #[arg(long)]
         name: Option<String>,
+        /// The directory to start the program in
+        #[arg(long)]
+        cwd: Option<PathBuf>,
         #[arg(long, hide = true)]
         record: Option<PathBuf>,
         /// What the program is given verbatim: it starts at the first word that is not an option
@@ -554,6 +557,7 @@ mod tests {
             host,
             cage,
             name: name.map(str::to_owned),
+            cwd: None,
             record: None,
             args: os_strings(args),
         }
@@ -582,6 +586,7 @@ mod tests {
                 host: false,
                 cage: true,
                 name: None,
+                cwd: None,
                 record: Some(PathBuf::from("/tmp/rec")),
                 args: vec![],
             }
@@ -592,8 +597,32 @@ mod tests {
                 host: false,
                 cage: false,
                 name: None,
+                cwd: None,
                 record: Some(PathBuf::from("/tmp/rec")),
                 args: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn launch_takes_a_working_directory() {
+        let api = Some(PathBuf::from("/work/api"));
+        for words in [&["--cwd", "/work/api"][..], &["--cwd=/work/api"]] {
+            let Command::Launch { cwd, args, .. } = launch(words) else {
+                unreachable!("a launch command");
+            };
+
+            assert_eq!((cwd, args), (api.clone(), vec![]), "{words:?}");
+        }
+        assert_eq!(
+            launch(&["--cwd", "rel/dir with 'quotes'", "--name", "x", "-c"]),
+            Command::Launch {
+                host: false,
+                cage: false,
+                name: Some("x".to_owned()),
+                cwd: Some(PathBuf::from("rel/dir with 'quotes'")),
+                record: None,
+                args: os_strings(&["-c"]),
             }
         );
     }
@@ -672,11 +701,16 @@ mod tests {
         assert_usage_error(&["launch", "--name"]);
         assert_usage_error(&["launch", "--name", "a", "--name", "b"]);
         assert_usage_error(&["launch", "--record"]);
+        assert_usage_error(&["launch", "--cwd"]);
+        assert_usage_error(&["launch", "--cwd", "a", "--cwd", "b"]);
+        assert_usage_error(&["launch", "--cwd=a", "--cwd=b"]);
     }
 
     #[test]
     fn launch_knows_no_abbreviations() {
-        for word in ["--hos", "--ho", "--ca", "--nam", "--rec", "--he"] {
+        for word in [
+            "--hos", "--ho", "--ca", "--nam", "--rec", "--he", "--cw", "--cwdx",
+        ] {
             assert_eq!(
                 launch(&[word, "x"]),
                 launching(false, false, None, &[word, "x"]),

@@ -31,6 +31,7 @@ fn main() -> ExitCode {
         Command::Launch {
             host,
             name,
+            cwd,
             record,
             args,
             ..
@@ -42,6 +43,7 @@ fn main() -> ExitCode {
             };
             finish(session_host::run_launch(
                 name.as_deref(),
+                cwd.as_deref(),
                 record,
                 location,
                 args,

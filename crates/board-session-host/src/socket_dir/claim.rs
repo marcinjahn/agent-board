@@ -66,8 +66,26 @@ impl SocketDirectory {
     /// Returns [`ClaimError::Taken`] when another claim still holds the name after a short wait,
     /// and [`ClaimError::Io`] when the lock file cannot be opened or locked.
     pub fn claim(&self, name: &SessionName) -> Result<NameClaim, ClaimError> {
+        self.claim_within(name, CLAIM_PATIENCE)
+    }
+
+    /// Claims `name` as [`Self::claim`] does, but gives up at once when another claim holds it,
+    /// for a caller that has other names to try.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::claim`], without the wait.
+    pub fn claim_without_waiting(&self, name: &SessionName) -> Result<NameClaim, ClaimError> {
+        self.claim_within(name, Duration::ZERO)
+    }
+
+    fn claim_within(
+        &self,
+        name: &SessionName,
+        patience: Duration,
+    ) -> Result<NameClaim, ClaimError> {
         let path = self.lock_path(name);
-        match lock(&path, CLAIM_PATIENCE, || {}) {
+        match lock(&path, patience, || {}) {
             Ok(Some(claim)) => Ok(claim),
             Ok(None) => Err(ClaimError::Taken(name.clone())),
             Err(source) => Err(ClaimError::Io { path, source }),
@@ -184,6 +202,24 @@ mod tests {
         assert!(matches!(second, Err(ClaimError::Taken(taken)) if taken == name()));
         assert!(started.elapsed() >= CLAIM_PATIENCE);
         assert!(directory.lock_path(&name()).exists());
+    }
+
+    #[test]
+    fn a_claim_that_does_not_wait_gives_up_at_once_on_a_name_that_is_held() {
+        let runtime = tempfile::tempdir().unwrap();
+        let directory = directory_in(runtime.path());
+        let _claim = directory.claim(&name()).unwrap();
+        let started = Instant::now();
+
+        let second = directory.claim_without_waiting(&name());
+
+        assert!(matches!(second, Err(ClaimError::Taken(taken)) if taken == name()));
+        assert!(started.elapsed() < CLAIM_PATIENCE);
+        assert!(
+            directory
+                .claim_without_waiting(&"free".parse().unwrap())
+                .is_ok()
+        );
     }
 
     #[test]

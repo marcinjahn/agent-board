@@ -11,8 +11,10 @@ use std::str::FromStr;
 use tokio::net::UnixStream;
 
 mod claim;
+mod naming;
 
 pub use claim::{ClaimError, NameClaim};
+pub use naming::SessionNaming;
 
 /// Overrides `XDG_RUNTIME_DIR` as the directory that holds the control sockets' directory.
 pub const RUNTIME_DIR_VARIABLE: &str = "SESSION_BOARD_RUNTIME_DIR";

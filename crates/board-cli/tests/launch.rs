@@ -356,7 +356,11 @@ fn launch_is_refused_without_a_terminal() {
         &output,
         "launch: needs a terminal on its standard input and output",
     );
-    assert!(!sandbox.socket_dir().exists());
+    let files: Vec<_> = fs::read_dir(sandbox.socket_dir())
+        .expect("the directory of the error file")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert_eq!(files, ["detached.error"]);
     assert!(!sandbox.a_default_stand_in_ran());
 }
 
