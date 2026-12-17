@@ -60,6 +60,9 @@ pub(super) enum Delivery {
 
 pub(super) struct Viewers {
     launching: Option<Launching>,
+    /// The launching terminal after it let go: no longer a viewer, but still the session host's
+    /// terminal.
+    let_go: Option<TerminalLink>,
     connections: BTreeMap<ViewerId, Connection>,
     next: u64,
 }
@@ -71,6 +74,7 @@ impl Viewers {
                 link,
                 size: Some(size),
             }),
+            let_go: None,
             connections: BTreeMap::new(),
             next: LAUNCHING.0 + 1,
         }
@@ -86,6 +90,21 @@ impl Viewers {
 
     pub(super) fn take_launching(&mut self) -> Option<TerminalLink> {
         self.launching.take().map(|launching| launching.link)
+    }
+
+    /// Makes the launching terminal let go: it stops being a viewer, but its link stays, for its
+    /// input to be read, and is given here.
+    pub(super) fn let_go_launching(&mut self) -> Option<&TerminalLink> {
+        let link = self.take_launching()?;
+        Some(&*self.let_go.insert(link))
+    }
+
+    pub(super) fn let_go_mut(&mut self) -> Option<&mut TerminalLink> {
+        self.let_go.as_mut()
+    }
+
+    pub(super) fn take_let_go(&mut self) -> Option<TerminalLink> {
+        self.let_go.take()
     }
 
     /// Remembers the launching terminal's size, if it is still attached.
@@ -147,6 +166,32 @@ impl Viewers {
         if let Some(connection) = self.connections.remove(&id) {
             connection.queue.discard();
         }
+    }
+
+    /// The kind of viewer connection `id` is; `None` for a connection that has not joined.
+    pub(super) fn kind(&self, id: ViewerId) -> Option<ViewerKind> {
+        Some(self.connections.get(&id)?.viewer.as_ref()?.kind)
+    }
+
+    /// Removes connection `id` at once, and queues `message`, if any, as the last thing it is sent
+    /// before it ends. Nobody waits for it to be written.
+    pub(super) fn let_go(&mut self, id: ViewerId, message: Option<Message>) {
+        if let Some(connection) = self.connections.remove(&id) {
+            drop(connection.close_after(message));
+        }
+    }
+
+    /// Removes every desktop viewer that is a connection, and gives them.
+    pub(super) fn take_desktop_connections(&mut self) -> Vec<Connection> {
+        self.connections
+            .extract_if(.., |_, connection| {
+                connection
+                    .viewer
+                    .as_ref()
+                    .is_some_and(|viewer| viewer.kind == ViewerKind::Desktop)
+            })
+            .map(|(_, connection)| connection)
+            .collect()
     }
 
     /// Removes every connection, joined or not, and gives them.
@@ -469,5 +514,84 @@ mod tests {
                 Message::Exit { exit_code: 3 }
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn letting_go_of_the_desktop_viewers_leaves_every_other_connection() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let (first, second, browser, waiting) = (
+            ViewerQueue::new(),
+            ViewerQueue::new(),
+            ViewerQueue::new(),
+            ViewerQueue::new(),
+        );
+        let first_id = connect(&mut viewers, &first);
+        let browser_id = connect(&mut viewers, &browser);
+        let second_id = connect(&mut viewers, &second);
+        connect(&mut viewers, &waiting);
+        viewers.join(first_id, ViewerKind::Desktop);
+        viewers.join(browser_id, ViewerKind::Browser);
+        viewers.join(second_id, ViewerKind::Desktop);
+
+        let desktop = viewers.take_desktop_connections();
+
+        assert_eq!(desktop.len(), 2);
+        assert_eq!(
+            viewers.info(),
+            [
+                info(0, ViewerKind::Desktop, true),
+                info(browser_id.0, ViewerKind::Browser, false),
+            ]
+        );
+        assert_eq!(viewers.kind(browser_id), Some(ViewerKind::Browser));
+        assert_eq!(viewers.kind(first_id), None);
+        let writers: Vec<_> = desktop
+            .into_iter()
+            .map(|connection| {
+                connection.close_after(Some(Message::Detached { desktop_viewers: 3 }))
+            })
+            .collect();
+        assert_eq!(writers.len(), 2);
+        let detached = [Message::Detached { desktop_viewers: 3 }];
+        assert_eq!(drain(&first).await, detached);
+        assert_eq!(drain(&second).await, detached);
+        assert_eq!(viewers.broadcast(&Message::Output(b"x".to_vec())), []);
+        assert_eq!(drain(&browser).await, [Message::Output(b"x".to_vec())]);
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_is_let_go_gets_its_last_message_and_nothing_after() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::new();
+        let id = connect(&mut viewers, &queue);
+        queue.push(Message::Output(b"first".to_vec()));
+
+        viewers.let_go(id, None);
+
+        assert_eq!(viewers.send(id, Message::Resync), Delivery::Gone);
+        assert_eq!(drain(&queue).await, [Message::Output(b"first".to_vec())]);
+    }
+
+    #[tokio::test]
+    async fn the_launching_terminal_that_let_go_is_no_viewer_but_keeps_its_link() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let desktop = connect(&mut viewers, &ViewerQueue::new());
+        viewers.join(desktop, ViewerKind::Desktop);
+
+        assert!(viewers.let_go_launching().is_some());
+
+        assert_eq!(
+            viewers.info(),
+            [info(desktop.0, ViewerKind::Desktop, false)]
+        );
+        assert!(viewers.launching().is_none());
+        assert!(viewers.let_go_mut().is_some());
+        assert!(viewers.let_go_launching().is_none());
+        assert!(viewers.take_launching().is_none());
+        assert!(viewers.take_let_go().is_some());
+        assert!(viewers.let_go_mut().is_none());
     }
 }

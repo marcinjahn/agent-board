@@ -1,11 +1,12 @@
 //! Connections on the control socket: the handshake, and serving each role on behalf of the
 //! session's event loop.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -31,6 +32,15 @@ pub(super) enum Request {
         id: ViewerId,
         size: Size,
     },
+    /// A viewer's whole message for the message box.
+    Message {
+        id: ViewerId,
+        text: String,
+    },
+    /// A control connection asks the session to let go of its desktop viewers.
+    Detach {
+        id: ViewerId,
+    },
     Closed {
         id: ViewerId,
     },
@@ -43,6 +53,10 @@ pub(super) enum Served {
     DesktopViewer,
     /// Stays connected, and becomes a browser viewer when it sends `Join`.
     Server,
+    /// Is told about the session and then closed.
+    Listing,
+    /// Is told about the session, then makes requests of it until it closes.
+    Detach,
 }
 
 /// A connection that completed its handshake in a role the session serves.
@@ -91,6 +105,8 @@ async fn serve(mut stream: UnixStream, endpoints: Endpoints) {
     match opened.peer.role {
         Role::DesktopViewer => serve_role(stream, endpoints, Served::DesktopViewer).await,
         Role::Server => serve_role(stream, endpoints, Served::Server).await,
+        Role::Listing => serve_role(stream, endpoints, Served::Listing).await,
+        Role::Detach => serve_role(stream, endpoints, Served::Detach).await,
         _ => refuse_role(&mut stream).await,
     }
 }
@@ -107,7 +123,8 @@ async fn refuse_role(stream: &mut UnixStream) {
 async fn serve_role(stream: UnixStream, endpoints: Endpoints, role: Served) {
     let (mut reader, writer) = stream.into_split();
     let queue = ViewerQueue::new();
-    let writer = tokio::spawn(write_queued(writer, queue.clone()));
+    let drained = Arc::new(Notify::new());
+    let writer = tokio::spawn(write_queued(writer, queue.clone(), Arc::clone(&drained)));
     let (reply, opened) = oneshot::channel();
     let opening = Opening {
         role,
@@ -127,18 +144,28 @@ async fn serve_role(stream: UnixStream, endpoints: Endpoints, role: Served) {
         return;
     };
 
+    // The connection ends once the session has closed it and everything queued is written,
+    // without waiting for the peer to close its end.
     let mut viewing = role == Served::DesktopViewer;
     loop {
-        let request = match protocol::read_message(&mut reader).await {
+        let message = tokio::select! {
+            message = protocol::read_message(&mut reader) => message,
+            () = drained.notified() => break,
+        };
+        let request = match message {
             Ok(Some(Message::Input(bytes))) if viewing => {
                 let _ = endpoints.input.send(bytes);
                 continue;
             }
             Ok(Some(Message::ViewerSize(size))) if viewing => Request::ViewerSize { id, size },
-            Ok(Some(Message::Join)) if !viewing => {
+            Ok(Some(Message::Message { text })) if viewing && role == Served::Server => {
+                Request::Message { id, text }
+            }
+            Ok(Some(Message::Join)) if role == Served::Server && !viewing => {
                 viewing = true;
                 Request::Join { id }
             }
+            Ok(Some(Message::Detach)) if role == Served::Detach => Request::Detach { id },
             Ok(Some(_)) => continue,
             Ok(None) | Err(_) => break,
         };
@@ -149,9 +176,9 @@ async fn serve_role(stream: UnixStream, endpoints: Endpoints, role: Served) {
     let _ = endpoints.requests.send(Request::Closed { id }).await;
 }
 
-/// Writes what the session queues for the connection, until the queue is closed and drained. A
-/// connection that cannot be written to takes nothing more.
-async fn write_queued(mut writer: OwnedWriteHalf, queue: ViewerQueue) {
+/// Writes what the session queues for the connection, until the queue is closed and drained, and
+/// then notifies `drained`. A connection that cannot be written to takes nothing more.
+async fn write_queued(mut writer: OwnedWriteHalf, queue: ViewerQueue, drained: Arc<Notify>) {
     while let Some(message) = queue.pop().await {
         if protocol::write_message(&mut writer, &message)
             .await
@@ -161,6 +188,7 @@ async fn write_queued(mut writer: OwnedWriteHalf, queue: ViewerQueue) {
             return;
         }
     }
+    drained.notify_one();
 }
 
 #[cfg(test)]
@@ -208,7 +236,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_role_that_is_not_served_is_refused_and_the_connection_closed() {
-        for role in [Role::Listing, Role::Detach, Role::Unknown] {
+        for role in [Role::Unknown, Role::SessionHost] {
             let mut served = start();
 
             protocol::open(&mut served.peer, &Hello::new(role))
@@ -235,6 +263,8 @@ mod tests {
         for (role, served_as) in [
             (Role::DesktopViewer, Served::DesktopViewer),
             (Role::Server, Served::Server),
+            (Role::Listing, Served::Listing),
+            (Role::Detach, Served::Detach),
         ] {
             let mut served = start();
             protocol::open(&mut served.peer, &Hello::new(role))
@@ -302,6 +332,91 @@ mod tests {
         served.serving.await.unwrap();
         assert_eq!(served.input.recv().await, Some(b"late".to_vec()));
         assert_eq!(served.input.recv().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_browser_viewers_message_for_the_message_box_is_a_request() {
+        for (role, browser) in [(Role::DesktopViewer, false), (Role::Server, true)] {
+            let mut served = start();
+            open(&mut served, role, 3, Message::Size(SIZE)).await;
+
+            send(
+                &mut served.peer,
+                Message::Message {
+                    text: "early".to_owned(),
+                },
+            )
+            .await;
+            if browser {
+                send(&mut served.peer, Message::Join).await;
+            }
+            send(
+                &mut served.peer,
+                Message::Message {
+                    text: "hello".to_owned(),
+                },
+            )
+            .await;
+            drop(served.peer);
+
+            let mut texts = Vec::new();
+            while let Some(request) = served.requests.recv().await {
+                if let Request::Message { id, text } = request {
+                    assert_eq!(id, ViewerId(3));
+                    texts.push(text);
+                }
+            }
+            let expected: &[&str] = if browser { &["hello"] } else { &[] };
+            assert_eq!(texts, expected, "{role:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_detach_connection_can_ask_to_detach() {
+        for (role, detaches) in [
+            (Role::Detach, true),
+            (Role::DesktopViewer, false),
+            (Role::Server, false),
+            (Role::Listing, false),
+        ] {
+            let mut served = start();
+            open(&mut served, role, 5, Message::Size(SIZE)).await;
+
+            send(&mut served.peer, Message::Detach).await;
+            send(&mut served.peer, Message::Detach).await;
+            drop(served.peer);
+
+            let mut asked = 0;
+            while let Some(request) = served.requests.recv().await {
+                if let Request::Detach { id } = request {
+                    assert_eq!(id, ViewerId(5));
+                    asked += 1;
+                }
+            }
+            assert_eq!(asked, if detaches { 2 } else { 0 }, "{role:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_ends_once_its_queue_is_written_out_even_if_the_peer_stays() {
+        let mut served = start();
+        let queue = open(&mut served, Role::Listing, 1, Message::Size(SIZE)).await;
+
+        queue.close();
+
+        served.serving.await.unwrap();
+        assert!(matches!(
+            served.requests.recv().await,
+            Some(Request::Closed { id: ViewerId(1) })
+        ));
+        assert_eq!(
+            protocol::read_message(&mut served.peer).await.unwrap(),
+            Some(Message::Size(SIZE))
+        );
+        assert_eq!(
+            protocol::read_message(&mut served.peer).await.unwrap(),
+            None
+        );
     }
 
     #[tokio::test]

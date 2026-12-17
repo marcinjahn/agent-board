@@ -9,6 +9,7 @@ mod connection;
 mod control_socket;
 mod exit;
 mod master;
+mod message_box;
 #[cfg_attr(
     not(test),
     expect(

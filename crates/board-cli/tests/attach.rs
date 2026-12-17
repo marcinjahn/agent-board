@@ -332,6 +332,179 @@ async fn every_connection_is_told_about_the_session_first_and_a_server_joins_as_
     terminal.wait_for(b"typed");
 }
 
+/// Reads from `stream` until the session host has closed it, and gives every message.
+async fn read_to_end(stream: &mut UnixStream) -> Vec<Message> {
+    let mut messages = Vec::new();
+    loop {
+        let read = tokio::time::timeout(PATIENCE, protocol::read_message(stream))
+            .await
+            .expect("the connection ends in time")
+            .expect("a readable message");
+        match read {
+            Some(message) => messages.push(message),
+            None => return messages,
+        }
+    }
+}
+
+/// Joins a server connection to the session as a browser viewer, past its catch-up.
+async fn join_as_browser(sandbox: &Sandbox, name: &str) -> UnixStream {
+    let mut server = connect(sandbox, name, Role::Server).await;
+    session_info(&mut server).await;
+    protocol::write_message(&mut server, &Message::Join)
+        .await
+        .expect("the join is sent");
+    assert!(matches!(next_message(&mut server).await, Message::Size(_)));
+    assert!(matches!(
+        next_message(&mut server).await,
+        Message::Snapshot(_)
+    ));
+    server
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_listing_connection_is_told_about_the_session_and_closed() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let (_terminal, mut launcher) = launch_recording_program(&sandbox, "listed", reports.path());
+
+    let mut listing = connect(&sandbox, "listed", Role::Listing).await;
+    let info = session_info(&mut listing).await;
+
+    assert_eq!(info.name, "listed");
+    assert_eq!(
+        info.viewers,
+        [ViewerInfo {
+            id: 0,
+            kind: ViewerKind::Desktop,
+            launching: true,
+        }]
+    );
+    assert_eq!(read_to_end(&mut listing).await, []);
+    let mut viewer = connect(&sandbox, "listed", Role::DesktopViewer).await;
+    session_info(&mut viewer).await;
+    protocol::write_message(&mut viewer, &Message::Input(b"quit\r".to_vec()))
+        .await
+        .expect("the input is sent");
+    assert_eq!(launcher.wait().code(), Some(5));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn detaching_lets_go_of_every_desktop_viewer_and_the_session_carries_on() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    sandbox.stand_in("claude", RECORDING_PROGRAM);
+    let terminal = Terminal::new(LAUNCH_SIZE);
+    let cooked = terminal.termios();
+    let mut launcher = sandbox.start(
+        &terminal,
+        launch_args("let-go", &[path_arg(reports.path())]),
+    );
+    terminal.wait_for(b"READY");
+    let raw = terminal.termios();
+    let mut desktop = connect(&sandbox, "let-go", Role::DesktopViewer).await;
+    session_info(&mut desktop).await;
+    let mut browser = join_as_browser(&sandbox, "let-go").await;
+
+    let mut control = connect(&sandbox, "let-go", Role::Detach).await;
+    let info = session_info(&mut control).await;
+    protocol::write_message(&mut control, &Message::Detach)
+        .await
+        .expect("the request is sent");
+
+    let desktop_viewers = [
+        ViewerInfo {
+            id: 0,
+            kind: ViewerKind::Desktop,
+            launching: true,
+        },
+        ViewerInfo {
+            id: 1,
+            kind: ViewerKind::Desktop,
+            launching: false,
+        },
+        ViewerInfo {
+            id: 2,
+            kind: ViewerKind::Browser,
+            launching: false,
+        },
+    ];
+    assert_eq!(info.viewers, desktop_viewers);
+    let detached = Message::Detached { desktop_viewers: 2 };
+    assert_eq!(next_message(&mut control).await, detached);
+    assert_eq!(read_to_end(&mut desktop).await.last(), Some(&detached));
+    terminal
+        .wait_for(b"session-board: this terminal has let go of session let-go, which carries on.");
+    terminal.wait_for(b"Rejoin it with: session-board attach let-go. You can close this terminal.");
+    assert_same_settings(&raw, &terminal.termios());
+
+    // What the launching terminal is typed no longer reaches the program, and what the program
+    // shows no longer reaches the launching terminal.
+    let shown = terminal.output().len();
+    terminal.write(b"typed in the terminal that let go\r");
+    protocol::write_message(
+        &mut browser,
+        &Message::Message {
+            text: "from the browser".to_owned(),
+        },
+    )
+    .await
+    .expect("the message is sent");
+    wait_for_line(
+        &reports.path().join("input"),
+        "\x1b[200~from the browser\x1b[201~",
+    );
+    wait_for_output(&mut browser, b"from the browser").await;
+    assert_eq!(terminal.output().len(), shown);
+
+    let mut rejoined = connect(&sandbox, "let-go", Role::DesktopViewer).await;
+    let rejoined_info = session_info(&mut rejoined).await;
+    assert_eq!(rejoined_info.viewers.len(), 1);
+    assert_eq!(rejoined_info.viewers[0].kind, ViewerKind::Browser);
+    protocol::write_message(&mut rejoined, &Message::Input(b"quit\r".to_vec()))
+        .await
+        .expect("the input is sent");
+    assert_eq!(launcher.wait().code(), Some(5));
+    let input = fs::read_to_string(reports.path().join("input")).expect("the program's input");
+    assert!(
+        !input.contains("typed in the terminal that let go"),
+        "{input:?}"
+    );
+    assert_same_settings(&cooked, &terminal.termios());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_browser_viewers_message_reaches_the_program_as_one_paste_and_enter() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let (_terminal, mut launcher) = launch_recording_program(&sandbox, "boxed", reports.path());
+    let mut desktop = connect(&sandbox, "boxed", Role::DesktopViewer).await;
+    session_info(&mut desktop).await;
+    let mut browser = join_as_browser(&sandbox, "boxed").await;
+
+    for text in ["ignored: a desktop viewer's", "hel\x1b[201~lo"] {
+        let message = Message::Message {
+            text: text.to_owned(),
+        };
+        let sender = if text.starts_with("ignored") {
+            &mut desktop
+        } else {
+            &mut browser
+        };
+        protocol::write_message(sender, &message)
+            .await
+            .expect("the message is sent");
+    }
+    wait_for_line(&reports.path().join("input"), "\x1b[200~hello\x1b[201~");
+
+    protocol::write_message(&mut desktop, &Message::Input(b"quit\r".to_vec()))
+        .await
+        .expect("the input is sent");
+    assert_eq!(launcher.wait().code(), Some(5));
+    let input = fs::read_to_string(reports.path().join("input")).expect("the program's input");
+    assert_eq!(input, "\x1b[200~hello\x1b[201~\nquit\n");
+}
+
 #[test]
 fn attach_refuses_an_unknown_session_and_inside_a_cage() {
     let sandbox = Sandbox::new();

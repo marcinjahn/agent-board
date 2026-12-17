@@ -14,11 +14,12 @@ use std::time::Duration;
 use tokio::process::Child;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::mpsc;
-use tokio::time::{Instant, Sleep};
+use tokio::time::{Instant, Sleep, timeout};
 
 use super::connection::{Opening, Request, Served};
 use super::exit;
 use super::master::Master;
+use super::message_box;
 use super::sizing;
 use super::viewers::{Connection, Delivery, ViewerId, Viewers};
 use crate::Size;
@@ -199,11 +200,13 @@ impl<'fd> Session<'fd> {
             output = next_output(&self.master, &mut self.buffer, room), if self.master_open => {
                 self.on_master_output(output).await
             }
-            event = launching_terminal_event(&mut self.viewers) => {
-                self.on_terminal_event(event).await;
+            event = terminal_event(&mut self.viewers) => {
+                if let Some(event) = event {
+                    self.on_terminal_event(event).await;
+                }
                 None
             }
-            Some(request) = self.requests.recv() => self.on_request(request),
+            Some(request) = self.requests.recv() => self.on_request(request).await,
             status = self.child.wait(), if self.exited.is_none() => self.on_exit(status),
             () = elapsed(&mut self.quiet) => self.exited.map(Ending::Exited),
             () = elapsed(&mut self.nudge) => {
@@ -328,7 +331,7 @@ impl<'fd> Session<'fd> {
         }
     }
 
-    fn on_request(&mut self, request: Request) -> Option<Ending> {
+    async fn on_request(&mut self, request: Request) -> Option<Ending> {
         let handled = match request {
             Request::Open(opening) => self.open(opening),
             Request::Join { id } => self.join(id, ViewerKind::Browser),
@@ -336,6 +339,14 @@ impl<'fd> Session<'fd> {
                 Some(ViewerKind::Desktop) => self.set_size(size),
                 Some(ViewerKind::Browser) | None => Ok(()),
             },
+            Request::Message { id, text } => {
+                self.on_message(id, &text);
+                Ok(())
+            }
+            Request::Detach { id } => {
+                self.detach(id).await;
+                Ok(())
+            }
             Request::Closed { id } => {
                 self.viewers.remove(id);
                 Ok(())
@@ -362,7 +373,53 @@ impl<'fd> Session<'fd> {
         self.viewers.send(id, Message::SessionInfo(info));
         match role {
             Served::DesktopViewer => self.join(id, ViewerKind::Desktop),
-            Served::Server => Ok(()),
+            Served::Listing => {
+                self.viewers.let_go(id, None);
+                Ok(())
+            }
+            Served::Server | Served::Detach => Ok(()),
+        }
+    }
+
+    /// Delivers a browser viewer's message to the program as one paste, followed by Enter.
+    fn on_message(&self, id: ViewerId, text: &str) {
+        if self.viewers.kind(id) != Some(ViewerKind::Browser) {
+            return;
+        }
+        let input = message_box::encode(
+            text,
+            self.ledger.bracketed_paste(),
+            self.ledger.kitty_flags(),
+        );
+        let _ = self.input.send(input);
+    }
+
+    /// Lets go of every desktop viewer, the launching terminal included, and tells the connection
+    /// that asked how many there were. The session carries on.
+    async fn detach(&mut self, id: ViewerId) {
+        let connections = self.viewers.take_desktop_connections();
+        let launching = self.viewers.launching().is_some();
+        let count = connections.len() + usize::from(launching);
+        let detached = Message::Detached {
+            desktop_viewers: u32::try_from(count).unwrap_or(u32::MAX),
+        };
+        for connection in connections {
+            // The writer ends by itself once it has written the message.
+            drop(connection.close_after(Some(detached.clone())));
+        }
+        if launching {
+            self.let_go_launching_terminal().await;
+        }
+        self.viewers.send(id, detached);
+    }
+
+    /// Stops the session serving the launching terminal and tells it so. It stays the session
+    /// host's terminal in raw mode, so that no key typed there can signal or suspend the session
+    /// host; what is typed is read and thrown away.
+    async fn let_go_launching_terminal(&mut self) {
+        let farewell = farewell(&self.ledger.reset(), &self.identity.name);
+        if let Some(link) = self.viewers.let_go_launching() {
+            let _ = timeout(RELEASE_TIMEOUT, link.write(farewell)).await;
         }
     }
 
@@ -437,6 +494,8 @@ impl<'fd> Session<'fd> {
         let launching = async {
             if let Some(link) = self.viewers.take_launching() {
                 release_terminal(link, self.ledger.reset()).await;
+            } else if let Some(link) = self.viewers.take_let_go() {
+                release_terminal(link, Vec::new()).await;
             }
         };
         tokio::join!(connections, launching);
@@ -445,6 +504,20 @@ impl<'fd> Session<'fd> {
             let _ = recorder.end(ending.exit_code());
         }
     }
+}
+
+/// What the launching terminal is written when it lets go: the reset of the modes the program
+/// switched on, and how to rejoin.
+fn farewell(reset: &[u8], name: &SessionName) -> Vec<u8> {
+    let mut farewell = reset.to_vec();
+    farewell.extend_from_slice(
+        format!(
+            "\r\nsession-board: this terminal has let go of session {name}, which carries on. \
+             Rejoin it with: session-board attach {name}. You can close this terminal.\r\n"
+        )
+        .as_bytes(),
+    );
+    farewell
 }
 
 fn terminated(kind: SignalKind) -> Ending {
@@ -499,9 +572,17 @@ async fn next_output(
     }
 }
 
-async fn launching_terminal_event(viewers: &mut Viewers) -> TerminalEvent {
-    match viewers.launching_mut() {
-        Some(link) => link.event().await,
+/// The next event of the launching terminal, while it is a viewer. What is typed in it after it let
+/// go is read and thrown away, and its hang-up is of no consequence: both give `None`.
+async fn terminal_event(viewers: &mut Viewers) -> Option<TerminalEvent> {
+    if let Some(link) = viewers.launching_mut() {
+        return Some(link.event().await);
+    }
+    match viewers.let_go_mut() {
+        Some(link) => {
+            let _ = link.event().await;
+            None
+        }
         None => future::pending().await,
     }
 }
@@ -516,6 +597,17 @@ async fn elapsed(timer: &mut Option<Pin<Box<Sleep>>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_farewell_resets_the_terminal_and_tells_how_to_rejoin() {
+        let name: SessionName = "api".parse().unwrap();
+
+        assert_eq!(
+            String::from_utf8(farewell(b"\x1b[?2004l", &name)).unwrap(),
+            "\x1b[?2004l\r\nsession-board: this terminal has let go of session api, which carries on. \
+             Rejoin it with: session-board attach api. You can close this terminal.\r\n"
+        );
+    }
 
     #[test]
     fn the_session_information_holds_the_identity_the_size_and_the_viewers() {
