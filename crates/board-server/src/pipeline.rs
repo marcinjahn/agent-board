@@ -1,6 +1,7 @@
 //! What every request goes through, in this order and for unknown paths too: the body is read, and
 //! its input is taken from the query of a GET or the JSON of a POST or PATCH; then the `Host`
-//! guard; then the fixed pages; then the route table; then a 404.
+//! guard; then the fixed pages; then the route table; then a 404. A request to open a session's
+//! terminal is handed over before all of that, and checks the `Host` itself.
 
 use std::sync::Arc;
 
@@ -19,8 +20,9 @@ use crate::assets;
 use crate::error::{Error, chain};
 use crate::handlers;
 use crate::python;
-use crate::routes::Route;
+use crate::routes::{Route, terminal_session};
 use crate::state::AppState;
+use crate::terminal;
 
 /// The largest request body that is read. The board's requests are small JSON objects.
 pub(crate) const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
@@ -67,7 +69,13 @@ impl IntoResponse for Reply {
 
 /// Answers every request of the board.
 pub(crate) async fn handle(State(app): State<Arc<AppState>>, request: Request) -> Response {
-    let (parts, body) = request.into_parts();
+    let (mut parts, body) = request.into_parts();
+    if let Some(sid) = terminal_session(&parts.method, parts.uri.path()) {
+        return match terminal::open(&app, &mut parts, &sid).await {
+            Ok(upgraded) => upgraded,
+            Err(error) => failure(&parts, &error).into_response(),
+        };
+    }
     let reply = match respond(&app, &parts, body).await {
         Ok(reply) => reply,
         Err(error) => failure(&parts, &error),
@@ -190,7 +198,7 @@ fn json_input(headers: &HeaderMap, raw: &Bytes) -> Result<Fields, Error> {
 /// A page on another site can reach this port under its own host name (DNS rebinding), so only
 /// the loopback names of this machine and the addresses and host names the configuration lists
 /// are served.
-fn check_host(headers: &HeaderMap, config: &Config) -> Result<(), Error> {
+pub(crate) fn check_host(headers: &HeaderMap, config: &Config) -> Result<(), Error> {
     let host = headers.get(HOST).map(HeaderValue::as_bytes);
     if host.is_some_and(|host| config.listen.accepts_host(host, config.port)) {
         Ok(())

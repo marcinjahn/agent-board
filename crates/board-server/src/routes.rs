@@ -21,7 +21,7 @@ use board_core::id::is_valid_id;
 pub(crate) struct Id(String);
 
 impl Id {
-    fn parse(segment: &str) -> Option<Self> {
+    pub fn parse(segment: &str) -> Option<Self> {
         is_valid_id(segment).then(|| Self(segment.to_owned()))
     }
 
@@ -145,6 +145,24 @@ impl LockedRoute {
     }
 }
 
+/// The session whose terminal `GET /api/sessions/<sid>/terminal` opens, for the method and the
+/// raw path as [`Route::parse`] takes them. That path is no [`Route`]: its reply is a WebSocket,
+/// not JSON. `None` for any other request, and for an invalid session id, which then gets the
+/// 404 of an unknown path.
+pub(crate) fn terminal_session(method: &Method, path: &str) -> Option<Id> {
+    if method != Method::GET {
+        return None;
+    }
+    match path
+        .strip_prefix("/api/sessions/")?
+        .split('/')
+        .collect::<Vec<_>>()[..]
+    {
+        [sid, "terminal"] => Id::parse(sid),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +198,29 @@ mod tests {
             parse(&Method::POST, "/api/sessions/s/watchers/w.1/ended"),
             Some(Route::Locked(LockedRoute::WatcherEnded(id("s"), id("w.1"))))
         );
+    }
+
+    #[test]
+    fn the_terminal_of_a_session_is_a_get_and_no_route() {
+        assert_eq!(
+            terminal_session(&Method::GET, "/api/sessions/s.1/terminal"),
+            Some(id("s.1"))
+        );
+        assert_eq!(parse(&Method::GET, "/api/sessions/s.1/terminal"), None);
+        for (method, path) in [
+            (Method::POST, "/api/sessions/s/terminal"),
+            (Method::PATCH, "/api/sessions/s/terminal"),
+            (Method::GET, "/api/sessions/s%20x/terminal"),
+            (Method::GET, "/api/sessions//terminal"),
+            (Method::GET, "/api/sessions/s/terminal/"),
+            (Method::GET, "/api/sessions/s/terminal/x"),
+            (Method::GET, "/api/sessions/s"),
+            (Method::GET, "/api/sessions/terminal"),
+            (Method::GET, "/api/session/s/terminal"),
+            (Method::GET, "/API/sessions/s/terminal"),
+        ] {
+            assert_eq!(terminal_session(&method, path), None, "{method} {path}");
+        }
     }
 
     #[test]

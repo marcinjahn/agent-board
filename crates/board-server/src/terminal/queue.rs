@@ -88,11 +88,6 @@ impl PageQueue {
         Pushed::Queued
     }
 
-    /// Drops what is queued; the queue keeps taking items.
-    pub(super) fn clear(&self) {
-        self.state().clear();
-    }
-
     /// Accepts no more items; what is queued can still be taken.
     pub(super) fn close(&self) {
         self.state().closed = true;
@@ -247,20 +242,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn clear_drops_what_is_queued_and_keeps_the_queue_open() {
-        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
-        queue.push(bytes(10));
-        queue.push(frame());
-
-        queue.clear();
-
-        assert!(is_empty(&queue));
-        assert_eq!(len_bytes(&queue), 0);
-        assert_eq!(queue.push(bytes(2)), Pushed::Queued);
-        assert_eq!(queue.next().await, Some(bytes(2)));
-    }
-
-    #[tokio::test(flavor = "current_thread")]
     async fn close_lets_the_queue_drain_and_then_ends_it() {
         let queue = PageQueue::new(PAGE_QUEUE_BYTES);
         queue.push(bytes(1));
@@ -272,16 +253,6 @@ mod tests {
         assert_eq!(queue.next().await, Some(bytes(2)));
         assert_eq!(queue.next().await, None);
         assert_eq!(queue.next().await, None);
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_closed_queue_stays_closed_after_a_clear() {
-        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
-        queue.close();
-        queue.clear();
-
-        assert_eq!(queue.push(bytes(1)), Pushed::Closed);
-        assert_eq!(timeout(SOON, queue.next()).await, Ok(None));
     }
 
     #[tokio::test(flavor = "current_thread")]

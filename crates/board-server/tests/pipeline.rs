@@ -399,3 +399,78 @@ async fn a_body_past_the_limit_is_refused() {
         StatusCode::PAYLOAD_TOO_LARGE
     );
 }
+
+const TERMINAL: &str = "/api/sessions/s/terminal";
+
+fn terminal_request(origin: Option<&str>) -> axum::http::request::Builder {
+    let request = Harness::request_to(&format!("127.0.0.1:{PORT}"), Method::GET, TERMINAL);
+    match origin {
+        Some(origin) => request.header(header::ORIGIN, origin),
+        None => request,
+    }
+}
+
+#[tokio::test]
+async fn the_terminal_checks_the_host_then_the_origin_then_the_upgrade() {
+    let board = Harness::new();
+    let own_origin = format!("http://127.0.0.1:{PORT}");
+
+    let bad_host = board
+        .send(
+            Harness::request_to("evil.example", Method::GET, TERMINAL)
+                .header(header::ORIGIN, "http://evil.example")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(bad_host.status, StatusCode::FORBIDDEN);
+    assert_eq!(bad_host.error(), "open the board at http://127.0.0.1");
+
+    for origin in [
+        None,
+        Some("http://evil.example"),
+        Some("null"),
+        Some("https://127.0.0.1:47433"),
+        Some("http://127.0.0.1:47433/"),
+        Some("http://127.0.0.1"),
+    ] {
+        let reply = board
+            .send(terminal_request(origin).body(Body::empty()).unwrap())
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{origin:?}");
+        assert_eq!(reply.error(), "this page may not open the terminal");
+    }
+
+    let plain = board
+        .send(
+            terminal_request(Some(&own_origin))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(plain.status, StatusCode::BAD_REQUEST);
+    assert_eq!(plain.error(), "expected a WebSocket upgrade");
+}
+
+#[tokio::test]
+async fn the_terminal_path_is_only_a_get_with_a_valid_session_id() {
+    let board = Harness::new();
+    let own_origin = format!("http://127.0.0.1:{PORT}");
+
+    let invalid = board
+        .send(
+            Harness::request_to(
+                &format!("127.0.0.1:{PORT}"),
+                Method::GET,
+                "/api/sessions/s%20x/terminal",
+            )
+            .header(header::ORIGIN, own_origin)
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(invalid.status, StatusCode::NOT_FOUND);
+
+    let post = board.post(TERMINAL, &json!({})).await;
+    assert_eq!(post.status, StatusCode::NOT_FOUND);
+}
