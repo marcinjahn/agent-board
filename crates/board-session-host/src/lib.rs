@@ -3,6 +3,7 @@
 pub mod attach;
 pub mod client;
 pub mod detach;
+pub mod end;
 pub mod error_file;
 pub mod host;
 pub mod ledger;
