@@ -10,7 +10,7 @@ use crate::protocol::{self, Message, Role, SessionInfo};
 use crate::socket_dir::{SessionName, SocketDirectory};
 
 /// How long one session has to answer, from connecting to its session information.
-const SESSION_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) const SESSION_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {

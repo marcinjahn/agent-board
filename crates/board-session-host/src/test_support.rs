@@ -46,6 +46,31 @@ impl Fixture {
         drop(self.bind(name));
     }
 
+    /// Stands in for the session host of session `name`: holds its name, answers one connection
+    /// with `info`, then runs `until` and goes as a session host does, removing its socket and
+    /// giving up its name. Joining the handle returns what `until` returned.
+    pub fn serve_session<T: Send + 'static>(
+        &self,
+        name: &SessionName,
+        info: SessionInfo,
+        until: impl FnOnce() -> T + Send + 'static,
+    ) -> JoinHandle<T> {
+        let claim = self.dir.claim(name).unwrap();
+        let listener = self.bind(name);
+        let socket = self.dir.socket_path(name);
+        thread::spawn(move || {
+            Self::serve(listener, session_host_hello(), |stream| {
+                send_info(stream, info)
+            })
+            .join()
+            .unwrap();
+            let outcome = until();
+            std::fs::remove_file(socket).unwrap();
+            claim.release().unwrap();
+            outcome
+        })
+    }
+
     /// Serves one connection on `listener`: answers the handshake with `hello`, then hands the
     /// stream to `script`. Joining the handle surfaces a panic of the script.
     pub fn serve<Script, Done>(
