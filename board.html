@@ -1041,6 +1041,7 @@
       controlState: null,
       terminal: null,
       touch: null, // the finger dragging over the terminal
+      terminalButtonHeld: false, // a mouse button pressed on the scaled terminal is still down
       terminalEnded: null, // the sid whose terminal said it ended
       items: [],
       itemsBy: {},
@@ -2197,8 +2198,11 @@
 
     /* A finger dragged over the terminal becomes wheel events on its screen, which xterm.js scrolls
        by or reports to the program, as it does a mouse wheel. The terminal is scaled, so the
-       finger's distance is counted in the terminal's own pixels. */
+       finger's distance is counted in the terminal's own pixels. xterm.js's own touch handling
+       would scroll a second time, at the wrong cell when scaled, and cancels the touch, so a tap
+       would give no click; the touch events therefore stop at the frame. */
     function startTerminalTouch(e) {
+      e.stopPropagation();
       S.touch =
         e.touches.length === 1
           ? { x: e.touches[0].clientX, y: e.touches[0].clientY, pending: 0, travelled: 0 }
@@ -2206,6 +2210,7 @@
     }
 
     function moveTerminalTouch(e) {
+      e.stopPropagation();
       var t = S.terminal;
       var drag = S.touch;
       if (!t || !drag || e.touches.length !== 1) {
@@ -2222,15 +2227,19 @@
       e.preventDefault();
       drag.pending += up / t.scale;
       var screen = t.term.element.querySelector(".xterm-screen");
+      var point = unscaledPoint(t, touch.clientX, touch.clientY);
       while (Math.abs(drag.pending) >= TERMINAL_WHEEL_STEP) {
         var deltaY = drag.pending > 0 ? TERMINAL_WHEEL_STEP : -TERMINAL_WHEEL_STEP;
         drag.pending -= deltaY;
+        /* xterm.js scrolls by wheelDelta where the browser has it, and Chrome derives a constructed
+           event's from delta with the opposite sign to a real one's. */
         screen.dispatchEvent(
           new WheelEvent("wheel", {
             deltaY: deltaY,
             deltaMode: 0,
-            clientX: touch.clientX,
-            clientY: touch.clientY,
+            wheelDeltaY: -deltaY,
+            clientX: point.x,
+            clientY: point.y,
             bubbles: true,
             cancelable: true,
           }),
@@ -2241,11 +2250,62 @@
     /* A tap focuses the terminal, which opens the on-screen keyboard; a drag does not, and must
        not end in a click either. */
     function endTerminalTouch(e) {
+      e.stopPropagation();
       var drag = S.touch;
       S.touch = null;
       if (!drag) return;
       if (drag.travelled >= TERMINAL_TAP_SLOP) e.preventDefault();
       else if (e.type === "touchend" && S.terminal) S.terminal.term.focus();
+    }
+
+    /* Where a point on the scaled terminal lies on the unscaled one. */
+    function unscaledPoint(t, clientX, clientY) {
+      var r = t.term.element.querySelector(".xterm-screen").getBoundingClientRect();
+      return { x: r.left + (clientX - r.left) / t.scale, y: r.top + (clientY - r.top) / t.scale };
+    }
+
+    function unscalePointerEvent(e) {
+      if (!e.isTrusted) return;
+      var held = S.terminalButtonHeld && (e.type === "mousemove" || e.type === "mouseup");
+      if (e.type === "mouseup") S.terminalButtonHeld = false;
+      var t = S.terminal;
+      if (!t || t.scale >= 1) return;
+      if (!held && !t.term.element.contains(e.target)) return;
+      if (e.type === "mousedown") S.terminalButtonHeld = true;
+      e.stopImmediatePropagation();
+      var point = unscaledPoint(t, e.clientX, e.clientY);
+      var init = {
+        bubbles: e.bubbles,
+        cancelable: e.cancelable,
+        composed: e.composed,
+        view: e.view,
+        detail: e.detail,
+        screenX: e.screenX,
+        screenY: e.screenY,
+        clientX: point.x,
+        clientY: point.y,
+        ctrlKey: e.ctrlKey,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        metaKey: e.metaKey,
+        button: e.button,
+        buttons: e.buttons,
+        relatedTarget: e.relatedTarget,
+      };
+      var copy;
+      if (e.type === "wheel") {
+        init.deltaX = e.deltaX;
+        init.deltaY = e.deltaY;
+        init.deltaZ = e.deltaZ;
+        init.deltaMode = e.deltaMode;
+        /* Constructed, wheelDelta would not match the original's; see moveTerminalTouch. */
+        init.wheelDeltaX = e.wheelDeltaX;
+        init.wheelDeltaY = e.wheelDeltaY;
+        copy = new WheelEvent(e.type, init);
+      } else {
+        copy = new MouseEvent(e.type, init);
+      }
+      if (!e.target.dispatchEvent(copy)) e.preventDefault();
     }
 
     function fitTerminal(t) {
@@ -3684,6 +3744,21 @@
     $("terminal-frame").addEventListener("touchmove", moveTerminalTouch, { passive: false });
     $("terminal-frame").addEventListener("touchend", endTerminalTouch);
     $("terminal-frame").addEventListener("touchcancel", endTerminalTouch);
+    /* xterm.js finds the cell under the pointer from the screen's on-screen rectangle, which the
+       scaling shrinks, but divides by the unscaled cell size; so pointer events on a scaled
+       terminal are replaced, before anything else sees them, with copies at the unscaled point. */
+    [
+      "mousedown",
+      "mouseup",
+      "mousemove",
+      "click",
+      "dblclick",
+      "auxclick",
+      "contextmenu",
+      "wheel",
+    ].forEach(function (type) {
+      window.addEventListener(type, unscalePointerEvent, { capture: true, passive: false });
+    });
     function rescaleTerminalSoon() {
       requestAnimationFrame(function () {
         if (S.terminal) rescaleTerminal(S.terminal);
