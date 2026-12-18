@@ -34,7 +34,7 @@ pub(crate) enum Refusal {
 }
 
 impl Refusal {
-    const fn status(&self) -> StatusCode {
+    pub(crate) const fn status(&self) -> StatusCode {
         match self {
             Self::Board(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::NotControllable | Self::Ended => StatusCode::CONFLICT,

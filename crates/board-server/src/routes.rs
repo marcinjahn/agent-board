@@ -49,6 +49,9 @@ pub(crate) enum Route {
     /// A session's registration report, which asks the session hosts before it takes the board
     /// lock.
     Register(Id),
+    /// A request to end a controllable session, which is answered at once and ended without the
+    /// board lock.
+    EndSession(Id),
     Locked(LockedRoute),
 }
 
@@ -81,6 +84,9 @@ impl Route {
             ("POST", ["sessions", sid, "registration"]) => {
                 return Some(Self::Register(Id::parse(sid)?));
             }
+            ("POST", ["sessions", sid, "ending"]) => {
+                return Some(Self::EndSession(Id::parse(sid)?));
+            }
             ("GET", ["board"]) => LockedRoute::Board,
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
             ("POST", ["sessions", sid, "shown"]) => LockedRoute::ShowSession(Id::parse(sid)?),
@@ -112,7 +118,7 @@ impl Route {
         self,
         app: Arc<AppState>,
         input: Fields,
-        _remote: Option<IpAddr>,
+        remote: Option<IpAddr>,
     ) -> Result<Value, Error> {
         match self {
             Self::Stats => {
@@ -121,6 +127,7 @@ impl Route {
             Self::Addresses => Ok(handlers::addresses::get(&app)),
             Self::ClaimInput(sid) => handlers::watcher::claim_input(app, sid, &input).await,
             Self::Register(sid) => handlers::registration::register(app, sid, &input).await,
+            Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
             Self::Locked(route) => app.with_lock(move |locked| route.run(locked, &input)).await,
         }
     }
@@ -201,6 +208,10 @@ mod tests {
             Some(Route::Register(id("s")))
         );
         assert_eq!(
+            parse(&Method::POST, "/api/sessions/s.1/ending"),
+            Some(Route::EndSession(id("s.1")))
+        );
+        assert_eq!(
             parse(&Method::POST, "/api/sessions/s/watchers/w.1/ended"),
             Some(Route::Locked(LockedRoute::WatcherEnded(id("s"), id("w.1"))))
         );
@@ -237,6 +248,11 @@ mod tests {
         assert_eq!(parse(&Method::GET, "/api/sessions/s/shown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/input"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/registration"), None);
+        for method in [Method::GET, Method::PATCH, Method::PUT, Method::DELETE] {
+            assert_eq!(parse(&method, "/api/sessions/s/ending"), None, "{method}");
+        }
+        assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/ending"), None);
+        assert_eq!(parse(&Method::POST, "/api/sessions/s/ending/"), None);
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s%20x/registration"),
             None

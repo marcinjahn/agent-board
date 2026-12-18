@@ -8,13 +8,14 @@ use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use board_session_host::end::{EndError, Ended};
+use board_session_host::socket_dir::SessionName;
 use serde_json::{Value, json};
 
 /// How long a session that has ended is still shown as ended while it keeps running.
 const ENDED_SHOWN_FOR: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
-#[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
 enum Entry {
     /// An ending is under way. It holds the remote address of each request for it, the one that
     /// started it first.
@@ -31,7 +32,6 @@ enum Entry {
 
 /// Whether a request started an ending or joined one that was under way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
 pub(crate) enum Begun {
     Started,
     Joined,
@@ -39,7 +39,6 @@ pub(crate) enum Begun {
 
 /// How an ending went.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
 pub(crate) enum Outcome {
     Ended,
     Killed,
@@ -48,7 +47,24 @@ pub(crate) enum Outcome {
 }
 
 impl Outcome {
-    #[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
+    /// How ending session `name` went, from what [`end_session`] returned. `podman_found` is
+    /// whether the server found `podman`, which the forced stage of a cage session needs.
+    ///
+    /// [`end_session`]: board_session_host::end::end_session
+    pub fn of(result: Result<Ended, EndError>, podman_found: bool, name: &SessionName) -> Self {
+        match result {
+            Ok(Ended::Politely | Ended::AlreadyEnding) => Self::Ended,
+            Ok(Ended::ByForce) => Self::Killed,
+            Err(EndError::UnknownName { .. }) => Self::Gone,
+            Err(EndError::ContainerNotRemoved { .. }) if !podman_found => Self::Failed(format!(
+                "cannot remove the container of session {name}, so it was left running: podman \
+                 was not found on the board server's PATH; end it with session-board kill \
+                 {name} in a terminal on the host"
+            )),
+            Err(error) => Self::Failed(error.to_string()),
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Ended => "ended",
@@ -59,7 +75,6 @@ impl Outcome {
     }
 
     /// Why the ending failed, if it did.
-    #[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
     pub fn reason(&self) -> Option<&str> {
         match self {
             Self::Failed(reason) => Some(reason),
@@ -84,7 +99,6 @@ impl Endings {
 
     /// Notes a request to end the session. It joins the ending under way, if there is one;
     /// otherwise it starts one, which also clears an earlier failure.
-    #[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
     pub fn begin(&self, sid: &str, remote: Option<IpAddr>) -> Begun {
         let mut sessions = self.sessions();
         if let Some(Entry::Ending { requests }) = sessions.get_mut(sid) {
@@ -102,7 +116,6 @@ impl Endings {
 
     /// Notes how the ending went, and returns the remote address of each request for it, the one
     /// that started it first. There are none when no ending was under way.
-    #[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
     pub fn finish(&self, sid: &str, outcome: &Outcome, now: Instant) -> Vec<Option<IpAddr>> {
         let mut sessions = self.sessions();
         let requests = match sessions.remove(sid) {
@@ -288,5 +301,82 @@ mod tests {
         );
         assert_eq!(failed.reason(), Some("why"));
         assert_eq!(Outcome::Killed.reason(), None);
+    }
+
+    fn work() -> SessionName {
+        "work".parse().unwrap()
+    }
+
+    #[test]
+    fn a_session_that_went_has_ended() {
+        for ended in [Ended::Politely, Ended::AlreadyEnding] {
+            for podman_found in [true, false] {
+                assert_eq!(
+                    Outcome::of(Ok(ended), podman_found, &work()),
+                    Outcome::Ended,
+                    "{ended:?} {podman_found}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_session_that_needed_the_forced_stage_was_killed() {
+        assert_eq!(
+            Outcome::of(Ok(Ended::ByForce), true, &work()),
+            Outcome::Killed
+        );
+    }
+
+    #[test]
+    fn a_session_already_gone_is_gone() {
+        let error = EndError::UnknownName { name: work() };
+        assert_eq!(Outcome::of(Err(error), false, &work()), Outcome::Gone);
+    }
+
+    #[test]
+    fn a_container_left_without_podman_says_how_to_end_it() {
+        let error = EndError::ContainerNotRemoved {
+            name: work(),
+            reason: "podman is not installed".to_owned(),
+        };
+        assert_eq!(
+            Outcome::of(Err(error), false, &work()),
+            Outcome::Failed(
+                "cannot remove the container of session work, so it was left running: podman \
+                 was not found on the board server's PATH; end it with session-board kill work \
+                 in a terminal on the host"
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn any_other_failure_says_what_ending_said() {
+        let errors = [
+            EndError::ContainerNotRemoved {
+                name: work(),
+                reason: "podman rm failed".to_owned(),
+            },
+            EndError::StillThere { name: work() },
+            EndError::NotAnswering { name: work() },
+            EndError::Unreachable {
+                name: work(),
+                reason: "no".to_owned(),
+            },
+        ];
+        for error in errors {
+            let text = error.to_string();
+            assert_eq!(
+                Outcome::of(Err(error), true, &work()),
+                Outcome::Failed(text)
+            );
+        }
+        let still_there = EndError::StillThere { name: work() };
+        let text = still_there.to_string();
+        assert_eq!(
+            Outcome::of(Err(still_there), false, &work()),
+            Outcome::Failed(text)
+        );
     }
 }

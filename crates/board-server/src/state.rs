@@ -66,7 +66,6 @@ impl AppState {
         &self.listeners
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
     pub(crate) const fn endings(&self) -> &Endings {
         &self.endings
     }
