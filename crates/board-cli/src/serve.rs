@@ -11,7 +11,7 @@ use board_server::App;
 use tokio::runtime::Builder;
 
 use crate::logging;
-use crate::refusing_listener::RefusingListener;
+use crate::refusing_listener::{RefusingListener, with_peer_address};
 use crate::sockets;
 use crate::state_lock::{self, StateLockError};
 
@@ -110,9 +110,12 @@ async fn serve(config: Config) -> Result<(), ServeError> {
     // The shutdown request cancels the token inside its handler, so serving stops accepting
     // only then and its reply is still sent. Held requests keep their connections open, which
     // a graceful shutdown waits for, so it is given a short time and then ended.
-    let serving = axum::serve(RefusingListener::new(listener, refusal), app.router())
-        .with_graceful_shutdown(stop.clone().cancelled_owned())
-        .into_future();
+    let serving = axum::serve(
+        RefusingListener::new(listener, refusal),
+        with_peer_address(app.router()),
+    )
+    .with_graceful_shutdown(stop.clone().cancelled_owned())
+    .into_future();
     tokio::select! {
         served = serving => served.map_err(ServeError::Serve)?,
         () = async {

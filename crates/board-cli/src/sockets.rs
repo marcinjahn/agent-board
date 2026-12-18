@@ -12,7 +12,7 @@ use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use crate::refusing_listener::RefusingListener;
+use crate::refusing_listener::{RefusingListener, with_peer_address};
 
 const LISTEN_BACKLOG: i32 = 1024;
 
@@ -109,7 +109,7 @@ impl Extra {
             // A held request keeps its connection open, which a graceful shutdown would wait
             // for; the task is dropped with the runtime instead.
             let listener = RefusingListener::new(listener, self.refusal);
-            let served = axum::serve(listener, self.app.clone())
+            let served = axum::serve(listener, with_peer_address(self.app.clone()))
                 .with_graceful_shutdown(self.stop.clone().cancelled_owned())
                 .into_future()
                 .await;

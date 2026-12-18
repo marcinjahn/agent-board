@@ -5,10 +5,12 @@
 //! own address does not tell whether a connection came in on a public one.
 
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 
-use axum::serve::Listener;
+use axum::serve::{IncomingStream, Listener};
+use axum::{Extension, Router};
 use board_core::listen::PublicAddressRefusal;
 use tokio::net::TcpStream;
 
@@ -21,6 +23,30 @@ impl LocalAddress for TcpStream {
     fn local_address(&self) -> io::Result<SocketAddr> {
         self.local_addr()
     }
+}
+
+/// Serves `router` so that every request carries the peer's address as `ConnectInfo`.
+///
+/// This stands in for `Router::into_make_service_with_connect_info`, which needs a `Connected`
+/// implementation for the stream of the listener; neither that trait nor `SocketAddr` is local,
+/// so one cannot be written for a stream of `RefusingListener`.
+pub(crate) fn with_peer_address<L>(
+    router: Router,
+) -> impl for<'a> tower::Service<
+    IncomingStream<'a, RefusingListener<L>>,
+    Response = Router,
+    Error = Infallible,
+    Future: Send,
+> + Clone
+where
+    L: Listener<Addr = SocketAddr>,
+    L::Io: LocalAddress,
+{
+    tower::service_fn(move |stream: IncomingStream<'_, RefusingListener<L>>| {
+        let peer = axum::extract::ConnectInfo(*stream.remote_addr());
+        let router = router.clone();
+        async move { Ok(router.layer(Extension(peer))) }
+    })
 }
 
 /// Wraps `inner` and closes, before anything of it is read, every connection that the
