@@ -84,6 +84,9 @@ mod board_writes {
                 "unconfirmed": 7,
                 "unwatched": "yes",
                 "unreadable": "yes",
+                "controllable": true,
+                "location": "cage",
+                "cwd": "/elsewhere",
                 "updatedAt": "2000-01-01T00:00:00Z",
             }),
         );
@@ -110,6 +113,9 @@ mod board_writes {
         assert_eq!(shown["listening"], false);
         assert_eq!(shown["unwatched"], false);
         assert!(shown.get("unreadable").is_none());
+        assert_eq!(shown["controllable"], false);
+        assert!(shown.get("location").is_none());
+        assert!(shown.get("cwd").is_none());
         assert_ne!(shown["updatedAt"], "2000-01-01T00:00:00Z");
         let item = &shown["items"][0];
         assert!(item.get("pending").is_none());

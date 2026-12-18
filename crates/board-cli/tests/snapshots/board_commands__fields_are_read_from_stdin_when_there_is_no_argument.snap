@@ -14,6 +14,7 @@ exit: 0
   "live": false,
   "listening": false,
   "unwatched": false,
+  "controllable": false,
   "items": [
     {
       "status": "open",

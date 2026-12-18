@@ -34,7 +34,7 @@ pub const UNNUMBERED: i64 = 0;
 pub const MAX_DELIVERIES: i64 = 3;
 
 /// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 9] = [
+pub const SESSION_DERIVED: [&str; 12] = [
     "id",
     "items",
     "needsYou",
@@ -44,6 +44,9 @@ pub const SESSION_DERIVED: [&str; 9] = [
     "unwatched",
     "unconfirmed",
     "unreadable",
+    "controllable",
+    "location",
+    "cwd",
 ];
 
 /// Fields of an item the server derives, so a session may not write them.
@@ -463,6 +466,43 @@ pub struct Presence {
     pub unwatched: bool,
 }
 
+/// What ties a board's session to a controllable session: the session host that runs the
+/// session's program and listens on a control socket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    /// The controllable session's name, which its control socket `<name>.sock` carries.
+    pub name: String,
+    /// The process id of the program the session host runs.
+    pub program_pid: u32,
+    /// The session location, `host` or `cage`.
+    pub location: String,
+    /// The working directory the controllable session reported.
+    pub cwd: String,
+}
+
+impl Link {
+    fn from_fields(fields: &Fields) -> Option<Self> {
+        Some(Self {
+            name: fields.str_field("name")?.to_owned(),
+            program_pid: fields
+                .get("programPid")
+                .and_then(Value::as_u64)
+                .and_then(|pid| u32::try_from(pid).ok())?,
+            location: fields.str_field("location")?.to_owned(),
+            cwd: fields.str_field("cwd")?.to_owned(),
+        })
+    }
+
+    fn into_value(self) -> Value {
+        let mut fields = Fields::new();
+        fields.insert("name".to_owned(), self.name.into());
+        fields.insert("programPid".to_owned(), self.program_pid.into());
+        fields.insert("location".to_owned(), self.location.into());
+        fields.insert("cwd".to_owned(), self.cwd.into());
+        Value::Object(fields)
+    }
+}
+
 /// An item id that is not on the board.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("no item {0} on this board")]
@@ -533,6 +573,25 @@ impl Board {
 
     pub fn set_version(&mut self, version: usize) {
         self.0.insert("version".to_owned(), version.into());
+    }
+
+    /// The controllable session the board's session belongs to. A `link` that is no object or
+    /// lacks a field of its type counts as none.
+    #[must_use]
+    pub fn link(&self) -> Option<Link> {
+        self.get("link")
+            .and_then(Value::as_object)
+            .and_then(Link::from_fields)
+    }
+
+    /// Links the board's session to a controllable session, in the place of the link it held.
+    pub fn set_link(&mut self, link: &Link) {
+        self.0.insert("link".to_owned(), link.clone().into_value());
+    }
+
+    /// Removes the link, valid or not, and says whether the board held one.
+    pub fn remove_link(&mut self) -> bool {
+        self.0.shift_remove("link").is_some()
     }
 
     #[must_use]
@@ -721,6 +780,12 @@ impl Board {
         view.insert("live".to_owned(), presence.live.into());
         view.insert("listening".to_owned(), presence.listening.into());
         view.insert("unwatched".to_owned(), presence.unwatched.into());
+        let link = self.link();
+        view.insert("controllable".to_owned(), link.is_some().into());
+        if let Some(link) = link {
+            view.insert("location".to_owned(), link.location.into());
+            view.insert("cwd".to_owned(), link.cwd.into());
+        }
         view.insert(
             "items".to_owned(),
             Value::Array(items.into_iter().map(Value::Object).collect()),
@@ -1228,6 +1293,7 @@ mod tests {
                 "live",
                 "listening",
                 "unwatched",
+                "controllable",
                 "items",
             ]
         );
@@ -1238,6 +1304,7 @@ mod tests {
         assert_eq!(view["live"], true);
         assert_eq!(view["listening"], false);
         assert_eq!(view["unwatched"], true);
+        assert_eq!(view["controllable"], false);
         let items = view["items"].as_array().expect("items are a list");
         let ids: Vec<_> = items
             .iter()
@@ -1320,5 +1387,161 @@ mod tests {
         let ids: Vec<_> = board.items().map(|(id, _)| id).collect();
         assert_eq!(ids, ["a", "b", "c"]);
         assert_eq!(board.item("a").expect("item").get("n"), Some(&json!(3)));
+    }
+
+    fn api_link() -> Link {
+        Link {
+            name: "api".into(),
+            program_pid: 48211,
+            location: "cage".into(),
+            cwd: "/home/user/code/api".into(),
+        }
+    }
+
+    fn idle() -> Presence {
+        Presence {
+            live: true,
+            listening: false,
+            unwatched: false,
+        }
+    }
+
+    #[test]
+    fn a_link_round_trip_keeps_every_other_key_and_the_order_of_the_file() {
+        let mut board = board(json!({
+            "x": 1,
+            "version": 2,
+            "session": {"a": 1},
+            "seq": 7,
+            "items": {"i": {"p": 1}},
+            "y": 2,
+        }));
+        let before = serde_json::to_string(&board).expect("serializes");
+
+        board.set_link(&api_link());
+        assert_eq!(board.link(), Some(api_link()));
+        assert_eq!(
+            keys(&board.0),
+            ["x", "version", "session", "seq", "items", "y", "link"]
+        );
+        assert_eq!(
+            serde_json::to_string(&board.get("link")).expect("serializes"),
+            r#"{"name":"api","programPid":48211,"location":"cage","cwd":"/home/user/code/api"}"#
+        );
+
+        assert!(board.remove_link());
+        assert_eq!(board.link(), None);
+        assert_eq!(serde_json::to_string(&board).expect("serializes"), before);
+    }
+
+    #[test]
+    fn setting_a_link_over_an_existing_one_keeps_its_place() {
+        let mut board = board(json!({
+            "link": {"name": "old", "programPid": 1, "location": "host", "cwd": "/old"},
+            "session": {},
+            "items": {},
+            "deliveries": {},
+        }));
+        board.set_link(&api_link());
+        assert_eq!(keys(&board.0), ["link", "session", "items", "deliveries"]);
+        assert_eq!(board.link(), Some(api_link()));
+    }
+
+    #[test]
+    fn removing_a_link_from_a_board_without_one_changes_nothing() {
+        let mut board = board(json!({"seq": 1, "session": {}, "items": {}}));
+        let before = board.clone();
+        assert!(!board.remove_link());
+        assert_eq!(board, before);
+    }
+
+    #[test]
+    fn removing_a_malformed_link_says_there_was_one() {
+        let mut board = board(json!({"session": {}, "items": {}, "link": "api"}));
+        assert!(board.remove_link());
+        assert!(board.get("link").is_none());
+    }
+
+    #[test]
+    fn a_board_without_a_link_is_not_controllable() {
+        let view = viewed_board()
+            .view("sid", idle(), 2000.0, REDELIVER_AFTER)
+            .expect("well-formed items");
+        assert_eq!(view["controllable"], false);
+        assert!(!view.contains_key("location"));
+        assert!(!view.contains_key("cwd"));
+    }
+
+    #[test]
+    fn a_linked_board_shows_where_its_session_is_controllable() {
+        let mut board = viewed_board();
+        board.set_link(&api_link());
+        let view = board
+            .view("sid", idle(), 2000.0, REDELIVER_AFTER)
+            .expect("well-formed items");
+        assert_eq!(
+            keys(&view),
+            [
+                "title",
+                "updatedAt",
+                "note",
+                "id",
+                "needsYou",
+                "unconfirmed",
+                "live",
+                "listening",
+                "unwatched",
+                "controllable",
+                "location",
+                "cwd",
+                "items",
+            ]
+        );
+        assert_eq!(view["controllable"], true);
+        assert_eq!(view["location"], "cage");
+        assert_eq!(view["cwd"], "/home/user/code/api");
+    }
+
+    #[test]
+    fn a_malformed_link_counts_as_no_link() {
+        let valid = json!({"name": "api", "programPid": 48211, "location": "host", "cwd": "/w"});
+        let with = |field: &str, value: Value| {
+            let mut link = valid.clone();
+            link[field] = value;
+            link
+        };
+        let without_field = |field: &str| {
+            let mut link = valid.clone();
+            link.as_object_mut().expect("object").shift_remove(field);
+            link
+        };
+        for malformed in [
+            json!("api"),
+            json!(null),
+            json!([]),
+            json!({}),
+            without_field("name"),
+            without_field("programPid"),
+            without_field("location"),
+            without_field("cwd"),
+            with("name", json!(1)),
+            with("programPid", json!(-1)),
+            with("programPid", json!(4_294_967_296_u64)),
+            with("programPid", json!(1.5)),
+            with("programPid", json!("1")),
+            with("location", json!(true)),
+            with("cwd", json!(null)),
+        ] {
+            let board = board(json!({"session": {}, "items": {}, "link": malformed}));
+            assert_eq!(board.link(), None, "{malformed}");
+            let view = board
+                .view("sid", idle(), 0.0, REDELIVER_AFTER)
+                .expect("well-formed items");
+            assert_eq!(view["controllable"], false, "{malformed}");
+            assert!(!view.contains_key("location"), "{malformed}");
+        }
+        let largest = with("programPid", json!(u32::MAX));
+        let board = board(json!({"session": {}, "items": {}, "link": largest}));
+        assert_eq!(board.link().map(|link| link.program_pid), Some(u32::MAX));
     }
 }

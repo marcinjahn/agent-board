@@ -36,7 +36,7 @@ fn board_with_non_ascii_text() -> Value {
     })
 }
 
-const EXPECTED_VIEW: &str = r#"{"title": "Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 ja\u017a\u0144 \u2603 \ud83d\ude00", "archived": false, "updatedAt": "2026-12-15T10:00:00Z", "id": "s1", "needsYou": 1, "unconfirmed": 0, "live": false, "listening": false, "unwatched": false, "items": [{"kind": "decision", "status": "open", "title": "Wyb\u00f3r: caf\u00e9 \u2615", "options": [{"label": "Tak", "detail": "\u017ce tak"}, {"label": "Nie"}], "seq": 5, "updatedAt": "2026-12-15T10:00:00Z", "user": {"answer": "Tak, \u017c\u00f3\u0142w", "at": "2026-12-15T10:00:00Z", "seq": 6}, "id": "pick", "pending": true, "deliveries": 0, "woken": false, "unconfirmed": false}, {"kind": "action", "status": "open", "title": "Zr\u00f3b to \"teraz\"\n\u00e9", "seq": 4, "progress": 1.5, "id": "todo"}]}"#;
+const EXPECTED_VIEW: &str = r#"{"title": "Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 ja\u017a\u0144 \u2603 \ud83d\ude00", "archived": false, "updatedAt": "2026-12-15T10:00:00Z", "id": "s1", "needsYou": 1, "unconfirmed": 0, "live": false, "listening": false, "unwatched": false, "controllable": false, "items": [{"kind": "decision", "status": "open", "title": "Wyb\u00f3r: caf\u00e9 \u2615", "options": [{"label": "Tak", "detail": "\u017ce tak"}, {"label": "Nie"}], "seq": 5, "updatedAt": "2026-12-15T10:00:00Z", "user": {"answer": "Tak, \u017c\u00f3\u0142w", "at": "2026-12-15T10:00:00Z", "seq": 6}, "id": "pick", "pending": true, "deliveries": 0, "woken": false, "unconfirmed": false}, {"kind": "action", "status": "open", "title": "Zr\u00f3b to \"teraz\"\n\u00e9", "seq": 4, "progress": 1.5, "id": "todo"}]}"#;
 
 fn plain_board() -> Value {
     json!({"version": 1, "seq": 3, "session": {"title": "S"}, "items": {}, "deliveries": {}})
@@ -81,6 +81,9 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
                 "unwatched": true,
                 "unconfirmed": 4,
                 "unreadable": true,
+                "controllable": true,
+                "location": "cage",
+                "cwd": "/elsewhere",
             }),
         )
         .await;
@@ -95,6 +98,9 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
     assert_eq!(view["live"], false);
     assert_eq!(view["listening"], false);
     assert_eq!(view["unwatched"], false);
+    assert_eq!(view["controllable"], false);
+    assert!(view.get("location").is_none());
+    assert!(view.get("cwd").is_none());
     assert!(view["updatedAt"].as_str().unwrap().ends_with('Z'));
 
     let stored = board.read_board("s");
@@ -111,6 +117,9 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
         "unwatched",
         "unconfirmed",
         "unreadable",
+        "controllable",
+        "location",
+        "cwd",
     ] {
         assert!(stored["session"].get(derived).is_none(), "{derived}");
     }
