@@ -31,7 +31,7 @@
     --neutral-soft: #e9edf1;
     --font: system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
-    --terminal-font: var(--mono);
+    --terminal-font: var(--mono), "Symbols Nerd Font Mono";
     --control: 40px;
   }
   @media (prefers-color-scheme: dark) {
@@ -73,6 +73,20 @@
     --merged: #b697ef;
     --merged-soft: #2b1f47;
     --neutral-soft: #222b33;
+  }
+
+  /* The Nerd Fonts symbols, last in the terminal's font stack for the icons that status lines and
+     prompts draw in the private use areas. The range keeps letters and ordinary symbols in the
+     device's own monospace font, and the file is only fetched once such a glyph is on screen. Its
+     glyphs are one em wide, so they are scaled to the 0.6 em of a monospace cell: the terminal
+     measures a glyph once, before this font may have arrived, and a wider one would push the text
+     after it out of its cells. */
+  @font-face {
+    font-family: "Symbols Nerd Font Mono";
+    src: url("symbols.ttf") format("truetype");
+    font-display: swap;
+    size-adjust: 60%;
+    unicode-range: U+E000-F8FF, U+F0000-FFFFD, U+23FB-23FE, U+2B58;
   }
 
   /* The layout rules below would otherwise show what the page hides. */
@@ -3678,6 +3692,12 @@
     window.addEventListener("resize", rescaleTerminalSoon);
     if (window.visualViewport) window.visualViewport.addEventListener("resize", rescaleTerminalSoon);
     if (document.fonts) document.fonts.ready.then(rescaleTerminalSoon);
+    /* A row drawn while the symbols font was still loading can keep the fallback glyph. */
+    if (document.fonts) {
+      document.fonts.addEventListener("loadingdone", function () {
+        if (S.terminal) S.terminal.term.refresh(0, S.terminal.term.rows - 1);
+      });
+    }
     window.addEventListener("online", wakeTerminal);
 
     render();

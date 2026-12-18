@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Request, State};
-use axum::http::header::{CONTENT_TYPE, HOST};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, HOST, IF_NONE_MATCH};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -34,12 +34,15 @@ const CSS: &str = "text/css; charset=utf-8";
 const SVG: &str = "image/svg+xml";
 const ICO: &str = "image/x-icon";
 const PNG: &str = "image/png";
+const TTF: &str = "font/ttf";
 
-/// A reply: its status, the type of its body and the body.
+/// A reply: its status, the type of its body, the body and, for a file that is revalidated rather
+/// than fetched again, its `ETag`.
 struct Reply {
     status: StatusCode,
     content_type: &'static str,
     body: Vec<u8>,
+    etag: Option<String>,
 }
 
 impl Reply {
@@ -48,6 +51,7 @@ impl Reply {
             status,
             content_type: JSON,
             body: to_compact_text(body).into_bytes(),
+            etag: None,
         }
     }
 
@@ -58,12 +62,19 @@ impl Reply {
 
 impl IntoResponse for Reply {
     fn into_response(self) -> Response {
-        (
+        let mut response = (
             self.status,
             [(CONTENT_TYPE, HeaderValue::from_static(self.content_type))],
             self.body,
         )
-            .into_response()
+            .into_response();
+        if let Some(etag) = self.etag.and_then(|etag| HeaderValue::from_str(&etag).ok()) {
+            response.headers_mut().insert(ETAG, etag);
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        }
+        response
     }
 }
 
@@ -124,8 +135,9 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             "/favicon-badge.svg" => return fixed_page(assets::FAVICON_BADGE, SVG),
             "/favicon.ico" => return fixed_page(assets::FAVICON_ICO, ICO),
             "/apple-touch-icon.png" => return fixed_page(assets::APPLE_TOUCH_ICON, PNG),
-            "/xterm.js" => return fixed_page(assets::TERMINAL_SCRIPT, JAVASCRIPT),
-            "/xterm.css" => return fixed_page(assets::TERMINAL_STYLE, CSS),
+            "/xterm.js" => return vendored_file(parts, assets::TERMINAL_SCRIPT, JAVASCRIPT),
+            "/xterm.css" => return vendored_file(parts, assets::TERMINAL_STYLE, CSS),
+            "/symbols.ttf" => return vendored_file(parts, assets::SYMBOLS_FONT, TTF),
             "/api/qr" => return qr_code(app, &input),
             "/health" => {
                 return Ok(Reply::json(
@@ -149,6 +161,7 @@ fn qr_code(app: &AppState, input: &Fields) -> Result<Reply, Error> {
         status: StatusCode::OK,
         content_type: SVG,
         body: handlers::qr::svg(app, address)?.into_bytes(),
+        etag: None,
     })
 }
 
@@ -156,7 +169,60 @@ fn fixed_page(name: &'static str, content_type: &'static str) -> Result<Reply, E
     Ok(Reply {
         status: StatusCode::OK,
         content_type,
-        body: assets::read(name)?.into_owned(),
+        body: assets::get(name)?.data.into_owned(),
+        etag: None,
+    })
+}
+
+/// A vendored file. It is never replaced without a new build, but a device keeps no copy it has not
+/// asked about: the reply carries a strong `ETag` of the file's content and `Cache-Control:
+/// no-cache`, and a request that already holds that content gets an empty 304.
+fn vendored_file(
+    parts: &Parts,
+    name: &'static str,
+    content_type: &'static str,
+) -> Result<Reply, Error> {
+    let asset = assets::get(name)?;
+    let etag = etag_of(&asset.sha256);
+    let held = parts
+        .headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .any(|value| matches_etag(value, &etag));
+    Ok(Reply {
+        status: if held {
+            StatusCode::NOT_MODIFIED
+        } else {
+            StatusCode::OK
+        },
+        content_type,
+        body: if held {
+            Vec::new()
+        } else {
+            asset.data.into_owned()
+        },
+        etag: Some(etag),
+    })
+}
+
+fn etag_of(sha256: &[u8]) -> String {
+    let digits =
+        |byte: u8| [byte >> 4, byte & 0xf].map(|nibble| char::from_digit(nibble.into(), 16));
+    let hex: String = sha256
+        .iter()
+        .flat_map(|&byte| digits(byte))
+        .flatten()
+        .collect();
+    format!("\"{hex}\"")
+}
+
+/// Whether an `If-None-Match` value names `etag`: `*`, or a list of entity tags among which one is
+/// `etag` (compared weakly, as the header is defined).
+fn matches_etag(value: &HeaderValue, etag: &str) -> bool {
+    value.to_str().is_ok_and(|list| {
+        list.split(',').map(str::trim).any(|candidate| {
+            candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate) == etag
+        })
     })
 }
 

@@ -183,26 +183,90 @@ async fn the_page_and_the_userscript_are_served_from_the_repository() {
     assert_eq!(script.body, repository_file("deploy-hub.user.js"));
 }
 
+const VENDORED_FILES: [(&str, &str, &str); 3] = [
+    (
+        "/xterm.js",
+        "text/javascript; charset=utf-8",
+        "vendor/xterm/xterm.js",
+    ),
+    (
+        "/xterm.css",
+        "text/css; charset=utf-8",
+        "vendor/xterm/xterm.css",
+    ),
+    (
+        "/symbols.ttf",
+        "font/ttf",
+        "vendor/nerd-fonts/SymbolsNerdFontMono-Regular.ttf",
+    ),
+];
+
 #[tokio::test]
-async fn the_terminal_emulator_is_served_from_the_repository() {
+async fn the_terminal_emulator_and_its_font_are_served_from_the_repository() {
     let board = Harness::new();
-    for (path, content_type, file) in [
-        (
-            "/xterm.js",
-            "text/javascript; charset=utf-8",
-            "vendor/xterm/xterm.js",
-        ),
-        (
-            "/xterm.css",
-            "text/css; charset=utf-8",
-            "vendor/xterm/xterm.css",
-        ),
-    ] {
+    for (path, content_type, file) in VENDORED_FILES {
         let reply = board.get(path).await;
         assert_eq!(reply.status, StatusCode::OK, "{path}");
         assert_eq!(reply.headers[header::CONTENT_TYPE], content_type, "{path}");
         assert_eq!(reply.body, repository_file(file), "{path}");
     }
+}
+
+#[tokio::test]
+async fn a_vendored_file_is_revalidated_through_a_content_etag() {
+    let board = Harness::new();
+    let mut etags = Vec::new();
+    for (path, content_type, file) in VENDORED_FILES {
+        let reply = board.get(path).await;
+        assert_eq!(reply.headers[header::CACHE_CONTROL], "no-cache", "{path}");
+        let etag = reply.headers[header::ETAG].to_str().unwrap().to_owned();
+        let digits = etag.strip_prefix('"').and_then(|tag| tag.strip_suffix('"'));
+        assert!(
+            digits.is_some_and(|digits| digits.len() == 64
+                && digits.bytes().all(|digit| digit.is_ascii_hexdigit())),
+            "{path}: {etag}"
+        );
+        assert_eq!(board.get(path).await.headers[header::ETAG], etag, "{path}");
+
+        for held in [
+            etag.clone(),
+            format!("W/{etag}"),
+            format!("\"other\", {etag}"),
+            "*".to_owned(),
+        ] {
+            let request = board
+                .request(Method::GET, path)
+                .header(header::IF_NONE_MATCH, &held)
+                .body(Body::empty())
+                .unwrap();
+            let reply = board.send(request).await;
+            assert_eq!(reply.status, StatusCode::NOT_MODIFIED, "{path}: {held}");
+            assert!(reply.body.is_empty(), "{path}: {held}");
+            assert_eq!(reply.headers[header::ETAG], etag, "{path}: {held}");
+            assert_eq!(
+                reply.headers[header::CACHE_CONTROL],
+                "no-cache",
+                "{path}: {held}"
+            );
+        }
+
+        for stale in [r#""not-the-content""#, "", "garbage"] {
+            let request = board
+                .request(Method::GET, path)
+                .header(header::IF_NONE_MATCH, stale)
+                .body(Body::empty())
+                .unwrap();
+            let reply = board.send(request).await;
+            assert_eq!(reply.status, StatusCode::OK, "{path}: {stale}");
+            assert_eq!(reply.headers[header::CONTENT_TYPE], content_type);
+            assert_eq!(reply.body, repository_file(file), "{path}: {stale}");
+            assert_eq!(reply.headers[header::ETAG], etag, "{path}: {stale}");
+        }
+        etags.push(etag);
+    }
+    etags.sort();
+    etags.dedup();
+    assert_eq!(etags.len(), VENDORED_FILES.len());
 }
 
 #[tokio::test]

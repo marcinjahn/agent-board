@@ -73,7 +73,7 @@ impl App {
             .fallback(pipeline::handle)
             .with_state(Arc::clone(&state))
             .layer(RequestBodyLimitLayer::new(pipeline::MAX_BODY_BYTES))
-            .layer(SetResponseHeaderLayer::overriding(
+            .layer(SetResponseHeaderLayer::if_not_present(
                 CACHE_CONTROL,
                 HeaderValue::from_static("no-store"),
             ));

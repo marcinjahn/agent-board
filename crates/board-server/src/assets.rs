@@ -1,5 +1,5 @@
-//! The page, the userscript, the icons and the terminal emulator, which the server serves from the
-//! repository root.
+//! The page, the userscript, the icons, the terminal emulator and the symbols font, which the
+//! server serves from the repository root.
 
 use std::borrow::Cow;
 
@@ -19,6 +19,7 @@ use crate::error::Error;
 #[include = "icons/apple-touch-icon.png"]
 #[include = "vendor/xterm/xterm.js"]
 #[include = "vendor/xterm/xterm.css"]
+#[include = "vendor/nerd-fonts/SymbolsNerdFontMono-Regular.ttf"]
 struct Assets;
 
 pub(crate) const PAGE: &str = "board.html";
@@ -29,9 +30,19 @@ pub(crate) const FAVICON_ICO: &str = "icons/favicon.ico";
 pub(crate) const APPLE_TOUCH_ICON: &str = "icons/apple-touch-icon.png";
 pub(crate) const TERMINAL_SCRIPT: &str = "vendor/xterm/xterm.js";
 pub(crate) const TERMINAL_STYLE: &str = "vendor/xterm/xterm.css";
+pub(crate) const SYMBOLS_FONT: &str = "vendor/nerd-fonts/SymbolsNerdFontMono-Regular.ttf";
 
-pub(crate) fn read(name: &'static str) -> Result<Cow<'static, [u8]>, Error> {
+/// An asset's bytes and the SHA-256 of them.
+pub(crate) struct Asset {
+    pub(crate) data: Cow<'static, [u8]>,
+    pub(crate) sha256: [u8; 32],
+}
+
+pub(crate) fn get(name: &'static str) -> Result<Asset, Error> {
     Assets::get(name)
-        .map(|file| file.data)
+        .map(|file| Asset {
+            sha256: file.metadata.sha256_hash(),
+            data: file.data,
+        })
         .ok_or(Error::MissingAsset(name))
 }

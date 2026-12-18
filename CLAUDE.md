@@ -48,6 +48,22 @@ cargo deny check advisories bans licenses sources
   Never edit or reformat them (keep formatters away), and make sure their checksums, listed in
   `vendor/xterm/README.md`, still match after a commit. A new version follows the update rule in
   that README.
+- `vendor/nerd-fonts/` holds the unmodified Nerd Fonts symbols-only font (`SymbolsNerdFontMono-Regular.ttf`),
+  which the server embeds and serves at `/symbols.ttf`. The page's `@font-face` names it
+  "Symbols Nerd Font Mono" with a `unicode-range` of the Nerd Font code points, and
+  `--terminal-font` in `:root` of `board.html` lists that family last, after `var(--mono)`. Never
+  edit or reformat the font, keep `jj fix` away from it, and check the checksums in
+  `vendor/nerd-fonts/README.md` after a commit. To update it, fetch the release asset with
+  `gh release download <version> -R ryanoasis/nerd-fonts -p NerdFontsSymbolsOnly.tar.xz`, extract
+  only the `.ttf`, `LICENSE` and `README.md`, copy the font and licence with `cp`, and update the
+  version, checksums and the licence table of the glyph sets in that README. The font is 2.6 MB, over
+  jj's default size limit for new files: `jj --config snapshot.max-new-file-size=<bytes>` lets one
+  command snapshot it.
+- Caching: every response is `Cache-Control: no-store`, except the vendored files (`/xterm.js`,
+  `/xterm.css`, `/symbols.ttf`), which `vendored_file` in `crates/board-server/src/pipeline.rs`
+  sends with an `ETag` of the content (the SHA-256 that `rust-embed` records) and
+  `Cache-Control: no-cache` and answers with an empty 304 to a matching `If-None-Match`. A new
+  vendored route goes through that function, not `fixed_page`.
 
 ## Tests
 

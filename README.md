@@ -27,6 +27,11 @@ This repository is the `board` skill, and also the server and the tools that bui
   (https://github.com/doy/vt100-rust/pull/60).
 - `vendor/xterm/`: xterm.js 6.1.0-beta.340 (MIT), the terminal emulator of the Control view, unmodified
   and served to the page. Its README has the version, the checksums and the rule for updating it.
+- `vendor/nerd-fonts/`: the Nerd Fonts symbols-only font (v3.5.1, "Symbols Nerd Font Mono"), unmodified
+  and served to the page as the last font of the terminal's font stack, so the icons of a status line
+  or prompt show on a device that has no Nerd Font. Its README has the version, the checksums, the
+  rule for updating it and the licence of every glyph set it bundles (a mix of MIT, Apache 2.0,
+  CC BY 4.0 and OFL 1.1, and one set that upstream lists as unlicensed).
 - `scripts/build`: builds the binary and places it at `.bin/session-board`.
 - `scripts/bootstrap-manifest`: prints the checksums of the first commit's files, which `install`
   compares the skill directory against.
@@ -53,8 +58,13 @@ scripts/build
 
 This builds a static (musl) release binary with the pinned toolchain and places it atomically at
 `.bin/session-board` in the checkout the script lives in. `bin/session-board` runs that file, and the
-page, the userscript and the terminal emulator are embedded in it, so rebuild after changing any of
-them.
+page, the userscript, the terminal emulator and the symbols font are embedded in it, so rebuild after
+changing any of them.
+
+The board tells browsers not to keep what it serves (`Cache-Control: no-store`), with one exception:
+the vendored files (`/xterm.js`, `/xterm.css` and `/symbols.ttf`) are sent with an `ETag` of their
+content and `Cache-Control: no-cache`, so a device downloads each once and afterwards only
+revalidates, and a new build with a changed file is picked up at once.
 
 To build the sources of one checkout and place the binary into another, for example from a separate
 workspace into the default checkout, pass `--into`:
