@@ -64,8 +64,13 @@ cargo deny check advisories bans licenses sources
 - Session-host tests run the real binary with stand-in programs on a real pseudo-terminal, through
   the support in `crates/board-cli/tests/pty/`. They give the control sockets a temporary runtime
   directory through `SESSION_BOARD_RUNTIME_DIR` (keep it short: a socket path is limited to 107
-  bytes), never the real `$XDG_RUNTIME_DIR`. Never run real `claude` or `claude-cage` through the
-  session host: a test's `PATH` holds only stand-ins of those names and the system directories.
+  bytes), never the real `$XDG_RUNTIME_DIR`. Never run real `claude`, `claude-cage` or `podman`
+  through the session host: a test's `PATH` holds refusing stand-ins of those three names (they only
+  record that they ran and exit 99), followed by the system directories, where a real `podman` may
+  be. A test that needs `podman` replaces the stand-in with `Sandbox::stand_in`.
+- The `kill` tests are in `crates/board-cli/tests/kill.rs`, `kill_outcomes.rs` and `kill_cage.rs`.
+  Tests shorten the grace period only by calling `end_session` with short `EndTimings`; there is no
+  setting, option or environment variable for the timings, so the command runs with the real ones.
 - `crates/board-cli/tests/pty/peer.rs` has the peers of a session host's control socket: `Peer` (a
   viewer, listing or control client speaking the protocol through the library), `RawClient` (raw
   frames, for what the library's messages cannot say) and `FakeSessionHost` (a stand-in for a session

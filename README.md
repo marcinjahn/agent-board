@@ -350,6 +350,8 @@ session-board launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]
 session-board list
 session-board attach <NAME>
 session-board detach <NAME>
+session-board kill <NAME>...
+session-board kill --all
 ```
 
 ```sh
@@ -419,8 +421,35 @@ session-board detach api
 ```
 
 `detach` makes every terminal let go, the launching one too, which shows a note and can then be
-closed. The session carries on and can be joined again. It ends when its program exits, and the
-launcher then exits with the program's exit status.
+closed. The session carries on and can be joined again. It ends when its program exits, or when
+`kill` ends it, and the launcher then exits with the program's exit status.
+
+### Ending a session
+
+`kill` ends named sessions without attaching to them:
+
+```sh
+session-board kill api
+session-board kill api web
+session-board kill --all
+```
+
+Each session named ends for every terminal and viewer showing it, the one it was launched from
+included, and each terminal gets its prompt back as when the program exits on its own. The program
+is asked to terminate (SIGTERM, and SIGCONT so that a program stopped with Ctrl+Z receives it) and
+is killed if it has not ended after 10 seconds. For a cage session the container is removed by force
+first, so none is left behind; `podman` must be on `PATH` for that.
+
+`kill` returns when the sessions are gone. It prints one line per session ended and one line on
+standard error per session it could not end, and its status is 0 only when every session ended. An
+unknown name fails as in `attach`, and the other names are still ended. A session that is already
+ending is waited for. `--all` ends every running session at once, without asking, and with no
+running session it says so and succeeds. Names together with `--all`, or neither, are usage errors
+and nothing is ended.
+
+The program is not asked about unsaved work. To end a session politely instead, attach to it and
+exit the program. `kill` also works on sessions started before it existed, and it needs neither the
+board server nor a terminal.
 
 ### Size
 
@@ -436,7 +465,8 @@ The commands run on the host only; inside a cage they refuse. The control socket
 terminal, but the session is lost.
 
 A launcher given a `--name` that fails, or whose program ends before a board server connected, leaves
-`<name>.error` next to the control sockets, for the board's own use.
+`<name>.error` next to the control sockets, for the board's own use. A program ended by `kill`
+counts as its program ending; `kill` writes no `.error` file of its own.
 
 A terminal that joins later sees the session's current screen. This is polished for Claude Code's
 fullscreen renderer; with the classic renderer a terminal that joins later sees the visible screen
