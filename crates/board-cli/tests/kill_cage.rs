@@ -7,9 +7,7 @@
 mod common;
 mod pty;
 
-use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
 use std::process::{Child, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,7 +19,10 @@ use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use rustix::termios::Termios;
 use tempfile::TempDir;
 
-use pty::{POLL, Running, Sandbox, Terminal, assert_same_settings, path_arg, report_dir};
+use pty::{
+    Lookup, POLL, REMOVAL_FAILURE, Removal, Running, Sandbox, Terminal, assert_same_settings, call,
+    lookup_and_removal, path_arg, podman_stand_in, report_dir,
+};
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
 const BRACKETED_PASTE_OFF: &[u8] = b"\x1b[?2004l";
@@ -31,17 +32,6 @@ const COMMAND_PATIENCE: Duration = Duration::from_secs(30);
 /// The exit status of a launcher whose program was ended by SIGTERM, and by SIGKILL.
 const ENDED_BY_SIGTERM: i32 = 143;
 const ENDED_BY_SIGKILL: i32 = 137;
-
-/// The container of the session, and one of another cage, as `podman ps` lists them.
-const OURS: &str = "4ea9121ef132feaf46d5ecdfb946fe96226629532d194a93678d41ace4577e79";
-const OTHERS: &str = "ceee7ec02869fd01d9b3aa17b000ba35ccb507a2ce03a924cca1b81bd8fa21ed";
-/// The wrapper of the other cage, which is no process of the test's.
-const OTHER_WRAPPER: u32 = 1;
-/// The one argument that makes `podman container inspect` print a container's id and its
-/// `AGENT_CAGE_HOST_PID` entry, and nothing else of its environment.
-const INSPECT_FORMAT: &str = r#"{{.Id}} {{range .Config.Env}}{{if eq (index (split . "=") 0) "AGENT_CAGE_HOST_PID"}}{{.}}{{end}}{{end}}"#;
-/// What the stand-in `podman` prints on standard error when it fails to remove a container.
-const REMOVAL_FAILURE: &str = "Error: cannot remove container: permission denied";
 
 /// Writes its process ID into the directory given as its first argument, turns bracketed paste on
 /// and prints `READY`.
@@ -55,59 +45,6 @@ macro_rules! announce {
 const ENDS_ON_TERM: &str = concat!(announce!(), "exec sleep 300\n");
 /// Ignores SIGTERM, so only the forced stage ends it.
 const IGNORES_TERM: &str = concat!(announce!(), "trap '' TERM\nwhile :; do sleep 0.05; done\n");
-
-/// What the stand-in `podman` answers to the lookup of the session's container.
-#[derive(Clone, Copy)]
-enum Lookup {
-    /// The container of the session, and one of another cage.
-    Finds,
-    /// No container is running.
-    FindsNothing,
-}
-
-/// What the stand-in `podman` does when asked to remove a container.
-#[derive(Clone, Copy)]
-enum Removal {
-    /// Prints the container's id and succeeds.
-    Succeeds,
-    /// Prints nothing and succeeds, as for a container that is already gone.
-    ContainerGone,
-    Fails,
-}
-
-/// A `podman` that appends each call, its arguments separated by tabs, as a line of `calls` in
-/// `reports`, and answers as scripted. A removal also records whether the session's wrapper still
-/// runs at that moment, as the line `alive` or `gone`.
-fn podman_stand_in(reports: &Path, lookup: Lookup, removal: Removal) -> String {
-    let reports = path_arg(reports);
-    let listing = match lookup {
-        Lookup::Finds => format!("printf '%s\\n' {OTHERS} {OURS}"),
-        Lookup::FindsNothing => ":".to_owned(),
-    };
-    let removal = match removal {
-        Removal::Succeeds => "printf '%s\\n' \"$5\"",
-        Removal::ContainerGone => ":",
-        Removal::Fails => &format!("echo '{REMOVAL_FAILURE}' >&2; exit 125"),
-    };
-    format!(
-        "#!/bin/sh\n\
-         reports='{reports}'\n\
-         wrapper=$(cat \"$reports/pid\")\n\
-         IFS=$(printf '\\t')\n\
-         printf '%s\\n' \"$*\" >>\"$reports/calls\"\n\
-         case \"$1\" in\n\
-           ps) {listing} ;;\n\
-           container)\n\
-             printf '%s\\n' '{OTHERS} AGENT_CAGE_HOST_PID={OTHER_WRAPPER}' \\\n\
-               \"{OURS} AGENT_CAGE_HOST_PID=$wrapper\" ;;\n\
-           rm)\n\
-             if kill -0 \"$wrapper\" 2>/dev/null; then echo alive; else echo gone; fi \\\n\
-               >>\"$reports/calls\"\n\
-             {removal} ;;\n\
-           *) echo \"unexpected call: $*\" >&2; exit 64 ;;\n\
-         esac\n"
-    )
-}
 
 /// A cage session on a launching terminal of its own, whose program has said `READY`.
 struct Launched {
@@ -226,15 +163,6 @@ fn listed(sandbox: &Sandbox) -> String {
     String::from_utf8(output.stdout).expect("UTF-8 on standard output")
 }
 
-/// The `PATH` of the sandbox, which `kill` finds `podman` on.
-fn search_path(sandbox: &Sandbox) -> OsString {
-    sandbox
-        .env()
-        .into_iter()
-        .find_map(|(name, value)| (name == "PATH").then_some(value))
-        .expect("the sandbox has a PATH")
-}
-
 /// Ends `session` with a grace period of 300 ms, the way the command does otherwise.
 fn end_quickly(
     sandbox: &Sandbox,
@@ -273,28 +201,6 @@ fn kill(sandbox: &Sandbox, name: &str) -> Output {
     kill.wait_with_output().expect("kill's output")
 }
 
-fn call(arguments: &[&str]) -> String {
-    arguments.join("\t")
-}
-
-/// The lookup, the removal of the session's container only, and the wrapper still alive when the
-/// removal was asked for.
-fn lookup_and_removal() -> Vec<String> {
-    vec![
-        call(&["ps", "--no-trunc", "--format", "{{.ID}}"]),
-        call(&[
-            "container",
-            "inspect",
-            "--format",
-            INSPECT_FORMAT,
-            OTHERS,
-            OURS,
-        ]),
-        call(&["rm", "--force", "--time", "0", OURS]),
-        "alive".to_owned(),
-    ]
-}
-
 #[test]
 fn a_cage_session_that_ends_on_sigterm_is_ended_without_podman() {
     let sandbox = Sandbox::new();
@@ -321,7 +227,7 @@ fn the_forced_stage_removes_the_container_of_the_session_before_it_kills() {
     let sandbox = Sandbox::new();
     let mut session = launch(&sandbox, "stubborn", IGNORES_TERM);
     session.replace_podman(&sandbox, Lookup::Finds, Removal::Succeeds);
-    let search_path = search_path(&sandbox);
+    let search_path = sandbox.search_path();
     let podman = Podman::find(Some(&search_path)).expect("the stand-in podman is found");
 
     let result = end_quickly(&sandbox, &session, Some(&podman));
@@ -356,7 +262,7 @@ fn a_container_that_cannot_be_removed_leaves_the_session_running_and_says_why() 
     let sandbox = Sandbox::new();
     let mut session = launch(&sandbox, "stuck", IGNORES_TERM);
     session.replace_podman(&sandbox, Lookup::Finds, Removal::Fails);
-    let search_path = search_path(&sandbox);
+    let search_path = sandbox.search_path();
     let podman = Podman::find(Some(&search_path)).expect("the stand-in podman is found");
 
     let result = end_quickly(&sandbox, &session, Some(&podman));
@@ -388,7 +294,7 @@ fn a_container_that_is_already_gone_does_not_stop_the_forced_stage() {
         let sandbox = Sandbox::new();
         let mut session = launch(&sandbox, "vanished", IGNORES_TERM);
         session.replace_podman(&sandbox, lookup, removal);
-        let search_path = search_path(&sandbox);
+        let search_path = sandbox.search_path();
         let podman = Podman::find(Some(&search_path)).expect("the stand-in podman is found");
 
         let result = end_quickly(&sandbox, &session, Some(&podman));

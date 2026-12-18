@@ -34,6 +34,7 @@ use tempfile::TempDir;
 mod control_view;
 mod linked;
 mod peer;
+mod podman;
 mod typed_input;
 
 #[allow(
@@ -51,6 +52,11 @@ pub use linked::{LAUNCH_SIZE, LinkedSession, LinkedWorld, Location};
     reason = "each test file uses its own part of the support"
 )]
 pub use peer::{ConnectError, FakeSessionHost, Frame, Peer, RawClient, frame_type};
+#[allow(
+    unused_imports,
+    reason = "each test file uses its own part of the support"
+)]
+pub use podman::{Lookup, REMOVAL_FAILURE, Removal, call, lookup_and_removal, podman_stand_in};
 #[allow(
     unused_imports,
     reason = "each test file uses its own part of the support"
@@ -399,6 +405,14 @@ impl Sandbox {
         .into_iter()
         .map(|(name, value)| (name.into(), value))
         .collect()
+    }
+
+    /// The `PATH` of every process the sandbox starts.
+    pub fn search_path(&self) -> OsString {
+        self.env()
+            .into_iter()
+            .find_map(|(name, value)| (name == "PATH").then_some(value))
+            .expect("the sandbox has a PATH")
     }
 
     /// The binary run with `args` and no terminal: its standard input is empty.

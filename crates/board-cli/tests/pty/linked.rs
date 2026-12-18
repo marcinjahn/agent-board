@@ -72,12 +72,17 @@ impl LinkedWorld {
     }
 
     /// A world whose board server and every run of the binary have `env` on top of the board's
-    /// defaults.
+    /// defaults. The server's `PATH` is the sandbox's, so a `podman` it finds is the sandbox's
+    /// stand-in, unless `env` gives a `PATH` of its own.
     pub fn with_env(env: &[(&str, &str)]) -> Self {
         let sandbox = Sandbox::new();
         let runtime = sandbox.socket_dir();
         let runtime = runtime.parent().expect("the runtime directory");
-        let mut board_env = vec![("SESSION_BOARD_RUNTIME_DIR", path_arg(runtime))];
+        let path = sandbox.search_path();
+        let mut board_env = vec![
+            ("SESSION_BOARD_RUNTIME_DIR", path_arg(runtime)),
+            ("PATH", path.to_str().expect("a UTF-8 path")),
+        ];
         board_env.extend_from_slice(env);
         let board = Board::serving_with(&board_env);
         Self {
@@ -145,7 +150,7 @@ impl LinkedWorld {
 
     /// Whether the board has a session `sid` that is linked to a session host and live; a session
     /// the board knows nothing of yet is not.
-    fn is_controllable_and_live(&self, sid: &str) -> bool {
+    pub fn is_controllable_and_live(&self, sid: &str) -> bool {
         let shown = self.board.sb(&["show", sid]);
         shown.success()
             && serde_json::from_str::<Value>(&shown.stdout)
