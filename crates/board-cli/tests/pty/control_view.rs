@@ -204,8 +204,21 @@ impl ControlView {
 
     /// Reads until the bytes of the binary frames so far contain `needle`, and returns them.
     pub fn wait_for_bytes(&mut self, needle: &[u8]) -> Vec<u8> {
-        let deadline = Instant::now() + PATIENCE;
-        while !contains(&self.bytes, needle) {
+        self.wait_for_bytes_within(needle, PATIENCE)
+    }
+
+    /// Like [`wait_for_bytes`](Self::wait_for_bytes), for output that takes longer than
+    /// [`PATIENCE`] to arrive.
+    pub fn wait_for_bytes_within(&mut self, needle: &[u8], patience: Duration) -> Vec<u8> {
+        let deadline = Instant::now() + patience;
+        // Only what came since the last look is searched, which keeps a long stream cheap.
+        let mut searched = 0_usize;
+        loop {
+            let from = searched.saturating_sub(needle.len().saturating_sub(1));
+            if contains(&self.bytes[from..], needle) {
+                return self.bytes.clone();
+            }
+            searched = self.bytes.len();
             let left = deadline.saturating_duration_since(Instant::now());
             let ended = match self.read(left) {
                 Read::Frame => continue,
@@ -218,7 +231,6 @@ impl ControlView {
                 tail(&self.bytes)
             );
         }
-        self.bytes.clone()
     }
 
     /// Reads until the server has closed the WebSocket, and returns its close code.
@@ -242,6 +254,13 @@ impl ControlView {
     /// Sends a message for the session's program.
     pub fn send_message(&mut self, text: &str) {
         self.send_json(&json!({"type": "message", "text": text}));
+    }
+
+    /// Sends a message for the session's program, if the connection still takes it, as a page
+    /// that has not noticed yet that the server closed it does; says whether it did.
+    pub fn send_message_if_open(&mut self, text: &str) -> bool {
+        let message = json!({"type": "message", "text": text}).to_string();
+        self.socket.send(Message::Text(message.into())).is_ok()
     }
 
     /// Asks for the session size to be `cols` by `rows`.
@@ -307,6 +326,7 @@ impl ControlView {
                     return Read::Closed;
                 }
                 Ok(_) => {}
+                Err(Error::Io(error)) if error.kind() == ErrorKind::Interrupted => {}
                 Err(Error::Io(error)) if is_timeout(&error) => return Read::Nothing,
                 Err(
                     Error::ConnectionClosed
