@@ -25,6 +25,8 @@ This repository is the `board` skill, and also the server and the tools that bui
   `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
   (DECSTBM homes it, and an invalid region is ignored). It is removed once upstream releases the fix
   (https://github.com/doy/vt100-rust/pull/60).
+- `vendor/xterm/`: xterm.js 6.1.0-beta.340 (MIT), the terminal emulator of the Control view, unmodified
+  and served to the page. Its README has the version, the checksums and the rule for updating it.
 - `scripts/build`: builds the binary and places it at `.bin/session-board`.
 - `scripts/bootstrap-manifest`: prints the checksums of the first commit's files, which `install`
   compares the skill directory against.
@@ -51,7 +53,8 @@ scripts/build
 
 This builds a static (musl) release binary with the pinned toolchain and places it atomically at
 `.bin/session-board` in the checkout the script lives in. `bin/session-board` runs that file, and the
-page and the userscript are embedded in it, so rebuild after changing either.
+page, the userscript and the terminal emulator are embedded in it, so rebuild after changing any of
+them.
 
 To build the sources of one checkout and place the binary into another, for example from a separate
 workspace into the default checkout, pass `--into`:
@@ -159,6 +162,9 @@ uses: under `0.0.0.0`, its IPv4 address in either `SESSION_BOARD_LISTEN_ADDRESSE
 host names accept no `:`. An address listed next to `0.0.0.0` or `::` is served through that socket
 and gets no socket of its own. An IP address given in `SESSION_BOARD_HOST_NAMES` is classified like
 a listen address (see below); a public one gets no link on the page.
+
+The Control view's terminal WebSocket checks its `Origin` header against the same names and
+addresses (see [Security](#security)).
 
 `install` creates the environment file only when there is none, and never changes an existing one.
 If your file is older, add the lines by hand. A fresh file has them commented out.
@@ -406,8 +412,8 @@ Closing the terminal does not end the session. List the running sessions with:
 session-board list
 ```
 
-It shows each session's name, where it runs (host or cage), its size, the terminals and browsers
-showing it, and its directory. Join one from any terminal on the host:
+It shows each session's name, where it runs (host or cage), its size, the desktop viewers (terminals)
+and browser viewers (Control views in a browser) showing it, and its directory. Join one from any terminal on the host:
 
 ```sh
 session-board attach api
@@ -455,7 +461,8 @@ board server nor a terminal.
 
 A session has one size. Typing in a terminal gives the session that terminal's size. A terminal
 smaller than the session shows a notice until you type or enlarge the window; a larger one shows the
-session in part of its window.
+session in part of its window. A Control view in a browser shows the session at its size and
+changes it only when you press "Fit to this screen" (see [The Control view](#the-control-view)).
 
 ### Where it runs
 
@@ -479,6 +486,61 @@ only.
 
 > **The board's desktop `toggle` finds the window the session was launched in**, never a terminal
 > that joined with `attach`.
+
+## The Control view
+
+The board page can show a controllable session's terminal, live, and type into it. Every session has
+two views, chosen with the "Decisions" and "Control" buttons in the session's header: the Decisions
+view is the board's items, as always, and the Control view is the terminal. The "Decisions" button
+shows how many items need you, so the count stays in sight in the Control view, where the tab strip
+keeps its counts too. The Control view has no search, and the page's keyboard shortcuts are off while
+the focus is in the terminal, the message box or the key row.
+
+The address says which view is open: `#<sid>` is the Decisions view and `#<sid>/control` the Control
+view, so a link to either can be shared or bookmarked. The page remembers the choice per session in
+the browser, so a tab you open (by clicking it, with `h` and `l`, or from a notification) comes up in
+the view you last used there; an address with a fragment always wins. The Decisions view is the
+default.
+
+- **A session that is not controllable** has no terminal. The Control view says so: only sessions
+  started with `session-board launch` can be watched and typed into (see [Sessions you can leave and
+  rejoin](#sessions-you-can-leave-and-rejoin)).
+- **A session that has ended** shows "This session has ended." The page offers no way to start a
+  session.
+- **A live controllable session** shows its terminal, the message box and the key row, under a bar
+  with the state of the connection and the "Fit to this screen" button.
+
+The terminal shows the session as it is now, at the session size, scaled down to fit the width of
+the screen. A session that was started before you opened the page shows its current screen, with no
+earlier history. This is polished for Claude Code's fullscreen renderer; with the classic renderer
+the page shows only the visible screen at first.
+
+"Fit to this screen" gives the session the size that fits the page's terminal on this screen, for
+everyone watching. Typing a key in a desktop terminal gives the size back to that terminal. Watching
+changes nothing for anyone else: the page changes the session size only when you press the button.
+
+To type, tap or click the terminal and use the keyboard; what you type goes to the session as typed.
+Two inputs help on a phone:
+
+- **The message box** sends text as one message, even with several lines. "Send" or Ctrl+Enter sends
+  it, and the box empties. The session receives it as one paste followed by Enter when its program
+  has switched bracketed paste on, and as plain text followed by Enter otherwise.
+- **The key row** has the keys a phone keyboard lacks: Esc, Tab, Shift+Tab, the four arrows, Enter and
+  Ctrl-C. A button does not move the focus, so it does not open or close the on-screen keyboard.
+
+To scroll, drag a finger over the terminal or use the mouse wheel. With the fullscreen renderer,
+Claude Code scrolls its conversation; with the classic renderer the page scrolls only what it has
+received since it connected, which is the last 5000 lines.
+
+The connection state shows above the terminal: "Connecting…", "Connected", "Reconnecting… (attempt
+N)" and "Ended". When the connection drops, or nothing arrives for a minute, the page reconnects by
+itself, after 1, 2, 4, 8 and then every 10 seconds, and at once when you come back to the page. Every
+reconnection shows the session's current screen again. While not connected, the buttons are off and
+the message box keeps its text. A page that is slow, or stops reading, never slows the session or
+the other viewers: the board server drops what it cannot deliver in time and sends the screen again.
+
+The page talks to the board server over a WebSocket, which joins the session as a browser viewer.
+What the page sends and the session shows is recorded as described under [Security](#security).
 
 ## Updating
 
@@ -548,7 +610,9 @@ touches a running board. No test runs the real `systemctl`; they use a stand-in 
 The board has no authentication and speaks plain HTTP, with no TLS, pairing or token. That is a
 decision, not an omission. Whoever can reach the board can read every session's board (titles,
 goals, items and answers), answer decisions, tick actions as done, archive sessions, and request
-deployments through the deploy hub.
+deployments through the deploy hub. Through the Control view they can also watch the terminal of
+every controllable session, host sessions included, and type into it: a host session runs what they
+type as you, on the host. A process in a cage that can reach the board can do the same.
 
 Who can reach it:
 
@@ -581,3 +645,18 @@ The `Host` header check and the requirement that requests carry JSON only keep w
 browser from driving the board. They do not protect it from local programs, and they do not protect
 it from other machines that can reach a listen address: those can send any `Host` header and any
 JSON they like.
+
+The JSON-only rule cannot protect a WebSocket, because a page on another site may open one to the
+board without the browser asking first. The terminal WebSocket (`GET /api/sessions/<sid>/terminal`)
+therefore checks the `Origin` header, which the browser sets to the page that opens it, and refuses
+with 403 unless it is `http://` followed by a name or address the `Host` header check accepts. An
+origin with `https`, with no `Origin` header at all, or the origin `null` is refused. This keeps web
+pages out; like the other checks, it does not stop a program that sends any `Origin` it likes.
+
+Messages and key input from the Control view are recorded in `events.jsonl` in the state directory
+(the log moves to `events.jsonl.1` when it grows past 4 MiB). A `message` event holds the
+session, the session host's name, the time, the remote address of the page and the message text; a
+`key_input` event holds the same without text, and is recorded when a page sends keys, at most once a
+minute for each page. Raw keystrokes are never recorded, so a password typed in the terminal is not
+in the log, but a password in a message is. The state directory is readable from every cage, so
+anything in a message is readable there too; do not send secrets in messages.

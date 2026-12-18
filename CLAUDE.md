@@ -44,6 +44,10 @@ cargo deny check advisories bans licenses sources
   you meant to change.
 - `crates/board-server/src/assets.rs` embeds each asset by name (`#[include = ...]`); a new asset
   needs its own line there. Debug builds read the files from disk, release builds embed them.
+- `vendor/xterm/` holds the unmodified third-party files of xterm.js, which the Control view uses.
+  Never edit or reformat them (keep formatters away), and make sure their checksums, listed in
+  `vendor/xterm/README.md`, still match after a commit. A new version follows the update rule in
+  that README.
 
 ## Tests
 
@@ -60,6 +64,10 @@ cargo deny check advisories bans licenses sources
   in-process test that gives the config a local name (`with_local_name`) must use
   `unanswered_name_check()` or `StandInResponder` from the server harness; a test that runs the
   binary must not listen on a private IPv4 address that is up on the machine.
+- The terminal WebSocket is tested black-box through `crates/board-cli/tests/pty/linked.rs` (linked
+  sessions with a real board server) and `pty/control_view.rs` (a page client), and in process
+  through `Harness::serve` in `crates/board-server/tests/common/mod.rs`. A test that opens a
+  WebSocket sends an `Origin` the board accepts, because the handshake refuses any other.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
 - Session-host tests run the real binary with stand-in programs on a real pseudo-terminal, through
   the support in `crates/board-cli/tests/pty/`. They give the control sockets a temporary runtime

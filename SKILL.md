@@ -92,7 +92,9 @@ running, and the SessionStart and SessionEnd hooks in `~/.claude/settings.json` 
 `sb register`, `sb ended`) cover resuming, linking and ending. A controllable session that is running
 also has a tab when the board was never turned on in it: `sb register` links it to the session host
 it runs under, which starts its lifeline. A session not started with `session-board launch` is not
-linked and stays off the page until the board is turned on in it.
+linked and stays off the page until the board is turned on in it. For a controllable session the
+user can switch the tab to the Control view (address `#<sid>/control`) to watch its terminal live
+and type into it from the board, on a phone too; the Decisions view stays the default.
 
 Item (ids: short slugs such as `merge-pr-412`, `pick-cache-ttl`)
 
