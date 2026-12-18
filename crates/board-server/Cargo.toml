@@ -10,6 +10,7 @@ axum.workspace = true
 board-core.workspace = true
 board-session-host.workspace = true
 form_urlencoded.workspace = true
+futures-util.workspace = true
 jiff.workspace = true
 qrcode.workspace = true
 rust-embed.workspace = true
