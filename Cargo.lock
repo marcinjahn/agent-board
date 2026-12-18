@@ -172,6 +172,7 @@ dependencies = [
  "board-server",
  "board-session-host",
  "clap",
+ "futures-util",
  "insta",
  "jiff",
  "rustix",

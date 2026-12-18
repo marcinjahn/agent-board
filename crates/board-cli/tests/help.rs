@@ -8,7 +8,7 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-const LAUNCHER_COMMANDS: [&str; 4] = ["launch", "list", "attach", "detach"];
+const LAUNCHER_COMMANDS: [&str; 5] = ["launch", "list", "attach", "detach", "kill"];
 
 fn session_board(args: &[&str], in_cage: bool) -> Output {
     let home = TempDir::new().expect("a temporary directory");
@@ -63,13 +63,25 @@ fn the_help_of_detach_is_what_was_decided() {
 }
 
 #[test]
+fn the_help_of_kill_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["kill", "--help"], false));
+}
+
+#[test]
 fn the_top_level_help_is_what_was_decided() {
     insta::assert_snapshot!(help_of(&["--help"], false));
 }
 
 #[test]
 fn the_short_flag_is_the_same_help() {
-    for args in [&["launch"][..], &["list"], &["attach"], &["detach"], &[]] {
+    for args in [
+        &["launch"][..],
+        &["list"],
+        &["attach"],
+        &["detach"],
+        &["kill"],
+        &[],
+    ] {
         let mut long = args.to_vec();
         long.push("--help");
         let mut short = args.to_vec();
@@ -86,6 +98,7 @@ fn help_needs_no_terminal_no_server_and_works_inside_a_cage() {
         &["list", "--help"],
         &["attach", "--help"],
         &["detach", "--help"],
+        &["kill", "--help"],
     ] {
         let outside = help_of(args, false);
         assert!(!outside.is_empty(), "{args:?}");
@@ -148,6 +161,20 @@ fn a_mistake_in_a_launcher_command_names_the_command_its_usage_and_its_help() {
             "session-board: attach: the following required arguments were not provided: <NAME>\n\
              Usage: session-board attach <NAME>\n\
              see 'session-board attach --help'\n",
+        ),
+        (
+            &["kill"],
+            "session-board: kill: the following required arguments were not provided: <NAME>...\n\
+             Usage: session-board kill <NAME>...\n       \
+             session-board kill --all\n\
+             see 'session-board kill --help'\n",
+        ),
+        (
+            &["kill", "--all", "api"],
+            "session-board: kill: the argument '--all' cannot be used with '[NAME]...'\n\
+             Usage: session-board kill <NAME>...\n       \
+             session-board kill --all\n\
+             see 'session-board kill --help'\n",
         ),
         (
             &["list", "--bogus"],

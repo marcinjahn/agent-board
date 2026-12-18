@@ -9,7 +9,8 @@ Sessions you can leave and rejoin:
   list
   attach <NAME>
   detach <NAME>
-See 'session-board <command> --help' for any of these four.
+  kill <NAME>... | kill --all
+See 'session-board <command> --help' for any of these five.
 
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>

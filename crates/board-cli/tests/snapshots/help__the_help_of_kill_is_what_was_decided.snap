@@ -1,0 +1,34 @@
+---
+source: crates/board-cli/tests/help.rs
+expression: "help_of(&[\"kill\", \"--help\"], false)"
+---
+End sessions: their programs are asked to end, and killed if they do not.
+
+Usage: session-board kill <NAME>...
+       session-board kill --all
+
+Arguments:
+  [NAME]...  The sessions' names, as session-board list shows them
+
+Options:
+      --all   End every running session
+  -h, --help  Print this help
+
+Each session named ends for every terminal and viewer showing it, the one it
+was launched from included, and each gets its prompt back as when the program
+exits on its own. The program is asked to terminate first, and is killed if it
+has not ended after 10 seconds. For a cage session the container is removed.
+
+The program is not asked about unsaved work. To end one session politely
+instead, attach to it and exit the program: session-board attach <NAME>.
+--all ends every running session at once, without asking.
+
+Examples:
+  session-board kill api
+  session-board kill api web
+  session-board kill --all
+
+Good to know:
+  Run this on the host, not inside a cage.
+  It returns when the sessions are gone. Its status is 0 only when every
+  session ended.

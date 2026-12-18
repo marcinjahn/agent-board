@@ -31,7 +31,7 @@ use crate::context::Context;
 use help::USAGE;
 
 /// The commands that have a `--help` of their own.
-const LAUNCHER_COMMANDS: [&str; 4] = ["launch", "list", "attach", "detach"];
+const LAUNCHER_COMMANDS: [&str; 5] = ["launch", "list", "attach", "detach", "kill"];
 
 /// Why a command failed, and with what exit status.
 ///
@@ -160,6 +160,25 @@ pub enum Command {
     Detach {
         #[arg(help = help::SESSION_NAME_HELP)]
         name: String,
+    },
+    #[command(
+        about = help::KILL_ABOUT,
+        override_usage = help::KILL_USAGE,
+        help_template = help::KILL_TEMPLATE,
+        after_help = help::KILL_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Kill {
+        #[arg(
+            value_name = "NAME",
+            required_unless_present = "all",
+            conflicts_with = "all",
+            help = help::KILL_NAMES_HELP
+        )]
+        names: Vec<String>,
+        #[arg(long, help = help::KILL_ALL_HELP)]
+        all: bool,
     },
     /// Make a pseudo-terminal the terminal of a program and run it, for the session host
     #[command(hide = true)]
@@ -471,7 +490,8 @@ Sessions you can leave and rejoin:
   list
   attach <NAME>
   detach <NAME>
-See 'session-board <command> --help' for any of these four.
+  kill <NAME>... | kill --all
+See 'session-board <command> --help' for any of these five.
 
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
@@ -987,6 +1007,43 @@ The board:
         );
         assert!(
             launcher_error(&["a", "b"], "detach").starts_with("detach: unexpected argument 'b'")
+        );
+    }
+
+    #[test]
+    fn kill_takes_session_names_or_all() {
+        assert_eq!(
+            parse_line(&["kill", "api", "web"]).expect("a command"),
+            Command::Kill {
+                names: extra(&["api", "web"]),
+                all: false
+            }
+        );
+        assert_eq!(
+            parse_line(&["kill", "--all"]).expect("a command"),
+            Command::Kill {
+                names: vec![],
+                all: true
+            }
+        );
+    }
+
+    #[test]
+    fn kill_needs_names_or_all_and_not_both() {
+        assert_eq!(
+            launcher_error(&[], "kill"),
+            "kill: the following required arguments were not provided: <NAME>...\n\
+             Usage: session-board kill <NAME>...\n       \
+             session-board kill --all\n\
+             see 'session-board kill --help'"
+        );
+        assert!(
+            launcher_error(&["--all", "api"], "kill")
+                .starts_with("kill: the argument '--all' cannot be used with '[NAME]...'")
+        );
+        assert!(
+            launcher_error(&["api", "--all"], "kill")
+                .starts_with("kill: the argument '[NAME]...' cannot be used with '--all'")
         );
     }
 

@@ -12,7 +12,8 @@ Sessions you can leave and rejoin:
   list
   attach <NAME>
   detach <NAME>
-See 'session-board <command> --help' for any of these four.
+  kill <NAME>... | kill --all
+See 'session-board <command> --help' for any of these five.
 
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
@@ -110,6 +111,37 @@ pub const DETACH_AFTER_HELP: &str = "Example:
 Good to know:
   Run this on the host, not inside a cage.";
 
+pub const KILL_ABOUT: &str =
+    "End sessions: their programs are asked to end, and killed if they do not.";
+
+pub const KILL_USAGE: &str = "session-board kill <NAME>...
+       session-board kill --all";
+
+pub const KILL_TEMPLATE: &str = "{about}
+
+{usage-heading} {usage}
+
+{all-args}
+
+Each session named ends for every terminal and viewer showing it, the one it
+was launched from included, and each gets its prompt back as when the program
+exits on its own. The program is asked to terminate first, and is killed if it
+has not ended after 10 seconds. For a cage session the container is removed.
+
+The program is not asked about unsaved work. To end one session politely
+instead, attach to it and exit the program: session-board attach <NAME>.
+--all ends every running session at once, without asking.{after-help}";
+
+pub const KILL_AFTER_HELP: &str = "Examples:
+  session-board kill api
+  session-board kill api web
+  session-board kill --all
+
+Good to know:
+  Run this on the host, not inside a cage.
+  It returns when the sessions are gone. Its status is 0 only when every
+  session ended.";
+
 pub const LAUNCH_ARGS_HELP: &str = "Passed to claude-cage or claude unchanged, from the first
 word this command does not know (its own options first)";
 
@@ -117,3 +149,7 @@ pub const LAUNCH_NAME_HELP: &str = "Name the session (letters, digits, . _ -); i
 in use [default: the directory's name, made unique]";
 
 pub const SESSION_NAME_HELP: &str = "The session's name, as session-board list shows it";
+
+pub const KILL_NAMES_HELP: &str = "The sessions' names, as session-board list shows them";
+
+pub const KILL_ALL_HELP: &str = "End every running session";

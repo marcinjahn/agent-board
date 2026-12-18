@@ -1,19 +1,22 @@
-//! The session-host commands: `launch`, `list`, `attach`, `detach` and the internal
+//! The session-host commands: `launch`, `list`, `attach`, `detach`, `kill` and the internal
 //! `pty-trampoline` and `terminal-guard`.
 //!
 //! They work on the control sockets in the runtime directory and never on a board server, so none
 //! of them needs a [`Context`](crate::context::Context).
 
+use std::collections::HashSet;
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use board_core::procfs;
 use board_session_host::attach::{self, AttachOptions};
-use board_session_host::client;
+use board_session_host::client::{self, ClientError};
 use board_session_host::detach;
+use board_session_host::end::{self, EndError, EndTimings, Ended, Podman};
 use board_session_host::error_file::{self, ErrorReport};
 use board_session_host::host::{self, LaunchOptions};
 use board_session_host::list::{self, ListError, Listed, ListedState};
@@ -22,6 +25,7 @@ use board_session_host::pty;
 use board_session_host::socket_dir::{
     SessionName, SessionNaming, SocketDirectory, SocketDirectoryError,
 };
+use futures_util::future::join_all;
 
 use crate::cage;
 use crate::commands::Failure;
@@ -30,7 +34,7 @@ use crate::commands::Failure;
 const NOT_FOUND_EXIT: u8 = 127;
 /// The exit status of a shell for a program that cannot be run.
 const NOT_RUNNABLE_EXIT: u8 = 126;
-/// Why `list`, `attach` and `detach` are refused inside a cage.
+/// Why `list`, `attach`, `detach` and `kill` are refused inside a cage.
 const CAGE_CANNOT_REACH_SESSIONS: &str = "a cage cannot reach the sessions' control sockets";
 /// What `list` says when there is no session to list.
 const NO_SESSIONS: &str = "no controllable sessions are running";
@@ -201,6 +205,106 @@ pub fn run_detach(name: &str) -> Result<ExitCode, Failure> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Ends the sessions called `names`, or with `all` every session whose control socket is there now,
+/// all at the same time, and says how each fared once every one has. The status is 0 when every
+/// session ended.
+///
+/// # Errors
+///
+/// Fails inside a cage, without a runtime directory, when the directory of the control sockets
+/// cannot be read, when a session cannot be ended or a name is not valid (after the others have
+/// been dealt with, having said so), and when the result cannot be written.
+pub fn run_kill(names: &[String], all: bool) -> Result<ExitCode, Failure> {
+    refuse_in_cage("kill", CAGE_CANNOT_REACH_SESSIONS)?;
+    let socket_dir = socket_directory("kill")?;
+    let podman = Podman::find(env::var_os("PATH").as_deref());
+    let killer = Killer {
+        dir: &socket_dir,
+        timings: EndTimings::default(),
+        podman: podman.as_ref(),
+    };
+
+    let outcomes = if all {
+        let sessions = socket_dir.sessions().map_err(|error| {
+            Failure::new(format!(
+                "kill: cannot read the control socket directory: {error}"
+            ))
+        })?;
+        client::run(async { Ok(killer.end_all(sessions).await) })
+    } else {
+        client::run(async { Ok(killer.end_named(names).await) })
+    }
+    .map_err(|error: ClientError| Failure::new(format!("kill: {error}")))?;
+
+    if all && outcomes.is_empty() {
+        writeln!(io::stdout().lock(), "{NO_SESSIONS}")
+            .map_err(|error| Failure::new(format!("kill: cannot write the result: {error}")))?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut stdout = io::stdout().lock();
+    let mut failed = false;
+    for outcome in &outcomes {
+        match outcome {
+            Ok((name, how)) => writeln!(stdout, "{}", killed(name, *how, killer.timings.grace))
+                .map_err(|error| Failure::new(format!("kill: cannot write the result: {error}")))?,
+            Err(reason) => {
+                failed = true;
+                let _ = writeln!(io::stderr(), "{}", kill_failure(reason));
+            }
+        }
+    }
+    if failed {
+        Err(Failure::silent(1))
+    } else {
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// How one session asked to end fared: its name and how it ended, or what went wrong.
+type Outcome = Result<(SessionName, Ended), String>;
+
+/// Ends sessions of one control socket directory.
+struct Killer<'a> {
+    dir: &'a SocketDirectory,
+    timings: EndTimings,
+    podman: Option<&'a Podman>,
+}
+
+impl Killer<'_> {
+    async fn end(&self, name: SessionName) -> Result<(SessionName, Ended), EndError> {
+        let ended = end::end_session(self.dir, &name, self.timings, self.podman).await?;
+        Ok((name, ended))
+    }
+
+    /// Ends the sessions of `names`, each once, and returns the outcomes in the order of the
+    /// names. A name that is not valid is an outcome like any other.
+    async fn end_named(&self, names: &[String]) -> Vec<Outcome> {
+        let mut seen = HashSet::new();
+        let endings =
+            names
+                .iter()
+                .filter(|name| seen.insert(name.as_str()))
+                .map(|name| async move {
+                    match name.parse() {
+                        Ok(name) => self.end(name).await.map_err(|error| error.to_string()),
+                        Err(error) => Err(error.to_string()),
+                    }
+                });
+        join_all(endings).await
+    }
+
+    /// Ends `sessions`, and returns the outcomes in their order, without those of sessions that
+    /// were not there to end: a leftover socket, or a session that went in the meantime.
+    async fn end_all(&self, sessions: Vec<SessionName>) -> Vec<Outcome> {
+        join_all(sessions.into_iter().map(|name| self.end(name)))
+            .await
+            .into_iter()
+            .filter(|result| !matches!(result, Err(EndError::UnknownName { .. })))
+            .map(|result| result.map_err(|error| error.to_string()))
+            .collect()
+    }
+}
+
 /// Runs the program, the first of `program_and_args`, with the rest as its arguments and `slave`
 /// as its terminal. It only returns a failure: the message is meant for the pseudo-terminal, which
 /// is where the trampoline's standard error is.
@@ -267,6 +371,23 @@ fn detached(name: &SessionName, desktop_viewers: u32) -> String {
         count => format!("{count} desktop viewers let go"),
     };
     format!("session {name} carries on; {let_go}")
+}
+
+/// What `kill` says once session `name` has ended the way `how` says, where `grace` is how long
+/// the program was given to end by itself.
+fn killed(name: &SessionName, how: Ended, grace: Duration) -> String {
+    match how {
+        Ended::Politely | Ended::AlreadyEnding => format!("session {name} ended"),
+        Ended::ByForce => format!(
+            "session {name} ended; it was killed after {} seconds",
+            grace.as_secs()
+        ),
+    }
+}
+
+/// What `kill` says on standard error of a session that did not end, or a name that is no session.
+fn kill_failure(reason: &str) -> String {
+    format!("session-board: kill: {reason}")
 }
 
 /// The listing: a header and a line per session with its columns padded to the widest entry, or
@@ -495,6 +616,38 @@ odd    -      -       -                     cannot be read: it closed without de
         assert_eq!(
             detached(&work, 2),
             "session work carries on; 2 desktop viewers let go"
+        );
+    }
+
+    #[test]
+    fn a_session_that_ended_on_its_own_or_politely_is_said_to_have_ended() {
+        let work = name("work");
+        let grace = Duration::from_secs(10);
+
+        for how in [Ended::Politely, Ended::AlreadyEnding] {
+            assert_eq!(killed(&work, how, grace), "session work ended", "{how:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_that_was_killed_says_after_how_many_seconds() {
+        let work = name("work");
+
+        assert_eq!(
+            killed(&work, Ended::ByForce, Duration::from_secs(10)),
+            "session work ended; it was killed after 10 seconds"
+        );
+        assert_eq!(
+            killed(&work, Ended::ByForce, Duration::from_millis(2500)),
+            "session work ended; it was killed after 2 seconds"
+        );
+    }
+
+    #[test]
+    fn a_failure_of_kill_is_said_with_the_program_and_the_command() {
+        assert_eq!(
+            kill_failure("there is no session named api"),
+            "session-board: kill: there is no session named api"
         );
     }
 
