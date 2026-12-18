@@ -5,6 +5,7 @@
 //! while the board answers 404 for the first and matches ids undecoded.
 
 use std::fmt;
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::http::Method;
@@ -107,7 +108,12 @@ impl Route {
 
     /// Serves the request. Its work on files runs on threads meant for blocking, off the async
     /// workers.
-    pub async fn serve(self, app: Arc<AppState>, input: Fields) -> Result<Value, Error> {
+    pub async fn serve(
+        self,
+        app: Arc<AppState>,
+        input: Fields,
+        _remote: Option<IpAddr>,
+    ) -> Result<Value, Error> {
         match self {
             Self::Stats => {
                 tokio::task::spawn_blocking(move || handlers::stats::get(&app, &input)).await?

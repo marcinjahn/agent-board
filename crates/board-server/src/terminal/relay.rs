@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::frames::{PageFrame, ServerFrame};
 use super::queue::{Outgoing, PAGE_QUEUE_BYTES, PageQueue, Pushed};
+use crate::pipeline::remote_text;
 use crate::state::AppState;
 
 /// How often the page is sent a WebSocket Ping and an `alive` frame.
@@ -549,14 +550,9 @@ impl KeyInputThrottle {
     }
 }
 
-/// The peer's address as the event log writes it: an IPv4 address mapped into IPv6 as IPv4.
-fn remote_text(remote: IpAddr) -> String {
-    remote.to_canonical().to_string()
-}
-
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::net::Ipv6Addr;
 
     use board_session_host::protocol::{SessionInfo, SessionLocation};
     use tokio::net::UnixStream;
@@ -931,19 +927,5 @@ mod tests {
                 ("name", Value::from("work"))
             ]
         );
-    }
-
-    #[test]
-    fn a_remote_address_is_written_in_canonical_form() {
-        assert_eq!(
-            remote_text(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20))),
-            "192.168.1.20"
-        );
-        assert_eq!(remote_text(IpAddr::V6(Ipv6Addr::LOCALHOST)), "::1");
-        assert_eq!(
-            remote_text(IpAddr::V6(Ipv4Addr::new(192, 168, 1, 20).to_ipv6_mapped())),
-            "192.168.1.20"
-        );
-        assert_eq!(remote_text("2001:db8::1".parse().unwrap()), "2001:db8::1");
     }
 }

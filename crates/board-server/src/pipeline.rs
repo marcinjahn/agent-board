@@ -3,10 +3,11 @@
 //! guard; then the fixed pages; then the route table; then a 404. A request to open a session's
 //! terminal is handed over before all of that, and checks the `Host` itself.
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes, to_bytes};
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, HOST, IF_NONE_MATCH};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
@@ -151,8 +152,17 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
     let route = Route::parse(method, path).ok_or_else(|| {
         Error::rejected(StatusCode::NOT_FOUND, format!("nothing at {method} {path}"))
     })?;
-    let value = route.serve(Arc::clone(app), input).await?;
+    let remote = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(address)| address.ip());
+    let value = route.serve(Arc::clone(app), input, remote).await?;
     Ok(Reply::json(StatusCode::OK, &value))
+}
+
+/// The peer's address as the event log writes it: an IPv4 address mapped into IPv6 as IPv4.
+pub(crate) fn remote_text(remote: IpAddr) -> String {
+    remote.to_canonical().to_string()
 }
 
 fn qr_code(app: &AppState, input: &Fields) -> Result<Reply, Error> {
@@ -278,6 +288,8 @@ pub(crate) fn check_host(headers: &HeaderMap, config: &Config) -> Result<(), Err
 
 #[cfg(test)]
 mod tests {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
     use super::*;
 
     #[test]
@@ -313,5 +325,19 @@ mod tests {
         assert!(with("Application/JSON").is_err());
         assert!(with("text/plain").is_err());
         assert!(json_input(&HeaderMap::new(), &Bytes::new()).is_err());
+    }
+
+    #[test]
+    fn a_remote_address_is_written_in_canonical_form() {
+        assert_eq!(
+            remote_text(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20))),
+            "192.168.1.20"
+        );
+        assert_eq!(remote_text(IpAddr::V6(Ipv6Addr::LOCALHOST)), "::1");
+        assert_eq!(
+            remote_text(IpAddr::V6(Ipv4Addr::new(192, 168, 1, 20).to_ipv6_mapped())),
+            "192.168.1.20"
+        );
+        assert_eq!(remote_text("2001:db8::1".parse().unwrap()), "2001:db8::1");
     }
 }
