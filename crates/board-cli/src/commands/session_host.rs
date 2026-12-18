@@ -10,6 +10,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use board_core::procfs;
 use board_session_host::attach::{self, AttachOptions};
 use board_session_host::detach;
 use board_session_host::error_file::{self, ErrorReport};
@@ -23,13 +24,11 @@ use board_session_host::socket_dir::{
 
 use crate::cage;
 use crate::commands::Failure;
-use crate::procfs;
 
 /// The exit status of a shell for a program that is not found.
 const NOT_FOUND_EXIT: u8 = 127;
 /// The exit status of a shell for a program that cannot be run.
 const NOT_RUNNABLE_EXIT: u8 = 126;
-const INIT_PID: u32 = 1;
 /// Why `list`, `attach` and `detach` are refused inside a cage.
 const CAGE_CANNOT_REACH_SESSIONS: &str = "a cage cannot reach the sessions' control sockets";
 /// What `list` says when there is no session to list.
@@ -143,7 +142,7 @@ fn host_session(
         record,
         location,
         directory,
-        session_host_pids: self_and_ancestors(std::process::id(), procfs::parent),
+        session_host_pids: procfs::self_and_ancestors(std::process::id(), procfs::parent),
     })?)
 }
 
@@ -225,23 +224,6 @@ pub fn run_pty_trampoline(
 /// returns its exit status.
 pub fn run_terminal_guard() -> ExitCode {
     ExitCode::from(host::run_terminal_guard())
-}
-
-/// `pid` followed by its ancestors, nearest first, up to and including pid 1 or the first one
-/// whose parent is unknown.
-fn self_and_ancestors(pid: u32, parent: impl Fn(u32) -> Option<u32>) -> Vec<u32> {
-    let mut pids = vec![pid];
-    let mut current = pid;
-    while current != INIT_PID {
-        match parent(current) {
-            Some(next) if next != 0 && !pids.contains(&next) => {
-                pids.push(next);
-                current = next;
-            }
-            _ => break,
-        }
-    }
-    pids
 }
 
 fn trampoline_exit_code(error: &io::Error) -> u8 {
@@ -512,40 +494,6 @@ odd    -      -       -                     cannot be read: it closed without de
             detached(&work, 2),
             "session work carries on; 2 desktop viewers let go"
         );
-    }
-
-    #[test]
-    fn the_ancestors_are_listed_nearest_first_up_to_init() {
-        let parents = |pid| match pid {
-            4240 => Some(4100),
-            4100 => Some(4099),
-            4099 => Some(1),
-            1 => Some(0),
-            _ => None,
-        };
-
-        assert_eq!(self_and_ancestors(4240, parents), [4240, 4100, 4099, 1]);
-    }
-
-    #[test]
-    fn the_ancestors_end_at_an_unknown_parent_or_a_loop() {
-        assert_eq!(
-            self_and_ancestors(30, |pid| (pid == 30).then_some(20)),
-            [30, 20]
-        );
-        assert_eq!(
-            self_and_ancestors(30, |pid| Some(if pid == 30 { 20 } else { 30 })),
-            [30, 20]
-        );
-        assert_eq!(self_and_ancestors(30, |_| Some(0)), [30]);
-    }
-
-    #[test]
-    fn the_own_ancestors_start_with_the_own_pid_and_its_parent() {
-        let pids = self_and_ancestors(std::process::id(), procfs::parent);
-
-        assert_eq!(pids.first(), Some(&std::process::id()));
-        assert_eq!(pids.get(1), Some(&std::os::unix::process::parent_id()));
     }
 
     #[test]

@@ -4,10 +4,10 @@ use std::env;
 use std::process::{Command, Stdio};
 
 use board_core::lifeline::is_live;
+use board_core::procfs;
 use board_core::store::Store;
 
 use crate::context::Context;
-use crate::procfs;
 
 /// The Claude Code process this process runs under, as a tool command or as a hook: the nearest
 /// ancestor named `claude`. Without one, the value of `CLAUDE_PID`, which is passed on as it is.

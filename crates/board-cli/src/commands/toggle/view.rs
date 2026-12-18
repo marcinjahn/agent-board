@@ -8,11 +8,11 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
+use board_core::procfs;
 use serde_json::{Map, Value};
 
 use super::umbriel::{Umbriel, UmbrielError, jq_text};
 use crate::context::Context;
-use crate::procfs;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ViewError {

@@ -8,6 +8,9 @@ use std::fs;
 use rustix::param::clock_ticks_per_second;
 use rustix::process::{Pid, test_kill_process};
 
+/// The process id of `init`, the root of every process tree.
+const INIT_PID: u32 = 1;
+
 /// The fields of `/proc/PID/stat` this module needs.
 #[derive(Debug, PartialEq, Eq)]
 struct Stat {
@@ -94,6 +97,24 @@ pub fn can_signal(pid: u32) -> bool {
         .is_some_and(|pid| test_kill_process(pid).is_ok())
 }
 
+/// `pid` followed by its ancestors, nearest first, up to and including pid 1 or the first one
+/// whose parent is unknown.
+#[must_use]
+pub fn self_and_ancestors(pid: u32, parent: impl Fn(u32) -> Option<u32>) -> Vec<u32> {
+    let mut pids = vec![pid];
+    let mut current = pid;
+    while current != INIT_PID {
+        match parent(current) {
+            Some(next) if next != 0 && !pids.contains(&next) => {
+                pids.push(next);
+                current = next;
+            }
+            _ => break,
+        }
+    }
+    pids
+}
+
 /// The system boot time as seconds since the epoch.
 fn boot_time_seconds() -> Option<u64> {
     fs::read_to_string("/proc/stat")
@@ -174,6 +195,40 @@ mod tests {
         assert_eq!(has_controlling_terminal(pid), None);
         assert_eq!(elapsed_seconds(pid), None);
         assert!(!can_signal(pid));
+    }
+
+    #[test]
+    fn the_ancestors_are_listed_nearest_first_up_to_init() {
+        let parents = |pid| match pid {
+            4240 => Some(4100),
+            4100 => Some(4099),
+            4099 => Some(1),
+            1 => Some(0),
+            _ => None,
+        };
+
+        assert_eq!(self_and_ancestors(4240, parents), [4240, 4100, 4099, 1]);
+    }
+
+    #[test]
+    fn the_ancestors_end_at_an_unknown_parent_or_a_loop() {
+        assert_eq!(
+            self_and_ancestors(30, |pid| (pid == 30).then_some(20)),
+            [30, 20]
+        );
+        assert_eq!(
+            self_and_ancestors(30, |pid| Some(if pid == 30 { 20 } else { 30 })),
+            [30, 20]
+        );
+        assert_eq!(self_and_ancestors(30, |_| Some(0)), [30]);
+    }
+
+    #[test]
+    fn the_own_ancestors_start_with_the_own_pid_and_its_parent() {
+        let pids = self_and_ancestors(std::process::id(), parent);
+
+        assert_eq!(pids.first(), Some(&std::process::id()));
+        assert_eq!(pids.get(1), Some(&std::os::unix::process::parent_id()));
     }
 
     #[test]

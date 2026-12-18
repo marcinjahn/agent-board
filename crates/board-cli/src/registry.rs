@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::SystemTime;
 
+use board_core::procfs;
 use board_core::time::format_seconds;
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
@@ -16,7 +17,6 @@ use serde_json::{Map, Value, json};
 use crate::cage;
 use crate::commands::Failure;
 use crate::context::Context;
-use crate::procfs;
 
 /// Registry files that were not written for more than this many whole days are removed.
 const MAX_AGE_DAYS: u64 = 30;

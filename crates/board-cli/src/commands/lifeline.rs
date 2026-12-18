@@ -12,12 +12,12 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use board_core::id::is_valid_id;
+use board_core::procfs;
 use board_core::store::Store;
 use rustix::fs::{FlockOperation, flock};
 
 use crate::commands::Failure;
 use crate::context::Context;
-use crate::procfs;
 
 const USAGE: &str = "usage: session-board lifeline <session-id> <claude-pid>";
 const POLL: Duration = Duration::from_secs(2);
