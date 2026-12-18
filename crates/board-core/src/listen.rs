@@ -252,6 +252,33 @@ impl ListenAddresses {
         self.is_address_of_board(name) || self.is_name_of_board(name)
     }
 
+    /// Whether `origin`, the raw value of an `Origin` header, is this server on `port`.
+    ///
+    /// Only the plain `http://<authority>` form is accepted: no user information, path, query,
+    /// fragment or trailing `/`. An authority without a port stands for port 80. The authority
+    /// must then pass [`accepts_host`](Self::accepts_host), so both guards accept the same names.
+    #[must_use]
+    pub fn accepts_origin(&self, origin: &[u8], port: u16) -> bool {
+        let Some(authority) = origin
+            .strip_prefix(b"http://")
+            .filter(|authority| authority.is_ascii())
+            .and_then(|authority| std::str::from_utf8(authority).ok())
+        else {
+            return false;
+        };
+        if authority.contains(['@', '/', '?', '#']) {
+            return false;
+        }
+        let has_port = authority
+            .rsplit_once(':')
+            .is_some_and(|(_, last)| !last.ends_with(']'));
+        if has_port {
+            self.accepts_host(authority.as_bytes(), port)
+        } else {
+            self.accepts_host(format!("{authority}:80").as_bytes(), port)
+        }
+    }
+
     /// The URL of the board at `address`: `http://a.b.c.d:<port>/`, or `http://[v6]:<port>/`.
     #[must_use]
     pub fn url(address: IpAddr, port: u16) -> String {
@@ -526,6 +553,90 @@ mod tests {
         let listen = ListenAddresses::default();
         assert!(!listen.accepts_host(b"localhost:7433 ", 7433));
         assert!(!listen.accepts_host(b"127.0.0.1:7433 ", 7433));
+    }
+
+    #[test]
+    fn loopback_origins_are_accepted_with_the_port() {
+        let listen = ListenAddresses::default();
+        assert!(listen.accepts_origin(b"http://127.0.0.1:7433", 7433));
+        assert!(listen.accepts_origin(b"http://localhost:7433", 7433));
+    }
+
+    #[test]
+    fn an_ipv6_loopback_origin_follows_the_host_guard() {
+        let listen = listening(&["::1"], &[]);
+        assert!(listen.accepts_origin(b"http://[::1]:7433", 7433));
+        assert!(!listen.accepts_origin(b"http://[::1]:7434", 7433));
+        assert!(!listen.accepts_origin(b"http://[::1]", 7433));
+        assert!(listen.accepts_origin(b"http://[::1]", 80));
+        assert!(!listen.accepts_origin(b"http://::1:7433", 7433));
+    }
+
+    #[test]
+    fn configured_host_names_are_accepted_as_origins_in_any_letter_case() {
+        let listen = listening(&[], &["board.lan"]);
+        assert!(listen.accepts_origin(b"http://board.lan:7433", 7433));
+        assert!(listen.accepts_origin(b"http://BOARD.LAN:7433", 7433));
+        assert!(!listen.accepts_origin(b"http://other.lan:7433", 7433));
+    }
+
+    #[test]
+    fn the_local_name_is_accepted_as_an_origin_in_both_forms() {
+        let listen =
+            ListenAddresses::default().with_local_name(LocalName::from_host_name("workstation"));
+        assert!(listen.accepts_origin(b"http://workstation.local:7433", 7433));
+        assert!(listen.accepts_origin(b"http://workstation:7433", 7433));
+        assert!(!listen.accepts_origin(b"http://workstation.lan:7433", 7433));
+    }
+
+    #[test]
+    fn a_listen_address_is_accepted_as_an_origin() {
+        let listen = listening(&["192.168.1.5"], &[]);
+        assert!(listen.accepts_origin(b"http://192.168.1.5:7433", 7433));
+        assert!(!listen.accepts_origin(b"http://192.168.1.6:7433", 7433));
+    }
+
+    #[test]
+    fn a_foreign_origin_or_port_is_refused() {
+        let listen = ListenAddresses::default();
+        assert!(!listen.accepts_origin(b"http://example.com:7433", 7433));
+        assert!(!listen.accepts_origin(b"http://localhost:7434", 7433));
+        assert!(!listen.accepts_origin(b"http://localhost:", 7433));
+    }
+
+    #[test]
+    fn an_origin_without_a_port_stands_for_port_80() {
+        let listen = ListenAddresses::default();
+        assert!(!listen.accepts_origin(b"http://localhost", 7433));
+        assert!(listen.accepts_origin(b"http://localhost", 80));
+        assert!(!listen.accepts_origin(b"http://localhost:80", 7433));
+        assert!(listen.accepts_origin(b"http://localhost:80", 80));
+    }
+
+    #[test]
+    fn only_the_plain_http_origin_form_is_accepted() {
+        let listen = ListenAddresses::default();
+        for origin in [
+            &b"https://localhost:7433"[..],
+            b"HTTP://localhost:7433",
+            b"ws://localhost:7433",
+            b"null",
+            b"",
+            b"localhost:7433",
+            b"http://",
+            b"http://localhost:7433/",
+            b"http://localhost:7433/board",
+            b"http://localhost:7433?x=1",
+            b"http://localhost:7433#top",
+            b"http://user@localhost:7433",
+            b"http://user:pass@localhost:7433",
+            b"http://example.com@localhost:7433",
+            b"http://localhost:7433 ",
+            b"http://localhost:7433\xff",
+            "http://localhost\u{142}:7433".as_bytes(),
+        ] {
+            assert!(!listen.accepts_origin(origin, 7433), "{origin:?}");
+        }
     }
 
     #[test]
