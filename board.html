@@ -1000,7 +1000,6 @@
     var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
     var TERMINAL_SILENT_MS = 60000;
     var TERMINAL_MIN_HEIGHT = 240;
-    var TERMINAL_WHEEL_STEP = 20;
     var TERMINAL_TAP_SLOP = 10;
     var KEYS = [
       { label: "Esc", name: "Escape", key: "Escape", code: "Escape", keyCode: 27 },
@@ -2196,8 +2195,9 @@
       $("terminal-frame").style.height = Math.ceil(rendered.offsetHeight * scale) + "px";
     }
 
-    /* A finger dragged over the terminal becomes wheel events on its screen, which xterm.js scrolls
-       by or reports to the program, as it does a mouse wheel. The terminal is scaled, so the
+    /* A finger dragged over the terminal becomes one line-mode wheel event on its screen per row of
+       travel, which xterm.js scrolls by or reports to the program, as it does a mouse wheel: a
+       program that reports the mouse gets one wheel report per row. The terminal is scaled, so the
        finger's distance is counted in the terminal's own pixels. xterm.js's own touch handling
        would scroll a second time, at the wrong cell when scaled, and cancels the touch, so a tap
        would give no click; the touch events therefore stop at the frame. */
@@ -2228,16 +2228,20 @@
       drag.pending += up / t.scale;
       var screen = t.term.element.querySelector(".xterm-screen");
       var point = unscaledPoint(t, touch.clientX, touch.clientY);
-      while (Math.abs(drag.pending) >= TERMINAL_WHEEL_STEP) {
-        var deltaY = drag.pending > 0 ? TERMINAL_WHEEL_STEP : -TERMINAL_WHEEL_STEP;
-        drag.pending -= deltaY;
-        /* xterm.js scrolls by wheelDelta where the browser has it, and Chrome derives a constructed
-           event's from delta with the opposite sign to a real one's. */
+      var step = screen.offsetHeight / t.term.rows;
+      if (!step) return;
+      while (Math.abs(drag.pending) >= step) {
+        var sign = drag.pending > 0 ? 1 : -1;
+        drag.pending -= sign * step;
+        /* A line-mode delta of one is exactly one report to a program that reports the mouse. The
+           viewport scrolls by wheelDelta where the browser has it, which keeps its rate per pixel
+           of travel, and Chrome derives a constructed event's from delta with the opposite sign to
+           a real one's. */
         screen.dispatchEvent(
           new WheelEvent("wheel", {
-            deltaY: deltaY,
-            deltaMode: 0,
-            wheelDeltaY: -deltaY,
+            deltaY: sign,
+            deltaMode: WheelEvent.DOM_DELTA_LINE,
+            wheelDeltaY: -sign * step,
             clientX: point.x,
             clientY: point.y,
             bubbles: true,
