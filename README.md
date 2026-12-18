@@ -40,7 +40,6 @@ On the host:
 - `rustup`, which installs the pinned toolchain from `rust-toolchain.toml` on the first build.
 - systemd with user services (`systemctl --user`), which runs the board server; `install` checks it.
 - `setsid`, which the board uses to start lifelines detached.
-- `curl`, `jq` and `flock`, needed only to roll back to the Python and bash board.
 - `jj`, for the update procedure below.
 - Python 3, only for the tests of skills that use the Python fixture (`deploy-watch`).
 
@@ -82,16 +81,21 @@ are available; if they are not, it stops there. Then it does the following:
    path, and replaces it with a symlink to the checkout.
 3. Points the `relink` and `ended` hooks in `~/.claude/settings.json` at the checkout's
    `bin/session-board`.
-4. Updates the board's command path in `~/.claude/skills/deploy-hub/SKILL.md`.
-5. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
+4. Adds a `SessionStart` hook with no matcher to `~/.claude/settings.json` that runs the checkout's
+   `bin/session-board register >/dev/null 2>&1 || true` with a timeout of 10 seconds. It reports
+   each session to the board so that a session started with `session-board launch` is linked to its
+   tab (see "Sessions you can leave and rejoin"). When the hook is already there, `install` says so
+   and changes nothing.
+5. Updates the board's command path in `~/.claude/skills/deploy-hub/SKILL.md`.
+6. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
    at the checkout's `tests/support.py`, the Python fixture, by its absolute path.
-6. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
+7. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
    is set) and creates the environment file `~/.config/session-board/session-board.env` when there
    is none, with every setting commented out (see "Opening the board on a phone"). An existing
    environment file is never overwritten.
-7. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
+8. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
    until it no longer answers and its state directory is free.
-8. Restarts the unit and waits until the board answers.
+9. Restarts the unit and waits until the board answers.
 
 It is safe to run again, and every later run restarts the unit, which is how a new build goes live.
 The board then runs as `session-board.service` on the same port (7433) and with the same state
@@ -370,6 +374,21 @@ session-board launch --name api --cwd ~/code/api
   `--help`): `launch --name api -- --name x` names the session `api` and gives the program `--name x`.
   A first word `host` or `cage` is simply the program's first argument.
 
+### Linking to the board
+
+A session started with `session-board launch` is linked to its board session, so it has a tab on the
+board while it runs, also when the board was never turned on in it, and the board's session carries
+`controllable`, `location` and `cwd` (see `SKILL.md`). The `register` hook that `install` adds does
+this: at every session start it reports the session's id, directory and process id to the board
+server, which looks for the session host in the control-socket directory and links the session when
+the process is the host's program or runs under it. The report prints nothing, never starts the
+board server and never fails the session, so it does nothing while the server is not running. A
+session started in a terminal without the launcher is not linked and stays off the board until the
+board is turned on in it. `/clear` and resuming give the session a new id in the same session host
+and move the link. The links are kept in the board files, so a server restart does not lose them. A
+session launched before the update that added the hook is linked at its next start event (`/clear`,
+resuming or compacting).
+
 ### Names
 
 A session's name is the one you give with `--name`, or else the name of its directory (characters
@@ -468,38 +487,21 @@ scripts/build
 
 Every update after that uses the procedure above.
 
-## Rolling back to Python
+## Rolling back
 
-To go back to the Python server:
+### To the previous Rust release
 
-```sh
-cd ~/code-private/claude-code-board
-mv .bin .bin-rollback
-rm -rf target
-.bin-rollback/session-board stop
-rm -rf .bin-rollback
-jj new 1c536224a332f317406fdcafb3bbcab0ec340701
-```
+This works. A board file may now hold a `link` (the controllable session its session belongs to); the
+field is optional and the previous release ignores it. The `register` hook that `install` added stays
+in `~/.claude/settings.json` and does no harm there: a binary that does not know `register` makes the
+hook fail silently. To remove the hook, delete its entry (the `SessionStart` entry whose command
+ends in `session-board register >/dev/null 2>&1 || true`) from `~/.claude/settings.json`.
 
-`.bin/` is moved aside, not deleted, so that the binary, which the shims can no longer reach, can still
-stop the server it runs. With `.bin/` out of the way, a watcher that loses the server cannot restart the
-Rust one through `bin/board-server`. `.bin-rollback/` and `target/` are removed before the workspace
-moves, because the first commit has no ignore rule for them. The hook and skill-text paths that
-`install` wrote exist in both versions, and the next `bin/session-board` command starts the Python
-server on the state directory the Rust server used.
+### To the Python board
 
-To go all the way back to the original setup:
-
-1. Remove the symlink `~/.claude/skills/board`.
-2. Move the backup directory `install` printed, `~/.claude/board-skill-backup-<UTC timestamp>`, to
-   `~/.claude/skills/board`.
-3. In `~/.claude/settings.json`, set the `relink` and `ended` hook commands back to
-   `~/.claude/skills/board/bin/session-board relink` and `... ended`.
-4. In `~/.claude/skills/deploy-hub/SKILL.md`, change the board's command path back to
-   `~/.claude/skills/board/bin/session-board`.
-
-This works as long as the Rust server writes nothing to the state directory that the Python server
-does not understand.
+This is no longer supported. From this release the board files can hold a `link`, which the Python
+server was never written to keep, so a board file written by this release is not guaranteed to work
+with it. Go back to the previous Rust release instead.
 
 ## Running the tests
 

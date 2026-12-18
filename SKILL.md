@@ -77,6 +77,9 @@ Session
 | `live`                  | Read-only: whether the session's Claude Code is running right now                                                        |
 | `listening`             | Read-only: whether a watcher of the session is connected to the server, or was within the last five seconds              |
 | `unwatched`             | Read-only: whether the session has had no watcher connected for over a minute; the page then says it is not watching     |
+| `controllable`          | Read-only: whether the session runs as a controllable session, started with `session-board launch` and linked to the board by the `register` hook |
+| `location`              | Read-only, only when `controllable` is `true`: where the controllable session runs, `host` or `cage`                     |
+| `cwd`                   | Read-only, only when `controllable` is `true`: the working directory the session reported when it was linked             |
 | `unconfirmed`           | Read-only: how many items carry input you were woken with three times and still have not confirmed                       |
 | `archived`              | Set by the user from the page; never write it                                                                            |
 | `acceptsDeployRequests` | `true` only in a deploy hub: the session takes deploy requests from the browser (see "Deploy requests from the browser") |
@@ -86,7 +89,10 @@ The page's tabs hold only the sessions whose Claude Code is running right now, w
 crash) and returns when it is resumed; the user can still open an ended one from the page. `sb`
 tracks this by itself: every `session`, `item` and `watch` command keeps the session marked as
 running, and the SessionStart and SessionEnd hooks in `~/.claude/settings.json` (`sb relink`,
-`sb ended`) cover resuming and ending.
+`sb register`, `sb ended`) cover resuming, linking and ending. A controllable session that is running
+also has a tab when the board was never turned on in it: `sb register` links it to the session host
+it runs under, which starts its lifeline. A session not started with `session-board launch` is not
+linked and stays off the page until the board is turned on in it.
 
 Item (ids: short slugs such as `merge-pr-412`, `pick-cache-ttl`)
 
