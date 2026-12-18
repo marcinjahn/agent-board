@@ -7,6 +7,7 @@
 />
 <link rel="icon" type="image/svg+xml" href="favicon.svg" />
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="stylesheet" href="xterm.css" />
 <style>
   /* Layout: one roomy column that also fits a narrow side window or a phone. Session tabs on
      top, the session summary, a search bar, then the queue as separate cards in the
@@ -30,6 +31,7 @@
     --neutral-soft: #e9edf1;
     --font: system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+    --terminal-font: var(--mono);
     --control: 40px;
   }
   @media (prefers-color-scheme: dark) {
@@ -756,11 +758,14 @@
     display: none;
   }
   .terminal-frame {
-    min-height: 240px;
     border: 1px solid var(--line);
     border-radius: 8px;
     background: var(--surface);
     overflow: hidden;
+  }
+  .terminal-scaled {
+    width: max-content;
+    transform-origin: 0 0;
   }
 
   /* No keyboard to hint at on touch screens */
@@ -907,6 +912,7 @@
   <div class="reach-warnings" id="reach-warnings" hidden></div>
 </div>
 
+<script src="xterm.js"></script>
 <script>
   (function () {
     "use strict";
@@ -921,6 +927,9 @@
     var NOTIFY_PREF_KEY = "session-board.browser-notifications";
     var NOTIFIED_KEY = "session-board.notified";
     var VIEWS_KEY = "session-board.views";
+    var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
+    var TERMINAL_SILENT_MS = 60000;
+    var TERMINAL_MIN_HEIGHT = 240;
     var SETTLE_MS = POLL_MS + 1000;
     var S = {
       phase: "loading", // loading | ready
@@ -940,6 +949,8 @@
       view: "decisions", // decisions | control
       controlSid: null,
       controlState: null,
+      terminal: null,
+      terminalEnded: null, // the sid whose terminal said it ended
       items: [],
       itemsBy: {},
       writing: {},
@@ -1685,7 +1696,7 @@
     /* not controllable | ended | live */
     function controlState(session) {
       if (!session.controllable) return "not controllable";
-      return isEnded(session) ? "ended" : "live";
+      return isEnded(session) || S.terminalEnded === session.id ? "ended" : "live";
     }
 
     function controlHint(state) {
@@ -1714,6 +1725,298 @@
       append(hint, text);
       hint.hidden = !text;
       $("control-live").hidden = state !== "live";
+      closeTerminal();
+      if (state === "live") S.terminal = openTerminal(sid);
+    }
+
+    /* ---------- terminal ---------- */
+
+    /* The terminal of the open Control view, with its WebSocket to the session's terminal. It
+       reconnects until the view closes or the session ends. */
+    function openTerminal(sid) {
+      var scaled = h("div", { class: "terminal-scaled" });
+      $("terminal-frame").replaceChildren(scaled);
+      var t = {
+        sid: sid,
+        term: new Terminal({
+          vtExtensions: { kittyKeyboard: true },
+          scrollback: 5000,
+          fontFamily: cssValue("--terminal-font"),
+          fontSize: 13,
+          cursorBlink: false,
+        }),
+        scaled: scaled,
+        socket: null,
+        connected: false,
+        responder: false,
+        retries: 0,
+        retryTimer: 0,
+        silenceTimer: 0,
+        closed: false,
+      };
+      t.term.open(scaled);
+      answerQueriesOnlyAsResponder(t);
+      t.term.onData(function (text) {
+        sendTerminal(t, new TextEncoder().encode(text));
+      });
+      t.term.onBinary(function (text) {
+        sendTerminal(
+          t,
+          Uint8Array.from(text, function (c) {
+            return c.charCodeAt(0) & 0xff;
+          }),
+        );
+      });
+      rescaleTerminal(t);
+      connectTerminal(t);
+      return t;
+    }
+
+    function closeTerminal() {
+      var t = S.terminal;
+      if (!t) return;
+      S.terminal = null;
+      t.closed = true;
+      clearTimeout(t.retryTimer);
+      dropTerminalSocket(t);
+      t.term.dispose();
+      $("terminal-frame").replaceChildren();
+      $("terminal-frame").style.height = "";
+      $("control-fit").disabled = true;
+    }
+
+    function cssValue(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    }
+
+    function terminalUrl(sid) {
+      return (
+        "ws://" +
+        location.host +
+        location.pathname.replace(/[^/]*$/, "") +
+        "api/sessions/" +
+        encodeURIComponent(sid) +
+        "/terminal"
+      );
+    }
+
+    function connectTerminal(t) {
+      clearTimeout(t.retryTimer);
+      t.retryTimer = 0;
+      var session = S.sessions.filter(function (s) {
+        return s.id === t.sid;
+      })[0];
+      if (!session || controlState(session) !== "live") {
+        render();
+        return;
+      }
+      var socket = new WebSocket(terminalUrl(t.sid));
+      socket.binaryType = "arraybuffer";
+      t.socket = socket;
+      showTerminalState(t, t.retries ? "Reconnecting… (attempt " + t.retries + ")" : "Connecting…");
+      socket.onopen = function () {
+        t.retries = 0;
+        t.connected = true;
+        showTerminalState(t, "Connected");
+        watchTerminalSilence(t);
+      };
+      socket.onmessage = function (e) {
+        watchTerminalSilence(t);
+        if (typeof e.data === "string") terminalMessage(t, e.data);
+        else t.term.write(new Uint8Array(e.data));
+      };
+      socket.onclose = function () {
+        retryTerminal(t);
+      };
+    }
+
+    function dropTerminalSocket(t) {
+      clearTimeout(t.silenceTimer);
+      var socket = t.socket;
+      t.socket = null;
+      t.connected = false;
+      t.responder = false;
+      if (!socket) return;
+      socket.onopen = socket.onmessage = socket.onclose = null;
+      socket.close();
+    }
+
+    function retryTerminal(t) {
+      dropTerminalSocket(t);
+      t.retries++;
+      showTerminalState(t, "Reconnecting… (attempt " + t.retries + ")");
+      var delay = TERMINAL_RETRY_S[Math.min(t.retries, TERMINAL_RETRY_S.length) - 1];
+      t.retryTimer = setTimeout(function () {
+        connectTerminal(t);
+      }, delay * 1000);
+    }
+
+    /* Without a frame for this long, not even the server's regular "alive", the connection is
+       taken for dead. */
+    function watchTerminalSilence(t) {
+      clearTimeout(t.silenceTimer);
+      t.silenceTimer = setTimeout(function () {
+        retryTerminal(t);
+      }, TERMINAL_SILENT_MS);
+    }
+
+    /* Coming back to the page or to the network retries at once rather than after the delay. */
+    function wakeTerminal() {
+      var t = S.terminal;
+      if (t && !t.socket && !document.hidden) connectTerminal(t);
+    }
+
+    function showTerminalState(t, text) {
+      $("control-state").textContent = text;
+      $("control-fit").disabled = !t.connected;
+    }
+
+    function sendTerminal(t, data) {
+      if (t.connected) t.socket.send(data);
+    }
+
+    function terminalMessage(t, text) {
+      var frame;
+      try {
+        frame = JSON.parse(text);
+      } catch (e) {
+        return;
+      }
+      if (!frame || typeof frame !== "object") return;
+      if (frame.type === "reset")
+        afterTerminalOutput(t, function () {
+          t.term.reset();
+        });
+      else if (frame.type === "size" && frame.cols >= 1 && frame.rows >= 1)
+        afterTerminalOutput(t, function () {
+          t.term.resize(frame.cols, frame.rows);
+          rescaleTerminal(t);
+        });
+      else if (frame.type === "responder")
+        afterTerminalOutput(t, function () {
+          t.responder = frame.responder === true;
+        });
+      else if (frame.type === "ended") {
+        S.terminalEnded = t.sid;
+        dropTerminalSocket(t);
+        showTerminalState(t, "Ended");
+        render();
+      }
+    }
+
+    /* The emulator parses what it is given later; a frame about the stream takes effect where it
+       sits in the stream. */
+    function afterTerminalOutput(t, then) {
+      t.term.write("", function () {
+        if (!t.closed) then();
+      });
+    }
+
+    function forgetTerminalEnd() {
+      var sid = S.terminalEnded;
+      var live = S.sessions.some(function (s) {
+        return s.id === sid && s.live;
+      });
+      if (!live) S.terminalEnded = null;
+    }
+
+    /* The session host sends terminal queries only to the responder, yet a query already on its
+       way when this viewer stops being the responder still arrives, so the emulator answers only
+       while this viewer is the responder. The queries are those the session host filters. */
+    function answerQueriesOnlyAsResponder(t) {
+      var parser = t.term.parser;
+      function swallow() {
+        return !t.responder;
+      }
+      function swallowWhen(test) {
+        return function (params) {
+          return test(params) && swallow();
+        };
+      }
+      function bare(params) {
+        return params.length === 0 || (params.length === 1 && params[0] === 0);
+      }
+      function any() {
+        return true;
+      }
+      function windowReport(params) {
+        return [11, 13, 14, 15, 16, 18, 19, 20, 21].indexOf(params[0]) >= 0;
+      }
+      function parameterReport(params) {
+        return bare(params) || (params.length === 1 && params[0] === 1);
+      }
+      [
+        [{ final: "c" }, bare],
+        [{ prefix: ">", final: "c" }, bare],
+        [{ prefix: "=", final: "c" }, bare],
+        [{ final: "n" }, any],
+        [{ prefix: "?", final: "n" }, any],
+        [{ intermediates: "$", final: "p" }, any],
+        [{ prefix: "?", intermediates: "$", final: "p" }, any],
+        [{ prefix: "?", final: "u" }, bare],
+        [{ prefix: ">", final: "q" }, bare],
+        [{ final: "t" }, windowReport],
+        [{ final: "x" }, parameterReport],
+        [{ prefix: "?", final: "m" }, any],
+      ].forEach(function (query) {
+        parser.registerCsiHandler(query[0], swallowWhen(query[1]));
+      });
+      parser.registerEscHandler({ final: "Z" }, swallow);
+      parser.registerDcsHandler({ intermediates: "$", final: "q" }, swallow);
+      parser.registerDcsHandler({ intermediates: "+", final: "q" }, swallow);
+      [4, 5, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 52].forEach(function (ident) {
+        parser.registerOscHandler(ident, function (data) {
+          return data.split(";").pop() === "?" && swallow();
+        });
+      });
+    }
+
+    /* The width of the frame, and the height of the window below the frame's top less what sits
+       under the frame in the Control view. */
+    function terminalRoom() {
+      var frame = $("terminal-frame");
+      var box = frame.getBoundingClientRect();
+      var below = $("control-live").getBoundingClientRect().bottom - box.bottom;
+      var borders = frame.offsetHeight - frame.clientHeight;
+      var viewport = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      return {
+        width: frame.clientWidth,
+        height: Math.max(
+          TERMINAL_MIN_HEIGHT,
+          Math.floor(viewport - (box.top + window.scrollY) - below - borders - 16),
+        ),
+      };
+    }
+
+    /* The terminal keeps the session size and is scaled down to the room it has; the frame takes
+       the scaled height. offsetWidth and offsetHeight ignore the transform. */
+    function rescaleTerminal(t) {
+      var rendered = t.term.element;
+      var room = terminalRoom();
+      if (!rendered || !rendered.offsetWidth || !rendered.offsetHeight || !room.width) return;
+      var scale = Math.min(
+        room.width / rendered.offsetWidth,
+        room.height / rendered.offsetHeight,
+        1,
+      );
+      t.scaled.style.transform = "scale(" + scale + ")";
+      $("terminal-frame").style.height = Math.ceil(rendered.offsetHeight * scale) + "px";
+    }
+
+    function fitTerminal(t) {
+      var screen = t.term.element.querySelector(".xterm-screen");
+      var cellWidth = screen.offsetWidth / t.term.cols;
+      var cellHeight = screen.offsetHeight / t.term.rows;
+      if (!cellWidth || !cellHeight) return;
+      var room = terminalRoom();
+      sendTerminal(
+        t,
+        JSON.stringify({
+          type: "fit",
+          cols: Math.min(1000, Math.max(20, Math.floor(room.width / cellWidth))),
+          rows: Math.min(1000, Math.max(5, Math.floor(room.height / cellHeight))),
+        }),
+      );
     }
 
     function renderUnreadable(session) {
@@ -2813,6 +3116,7 @@
         .concat((board.unreadable || []).map(unreadableSession));
       S.phase = "ready";
       forgetViewsOfOtherSessions();
+      forgetTerminalEnd();
       chooseSession();
       S.items = S.itemsBy[S.sid] || [];
       requestRender();
@@ -3101,12 +3405,29 @@
         });
     }
 
+    $("control-fit").addEventListener("click", function () {
+      if (S.terminal) fitTerminal(S.terminal);
+    });
+    $("terminal-frame").addEventListener("click", function () {
+      if (S.terminal) S.terminal.term.focus();
+    });
+    function rescaleTerminalSoon() {
+      requestAnimationFrame(function () {
+        if (S.terminal) rescaleTerminal(S.terminal);
+      });
+    }
+    window.addEventListener("resize", rescaleTerminalSoon);
+    if (window.visualViewport) window.visualViewport.addEventListener("resize", rescaleTerminalSoon);
+    if (document.fonts) document.fonts.ready.then(rescaleTerminalSoon);
+    window.addEventListener("online", wakeTerminal);
+
     render();
     showNotificationControl();
     poll();
     loadAddresses();
     setInterval(poll, POLL_MS);
     document.addEventListener("visibilitychange", function () {
+      wakeTerminal();
       if (document.hidden) return;
       if (S.phase === "ready") requestRender();
       showNotificationControl();
