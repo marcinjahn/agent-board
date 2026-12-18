@@ -10,13 +10,11 @@ mod pty;
 use std::fs;
 use std::path::PathBuf;
 
-use board_session_host::Size;
-use common::{Board, Output};
-use pty::{PATIENCE, Running, Sandbox, Terminal, path_arg, report_dir, wait_until};
+use common::Output;
+use pty::{LinkedWorld, Location, PATIENCE, Running, Terminal, path_arg, report_dir, wait_until};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-const SIZE: Size = Size { cols: 80, rows: 24 };
 const FIRST: &str = "7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f";
 const SECOND: &str = "2b9a6d10-5c3e-4f71-a8d2-6e4b0c9f1a35";
 const THIRD: &str = "c0ffee00-1234-4abc-9def-0123456789ab";
@@ -44,43 +42,17 @@ const PROGRAM: &str = "#!/bin/sh\n\
     kill \"$child\"\n\
     exit 0\n";
 
-#[derive(Clone, Copy)]
-enum Location {
-    Host,
-    Cage,
-}
-
-impl Location {
-    fn flag(self) -> &'static str {
-        match self {
-            Self::Host => "--host",
-            Self::Cage => "--cage",
-        }
-    }
-
-    fn text(self) -> &'static str {
-        match self {
-            Self::Host => "host",
-            Self::Cage => "cage",
-        }
-    }
-}
-
-/// A board server that finds the session hosts of a sandbox, and the sandbox.
+/// The linked world, whose session hosts run [`PROGRAM`].
 struct World {
-    sandbox: Sandbox,
-    board: Board,
+    linked: LinkedWorld,
 }
 
 fn world() -> World {
-    let sandbox = Sandbox::new();
+    let linked = LinkedWorld::new();
     for program in ["claude", "claude-cage"] {
-        sandbox.stand_in(program, PROGRAM);
+        linked.sandbox.stand_in(program, PROGRAM);
     }
-    let runtime = sandbox.socket_dir();
-    let runtime = runtime.parent().expect("the runtime directory");
-    let board = Board::serving_with(&[("SESSION_BOARD_RUNTIME_DIR", path_arg(runtime))]);
-    World { sandbox, board }
+    World { linked }
 }
 
 impl World {
@@ -92,7 +64,7 @@ impl World {
     /// Starts a controllable session on the host whose program reports itself as `sid`, with the
     /// board's lifeline for it allowed or not, and waits until it has.
     fn start_reporting(&self, name: &str, sid: &str, lifeline: bool) -> Launched {
-        let binary = self.board.entry();
+        let binary = self.linked.board.entry();
         let launched = self.launch(name, Location::Host, &[sid, path_arg(&binary)], lifeline);
         launched.report("status");
         launched
@@ -100,49 +72,25 @@ impl World {
 
     fn launch(&self, name: &str, location: Location, args: &[&str], lifeline: bool) -> Launched {
         let reports = report_dir();
-        let terminal = Terminal::new(SIZE);
-        let mut launch = vec!["launch", "--name", name, location.flag(), "--"];
-        launch.push(path_arg(reports.path()));
-        launch.extend_from_slice(args);
-        let mut command = self.sandbox.session_command(&terminal, launch);
-        command
-            .current_dir(reports.path())
-            .env("SESSION_BOARD_STATE", self.board.state())
-            .env("SESSION_BOARD_PORT", self.board.port.to_string());
-        if !lifeline {
-            command.env("SESSION_BOARD_LIFELINE", "off");
-        }
+        let mut program_args = vec![path_arg(reports.path())];
+        program_args.extend_from_slice(args);
+        let (terminal, process) =
+            self.linked
+                .start(name, location, reports.path(), &program_args, lifeline);
         let launched = Launched {
             reports,
             _terminal: terminal,
-            launcher: Running::spawn(command),
+            launcher: process,
         };
         launched.report("pid");
-        wait_until(
-            || self.is_listed(name),
-            PATIENCE,
-            &format!("session {name} to be listed"),
-        );
         launched
-    }
-
-    fn is_listed(&self, name: &str) -> bool {
-        let listing = self
-            .sandbox
-            .command(["list"])
-            .output()
-            .expect("list runs")
-            .stdout;
-        String::from_utf8_lossy(&listing)
-            .lines()
-            .any(|line| line.split_whitespace().next() == Some(name))
     }
 
     /// Runs `register` from the test, as a session in a cage whose wrapper has the process id
     /// `host_pid` on the host does, and checks that it says nothing and succeeds.
     fn register(&self, sid: &str, host_pid: &str) {
         let input = json!({"session_id": sid, "cwd": REPORTED_CWD}).to_string();
-        let output = self.board.sb_with(
+        let output = self.linked.board.sb_with(
             &["register"],
             &input,
             &[("AGENT_CAGE", "1"), ("AGENT_CAGE_HOST_PID", host_pid)],
@@ -152,12 +100,13 @@ impl World {
 
     /// The board file of the session, which the server wrote.
     fn board_file(&self, sid: &str) -> Value {
-        let text = fs::read_to_string(self.board.board_file(sid)).expect("the board file");
+        let text = fs::read_to_string(self.linked.board.board_file(sid)).expect("the board file");
         serde_json::from_str(&text).expect("a JSON board file")
     }
 
     fn registry_file(&self, sid: &str) -> PathBuf {
-        self.board
+        self.linked
+            .board
             .state()
             .join("sessions")
             .join(format!("{sid}.json"))
@@ -180,7 +129,7 @@ impl World {
                 "cwd": cwd,
             })
         );
-        let view = self.board.show(sid);
+        let view = self.linked.board.show(sid);
         assert_eq!(view["controllable"], true, "{view}");
         assert_eq!(view["location"], location.text(), "{view}");
         assert_eq!(view["cwd"], cwd, "{view}");
@@ -191,7 +140,7 @@ impl World {
             self.board_file(sid).get("link").is_none(),
             "{sid} holds a link"
         );
-        let view = self.board.show(sid);
+        let view = self.linked.board.show(sid);
         assert_eq!(view["controllable"], false, "{view}");
         assert!(view.get("location").is_none(), "{view}");
         assert!(view.get("cwd").is_none(), "{view}");
@@ -302,10 +251,10 @@ fn a_new_session_id_for_the_same_session_host_moves_the_link() {
 
     world.assert_not_linked(FIRST);
     world.assert_linked(SECOND, "api", program_pid, Location::Host, REPORTED_CWD);
-    let linked = fs::read(world.board.board_file(SECOND)).expect("the board file");
+    let linked = fs::read(world.linked.board.board_file(SECOND)).expect("the board file");
     world.register(SECOND, &host_pid);
     assert_eq!(
-        fs::read(world.board.board_file(SECOND)).expect("the board file"),
+        fs::read(world.linked.board.board_file(SECOND)).expect("the board file"),
         linked
     );
     session.end();
@@ -316,14 +265,26 @@ fn a_report_from_outside_every_session_host_changes_nothing_visible() {
     let world = world();
     let session = world.start("api", Location::Host);
     world.register(FIRST, &session.program_pid().to_string());
-    world.board.session(SECOND, &json!({"title": "elsewhere"}));
-    let before = [world.board.show(FIRST), world.board.show(SECOND)];
+    world
+        .linked
+        .board
+        .session(SECOND, &json!({"title": "elsewhere"}));
+    let before = [
+        world.linked.board.show(FIRST),
+        world.linked.board.show(SECOND),
+    ];
 
     world.register(THIRD, &std::process::id().to_string());
 
-    assert!(!world.board.board_file(THIRD).exists());
+    assert!(!world.linked.board.board_file(THIRD).exists());
     assert!(!world.registry_file(THIRD).exists());
-    assert_eq!([world.board.show(FIRST), world.board.show(SECOND)], before);
+    assert_eq!(
+        [
+            world.linked.board.show(FIRST),
+            world.linked.board.show(SECOND)
+        ],
+        before
+    );
     session.end();
 }
 
@@ -352,21 +313,21 @@ fn a_linked_session_with_no_items_is_live_until_its_program_ends() {
     let session = world.start_reporting("api", FIRST, true);
 
     wait_until(
-        || world.board.show(FIRST)["live"] == true,
+        || world.linked.board.show(FIRST)["live"] == true,
         PATIENCE,
         "the linked session to be live",
     );
-    let view = world.board.show(FIRST);
+    let view = world.linked.board.show(FIRST);
     assert_eq!(view["controllable"], true, "{view}");
     assert_eq!(view["items"], json!([]), "{view}");
     session.end();
 
     wait_until(
-        || world.board.show(FIRST)["live"] == false,
+        || world.linked.board.show(FIRST)["live"] == false,
         PATIENCE,
         "the session to stop being live",
     );
-    assert_eq!(world.board.show(FIRST)["controllable"], true);
+    assert_eq!(world.linked.board.show(FIRST)["controllable"], true);
 }
 
 #[test]
@@ -375,11 +336,11 @@ fn links_survive_a_server_restart_and_new_ones_are_made_after_it() {
     let first = world.start("api", Location::Host);
     let first_pid = first.program_pid();
     world.register(FIRST, &first_pid.to_string());
-    world.board.stop_serving();
+    world.linked.board.stop_serving();
     let second = world.start("web", Location::Cage);
     let second_pid = second.program_pid();
 
-    world.board.start_serving();
+    world.linked.board.start_serving();
 
     world.assert_linked(FIRST, "api", first_pid, Location::Host, REPORTED_CWD);
     world.register(SECOND, &second_pid.to_string());

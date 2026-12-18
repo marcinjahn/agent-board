@@ -31,13 +31,31 @@ use rustix::process::{Pid, Signal, kill_process};
 use rustix::termios::Termios;
 use tempfile::TempDir;
 
+mod control_view;
+mod linked;
 mod peer;
+mod typed_input;
 
 #[allow(
     unused_imports,
     reason = "each test file uses its own part of the support"
 )]
+pub use control_view::{ControlView, Refused, ViewFrame};
+#[allow(
+    unused_imports,
+    reason = "each test file uses its own part of the support"
+)]
+pub use linked::{LAUNCH_SIZE, LinkedSession, LinkedWorld, Location};
+#[allow(
+    unused_imports,
+    reason = "each test file uses its own part of the support"
+)]
 pub use peer::{ConnectError, FakeSessionHost, Frame, Peer, RawClient, frame_type};
+#[allow(
+    unused_imports,
+    reason = "each test file uses its own part of the support"
+)]
+pub use typed_input::{LINE_PROGRAM, LINE_PROGRAM_EXIT, RAW_RECORDER};
 
 /// How long any awaited condition may take.
 pub const PATIENCE: Duration = Duration::from_secs(10);

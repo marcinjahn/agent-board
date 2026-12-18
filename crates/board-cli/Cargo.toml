@@ -36,6 +36,7 @@ ureq.workspace = true
 assert_cmd.workspace = true
 insta.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "termios"] }
+tungstenite.workspace = true
 vt100.workspace = true
 
 [lints]

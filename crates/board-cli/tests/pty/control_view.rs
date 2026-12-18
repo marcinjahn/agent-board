@@ -1,0 +1,336 @@
+//! The page of a Control view as a test client: a blocking WebSocket client of a board server's
+//! terminal endpoint, which keeps every frame it has read so that a test can look at what the page
+//! was shown, in order.
+//!
+//! The client reads the socket only while a test waits for something, so frames it was not asked
+//! for stay in the connection's buffers until then.
+
+use std::fmt;
+use std::io::{self, ErrorKind};
+use std::net::{Ipv4Addr, TcpStream};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tungstenite::client::IntoClientRequest;
+use tungstenite::error::ProtocolError;
+use tungstenite::http::HeaderValue;
+use tungstenite::http::header::{HOST, ORIGIN};
+use tungstenite::{Error, HandshakeError, Message, WebSocket};
+
+use super::{PATIENCE, contains};
+
+/// How much of a long byte string a failure message shows: its end.
+const SHOWN_BYTES: usize = 256;
+
+/// One frame the server sent to the page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ViewFrame {
+    /// Terminal bytes, a snapshot and live output alike.
+    Bytes(Vec<u8>),
+    /// A text frame, a JSON object with a `type`.
+    Json(Value),
+}
+
+impl ViewFrame {
+    /// The `type` of a text frame.
+    pub fn frame_type(&self) -> Option<&str> {
+        match self {
+            Self::Json(value) => value["type"].as_str(),
+            Self::Bytes(_) => None,
+        }
+    }
+
+    /// Whether this is a text frame of the type `frame_type`.
+    pub fn is(&self, frame_type: &str) -> bool {
+        self.frame_type() == Some(frame_type)
+    }
+
+    /// Whether this is the `size` frame for `cols` by `rows`.
+    pub fn is_size(&self, cols: u16, rows: u16) -> bool {
+        matches!(self, Self::Json(value) if *value == json!({"type": "size", "cols": cols, "rows": rows}))
+    }
+
+    /// Whether this is the `responder` frame that says `responder`.
+    pub fn is_responder(&self, responder: bool) -> bool {
+        matches!(self, Self::Json(value) if *value == json!({"type": "responder", "responder": responder}))
+    }
+}
+
+impl fmt::Display for ViewFrame {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Json(value) => write!(formatter, "{value}"),
+            Self::Bytes(bytes) => write!(formatter, "{} bytes", bytes.len()),
+        }
+    }
+}
+
+/// The reply that refused the WebSocket handshake.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub status: u16,
+    pub body: String,
+}
+
+impl Refused {
+    /// The reply's body as JSON.
+    pub fn json(&self) -> Value {
+        serde_json::from_str(&self.body)
+            .unwrap_or_else(|error| panic!("the reply {:?} is not JSON: {error}", self.body))
+    }
+}
+
+/// A connected page: one WebSocket to the terminal of one session.
+pub struct ControlView {
+    socket: WebSocket<TcpStream>,
+    /// Every frame read so far.
+    frames: Vec<ViewFrame>,
+    /// How many of `frames` the test has taken.
+    taken: usize,
+    /// The bytes of every binary frame read so far.
+    bytes: Vec<u8>,
+    close_code: Option<u16>,
+    closed: bool,
+    reading: bool,
+}
+
+/// What reading one more frame came to.
+enum Read {
+    Frame,
+    Nothing,
+    Closed,
+}
+
+impl ControlView {
+    /// Opens the terminal of session `sid` on the board server at `port`, as a page served by that
+    /// server does: connecting to loopback, with the server's own address as `Host` and `Origin`.
+    /// Panics when the server refuses.
+    pub fn connect(port: u16, sid: &str) -> Self {
+        let host = format!("127.0.0.1:{port}");
+        Self::connect_as(port, sid, &host, Some(&format!("http://{host}")))
+    }
+
+    /// Like [`connect`](Self::connect), with chosen `Host` and `Origin` headers; no `Origin`
+    /// header when `origin` is `None`.
+    pub fn connect_as(port: u16, sid: &str, host: &str, origin: Option<&str>) -> Self {
+        Self::try_connect(port, sid, host, origin)
+            .unwrap_or_else(|refused| panic!("the terminal of {sid} is refused: {refused:?}"))
+    }
+
+    /// Tries to open the terminal, and gives the reply when the server refuses.
+    pub fn try_connect(
+        port: u16,
+        sid: &str,
+        host: &str,
+        origin: Option<&str>,
+    ) -> Result<Self, Refused> {
+        let mut request = format!("ws://127.0.0.1:{port}/api/sessions/{sid}/terminal")
+            .into_client_request()
+            .expect("a WebSocket request");
+        let headers = request.headers_mut();
+        headers.insert(HOST, header_value(host));
+        if let Some(origin) = origin {
+            headers.insert(ORIGIN, header_value(origin));
+        }
+        let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("the board answers");
+        stream
+            .set_read_timeout(Some(PATIENCE))
+            .expect("a read timeout");
+        stream
+            .set_write_timeout(Some(PATIENCE))
+            .expect("a write timeout");
+        match tungstenite::client(request, stream) {
+            Ok((socket, _)) => Ok(Self {
+                socket,
+                frames: Vec::new(),
+                taken: 0,
+                bytes: Vec::new(),
+                close_code: None,
+                closed: false,
+                reading: true,
+            }),
+            Err(HandshakeError::Failure(Error::Http(reply))) => Err(Refused {
+                status: reply.status().as_u16(),
+                body: String::from_utf8_lossy(reply.body().as_deref().unwrap_or_default())
+                    .into_owned(),
+            }),
+            Err(error) => panic!("the handshake failed: {error}"),
+        }
+    }
+
+    /// Every frame read so far, in the order they came.
+    pub fn frames(&self) -> &[ViewFrame] {
+        &self.frames
+    }
+
+    /// The bytes of every binary frame read so far, in order.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The code the server closed the WebSocket with, once it has.
+    pub fn close_code(&self) -> Option<u16> {
+        self.close_code
+    }
+
+    /// The next frame after the ones already taken, or `None` when none arrives within `timeout`
+    /// or the server has closed the WebSocket.
+    pub fn next(&mut self, timeout: Duration) -> Option<ViewFrame> {
+        if self.taken == self.frames.len() {
+            self.read(timeout);
+        }
+        let frame = self.frames.get(self.taken)?.clone();
+        self.taken += 1;
+        Some(frame)
+    }
+
+    /// The first frame after the ones already taken that `predicate` accepts; the frames it does
+    /// not accept are passed over.
+    pub fn wait_for(&mut self, mut predicate: impl FnMut(&ViewFrame) -> bool) -> ViewFrame {
+        let deadline = Instant::now() + PATIENCE;
+        let mut passed_over = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.next(left) {
+                Some(frame) if predicate(&frame) => return frame,
+                Some(frame) => passed_over.push(frame.to_string()),
+                None if self.closed => {
+                    panic!("the WebSocket closed with no wanted frame; got {passed_over:#?}")
+                }
+                None => panic!("no wanted frame within {PATIENCE:?}; got {passed_over:#?}"),
+            }
+        }
+    }
+
+    /// Reads until the bytes of the binary frames so far contain `needle`, and returns them.
+    pub fn wait_for_bytes(&mut self, needle: &[u8]) -> Vec<u8> {
+        let deadline = Instant::now() + PATIENCE;
+        while !contains(&self.bytes, needle) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let ended = match self.read(left) {
+                Read::Frame => continue,
+                Read::Nothing => "the page did not receive",
+                Read::Closed => "the WebSocket closed before",
+            };
+            panic!(
+                "{ended} \"{}\"; it received {}",
+                needle.escape_ascii(),
+                tail(&self.bytes)
+            );
+        }
+        self.bytes.clone()
+    }
+
+    /// Reads until the server has closed the WebSocket, and returns its close code.
+    pub fn wait_for_close(&mut self) -> Option<u16> {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.closed {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !matches!(self.read(left), Read::Nothing),
+                "the server did not close the WebSocket"
+            );
+        }
+        self.close_code
+    }
+
+    /// Sends input bytes, as the keys the page's user types.
+    pub fn send_input(&mut self, bytes: &[u8]) {
+        self.send(Message::Binary(bytes.to_vec().into()));
+    }
+
+    /// Sends a message for the session's program.
+    pub fn send_message(&mut self, text: &str) {
+        self.send_json(&json!({"type": "message", "text": text}));
+    }
+
+    /// Asks for the session size to be `cols` by `rows`.
+    pub fn send_fit(&mut self, cols: u16, rows: u16) {
+        self.send_json(&json!({"type": "fit", "cols": cols, "rows": rows}));
+    }
+
+    /// Stops reading the socket, as a page that hangs does: what the server sends piles up in the
+    /// connection. Frames read before are still there to take.
+    pub fn stop_reading(&mut self) {
+        self.reading = false;
+    }
+
+    pub fn resume_reading(&mut self) {
+        self.reading = true;
+    }
+
+    fn send_json(&mut self, value: &Value) {
+        self.send(Message::Text(value.to_string().into()));
+    }
+
+    fn send(&mut self, message: Message) {
+        self.socket
+            .send(message)
+            .unwrap_or_else(|error| panic!("the page cannot send: {error}"));
+    }
+
+    /// Reads frames for up to `timeout` until one is kept; control frames are handled by the
+    /// WebSocket and are not kept.
+    fn read(&mut self, timeout: Duration) -> Read {
+        if !self.reading || self.closed {
+            return if self.closed {
+                Read::Closed
+            } else {
+                Read::Nothing
+            };
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1));
+            self.socket
+                .get_ref()
+                .set_read_timeout(Some(left))
+                .expect("a read timeout");
+            match self.socket.read() {
+                Ok(Message::Binary(bytes)) => {
+                    self.bytes.extend_from_slice(&bytes);
+                    self.frames.push(ViewFrame::Bytes(bytes.to_vec()));
+                    return Read::Frame;
+                }
+                Ok(Message::Text(text)) => {
+                    let frame = serde_json::from_str(text.as_str()).unwrap_or_else(|error| {
+                        panic!("the text frame {text:?} is not JSON: {error}")
+                    });
+                    self.frames.push(ViewFrame::Json(frame));
+                    return Read::Frame;
+                }
+                Ok(Message::Close(frame)) => {
+                    self.close_code = frame.map(|frame| u16::from(frame.code));
+                    self.closed = true;
+                    return Read::Closed;
+                }
+                Ok(_) => {}
+                Err(Error::Io(error)) if is_timeout(&error) => return Read::Nothing,
+                Err(
+                    Error::ConnectionClosed
+                    | Error::AlreadyClosed
+                    | Error::Protocol(ProtocolError::ResetWithoutClosingHandshake),
+                ) => {
+                    self.closed = true;
+                    return Read::Closed;
+                }
+                Err(error) => panic!("the page cannot read: {error}"),
+            }
+        }
+    }
+}
+
+fn header_value(text: &str) -> HeaderValue {
+    HeaderValue::from_str(text).expect("a header value")
+}
+
+fn is_timeout(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+}
+
+fn tail(bytes: &[u8]) -> String {
+    let shown = &bytes[bytes.len().saturating_sub(SHOWN_BYTES)..];
+    format!("{} bytes, ending \"{}\"", bytes.len(), shown.escape_ascii())
+}

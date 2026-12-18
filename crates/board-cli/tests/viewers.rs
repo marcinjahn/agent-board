@@ -4,6 +4,7 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
+mod common;
 mod pty;
 
 use std::fmt::Write as _;
@@ -17,9 +18,10 @@ use board_session_host::protocol::{Message, Role, SessionInfo, ViewerKind};
 use rustix::process::Signal;
 
 use pty::{
-    ANSWER_PREFIX, PATIENCE, POLL, Peer, Running, SCREEN_DRAWN, Sandbox, Terminal,
-    assert_same_settings, chatty_stand_in, contains, launch_args, path_arg, query_stand_in,
-    report_dir, screen_stand_in, size_stand_in, wait_for_line, wait_until,
+    ANSWER_PREFIX, LINE_PROGRAM, LINE_PROGRAM_EXIT, PATIENCE, POLL, Peer, RAW_RECORDER, Running,
+    SCREEN_DRAWN, Sandbox, Terminal, assert_same_settings, chatty_stand_in, contains, launch_args,
+    path_arg, query_stand_in, report_dir, screen_stand_in, size_stand_in, wait_for_line,
+    wait_until,
 };
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -29,32 +31,6 @@ const LARGER: Size = Size {
 };
 const BRACKETED_PASTE_ON: &[u8] = b"\x1b[?2004h";
 const DEVICE_ATTRIBUTES_QUERY: &[u8] = b"\x1b[c";
-
-/// Turns bracketed paste on and prints `READY`; then, for every line it is typed, appends the line
-/// to `input` in the directory given as its first argument and prints `heard:` and the line. It
-/// exits with [`LINE_PROGRAM_EXIT`] on the line `quit`. Its terminal does not echo.
-const LINE_PROGRAM: &str = "#!/bin/sh\n\
-    stty -echo\n\
-    printf '\\033[?2004hREADY'\n\
-    while IFS= read -r line; do\n\
-      printf '%s\\n' \"$line\" >>\"$1/input\"\n\
-      [ \"$line\" = quit ] && exit 3\n\
-      printf 'heard:%s\\n' \"$line\"\n\
-    done\n";
-const LINE_PROGRAM_EXIT: u8 = 3;
-
-/// Switches its terminal to raw, prints `READY`, and appends every byte it is sent to the file given
-/// as its first argument, until it has been sent `quit`; then it exits 0. It turns no mode on.
-const RAW_RECORDER: &str = "#!/bin/sh\n\
-    stty raw -echo\n\
-    printf READY\n\
-    seen=\n\
-    while :; do\n\
-      b=$(dd bs=1 count=1 2>/dev/null | tee -a \"$1\" | od -An -tx1 | tr -d ' \\n')\n\
-      [ -n \"$b\" ] || exit 0\n\
-      seen=$seen$b\n\
-      case $seen in *71756974) exit 0 ;; esac\n\
-    done\n";
 
 /// Starts `script` as the program of session `name` on a launching terminal of `size`, with
 /// `argument` as its argument, and returns once it has printed `READY`.
