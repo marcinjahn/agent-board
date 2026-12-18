@@ -186,6 +186,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "vt100",
 ]
 
 [[package]]
