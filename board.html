@@ -287,6 +287,25 @@
     color: var(--merged);
   }
 
+  /* Decisions / Control switch */
+  .views {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .btn.view {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: transparent;
+    color: var(--muted);
+  }
+  .btn.view[aria-pressed="true"] {
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--ink);
+  }
+
   /* Search bar */
   .tools {
     display: flex;
@@ -704,6 +723,46 @@
     font-size: 14px;
   }
 
+  /* Control view */
+  .control,
+  .control-live {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .control code {
+    font-family: var(--mono);
+    font-size: 14px;
+  }
+  .control-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  .control-state {
+    flex: 1 1 auto;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .control-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .control-actions:empty,
+  .message-box:empty,
+  .key-row:empty {
+    display: none;
+  }
+  .terminal-frame {
+    min-height: 240px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    overflow: hidden;
+  }
+
   /* No keyboard to hint at on touch screens */
   @media (hover: none) {
     .keys,
@@ -828,6 +887,19 @@
       </div>
     </div>
   </div>
+  <section class="control" id="control" aria-label="Control view" hidden>
+    <p class="goal" id="control-hint" role="status" hidden></p>
+    <div class="control-live" id="control-live" hidden>
+      <div class="control-bar">
+        <span class="control-state" id="control-state" role="status"></span>
+        <button type="button" class="btn quiet" id="control-fit" disabled>Fit to this screen</button>
+        <div class="control-actions" id="control-actions"></div>
+      </div>
+      <div class="terminal-frame" id="terminal-frame"></div>
+      <div class="message-box" id="message-box"></div>
+      <div class="key-row" id="key-row"></div>
+    </div>
+  </section>
   <main id="app"></main>
   <div class="notify" id="notify" hidden></div>
   <p class="reach" id="reach" hidden></p>
@@ -848,6 +920,7 @@
       /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
     var NOTIFY_PREF_KEY = "session-board.browser-notifications";
     var NOTIFIED_KEY = "session-board.notified";
+    var VIEWS_KEY = "session-board.views";
     var SETTLE_MS = POLL_MS + 1000;
     var S = {
       phase: "loading", // loading | ready
@@ -864,6 +937,9 @@
       polling: false,
       sessions: [],
       sid: null,
+      view: "decisions", // decisions | control
+      controlSid: null,
+      controlState: null,
       items: [],
       itemsBy: {},
       writing: {},
@@ -989,8 +1065,66 @@
 
     /* ---------- data ---------- */
 
-    function hashSid() {
-      return decodeURIComponent(location.hash.replace(/^#/, ""));
+    /* #<sid> is the Decisions view and #<sid>/control the Control view; an encoded sid holds no
+       "/", and any other suffix means the Decisions view. */
+    function hashTarget() {
+      var raw = location.hash.replace(/^#/, "");
+      var slash = raw.indexOf("/");
+      return {
+        sid: decodeURIComponent(slash < 0 ? raw : raw.slice(0, slash)),
+        view: slash >= 0 && raw.slice(slash + 1) === "control" ? "control" : "decisions",
+      };
+    }
+
+    function showFragment(sid, view) {
+      try {
+        history.replaceState(
+          null,
+          "",
+          "#" + encodeURIComponent(sid) + (view === "control" ? "/control" : ""),
+        );
+      } catch (e) {}
+    }
+
+    /* Maps a sid to "control"; a session without an entry opens in the Decisions view. */
+    function rememberedViews() {
+      try {
+        var views = JSON.parse(storedValue(VIEWS_KEY));
+        return views && typeof views === "object" && !Array.isArray(views) ? views : {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    function storeViews(views) {
+      storeValue(VIEWS_KEY, Object.keys(views).length ? JSON.stringify(views) : null);
+    }
+
+    function rememberedView(sid) {
+      return rememberedViews()[sid] === "control" ? "control" : "decisions";
+    }
+
+    function rememberView(sid, view) {
+      if (rememberedView(sid) === view) return;
+      var views = rememberedViews();
+      if (view === "control") views[sid] = "control";
+      else delete views[sid];
+      storeViews(views);
+    }
+
+    function forgetViewsOfOtherSessions() {
+      var views = rememberedViews();
+      var known = S.sessions.map(function (s) {
+        return s.id;
+      });
+      var gone = Object.keys(views).filter(function (sid) {
+        return known.indexOf(sid) < 0;
+      });
+      if (!gone.length) return;
+      gone.forEach(function (sid) {
+        delete views[sid];
+      });
+      storeViews(views);
     }
 
     /* The tabs hold the sessions whose Claude Code is running now, whatever state they last
@@ -1030,21 +1164,37 @@
       })[0];
     }
 
+    /* The address wins and its view is remembered; without a session in it, the one on screen
+       stays, else the first one opens in the view remembered for it. */
     function chooseSession() {
-      var wanted = hashSid();
+      var wanted = hashTarget();
       var match = S.sessions.filter(function (s) {
-        return s.id === wanted;
+        return s.id === wanted.sid;
       })[0];
-      if (!match) {
-        match = S.sessions.filter(function (s) {
-          return s.id === S.sid && !s.archived;
-        })[0];
+      if (match) {
+        rememberView(match.id, wanted.view);
+        selectSession(match.id, wanted.view);
+        return;
       }
-      if (!match) match = S.sessions.filter(onBoard)[0];
-      selectSession(match ? match.id : null);
+      match = S.sessions.filter(function (s) {
+        return s.id === S.sid && !s.archived;
+      })[0];
+      if (match) {
+        selectSession(match.id, S.view);
+        return;
+      }
+      match = S.sessions.filter(onBoard)[0];
+      if (!match) {
+        selectSession(null, "decisions");
+        return;
+      }
+      var view = rememberedView(match.id);
+      showFragment(match.id, view);
+      selectSession(match.id, view);
     }
 
-    function selectSession(sid) {
+    function selectSession(sid, view) {
+      S.view = view;
       if (sid === S.sid) return;
       S.sid = sid;
       S.items = S.itemsBy[sid] || [];
@@ -1053,11 +1203,12 @@
       S.confirmArchive = false;
     }
 
-    function openSession(sid) {
-      try {
-        history.replaceState(null, "", "#" + encodeURIComponent(sid));
-      } catch (e) {}
-      selectSession(sid);
+    /* Without a view the one remembered for the session applies. */
+    function openSession(sid, view) {
+      if (view) rememberView(sid, view);
+      var shown = view || rememberedView(sid);
+      showFragment(sid, shown);
+      selectSession(sid, shown);
       render();
     }
 
@@ -1229,14 +1380,16 @@
 
     /* ---------- rendering ---------- */
 
+    function isTextField(el) {
+      return (
+        !!el &&
+        (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type === "text"))
+      );
+    }
+
     function typingInApp() {
       var a = document.activeElement;
-      return (
-        !!a &&
-        a.tagName === "INPUT" &&
-        a.type === "text" &&
-        $("app").contains(a)
-      );
+      return isTextField(a) && $("app").contains(a);
     }
 
     function requestRender() {
@@ -1249,7 +1402,7 @@
 
     function rememberFocus() {
       var a = document.activeElement;
-      if (!a || !$("app").contains(a)) return null;
+      if (!a || !($("app").contains(a) || $("session").contains(a))) return null;
       var row = a.closest("[data-item]");
       return { id: a.id, row: row ? row.id : "" };
     }
@@ -1276,10 +1429,13 @@
       var head = $("session");
       var app = $("app");
       var session = S.phase === "ready" ? currentSession() : null;
+      var inControl = !!session && !session.unreadable && S.view === "control";
       head.replaceChildren();
       app.replaceChildren();
       head.hidden = !session;
-      $("tools").hidden = !session;
+      $("tools").hidden = !session || inControl;
+      app.hidden = inControl;
+      showControl(inControl ? session : null);
       if (S.phase === "loading") {
         app.append(
           blank(h("p", { class: "empty", text: "Loading sessions…" })),
@@ -1319,8 +1475,10 @@
         return;
       }
       append(head, renderHead(session));
-      app.append(h("div", { class: "stack" }, renderLists(session)));
-      markCursor();
+      if (!inControl) {
+        app.append(h("div", { class: "stack" }, renderLists(session)));
+        markCursor();
+      }
       restoreFocus(memo);
     }
 
@@ -1491,7 +1649,71 @@
             text: agoLabel(session.updatedAt, stale),
           }),
         ),
+        h(
+          "div",
+          { class: "views", role: "group", "aria-label": "View" },
+          viewButton(session, "decisions", "Decisions", needsYou(session).length),
+          viewButton(session, "control", "Control", 0),
+        ),
       ];
+    }
+
+    function viewButton(session, view, label, count) {
+      return h(
+        "button",
+        {
+          type: "button",
+          class: "btn view",
+          id: "view-" + view,
+          "aria-pressed": S.view === view ? "true" : "false",
+          onclick: function () {
+            openSession(session.id, view);
+          },
+        },
+        label,
+        count > 0
+          ? h("span", {
+              class: "count",
+              title: "Needs you",
+              "aria-label": count + " need you",
+              text: count,
+            })
+          : null,
+      );
+    }
+
+    /* not controllable | ended | live */
+    function controlState(session) {
+      if (!session.controllable) return "not controllable";
+      return isEnded(session) ? "ended" : "live";
+    }
+
+    function controlHint(state) {
+      if (state === "not controllable")
+        return [
+          "This session is not controllable. Sessions started with ",
+          h("code", { text: "session-board launch" }),
+          " can be watched and typed into here.",
+        ];
+      if (state === "ended") return "This session has ended.";
+      return null;
+    }
+
+    /* The one place the Control view is told which session it shows and in what state. While
+       both stay the same a refresh leaves what is inside untouched. */
+    function showControl(session) {
+      $("control").hidden = !session;
+      var sid = session ? session.id : null;
+      var state = session ? controlState(session) : null;
+      if (sid === S.controlSid && state === S.controlState) return;
+      S.controlSid = sid;
+      S.controlState = state;
+      var hint = $("control-hint");
+      var text = controlHint(state);
+      hint.replaceChildren();
+      append(hint, text);
+      hint.hidden = !text;
+      $("control-live").hidden = state !== "live";
     }
 
     function renderUnreadable(session) {
@@ -2232,11 +2454,7 @@
     /* ---------- on-screen keyboard ---------- */
 
     function isTextEntry(el) {
-      return (
-        !!el &&
-        el.tagName === "INPUT" &&
-        (el === $("q") || (el.type === "text" && $("app").contains(el)))
-      );
+      return !!el && (el === $("q") || (isTextField(el) && $("app").contains(el)));
     }
 
     /* Only on a touch screen, where a keyboard takes half the view: the page resizes after the
@@ -2253,6 +2471,7 @@
       window.visualViewport.addEventListener("resize", keepFieldInView);
 
     document.addEventListener("keydown", function (e) {
+      if ($("control").contains(e.target)) return;
       if (e.key === "Escape" && S.phoneOpen) {
         e.preventDefault();
         closePhonePanel();
@@ -2593,6 +2812,7 @@
         })
         .concat((board.unreadable || []).map(unreadableSession));
       S.phase = "ready";
+      forgetViewsOfOtherSessions();
       chooseSession();
       S.items = S.itemsBy[S.sid] || [];
       requestRender();
