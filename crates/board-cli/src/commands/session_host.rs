@@ -12,10 +12,11 @@ use std::process::ExitCode;
 
 use board_core::procfs;
 use board_session_host::attach::{self, AttachOptions};
+use board_session_host::client;
 use board_session_host::detach;
 use board_session_host::error_file::{self, ErrorReport};
 use board_session_host::host::{self, LaunchOptions};
-use board_session_host::list::{self, Listed, ListedState};
+use board_session_host::list::{self, ListError, Listed, ListedState};
 use board_session_host::protocol::{SUPPORTED_VERSIONS, SessionLocation, ViewerKind};
 use board_session_host::pty;
 use board_session_host::socket_dir::{
@@ -156,7 +157,8 @@ pub fn run_list() -> Result<ExitCode, Failure> {
     refuse_in_cage("list", CAGE_CANNOT_REACH_SESSIONS)?;
     let socket_dir = socket_directory("list")?;
 
-    let listed = list::list(&socket_dir).map_err(|error| Failure::new(format!("list: {error}")))?;
+    let listed = client::run(list::list(&socket_dir))
+        .map_err(|error: ListError| Failure::new(format!("list: {error}")))?;
     writeln!(io::stdout().lock(), "{}", listing(&listed))
         .map_err(|error| Failure::new(format!("list: cannot write the listing: {error}")))?;
     Ok(ExitCode::SUCCESS)
