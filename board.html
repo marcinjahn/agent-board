@@ -806,11 +806,11 @@
   }
   .key-row {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
   }
   .key-row .btn {
+    flex: 1 1 auto;
     min-width: var(--control);
     padding: 0 10px;
     touch-action: manipulation;
