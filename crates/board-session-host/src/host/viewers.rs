@@ -904,6 +904,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_snapshot_larger_than_the_largest_payload_arrives_in_order_after_the_resync() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::new();
+        let id = connect(&mut viewers, &queue);
+        viewers.join(id, ViewerKind::Browser);
+        let snapshot: Vec<u8> = (0..=u8::MAX).cycle().take(2 * MAX_PAYLOAD + 5).collect();
+
+        viewers.send_snapshot(id, true, &snapshot);
+
+        let messages = drain(&queue).await;
+        assert_eq!(messages[0], Message::Resync);
+        let pieces: Vec<&[u8]> = messages[1..]
+            .iter()
+            .map(|message| match message {
+                Message::Snapshot(bytes) => bytes.as_slice(),
+                other => panic!("not a snapshot: {other:?}"),
+            })
+            .collect();
+        assert_eq!(pieces.len(), 3);
+        assert_eq!(pieces.concat(), snapshot);
+    }
+
+    #[tokio::test]
     async fn closing_a_connection_queues_its_last_message_after_everything_else() {
         let (_pty, link) = link();
         let mut viewers = Viewers::new(link, SIZE);

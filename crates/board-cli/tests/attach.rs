@@ -102,6 +102,16 @@ async fn wait_for_output(stream: &mut UnixStream, needle: &[u8]) {
     }
 }
 
+/// Where the snapshot's modes end and its screen begins.
+const CLEAR_SCREEN: &[u8] = b"\x1b[2J";
+
+fn position(haystack: &[u8], needle: &[u8]) -> usize {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .expect("the needle is in the haystack")
+}
+
 /// Waits until `terminal` has shown every sequence, and returns what it showed.
 fn wait_for_all(terminal: &Terminal, sequences: &[&[u8]]) -> Vec<u8> {
     for sequence in sequences {
@@ -167,10 +177,10 @@ fn attach_rejoins_with_the_modes_replayed_and_its_size_applied() {
 
     let attach = sandbox.attach(&attaching, "rejoined");
 
-    let output = wait_for_all(&attaching, MODES_ON);
-    let replay = &output[..MODES_ON.concat().len()];
+    let output = wait_for_all(&attaching, &[CLEAR_SCREEN]);
+    let modes = &output[..position(&output, CLEAR_SCREEN)];
     for mode in MODES_ON {
-        assert!(contains(replay, mode), "{}", output.escape_ascii());
+        assert!(contains(modes, mode), "{}", output.escape_ascii());
     }
     wait_for_line(&reports.path().join("sizes"), "30 100");
     attaching.write(b"hello\r");
@@ -205,20 +215,22 @@ fn attach_leaves_with_the_programs_exit_status_and_restores_its_terminal() {
 }
 
 #[test]
-fn attach_at_the_same_size_nudges_the_program_to_redraw() {
+fn attach_at_the_same_size_does_not_change_the_programs_size() {
     let sandbox = Sandbox::new();
     let reports = report_dir();
-    let (mut launching, launcher) = launch_recording_program(&sandbox, "nudged", reports.path());
+    let (mut launching, launcher) = launch_recording_program(&sandbox, "steady", reports.path());
     launching.hang_up();
     let attaching = Terminal::new(LAUNCH_SIZE);
 
-    let attach = sandbox.attach(&attaching, "nudged");
+    let attach = sandbox.attach(&attaching, "steady");
 
-    let sizes = reports.path().join("sizes");
-    wait_for_line(&sizes, "24 80");
-    assert_eq!(
-        fs::read_to_string(&sizes).expect("the sizes"),
-        "24 79\n24 80\n"
+    wait_for_all(&attaching, MODES_ON);
+    // The viewer's size reaches the session before its input does.
+    attaching.write(b"hello\r");
+    wait_for_line(&reports.path().join("input"), "hello");
+    assert!(
+        !reports.path().join("sizes").exists(),
+        "the program was told a size"
     );
     end_session(&attaching, attach, launcher);
 }

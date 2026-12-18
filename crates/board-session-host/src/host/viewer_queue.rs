@@ -11,12 +11,12 @@ use tokio::sync::Notify;
 
 use crate::protocol::{MAX_PAYLOAD, Message};
 
-/// The most payload bytes a viewer's queue holds. It exceeds the largest single message, so a
-/// resynchronisation always fits in an emptied queue.
+/// The most payload bytes a viewer's queue holds. It exceeds the largest single message, and holds
+/// the snapshot of any screen a terminal has, so a resynchronisation fits in an emptied queue.
 pub(super) const VIEWER_QUEUE_BYTES: usize = 4 * 1024 * 1024;
 const _: () = assert!(VIEWER_QUEUE_BYTES > MAX_PAYLOAD);
 
-/// What a message other than output counts for: they are all small.
+/// What a message that carries no terminal bytes counts for: they are all small.
 const SMALL_MESSAGE_COST: usize = 64;
 
 /// What became of a pushed message.
@@ -147,7 +147,7 @@ impl State {
 
 fn cost(message: &Message) -> usize {
     match message {
-        Message::Output(bytes) => bytes.len(),
+        Message::Output(bytes) | Message::Snapshot(bytes) => bytes.len(),
         _ => SMALL_MESSAGE_COST,
     }
 }
@@ -193,6 +193,23 @@ mod tests {
 
         queue.pop().await;
         assert_eq!(queue.len_bytes(), SMALL_MESSAGE_COST);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_snapshot_is_counted_by_its_payload() {
+        let queue = ViewerQueue::new();
+
+        assert_eq!(
+            queue.push(Message::Snapshot(vec![b'x'; 100])),
+            Pushed::Queued
+        );
+        assert_eq!(queue.len_bytes(), 100);
+        queue.pop().await;
+        assert_eq!(queue.len_bytes(), 0);
+        assert_eq!(
+            queue.push(Message::Snapshot(vec![b'x'; VIEWER_QUEUE_BYTES + 1])),
+            Pushed::Overflowed
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
