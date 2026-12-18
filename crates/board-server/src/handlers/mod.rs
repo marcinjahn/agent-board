@@ -5,7 +5,23 @@ pub(crate) mod board;
 pub(crate) mod deploy;
 pub(crate) mod items;
 pub(crate) mod qr;
+pub(crate) mod registration;
 pub(crate) mod sessions;
 pub(crate) mod shutdown;
 pub(crate) mod stats;
 pub(crate) mod watcher;
+
+use board_core::board::Board;
+use board_core::store::BOARD_VERSION;
+use serde_json::json;
+
+/// The board of a session that has none yet.
+pub(crate) fn new_board() -> Board {
+    Board::from_value(json!({
+        "version": BOARD_VERSION,
+        "session": {"archived": false},
+        "items": {},
+        "deliveries": {},
+    }))
+    .unwrap_or_else(|_| unreachable!("the value is a session board"))
+}

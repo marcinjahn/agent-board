@@ -45,6 +45,9 @@ pub(crate) enum Route {
     /// A watcher's request for its session's input, which takes the board lock for each look at
     /// the board and waits without it.
     ClaimInput(Id),
+    /// A session's registration report, which asks the session hosts before it takes the board
+    /// lock.
+    Register(Id),
     Locked(LockedRoute),
 }
 
@@ -74,6 +77,9 @@ impl Route {
             ("GET", ["stats"]) => return Some(Self::Stats),
             ("GET", ["addresses"]) => return Some(Self::Addresses),
             ("POST", ["sessions", sid, "input"]) => return Some(Self::ClaimInput(Id::parse(sid)?)),
+            ("POST", ["sessions", sid, "registration"]) => {
+                return Some(Self::Register(Id::parse(sid)?));
+            }
             ("GET", ["board"]) => LockedRoute::Board,
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
             ("POST", ["sessions", sid, "shown"]) => LockedRoute::ShowSession(Id::parse(sid)?),
@@ -108,6 +114,7 @@ impl Route {
             }
             Self::Addresses => Ok(handlers::addresses::get(&app)),
             Self::ClaimInput(sid) => handlers::watcher::claim_input(app, sid, &input).await,
+            Self::Register(sid) => handlers::registration::register(app, sid, &input).await,
             Self::Locked(route) => app.with_lock(move |locked| route.run(locked, &input)).await,
         }
     }
@@ -166,6 +173,10 @@ mod tests {
             Some(Route::ClaimInput(id("s")))
         );
         assert_eq!(
+            parse(&Method::POST, "/api/sessions/s/registration"),
+            Some(Route::Register(id("s")))
+        );
+        assert_eq!(
             parse(&Method::POST, "/api/sessions/s/watchers/w.1/ended"),
             Some(Route::Locked(LockedRoute::WatcherEnded(id("s"), id("w.1"))))
         );
@@ -178,6 +189,11 @@ mod tests {
         assert_eq!(parse(&Method::GET, "/api/shutdown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/shown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/input"), None);
+        assert_eq!(parse(&Method::GET, "/api/sessions/s/registration"), None);
+        assert_eq!(
+            parse(&Method::POST, "/api/sessions/s%20x/registration"),
+            None
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@ mod presence;
 mod python;
 mod reminders;
 mod routes;
+mod session_hosts;
 mod state;
 
 use std::ffi::OsString;

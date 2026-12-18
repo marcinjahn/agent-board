@@ -210,6 +210,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "board-core",
+ "board-session-host",
  "form_urlencoded",
  "jiff",
  "qrcode",

@@ -1,9 +1,10 @@
 use board_core::board::{Board, Fields, SESSION_DERIVED, without};
 use board_core::json::is_truthy;
-use board_core::store::{BOARD_VERSION, LoadError};
-use serde_json::{Value, json};
+use board_core::store::LoadError;
+use serde_json::Value;
 
 use crate::error::Error;
+use crate::handlers::new_board;
 use crate::routes::Id;
 use crate::state::Locked;
 
@@ -65,14 +66,4 @@ pub(crate) fn set_archived(
 
 fn view(locked: &Locked<'_>, sid: &Id, board: &Board) -> Result<Value, Error> {
     Ok(Value::Object(locked.view(sid.as_str(), board)?))
-}
-
-fn new_board() -> Board {
-    Board::from_value(json!({
-        "version": BOARD_VERSION,
-        "session": {"archived": false},
-        "items": {},
-        "deliveries": {},
-    }))
-    .unwrap_or_else(|_| unreachable!("the value is a session board"))
 }
