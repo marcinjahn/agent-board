@@ -231,10 +231,11 @@ pub fn run_reporting(
     mut report: impl FnMut(&Action),
 ) -> Result<(), InstallError> {
     refuse_in_cage(ctx.in_cage)?;
-    let steps: [Step; 7] = [
+    let steps: [Step; 8] = [
         prerequisites::check,
         skill_dir::install,
         settings::repoint_hooks,
+        settings::add_register_hook,
         deploy_hub::update,
         deploy_watch::repoint_test_support,
         service_files::install,
@@ -279,6 +280,10 @@ pub enum Action {
     },
     /// The settings hold no session hook running the old board command.
     HookNotFound { hook: Hook, path: PathBuf },
+    /// The settings now hold the hook that reports every session start to the board.
+    RegisterHookAdded { path: PathBuf, command: String },
+    /// The settings already held the hook that reports every session start to the board.
+    RegisterHookAlreadyPresent { path: PathBuf, command: String },
     /// The `deploy-hub` skill now names this checkout's board command.
     DeployHubUpdated { path: PathBuf, command: String },
     /// The `deploy-hub` skill already names this checkout's board command.
@@ -370,6 +375,16 @@ impl fmt::Display for Action {
             Self::HookNotFound { hook, path } => write!(
                 f,
                 "no {hook} hook found in {}; nothing changed for it",
+                path.display()
+            ),
+            Self::RegisterHookAdded { path, command } => write!(
+                f,
+                "added the register hook to {}: {command}",
+                path.display()
+            ),
+            Self::RegisterHookAlreadyPresent { path, command } => write!(
+                f,
+                "the register hook in {} already runs {command}",
                 path.display()
             ),
             Self::DeployHubUpdated { path, command } => {
@@ -507,6 +522,9 @@ pub enum InstallError {
         path: PathBuf,
         source: serde_json::Error,
     },
+
+    #[error("{} has {found}, so it was left as it is", path.display())]
+    SettingsUnexpectedShape { path: PathBuf, found: &'static str },
 
     #[error(
         "the board's Python fixture path {} is not valid UTF-8, so deploy-watch cannot load it",
@@ -746,6 +764,9 @@ mod tests {
                 ),
                 format!("repointed the relink hook in {settings} to {command} relink"),
                 format!("repointed the ended hook in {settings} to {command} ended"),
+                format!(
+                    "added the register hook to {settings}: {command} register >/dev/null 2>&1 || true"
+                ),
                 format!("updated {deploy_hub} to name {command}"),
                 format!(
                     "updated {deploy_watch} to load the board's Python fixture {python_fixture}"
@@ -756,7 +777,20 @@ mod tests {
                 format!("started {unit}; the board answers at http://127.0.0.1:{port}/"),
             ]
         );
-        assert_eq!(fixture.settings(), settings_text(&command));
+        let mut installed: serde_json::Value = serde_json::from_str(&fixture.settings()).unwrap();
+        let registration = installed
+            .pointer_mut("/hooks/SessionStart")
+            .and_then(serde_json::Value::as_array_mut)
+            .and_then(Vec::pop)
+            .unwrap();
+        assert_eq!(
+            registration["hooks"][0]["command"],
+            format!("{command} register >/dev/null 2>&1 || true")
+        );
+        assert_eq!(
+            installed,
+            serde_json::from_str::<serde_json::Value>(&settings_text(&command)).unwrap()
+        );
 
         let lines: Vec<String> = run(ctx).unwrap().iter().map(ToString::to_string).collect();
 
@@ -771,6 +805,10 @@ mod tests {
                 ),
                 format!("the relink hook in {settings} already runs {command} relink"),
                 format!("the ended hook in {settings} already runs {command} ended"),
+                format!(
+                    "the register hook in {settings} already runs \
+                     {command} register >/dev/null 2>&1 || true"
+                ),
                 format!("{deploy_hub} already names {command}"),
                 format!("{deploy_watch} already loads the board's Python fixture {python_fixture}"),
                 format!("the board service unit {unit_file} is up to date"),

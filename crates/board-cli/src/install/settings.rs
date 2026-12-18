@@ -1,8 +1,9 @@
-//! Repointing the board's session hooks in the Claude Code user settings.
+//! The board's session hooks in the Claude Code user settings.
 
 use std::fmt;
+use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use super::{Action, InstallContext, InstallError, text_file};
 
@@ -42,6 +43,9 @@ impl fmt::Display for Hook {
     }
 }
 
+/// How long Claude Code lets the registration hook run, in seconds.
+const REGISTER_HOOK_TIMEOUT: u64 = 10;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
     Repointed,
@@ -58,25 +62,14 @@ enum Outcome {
 /// be replaced.
 pub fn repoint_hooks(ctx: &InstallContext) -> Result<Vec<Action>, InstallError> {
     let path = ctx.settings_path();
-    let original = text_file::read(&path)?
-        .ok_or_else(|| InstallError::SettingsMissing { path: path.clone() })?;
-    let mut settings: Value =
-        serde_json::from_str(&original).map_err(|source| InstallError::SettingsInvalid {
-            path: path.clone(),
-            source,
-        })?;
+    let (original, mut settings) = read_settings(&path)?;
 
     let outcomes = Hook::ALL.map(|hook| (hook, repoint(&mut settings, hook, ctx)));
     if outcomes
         .iter()
         .any(|&(_, outcome)| outcome == Outcome::Repointed)
     {
-        // The alternate form pretty-prints with two spaces, the way Claude Code writes the file.
-        let mut text = format!("{settings:#}");
-        if original.ends_with('\n') {
-            text.push('\n');
-        }
-        text_file::replace(&path, &text)?;
+        write_settings(&path, &original, &settings)?;
     }
 
     let command = ctx.board_command();
@@ -99,6 +92,83 @@ pub fn repoint_hooks(ctx: &InstallContext) -> Result<Vec<Action>, InstallError> 
             },
         })
         .collect())
+}
+
+/// Adds the hook that reports every session start to the board, unless some `SessionStart` hook
+/// already runs the same command. The file is rewritten only if the hook was added.
+///
+/// # Errors
+///
+/// Fails, changing nothing, when the settings file is missing, is not valid JSON, has a
+/// `hooks` that is not an object or a `SessionStart` that is not an array, or cannot be
+/// replaced.
+pub fn add_register_hook(ctx: &InstallContext) -> Result<Vec<Action>, InstallError> {
+    let path = ctx.settings_path();
+    let (original, mut settings) = read_settings(&path)?;
+    let command = format!("{} register >/dev/null 2>&1 || true", ctx.board_command());
+
+    let entries = session_start_entries(&mut settings, &path)?;
+    if runs_command(entries, &command) {
+        return Ok(vec![Action::RegisterHookAlreadyPresent { path, command }]);
+    }
+    entries.push(json!({
+        "hooks": [{"type": "command", "command": command, "timeout": REGISTER_HOOK_TIMEOUT}]
+    }));
+    write_settings(&path, &original, &settings)?;
+    Ok(vec![Action::RegisterHookAdded { path, command }])
+}
+
+fn read_settings(path: &Path) -> Result<(String, Value), InstallError> {
+    let original = text_file::read(path)?.ok_or_else(|| InstallError::SettingsMissing {
+        path: path.to_path_buf(),
+    })?;
+    let settings =
+        serde_json::from_str(&original).map_err(|source| InstallError::SettingsInvalid {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    Ok((original, settings))
+}
+
+/// Replaces the settings file with `settings`, formatted the way Claude Code writes it.
+fn write_settings(path: &Path, original: &str, settings: &Value) -> Result<(), InstallError> {
+    // The alternate form pretty-prints with two spaces.
+    let mut text = format!("{settings:#}");
+    if original.ends_with('\n') {
+        text.push('\n');
+    }
+    text_file::replace(path, &text)
+}
+
+/// The `SessionStart` hook entries, created along with `hooks` when the settings have none.
+fn session_start_entries<'a>(
+    settings: &'a mut Value,
+    path: &Path,
+) -> Result<&'a mut Vec<Value>, InstallError> {
+    let unexpected = |found: &'static str| InstallError::SettingsUnexpectedShape {
+        path: path.to_path_buf(),
+        found,
+    };
+    settings
+        .as_object_mut()
+        .ok_or_else(|| unexpected("settings that are not an object"))?
+        .entry("hooks")
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+        .ok_or_else(|| unexpected("a `hooks` that is not an object"))?
+        .entry("SessionStart")
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or_else(|| unexpected("a `SessionStart` that is not an array"))
+}
+
+fn runs_command(entries: &[Value], command: &str) -> bool {
+    entries
+        .iter()
+        .filter_map(|entry| entry.get("hooks")?.as_array())
+        .flatten()
+        .filter_map(|hook| hook.get("command")?.as_str())
+        .any(|candidate| candidate == command)
 }
 
 fn repoint(settings: &mut Value, hook: Hook, ctx: &InstallContext) -> Outcome {
@@ -360,6 +430,247 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&target).unwrap(),
             settings_text(&command)
+        );
+    }
+
+    fn register_command(fixture: &Fixture) -> String {
+        format!(
+            "{} register >/dev/null 2>&1 || true",
+            fixture.ctx.board_command()
+        )
+    }
+
+    fn register_entry(command: &str) -> Value {
+        json!({"hooks": [{"type": "command", "command": command, "timeout": 10}]})
+    }
+
+    #[test]
+    fn the_register_hook_is_added_once_and_the_rest_of_the_file_is_unchanged() {
+        let fixture = Fixture::prepared(unused_port());
+        let before: Value = serde_json::from_str(&fixture.settings()).unwrap();
+        let command = register_command(&fixture);
+        let path = fixture.ctx.settings_path().display().to_string();
+
+        let actions = add_register_hook(&fixture.ctx).unwrap();
+
+        assert_eq!(
+            lines(&actions),
+            [format!("added the register hook to {path}: {command}")]
+        );
+        let after: Value = serde_json::from_str(&fixture.settings()).unwrap();
+        assert_eq!(
+            after.pointer("/hooks/SessionStart/2"),
+            Some(&register_entry(&command))
+        );
+        assert_eq!(after["hooks"]["SessionStart"].as_array().unwrap().len(), 3);
+        for pointer in [
+            "/$schema",
+            "/model",
+            "/permissions",
+            "/hooks/Stop",
+            "/hooks/SessionEnd",
+            "/hooks/SessionStart/0",
+            "/hooks/SessionStart/1",
+        ] {
+            assert_eq!(after.pointer(pointer), before.pointer(pointer), "{pointer}");
+        }
+        let keys = |value: &Value| {
+            value
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&after), keys(&before));
+        assert_eq!(keys(&after["hooks"]), keys(&before["hooks"]));
+    }
+
+    #[test]
+    fn a_second_run_reports_the_register_hook_and_writes_nothing() {
+        let fixture = Fixture::prepared(unused_port());
+        add_register_hook(&fixture.ctx).unwrap();
+        let written = fixture.settings();
+        let past = backdate(&fixture.ctx.settings_path());
+        let command = register_command(&fixture);
+        let path = fixture.ctx.settings_path().display().to_string();
+
+        let actions = add_register_hook(&fixture.ctx).unwrap();
+
+        assert_eq!(
+            lines(&actions),
+            [format!(
+                "the register hook in {path} already runs {command}"
+            )]
+        );
+        assert_eq!(fixture.settings(), written);
+        assert_eq!(modified(&fixture.ctx.settings_path()), past);
+    }
+
+    #[test]
+    fn a_register_hook_under_a_matcher_counts_as_present() {
+        let fixture = Fixture::bare(unused_port());
+        let command = register_command(&fixture);
+        let text = settings_text(OLD_COMMAND).replace(&format!("{OLD_COMMAND} relink"), &command);
+        fixture.write_settings(&text);
+        let past = backdate(&fixture.ctx.settings_path());
+
+        let actions = add_register_hook(&fixture.ctx).unwrap();
+
+        assert_eq!(
+            lines(&actions),
+            [format!(
+                "the register hook in {} already runs {command}",
+                fixture.ctx.settings_path().display()
+            )]
+        );
+        assert_eq!(fixture.settings(), text);
+        assert_eq!(modified(&fixture.ctx.settings_path()), past);
+    }
+
+    #[test]
+    fn another_board_checkouts_register_hook_does_not_count_as_present() {
+        let fixture = Fixture::bare(unused_port());
+        let other = "~/elsewhere/bin/session-board register >/dev/null 2>&1 || true";
+        fixture.write_settings(
+            &settings_text(OLD_COMMAND).replace(&format!("{OLD_COMMAND} relink"), other),
+        );
+
+        add_register_hook(&fixture.ctx).unwrap();
+
+        let after: Value = serde_json::from_str(&fixture.settings()).unwrap();
+        assert_eq!(after["hooks"]["SessionStart"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            after["hooks"]["SessionStart"][1]["hooks"][0]["command"],
+            other
+        );
+    }
+
+    #[test]
+    fn settings_without_hooks_get_them_created() {
+        let fixture = Fixture::bare(unused_port());
+        fixture.write_settings("{\"model\":\"opus\"}\n");
+        let command = register_command(&fixture);
+
+        add_register_hook(&fixture.ctx).unwrap();
+
+        let after: Value = serde_json::from_str(&fixture.settings()).unwrap();
+        assert_eq!(
+            after,
+            json!({"model": "opus", "hooks": {"SessionStart": [register_entry(&command)]}})
+        );
+    }
+
+    #[test]
+    fn hooks_without_a_session_start_get_it_created_beside_the_others() {
+        let fixture = Fixture::bare(unused_port());
+        fixture.write_settings("{\"hooks\":{\"Stop\":[]}}");
+        let command = register_command(&fixture);
+
+        add_register_hook(&fixture.ctx).unwrap();
+
+        let after: Value = serde_json::from_str(&fixture.settings()).unwrap();
+        assert_eq!(
+            after,
+            json!({"hooks": {"Stop": [], "SessionStart": [register_entry(&command)]}})
+        );
+    }
+
+    #[test]
+    fn settings_of_an_unexpected_shape_are_refused_without_a_change() {
+        let cases = [
+            ("[]", "settings that are not an object"),
+            ("{\"hooks\": []}", "a `hooks` that is not an object"),
+            (
+                "{\"hooks\": {\"SessionStart\": {}}}",
+                "a `SessionStart` that is not an array",
+            ),
+            (
+                "{\"hooks\": {\"SessionStart\": null}}",
+                "a `SessionStart` that is not an array",
+            ),
+        ];
+        for (text, found) in cases {
+            let fixture = Fixture::bare(unused_port());
+            fixture.write_settings(text);
+            let past = backdate(&fixture.ctx.settings_path());
+
+            let error = add_register_hook(&fixture.ctx).unwrap_err();
+
+            assert!(
+                matches!(error, InstallError::SettingsUnexpectedShape { .. }),
+                "{error}"
+            );
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "{} has {found}, so it was left as it is",
+                    fixture.ctx.settings_path().display()
+                )
+            );
+            assert_eq!(fixture.settings(), text);
+            assert_eq!(modified(&fixture.ctx.settings_path()), past);
+        }
+    }
+
+    #[test]
+    fn the_register_hook_step_refuses_invalid_json_and_a_missing_file() {
+        let fixture = Fixture::bare(unused_port());
+        let error = add_register_hook(&fixture.ctx).unwrap_err();
+        assert!(
+            matches!(error, InstallError::SettingsMissing { .. }),
+            "{error}"
+        );
+
+        fixture.write_settings("{\"hooks\": ");
+        let error = add_register_hook(&fixture.ctx).unwrap_err();
+        assert!(
+            matches!(error, InstallError::SettingsInvalid { .. }),
+            "{error}"
+        );
+        assert_eq!(fixture.settings(), "{\"hooks\": ");
+    }
+
+    #[test]
+    fn the_trailing_newline_of_the_register_hook_rewrite_is_kept_exactly_when_there_was_one() {
+        let with = Fixture::bare(unused_port());
+        with.write_settings(&settings_text(OLD_COMMAND));
+        add_register_hook(&with.ctx).unwrap();
+        assert!(with.settings().ends_with("}\n"));
+
+        let without = Fixture::bare(unused_port());
+        without.write_settings(settings_text(OLD_COMMAND).trim_end());
+        add_register_hook(&without.ctx).unwrap();
+        assert!(without.settings().ends_with('}'));
+    }
+
+    #[test]
+    fn permissions_are_kept_when_the_register_hook_is_added() {
+        let fixture = Fixture::prepared(unused_port());
+        let path = fixture.ctx.settings_path();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+        add_register_hook(&fixture.ctx).unwrap();
+
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+    }
+
+    #[test]
+    fn a_symlinked_settings_file_stays_a_link_when_the_register_hook_is_added() {
+        let fixture = Fixture::prepared(unused_port());
+        let link = fixture.ctx.settings_path();
+        let target = fixture.ctx.home.join("dotfiles-settings.json");
+        fs::rename(&link, &target).unwrap();
+        symlink(&target, &link).unwrap();
+
+        add_register_hook(&fixture.ctx).unwrap();
+
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        let written: Value = serde_json::from_str(&fs::read_to_string(&target).unwrap()).unwrap();
+        assert_eq!(
+            written.pointer("/hooks/SessionStart/2"),
+            Some(&register_entry(&register_command(&fixture)))
         );
     }
 }
