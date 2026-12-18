@@ -98,6 +98,7 @@ impl Harness {
             unwatched_after: Duration::from_secs(60),
             remind_after: None,
             listen: ListenAddresses::default(),
+            control_sockets: None,
         };
         adjust(&mut config);
         Self {

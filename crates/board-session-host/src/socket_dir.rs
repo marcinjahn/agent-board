@@ -8,18 +8,16 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use board_core::config::control_socket_directory;
 use tokio::net::UnixStream;
 
 mod claim;
 mod naming;
 
+pub use board_core::config::RUNTIME_DIR_VARIABLE;
 pub use claim::{ClaimError, NameClaim};
 pub use naming::SessionNaming;
 
-/// Overrides `XDG_RUNTIME_DIR` as the directory that holds the control sockets' directory.
-pub const RUNTIME_DIR_VARIABLE: &str = "SESSION_BOARD_RUNTIME_DIR";
-const XDG_RUNTIME_DIR_VARIABLE: &str = "XDG_RUNTIME_DIR";
-const SOCKETS_SUBDIRECTORY: &str = "session-board";
 const SOCKET_EXTENSION: &str = "sock";
 const LOCK_EXTENSION: &str = "lock";
 const ERROR_EXTENSION: &str = "error";
@@ -41,14 +39,15 @@ impl SocketDirectory {
     pub fn from_lookup(
         lookup: impl Fn(&str) -> Option<OsString>,
     ) -> Result<Self, SocketDirectoryError> {
-        let lookup = |name: &str| lookup(name).filter(|value| !value.is_empty());
+        control_socket_directory(lookup)
+            .map(Self::new)
+            .ok_or(SocketDirectoryError::NoRuntimeDirectory)
+    }
 
-        let runtime = lookup(RUNTIME_DIR_VARIABLE)
-            .or_else(|| lookup(XDG_RUNTIME_DIR_VARIABLE))
-            .ok_or(SocketDirectoryError::NoRuntimeDirectory)?;
-        Ok(Self {
-            path: PathBuf::from(runtime).join(SOCKETS_SUBDIRECTORY),
-        })
+    /// A directory already placed, for example from the board's configuration.
+    #[must_use]
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
     }
 
     /// `<runtime>/session-board`.
@@ -209,6 +208,8 @@ pub enum InvalidSessionName {
 
 #[cfg(test)]
 mod tests {
+    use board_core::config::{CONTROL_SOCKETS_SUBDIRECTORY, XDG_RUNTIME_DIR_VARIABLE};
+
     use super::*;
 
     fn lookup_in<'a>(
@@ -230,7 +231,7 @@ mod tests {
     fn the_board_variable_wins_over_the_xdg_runtime_directory() {
         let lookup = lookup_in(&[
             (RUNTIME_DIR_VARIABLE, "/tmp/board"),
-            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+            (XDG_RUNTIME_DIR_VARIABLE, "/run/user/1000"),
         ]);
 
         let directory = SocketDirectory::from_lookup(lookup).unwrap();
@@ -240,7 +241,7 @@ mod tests {
 
     #[test]
     fn the_xdg_runtime_directory_is_the_fallback() {
-        let lookup = lookup_in(&[("XDG_RUNTIME_DIR", "/run/user/1000")]);
+        let lookup = lookup_in(&[(XDG_RUNTIME_DIR_VARIABLE, "/run/user/1000")]);
 
         let directory = SocketDirectory::from_lookup(lookup).unwrap();
 
@@ -251,7 +252,7 @@ mod tests {
     fn an_empty_board_variable_falls_back_to_the_xdg_runtime_directory() {
         let lookup = lookup_in(&[
             (RUNTIME_DIR_VARIABLE, ""),
-            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+            (XDG_RUNTIME_DIR_VARIABLE, "/run/user/1000"),
         ]);
 
         let directory = SocketDirectory::from_lookup(lookup).unwrap();
@@ -264,7 +265,7 @@ mod tests {
         let absent = SocketDirectory::from_lookup(lookup_in(&[]));
         let empty = SocketDirectory::from_lookup(lookup_in(&[
             (RUNTIME_DIR_VARIABLE, ""),
-            ("XDG_RUNTIME_DIR", ""),
+            (XDG_RUNTIME_DIR_VARIABLE, ""),
         ]));
 
         assert!(matches!(
@@ -292,7 +293,7 @@ mod tests {
     fn ensure_creates_the_directory_with_mode_0700() {
         let runtime = tempfile::tempdir().unwrap();
         let directory = SocketDirectory {
-            path: runtime.path().join(SOCKETS_SUBDIRECTORY),
+            path: runtime.path().join(CONTROL_SOCKETS_SUBDIRECTORY),
         };
 
         directory.ensure().unwrap();
@@ -304,7 +305,7 @@ mod tests {
     fn ensure_fixes_the_mode_of_an_existing_directory() {
         let runtime = tempfile::tempdir().unwrap();
         let directory = SocketDirectory {
-            path: runtime.path().join(SOCKETS_SUBDIRECTORY),
+            path: runtime.path().join(CONTROL_SOCKETS_SUBDIRECTORY),
         };
         std::fs::create_dir(directory.path()).unwrap();
         std::fs::set_permissions(directory.path(), Permissions::from_mode(0o755)).unwrap();
@@ -318,7 +319,10 @@ mod tests {
     fn ensure_does_not_create_the_runtime_directory() {
         let runtime = tempfile::tempdir().unwrap();
         let directory = SocketDirectory {
-            path: runtime.path().join("missing").join(SOCKETS_SUBDIRECTORY),
+            path: runtime
+                .path()
+                .join("missing")
+                .join(CONTROL_SOCKETS_SUBDIRECTORY),
         };
 
         let result = directory.ensure();
@@ -330,7 +334,7 @@ mod tests {
     fn ensure_refuses_a_path_that_is_not_a_directory() {
         let runtime = tempfile::tempdir().unwrap();
         let directory = SocketDirectory {
-            path: runtime.path().join(SOCKETS_SUBDIRECTORY),
+            path: runtime.path().join(CONTROL_SOCKETS_SUBDIRECTORY),
         };
         std::fs::write(directory.path(), b"").unwrap();
 

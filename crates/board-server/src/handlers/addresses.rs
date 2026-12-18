@@ -282,6 +282,7 @@ mod tests {
             unwatched_after: std::time::Duration::from_secs(60),
             remind_after: None,
             listen,
+            control_sockets: None,
         };
         let name_check = NameCheckSettings {
             destination: std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9),

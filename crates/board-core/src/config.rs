@@ -1,6 +1,7 @@
 //! The server configuration, read from `SESSION_BOARD_*` environment variables.
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,6 +13,12 @@ use crate::local_name::LocalName;
 pub const STATE: &str = "SESSION_BOARD_STATE";
 /// The variable that names the server port.
 pub const PORT: &str = "SESSION_BOARD_PORT";
+/// The variable that overrides `XDG_RUNTIME_DIR` as the directory holding the control-socket
+/// directory.
+pub const RUNTIME_DIR_VARIABLE: &str = "SESSION_BOARD_RUNTIME_DIR";
+pub const XDG_RUNTIME_DIR_VARIABLE: &str = "XDG_RUNTIME_DIR";
+/// The name of the control-socket directory inside the runtime directory.
+pub const CONTROL_SOCKETS_SUBDIRECTORY: &str = "session-board";
 const DEPLOY_OWNERS: &str = "SESSION_BOARD_DEPLOY_OWNERS";
 const REDELIVER_AFTER_SECONDS: &str = "SESSION_BOARD_REDELIVER_AFTER_SECONDS";
 const UNWATCHED_AFTER_SECONDS: &str = "SESSION_BOARD_UNWATCHED_AFTER_SECONDS";
@@ -126,6 +133,9 @@ pub struct Config {
     pub remind_after: Option<Duration>,
     /// The addresses to listen on besides loopback, and the host names to answer to.
     pub listen: ListenAddresses,
+    /// The control-socket directory, where the board server finds the session hosts; `None` when
+    /// there is no runtime directory, and then no session is controllable.
+    pub control_sockets: Option<PathBuf>,
 }
 
 impl Config {
@@ -190,8 +200,25 @@ impl Config {
                 parse_host_names(&lookup(HOST_NAMES).unwrap_or_default())?,
             )
             .allow_public_addresses(allow_public_addresses),
+            control_sockets: control_socket_directory(lookup),
         })
     }
+}
+
+/// The directory of the control sockets of the running controllable sessions:
+/// `<runtime>/session-board`, where `<runtime>` is `SESSION_BOARD_RUNTIME_DIR` or else
+/// `XDG_RUNTIME_DIR`. `lookup` returns the value of a variable if it is set, and an empty value
+/// counts as unset. `None` when neither variable is set.
+pub fn control_socket_directory<T: Into<OsString>>(
+    lookup: impl Fn(&str) -> Option<T>,
+) -> Option<PathBuf> {
+    let lookup = |name: &str| {
+        lookup(name)
+            .map(Into::into)
+            .filter(|value: &OsString| !value.is_empty())
+    };
+    let runtime = lookup(RUNTIME_DIR_VARIABLE).or_else(|| lookup(XDG_RUNTIME_DIR_VARIABLE))?;
+    Some(PathBuf::from(runtime).join(CONTROL_SOCKETS_SUBDIRECTORY))
 }
 
 /// Reads the server port from the value of `SESSION_BOARD_PORT`, which is the default when it is
@@ -319,7 +346,67 @@ mod tests {
                 unwatched_after: Duration::from_secs(60),
                 remind_after: Some(Duration::from_secs(180)),
                 listen: ListenAddresses::default(),
+                control_sockets: None,
             }
+        );
+    }
+
+    #[test]
+    fn the_board_runtime_variable_wins_over_the_xdg_runtime_directory() {
+        let directory = control_socket_directory(|name| match name {
+            RUNTIME_DIR_VARIABLE => Some("/tmp/board"),
+            XDG_RUNTIME_DIR_VARIABLE => Some("/run/user/1000"),
+            _ => None,
+        });
+
+        assert_eq!(directory, Some(PathBuf::from("/tmp/board/session-board")));
+    }
+
+    #[test]
+    fn the_xdg_runtime_directory_alone_places_the_control_sockets() {
+        let directory = control_socket_directory(|name| {
+            (name == XDG_RUNTIME_DIR_VARIABLE).then_some("/run/user/1000")
+        });
+
+        assert_eq!(
+            directory,
+            Some(PathBuf::from("/run/user/1000/session-board"))
+        );
+    }
+
+    #[test]
+    fn an_empty_runtime_variable_counts_as_unset_for_the_control_sockets() {
+        let falls_back = control_socket_directory(|name| match name {
+            RUNTIME_DIR_VARIABLE => Some(""),
+            XDG_RUNTIME_DIR_VARIABLE => Some("/run/user/1000"),
+            _ => None,
+        });
+        let both_empty = control_socket_directory(|_| Some(""));
+
+        assert_eq!(
+            falls_back,
+            Some(PathBuf::from("/run/user/1000/session-board"))
+        );
+        assert_eq!(both_empty, None);
+    }
+
+    #[test]
+    fn no_runtime_directory_means_no_control_sockets() {
+        assert_eq!(control_socket_directory(|_| None::<OsString>), None);
+    }
+
+    #[test]
+    fn the_configuration_places_the_control_sockets() {
+        let config = load(&[(RUNTIME_DIR_VARIABLE, "/tmp/board")]).expect("valid");
+        assert_eq!(
+            config.control_sockets,
+            Some(PathBuf::from("/tmp/board/session-board"))
+        );
+
+        let config = load(&[(XDG_RUNTIME_DIR_VARIABLE, "/run/user/1000")]).expect("valid");
+        assert_eq!(
+            config.control_sockets,
+            Some(PathBuf::from("/run/user/1000/session-board"))
         );
     }
 
