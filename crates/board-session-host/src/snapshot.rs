@@ -322,6 +322,58 @@ mod tests {
         assert_eq!(engine.cursor(), b"\x1b[?25l\x1b[2;4H\x1b[m\x1b[1m");
     }
 
+    fn vt100_cursor(engine: &Vt100Engine) -> (u16, u16) {
+        engine.parser.screen().cursor_position()
+    }
+
+    #[test]
+    fn setting_a_scroll_region_homes_the_cursor_to_the_top_left_of_the_screen() {
+        let mut engine = Vt100Engine::new(Size { cols: 10, rows: 6 });
+
+        engine.feed(b"\x1b[5;7H\x1b[2;4r");
+
+        assert_eq!(vt100_cursor(&engine), (0, 0));
+    }
+
+    #[test]
+    fn in_origin_mode_setting_a_scroll_region_homes_the_cursor_to_the_regions_top_left() {
+        let mut engine = Vt100Engine::new(Size { cols: 10, rows: 6 });
+
+        engine.feed(b"\x1b[?6h\x1b[5;7H\x1b[3;5r");
+
+        assert_eq!(vt100_cursor(&engine), (2, 0));
+    }
+
+    #[test]
+    fn a_scroll_region_whose_top_is_not_above_its_bottom_is_ignored() {
+        let mut engine = Vt100Engine::new(Size { cols: 5, rows: 5 });
+        engine.feed(b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;4r\x1b[3;2H");
+
+        engine.feed(b"\x1b[4;2r\x1b[3;3r");
+
+        assert_eq!(vt100_cursor(&engine), (2, 1));
+        // A line feed on the region's bottom row scrolls only rows 2 to 4.
+        engine.feed(b"\x1b[4;1H\n");
+        assert_eq!(
+            engine.screen(),
+            b"\x1b[0m\x1b[H\x1b[2J\x1b[1;1Ha\x1b[0m\x1b[2;1Hc\x1b[0m\x1b[3;1Hd\x1b[0m\x1b[4;1H\x1b[5;1He\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn a_snapshot_after_a_scroll_region_is_set_leaves_the_cursor_homed() {
+        let mut snapshotter = Snapshotter::new(SIZE);
+
+        snapshotter.feed(b"alpha\r\nbeta\x1b[2;4r");
+
+        let snapshot = snapshotter.snapshot();
+        assert!(
+            snapshot.ends_with(b"\x1b[2;4r\x1b[?25h\x1b[H\x1b[m\x1b[?2026l"),
+            "{}",
+            String::from_utf8_lossy(&snapshot)
+        );
+    }
+
     #[test]
     fn the_vt100_engine_raises_a_zero_size_to_one_cell() {
         let mut engine = Vt100Engine::new(Size { cols: 0, rows: 0 });

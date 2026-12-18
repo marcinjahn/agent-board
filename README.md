@@ -20,6 +20,10 @@ This repository is the `board` skill, and also the server and the tools that bui
   runs a program on a pseudo-terminal, passes the launching terminal through to it and serves the
   session's control socket) and `board-cli` (the executable: it builds the one `session-board`
   binary, with every `sb` subcommand as well as `serve` and `install`).
+- `vendor/vt100/`: a patched copy of the `vt100` crate 0.18.1, used through `[patch.crates-io]` in
+  `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
+  (DECSTBM homes it, and an invalid region is ignored). It is removed once upstream releases the fix
+  (https://github.com/doy/vt100-rust/pull/60).
 - `scripts/build`: builds the binary and places it at `.bin/session-board`.
 - `scripts/bootstrap-manifest`: prints the checksums of the first commit's files, which `install`
   compares the skill directory against.
