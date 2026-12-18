@@ -767,6 +767,38 @@
     width: max-content;
     transform-origin: 0 0;
   }
+  .message-box {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+  }
+  .message-box textarea {
+    flex: 1 1 auto;
+    min-width: 0;
+    box-sizing: border-box;
+    min-height: calc(2 * 1.4em + 18px);
+    max-height: calc(6 * 1.4em + 18px);
+    padding: 8px 12px;
+    font-family: var(--font);
+    font-size: 16px;
+    line-height: 1.4;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    resize: none;
+  }
+  .key-row {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .key-row .btn {
+    min-width: var(--control);
+    padding: 0 10px;
+    touch-action: manipulation;
+  }
 
   /* No keyboard to hint at on touch screens */
   @media (hover: none) {
@@ -930,6 +962,24 @@
     var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
     var TERMINAL_SILENT_MS = 60000;
     var TERMINAL_MIN_HEIGHT = 240;
+    var KEYS = [
+      { label: "Esc", name: "Escape", key: "Escape", code: "Escape", keyCode: 27 },
+      { label: "Tab", name: "Tab", key: "Tab", code: "Tab", keyCode: 9 },
+      {
+        label: "⇧Tab",
+        name: "Shift-Tab",
+        key: "Tab",
+        code: "Tab",
+        keyCode: 9,
+        shiftKey: true,
+      },
+      { label: "←", name: "Left arrow", key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
+      { label: "↑", name: "Up arrow", key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
+      { label: "↓", name: "Down arrow", key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+      { label: "→", name: "Right arrow", key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+      { label: "Enter", name: "Enter", key: "Enter", code: "Enter", keyCode: 13 },
+      { label: "Ctrl-C", name: "Control-C", key: "c", code: "KeyC", keyCode: 67, ctrlKey: true },
+    ];
     var SETTLE_MS = POLL_MS + 1000;
     var S = {
       phase: "loading", // loading | ready
@@ -1782,7 +1832,9 @@
       t.term.dispose();
       $("terminal-frame").replaceChildren();
       $("terminal-frame").style.height = "";
-      $("control-fit").disabled = true;
+      enableControlInputs(false);
+      $("message-text").value = "";
+      $("message-text").style.height = "";
     }
 
     function cssValue(name) {
@@ -1868,7 +1920,104 @@
 
     function showTerminalState(t, text) {
       $("control-state").textContent = text;
-      $("control-fit").disabled = !t.connected;
+      enableControlInputs(t.connected);
+    }
+
+    /* The message box keeps its text while not connected; only what sends is disabled. */
+    function enableControlInputs(connected) {
+      $("control-fit").disabled = !connected;
+      $("message-send").disabled = !connected;
+      $("key-row").querySelectorAll("button").forEach(function (button) {
+        button.disabled = !connected;
+      });
+    }
+
+    /* ---------- message box and key row ---------- */
+
+    function growMessageBox() {
+      var field = $("message-text");
+      field.style.height = "auto";
+      var borders = field.offsetHeight - field.clientHeight;
+      field.style.height = field.scrollHeight + borders + "px";
+      rescaleTerminalSoon();
+    }
+
+    function sendMessage() {
+      var t = S.terminal;
+      var field = $("message-text");
+      if (!t || !t.connected || field.value === "") return;
+      sendTerminal(t, JSON.stringify({ type: "message", text: field.value }));
+      field.value = "";
+      growMessageBox();
+    }
+
+    /* xterm.js's legacy key encoder reads keyCode and which, which the KeyboardEvent constructor
+       ignores. */
+    function pressKey(t, spec) {
+      var event = new KeyboardEvent("keydown", {
+        key: spec.key,
+        code: spec.code,
+        shiftKey: spec.shiftKey === true,
+        ctrlKey: spec.ctrlKey === true,
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(event, "keyCode", { value: spec.keyCode });
+      Object.defineProperty(event, "which", { value: spec.keyCode });
+      t.term.textarea.dispatchEvent(event);
+    }
+
+    /* Pressing these buttons must not move the focus, or the on-screen keyboard would open or
+       close with them. */
+    function keepFocus(e) {
+      e.preventDefault();
+    }
+
+    function buildMessageBox() {
+      $("message-box").append(
+        h("textarea", {
+          id: "message-text",
+          rows: "2",
+          placeholder: "Message to the session",
+          "aria-label": "Message to the session",
+          oninput: growMessageBox,
+          onkeydown: function (e) {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+              e.preventDefault();
+              sendMessage();
+            }
+          },
+        }),
+        h("button", {
+          type: "button",
+          class: "btn",
+          id: "message-send",
+          title: "Send (Ctrl+Enter)",
+          disabled: true,
+          text: "Send",
+          onpointerdown: keepFocus,
+          onclick: sendMessage,
+        }),
+      );
+    }
+
+    function buildKeyRow() {
+      append(
+        $("key-row"),
+        KEYS.map(function (spec) {
+          return h("button", {
+            type: "button",
+            class: "btn",
+            "aria-label": spec.name,
+            disabled: true,
+            text: spec.label,
+            onpointerdown: keepFocus,
+            onclick: function () {
+              if (S.terminal && S.terminal.connected) pressKey(S.terminal, spec);
+            },
+          });
+        }),
+      );
     }
 
     function sendTerminal(t, data) {
@@ -2756,8 +2905,12 @@
 
     /* ---------- on-screen keyboard ---------- */
 
+    /* The message box counts; the terminal's own textarea, also in the Control view, does not. */
     function isTextEntry(el) {
-      return !!el && (el === $("q") || (isTextField(el) && $("app").contains(el)));
+      return (
+        !!el &&
+        (el === $("q") || el === $("message-text") || (isTextField(el) && $("app").contains(el)))
+      );
     }
 
     /* Only on a touch screen, where a keyboard takes half the view: the page resizes after the
@@ -3405,6 +3558,8 @@
         });
     }
 
+    buildMessageBox();
+    buildKeyRow();
     $("control-fit").addEventListener("click", function () {
       if (S.terminal) fitTerminal(S.terminal);
     });
