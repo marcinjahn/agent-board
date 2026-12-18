@@ -1,0 +1,292 @@
+//! The sessions the server is ending, and how each ending went.
+//!
+//! This is not kept across restarts: a restart forgets the endings, and the page shows the
+//! sessions as they are.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+/// How long a session that has ended is still shown as ended while it keeps running.
+const ENDED_SHOWN_FOR: Duration = Duration::from_secs(30);
+
+#[derive(Debug)]
+#[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
+enum Entry {
+    /// An ending is under way. It holds the remote address of each request for it, the one that
+    /// started it first.
+    Ending {
+        requests: Vec<Option<IpAddr>>,
+    },
+    Ended {
+        at: Instant,
+    },
+    Failed {
+        reason: String,
+    },
+}
+
+/// Whether a request started an ending or joined one that was under way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
+pub(crate) enum Begun {
+    Started,
+    Joined,
+}
+
+/// How an ending went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
+pub(crate) enum Outcome {
+    Ended,
+    Killed,
+    Gone,
+    Failed(String),
+}
+
+impl Outcome {
+    #[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Ended => "ended",
+            Self::Killed => "killed",
+            Self::Gone => "gone",
+            Self::Failed(_) => "failed",
+        }
+    }
+
+    /// Why the ending failed, if it did.
+    #[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Failed(reason) => Some(reason),
+            Self::Ended | Self::Killed | Self::Gone => None,
+        }
+    }
+}
+
+/// The ending of every session that has one, behind a lock of its own. It is never held across an
+/// await and never takes the board-write lock, so that lock may be held while taking it.
+#[derive(Debug, Default)]
+pub(crate) struct Endings {
+    sessions: Mutex<HashMap<String, Entry>>,
+}
+
+impl Endings {
+    fn sessions(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
+        // Every change to the map leaves it whole, so a request that panicked leaves nothing
+        // half-done behind.
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes a request to end the session. It joins the ending under way, if there is one;
+    /// otherwise it starts one, which also clears an earlier failure.
+    #[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
+    pub fn begin(&self, sid: &str, remote: Option<IpAddr>) -> Begun {
+        let mut sessions = self.sessions();
+        if let Some(Entry::Ending { requests }) = sessions.get_mut(sid) {
+            requests.push(remote);
+            return Begun::Joined;
+        }
+        sessions.insert(
+            sid.to_owned(),
+            Entry::Ending {
+                requests: vec![remote],
+            },
+        );
+        Begun::Started
+    }
+
+    /// Notes how the ending went, and returns the remote address of each request for it, the one
+    /// that started it first. There are none when no ending was under way.
+    #[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
+    pub fn finish(&self, sid: &str, outcome: &Outcome, now: Instant) -> Vec<Option<IpAddr>> {
+        let mut sessions = self.sessions();
+        let requests = match sessions.remove(sid) {
+            Some(Entry::Ending { requests }) => requests,
+            Some(Entry::Ended { .. } | Entry::Failed { .. }) | None => Vec::new(),
+        };
+        let entry = match outcome {
+            Outcome::Ended | Outcome::Killed | Outcome::Gone => Entry::Ended { at: now },
+            Outcome::Failed(reason) => Entry::Failed {
+                reason: reason.clone(),
+            },
+        };
+        sessions.insert(sid.to_owned(), entry);
+        requests
+    }
+
+    /// What the session shows of its ending, if anything. `live` is whether the session still
+    /// runs: an ending that is over is shown only while it does, and what is no longer shown is
+    /// forgotten.
+    pub fn shown(&self, sid: &str, live: bool, now: Instant) -> Option<Value> {
+        let mut sessions = self.sessions();
+        let shown = match sessions.get(sid)? {
+            Entry::Ending { .. } => Some(json!({ "state": "ending" })),
+            Entry::Ended { at } => (live && now.saturating_duration_since(*at) < ENDED_SHOWN_FOR)
+                .then(|| json!({ "state": "ended" })),
+            Entry::Failed { reason } => {
+                live.then(|| json!({ "state": "failed", "reason": reason }))
+            }
+        };
+        if shown.is_none() {
+            sessions.remove(sid);
+        }
+        shown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+
+    const SID: &str = "sid";
+
+    const FIRST: Option<IpAddr> = Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1)));
+    const SECOND: Option<IpAddr> = Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 2)));
+
+    #[test]
+    fn a_first_request_starts_and_the_next_joins() {
+        let endings = Endings::default();
+        assert_eq!(endings.begin(SID, FIRST), Begun::Started);
+        assert_eq!(endings.begin(SID, None), Begun::Joined);
+        assert_eq!(endings.begin(SID, SECOND), Begun::Joined);
+
+        let requests = endings.finish(SID, &Outcome::Ended, Instant::now());
+        assert_eq!(requests, [FIRST, None, SECOND]);
+    }
+
+    #[test]
+    fn finishing_without_an_ending_returns_no_requests() {
+        let endings = Endings::default();
+        assert_eq!(endings.finish(SID, &Outcome::Gone, Instant::now()), []);
+    }
+
+    #[test]
+    fn finishing_twice_returns_the_requests_once() {
+        let endings = Endings::default();
+        endings.begin(SID, FIRST);
+        let now = Instant::now();
+        assert_eq!(endings.finish(SID, &Outcome::Ended, now), [FIRST]);
+        assert_eq!(endings.finish(SID, &Outcome::Ended, now), []);
+    }
+
+    #[test]
+    fn an_ending_is_shown_live_or_not() {
+        let endings = Endings::default();
+        let now = Instant::now();
+        endings.begin(SID, None);
+        let expected = Some(json!({ "state": "ending" }));
+        assert_eq!(endings.shown(SID, true, now), expected);
+        assert_eq!(endings.shown(SID, false, now), expected);
+        assert_eq!(endings.shown(SID, true, now), expected);
+    }
+
+    #[test]
+    fn a_session_without_an_ending_shows_nothing() {
+        assert_eq!(Endings::default().shown(SID, true, Instant::now()), None);
+    }
+
+    #[test]
+    fn each_outcome_but_a_failure_shows_ended() {
+        for outcome in [Outcome::Ended, Outcome::Killed, Outcome::Gone] {
+            let endings = Endings::default();
+            let now = Instant::now();
+            endings.begin(SID, None);
+            endings.finish(SID, &outcome, now);
+            assert_eq!(
+                endings.shown(SID, true, now),
+                Some(json!({ "state": "ended" })),
+                "{outcome:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ended_is_shown_for_thirty_seconds() {
+        let endings = Endings::default();
+        let at = Instant::now();
+        endings.begin(SID, None);
+        endings.finish(SID, &Outcome::Killed, at);
+
+        let almost = at + ENDED_SHOWN_FOR.saturating_sub(Duration::from_millis(1));
+        assert!(endings.shown(SID, true, almost).is_some());
+        assert_eq!(endings.shown(SID, true, at + ENDED_SHOWN_FOR), None);
+        assert_eq!(endings.shown(SID, true, at), None, "it was forgotten");
+    }
+
+    #[test]
+    fn ended_is_not_shown_once_the_session_is_not_live() {
+        let endings = Endings::default();
+        let at = Instant::now();
+        endings.begin(SID, None);
+        endings.finish(SID, &Outcome::Ended, at);
+
+        assert_eq!(endings.shown(SID, false, at), None);
+        assert_eq!(endings.shown(SID, true, at), None, "it was forgotten");
+    }
+
+    #[test]
+    fn a_failure_is_shown_while_live() {
+        let endings = Endings::default();
+        let now = Instant::now();
+        endings.begin(SID, None);
+        endings.finish(SID, &Outcome::Failed("podman is missing".to_owned()), now);
+
+        let expected = Some(json!({ "state": "failed", "reason": "podman is missing" }));
+        assert_eq!(endings.shown(SID, true, now), expected);
+        assert_eq!(
+            endings.shown(SID, true, now + Duration::from_secs(3600)),
+            expected
+        );
+    }
+
+    #[test]
+    fn a_failure_is_forgotten_once_the_session_is_not_live() {
+        let endings = Endings::default();
+        let now = Instant::now();
+        endings.begin(SID, None);
+        endings.finish(SID, &Outcome::Failed("no".to_owned()), now);
+
+        assert_eq!(endings.shown(SID, false, now), None);
+        assert_eq!(endings.shown(SID, true, now), None);
+    }
+
+    #[test]
+    fn a_new_request_replaces_a_failure_and_an_ended_entry() {
+        let endings = Endings::default();
+        let now = Instant::now();
+        endings.begin(SID, None);
+        endings.finish(SID, &Outcome::Failed("no".to_owned()), now);
+        assert_eq!(endings.begin(SID, FIRST), Begun::Started);
+        assert_eq!(
+            endings.shown(SID, true, now),
+            Some(json!({ "state": "ending" }))
+        );
+
+        endings.finish(SID, &Outcome::Ended, now);
+        assert_eq!(endings.begin(SID, SECOND), Begun::Started);
+        assert_eq!(endings.finish(SID, &Outcome::Gone, now), [SECOND]);
+    }
+
+    #[test]
+    fn an_outcome_says_its_name_and_reason() {
+        let failed = Outcome::Failed("why".to_owned());
+        assert_eq!(
+            [
+                Outcome::Ended.as_str(),
+                Outcome::Killed.as_str(),
+                Outcome::Gone.as_str(),
+                failed.as_str(),
+            ],
+            ["ended", "killed", "gone", "failed"]
+        );
+        assert_eq!(failed.reason(), Some("why"));
+        assert_eq!(Outcome::Killed.reason(), None);
+    }
+}

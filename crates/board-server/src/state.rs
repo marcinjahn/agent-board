@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use board_core::board::{Board, Fields, Input, MalformedItem, Presence};
 use board_core::config::Config;
@@ -13,6 +14,7 @@ use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
 use crate::addresses::ListenStates;
+use crate::ending::Endings;
 use crate::error::{Error, chain};
 use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
@@ -27,6 +29,7 @@ pub(crate) struct AppState {
     events: EventLog,
     boards: Mutex<Boards>,
     listeners: Listeners,
+    endings: Endings,
 }
 
 /// What only the holder of the board-write lock may touch.
@@ -47,6 +50,7 @@ impl AppState {
                 reminded: HashSet::new(),
             }),
             listeners: Listeners::new(config.unwatched_after),
+            endings: Endings::default(),
             listen_states: ListenStates::new(config.listen.extra()),
             name_check: NameCheck::new(name_check),
             shutdown,
@@ -60,6 +64,11 @@ impl AppState {
 
     pub const fn listeners(&self) -> &Listeners {
         &self.listeners
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "nothing ends a session yet"))]
+    pub(crate) const fn endings(&self) -> &Endings {
+        &self.endings
     }
 
     /// Takes the board-write lock, which serialises every change to the boards.
@@ -209,12 +218,18 @@ impl Locked<'_> {
 
     /// The session as the API shows it.
     pub fn view(&self, sid: &str, board: &Board) -> Result<Fields, Error> {
-        Ok(board.view(
+        let presence = self.presence(sid)?;
+        let ending = self.app.endings.shown(sid, presence.live, Instant::now());
+        let mut view = board.view(
             sid,
-            self.presence(sid)?,
+            presence,
             epoch_seconds(self.at),
             self.app.config.redeliver_after,
-        )?)
+        )?;
+        if let Some(ending) = ending {
+            view.insert("ending".to_owned(), ending);
+        }
+        Ok(view)
     }
 
     /// The item as the API shows it, if the board has it.
@@ -272,5 +287,57 @@ impl UnreadableLog {
 
     fn clear(&mut self, sid: &str, purpose: Use) {
         self.0.remove(&(sid.to_owned(), purpose));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::time::Duration;
+
+    use board_core::listen::ListenAddresses;
+    use serde_json::json;
+
+    use super::*;
+    use crate::ending::Outcome;
+    use crate::handlers::new_board;
+
+    fn app(state: &tempfile::TempDir) -> AppState {
+        let config = Config {
+            state_dir: state.path().to_owned(),
+            port: 7433,
+            deploy_owners: BTreeSet::new(),
+            redeliver_after: Duration::from_secs(300),
+            unwatched_after: Duration::from_secs(60),
+            remind_after: None,
+            listen: ListenAddresses::default(),
+            control_sockets: None,
+            search_path: None,
+        };
+        AppState::new(
+            config,
+            CancellationToken::new(),
+            NameCheckSettings::default(),
+        )
+    }
+
+    #[test]
+    fn a_session_shows_its_ending_only_while_it_has_one() {
+        let state = tempfile::tempdir().unwrap();
+        let app = app(&state);
+        let board = new_board();
+        app.lock().store().save("sid", &board).unwrap();
+
+        let view = app.lock().view("sid", &board).unwrap();
+        assert!(!view.contains_key("ending"));
+
+        app.endings().begin("sid", None);
+        let view = app.lock().view("sid", &board).unwrap();
+        assert_eq!(view["ending"], json!({ "state": "ending" }));
+
+        // The session does not run, so an ending that is over is no longer shown.
+        app.endings().finish("sid", &Outcome::Ended, Instant::now());
+        let view = app.lock().view("sid", &board).unwrap();
+        assert!(!view.contains_key("ending"));
     }
 }

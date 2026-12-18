@@ -158,6 +158,7 @@ mod tests {
             remind_after: None,
             listen: ListenAddresses::default(),
             control_sockets: with_sockets.then(|| sockets.path().to_owned()),
+            search_path: None,
         };
         let app = Arc::new(AppState::new(
             config,

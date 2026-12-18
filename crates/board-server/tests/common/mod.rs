@@ -120,6 +120,7 @@ impl Harness {
             remind_after: None,
             listen: ListenAddresses::default(),
             control_sockets: None,
+            search_path: None,
         };
         adjust(&mut config);
         Self {

@@ -19,6 +19,8 @@ pub const RUNTIME_DIR_VARIABLE: &str = "SESSION_BOARD_RUNTIME_DIR";
 pub const XDG_RUNTIME_DIR_VARIABLE: &str = "XDG_RUNTIME_DIR";
 /// The name of the control-socket directory inside the runtime directory.
 pub const CONTROL_SOCKETS_SUBDIRECTORY: &str = "session-board";
+/// The variable that holds the directories programs are looked up in.
+const SEARCH_PATH: &str = "PATH";
 const DEPLOY_OWNERS: &str = "SESSION_BOARD_DEPLOY_OWNERS";
 const REDELIVER_AFTER_SECONDS: &str = "SESSION_BOARD_REDELIVER_AFTER_SECONDS";
 const UNWATCHED_AFTER_SECONDS: &str = "SESSION_BOARD_UNWATCHED_AFTER_SECONDS";
@@ -136,6 +138,9 @@ pub struct Config {
     /// The control-socket directory, where the board server finds the session hosts; `None` when
     /// there is no runtime directory, and then no session is controllable.
     pub control_sockets: Option<PathBuf>,
+    /// The server's own `PATH`, where `podman` is looked up for the forced stage of ending a cage
+    /// session; `None` when it is not set.
+    pub search_path: Option<OsString>,
 }
 
 impl Config {
@@ -200,6 +205,7 @@ impl Config {
                 parse_host_names(&lookup(HOST_NAMES).unwrap_or_default())?,
             )
             .allow_public_addresses(allow_public_addresses),
+            search_path: lookup(SEARCH_PATH).map(OsString::from),
             control_sockets: control_socket_directory(lookup),
         })
     }
@@ -347,8 +353,21 @@ mod tests {
                 remind_after: Some(Duration::from_secs(180)),
                 listen: ListenAddresses::default(),
                 control_sockets: None,
+                search_path: None,
             }
         );
+    }
+
+    #[test]
+    fn the_search_path_is_the_servers_own_path() {
+        let config = load(&[("PATH", "/usr/bin:/bin")]).expect("valid");
+        assert_eq!(config.search_path, Some(OsString::from("/usr/bin:/bin")));
+    }
+
+    #[test]
+    fn an_empty_path_counts_as_unset() {
+        let config = load(&[("PATH", "")]).expect("valid");
+        assert_eq!(config.search_path, None);
     }
 
     #[test]

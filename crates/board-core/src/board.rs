@@ -34,7 +34,7 @@ pub const UNNUMBERED: i64 = 0;
 pub const MAX_DELIVERIES: i64 = 3;
 
 /// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 12] = [
+pub const SESSION_DERIVED: [&str; 13] = [
     "id",
     "items",
     "needsYou",
@@ -47,6 +47,7 @@ pub const SESSION_DERIVED: [&str; 12] = [
     "controllable",
     "location",
     "cwd",
+    "ending",
 ];
 
 /// Fields of an item the server derives, so a session may not write them.

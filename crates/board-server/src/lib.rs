@@ -3,6 +3,7 @@
 mod addresses;
 mod assets;
 mod controllable;
+mod ending;
 mod error;
 mod handlers;
 mod name_check;

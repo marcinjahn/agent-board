@@ -283,6 +283,7 @@ mod tests {
             remind_after: None,
             listen,
             control_sockets: None,
+            search_path: None,
         };
         let name_check = NameCheckSettings {
             destination: std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9),
