@@ -19,7 +19,7 @@ See 'session-board <command> --help' for any of these four.
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
   done <sid> <id> [note]  watch <sid>               stats [sid]
-  start  stop  serve  toggle  relink  ended
+  start  stop  serve  toggle  relink  ended  register
 ";
 
 fn session_board(args: &[&str], port: &str) -> Output {

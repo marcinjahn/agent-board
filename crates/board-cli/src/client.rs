@@ -184,6 +184,23 @@ impl<'a> Client<'a> {
         })
     }
 
+    /// Posts `body` to `/api/<path>` of a board server that runs already and returns its answer.
+    /// Unlike [`Client::request`] it does not check the server's health first and never starts
+    /// its service.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RequestError`] when no server answers in `timeout` or the answer is an error
+    /// status.
+    pub fn post_without_starting(
+        &self,
+        path: &str,
+        body: &str,
+        timeout: Duration,
+    ) -> Result<String, RequestError> {
+        self.api_call("POST", path, body, timeout)
+    }
+
     /// Asks a running board server to stop.
     ///
     /// # Errors
@@ -488,6 +505,41 @@ mod tests {
             Some("application/json")
         );
         assert_eq!(requests[0].body, r#"{"x": 1}"#);
+    }
+
+    #[test]
+    fn a_post_without_starting_sends_the_body_and_returns_the_reply() {
+        let server = FakeServer::start(HEALTH, Answer::Reply(200, r#"{"ok": true}"#));
+        let ctx = server.context();
+
+        let reply = Client::new(&ctx).post_without_starting(
+            "sessions/a/registration",
+            r#"{"x": 1}"#,
+            REQUEST_TIMEOUT,
+        );
+
+        assert_eq!(reply.unwrap(), r#"{"ok": true}"#);
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(requests[0].path, "/api/sessions/a/registration");
+        assert_eq!(requests[0].body, r#"{"x": 1}"#);
+    }
+
+    #[test]
+    fn a_post_without_starting_fails_on_an_error_status_and_without_a_server() {
+        let server = FakeServer::start(HEALTH, Answer::Reply(404, r#"{"error": "nothing"}"#));
+        let ctx = server.context();
+        let rejected = Client::new(&ctx).post_without_starting("x", "{}", REQUEST_TIMEOUT);
+        assert!(matches!(
+            rejected,
+            Err(RequestError::Rejected { status: 404, .. })
+        ));
+
+        let mut ctx = ctx;
+        ctx.endpoint.port = unused_port();
+        let unreachable = Client::new(&ctx).post_without_starting("x", "{}", REQUEST_TIMEOUT);
+        assert!(matches!(unreachable, Err(RequestError::NoAnswer(_))));
     }
 
     #[test]

@@ -9,6 +9,7 @@ pub mod ended;
 mod help;
 pub mod item;
 pub mod lifeline;
+pub mod register;
 pub mod relink;
 pub mod serve;
 pub mod session;
@@ -172,6 +173,11 @@ pub enum Command {
     /// host
     #[command(hide = true)]
     TerminalGuard,
+    /// `SessionStart` hook: links a session started by `session-board launch` to its tab
+    Register {
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
     #[command(flatten)]
     Client(ClientCommand),
 }
@@ -470,7 +476,7 @@ See 'session-board <command> --help' for any of these four.
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
   done <sid> <id> [note]  watch <sid>               stats [sid]
-  start  stop  serve  toggle  relink  ended"
+  start  stop  serve  toggle  relink  ended  register"
         );
         assert!(USAGE.lines().all(|line| line.len() <= 80));
     }
@@ -510,6 +516,29 @@ The board:
             parse_line(&["install"]).expect("a command"),
             Command::Install
         );
+    }
+
+    #[test]
+    fn register_is_a_command_of_its_own_that_ignores_its_arguments() {
+        assert_eq!(
+            parse_line(&["register"]).expect("a command"),
+            Command::Register { _extra: vec![] }
+        );
+        assert_eq!(
+            parse_line(&["register", "a", "--b", "-c"]).expect("a command"),
+            Command::Register {
+                _extra: extra(&["a", "--b", "-c"])
+            }
+        );
+        for flag in ["--help", "-h", "--version", "-V"] {
+            assert!(
+                matches!(
+                    parse_line(&["register", flag]),
+                    Ok(Command::Register { .. })
+                ),
+                "register {flag}"
+            );
+        }
     }
 
     #[test]
