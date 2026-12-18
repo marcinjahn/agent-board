@@ -22,7 +22,7 @@ use board_core::listen::ListenAddresses;
 use board_server::{App, NameCheckSettings};
 use serde_json::Value;
 use tempfile::TempDir;
-use tokio::net::UdpSocket;
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::task::JoinHandle;
 use tower::ServiceExt;
 use tracing_subscriber::fmt::MakeWriter;
@@ -33,6 +33,26 @@ pub struct Harness {
     pub dir: TempDir,
     pub app: App,
     pub port: u16,
+}
+
+/// The board served on a loopback port of its own, for as long as this is kept.
+pub struct Served {
+    address: SocketAddr,
+    task: JoinHandle<()>,
+}
+
+impl Served {
+    /// Where the board listens; the `Host` a request sends still names [`PORT`], as the
+    /// configuration expects.
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 pub struct Reply {
@@ -107,6 +127,22 @@ impl Harness {
             app: app(config),
             port: PORT,
         }
+    }
+
+    /// Serves the application over a real socket, which an upgrade to a WebSocket needs.
+    pub async fn serve(&self) -> Served {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("a free loopback port");
+        let address = listener.local_addr().expect("a bound address");
+        let service = self
+            .app
+            .router()
+            .into_make_service_with_connect_info::<SocketAddr>();
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, service).await;
+        });
+        Served { address, task }
     }
 
     pub fn path(&self, relative: &str) -> PathBuf {
