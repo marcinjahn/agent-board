@@ -218,6 +218,7 @@ dependencies = [
  "qrcode",
  "rqrr",
  "rust-embed",
+ "serde",
  "serde_json",
  "socket2",
  "tempfile",

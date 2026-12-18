@@ -13,6 +13,7 @@ mod reminders;
 mod routes;
 mod session_hosts;
 mod state;
+mod terminal;
 
 use std::ffi::OsString;
 use std::sync::Arc;
