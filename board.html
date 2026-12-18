@@ -98,7 +98,7 @@
     --pad-left: max(16px, env(safe-area-inset-left, 0px));
     --pad-right: max(16px, env(safe-area-inset-right, 0px));
     padding-top: env(safe-area-inset-top, 0px);
-    padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px));
     padding-left: var(--pad-left);
     padding-right: var(--pad-right);
     display: flex;
@@ -727,7 +727,8 @@
 
   /* Control view */
   .control,
-  .control-live {
+  .control-live,
+  .control-input {
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -762,6 +763,7 @@
     border-radius: 8px;
     background: var(--surface);
     overflow: hidden;
+    touch-action: none;
   }
   .terminal-scaled {
     width: max-content;
@@ -873,6 +875,21 @@
     .opt {
       overflow-wrap: anywhere;
     }
+
+    .terminal-frame {
+      scroll-margin-top: calc(8px + env(safe-area-inset-top, 0px));
+    }
+    /* The message box and the key row stay at the bottom edge of the view, above the on-screen
+       keyboard, whatever the terminal above does while it rescales. */
+    .control-input {
+      position: sticky;
+      bottom: var(--keyboard-inset, 0px);
+      z-index: 5;
+      margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
+      padding: 8px var(--pad-right) calc(8px + env(safe-area-inset-bottom, 0px)) var(--pad-left);
+      background: var(--bg);
+      box-shadow: 0 -1px 0 var(--line);
+    }
   }
   @media (max-width: 480px) and (pointer: coarse) {
     .answer input {
@@ -885,6 +902,11 @@
   @media (max-width: 480px) {
     .wrap {
       gap: 20px;
+    }
+    .terminal-frame {
+      margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
+      border-inline: 0;
+      border-radius: 0;
     }
     .stack {
       gap: 28px;
@@ -933,8 +955,10 @@
         <div class="control-actions" id="control-actions"></div>
       </div>
       <div class="terminal-frame" id="terminal-frame"></div>
-      <div class="message-box" id="message-box"></div>
-      <div class="key-row" id="key-row"></div>
+      <div class="control-input">
+        <div class="message-box" id="message-box"></div>
+        <div class="key-row" id="key-row"></div>
+      </div>
     </div>
   </section>
   <main id="app"></main>
@@ -962,6 +986,8 @@
     var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
     var TERMINAL_SILENT_MS = 60000;
     var TERMINAL_MIN_HEIGHT = 240;
+    var TERMINAL_WHEEL_STEP = 20;
+    var TERMINAL_TAP_SLOP = 10;
     var KEYS = [
       { label: "Esc", name: "Escape", key: "Escape", code: "Escape", keyCode: 27 },
       { label: "Tab", name: "Tab", key: "Tab", code: "Tab", keyCode: 9 },
@@ -1000,6 +1026,7 @@
       controlSid: null,
       controlState: null,
       terminal: null,
+      touch: null, // the finger dragging over the terminal
       terminalEnded: null, // the sid whose terminal said it ended
       items: [],
       itemsBy: {},
@@ -1796,6 +1823,7 @@
           cursorBlink: false,
         }),
         scaled: scaled,
+        scale: 1,
         socket: null,
         connected: false,
         responder: false,
@@ -2148,8 +2176,62 @@
         room.height / rendered.offsetHeight,
         1,
       );
+      t.scale = scale;
       t.scaled.style.transform = "scale(" + scale + ")";
       $("terminal-frame").style.height = Math.ceil(rendered.offsetHeight * scale) + "px";
+    }
+
+    /* A finger dragged over the terminal becomes wheel events on its screen, which xterm.js scrolls
+       by or reports to the program, as it does a mouse wheel. The terminal is scaled, so the
+       finger's distance is counted in the terminal's own pixels. */
+    function startTerminalTouch(e) {
+      S.touch =
+        e.touches.length === 1
+          ? { x: e.touches[0].clientX, y: e.touches[0].clientY, pending: 0, travelled: 0 }
+          : null;
+    }
+
+    function moveTerminalTouch(e) {
+      var t = S.terminal;
+      var drag = S.touch;
+      if (!t || !drag || e.touches.length !== 1) {
+        S.touch = null;
+        return;
+      }
+      var touch = e.touches[0];
+      var up = drag.y - touch.clientY;
+      var across = drag.x - touch.clientX;
+      drag.x = touch.clientX;
+      drag.y = touch.clientY;
+      drag.travelled += Math.abs(up) + Math.abs(across);
+      if (Math.abs(up) < Math.abs(across)) return;
+      e.preventDefault();
+      drag.pending += up / t.scale;
+      var screen = t.term.element.querySelector(".xterm-screen");
+      while (Math.abs(drag.pending) >= TERMINAL_WHEEL_STEP) {
+        var deltaY = drag.pending > 0 ? TERMINAL_WHEEL_STEP : -TERMINAL_WHEEL_STEP;
+        drag.pending -= deltaY;
+        screen.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: deltaY,
+            deltaMode: 0,
+            clientX: touch.clientX,
+            clientY: touch.clientY,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }
+    }
+
+    /* A tap focuses the terminal, which opens the on-screen keyboard; a drag does not, and must
+       not end in a click either. */
+    function endTerminalTouch(e) {
+      var drag = S.touch;
+      S.touch = null;
+      if (!drag) return;
+      if (drag.travelled >= TERMINAL_TAP_SLOP) e.preventDefault();
+      else if (e.type === "touchend" && S.terminal) S.terminal.term.focus();
     }
 
     function fitTerminal(t) {
@@ -2914,17 +2996,35 @@
     }
 
     /* Only on a touch screen, where a keyboard takes half the view: the page resizes after the
-       field has gained focus, so the field is brought back into view on that resize as well. */
+       field has gained focus, so the field is brought back into view on that resize as well. The
+       message box is pinned above the keyboard anyway; what comes into view with it is the
+       terminal it talks to. */
     function keepFieldInView() {
       var field = document.activeElement;
       if (!isTextEntry(field) || !matchMedia("(pointer: coarse)").matches)
         return;
-      field.scrollIntoView({ block: "center" });
+      if (field === $("message-text"))
+        $("terminal-frame").scrollIntoView({ block: "start" });
+      else field.scrollIntoView({ block: "center" });
+    }
+
+    /* A keyboard that overlays the page instead of resizing it (iOS Safari) covers the bottom of
+       the layout viewport; the pinned message box and key row are lifted by what is covered. */
+    function followKeyboard() {
+      var viewport = window.visualViewport;
+      var covered =
+        viewport.scale > 1
+          ? 0
+          : Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
+      document.documentElement.style.setProperty("--keyboard-inset", covered + "px");
     }
 
     document.addEventListener("focusin", keepFieldInView);
-    if (window.visualViewport)
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", followKeyboard);
       window.visualViewport.addEventListener("resize", keepFieldInView);
+      window.visualViewport.addEventListener("scroll", followKeyboard);
+    }
 
     document.addEventListener("keydown", function (e) {
       if ($("control").contains(e.target)) return;
@@ -3566,6 +3666,10 @@
     $("terminal-frame").addEventListener("click", function () {
       if (S.terminal) S.terminal.term.focus();
     });
+    $("terminal-frame").addEventListener("touchstart", startTerminalTouch, { passive: true });
+    $("terminal-frame").addEventListener("touchmove", moveTerminalTouch, { passive: false });
+    $("terminal-frame").addEventListener("touchend", endTerminalTouch);
+    $("terminal-frame").addEventListener("touchcancel", endTerminalTouch);
     function rescaleTerminalSoon() {
       requestAnimationFrame(function () {
         if (S.terminal) rescaleTerminal(S.terminal);
