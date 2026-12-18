@@ -184,6 +184,28 @@ async fn the_page_and_the_userscript_are_served_from_the_repository() {
 }
 
 #[tokio::test]
+async fn the_terminal_emulator_is_served_from_the_repository() {
+    let board = Harness::new();
+    for (path, content_type, file) in [
+        (
+            "/xterm.js",
+            "text/javascript; charset=utf-8",
+            "vendor/xterm/xterm.js",
+        ),
+        (
+            "/xterm.css",
+            "text/css; charset=utf-8",
+            "vendor/xterm/xterm.css",
+        ),
+    ] {
+        let reply = board.get(path).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+        assert_eq!(reply.headers[header::CONTENT_TYPE], content_type, "{path}");
+        assert_eq!(reply.body, repository_file(file), "{path}");
+    }
+}
+
+#[tokio::test]
 async fn the_icons_are_served_from_the_repository() {
     let board = Harness::new();
     for (path, content_type, file) in [

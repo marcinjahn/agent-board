@@ -28,6 +28,7 @@ pub(crate) const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const JSON: &str = "application/json";
 const HTML: &str = "text/html; charset=utf-8";
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
 const SVG: &str = "image/svg+xml";
 const ICO: &str = "image/x-icon";
 const PNG: &str = "image/png";
@@ -115,6 +116,8 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             "/favicon-badge.svg" => return fixed_page(assets::FAVICON_BADGE, SVG),
             "/favicon.ico" => return fixed_page(assets::FAVICON_ICO, ICO),
             "/apple-touch-icon.png" => return fixed_page(assets::APPLE_TOUCH_ICON, PNG),
+            "/xterm.js" => return fixed_page(assets::TERMINAL_SCRIPT, JAVASCRIPT),
+            "/xterm.css" => return fixed_page(assets::TERMINAL_STYLE, CSS),
             "/api/qr" => return qr_code(app, &input),
             "/health" => {
                 return Ok(Reply::json(
