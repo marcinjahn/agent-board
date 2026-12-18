@@ -674,15 +674,23 @@ fn take_output_until(peer: &mut Peer, end: &[u8]) -> Taken {
     taken
 }
 
-/// Waits for `Resync` followed by a `Snapshot`. A `Resync` that the writer had already taken when
-/// the queue overflowed once more lost its `Snapshot`, so another `Resync` may come between.
+/// Waits for a resynchronisation: `Resync`, the session size, the screen as `Snapshot` messages and
+/// whether the viewer is the responder, in that order. A `Resync` that the writer had already taken
+/// when the queue overflowed once more lost the rest, so another resynchronisation may follow it,
+/// and a `Resync` starts the wait over.
 fn wait_for_resynchronisation(peer: &mut Peer) {
     peer.wait_for(|message| *message == Message::Resync, PATIENCE);
+    let mut sized = false;
+    let mut snapshots = 0;
     loop {
         match peer.next(PATIENCE) {
-            Some(Message::Snapshot(_)) => return,
-            Some(Message::Resync) => {}
-            other => panic!("not a snapshot after the resynchronisation: {other:?}"),
+            Some(Message::Resync) => (sized, snapshots) = (false, 0),
+            Some(Message::Size(_)) if !sized && snapshots == 0 => sized = true,
+            Some(Message::Snapshot(_)) if sized => snapshots += 1,
+            Some(Message::Responder { .. }) if sized && snapshots > 0 => return,
+            other => panic!(
+                "not the resynchronisation's next message after {snapshots} snapshots: {other:?}"
+            ),
         }
     }
 }

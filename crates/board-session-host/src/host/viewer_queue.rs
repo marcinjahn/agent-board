@@ -85,6 +85,28 @@ impl ViewerQueue {
         Pushed::Queued
     }
 
+    /// Queues `messages` together, after what is queued; when they do not all fit there, in place
+    /// of it. Only messages that do not fit even in an empty queue overflow it: the queue is
+    /// emptied and none is queued.
+    pub(super) fn push_replacing(&self, messages: Vec<Message>) -> Pushed {
+        let cost = messages.iter().map(cost).sum::<usize>();
+        let mut state = self.state();
+        if state.closed {
+            return Pushed::Closed;
+        }
+        if cost > self.shared.budget - state.bytes {
+            state.clear();
+            if cost > self.shared.budget {
+                return Pushed::Overflowed;
+            }
+        }
+        state.bytes += cost;
+        state.messages.extend(messages);
+        drop(state);
+        self.shared.wake.notify_one();
+        Pushed::Queued
+    }
+
     /// Accepts no more messages; what is queued can still be popped.
     pub(super) fn close(&self) {
         self.state().closed = true;
@@ -353,5 +375,78 @@ mod tests {
             timeout(SOON, waiting).await.unwrap().unwrap(),
             Some(exit(9))
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn replacing_pushes_queue_the_messages_after_the_backlog_when_they_fit() {
+        let queue = ViewerQueue::with_budget(100 + 2 * SMALL_MESSAGE_COST);
+        queue.push(output(100));
+
+        assert_eq!(queue.push_replacing(vec![exit(1), exit(2)]), Pushed::Queued);
+
+        assert_eq!(queue.len_bytes(), 100 + 2 * SMALL_MESSAGE_COST);
+        assert_eq!(drain(&queue).await, [output(100), exit(1), exit(2)]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn replacing_pushes_drop_the_backlog_when_the_messages_do_not_fit_after_it() {
+        let queue = ViewerQueue::with_budget(100 + SMALL_MESSAGE_COST);
+        queue.push(output(100));
+
+        assert_eq!(queue.push_replacing(vec![exit(1), exit(2)]), Pushed::Queued);
+
+        assert_eq!(queue.len_bytes(), 2 * SMALL_MESSAGE_COST);
+        assert_eq!(drain(&queue).await, [exit(1), exit(2)]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn replacing_pushes_that_do_not_fit_even_alone_empty_the_queue_and_queue_nothing() {
+        let queue = ViewerQueue::with_budget(SMALL_MESSAGE_COST);
+        queue.push(exit(1));
+
+        assert_eq!(
+            queue.push_replacing(vec![exit(2), exit(3)]),
+            Pushed::Overflowed
+        );
+
+        assert!(queue.is_empty());
+        assert_eq!(queue.len_bytes(), 0);
+        assert_eq!(queue.push(exit(4)), Pushed::Queued);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_closed_queue_takes_no_replacing_push() {
+        let queue = ViewerQueue::new();
+        queue.close();
+
+        assert_eq!(queue.push_replacing(vec![exit(1)]), Pushed::Closed);
+        assert!(queue.is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_replacing_push_wakes_a_waiting_pop() {
+        let queue = ViewerQueue::new();
+        let waiting = tokio::spawn({
+            let queue = queue.clone();
+            async move { queue.pop().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+
+        queue.push_replacing(vec![exit(5)]);
+
+        assert_eq!(
+            timeout(SOON, waiting).await.unwrap().unwrap(),
+            Some(exit(5))
+        );
+    }
+
+    async fn drain(queue: &ViewerQueue) -> Vec<Message> {
+        queue.close();
+        let mut messages = Vec::new();
+        while let Some(message) = timeout(SOON, queue.pop()).await.unwrap() {
+            messages.push(message);
+        }
+        messages
     }
 }

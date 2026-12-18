@@ -22,7 +22,7 @@ use super::master::Master;
 use super::message_box;
 use super::queries::{Filtered, QueryFilter};
 use super::sizing::{self, Change, Review};
-use super::viewers::{self, Connection, Delivery, LAUNCHING, ViewerId, Viewers};
+use super::viewers::{self, Connection, Delivery, LAUNCHING, Screen, ViewerId, Viewers};
 use crate::Size;
 use crate::error_file::{ErrorReport, OutputTail};
 use crate::protocol::{Message, SessionInfo, SessionLocation, ViewerInfo, ViewerKind};
@@ -312,22 +312,26 @@ impl<'fd> Session<'fd> {
         }
     }
 
-    /// Brings a viewer whose queue overflowed back to the session's current state, or to the
-    /// notice it is shown.
+    /// Brings a viewer whose queue overflowed back to the session's current state: the size, the
+    /// screen or the notice it is shown, and whether it is the responder. Whatever was dropped with
+    /// its queue is covered by that.
     fn resynchronise(&mut self, id: ViewerId) {
-        if self.viewers.noticed(id) {
-            self.show_notice(id);
-            return;
+        let notice = self.viewers.noticed(id).then(|| self.notice(id)).flatten();
+        if let Some(notice) = notice {
+            self.viewers
+                .catch_up(id, true, self.size, Screen::Notice(&notice));
+        } else {
+            let snapshot = self.catch_up();
+            self.viewers
+                .catch_up(id, true, self.size, Screen::Snapshot(&snapshot));
         }
-        let snapshot = self.catch_up();
-        self.viewers.send_snapshot(id, true, &snapshot);
     }
 
-    /// Sends `message` to viewer `id`, after a resynchronisation if its queue overflowed.
+    /// Sends `message`, which tells viewer `id` of the session's current state, unless the viewer's
+    /// queue overflowed: the resynchronisation that follows tells it all already.
     fn send_or_resynchronise(&mut self, id: ViewerId, message: Message) {
-        if self.viewers.send(id, message.clone()) == Delivery::Overflowed {
+        if self.viewers.send(id, message) == Delivery::Overflowed {
             self.resynchronise(id);
-            self.viewers.send(id, message);
         }
     }
 
@@ -457,10 +461,18 @@ impl<'fd> Session<'fd> {
 
     /// Shows desktop viewer `id` the notice for its size and the session size.
     fn show_notice(&mut self, id: ViewerId) {
-        if let Some(size) = self.viewers.size(id) {
-            let notice = sizing::notice(size, self.size, &self.identity.name);
-            self.viewers.show_notice(id, notice);
+        if let Some(notice) = self.notice(id)
+            && self.viewers.show_notice(id, notice) == Delivery::Overflowed
+        {
+            self.resynchronise(id);
         }
+    }
+
+    /// The notice for viewer `id`'s size and the session size, once the viewer has reported its
+    /// size.
+    fn notice(&self, id: ViewerId) -> Option<Vec<u8>> {
+        let size = self.viewers.size(id)?;
+        Some(sizing::notice(size, self.size, &self.identity.name))
     }
 
     async fn on_request(&mut self, request: Request) -> Option<Ending> {
@@ -572,13 +584,8 @@ impl<'fd> Session<'fd> {
             self.viewers.owner_mut().desktop_joined(id);
         }
         let snapshot = self.catch_up();
-        match self.viewers.send(id, Message::Size(self.size)) {
-            Delivery::Queued => self.viewers.send_snapshot(id, false, &snapshot),
-            Delivery::Overflowed => self.viewers.send_snapshot(id, true, &snapshot),
-            Delivery::Gone => return,
-        }
-        let responder = self.viewers.responder() == Some(id);
-        self.send_or_resynchronise(id, Message::Responder { responder });
+        self.viewers
+            .catch_up(id, false, self.size, Screen::Snapshot(&snapshot));
     }
 
     /// Makes `size` the session size, tells every viewer and shows every desktop viewer the notice
@@ -593,7 +600,6 @@ impl<'fd> Session<'fd> {
         self.snapshotter.resize(size);
         for id in self.viewers.broadcast(&Message::Size(size)) {
             self.resynchronise(id);
-            self.viewers.send(id, Message::Size(size));
         }
         for id in self.viewers.desktop_viewers() {
             self.review_notice(id);

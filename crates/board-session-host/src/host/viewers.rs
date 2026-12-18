@@ -46,11 +46,11 @@ struct RemoteViewer {
 }
 
 impl Connection {
-    /// Queues `message` after everything queued, accepts nothing more, and gives the writer that
-    /// ends once it has written it all.
+    /// Queues `message` after everything queued, or in place of it when the queue has no room for
+    /// it, accepts nothing more, and gives the writer that ends once it has written it all.
     pub(super) fn close_after(self, message: Option<Message>) -> JoinHandle<()> {
         if let Some(message) = message {
-            self.queue.push(message);
+            self.queue.push_replacing(vec![message]);
         }
         self.queue.close();
         self.writer
@@ -61,6 +61,15 @@ impl Connection {
             .as_ref()
             .is_some_and(|viewer| viewer.kind == ViewerKind::Desktop)
     }
+}
+
+/// What a viewer is shown of the program's screen when it is caught up.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Screen<'a> {
+    /// What brings a terminal of default modes to the session's current screen.
+    Snapshot(&'a [u8]),
+    /// The notice that a desktop viewer too small for the session is shown instead.
+    Notice(&'a [u8]),
 }
 
 /// What became of a message pushed to a viewer.
@@ -281,14 +290,14 @@ impl Viewers {
     }
 
     /// Shows desktop viewer `id` `notice`: the launching terminal is written it directly, an
-    /// attached viewer gets it as output.
-    pub(super) fn show_notice(&mut self, id: ViewerId, notice: Vec<u8>) {
+    /// attached viewer gets it as output, and is to be resynchronised when that overflowed its
+    /// queue.
+    pub(super) fn show_notice(&mut self, id: ViewerId, notice: Vec<u8>) -> Delivery {
         if id == LAUNCHING {
             self.queue_for_launching(&notice);
-        } else if self.send(id, Message::Output(notice.clone())) == Delivery::Overflowed {
-            // The notice clears the terminal, so what was dropped no longer matters.
-            self.send(id, Message::Output(notice));
+            return Delivery::Queued;
         }
+        self.send(id, Message::Output(notice))
     }
 
     /// Stops showing desktop viewer `id` the notice, and catches it up with `screen`: the launching
@@ -305,7 +314,11 @@ impl Viewers {
             }
         } else if let Some(viewer) = self.remote_desktop_mut(id) {
             viewer.noticed = false;
-            self.send_snapshot(id, true, screen);
+            let messages = [Message::Resync]
+                .into_iter()
+                .chain(snapshot_messages(screen))
+                .collect();
+            self.queue_replacing(id, messages);
         }
     }
 
@@ -453,18 +466,37 @@ impl Viewers {
         overflowed
     }
 
-    /// Pushes `snapshot` to viewer `id` as `Snapshot` messages, after `Resync` when the viewer's
-    /// pending output was dropped. A viewer that cannot take them all is let go.
-    pub(super) fn send_snapshot(&mut self, id: ViewerId, resync: bool, snapshot: &[u8]) {
+    /// Queues for viewer `id`, in one step, what brings it to the session's current state: the
+    /// session `size`, `screen`, and whether it is the responder, in that order. `resync` puts
+    /// `Resync` in front, for a viewer that has been shown the program's output before; a viewer
+    /// whose queue overflowed is always caught up like this. A viewer that cannot take it all is
+    /// let go.
+    pub(super) fn catch_up(&mut self, id: ViewerId, resync: bool, size: Size, screen: Screen<'_>) {
+        let screen = match screen {
+            Screen::Snapshot(snapshot) => snapshot_messages(snapshot),
+            Screen::Notice(notice) => vec![Message::Output(notice.to_vec())],
+        };
+        let responder = Message::Responder {
+            responder: self.responder() == Some(id),
+        };
         let messages = resync
             .then_some(Message::Resync)
             .into_iter()
-            .chain(snapshot_messages(snapshot));
-        for message in messages {
-            if self.send(id, message) != Delivery::Queued {
-                self.remove(id);
-                return;
-            }
+            .chain([Message::Size(size)])
+            .chain(screen)
+            .chain([responder])
+            .collect();
+        self.queue_replacing(id, messages);
+    }
+
+    /// Queues `messages` for connection `id` together, in place of what is queued if there is no
+    /// room for both. A connection that cannot take them is removed.
+    fn queue_replacing(&mut self, id: ViewerId, messages: Vec<Message>) {
+        let Some(connection) = self.connections.get(&id) else {
+            return;
+        };
+        if connection.queue.push_replacing(messages) != Pushed::Queued {
+            self.remove(id);
         }
     }
 
@@ -850,11 +882,16 @@ mod tests {
         assert_eq!(viewers.broadcast(&first), []);
         let overflowed = viewers.broadcast(&second);
         assert_eq!(overflowed, [slow_id]);
-        viewers.send_snapshot(slow_id, true, b"screen");
+        viewers.catch_up(slow_id, true, SIZE, Screen::Snapshot(b"screen"));
 
         assert_eq!(
             drain(&slow).await,
-            [Message::Resync, Message::Snapshot(b"screen".to_vec())]
+            [
+                Message::Resync,
+                Message::Size(SIZE),
+                Message::Snapshot(b"screen".to_vec()),
+                Message::Responder { responder: false },
+            ]
         );
         assert_eq!(drain(&fast).await, [first, second]);
     }
@@ -867,10 +904,129 @@ mod tests {
         let id = connect(&mut viewers, &queue);
         viewers.join(id, ViewerKind::Browser);
 
-        viewers.send_snapshot(id, true, b"screen");
+        viewers.catch_up(id, true, SIZE, Screen::Snapshot(b"screen"));
 
         assert_eq!(viewers.info().len(), 1);
         assert_eq!(viewers.send(id, Message::Resync), Delivery::Gone);
+    }
+
+    #[tokio::test]
+    async fn a_joining_viewer_is_caught_up_with_the_size_the_screen_and_whether_it_responds() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::new();
+        let id = connect(&mut viewers, &queue);
+        viewers.join(id, ViewerKind::Browser);
+
+        viewers.catch_up(id, false, SIZE, Screen::Snapshot(b"screen"));
+
+        assert_eq!(
+            drain(&queue).await,
+            [
+                Message::Size(SIZE),
+                Message::Snapshot(b"screen".to_vec()),
+                Message::Responder { responder: false },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_viewer_whose_size_change_was_dropped_with_its_queue_is_told_the_size_again() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::with_budget(200);
+        let id = connect(&mut viewers, &queue);
+        viewers.join(id, ViewerKind::Browser);
+        let resized = Size {
+            cols: 100,
+            rows: 30,
+        };
+
+        assert_eq!(viewers.broadcast(&Message::Size(resized)), []);
+        let overflowed = viewers.broadcast_output(&Filtered {
+            all: vec![b'x'; 150],
+            without_queries: vec![b'x'; 150],
+        });
+        assert_eq!(overflowed, [id]);
+        viewers.catch_up(id, true, resized, Screen::Snapshot(b"screen"));
+
+        assert_eq!(
+            drain(&queue).await,
+            [
+                Message::Resync,
+                Message::Size(resized),
+                Message::Snapshot(b"screen".to_vec()),
+                Message::Responder { responder: false },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_viewer_handed_the_responder_role_is_told_it_after_its_queue_overflowed() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::with_budget(200);
+        let id = connect(&mut viewers, &queue);
+        viewers.join(id, ViewerKind::Browser);
+
+        let _ = viewers.owner_mut().take(id, None);
+        assert_eq!(
+            viewers.send(id, Message::Responder { responder: true }),
+            Delivery::Queued
+        );
+        let overflowed = viewers.broadcast(&Message::Output(vec![b'x'; 150]));
+        assert_eq!(overflowed, [id]);
+        viewers.catch_up(id, true, SIZE, Screen::Snapshot(b"screen"));
+
+        assert_eq!(
+            drain(&queue).await,
+            [
+                Message::Resync,
+                Message::Size(SIZE),
+                Message::Snapshot(b"screen".to_vec()),
+                Message::Responder { responder: true },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_noticed_viewer_is_caught_up_with_the_notice_in_place_of_the_screen() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::new();
+        let id = connect(&mut viewers, &queue);
+        viewers.join(id, ViewerKind::Desktop);
+
+        viewers.catch_up(id, true, SIZE, Screen::Notice(b"[notice]"));
+
+        assert_eq!(
+            drain(&queue).await,
+            [
+                Message::Resync,
+                Message::Size(SIZE),
+                output(b"[notice]"),
+                Message::Responder { responder: false },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_notice_that_overflows_the_queue_is_reported_for_a_resynchronisation() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::with_budget(100);
+        let id = connect(&mut viewers, &queue);
+        viewers.join(id, ViewerKind::Desktop);
+
+        assert_eq!(viewers.show_notice(id, vec![b'n'; 90]), Delivery::Queued);
+        assert_eq!(
+            viewers.show_notice(id, vec![b'n'; 90]),
+            Delivery::Overflowed
+        );
+        assert_eq!(
+            viewers.show_notice(LAUNCHING, b"n".to_vec()),
+            Delivery::Queued
+        );
     }
 
     #[tokio::test]
@@ -912,11 +1068,12 @@ mod tests {
         viewers.join(id, ViewerKind::Browser);
         let snapshot: Vec<u8> = (0..=u8::MAX).cycle().take(2 * MAX_PAYLOAD + 5).collect();
 
-        viewers.send_snapshot(id, true, &snapshot);
+        viewers.catch_up(id, true, SIZE, Screen::Snapshot(&snapshot));
 
         let messages = drain(&queue).await;
-        assert_eq!(messages[0], Message::Resync);
-        let pieces: Vec<&[u8]> = messages[1..]
+        assert_eq!(messages[..2], [Message::Resync, Message::Size(SIZE)]);
+        assert_eq!(messages[5], Message::Responder { responder: false });
+        let pieces: Vec<&[u8]> = messages[2..5]
             .iter()
             .map(|message| match message {
                 Message::Snapshot(bytes) => bytes.as_slice(),
@@ -949,6 +1106,54 @@ mod tests {
                 Message::Exit { exit_code: 3 }
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn the_last_message_of_a_closing_connection_is_delivered_however_full_its_queue_was() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::with_budget(100);
+        connect(&mut viewers, &queue);
+        assert_eq!(queue.push(Message::Output(vec![b'x'; 90])), Pushed::Queued);
+
+        let writers: Vec<JoinHandle<()>> = viewers
+            .take_connections()
+            .into_iter()
+            .map(|connection| connection.close_after(Some(Message::Exit { exit_code: 3 })))
+            .collect();
+
+        assert_eq!(writers.len(), 1);
+        assert_eq!(drain(&queue).await, [Message::Exit { exit_code: 3 }]);
+    }
+
+    #[tokio::test]
+    async fn a_desktop_viewer_with_a_full_queue_is_still_told_it_was_let_go() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::with_budget(100);
+        let id = connect(&mut viewers, &queue);
+        viewers.join(id, ViewerKind::Desktop);
+        assert_eq!(queue.push(Message::Output(vec![b'x'; 90])), Pushed::Queued);
+
+        let detached = Message::Detached { desktop_viewers: 2 };
+        for connection in viewers.take_desktop_connections() {
+            drop(connection.close_after(Some(detached.clone())));
+        }
+
+        assert_eq!(drain(&queue).await, [detached]);
+    }
+
+    #[tokio::test]
+    async fn letting_go_of_a_connection_with_a_full_queue_still_delivers_its_last_message() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::with_budget(100);
+        let id = connect(&mut viewers, &queue);
+        assert_eq!(queue.push(Message::Output(vec![b'x'; 90])), Pushed::Queued);
+
+        viewers.let_go(id, Some(Message::Exit { exit_code: 0 }));
+
+        assert_eq!(drain(&queue).await, [Message::Exit { exit_code: 0 }]);
     }
 
     #[tokio::test]
