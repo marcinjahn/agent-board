@@ -17,8 +17,9 @@ This repository is the `board` skill, and also the server and the tools that bui
   the host it starts the board service when it is needed and not running.
 - `crates/`: the Cargo workspace that builds the `session-board` binary: `board-core` (the board's
   model and storage), `board-server` (the HTTP server), `board-session-host` (the session host:
-  runs a program on a pseudo-terminal, passes the launching terminal through to it and serves the
-  session's control socket) and `board-cli` (the executable: it builds the one `session-board`
+  runs a program on a pseudo-terminal, passes the launching terminal through to it, keeps what a
+  terminal that joins later needs to show the screen (a mode ledger and a snapshot) and serves the
+  session's control socket to several viewers) and `board-cli` (the executable: it builds the one `session-board`
   binary, with every `sb` subcommand as well as `serve` and `install`).
 - `vendor/vt100/`: a patched copy of the `vt100` crate 0.18.1, used through `[patch.crates-io]` in
   `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
@@ -37,7 +38,6 @@ This repository is the `board` skill, and also the server and the tools that bui
 On the host:
 
 - `rustup`, which installs the pinned toolchain from `rust-toolchain.toml` on the first build.
-- `tmux`, which `install` checks for and later features use.
 - systemd with user services (`systemctl --user`), which runs the board server; `install` checks it.
 - `setsid`, which the board uses to start lifelines detached.
 - `curl`, `jq` and `flock`, needed only to roll back to the Python and bash board.
@@ -73,9 +73,8 @@ agent cage, where it refuses to run:
 ~/code-private/claude-code-board/.bin/session-board install
 ```
 
-Before anything changes it checks that `tmux` (`tmux -V`) and systemd user services
-(`systemctl --user show-environment`) are available; if either is missing, it stops there. Then it
-does the following:
+Before anything changes it checks that systemd user services (`systemctl --user show-environment`)
+are available; if they are not, it stops there. Then it does the following:
 
 1. Checks that `~/.claude/skills/board` is still the unmodified copy of the first version of the
    skill. If it is not, it stops and lists the files that differ.
@@ -333,6 +332,104 @@ remembered in that browser. Switching off stops them without changing the browse
   from each.
 - They come only from an open board tab, with no service worker or push, and are independent of the
   desktop reminders.
+
+## Sessions you can leave and rejoin
+
+`session-board launch` starts Claude Code in the terminal you are in, as a session you can leave and
+rejoin. The program is `claude-cage` by default, or `claude` with `--host`. It runs exactly as
+without the launcher: nothing is reserved or drawn around it, and the environment is the same. What
+the launcher adds is control: the session survives the terminal closing, and you can list it, join
+it from another terminal and let go of it.
+
+```text
+session-board launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
+session-board list
+session-board attach <NAME>
+session-board detach <NAME>
+```
+
+```sh
+session-board launch                      # claude-cage in this directory
+session-board launch --host               # claude on the host
+session-board launch --resume             # claude-cage, resuming a conversation
+session-board launch --host -c "fix it"   # claude on the host, with -c "fix it"
+session-board launch --name api --cwd ~/code/api
+                                          # claude-cage named api, started in ~/code/api
+```
+
+- `--host` runs `claude` and `--cage` runs `claude-cage`; with neither it is `--cage`. Giving both is
+  an error.
+- `--name <NAME>` names the session, `--cwd <DIR>` is the directory to start the program in, and
+  `--help` shows the launcher's help (`session-board <command> --help` works for each command).
+- The launcher's options come first. From the first word it does not recognise, that word and
+  everything after it go to the program unchanged and in order, so `launch --resume` gives
+  `claude-cage` `--resume`, and a mistyped launcher option reaches the program, which reports it.
+  Options are recognised only in their exact spellings, with no abbreviations.
+- A leading `--` ends the launcher's options and is not passed on. It is needed only when the
+  program's first argument is spelt like a launcher option (`--name`, `--cwd`, `--host`, `--cage` or
+  `--help`): `launch --name api -- --name x` names the session `api` and gives the program `--name x`.
+  A first word `host` or `cage` is simply the program's first argument.
+
+### Names
+
+A session's name is the one you give with `--name`, or else the name of its directory (characters
+other than letters, digits, `.`, `_` and `-` become `-`), with `-2`, `-3` and so on added when that
+name is taken. A name is unique among the running sessions, and a taken `--name` is refused. A name
+has up to 64 letters, digits, `.`, `_` and `-`, and does not start with `.` or `-`.
+
+### Leaving and rejoining
+
+Closing the terminal does not end the session. List the running sessions with:
+
+```sh
+session-board list
+```
+
+It shows each session's name, where it runs (host or cage), its size, the terminals and browsers
+showing it, and its directory. Join one from any terminal on the host:
+
+```sh
+session-board attach api
+```
+
+Several terminals may show one session at once, the one it was launched from included. No key
+detaches. Close the terminal, or let go of the session from anywhere:
+
+```sh
+session-board detach api
+```
+
+`detach` makes every terminal let go, the launching one too, which shows a note and can then be
+closed. The session carries on and can be joined again. It ends when its program exits, and the
+launcher then exits with the program's exit status.
+
+### Size
+
+A session has one size. Typing in a terminal gives the session that terminal's size. A terminal
+smaller than the session shows a notice until you type or enlarge the window; a larger one shows the
+session in part of its window.
+
+### Where it runs
+
+The commands run on the host only; inside a cage they refuse. The control sockets are in
+`$XDG_RUNTIME_DIR/session-board/`, a directory private to the user that no cage can reach, so
+`$XDG_RUNTIME_DIR` must be set. If the launcher is killed outright, a guard process restores the
+terminal, but the session is lost.
+
+A launcher given a `--name` that fails, or whose program ends before a board server connected, leaves
+`<name>.error` next to the control sockets, for the board's own use.
+
+A terminal that joins later sees the session's current screen. This is polished for Claude Code's
+fullscreen renderer; with the classic renderer a terminal that joins later sees the visible screen
+only.
+
+### Warnings
+
+> **Do not press Ctrl+Z in a launched session.** It does not suspend to the shell as it does with
+> plain `claude`. It can hang the session or leave the terminal broken, on the host and in a cage.
+
+> **The board's desktop `toggle` finds the window the session was launched in**, never a terminal
+> that joined with `attach`.
 
 ## Updating
 

@@ -66,3 +66,16 @@ cargo deny check advisories bans licenses sources
   directory through `SESSION_BOARD_RUNTIME_DIR` (keep it short: a socket path is limited to 107
   bytes), never the real `$XDG_RUNTIME_DIR`. Never run real `claude` or `claude-cage` through the
   session host: a test's `PATH` holds only stand-ins of those names and the system directories.
+- `crates/board-cli/tests/pty/peer.rs` has the peers of a session host's control socket: `Peer` (a
+  viewer, listing or control client speaking the protocol through the library), `RawClient` (raw
+  frames, for what the library's messages cannot say) and `FakeSessionHost` (a stand-in for a session
+  host of another protocol version). A fake session host must take its name claim like the real one,
+  or the commands would not see it. The stand-in programs and the sandbox are in
+  `crates/board-cli/tests/pty/mod.rs`.
+- A test that kills a session host to exercise the terminal guard kills it by its own pid only, never
+  by name or pattern.
+- Snapshot accuracy tests (`crates/board-session-host/tests/snapshot.rs`) replay the synthetic
+  recordings in `crates/board-session-host/tests/recordings/`. Never commit the recording of a real
+  session: it holds what the user and the agent typed and printed.
+- The texts of `--help` are pinned by `insta` snapshots in `crates/board-cli/tests/help.rs`; change
+  them in `crates/board-cli/src/commands/help.rs` and review the snapshot diff.
