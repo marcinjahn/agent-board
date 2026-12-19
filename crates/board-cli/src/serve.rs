@@ -93,6 +93,7 @@ async fn serve(config: Config) -> Result<(), ServeError> {
     let store = Store::new(&config.state_dir);
     store.remove_unfinished_writes()?;
     store.remove_boards_older_than(BOARD_MAX_AGE)?;
+    store.remove_bare_boards();
 
     let app = App::new(config);
     let background = app.spawn_background();

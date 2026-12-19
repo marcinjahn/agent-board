@@ -342,6 +342,28 @@ impl Store {
         Ok(())
     }
 
+    /// Removes the boards that hold nothing, are not linked and are not live, with their
+    /// lifeline files: leftovers no session will come back to. A board that cannot be read, or
+    /// whose lifeline cannot be probed, is kept. A failure is logged and never stops the rest.
+    pub fn remove_bare_boards(&self) {
+        let boards = match self.all_boards() {
+            Ok(boards) => boards,
+            Err(error) => {
+                tracing::warn!("cannot look for bare boards: {error}");
+                return;
+            }
+        };
+        for (sid, board) in boards {
+            let Ok(board) = board else { continue };
+            if !board.is_bare() || board.link().is_some() || self.is_live(&sid).unwrap_or(true) {
+                continue;
+            }
+            if let Err(error) = self.delete_board(&sid) {
+                tracing::warn!("cannot remove the bare board of session {sid}: {error}");
+            }
+        }
+    }
+
     fn highest_stored_seq(&self) -> Result<i64, StoreError> {
         Ok(self
             .board_sids()?
@@ -432,6 +454,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::board::Link;
 
     fn store() -> (TempDir, Store) {
         let directory = tempfile::tempdir().expect("temporary directory");
@@ -513,6 +536,68 @@ mod tests {
         assert_eq!(leftovers(&store), ["old.v2.json", "recent.json"]);
         assert!(!store.lifeline_file("old").exists());
         assert!(store.lifeline_file("recent").exists());
+    }
+
+    #[test]
+    fn only_bare_boards_that_are_not_linked_or_live_are_removed_with_their_lifelines() {
+        let (directory, store) = store();
+        with_lifelines(&store);
+        let bare = json!({"version": BOARD_VERSION, "session": {"archived": false}, "items": {}});
+        for sid in ["gone", "gone-with-lifeline", "linked", "live", "unprobed"] {
+            put_json(&store, sid, &bare);
+        }
+        let mut linked = Board::from_value(bare.clone()).expect("a board");
+        linked.set_link(&Link {
+            name: "n".to_owned(),
+            program_pid: 1,
+            location: "host".to_owned(),
+            cwd: "/".to_owned(),
+        });
+        store.save("linked", &linked).expect("saved");
+        put_json(
+            &store,
+            "titled",
+            &json!({"version": BOARD_VERSION, "session": {"title": "T"}}),
+        );
+        put_json(
+            &store,
+            "with-item",
+            &json!({"version": BOARD_VERSION, "items": {"1": {"text": "x"}}}),
+        );
+        put(&store, "unreadable", "{ not json");
+        put_json(&store, "newer", &json!({"version": BOARD_VERSION + 1}));
+
+        fs::write(store.lifeline_file("gone-with-lifeline"), "").expect("lifeline");
+        let holder = File::create(store.lifeline_file("live")).expect("lifeline");
+        rustix::fs::flock(
+            &holder,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive,
+        )
+        .expect("lock");
+        std::os::unix::fs::symlink("unprobed", store.lifeline_file("unprobed"))
+            .expect("a lifeline that is its own link");
+        fs::write(store.lifeline_file("linked"), "").expect("lifeline");
+
+        store.remove_bare_boards();
+
+        assert_eq!(
+            leftovers(&store),
+            [
+                "linked.json",
+                "live.json",
+                "newer.json",
+                "titled.json",
+                "unprobed.json",
+                "unreadable.json",
+                "with-item.json"
+            ]
+        );
+        let mut lifelines: Vec<_> = fs::read_dir(directory.path().join("lifelines"))
+            .expect("lifelines directory")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        lifelines.sort();
+        assert_eq!(lifelines, ["linked", "live", "unprobed"]);
     }
 
     #[test]

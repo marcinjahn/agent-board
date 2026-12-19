@@ -364,8 +364,11 @@ fn start_up_removes_unfinished_writes_and_old_boards_with_their_lifelines() {
     let lifelines = state.path().join("lifelines");
     fs::create_dir_all(&boards).expect("boards directory");
     fs::create_dir_all(&lifelines).expect("lifelines directory");
-    for sid in ["old", "recent"] {
-        fs::write(boards.join(format!("{sid}.json")), "{}").expect("board file");
+    for (sid, board) in [
+        ("old", "{}"),
+        ("recent", r#"{"session": {"title": "Recent"}}"#),
+    ] {
+        fs::write(boards.join(format!("{sid}.json")), board).expect("board file");
         fs::write(lifelines.join(sid), "").expect("lifeline");
     }
     fs::write(boards.join("recent.tmp"), "{").expect("unfinished write");
@@ -387,6 +390,38 @@ fn start_up_removes_unfinished_writes_and_old_boards_with_their_lifelines() {
     assert_eq!(left, ["recent.json"]);
     assert!(!lifelines.join("old").exists());
     assert!(lifelines.join("recent").exists());
+}
+
+#[test]
+fn start_up_removes_bare_boards_that_are_not_linked_or_live() {
+    let state = tempfile::tempdir().expect("state directory");
+    let boards = state.path().join("boards");
+    let lifelines = state.path().join("lifelines");
+    fs::create_dir_all(&boards).expect("boards directory");
+    fs::create_dir_all(&lifelines).expect("lifelines directory");
+    fs::write(
+        boards.join("leftover.json"),
+        r#"{"version": 1, "session": {"archived": false}, "items": {}}"#,
+    )
+    .expect("board file");
+    fs::write(lifelines.join("leftover"), "").expect("lifeline");
+    fs::write(boards.join("newer.json"), r#"{"version": 2}"#).expect("board file");
+
+    let server = Server::start_on(Rc::new(state), free_port());
+
+    assert!(!boards.join("leftover.json").exists());
+    assert!(!lifelines.join("leftover").exists());
+    let reply = server.get("/api/board");
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    let document: serde_json::Value = serde_json::from_str(body(&reply)).expect("a JSON document");
+    let unreadable: Vec<_> = document["unreadable"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|board| board["id"].clone())
+        .collect();
+    assert_eq!(unreadable, ["newer"], "{document}");
+    assert_eq!(document["sessions"], serde_json::json!([]), "{document}");
 }
 
 /// Whether `stamp` is written `YYYY-MM-DDTHH:MM:SS.mmmZ`.
