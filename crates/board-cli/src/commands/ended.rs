@@ -1,6 +1,5 @@
 //! The `ended` command: the `SessionEnd` hook.
 
-use std::fs;
 use std::io;
 use std::process::ExitCode;
 
@@ -21,7 +20,7 @@ use crate::hook_input;
 pub fn run(ctx: &Context) -> Result<ExitCode, Failure> {
     let sid = hook_input::read_session_id(io::stdin().lock())?;
     if let Some(sid) = sid.filter(|sid| is_valid_id(sid)) {
-        let _ = fs::remove_file(Store::new(&ctx.endpoint.state_dir).lifeline_file(&sid));
+        let _ = Store::new(&ctx.endpoint.state_dir).end_lifeline(&sid);
     }
     Ok(ExitCode::SUCCESS)
 }

@@ -675,6 +675,22 @@ impl Board {
         }
     }
 
+    /// Whether the board holds nothing beyond what a registration report creates. Anything not
+    /// recognised counts as content.
+    #[must_use]
+    pub fn is_bare(&self) -> bool {
+        self.0.iter().all(|(key, value)| match key.as_str() {
+            "version" | "seq" | "link" => true,
+            "session" => value.as_object().is_some_and(|session| {
+                session
+                    .iter()
+                    .all(|(field, value)| field == "archived" && *value == Value::Bool(false))
+            }),
+            "items" | "deliveries" => value.as_object().is_some_and(Map::is_empty),
+            _ => false,
+        })
+    }
+
     /// The watcher the session's board belongs to, as stored: the one that started last.
     #[must_use]
     pub fn watcher(&self) -> Option<&Value> {
@@ -1405,6 +1421,51 @@ mod tests {
             listening: false,
             unwatched: false,
         }
+    }
+
+    #[test]
+    fn a_board_a_report_creates_is_bare() {
+        let mut created = board(json!({
+            "version": 2,
+            "seq": 7,
+            "session": {"archived": false},
+            "items": {},
+            "deliveries": {},
+        }));
+        created.set_link(&api_link());
+        assert!(created.is_bare());
+
+        let mut without_deliveries = board(json!({
+            "version": 2,
+            "seq": 7,
+            "session": {"archived": false},
+            "items": {},
+        }));
+        without_deliveries.set_link(&api_link());
+        assert!(without_deliveries.is_bare());
+
+        assert!(board(json!({"session": {}, "items": {}})).is_bare());
+    }
+
+    #[test]
+    fn a_board_with_any_content_is_not_bare() {
+        for content in [
+            json!({"session": {"title": "t"}, "items": {}}),
+            json!({"session": {"archived": true}, "items": {}}),
+            json!({"session": {"archived": "false"}, "items": {}}),
+            json!({"session": {"archived": null}, "items": {}}),
+            json!({"session": {"archived": false, "note": 1}, "items": {}}),
+            json!({"session": {}, "items": {"a": {}}}),
+            json!({"session": {}, "items": {}, "deliveries": {"k": {"n": 1}}}),
+            json!({"session": {}, "items": {}, "deliveries": []}),
+            json!({"session": {}, "items": {}, "watcher": "w"}),
+            json!({"session": {}, "items": {}, "superseded": []}),
+            json!({"session": {}, "items": {}, "unknown": null}),
+        ] {
+            assert!(!board(content.clone()).is_bare(), "{content}");
+        }
+        let items_not_an_object = Board(object(json!({"session": {}, "items": []})));
+        assert!(!items_not_an_object.is_bare());
     }
 
     #[test]

@@ -298,6 +298,26 @@ impl Store {
         Ok(())
     }
 
+    /// Ends the session's lifeline by removing its file, which makes the session not live at once
+    /// and ends the process that holds it. A lifeline that is not there is not an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the file is there and cannot be removed.
+    pub fn end_lifeline(&self, sid: &str) -> Result<(), StoreError> {
+        remove_if_present(&self.lifeline_file(sid))
+    }
+
+    /// Deletes the session's board with its lifeline. Either that is not there is not an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when a file is there and cannot be removed.
+    pub fn delete_board(&self, sid: &str) -> Result<(), StoreError> {
+        remove_if_present(&self.board_file(sid))?;
+        self.end_lifeline(sid)
+    }
+
     /// Removes every board that was last written more than `max_age` ago, with its lifeline file.
     ///
     /// # Errors
@@ -316,8 +336,7 @@ impl Store {
                 .duration_since(modified)
                 .unwrap_or_default();
             if age > max_age {
-                remove_if_present(&file)?;
-                remove_if_present(&self.lifeline_file(&sid))?;
+                self.delete_board(&sid)?;
             }
         }
         Ok(())
@@ -973,6 +992,77 @@ mod tests {
         )
         .expect("lock");
         assert!(store.is_live("s").expect("probe"));
+    }
+
+    fn with_lifelines(store: &Store) {
+        fs::create_dir(store.state_dir().join("lifelines")).expect("lifelines directory");
+    }
+
+    #[test]
+    fn ending_a_held_lifeline_removes_its_file_and_the_session_is_not_live() {
+        let (_directory, store) = store();
+        with_lifelines(&store);
+        let holder = File::create(store.lifeline_file("s")).expect("lifeline");
+        rustix::fs::flock(
+            &holder,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive,
+        )
+        .expect("lock");
+        assert!(store.is_live("s").expect("probe"));
+
+        store.end_lifeline("s").expect("ended");
+
+        assert!(!store.lifeline_file("s").exists());
+        assert!(!store.is_live("s").expect("probe"));
+    }
+
+    #[test]
+    fn ending_a_lifeline_that_is_not_held_removes_its_file() {
+        let (_directory, store) = store();
+        with_lifelines(&store);
+        fs::write(store.lifeline_file("s"), "").expect("lifeline");
+
+        store.end_lifeline("s").expect("ended");
+
+        assert!(!store.lifeline_file("s").exists());
+    }
+
+    #[test]
+    fn ending_a_lifeline_that_is_not_there_is_no_error() {
+        let (_directory, store) = store();
+        with_lifelines(&store);
+        store.end_lifeline("s").expect("no lifeline");
+
+        fs::remove_dir(store.state_dir().join("lifelines")).expect("remove directory");
+        store.end_lifeline("s").expect("no lifelines directory");
+    }
+
+    #[test]
+    fn deleting_a_board_removes_it_with_its_lifeline_and_leaves_other_sessions() {
+        let (_directory, store) = store();
+        with_lifelines(&store);
+        for sid in ["gone", "kept"] {
+            put(&store, sid, "{}");
+            fs::write(store.lifeline_file(sid), "").expect("lifeline");
+        }
+
+        store.delete_board("gone").expect("deleted");
+
+        assert!(!store.board_file("gone").exists());
+        assert!(!store.lifeline_file("gone").exists());
+        assert!(store.board_file("kept").exists());
+        assert!(store.lifeline_file("kept").exists());
+    }
+
+    #[test]
+    fn deleting_a_board_that_is_not_there_is_no_error() {
+        let (_directory, store) = store();
+        store.delete_board("s").expect("nothing to delete");
+
+        with_lifelines(&store);
+        fs::write(store.lifeline_file("s"), "").expect("lifeline");
+        store.delete_board("s").expect("only a lifeline");
+        assert!(!store.lifeline_file("s").exists());
     }
 
     #[test]
