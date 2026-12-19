@@ -197,6 +197,13 @@ impl Locked<'_> {
         Ok(())
     }
 
+    /// Deletes the board of a session with its lifeline and wakes whoever waits for it to change.
+    pub fn delete(&self, sid: &str) -> Result<(), StoreError> {
+        self.boards.store.delete_board(sid)?;
+        self.app.listeners.wake(sid);
+        Ok(())
+    }
+
     /// Wakes whoever waits on any board, after an operation that saved boards of its own.
     pub fn wake_all(&self) {
         self.app.listeners.wake_all();
