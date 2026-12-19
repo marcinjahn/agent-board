@@ -832,6 +832,39 @@
     height: 18px;
     margin: 0;
   }
+  .start-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .start-status {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .start-status:empty {
+    display: none;
+  }
+  .start-status p {
+    margin: 0;
+  }
+  .start-output {
+    margin: 0;
+    padding: 8px 10px;
+    max-height: 16rem;
+    overflow: auto;
+    font-family: var(--mono);
+    font-size: 13px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
   .notify {
     display: flex;
     flex-wrap: wrap;
@@ -1270,6 +1303,7 @@
       start: {
         open: false,
         generation: 0, // counts the openings and closings, so a late reply finds its panel gone
+        timer: 0, // the next look for the started session's link, while one is awaited
       },
       showEnded: false,
       shownTabs: "",
@@ -4343,6 +4377,7 @@
     }
 
     function closeStartPanel() {
+      clearTimeout(S.start.timer);
       showStartPanel(false);
       $("start-panel").replaceChildren();
       $("start-open").focus();
@@ -4376,24 +4411,35 @@
               class: "note",
               text: "Sessions cannot be started right now" + (reason ? ": " + reason : ""),
             }),
-        startDirectoryField(info),
-        startLocationField(),
-        startModeField(info),
         h(
-          "div",
-          { class: "start-field" },
-          h("label", { for: "start-prompt", text: "First prompt" }),
-          h("textarea", {
-            id: "start-prompt",
-            class: "start-input",
-            rows: "4",
-            placeholder: "First prompt (optional)",
-          }),
+          "fieldset",
+          { class: "start-fields", id: "start-fields" },
+          startDirectoryField(info),
+          startLocationField(),
+          startModeField(info),
+          h(
+            "div",
+            { class: "start-field" },
+            h("label", { for: "start-prompt", text: "First prompt" }),
+            h("textarea", {
+              id: "start-prompt",
+              class: "start-input",
+              rows: "4",
+              placeholder: "First prompt (optional)",
+            }),
+          ),
         ),
+        h("div", { class: "start-status", id: "start-status", role: "status" }),
         h(
           "div",
           { class: "start-actions" },
-          h("button", { type: "submit", class: "btn", disabled: !available, text: "Start" }),
+          h("button", {
+            type: "submit",
+            class: "btn",
+            id: "start-submit",
+            disabled: !available,
+            text: "Start",
+          }),
           startCloseButton(),
         ),
       );
@@ -4594,8 +4640,102 @@
       return request;
     }
 
+    /* The fields and the Start button are locked from the submit until the start fails or the
+       session ends unregistered; the Close button stays usable. */
+    function setStartBusy(busy) {
+      $("start-fields").disabled = busy;
+      $("start-submit").disabled = busy;
+    }
+
+    function showStartStatus() {
+      $("start-status").replaceChildren();
+      append($("start-status"), Array.prototype.slice.call(arguments));
+    }
+
+    function startHint(text) {
+      return h("p", { class: "hint", text: text });
+    }
+
+    function startFailure(text, output) {
+      showStartStatus(
+        h("p", { class: "note", text: text }),
+        output ? h("pre", { class: "start-output", tabindex: "0", text: output }) : null,
+      );
+      setStartBusy(false);
+    }
+
     function submitStart(request) {
-      console.log(request);
+      var generation = S.start.generation;
+      setStartBusy(true);
+      showStartStatus(startHint("Opening a window on the desktop…"));
+      sendForReply("start", request).then(
+        function (reply) {
+          if (generation !== S.start.generation) return;
+          var body = reply.body || {};
+          var name = str(body.name);
+          if (reply.ok && name) {
+            awaitStartedSession(name, request.directory, str(body.warning), generation);
+          } else {
+            startFailure(
+              str(body.error) || "The board server could not start the session (HTTP " + reply.status + ")",
+              str(body.output),
+            );
+          }
+        },
+        function () {
+          if (generation === S.start.generation) startFailure("Could not reach the board server");
+        },
+      );
+    }
+
+    /* A late link is not a failure (a cage can take tens of seconds to start its agent), so the
+       wait has no time limit; it ends when the session registers, when the session host is gone
+       without a link, or when the panel is closed. */
+    function awaitStartedSession(name, asked, warning, generation) {
+      showStartStatus(
+        warning ? h("p", { class: "note", text: warning }) : null,
+        startHint(name + " started, waiting for the session to register"),
+      );
+      function wait() {
+        S.start.timer = setTimeout(look, 2000);
+      }
+      function look() {
+        getJson("api/start/" + encodeURIComponent(name))
+          .then(function (found) {
+            if (generation !== S.start.generation) return true;
+            var sid = str(found.sid);
+            if (sid) return openStartedSession(sid, name, asked, str(found.directory), generation);
+            if (found.running !== false) return false;
+            showStartStatus(startHint(name + " ended before it registered"));
+            setStartBusy(false);
+            return true;
+          })
+          .catch(function () {
+            return false;
+          })
+          .then(function (done) {
+            if (!done && generation === S.start.generation) wait();
+          });
+      }
+      wait();
+    }
+
+    /* Resolves to whether the wait is over: the board may not list the session yet, and the
+       panel may have been closed while it was asked. */
+    function openStartedSession(sid, name, asked, directory, generation) {
+      function listed() {
+        return S.sessions.some(function (s) {
+          return s.id === sid;
+        });
+      }
+      return (listed() ? Promise.resolve() : refresh().catch(function () {})).then(function () {
+        if (generation !== S.start.generation) return true;
+        if (!listed()) return false;
+        closeStartPanel();
+        openSession(sid, "control");
+        if (directory && directory !== asked) setNote(name + " runs in " + directory);
+        return true;
+      });
     }
 
     /* Why the code shows the address although the board has a local name, once the name check
