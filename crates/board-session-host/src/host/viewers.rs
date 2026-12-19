@@ -57,9 +57,11 @@ impl Connection {
     }
 
     fn is_desktop_viewer(&self) -> bool {
-        self.viewer
-            .as_ref()
-            .is_some_and(|viewer| viewer.kind == ViewerKind::Desktop)
+        self.kind() == Some(ViewerKind::Desktop)
+    }
+
+    fn kind(&self) -> Option<ViewerKind> {
+        self.viewer.as_ref().map(|viewer| viewer.kind)
     }
 }
 
@@ -133,7 +135,7 @@ impl Viewers {
     /// Removes the launching terminal, and gives its link with the bytes still waiting for it.
     pub(super) fn take_launching(&mut self) -> Option<(TerminalLink, Vec<u8>)> {
         let launching = self.launching.take()?;
-        self.owner.left(LAUNCHING);
+        self.owner.left(LAUNCHING, ViewerKind::Desktop);
         Some((launching.link, launching.waiting))
     }
 
@@ -349,7 +351,7 @@ impl Viewers {
     /// Removes connection `id`, dropping everything still queued for it.
     pub(super) fn remove(&mut self, id: ViewerId) {
         if let Some(connection) = self.connections.remove(&id) {
-            self.owner.left(id);
+            connection_left(&mut self.owner, id, &connection);
             connection.queue.discard();
         }
     }
@@ -370,7 +372,7 @@ impl Viewers {
     /// before it ends. Nobody waits for it to be written.
     pub(super) fn let_go(&mut self, id: ViewerId, message: Option<Message>) {
         if let Some(connection) = self.connections.remove(&id) {
-            self.owner.left(id);
+            connection_left(&mut self.owner, id, &connection);
             drop(connection.close_after(message));
         }
     }
@@ -384,7 +386,7 @@ impl Viewers {
         taken
             .into_iter()
             .map(|(id, connection)| {
-                self.owner.left(id);
+                connection_left(&mut self.owner, id, &connection);
                 connection
             })
             .collect()
@@ -393,8 +395,8 @@ impl Viewers {
     /// Removes every connection, joined or not, and gives them.
     pub(super) fn take_connections(&mut self) -> Vec<Connection> {
         let taken = std::mem::take(&mut self.connections);
-        for &id in taken.keys() {
-            self.owner.left(id);
+        for (&id, connection) in &taken {
+            connection_left(&mut self.owner, id, connection);
         }
         taken.into_values().collect()
     }
@@ -518,6 +520,13 @@ impl Viewers {
     }
 }
 
+/// Tells `owner` that connection `id` is gone. A connection that never joined cannot own the size.
+fn connection_left(owner: &mut SizeOwner, id: ViewerId, connection: &Connection) {
+    if let Some(kind) = connection.kind() {
+        owner.left(id, kind);
+    }
+}
+
 /// What a viewer is sent of a step of the program's output: all of it for the responder, the rest
 /// without terminal queries.
 pub(super) fn share(output: &Filtered, responder: bool) -> &[u8] {
@@ -544,9 +553,10 @@ fn snapshot_messages(snapshot: &[u8]) -> Vec<Message> {
 mod tests {
     use std::time::Duration;
 
-    use tokio::time::timeout;
+    use tokio::time::{Instant, timeout};
 
     use super::*;
+    use crate::host::sizing::{GONE_OWNER_WAIT, HandOver};
     use crate::pty::Pty;
 
     const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -614,9 +624,13 @@ mod tests {
 
         assert_eq!(viewers.responder(), Some(LAUNCHING));
         assert_eq!(viewers.broadcast_output(&with_query()), []);
-        let _ = viewers.owner_mut().take(browser_id, None);
+        let _ = viewers
+            .owner_mut()
+            .take(browser_id, ViewerKind::Browser, None);
         assert_eq!(viewers.broadcast_output(&with_query()), []);
-        let _ = viewers.owner_mut().take(desktop_id, None);
+        let _ = viewers
+            .owner_mut()
+            .take(desktop_id, ViewerKind::Desktop, None);
         assert_eq!(viewers.broadcast_output(&with_query()), []);
 
         assert_eq!(
@@ -637,7 +651,9 @@ mod tests {
         viewers.join(desktop_id, ViewerKind::Desktop);
 
         viewers.queue_output_for_launching(&with_query());
-        let _ = viewers.owner_mut().take(desktop_id, None);
+        let _ = viewers
+            .owner_mut()
+            .take(desktop_id, ViewerKind::Desktop, None);
         viewers.queue_output_for_launching(&with_query());
 
         let (_, waiting) = viewers.take_launching().unwrap();
@@ -744,16 +760,71 @@ mod tests {
 
         assert!(viewers.let_go_launching().is_some());
         assert_eq!(viewers.responder(), None);
-        let _ = viewers.owner_mut().take(ids[0], None);
+        let _ = viewers.owner_mut().take(ids[0], ViewerKind::Desktop, None);
         viewers.remove(ids[0]);
         assert_eq!(viewers.responder(), None);
-        let _ = viewers.owner_mut().take(ids[1], None);
+        let _ = viewers.owner_mut().take(ids[1], ViewerKind::Desktop, None);
         viewers.let_go(ids[1], None);
         assert_eq!(viewers.responder(), None);
-        let _ = viewers.owner_mut().take(ids[2], None);
+        let _ = viewers.owner_mut().take(ids[2], ViewerKind::Desktop, None);
         drop(viewers.take_desktop_connections());
         assert_eq!(viewers.responder(), None);
         assert!(!viewers.has_desktop_viewer());
+    }
+
+    #[tokio::test]
+    async fn a_browser_owner_is_handed_over_after_the_wait_however_it_goes() {
+        let goes: [fn(&mut Viewers, ViewerId, &ViewerQueue); 4] = [
+            |viewers, _, queue| {
+                queue.discard();
+                assert_eq!(viewers.broadcast(&Message::Size(SIZE)), []);
+            },
+            |viewers, id, _| viewers.remove(id),
+            |viewers, id, _| viewers.let_go(id, None),
+            |viewers, _, _| drop(viewers.take_connections()),
+        ];
+        for (index, go) in goes.into_iter().enumerate() {
+            let (_pty, link) = link();
+            let mut viewers = Viewers::new(link, SIZE);
+            let queue = ViewerQueue::new();
+            let id = connect(&mut viewers, &queue);
+            viewers.join(id, ViewerKind::Browser);
+            let _ = viewers.owner_mut().take(id, ViewerKind::Browser, None);
+            let now = Instant::now();
+
+            go(&mut viewers, id, &queue);
+
+            assert_eq!(viewers.kind(id), None, "{index}");
+            assert_eq!(viewers.responder(), None, "{index}");
+            let desktop = viewers.desktop_viewers();
+            assert_eq!(
+                viewers.owner_mut().review_gone_owner(now, &desktop),
+                HandOver::WakeAt(now + GONE_OWNER_WAIT),
+                "{index}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_desktop_owner_whose_queue_is_closed_is_handed_nothing_over() {
+        let (_pty, link) = link();
+        let mut viewers = Viewers::new(link, SIZE);
+        let queue = ViewerQueue::new();
+        let id = connect(&mut viewers, &queue);
+        viewers.join(id, ViewerKind::Desktop);
+        let _ = viewers.owner_mut().take(id, ViewerKind::Desktop, None);
+        queue.discard();
+
+        assert_eq!(viewers.broadcast(&Message::Size(SIZE)), []);
+
+        assert_eq!(viewers.responder(), None);
+        let desktop = viewers.desktop_viewers();
+        assert_eq!(
+            viewers
+                .owner_mut()
+                .review_gone_owner(Instant::now(), &desktop),
+            HandOver::Nothing
+        );
     }
 
     #[tokio::test]
@@ -969,7 +1040,7 @@ mod tests {
         let id = connect(&mut viewers, &queue);
         viewers.join(id, ViewerKind::Browser);
 
-        let _ = viewers.owner_mut().take(id, None);
+        let _ = viewers.owner_mut().take(id, ViewerKind::Browser, None);
         assert_eq!(
             viewers.send(id, Message::Responder { responder: true }),
             Delivery::Queued

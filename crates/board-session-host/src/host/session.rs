@@ -21,7 +21,7 @@ use super::exit;
 use super::master::Master;
 use super::message_box;
 use super::queries::{Filtered, QueryFilter};
-use super::sizing::{self, Change, Review};
+use super::sizing::{self, Change, HandOver, Review};
 use super::viewers::{self, Connection, Delivery, LAUNCHING, Screen, ViewerId, Viewers};
 use crate::Size;
 use crate::error_file::{ErrorReport, OutputTail};
@@ -173,6 +173,8 @@ pub(super) struct Session<'fd> {
     child: Child,
     exited: Option<u8>,
     quiet: Option<Pin<Box<Sleep>>>,
+    /// Wakes the loop when the size of a browser owner that left is due to be handed over.
+    gone_owner_wait: Option<Pin<Box<Sleep>>>,
     signals: Signals,
     snapshotter: Snapshotter,
     filter: QueryFilter,
@@ -198,6 +200,7 @@ impl<'fd> Session<'fd> {
             child: parts.child,
             exited: None,
             quiet: None,
+            gone_owner_wait: None,
             signals: parts.signals,
             snapshotter: Snapshotter::new(parts.size),
             filter: QueryFilter::new(),
@@ -214,6 +217,9 @@ impl<'fd> Session<'fd> {
         let ending = loop {
             if let Some(ending) = self.step().await {
                 break ending;
+            }
+            if let Err(error) = self.review_gone_owner() {
+                break Ending::Failed(error);
             }
         };
         self.shut_down(&ending).await;
@@ -245,6 +251,7 @@ impl<'fd> Session<'fd> {
             Some(request) = self.requests.recv() => self.on_request(request).await,
             status = self.child.wait(), if self.exited.is_none() => self.on_exit(status),
             () = elapsed(&mut self.quiet) => self.exited.map(Ending::Exited),
+            () = elapsed(&mut self.gone_owner_wait) => None,
             Some(()) = self.signals.window_change.recv() => {
                 self.on_window_change().err().map(Ending::Failed)
             }
@@ -359,7 +366,7 @@ impl<'fd> Session<'fd> {
             Some(ViewerKind::Desktop) if sizing::takes_size(&bytes) => {
                 let noticed = self.viewers.noticed(id);
                 let size = self.viewers.size(id);
-                let change = self.viewers.owner_mut().take(id, size);
+                let change = self.viewers.owner_mut().take(id, ViewerKind::Desktop, size);
                 self.apply(change)?;
                 if noticed {
                     return Ok(());
@@ -383,8 +390,49 @@ impl<'fd> Session<'fd> {
         if self.viewers.kind(id) != Some(ViewerKind::Browser) {
             return Ok(());
         }
-        let change = self.viewers.owner_mut().take(id, Some(size));
+        let change = self
+            .viewers
+            .owner_mut()
+            .take(id, ViewerKind::Browser, Some(size));
         self.apply(change).map(drop)
+    }
+
+    fn on_release_size(&mut self, id: ViewerId) -> io::Result<()> {
+        if self.viewers.kind(id) != Some(ViewerKind::Browser) {
+            return Ok(());
+        }
+        let change = self.viewers.owner_mut().browser_gave_up(id);
+        self.apply(change).map(drop)
+    }
+
+    /// Hands the size of a browser owner that gave it up or left to a desktop viewer once that is
+    /// due, at the desktop viewer's terminal size, or arms the wake-up for when it will be.
+    fn review_gone_owner(&mut self) -> io::Result<()> {
+        let desktop_viewers = self.viewers.desktop_viewers();
+        let hand_over = self
+            .viewers
+            .owner_mut()
+            .review_gone_owner(Instant::now(), &desktop_viewers);
+        match hand_over {
+            HandOver::Nothing => {
+                self.gone_owner_wait = None;
+                Ok(())
+            }
+            HandOver::WakeAt(due) => {
+                match &mut self.gone_owner_wait {
+                    Some(wait) if wait.deadline() == due && !wait.is_elapsed() => {}
+                    Some(wait) => wait.as_mut().reset(due),
+                    None => self.gone_owner_wait = Some(Box::pin(tokio::time::sleep_until(due))),
+                }
+                Ok(())
+            }
+            HandOver::To(id) => {
+                self.gone_owner_wait = None;
+                let size = self.viewers.size(id);
+                let change = self.viewers.owner_mut().take(id, ViewerKind::Desktop, size);
+                self.apply(change).map(drop)
+            }
+        }
     }
 
     /// Tells the previous and the new responder, and applies the size the session takes. Returns
@@ -483,6 +531,7 @@ impl<'fd> Session<'fd> {
             }
             Request::Input { id, bytes } => self.on_input(id, bytes),
             Request::TakeSize { id, size } => self.on_take_size(id, size),
+            Request::ReleaseSize { id } => self.on_release_size(id),
             Request::Join { id } => {
                 self.join(id, ViewerKind::Browser);
                 Ok(())

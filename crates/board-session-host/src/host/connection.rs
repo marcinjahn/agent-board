@@ -34,6 +34,10 @@ pub(super) enum Request {
         id: ViewerId,
         size: Size,
     },
+    /// A browser viewer gives the session size up.
+    ReleaseSize {
+        id: ViewerId,
+    },
     /// A server connection becomes a browser viewer.
     Join {
         id: ViewerId,
@@ -155,6 +159,9 @@ async fn serve_role(stream: UnixStream, requests: mpsc::Sender<Request>, role: S
             Ok(Some(Message::ViewerSize(size))) if viewing => Request::ViewerSize { id, size },
             Ok(Some(Message::TakeSize(size))) if viewing && role == Served::Server => {
                 Request::TakeSize { id, size }
+            }
+            Ok(Some(Message::ReleaseSize)) if viewing && role == Served::Server => {
+                Request::ReleaseSize { id }
             }
             Ok(Some(Message::Message { text })) if viewing && role == Served::Server => {
                 Request::Message { id, text }
@@ -377,6 +384,34 @@ mod tests {
             }
             let expected: &[&str] = if browser { &["hello"] } else { &[] };
             assert_eq!(texts, expected, "{role:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_browser_viewer_can_give_the_size_up() {
+        for (role, join, gives_up) in [
+            (Role::Server, true, true),
+            (Role::Server, false, false),
+            (Role::DesktopViewer, false, false),
+            (Role::Listing, false, false),
+        ] {
+            let mut served = start();
+            open(&mut served, role, 6, Message::Size(SIZE)).await;
+
+            if join {
+                send(&mut served.peer, Message::Join).await;
+            }
+            send(&mut served.peer, Message::ReleaseSize).await;
+            drop(served.peer);
+
+            let mut given_up = 0;
+            while let Some(request) = served.requests.recv().await {
+                if let Request::ReleaseSize { id } = request {
+                    assert_eq!(id, ViewerId(6));
+                    given_up += 1;
+                }
+            }
+            assert_eq!(given_up, usize::from(gives_up), "{role:?} {join}");
         }
     }
 
