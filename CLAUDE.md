@@ -25,7 +25,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js
 ```
 
 `cargo test --doc` is separate because nextest does not run doc tests. `cargo-nextest` and
@@ -54,6 +54,12 @@ package, no `npm install`); CI runs it in the `page` job.
   room the terminal has into a size, and the rules of when the page takes the size and gives it up.
   The page loads it before its own script, and the server sends it with `no-store` through
   `fixed_page`. It is a top-level file for the same reason as `terminal-queue.js`.
+- `page-layout.js` (global `PageLayout`) holds the page's layout rules: the window width at which the
+  side-by-side layout applies, the choice of what to show for a session, and the recognition of the
+  Alt+` chord. The page loads it before its own script, and the server sends it at `/page-layout.js`
+  with `no-store` through `fixed_page`, like `terminal-size.js`. The side-by-side layout's CSS is
+  keyed on the `side-by-side` class of `.wrap`. The terminal half is fixed, so `terminalRoom()`
+  measures it from the window, not from the page's flow.
 - `vendor/xterm/` holds the unmodified third-party files of xterm.js, which the Control view uses.
   Never edit or reformat them (keep formatters away), and make sure their checksums, listed in
   `vendor/xterm/README.md`, still match after a commit. A new version follows the update rule in

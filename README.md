@@ -12,6 +12,11 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `board.html`: the page the server serves.
 - `terminal-queue.js`: the page's ordered queue of the terminal WebSocket's frames, served beside
   the page and loaded before the page's own script.
+- `terminal-size.js`: the page's side of the terminal size (the arithmetic from the room the terminal
+  has to a size, and when the page takes the size and gives it up), served and loaded the same way.
+- `page-layout.js`: the page's layout rules (the window width at which the Decisions view and the
+  Control view sit side by side, what to show for a session, and the recognition of the Alt+`
+  chord), served and loaded the same way.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
 - `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
   `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
@@ -39,8 +44,9 @@ This repository is the `board` skill, and also the server and the tools that bui
   compares the skill directory against.
 - `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
   starts the board with `bin/session-board serve`. Every board test is in Rust, except the page's.
-- `tests/page/`: the Node tests of page logic that lives outside `board.html`, run against the
-  vendored xterm.js itself.
+- `tests/page/`: the Node tests of page logic that lives outside `board.html` (`terminal-queue.test.js`
+  runs against the vendored xterm.js itself; `terminal-size.test.js` and `page-layout.test.js` test
+  the two other scripts).
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -561,13 +567,15 @@ two views, chosen with the "Decisions" and "Control" buttons in the session's he
 view is the board's items, as always, and the Control view is the terminal. The "Decisions" button
 shows how many items need you, so the count stays in sight in the Control view, where the tab strip
 keeps its counts too. The Control view has no search, and the page's keyboard shortcuts are off while
-the focus is in the terminal, the message box or the key row.
+the focus is in the terminal, the message box or the key row. On a wide screen with a mouse or
+trackpad the two views are shown side by side and the buttons are not shown (see [Both views side by
+side](#both-views-side-by-side)).
 
 The address says which view is open: `#<sid>` is the Decisions view and `#<sid>/control` the Control
 view, so a link to either can be shared or bookmarked. The page remembers the choice per session in
 the browser, so a tab you open (by clicking it, with `h` and `l`, or from a notification) comes up in
 the view you last used there; an address with a fragment always wins. The Decisions view is the
-default.
+default. In the side-by-side layout both addresses show both views.
 
 - **A session that is not controllable** has no terminal. The Control view says so: only sessions
   started with `session-board launch` can be watched and typed into (see [Sessions you can leave and
@@ -588,7 +596,8 @@ takes the size when it becomes active, after every reconnection, and when its ro
 window, a phone turned, the on-screen keyboard, the message box), once the room has settled. It
 never makes the session narrower than 60 columns: a screen narrower than that shows those 60
 columns scaled down. The Control view uses the window's full width; the Decisions view keeps its
-reading column.
+reading column. In the side-by-side layout the room of the terminal half counts, also while you only
+read the Decisions view, and scrolling the Decisions view does not change it.
 
 A page gives the size up when you show another session or the Decisions view, hide the browser tab,
 move to another window (after a second), or close the page. The session then takes the size of a
@@ -635,6 +644,35 @@ the other viewers: the board server drops what it cannot deliver in time and sen
 
 The page talks to the board server over a WebSocket, which joins the session as a browser viewer.
 What the page sends and the session shows is recorded as described under [Security](#security).
+
+### Both views side by side
+
+With a mouse or trackpad (a fine pointer) and a window wide enough for the Decisions view's 560 px
+column and an 80-column terminal beside it, a controllable, live session shows its Decisions view on
+the left and its Control view on the right. This is the side-by-side layout. The terminal takes the
+rest of the width and stays in view while the Decisions view scrolls; the session tabs keep the full
+width, the session's header is in the left half, and the Decisions/Control switch is not shown.
+
+The page works the width out from its own measures: its side padding, the 560 px column, a 24 px gap,
+the terminal frame's border, the width of a terminal cell in the terminal font and the browser's
+scrollbar. It looks again when the window or the font changes. With a 7.8 px cell and a 15 px
+scrollbar that is about 1257 px, so a window as wide as half of a 2560 px screen gets both views.
+Below that width, and on phones and tablets (coarse pointer) at any width, the page shows one view at
+a time with the switch, and the Decisions view keeps its 760 px column.
+
+- **A session that is not controllable, or has ended,** shows its Decisions view alone in the
+  side-by-side width, with no switch and no empty half. Below that width it keeps its Control view
+  with the hint.
+- **The address** is not rewritten in the side-by-side layout, and neither is the remembered view:
+  `#<sid>` and `#<sid>/control` both show both views. When the window becomes narrow, the page shows
+  the view that the address (or, without one, the remembered view) names.
+- **Keys:** the page's shortcuts work while the focus is outside the terminal, and what you type
+  reaches the session only while the terminal has the focus. In this layout `i` moves the focus into
+  the terminal (a click does too), and Alt+` moves it back to the Decisions view; the program does
+  not receive Alt+` there. The terminal is not a stop of the Tab key. The half that has the focus is
+  marked: an accent frame around the terminal, and a hint line in the control bar. The page opens
+  with the focus outside the terminal.
+- **The End session control** stays in the control bar of the Control view, in the right half.
 
 ### Ending a session from the Control view
 
@@ -719,15 +757,15 @@ with it. Go back to the previous Rust release instead.
 
 ```sh
 cargo nextest run --workspace
-node --test tests/page/terminal-queue.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js
 ```
 
 Every Rust test runs its own server on a free port with a temporary state directory and home, so none
 touches a running board. No test runs the real `systemctl`; they use a stand-in service named
 `board-test.service`.
 
-The Node test runs the page's terminal queue against the vendored xterm.js, with no server and no
-browser; it needs Node and nothing installed.
+The Node tests run the page's terminal queue (against the vendored xterm.js), its terminal size rules
+and its layout rules, with no server and no browser; they need Node and nothing installed.
 
 ## Security
 
