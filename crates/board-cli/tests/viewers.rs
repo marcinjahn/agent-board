@@ -18,10 +18,10 @@ use board_session_host::protocol::{Message, Role, SessionInfo, ViewerKind};
 use rustix::process::Signal;
 
 use pty::{
-    ANSWER_PREFIX, LINE_PROGRAM, LINE_PROGRAM_EXIT, PATIENCE, POLL, Peer, RAW_RECORDER, Running,
-    SCREEN_DRAWN, Sandbox, Terminal, assert_same_settings, chatty_stand_in, contains, launch_args,
-    path_arg, query_stand_in, report_dir, screen_stand_in, size_stand_in, wait_for_line,
-    wait_until,
+    ANSWER_PREFIX, LINE_PROGRAM, LINE_PROGRAM_EXIT, PATIENCE, POLL, Peer, RAW_RECORDER, RawClient,
+    Running, SCREEN_DRAWN, Sandbox, Terminal, assert_same_settings, chatty_stand_in, contains,
+    frame_type, launch_args, path_arg, query_stand_in, report_dir, screen_stand_in, size_stand_in,
+    wait_for_line, wait_until,
 };
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -29,6 +29,14 @@ const LARGER: Size = Size {
     cols: 100,
     rows: 30,
 };
+const MIDDLE: Size = Size { cols: 90, rows: 26 };
+/// The size a browser viewer takes in the tests of giving it up.
+const BROWSER_SIZE: Size = Size { cols: 60, rows: 20 };
+/// The session host's `GONE_OWNER_WAIT`, which no setting shortens.
+const GONE_OWNER_WAIT: Duration = Duration::from_secs(5);
+/// How long a test waits after a change to see that nothing more follows: well past the stand-in
+/// program's polling for size signals.
+const SETTLE: Duration = Duration::from_millis(500);
 const BRACKETED_PASTE_ON: &[u8] = b"\x1b[?2004h";
 const DEVICE_ATTRIBUTES_QUERY: &[u8] = b"\x1b[c";
 
@@ -144,6 +152,59 @@ fn wait_for_program_size(report: &Path, size: Size) {
         );
         thread::sleep(POLL);
     }
+}
+
+/// How many sizes the program has been told, from the size stand-in's `report`.
+fn program_told(report: &Path) -> usize {
+    fs::read_to_string(report)
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+/// Waits until the program has been told `size` and then, a little longer, for a second report to
+/// show up; the program must have been told exactly one size since `told` sizes were reported.
+fn assert_told_once_more(report: &Path, told: usize, size: Size) {
+    wait_for_program_size(report, size);
+    thread::sleep(SETTLE);
+    let sizes = fs::read_to_string(report).unwrap_or_default();
+    assert_eq!(sizes.lines().count(), told + 1, "{sizes:?}");
+}
+
+/// A browser viewer that has joined session `name` and taken the size `BROWSER_SIZE`, which the
+/// program of the size stand-in with `report` has been told; and its id.
+fn browser_takes_size(sandbox: &Sandbox, name: &str, report: &Path) -> (Peer, u64) {
+    let mut browser = join_browser(sandbox, name);
+    let id = *viewer_ids(&session_info(sandbox, name), ViewerKind::Browser)
+        .last()
+        .expect("the browser viewer that joined");
+    browser.send(Message::TakeSize(BROWSER_SIZE));
+    assert!(next_responder(&mut browser));
+    wait_for_owner(sandbox, name, Some(id), BROWSER_SIZE);
+    wait_for_program_size(report, BROWSER_SIZE);
+    (browser, id)
+}
+
+/// Checks a browser owner's connection that ended at `gone_at`, after `told` sizes had been
+/// reported to the program: for the first seconds the size stays and nobody owns it, and only
+/// after the wait does the launching terminal take it, at its size, with the program told once.
+fn assert_launching_terminal_takes_the_size_after_the_wait(
+    sandbox: &Sandbox,
+    name: &str,
+    report: &Path,
+    gone_at: Instant,
+    told: usize,
+) {
+    wait_for_owner(sandbox, name, None, BROWSER_SIZE);
+    assert_eq!(program_told(report), told);
+    thread::sleep((gone_at + Duration::from_secs(2)).saturating_duration_since(Instant::now()));
+    let waiting = session_info(sandbox, name);
+    assert_eq!((waiting.size_owner, waiting.size), (None, BROWSER_SIZE));
+
+    wait_for_owner(sandbox, name, Some(0), SIZE);
+
+    assert!(gone_at.elapsed() >= GONE_OWNER_WAIT);
+    assert_told_once_more(report, told, SIZE);
 }
 
 fn input_lines(reports: &Path) -> Vec<String> {
@@ -370,6 +431,250 @@ fn a_focus_report_at_the_desk_takes_the_size_back_from_a_browser_viewer() {
     wait_for_program_size(&sizes, SIZE);
     let sizes_told = fs::read_to_string(&sizes).unwrap_or_default();
     assert_eq!(sizes_told.lines().count(), told + 1, "{sizes_told:?}");
+}
+
+#[test]
+fn a_browser_owner_giving_the_size_up_hands_it_to_the_launching_terminal_at_its_size() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let (_launching, _launcher) =
+        launch(&sandbox, "released", SIZE, &size_stand_in(&sizes), &sizes);
+    let (mut browser, _) = browser_takes_size(&sandbox, "released", &sizes);
+    let told = program_told(&sizes);
+
+    browser.send(Message::ReleaseSize);
+
+    assert!(!next_responder(&mut browser));
+    wait_for_size(&mut browser, SIZE);
+    wait_for_owner(&sandbox, "released", Some(0), SIZE);
+    assert_told_once_more(&sizes, told, SIZE);
+}
+
+#[test]
+fn a_browser_owner_whose_connection_closes_hands_the_size_over_after_the_wait() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let (_launching, _launcher) = launch(&sandbox, "closed", SIZE, &size_stand_in(&sizes), &sizes);
+    let (browser, _) = browser_takes_size(&sandbox, "closed", &sizes);
+    let told = program_told(&sizes);
+
+    let gone_at = Instant::now();
+    browser.close();
+
+    assert_launching_terminal_takes_the_size_after_the_wait(
+        &sandbox, "closed", &sizes, gone_at, told,
+    );
+}
+
+#[test]
+fn a_browser_owner_whose_connection_is_dropped_hands_the_size_over_after_the_wait() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let (_launching, _launcher) = launch(&sandbox, "dropped", SIZE, &size_stand_in(&sizes), &sizes);
+    // This client reads only the first frames, so that what the session host sends after them is
+    // left unread when it drops the connection, which makes the connection reset.
+    let mut client = RawClient::connect(&sandbox, "dropped");
+    client.write_hello(&[1], "server");
+    client.read_frame_of_type(frame_type::SESSION_INFO);
+    client.write_frame(frame_type::JOIN, b"{}");
+    client.write_frame(
+        frame_type::TAKE_SIZE,
+        format!(
+            r#"{{"cols":{},"rows":{}}}"#,
+            BROWSER_SIZE.cols, BROWSER_SIZE.rows
+        )
+        .as_bytes(),
+    );
+    wait_for_info(&sandbox, "dropped", "the dropped client to own", |info| {
+        info.size == BROWSER_SIZE && info.size_owner.is_some_and(|owner| owner != 0)
+    });
+    wait_for_program_size(&sizes, BROWSER_SIZE);
+    let told = program_told(&sizes);
+
+    let gone_at = Instant::now();
+    drop(client);
+
+    assert_launching_terminal_takes_the_size_after_the_wait(
+        &sandbox, "dropped", &sizes, gone_at, told,
+    );
+}
+
+#[test]
+fn a_browser_viewer_joining_again_within_the_wait_keeps_the_size_and_the_program_is_told_nothing() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let (_launching, _launcher) =
+        launch(&sandbox, "rejoined", SIZE, &size_stand_in(&sizes), &sizes);
+    let (browser, _) = browser_takes_size(&sandbox, "rejoined", &sizes);
+    let told = program_told(&sizes);
+    let gone_at = Instant::now();
+    browser.close();
+    wait_for_owner(&sandbox, "rejoined", None, BROWSER_SIZE);
+
+    let (_again, id) = browser_takes_size(&sandbox, "rejoined", &sizes);
+
+    thread::sleep(
+        (gone_at + GONE_OWNER_WAIT + Duration::from_secs(2))
+            .saturating_duration_since(Instant::now()),
+    );
+    let after = session_info(&sandbox, "rejoined");
+    assert_eq!((after.size_owner, after.size), (Some(id), BROWSER_SIZE));
+    assert_eq!(program_told(&sizes), told);
+}
+
+#[test]
+fn the_desktop_viewer_that_owned_the_size_last_gets_it_back_before_the_launching_terminal() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let (_launching, _launcher) = launch(&sandbox, "last", SIZE, &size_stand_in(&sizes), &sizes);
+    let viewer = Terminal::new(LARGER);
+    let _attach = sandbox.attach(&viewer, "last");
+    let attached = wait_for_info(&sandbox, "last", "the attached viewer", |info| {
+        viewer_ids(info, ViewerKind::Desktop).len() == 1
+    });
+    let id = attached_id(&attached);
+    viewer.write(b"x");
+    wait_for_owner(&sandbox, "last", Some(id), LARGER);
+    let (mut browser, _) = browser_takes_size(&sandbox, "last", &sizes);
+    let told = program_told(&sizes);
+
+    browser.send(Message::ReleaseSize);
+
+    assert!(!next_responder(&mut browser));
+    wait_for_owner(&sandbox, "last", Some(id), LARGER);
+    assert_told_once_more(&sizes, told, LARGER);
+}
+
+#[test]
+fn the_launching_terminal_gets_the_size_back_before_another_desktop_viewer() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let (_launching, _launcher) = launch(&sandbox, "before", SIZE, &size_stand_in(&sizes), &sizes);
+    let first = Terminal::new(LARGER);
+    let mut first_attach = sandbox.attach(&first, "before");
+    let attached = wait_for_info(&sandbox, "before", "the first attached viewer", |info| {
+        viewer_ids(info, ViewerKind::Desktop).len() == 1
+    });
+    let first_id = attached_id(&attached);
+    let second = Terminal::new(MIDDLE);
+    let _second_attach = sandbox.attach(&second, "before");
+    wait_for_info(&sandbox, "before", "the second attached viewer", |info| {
+        viewer_ids(info, ViewerKind::Desktop).len() == 2
+    });
+    first.write(b"x");
+    wait_for_owner(&sandbox, "before", Some(first_id), LARGER);
+    let (mut browser, _) = browser_takes_size(&sandbox, "before", &sizes);
+    first_attach.signal(Signal::TERM);
+    first_attach.wait();
+    wait_for_info(
+        &sandbox,
+        "before",
+        "the first attached viewer to go",
+        |info| viewer_ids(info, ViewerKind::Desktop).len() == 1,
+    );
+    let told = program_told(&sizes);
+
+    browser.send(Message::ReleaseSize);
+
+    assert!(!next_responder(&mut browser));
+    wait_for_owner(&sandbox, "before", Some(0), SIZE);
+    assert_told_once_more(&sizes, told, SIZE);
+}
+
+#[test]
+fn another_desktop_viewer_gets_the_size_back_when_the_launching_terminal_is_gone() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let (mut launching, _launcher) = launch(&sandbox, "gone", SIZE, &size_stand_in(&sizes), &sizes);
+    let viewer = Terminal::new(LARGER);
+    let _attach = sandbox.attach(&viewer, "gone");
+    let attached = wait_for_info(&sandbox, "gone", "the attached viewer", |info| {
+        viewer_ids(info, ViewerKind::Desktop).len() == 1
+    });
+    let id = attached_id(&attached);
+    launching.hang_up();
+    wait_for_info(&sandbox, "gone", "the launching terminal to go", |info| {
+        info.viewers.iter().all(|viewer| !viewer.launching)
+    });
+    let (mut browser, _) = browser_takes_size(&sandbox, "gone", &sizes);
+    let told = program_told(&sizes);
+
+    browser.send(Message::ReleaseSize);
+
+    assert!(!next_responder(&mut browser));
+    wait_for_owner(&sandbox, "gone", Some(id), LARGER);
+    assert_told_once_more(&sizes, told, LARGER);
+}
+
+#[test]
+fn with_no_desktop_viewer_a_browser_owner_giving_up_leaves_the_size_and_nobody_owning_it() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let (mut launching, _launcher) =
+        launch(&sandbox, "alone", SIZE, &size_stand_in(&sizes), &sizes);
+    launching.hang_up();
+    wait_for_info(&sandbox, "alone", "the launching terminal to go", |info| {
+        info.viewers.iter().all(|viewer| !viewer.launching)
+    });
+    let (mut browser, _) = browser_takes_size(&sandbox, "alone", &sizes);
+    let told = program_told(&sizes);
+
+    browser.send(Message::ReleaseSize);
+
+    assert!(!next_responder(&mut browser));
+    wait_for_owner(&sandbox, "alone", None, BROWSER_SIZE);
+    thread::sleep(SETTLE);
+    let left = session_info(&sandbox, "alone");
+    assert_eq!((left.size_owner, left.size), (None, BROWSER_SIZE));
+    assert_eq!(program_told(&sizes), told);
+}
+
+#[test]
+fn a_browser_viewer_that_does_not_own_the_size_giving_it_up_changes_nothing() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let (_launching, _launcher) = launch(&sandbox, "kept", SIZE, &size_stand_in(&sizes), &sizes);
+    let (_owner, id) = browser_takes_size(&sandbox, "kept", &sizes);
+    let mut other = join_browser(&sandbox, "kept");
+    let told = program_told(&sizes);
+
+    other.send(Message::ReleaseSize);
+
+    thread::sleep(SETTLE);
+    let kept = session_info(&sandbox, "kept");
+    assert_eq!((kept.size_owner, kept.size), (Some(id), BROWSER_SIZE));
+    assert_eq!(program_told(&sizes), told);
+}
+
+#[test]
+fn typing_at_an_attached_viewer_takes_the_size_from_a_browser_viewer() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let (_launching, _launcher) = launch(&sandbox, "typing", SIZE, &size_stand_in(&sizes), &sizes);
+    let viewer = Terminal::new(LARGER);
+    let _attach = sandbox.attach(&viewer, "typing");
+    let attached = wait_for_info(&sandbox, "typing", "the attached viewer", |info| {
+        viewer_ids(info, ViewerKind::Desktop).len() == 1
+    });
+    let id = attached_id(&attached);
+    let (mut browser, _) = browser_takes_size(&sandbox, "typing", &sizes);
+
+    viewer.write(b"x");
+
+    assert!(!next_responder(&mut browser));
+    wait_for_size(&mut browser, LARGER);
+    wait_for_owner(&sandbox, "typing", Some(id), LARGER);
+    wait_for_program_size(&sizes, LARGER);
 }
 
 #[test]

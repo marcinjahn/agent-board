@@ -13,6 +13,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener as StdUnixListener;
 use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use board_session_host::Size;
 use board_session_host::protocol::{
@@ -20,9 +21,9 @@ use board_session_host::protocol::{
 };
 use board_session_host::socket_dir::{NameClaim, SessionName};
 use pty::{
-    FakeSessionHost, Frame, RawClient, Running, Sandbox, Terminal, assert_refused,
+    FakeSessionHost, Frame, PATIENCE, Peer, RawClient, Running, Sandbox, Terminal, assert_refused,
     assert_same_settings, contains, frame_type, launch_args, path_arg, report_dir, size_stand_in,
-    wait_for_line,
+    wait_for_line, wait_until,
 };
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
@@ -31,6 +32,8 @@ use tokio::runtime::Builder;
 use tokio::sync::oneshot;
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
+/// How long a test waits after a message that is to change nothing, to see that nothing changes.
+const SETTLE: Duration = Duration::from_millis(500);
 /// Prints `READY`, then runs until it is ended.
 const READY_THEN_SLEEP: &str = "#!/bin/sh\nprintf READY\nexec sleep 30\n";
 /// Prints `READY`, and appends every line typed at it to `input` in the directory given as its
@@ -59,6 +62,18 @@ fn launch(
 
 fn types(frames: &[Frame]) -> Vec<u16> {
     frames.iter().map(|frame| frame.message_type).collect()
+}
+
+fn session_info(sandbox: &Sandbox, name: &str) -> SessionInfo {
+    Peer::connect(sandbox, name, Role::Listing).info()
+}
+
+/// A client of session `name` that has said hello as `role` and been told the session information.
+fn client_as(sandbox: &Sandbox, name: &str, role: &str) -> RawClient {
+    let mut client = RawClient::connect(sandbox, name);
+    client.write_hello(&[1], role);
+    client.read_frame_of_type(frame_type::SESSION_INFO);
+    client
 }
 
 /// What `attach` and `detach` say of a session host that offers `versions`.
@@ -211,6 +226,66 @@ fn a_take_size_with_an_extra_field_sets_the_session_size() {
     );
 
     wait_for_line(&report, "30 100");
+}
+
+#[test]
+fn a_release_size_from_anything_but_a_joined_browser_viewer_is_ignored() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let report = reports.path().join("sizes");
+    let (_terminal, _launcher) = launch(&sandbox, "ignored", &size_stand_in(&report), &[]);
+    let mut browser = client_as(&sandbox, "ignored", "server");
+    browser.write_frame(frame_type::JOIN, b"{}");
+    browser.write_frame(frame_type::TAKE_SIZE, br#"{"cols":100,"rows":30}"#);
+    wait_for_line(&report, "30 100");
+    let taken = session_info(&sandbox, "ignored");
+    let owner = taken.size_owner.expect("the browser viewer owns the size");
+    assert_ne!(owner, 0);
+    let mut desktop = client_as(&sandbox, "ignored", "desktop-viewer");
+    let mut before_join = client_as(&sandbox, "ignored", "server");
+
+    desktop.write_frame(frame_type::RELEASE_SIZE, b"{}");
+    before_join.write_frame(frame_type::RELEASE_SIZE, b"{}");
+
+    thread::sleep(SETTLE);
+    let kept = session_info(&sandbox, "ignored");
+    assert_eq!((kept.size_owner, kept.size), (Some(owner), taken.size));
+    // Both connections still work: the one that had not joined joins, and the desktop viewer
+    // takes the size by typing.
+    before_join.write_frame(frame_type::JOIN, b"{}");
+    desktop.write_frame(frame_type::VIEWER_SIZE, br#"{"cols":120,"rows":40}"#);
+    desktop.write_frame(frame_type::INPUT, b"x");
+    wait_for_line(&report, "40 120");
+    wait_until(
+        || {
+            session_info(&sandbox, "ignored")
+                .viewers
+                .iter()
+                .filter(|viewer| viewer.kind == ViewerKind::Browser)
+                .count()
+                == 2
+        },
+        PATIENCE,
+        "the connection that had not joined to join",
+    );
+}
+
+#[test]
+fn a_release_size_with_an_extra_field_gives_the_size_up() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let report = reports.path().join("sizes");
+    let (_terminal, _launcher) = launch(&sandbox, "released", &size_stand_in(&report), &[]);
+    let mut client = client_as(&sandbox, "released", "server");
+    client.write_frame(frame_type::JOIN, b"{}");
+    client.write_frame(frame_type::TAKE_SIZE, br#"{"cols":100,"rows":30}"#);
+    wait_for_line(&report, "30 100");
+
+    client.write_frame(frame_type::RELEASE_SIZE, br#"{"later":1}"#);
+
+    wait_for_line(&report, "24 80");
+    let released = session_info(&sandbox, "released");
+    assert_eq!((released.size_owner, released.size), (Some(0), SIZE));
 }
 
 #[test]
