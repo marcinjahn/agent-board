@@ -1005,6 +1005,7 @@
 </div>
 
 <script src="xterm.js"></script>
+<script src="terminal-queue.js"></script>
 <script>
   (function () {
     "use strict";
@@ -2034,9 +2035,17 @@
         retries: 0,
         retryTimer: 0,
         silenceTimer: 0,
-        closed: false,
+        queue: null,
       };
       t.term.open(scaled);
+      t.queue = new TerminalQueue(t.term, {
+        size: function () {
+          rescaleTerminal(t);
+        },
+        responder: function (isResponder) {
+          t.responder = isResponder;
+        },
+      });
       answerQueriesOnlyAsResponder(t);
       t.term.onData(function (text) {
         sendTerminal(t, new TextEncoder().encode(text));
@@ -2058,7 +2067,7 @@
       var t = S.terminal;
       if (!t) return;
       S.terminal = null;
-      t.closed = true;
+      t.queue.close();
       clearTimeout(t.retryTimer);
       dropTerminalSocket(t);
       t.term.dispose();
@@ -2107,7 +2116,7 @@
       socket.onmessage = function (e) {
         watchTerminalSilence(t);
         if (typeof e.data === "string") terminalMessage(t, e.data);
-        else t.term.write(new Uint8Array(e.data));
+        else t.queue.output(new Uint8Array(e.data));
       };
       socket.onclose = function () {
         retryTerminal(t);
@@ -2120,6 +2129,7 @@
       t.socket = null;
       t.connected = false;
       t.responder = false;
+      t.queue.drop();
       if (!socket) return;
       socket.onopen = socket.onmessage = socket.onclose = null;
       socket.close();
@@ -2266,33 +2276,16 @@
         return;
       }
       if (!frame || typeof frame !== "object") return;
-      if (frame.type === "reset")
-        afterTerminalOutput(t, function () {
-          t.term.reset();
-        });
+      if (frame.type === "reset") t.queue.reset();
       else if (frame.type === "size" && frame.cols >= 1 && frame.rows >= 1)
-        afterTerminalOutput(t, function () {
-          t.term.resize(frame.cols, frame.rows);
-          rescaleTerminal(t);
-        });
-      else if (frame.type === "responder")
-        afterTerminalOutput(t, function () {
-          t.responder = frame.responder === true;
-        });
+        t.queue.size(frame.cols, frame.rows);
+      else if (frame.type === "responder") t.queue.responder(frame.responder === true);
       else if (frame.type === "ended") {
         S.terminalEnded = t.sid;
         dropTerminalSocket(t);
         showTerminalState(t, "Ended");
         render();
       }
-    }
-
-    /* The emulator parses what it is given later; a frame about the stream takes effect where it
-       sits in the stream. */
-    function afterTerminalOutput(t, then) {
-      t.term.write("", function () {
-        if (!t.closed) then();
-      });
     }
 
     function forgetTerminalEnd() {
