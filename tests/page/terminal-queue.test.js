@@ -15,16 +15,22 @@ function newTerminal(cols, rows) {
   return new Terminal({ allowProposedApi: true, cols: cols, rows: rows });
 }
 
-/* What the page does for the two steps that are not the terminal's own, recorded. */
+/* What the page does after each step, recorded, with the order the steps ran in. */
 function recordingSteps(onResponder) {
-  const calls = { size: [], responder: [] };
+  const calls = { reset: 0, size: [], responder: [], order: [] };
   return {
     calls: calls,
+    reset: function () {
+      calls.reset += 1;
+      calls.order.push("reset");
+    },
     size: function (cols, rows) {
       calls.size.push([cols, rows]);
+      calls.order.push("size");
     },
     responder: function (isResponder) {
       calls.responder.push(isResponder);
+      calls.order.push("responder");
       if (onResponder) onResponder(isResponder);
     },
   };
@@ -69,6 +75,7 @@ test("a reset, size, snapshot and responder in one turn leave the snapshot where
   assert.strictEqual(term.rows, 43);
   assert.strictEqual(row(term, 30).indexOf("FAR"), 84);
   assert.strictEqual(row(term, 43), "LAST");
+  assert.deepStrictEqual(steps.calls.order, ["reset", "size", "responder"]);
 });
 
 test("output after a size is placed for the new size, growing and shrinking", async function () {
@@ -138,7 +145,12 @@ test("steps not started when the connection drops do not run, and nothing runs a
   queue.drop();
   await parsed(dropped);
 
-  assert.deepStrictEqual(droppedSteps.calls, { size: [], responder: [] });
+  assert.deepStrictEqual(droppedSteps.calls, {
+    reset: 0,
+    size: [],
+    responder: [],
+    order: [],
+  });
   assert.strictEqual(dropped.cols, 80);
   assert.strictEqual(dropped.rows, 24);
   assert.strictEqual(row(dropped, 1), "pending");
@@ -177,7 +189,12 @@ test("steps not started when the connection drops do not run, and nothing runs a
   await parsed(real);
 
   assert.deepStrictEqual(touched, []);
-  assert.deepStrictEqual(closedSteps.calls, { size: [], responder: [] });
+  assert.deepStrictEqual(closedSteps.calls, {
+    reset: 0,
+    size: [],
+    responder: [],
+    order: [],
+  });
   assert.strictEqual(real.cols, 80);
   assert.strictEqual(real.rows, 24);
 });
@@ -201,7 +218,12 @@ test("output that switched to the alternate screen before the connection dropped
   assert.strictEqual(term.cols, 97);
   assert.strictEqual(term.rows, 43);
   assert.strictEqual(row(term, 30).indexOf("SNAPSHOT"), 84);
-  assert.deepStrictEqual(steps.calls, { size: [[97, 43]], responder: [true] });
+  assert.deepStrictEqual(steps.calls, {
+    reset: 1,
+    size: [[97, 43]],
+    responder: [true],
+    order: ["reset", "size", "responder"],
+  });
 });
 
 test("two thousand small frames are drawn within a few timer turns", async function () {

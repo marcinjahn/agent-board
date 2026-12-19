@@ -164,7 +164,7 @@ async fn health_answers_its_exact_bytes() {
 }
 
 #[tokio::test]
-async fn the_page_its_queue_and_the_userscript_are_served_from_the_repository() {
+async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository() {
     let board = Harness::new();
     let page = board.get("/").await;
     assert_eq!(page.status, StatusCode::OK);
@@ -181,6 +181,14 @@ async fn the_page_its_queue_and_the_userscript_are_served_from_the_repository() 
         "text/javascript; charset=utf-8"
     );
     assert_eq!(queue.body, repository_file("terminal-queue.js"));
+
+    let size = board.get("/terminal-size.js").await;
+    assert_eq!(size.status, StatusCode::OK);
+    assert_eq!(
+        size.headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(size.body, repository_file("terminal-size.js"));
 
     let script = board.get("/deploy-hub.user.js").await;
     assert_eq!(script.status, StatusCode::OK);
@@ -369,6 +377,10 @@ async fn every_reply_says_not_to_cache_it() {
         board.request(Method::GET, "/").body(Body::empty()).unwrap(),
         board
             .request(Method::GET, "/terminal-queue.js")
+            .body(Body::empty())
+            .unwrap(),
+        board
+            .request(Method::GET, "/terminal-size.js")
             .body(Body::empty())
             .unwrap(),
         board

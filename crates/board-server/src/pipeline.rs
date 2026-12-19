@@ -133,6 +133,7 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             "/" => return fixed_page(assets::PAGE, HTML),
             "/deploy-hub.user.js" => return fixed_page(assets::USERSCRIPT, JAVASCRIPT),
             "/terminal-queue.js" => return fixed_page(assets::TERMINAL_QUEUE, JAVASCRIPT),
+            "/terminal-size.js" => return fixed_page(assets::TERMINAL_SIZE, JAVASCRIPT),
             "/favicon.svg" => return fixed_page(assets::FAVICON, SVG),
             "/favicon-badge.svg" => return fixed_page(assets::FAVICON_BADGE, SVG),
             "/favicon.ico" => return fixed_page(assets::FAVICON_ICO, ICO),

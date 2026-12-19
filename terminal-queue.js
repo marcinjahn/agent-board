@@ -9,6 +9,7 @@
   "use strict";
 
   /* `term` is used only through `write(data, callback)`, `reset()` and `resize(cols, rows)`.
+     `steps.reset()` runs right after the terminal has been reset, in the same turn,
      `steps.size(cols, rows)` runs after the terminal has been resized, and
      `steps.responder(isResponder)` runs for a responder frame. */
   function TerminalQueue(term, steps) {
@@ -88,6 +89,7 @@
       });
     } else if (step.kind === "reset") {
       term.reset();
+      this.steps.reset();
     } else if (step.kind === "size") {
       term.resize(step.cols, step.rows);
       this.steps.size(step.cols, step.rows);

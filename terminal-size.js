@@ -1,0 +1,205 @@
+/* The page's side of the session size: how much terminal fits in the room the page has, and when
+   an active page takes the size or gives the size up. An active page shows a session's Control
+   view, its document is visible and its window has the focus. */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.TerminalSize = factory();
+})(this, function () {
+  "use strict";
+
+  var MIN_COLUMNS = 60;
+  var MIN_ROWS = 5;
+  var MAX_CELLS = 1000;
+
+  function positive(value) {
+    return typeof value === "number" && isFinite(value) && value > 0;
+  }
+
+  /* `room` is the room the page has for the terminal and `cell` one cell at scale 1, both
+     `{ width, height }` in CSS pixels. A room narrower than MIN_COLUMNS cells still gets
+     MIN_COLUMNS columns, which the page shows scaled down, so the rows are counted at that scale. */
+  function fit(room, cell) {
+    if (!room || !cell) return null;
+    if (!positive(room.width) || !positive(room.height)) return null;
+    if (!positive(cell.width) || !positive(cell.height)) return null;
+    var cols = Math.floor(room.width / cell.width);
+    var scale = 1;
+    if (cols < MIN_COLUMNS) {
+      cols = MIN_COLUMNS;
+      scale = room.width / (MIN_COLUMNS * cell.width);
+    }
+    var rows = Math.floor(room.height / (cell.height * scale));
+    return {
+      cols: Math.min(cols, MAX_CELLS),
+      rows: Math.min(Math.max(rows, MIN_ROWS), MAX_CELLS),
+    };
+  }
+
+  function sameSize(a, b) {
+    return !!a && !!b && a.cols === b.cols && a.rows === b.rows;
+  }
+
+  /* `page.measure()` is the size the page's room holds, or null; `page.current()` the size the
+     terminal has now; `page.send(frame)` sends a frame and says whether it was sent. */
+  function Follower(page, options) {
+    options = options || {};
+    this.page = page;
+    this.settleMs = options.settleMs === undefined ? 250 : options.settleMs;
+    this.blurMs = options.blurMs === undefined ? 1000 : options.blurMs;
+    this.setTimer =
+      options.setTimeout ||
+      function (callback, ms) {
+        return setTimeout(callback, ms);
+      };
+    this.clearTimer =
+      options.clearTimeout ||
+      function (timer) {
+        clearTimeout(timer);
+      };
+    this.isVisible = !!options.visible;
+    this.hasFocus = !!options.focused;
+    this.isConnected = false;
+    /* Set once the first catch-up of the connection has ended; nothing is taken before. */
+    this.caughtUp = false;
+    this.catchingUp = false;
+    this.isResponder = false;
+    /* The size this page has asked for and not been answered about yet, or null. */
+    this.asked = null;
+    this.blurTimer = null;
+    this.settleTimer = null;
+    this.closed = false;
+  }
+
+  Follower.prototype.active = function () {
+    return !this.closed && this.isVisible && this.hasFocus;
+  };
+
+  Follower.prototype.connected = function () {
+    if (this.closed) return;
+    this.isConnected = true;
+    this.caughtUp = false;
+    this.catchingUp = false;
+    this.isResponder = false;
+    this.asked = null;
+  };
+
+  Follower.prototype.disconnected = function () {
+    if (this.closed) return;
+    this.isConnected = false;
+    this.caughtUp = false;
+    this.catchingUp = false;
+    this.isResponder = false;
+    this.asked = null;
+    this.cancelSettle();
+  };
+
+  Follower.prototype.resetApplied = function () {
+    if (this.closed) return;
+    this.catchingUp = true;
+  };
+
+  /* A responder frame outside a catch-up comes from someone else changing the size or the size
+     owner, or answers this page's own request; either way the page does not ask in answer, so two
+     active pages cannot keep taking the size from each other. */
+  Follower.prototype.responderApplied = function (isResponder) {
+    if (this.closed) return;
+    this.isResponder = isResponder;
+    this.asked = null;
+    if (!this.catchingUp) return;
+    this.catchingUp = false;
+    this.caughtUp = true;
+    if (this.active()) this.take();
+  };
+
+  Follower.prototype.visible = function (isVisible) {
+    if (this.closed) return;
+    var wasActive = this.active();
+    this.isVisible = isVisible;
+    this.changed(wasActive);
+  };
+
+  /* A loss of focus is waited out for blurMs: a short one (a menu, a dialog, a click into another
+     window and back) should not hand the size to another viewer and take it back. */
+  Follower.prototype.focused = function (hasFocus) {
+    if (this.closed) return;
+    if (hasFocus) {
+      this.cancelBlur();
+      var wasActive = this.active();
+      this.hasFocus = true;
+      this.changed(wasActive);
+      return;
+    }
+    if (!this.hasFocus || this.blurTimer !== null) return;
+    var self = this;
+    this.blurTimer = this.setTimer(function () {
+      self.blurTimer = null;
+      var wasActive = self.active();
+      self.hasFocus = false;
+      self.changed(wasActive);
+    }, this.blurMs);
+  };
+
+  Follower.prototype.roomChanged = function () {
+    if (this.closed) return;
+    this.cancelSettle();
+    var self = this;
+    this.settleTimer = this.setTimer(function () {
+      self.settleTimer = null;
+      if (self.active() && self.isResponder) self.take();
+    }, this.settleMs);
+  };
+
+  Follower.prototype.used = function () {
+    if (this.active()) this.take();
+  };
+
+  Follower.prototype.close = function () {
+    if (this.closed) return;
+    this.giveUp();
+    this.cancelBlur();
+    this.cancelSettle();
+    this.closed = true;
+    this.page = null;
+  };
+
+  Follower.prototype.changed = function (wasActive) {
+    var isActive = this.active();
+    if (isActive && !wasActive) this.take();
+    else if (!isActive && wasActive) this.giveUp();
+  };
+
+  Follower.prototype.take = function () {
+    if (!this.isConnected || !this.caughtUp) return;
+    var size = this.page.measure();
+    if (!size) return;
+    if (this.isResponder && sameSize(size, this.page.current())) return;
+    if (sameSize(size, this.asked)) return;
+    var sent = this.page.send({
+      type: "fit",
+      cols: size.cols,
+      rows: size.rows,
+    });
+    if (sent) this.asked = { cols: size.cols, rows: size.rows };
+  };
+
+  Follower.prototype.giveUp = function () {
+    if (!this.isResponder && !this.asked) return;
+    if (this.isConnected) this.page.send({ type: "release" });
+    this.isResponder = false;
+    this.asked = null;
+  };
+
+  Follower.prototype.cancelBlur = function () {
+    if (this.blurTimer === null) return;
+    this.clearTimer(this.blurTimer);
+    this.blurTimer = null;
+  };
+
+  Follower.prototype.cancelSettle = function () {
+    if (this.settleTimer === null) return;
+    this.clearTimer(this.settleTimer);
+    this.settleTimer = null;
+  };
+
+  return { MIN_COLUMNS: MIN_COLUMNS, fit: fit, Follower: Follower };
+});
