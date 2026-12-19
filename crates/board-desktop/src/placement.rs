@@ -1,0 +1,110 @@
+//! Placement: opening a terminal command in a window on a new last workspace of the session
+//! output, leaving the desktop as it was.
+
+use std::time::Duration;
+
+use crate::user_manager::UserEnvironment;
+
+pub mod plain;
+
+/// Tells a placement whether the session it opened is up.
+pub trait SessionWatch {
+    /// The session host's process ancestry (its own pid first) once it is up, `None` while it is
+    /// not yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Stopped`] when the watcher found its own reason to stop waiting.
+    fn session_host(&mut self) -> Result<Option<Vec<u32>>, Stopped>;
+}
+
+/// A [`SessionWatch`] that found its own reason to stop, and keeps that reason for itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stopped;
+
+/// What to open.
+#[derive(Debug, Clone, Copy)]
+pub struct Opening<'a> {
+    /// The command line, for a shell, that opens the session in a terminal window.
+    pub command: &'a str,
+    /// The output to open the window on. `None`, or an output that is not connected and
+    /// enabled, means the output that has focus.
+    pub session_output: Option<&'a str>,
+    /// The environment of the user manager, which the desktop's programs run with.
+    pub environment: &'a UserEnvironment,
+}
+
+/// Where the session's window ended up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placed {
+    /// On the new last workspace of the output.
+    OnNewWorkspace { output: String, workspace: String },
+    /// On another workspace than the new one; the window was left there.
+    Elsewhere { output: String, workspace: String },
+    /// The window manager does not place windows, so the session is up but nothing is known
+    /// about its window.
+    Unplaced,
+}
+
+/// Why a window could not be opened. The messages are the details only; whoever reports the
+/// failure puts them in a sentence.
+#[derive(Debug, thiserror::Error)]
+pub enum PlacementError {
+    #[error("{0}")]
+    WindowManager(String),
+    #[error("no output has focus")]
+    NoOutput,
+    #[error("output {output} has no empty workspace at its end")]
+    NoEmptyWorkspace { output: String },
+    #[error("the focus did not move to the new workspace on {output}")]
+    NoFocus { output: String },
+    #[error("{0}")]
+    Spawn(String),
+    #[error("the session's window did not appear")]
+    WindowTimeout,
+    #[error("the session host did not come up")]
+    SessionTimeout,
+    #[error("the session's watcher stopped the wait")]
+    Stopped,
+}
+
+/// Opens a terminal command in a window and waits for the session it starts.
+pub trait Placement: Send + Sync {
+    /// Opens `opening.command` in a window on a new last workspace of the target output, and
+    /// returns with the desktop as it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PlacementError`] saying why the window could not be opened or the session did
+    /// not come up.
+    fn open(
+        &self,
+        opening: &Opening<'_>,
+        watch: &mut dyn SessionWatch,
+    ) -> Result<Placed, PlacementError>;
+}
+
+/// The waits of a placement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timings {
+    /// How long one request to the window manager or the user manager may take.
+    pub request: Duration,
+    /// How long the focus may take to move to the new workspace.
+    pub focus: Duration,
+    /// How long the session's window and its session host may take to appear after the terminal
+    /// command was started.
+    pub appear: Duration,
+    /// How often the windows and the session watch are looked at.
+    pub poll: Duration,
+}
+
+impl Default for Timings {
+    fn default() -> Self {
+        Self {
+            request: Duration::from_secs(5),
+            focus: Duration::from_secs(1),
+            appear: Duration::from_secs(15),
+            poll: Duration::from_millis(50),
+        }
+    }
+}
