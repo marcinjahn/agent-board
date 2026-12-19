@@ -788,6 +788,10 @@
     font-size: 13px;
     color: var(--muted);
   }
+  .control-keys {
+    font-size: 13px;
+    color: var(--muted);
+  }
   .control-actions {
     display: flex;
     flex-wrap: wrap;
@@ -823,6 +827,9 @@
     background: #000;
     overflow: hidden;
     touch-action: none;
+  }
+  .wrap.side-by-side .terminal-frame:focus-within {
+    border-color: var(--accent);
   }
   .terminal-scaled {
     width: max-content;
@@ -1014,6 +1021,7 @@
     <div class="control-live" id="control-live" hidden>
       <div class="control-bar">
         <span class="control-state" id="control-state" role="status"></span>
+        <span class="control-keys" id="control-keys" hidden></span>
         <div class="control-actions" id="control-actions"></div>
       </div>
       <div class="terminal-frame" id="terminal-frame"></div>
@@ -1119,6 +1127,7 @@
       wide: false, // the window is wide enough for the side-by-side layout
       sideBySide: false, // both views of the session are shown
       halfTop: null, // where the terminal half is held, from the window's top
+      terminalFocused: false, // the focus is in the terminal
     };
 
     function $(id) {
@@ -1911,7 +1920,10 @@
       hint.hidden = !text;
       $("control-live").hidden = state !== "live";
       closeTerminal();
-      if (state === "live") S.terminal = openTerminal(sid);
+      if (state === "live") {
+        S.terminal = openTerminal(sid);
+        showTerminalKeys();
+      }
     }
 
     /* ---------- side-by-side layout ---------- */
@@ -1964,7 +1976,34 @@
       var changed = on !== S.sideBySide;
       S.sideBySide = on;
       wrap().classList.toggle("side-by-side", on);
+      if (changed) showTerminalKeys();
       if (placeTerminalHalf() || changed) rescaleTerminalSoon();
+    }
+
+    /* Side by side, the keyboard goes to the terminal only after the `i` key or a click, and the
+       terminal is not a stop of Tab; the hint in the Control bar says which way the focus goes
+       next. */
+    function showTerminalKeys() {
+      var input = S.terminal && S.terminal.term.textarea;
+      if (input) {
+        if (S.sideBySide) input.tabIndex = -1;
+        else input.removeAttribute("tabindex");
+      }
+      var keys = $("control-keys");
+      keys.hidden = !S.sideBySide;
+      keys.replaceChildren();
+      if (S.sideBySide)
+        keys.append(
+          S.terminalFocused
+            ? keyHint(["Alt", "`"], "back to Decisions")
+            : keyHint(["i"], "or click to type here"),
+        );
+    }
+
+    /* The chord that leaves the terminal puts the focus on the Decisions half. */
+    function leaveTerminal(t) {
+      if (rows().length) focusCursor();
+      else t.term.blur();
     }
 
     /* Holds the terminal half below the session tabs, or level with the session header without
@@ -2155,6 +2194,16 @@
         size: null,
       };
       t.term.open(scaled);
+      /* The chord that leaves the terminal reaches xterm.js for every event type of the key; none of
+         them may send anything to the program. */
+      t.term.attachCustomKeyEventHandler(function (e) {
+        if (!S.sideBySide || !PageLayout.leavesTerminal(e)) return true;
+        if (e.type === "keydown") {
+          e.preventDefault();
+          leaveTerminal(t);
+        }
+        return false;
+      });
       t.size = new TerminalSize.Follower(
         {
           measure: function () {
@@ -2217,6 +2266,7 @@
       clearTimeout(t.retryTimer);
       dropTerminalSocket(t);
       t.term.dispose();
+      S.terminalFocused = false;
       $("terminal-frame").replaceChildren();
       $("terminal-frame").style.height = "";
       enableControlInputs(false);
@@ -2835,6 +2885,7 @@
             keyHint(["h", "l"], "switch session"),
             keyHint(["space"], "check or answer"),
             keyHint(["enter"], "open link"),
+            S.sideBySide ? keyHint(["i"], "type in the terminal") : null,
           ),
           h(
             "div",
@@ -3493,6 +3544,12 @@
         case " ":
           if (t === rowEl && activate(rowEl)) e.preventDefault();
           break;
+        case "i":
+          if (S.sideBySide && S.terminal) {
+            e.preventDefault();
+            S.terminal.term.focus();
+          }
+          break;
         case "Enter":
           if (t === rowEl) {
             var anchor = rowEl.querySelector("a[href]");
@@ -4070,6 +4127,14 @@
     buildKeyRow();
     $("terminal-frame").addEventListener("click", function () {
       if (S.terminal) S.terminal.term.focus();
+    });
+    $("terminal-frame").addEventListener("focusin", function () {
+      S.terminalFocused = true;
+      showTerminalKeys();
+    });
+    $("terminal-frame").addEventListener("focusout", function () {
+      S.terminalFocused = false;
+      showTerminalKeys();
     });
     $("terminal-frame").addEventListener("touchstart", startTerminalTouch, { passive: true });
     $("terminal-frame").addEventListener("touchmove", moveTerminalTouch, { passive: false });
