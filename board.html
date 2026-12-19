@@ -33,6 +33,9 @@
     --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
     --terminal-font: var(--mono), "Symbols Nerd Font Mono";
     --control: 40px;
+    --reading-width: 760px;
+    --side-column: 560px;
+    --half-gap: 24px;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
@@ -156,12 +159,30 @@
   .wrap > :not(.tabs) {
     box-sizing: border-box;
     width: 100%;
-    max-width: 760px;
+    max-width: var(--reading-width);
     margin-inline: auto;
   }
   /* The Control view has no reading column: the terminal takes the window's width. */
   .wrap > .control {
     max-width: none;
+  }
+  /* The side-by-side layout: the Decisions half is a narrower column at the left, and the terminal
+     half is held in view beside it while the Decisions half scrolls. */
+  .wrap.side-by-side > :not(.tabs):not(.control) {
+    max-width: var(--side-column);
+    margin-inline: 0;
+  }
+  .wrap.side-by-side > .control {
+    position: fixed;
+    top: var(--half-top);
+    left: calc(var(--pad-left) + var(--side-column) + var(--half-gap));
+    right: var(--pad-right);
+    width: auto;
+    max-width: none;
+    z-index: 4;
+  }
+  .wrap.side-by-side h1 {
+    overflow-wrap: anywhere;
   }
 
   /* Session tabs */
@@ -987,6 +1008,7 @@
       </div>
     </div>
   </div>
+  <main id="app"></main>
   <section class="control" id="control" aria-label="Control view" hidden>
     <p class="goal" id="control-hint" role="status" hidden></p>
     <div class="control-live" id="control-live" hidden>
@@ -1001,7 +1023,6 @@
       </div>
     </div>
   </section>
-  <main id="app"></main>
   <div class="notify" id="notify" hidden></div>
   <p class="reach" id="reach" hidden></p>
   <div class="phone-panel" id="phone-panel" hidden></div>
@@ -1030,6 +1051,7 @@
     var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
     var TERMINAL_SILENT_MS = 60000;
     var TERMINAL_MIN_HEIGHT = 240;
+    var TERMINAL_FONT_SIZE = 13;
     var TERMINAL_TAP_SLOP = 10;
     var KEYS = [
       { label: "Esc", name: "Escape", key: "Escape", code: "Escape", keyCode: 27 },
@@ -1093,6 +1115,10 @@
       stripSid: null,
       renderDeferred: false,
       lastNeedsYou: null,
+      needed: null, // the window width the side-by-side layout needs
+      wide: false, // the window is wide enough for the side-by-side layout
+      sideBySide: false, // both views of the session are shown
+      halfTop: null, // where the terminal half is held, from the window's top
     };
 
     function $(id) {
@@ -1589,14 +1615,18 @@
       var head = $("session");
       var app = $("app");
       var session = S.phase === "ready" ? currentSession() : null;
-      var inControl = !!session && !session.unreadable && S.view === "control";
+      var shown =
+        session && !session.unreadable
+          ? PageLayout.views({ wide: S.wide, state: controlState(session), view: S.view })
+          : { decisions: true, control: false, switcher: false };
       head.replaceChildren();
       app.replaceChildren();
       head.hidden = !session;
-      $("tools").hidden = !session || inControl;
-      app.hidden = inControl;
-      showControl(inControl ? session : null);
-      renderEndControl(inControl ? session : null);
+      $("tools").hidden = !session || !shown.decisions;
+      app.hidden = !shown.decisions;
+      showSideBySide(shown.decisions && shown.control);
+      showControl(shown.control ? session : null);
+      renderEndControl(shown.control ? session : null);
       if (S.phase === "loading") {
         app.append(
           blank(h("p", { class: "empty", text: "Loading sessions…" })),
@@ -1635,8 +1665,8 @@
         append(head, renderUnreadable(session));
         return;
       }
-      append(head, renderHead(session));
-      if (!inControl) {
+      append(head, renderHead(session, shown.switcher));
+      if (shown.decisions) {
         app.append(h("div", { class: "stack" }, renderLists(session)));
         markCursor();
       }
@@ -1779,7 +1809,7 @@
       done: ["ok", "Finished"],
     };
 
-    function renderHead(session) {
+    function renderHead(session, switcher) {
       var state = isEnded(session)
         ? ["", "Session ended"]
         : SESSION_STATE[session.state] || ["", "Idle"];
@@ -1810,12 +1840,14 @@
             text: agoLabel(session.updatedAt, stale),
           }),
         ),
-        h(
-          "div",
-          { class: "views", role: "group", "aria-label": "View" },
-          viewButton(session, "decisions", "Decisions", needsYou(session).length),
-          viewButton(session, "control", "Control", 0),
-        ),
+        switcher
+          ? h(
+              "div",
+              { class: "views", role: "group", "aria-label": "View" },
+              viewButton(session, "decisions", "Decisions", needsYou(session).length),
+              viewButton(session, "control", "Control", 0),
+            )
+          : null,
       ];
     }
 
@@ -1880,6 +1912,80 @@
       $("control-live").hidden = state !== "live";
       closeTerminal();
       if (state === "live") S.terminal = openTerminal(sid);
+    }
+
+    /* ---------- side-by-side layout ---------- */
+
+    var finePointer = matchMedia("(pointer: fine)");
+
+    function wrap() {
+      return document.querySelector(".wrap");
+    }
+
+    /* Works out from the page's own measures whether the window has room for the side-by-side
+       layout, and renders the page again when that changes. */
+    function updateLayout() {
+      var padding = getComputedStyle(wrap());
+      var frame = getComputedStyle($("terminal-frame"));
+      S.needed = PageLayout.sideBySideWidth({
+        padLeft: parseFloat(padding.paddingLeft),
+        padRight: parseFloat(padding.paddingRight),
+        column: parseFloat(cssValue("--side-column")),
+        gap: parseFloat(cssValue("--half-gap")),
+        frameBorders: parseFloat(frame.borderLeftWidth) + parseFloat(frame.borderRightWidth),
+        cellWidth: cellWidth(TERMINAL_FONT_SIZE, cssValue("--terminal-font")),
+        scrollbar: scrollbarWidth(),
+      });
+      var wide = PageLayout.wide({
+        windowWidth: window.innerWidth,
+        needed: S.needed,
+        finePointer: finePointer.matches,
+      });
+      if (wide !== S.wide) {
+        S.wide = wide;
+        render();
+      } else if (placeTerminalHalf()) {
+        rescaleTerminalSoon();
+      }
+    }
+
+    /* The width of a classic scrollbar, 0 where scrollbars overlay the page. */
+    function scrollbarWidth() {
+      var probe = h("div", {
+        style: "position: absolute; top: -100px; width: 100px; height: 50px; overflow: scroll",
+      });
+      document.body.append(probe);
+      var width = probe.offsetWidth - probe.clientWidth;
+      probe.remove();
+      return width;
+    }
+
+    function showSideBySide(on) {
+      var changed = on !== S.sideBySide;
+      S.sideBySide = on;
+      wrap().classList.toggle("side-by-side", on);
+      if (placeTerminalHalf() || changed) rescaleTerminalSoon();
+    }
+
+    /* Holds the terminal half below the session tabs, or level with the session header without
+       them. The tabs are measured where they sit at the top of the page, not where they stick
+       once it scrolls, which the body's margin sets apart, so the place does not depend on the
+       scrolling. Says whether the place changed. */
+    function placeTerminalHalf() {
+      if (!S.sideBySide) return false;
+      var page = wrap();
+      var tabs = $("tabs");
+      var top =
+        page.getBoundingClientRect().top +
+        window.scrollY +
+        parseFloat(getComputedStyle(page).paddingTop) +
+        (tabs.hidden
+          ? parseFloat(getComputedStyle($("session")).paddingTop)
+          : tabs.getBoundingClientRect().height + parseFloat(cssValue("--half-gap")));
+      if (top === S.halfTop) return false;
+      S.halfTop = top;
+      page.style.setProperty("--half-top", top + "px");
+      return true;
     }
 
     /* ---------- End session control ---------- */
@@ -2034,7 +2140,7 @@
           vtExtensions: { kittyKeyboard: true },
           scrollback: 5000,
           fontFamily: cssValue("--terminal-font"),
-          fontSize: 13,
+          fontSize: TERMINAL_FONT_SIZE,
           cursorBlink: false,
         }),
         scaled: scaled,
@@ -2049,16 +2155,12 @@
         size: null,
       };
       t.term.open(scaled);
-      /* xterm.js sizes its cells from this measurement, so the width of a character does not depend
-         on how many columns the terminal has, as screen.offsetWidth / cols does after rounding. */
-      var characters = document.createElement("canvas").getContext("2d");
       t.size = new TerminalSize.Follower(
         {
           measure: function () {
             var screen = t.term.element.querySelector(".xterm-screen");
-            characters.font = t.term.options.fontSize + "px " + t.term.options.fontFamily;
             var cell = {
-              width: characters.measureText("W").width,
+              width: cellWidth(t.term.options.fontSize, t.term.options.fontFamily),
               height: screen.offsetHeight / t.term.rows,
             };
             return cell.width && cell.height ? TerminalSize.fit(terminalRoom(), cell) : null;
@@ -2120,6 +2222,16 @@
       enableControlInputs(false);
       $("message-text").value = "";
       $("message-text").style.height = "";
+    }
+
+    var characters = document.createElement("canvas").getContext("2d");
+
+    /* The unrounded width of one terminal cell. xterm.js sizes its cells from this measurement, so
+       the width of a character does not depend on how many columns the terminal has, as
+       screen.offsetWidth / cols does after rounding. */
+    function cellWidth(fontSize, fontFamily) {
+      characters.font = fontSize + "px " + fontFamily;
+      return characters.measureText("W").width;
     }
 
     function cssValue(name) {
@@ -2401,11 +2513,14 @@
       var borders = frame.offsetHeight - frame.clientHeight;
       var padding = parseFloat(getComputedStyle(frame).paddingBottom);
       var viewport = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      /* The terminal half of the side-by-side layout is fixed to the window, so its place on
+         screen is its place; otherwise the frame's place in the page, however far it is scrolled. */
+      var top = S.sideBySide ? box.top : box.top + window.scrollY;
       return {
         width: frame.clientWidth,
         height: Math.max(
           TERMINAL_MIN_HEIGHT,
-          Math.floor(viewport - (box.top + window.scrollY) - below - borders - padding - 16),
+          Math.floor(viewport - top - below - borders - padding - 16),
         ),
       };
     }
@@ -3982,6 +4097,15 @@
         S.terminal.size.roomChanged();
       });
     }
+    window.addEventListener("resize", updateLayout);
+    finePointer.addEventListener("change", updateLayout);
+    if (document.fonts) {
+      document.fonts.ready.then(updateLayout);
+      document.fonts.addEventListener("loadingdone", updateLayout);
+    }
+    new ResizeObserver(function () {
+      if (placeTerminalHalf()) rescaleTerminalSoon();
+    }).observe($("tabs"));
     window.addEventListener("resize", rescaleTerminalSoon);
     if (window.visualViewport) window.visualViewport.addEventListener("resize", rescaleTerminalSoon);
     if (document.fonts) document.fonts.ready.then(rescaleTerminalSoon);
@@ -3994,6 +4118,7 @@
     window.addEventListener("online", wakeTerminal);
 
     render();
+    updateLayout();
     showNotificationControl();
     poll();
     loadAddresses();
