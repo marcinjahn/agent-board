@@ -10,6 +10,8 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `SKILL.md`: the `board` skill, which tells agents how to use the board.
 - `CLAUDE.md`: notes for agents changing the board's code.
 - `board.html`: the page the server serves.
+- `terminal-queue.js`: the page's ordered queue of the terminal WebSocket's frames, served beside
+  the page and loaded before the page's own script.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
 - `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
   `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
@@ -36,7 +38,9 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `scripts/bootstrap-manifest`: prints the checksums of the first commit's files, which `install`
   compares the skill directory against.
 - `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
-  starts the board with `bin/session-board serve`. Every board test is in Rust.
+  starts the board with `bin/session-board serve`. Every board test is in Rust, except the page's.
+- `tests/page/`: the Node tests of page logic that lives outside `board.html`, run against the
+  vendored xterm.js itself.
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -49,6 +53,7 @@ On the host:
 - `setsid`, which the board uses to start lifelines detached.
 - `jj`, for the update procedure below.
 - Python 3, only for the tests of skills that use the Python fixture (`deploy-watch`).
+- Node, only for the page's test (`tests/page/`). It needs no package and no `npm install`.
 
 ## Building
 
@@ -649,11 +654,15 @@ with it. Go back to the previous Rust release instead.
 
 ```sh
 cargo nextest run --workspace
+node --test tests/page/terminal-queue.test.js
 ```
 
-Every test runs its own server on a free port with a temporary state directory and home, so none
+Every Rust test runs its own server on a free port with a temporary state directory and home, so none
 touches a running board. No test runs the real `systemctl`; they use a stand-in service named
 `board-test.service`.
+
+The Node test runs the page's terminal queue against the vendored xterm.js, with no server and no
+browser; it needs Node and nothing installed.
 
 ## Security
 
