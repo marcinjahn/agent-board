@@ -38,45 +38,46 @@ impl Registration {
 }
 
 /// Links the session to the session host whose program it runs under, or unlinks it when it runs
-/// under none. The session hosts are asked before the board lock is taken, as they may take a
-/// while to answer.
+/// under none. A nested run on the host is answered as not controllable and changes nothing. The
+/// session hosts are asked before the board lock is taken, as they may take a while to answer.
 pub(crate) async fn register(app: Arc<AppState>, sid: Id, body: &Fields) -> Result<Value, Error> {
     let registration = Registration::from_request(body)?;
     let session_host = session_hosts::find(&app.config, registration.host_pid).await?;
+    if session_host
+        .as_ref()
+        .is_some_and(|info| is_nested_run(info, registration.host_pid))
+    {
+        return Ok(json!({"controllable": false}));
+    }
     let controllable = session_host.is_some();
     app.with_lock(move |locked| match session_host {
-        Some(info) => {
-            let releases = releases_replaced(&info, registration.host_pid);
-            link(
-                locked,
-                &sid,
-                &Link {
-                    name: info.name,
-                    program_pid: info.program_pid,
-                    location: info.location.to_string(),
-                    cwd: registration.cwd,
-                },
-                releases,
-            )
-        }
+        Some(info) => link(
+            locked,
+            &sid,
+            &Link {
+                name: info.name,
+                program_pid: info.program_pid,
+                location: info.location.to_string(),
+                cwd: registration.cwd,
+            },
+        ),
         None => unlink(locked, &sid),
     })
     .await?;
     Ok(json!({"controllable": controllable}))
 }
 
-/// Whether a report releases the session ids that lose the link. On the host, a process under
-/// the program, such as a nested `claude`, may report while the program's own session still
-/// runs; in a cage every report carries the wrapper's process id, so a nested one cannot be
-/// told apart.
-fn releases_replaced(session_host: &SessionInfo, host_pid: u32) -> bool {
-    session_host.location != SessionLocation::Host || host_pid == session_host.program_pid
+/// Whether a report comes from a `claude` the session started itself, such as `claude -p` from its
+/// Bash tool. Only on the host can that be told: there the hook reports the nearest `claude`, so
+/// any pid but the program's is a nested one. In a cage every report carries the wrapper's pid.
+fn is_nested_run(session_host: &SessionInfo, host_pid: u32) -> bool {
+    session_host.location == SessionLocation::Host && host_pid != session_host.program_pid
 }
 
 /// Links the session's board, created if there is none, and takes the link from every other
 /// board, since a session host runs one session at a time. The boards that lose the link are
-/// released when `releases` is true.
-fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link, releases: bool) -> Result<(), Error> {
+/// released.
+fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<(), Error> {
     let mut board = match locked.load(sid) {
         Ok(board) => board,
         Err(LoadError::NoBoard { .. }) => new_board(),
@@ -93,9 +94,7 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link, releases: bool) -> Resul
             other_board.remove_link();
             locked.store().touch(&mut other_board)?;
             locked.save(&other, &other_board)?;
-            if releases {
-                release(locked, &other, &other_board);
-            }
+            release(locked, &other, &other_board);
         }
     }
     if board.link().as_ref() != Some(link) {
@@ -154,17 +153,17 @@ mod tests {
     }
 
     #[test]
-    fn only_the_programs_own_process_releases_on_the_host() {
+    fn on_the_host_a_report_from_under_the_program_is_a_nested_run() {
         let on_host = session_host(SessionLocation::Host, 5000);
-        assert!(releases_replaced(&on_host, 5000));
-        assert!(!releases_replaced(&on_host, 5001));
+        assert!(is_nested_run(&on_host, 5001));
+        assert!(!is_nested_run(&on_host, 5000));
     }
 
     #[test]
-    fn every_report_releases_in_a_cage() {
+    fn in_a_cage_no_report_is_a_nested_run() {
         let in_cage = session_host(SessionLocation::Cage, 5000);
-        assert!(releases_replaced(&in_cage, 5001));
-        assert!(releases_replaced(&in_cage, 5000));
+        assert!(!is_nested_run(&in_cage, 5000));
+        assert!(!is_nested_run(&in_cage, 5001));
     }
 
     #[test]

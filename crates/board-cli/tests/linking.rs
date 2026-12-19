@@ -7,6 +7,7 @@
 mod common;
 mod pty;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -174,6 +175,16 @@ impl World {
             "{sid} still has its lifeline file"
         );
         lifeline.wait_until_exited();
+    }
+
+    /// The ids of both lists of the poll.
+    fn poll_ids(&self) -> BTreeSet<String> {
+        let poll = self.linked.board.api("GET", "board", None);
+        ["sessions", "unreadable"]
+            .into_iter()
+            .flat_map(|list| poll[list].as_array().expect("a list").clone())
+            .map(|entry| entry["id"].as_str().expect("an id").to_owned())
+            .collect()
     }
 
     fn assert_not_in_poll(&self, sid: &str) {
@@ -485,32 +496,75 @@ fn a_link_move_releases_only_the_session_id_that_loses_the_link() {
 }
 
 #[test]
-fn a_report_from_under_the_program_on_the_host_moves_the_link_and_releases_nothing() {
+fn a_nested_run_on_the_host_changes_nothing() {
     let world = world();
     let session = world.start("api", Location::Host);
     let program_pid = session.program_pid();
+    let descendant_pid = session.descendant_pid();
     world.register(FIRST, &program_pid.to_string());
     let mut first = world.hold_lifeline(FIRST);
-    let first_before = world.board_file(FIRST);
+    let first_before = world.board_text(FIRST);
+    let ids_before = world.poll_ids();
 
-    world.register(SECOND, &session.descendant_pid().to_string());
+    let reply = world.linked.board.api(
+        "POST",
+        &format!("sessions/{SECOND}/registration"),
+        Some(&json!({"hostPid": descendant_pid, "cwd": REPORTED_CWD})),
+    );
+    assert_eq!(reply, json!({"controllable": false}));
+    world.register(SECOND, &descendant_pid.to_string());
 
-    world.assert_linked(SECOND, "api", program_pid, Location::Host, REPORTED_CWD);
-    world.assert_only_link_and_seq_changed(FIRST, &first_before);
-    world.assert_not_linked(FIRST);
+    assert_eq!(world.board_text(FIRST), first_before);
+    world.assert_linked(FIRST, "api", program_pid, Location::Host, REPORTED_CWD);
     world.assert_live(FIRST, &mut first);
-    let first_after = world.board_text(FIRST);
-
-    world.register(THIRD, &program_pid.to_string());
-
-    world.assert_linked(THIRD, "api", program_pid, Location::Host, REPORTED_CWD);
     assert!(
         !world.linked.board.board_file(SECOND).exists(),
-        "the board of {SECOND} is still there"
+        "the board of {SECOND} is there"
     );
-    assert_eq!(world.board_text(FIRST), first_after);
-    world.assert_live(FIRST, &mut first);
+    world.assert_not_in_poll(SECOND);
+    assert_eq!(world.poll_ids(), ids_before);
     session.end();
+}
+
+fn assert_a_nested_run_on_the_host_leaves_its_own_board_as_it_is(
+    prepare_second: impl Fn(&World, &Launched),
+) {
+    let world = world();
+    let api = world.start("api", Location::Host);
+    let web = world.start("web", Location::Host);
+    let api_pid = api.program_pid();
+    world.register(FIRST, &api_pid.to_string());
+    prepare_second(&world, &web);
+    let first_before = world.board_text(FIRST);
+    let second_before = world.board_text(SECOND);
+
+    world.register(SECOND, &api.descendant_pid().to_string());
+
+    assert_eq!(world.board_text(FIRST), first_before);
+    assert_eq!(world.board_text(SECOND), second_before);
+    world.assert_linked(FIRST, "api", api_pid, Location::Host, REPORTED_CWD);
+    api.end();
+    web.end();
+}
+
+#[test]
+fn a_nested_run_on_the_host_leaves_its_own_board_as_it_is() {
+    assert_a_nested_run_on_the_host_leaves_its_own_board_as_it_is(|world, _| {
+        world
+            .linked
+            .board
+            .session(SECOND, &json!({"title": "nested"}));
+        world.assert_not_linked(SECOND);
+    });
+}
+
+#[test]
+fn a_nested_run_on_the_host_leaves_the_link_of_its_own_board_as_it_is() {
+    assert_a_nested_run_on_the_host_leaves_its_own_board_as_it_is(|world, web| {
+        let web_pid = web.program_pid();
+        world.register(SECOND, &web_pid.to_string());
+        world.assert_linked(SECOND, "web", web_pid, Location::Host, REPORTED_CWD);
+    });
 }
 
 #[test]
