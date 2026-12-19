@@ -9,7 +9,10 @@ mod pty;
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
 
+use board_core::json::to_file_text;
+use board_core::store::Store;
 use common::Output;
 use pty::{LinkedWorld, Location, PATIENCE, Running, Terminal, path_arg, report_dir, wait_until};
 use serde_json::{Value, json};
@@ -18,6 +21,7 @@ use tempfile::TempDir;
 const FIRST: &str = "7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f";
 const SECOND: &str = "2b9a6d10-5c3e-4f71-a8d2-6e4b0c9f1a35";
 const THIRD: &str = "c0ffee00-1234-4abc-9def-0123456789ab";
+const FOURTH: &str = "5e8c4b72-91a3-4d06-b7f5-3a2c8d1e6f90";
 const REPORTED_CWD: &str = "/home/user/code/api";
 
 /// The program of every session host: it records its process id, its working directory and the
@@ -104,6 +108,99 @@ impl World {
         serde_json::from_str(&text).expect("a JSON board file")
     }
 
+    fn board_text(&self, sid: &str) -> Vec<u8> {
+        fs::read(self.linked.board.board_file(sid)).expect("the board file")
+    }
+
+    fn lifeline_file(&self, sid: &str) -> PathBuf {
+        Store::new(self.linked.board.state()).lifeline_file(sid)
+    }
+
+    /// Starts a lifeline for `sid` that follows a process of the test's own, and waits until it
+    /// holds the session live.
+    fn hold_lifeline(&self, sid: &str) -> HeldLifeline {
+        let mut followed = Command::new("sleep")
+            .arg("300")
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("sleep runs");
+        let lifeline = self
+            .linked
+            .board
+            .command(&["lifeline", sid, &followed.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|error| {
+                let _ = followed.kill();
+                let _ = followed.wait();
+                panic!("the lifeline did not start: {error}");
+            });
+        let held = HeldLifeline { followed, lifeline };
+        let store = Store::new(self.linked.board.state());
+        wait_until(
+            || store.is_live(sid).unwrap_or(false),
+            PATIENCE,
+            &format!("the lifeline of {sid} to hold it live"),
+        );
+        held
+    }
+
+    fn assert_live(&self, sid: &str, lifeline: &mut HeldLifeline) {
+        lifeline.assert_running();
+        assert!(
+            self.lifeline_file(sid).exists(),
+            "{sid} has no lifeline file"
+        );
+        let view = self.linked.board.show(sid);
+        assert_eq!(view["live"], true, "{view}");
+    }
+
+    /// Checks that the session was released and its board was bare: nothing of it is left.
+    fn assert_released(&self, sid: &str, lifeline: &mut HeldLifeline) {
+        assert!(
+            !self.linked.board.board_file(sid).exists(),
+            "the board of {sid} is still there"
+        );
+        self.assert_lifeline_ended(sid, lifeline);
+        self.assert_not_in_poll(sid);
+    }
+
+    fn assert_lifeline_ended(&self, sid: &str, lifeline: &mut HeldLifeline) {
+        assert!(
+            !self.lifeline_file(sid).exists(),
+            "{sid} still has its lifeline file"
+        );
+        lifeline.wait_until_exited();
+    }
+
+    fn assert_not_in_poll(&self, sid: &str) {
+        let poll = self.linked.board.api("GET", "board", None);
+        for list in ["sessions", "unreadable"] {
+            let entries = poll[list].as_array().expect("a list");
+            assert!(
+                entries.iter().all(|entry| entry["id"] != sid),
+                "{sid} is in the {list} of the poll: {poll}"
+            );
+        }
+    }
+
+    /// Checks that the board of `sid` is what it was in `before` but for its link and its seq.
+    fn assert_only_link_and_seq_changed(&self, sid: &str, before: &Value) {
+        let after = self.board_file(sid);
+        let mut expected = before.clone();
+        expected
+            .as_object_mut()
+            .expect("a board object")
+            .remove("link");
+        expected["seq"] = after["seq"].clone();
+        assert_eq!(
+            String::from_utf8(self.board_text(sid)).expect("UTF-8 board file"),
+            to_file_text(&expected)
+        );
+    }
+
     fn registry_file(&self, sid: &str) -> PathBuf {
         self.linked
             .board
@@ -144,6 +241,42 @@ impl World {
         assert_eq!(view["controllable"], false, "{view}");
         assert!(view.get("location").is_none(), "{view}");
         assert!(view.get("cwd").is_none(), "{view}");
+    }
+}
+
+/// A lifeline of the board for a session, following a process that only this test ends. Both
+/// processes end with the value.
+struct HeldLifeline {
+    followed: Child,
+    lifeline: Child,
+}
+
+impl HeldLifeline {
+    fn assert_running(&mut self) {
+        let status = self.lifeline.try_wait().expect("the lifeline is polled");
+        assert!(status.is_none(), "the lifeline exited: {status:?}");
+    }
+
+    fn wait_until_exited(&mut self) {
+        wait_until(
+            || {
+                self.lifeline
+                    .try_wait()
+                    .expect("the lifeline is polled")
+                    .is_some()
+            },
+            PATIENCE,
+            "the lifeline to exit",
+        );
+    }
+}
+
+impl Drop for HeldLifeline {
+    fn drop(&mut self) {
+        for child in [&mut self.lifeline, &mut self.followed] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -240,22 +373,190 @@ fn a_cage_session_is_linked_from_the_pid_of_a_descendant_of_its_program() {
 }
 
 #[test]
-fn a_new_session_id_for_the_same_session_host_moves_the_link() {
+fn a_new_session_id_for_the_same_session_host_moves_the_link_and_releases_the_old_one() {
     let world = world();
     let session = world.start("api", Location::Host);
     let program_pid = session.program_pid();
     let host_pid = program_pid.to_string();
     world.register(FIRST, &host_pid);
+    let mut lifeline = world.hold_lifeline(FIRST);
 
     world.register(SECOND, &host_pid);
 
-    world.assert_not_linked(FIRST);
     world.assert_linked(SECOND, "api", program_pid, Location::Host, REPORTED_CWD);
-    let linked = fs::read(world.linked.board.board_file(SECOND)).expect("the board file");
+    world.assert_released(FIRST, &mut lifeline);
+    let linked = world.board_text(SECOND);
     world.register(SECOND, &host_pid);
-    assert_eq!(
-        fs::read(world.linked.board.board_file(SECOND)).expect("the board file"),
-        linked
+    assert_eq!(world.board_text(SECOND), linked);
+    session.end();
+}
+
+fn assert_an_old_session_id_with_content_is_kept_as_ended(give_content: impl Fn(&common::Board)) {
+    let world = world();
+    let session = world.start("api", Location::Host);
+    let host_pid = session.program_pid().to_string();
+    world.register(FIRST, &host_pid);
+    give_content(&world.linked.board);
+    let mut lifeline = world.hold_lifeline(FIRST);
+    world.assert_live(FIRST, &mut lifeline);
+    let before = world.board_file(FIRST);
+
+    world.register(SECOND, &host_pid);
+
+    world.assert_only_link_and_seq_changed(FIRST, &before);
+    world.assert_not_linked(FIRST);
+    world.assert_lifeline_ended(FIRST, &mut lifeline);
+    let view = world.linked.board.show(FIRST);
+    assert_eq!(view["live"], false, "{view}");
+    assert_eq!(view["controllable"], false, "{view}");
+    let poll = world.linked.board.api("GET", "board", None);
+    let entry = poll["sessions"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|entry| entry["id"] == FIRST)
+        .unwrap_or_else(|| panic!("{FIRST} is not on the page: {poll}"));
+    assert_eq!(entry["live"], false, "{entry}");
+    session.end();
+}
+
+#[test]
+fn an_old_session_id_with_a_title_is_kept_as_ended() {
+    assert_an_old_session_id_with_content_is_kept_as_ended(|board| {
+        board.session(FIRST, &json!({"title": "Work"}));
+    });
+}
+
+#[test]
+fn an_old_session_id_with_an_item_is_kept_as_ended() {
+    assert_an_old_session_id_with_content_is_kept_as_ended(|board| {
+        board.item(
+            FIRST,
+            "todo",
+            &json!({"kind": "action", "status": "open", "title": "T"}),
+        );
+    });
+}
+
+#[test]
+fn a_link_move_releases_only_the_session_id_that_loses_the_link() {
+    let world = world();
+    let api = world.start("api", Location::Host);
+    let web = world.start("web", Location::Host);
+    let api_pid = api.program_pid();
+    world.register(FIRST, &api_pid.to_string());
+    let mut first = world.hold_lifeline(FIRST);
+    world.register(THIRD, &web.program_pid().to_string());
+    let mut third = world.hold_lifeline(THIRD);
+    world
+        .linked
+        .board
+        .session(FOURTH, &json!({"title": "elsewhere"}));
+    let mut fourth = world.hold_lifeline(FOURTH);
+    world
+        .linked
+        .board
+        .session(SECOND, &json!({"title": "next"}));
+    let mut second = world.hold_lifeline(SECOND);
+    let third_before = world.board_text(THIRD);
+    let fourth_before = world.board_text(FOURTH);
+    let second_before = world.board_file(SECOND);
+
+    world.register(SECOND, &api_pid.to_string());
+
+    assert_eq!(world.board_text(THIRD), third_before);
+    assert_eq!(world.board_text(FOURTH), fourth_before);
+    world.assert_live(THIRD, &mut third);
+    world.assert_live(FOURTH, &mut fourth);
+    let mut expected = second_before;
+    expected["link"] = json!({
+        "name": "api",
+        "programPid": api_pid,
+        "location": Location::Host.text(),
+        "cwd": REPORTED_CWD,
+    });
+    expected["seq"] = world.board_file(SECOND)["seq"].clone();
+    assert_eq!(world.board_file(SECOND), expected);
+    world.assert_live(SECOND, &mut second);
+    world.assert_released(FIRST, &mut first);
+    api.end();
+    web.end();
+}
+
+#[test]
+fn a_report_from_under_the_program_on_the_host_moves_the_link_and_releases_nothing() {
+    let world = world();
+    let session = world.start("api", Location::Host);
+    let program_pid = session.program_pid();
+    world.register(FIRST, &program_pid.to_string());
+    let mut first = world.hold_lifeline(FIRST);
+    let first_before = world.board_file(FIRST);
+
+    world.register(SECOND, &session.descendant_pid().to_string());
+
+    world.assert_linked(SECOND, "api", program_pid, Location::Host, REPORTED_CWD);
+    world.assert_only_link_and_seq_changed(FIRST, &first_before);
+    world.assert_not_linked(FIRST);
+    world.assert_live(FIRST, &mut first);
+    let first_after = world.board_text(FIRST);
+
+    world.register(THIRD, &program_pid.to_string());
+
+    world.assert_linked(THIRD, "api", program_pid, Location::Host, REPORTED_CWD);
+    assert!(
+        !world.linked.board.board_file(SECOND).exists(),
+        "the board of {SECOND} is still there"
+    );
+    assert_eq!(world.board_text(FIRST), first_after);
+    world.assert_live(FIRST, &mut first);
+    session.end();
+}
+
+#[test]
+fn in_a_cage_a_report_from_under_the_program_releases_the_old_session_id() {
+    let world = world();
+    let session = world.start("api", Location::Cage);
+    let program_pid = session.program_pid();
+    let host_pid = session.descendant_pid().to_string();
+    world.register(FIRST, &host_pid);
+    let mut lifeline = world.hold_lifeline(FIRST);
+
+    world.register(SECOND, &host_pid);
+
+    world.assert_linked(SECOND, "api", program_pid, Location::Cage, REPORTED_CWD);
+    world.assert_released(FIRST, &mut lifeline);
+    session.end();
+}
+
+#[test]
+fn a_release_that_fails_is_logged_and_the_link_still_moves() {
+    let world = world();
+    let session = world.start("api", Location::Host);
+    let program_pid = session.program_pid();
+    let host_pid = program_pid.to_string();
+    world.register(FIRST, &host_pid);
+    world.linked.board.session(FIRST, &json!({"title": "Work"}));
+    let stuck = world.lifeline_file(FIRST);
+    fs::create_dir_all(&stuck).expect("a directory in place of the lifeline file");
+    fs::write(stuck.join("keep"), "").expect("a file that keeps the directory");
+
+    world.register(SECOND, &host_pid);
+
+    world.assert_linked(SECOND, "api", program_pid, Location::Host, REPORTED_CWD);
+    assert!(
+        world.board_file(FIRST).get("link").is_none(),
+        "{FIRST} holds a link"
+    );
+    wait_until(
+        || {
+            world
+                .linked
+                .board
+                .server_log()
+                .contains(&format!("cannot release session {FIRST}"))
+        },
+        PATIENCE,
+        "the server to log the failed release",
     );
     session.end();
 }
@@ -300,10 +601,12 @@ fn a_session_that_stops_running_under_its_session_host_is_unlinked() {
         Location::Host,
         REPORTED_CWD,
     );
+    let mut lifeline = world.hold_lifeline(FIRST);
 
     world.register(FIRST, &std::process::id().to_string());
 
     world.assert_not_linked(FIRST);
+    world.assert_live(FIRST, &mut lifeline);
     session.end();
 }
 
@@ -346,7 +649,10 @@ fn links_survive_a_server_restart_and_new_ones_are_made_after_it() {
     world.register(SECOND, &second_pid.to_string());
     world.assert_linked(SECOND, "web", second_pid, Location::Cage, REPORTED_CWD);
     world.register(THIRD, &first_pid.to_string());
-    world.assert_not_linked(FIRST);
+    assert!(
+        !world.linked.board.board_file(FIRST).exists(),
+        "the board of {FIRST} is still there"
+    );
     world.assert_linked(THIRD, "api", first_pid, Location::Host, REPORTED_CWD);
     world.assert_linked(SECOND, "web", second_pid, Location::Cage, REPORTED_CWD);
     first.end();
