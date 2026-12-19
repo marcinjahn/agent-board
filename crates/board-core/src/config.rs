@@ -30,12 +30,20 @@ const REMIND_AFTER_SECONDS: &str = "SESSION_BOARD_REMIND_AFTER_SECONDS";
 const LISTEN_ADDRESSES: &str = "SESSION_BOARD_LISTEN_ADDRESSES";
 const HOST_NAMES: &str = "SESSION_BOARD_HOST_NAMES";
 const ALLOW_PUBLIC_ADDRESSES: &str = "SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES";
+const TERMINAL: &str = "SESSION_BOARD_TERMINAL";
+const WINDOW_MANAGER: &str = "SESSION_BOARD_WINDOW_MANAGER";
+const SESSION_OUTPUT: &str = "SESSION_BOARD_SESSION_OUTPUT";
+const CAGE_WORK_ROOTS: &str = "SESSION_BOARD_CAGE_WORK_ROOTS";
 
 const DEFAULT_PORT: u16 = 7433;
 const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
 const DEFAULT_REDELIVER_AFTER: Duration = Duration::from_secs(300);
 const DEFAULT_UNWATCHED_AFTER: Duration = Duration::from_secs(60);
 const DEFAULT_REMIND_AFTER: Duration = Duration::from_secs(180);
+const DEFAULT_TERMINAL: &str = "alacritty -e";
+/// The directories under the home directory where a cage runs a session without mounting its
+/// directory; the cage's own list.
+const DEFAULT_CAGE_WORK_ROOTS: [&str; 4] = ["code", "code-private", "triage-issues", "tmp"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -61,6 +69,16 @@ pub enum ConfigError {
     },
     #[error("{variable} must be 1, true or yes to switch it on, or 0, false or no, got {value:?}")]
     InvalidSwitch {
+        variable: &'static str,
+        value: String,
+    },
+    #[error("{variable} must be umbriel or plain, got {value:?}")]
+    InvalidWindowManager {
+        variable: &'static str,
+        value: String,
+    },
+    #[error("{variable} must list absolute directories, got {value:?}")]
+    InvalidWorkRoot {
         variable: &'static str,
         value: String,
     },
@@ -148,6 +166,87 @@ pub struct Config {
     /// The server's own `PATH`, where `podman` is looked up for the forced stage of ending a cage
     /// session; `None` when it is not set.
     pub search_path: Option<OsString>,
+    /// How sessions are started from the page.
+    pub start: StartSettings,
+}
+
+/// How a window manager integration places the window of a session started from the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowManager {
+    /// The window opens on a new last workspace, through umbriel.
+    Umbriel,
+    /// The window opens wherever the desktop puts it.
+    Plain,
+}
+
+impl WindowManager {
+    /// The name the setting and the page use for this integration.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Umbriel => "umbriel",
+            Self::Plain => "plain",
+        }
+    }
+}
+
+/// The settings for starting sessions from the page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartSettings {
+    /// The terminal command: a command line to which the launcher's words are appended, each
+    /// quoted for the shell.
+    pub terminal: String,
+    /// The window-manager integration; `None` leaves the choice to the desktop's environment.
+    pub window_manager: Option<WindowManager>,
+    /// The output the session's window opens on; `None` means the output that has focus.
+    pub session_output: Option<String>,
+    /// The directories where a cage runs a session without mounting its directory.
+    pub cage_work_roots: Vec<PathBuf>,
+    /// The home directory, if known.
+    pub home: Option<PathBuf>,
+}
+
+impl StartSettings {
+    /// The settings when nothing is set. `home` places the default work roots.
+    #[must_use]
+    pub fn defaults(home: Option<&Path>) -> Self {
+        Self {
+            terminal: DEFAULT_TERMINAL.to_owned(),
+            window_manager: None,
+            session_output: None,
+            cage_work_roots: home.map_or_else(Vec::new, |home| {
+                DEFAULT_CAGE_WORK_ROOTS
+                    .iter()
+                    .map(|root| home.join(root))
+                    .collect()
+            }),
+            home: home.map(Path::to_owned),
+        }
+    }
+
+    fn from_lookup(
+        lookup: impl Fn(&str) -> Option<String>,
+        home: Option<&Path>,
+    ) -> Result<Self, ConfigError> {
+        let trimmed = |name| {
+            lookup(name)
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        };
+        let defaults = Self::defaults(home);
+        Ok(Self {
+            terminal: trimmed(TERMINAL).unwrap_or(defaults.terminal),
+            window_manager: lookup(WINDOW_MANAGER)
+                .map(parse_window_manager)
+                .transpose()?,
+            session_output: trimmed(SESSION_OUTPUT),
+            cage_work_roots: match trimmed(CAGE_WORK_ROOTS) {
+                Some(value) => parse_work_roots(&value, home)?,
+                None => defaults.cage_work_roots,
+            },
+            home: defaults.home,
+        })
+    }
 }
 
 impl Config {
@@ -222,6 +321,7 @@ impl Config {
             .allow_public_addresses(allow_public_addresses),
             search_path: lookup(SEARCH_PATH).map(OsString::from),
             control_sockets: control_socket_directory(lookup),
+            start: StartSettings::from_lookup(lookup, home)?,
         })
     }
 }
@@ -293,6 +393,38 @@ fn entries(value: &str) -> impl Iterator<Item = &str> {
     value
         .split(|character: char| character == ',' || character.is_whitespace())
         .filter(|entry| !entry.is_empty())
+}
+
+fn parse_window_manager(value: String) -> Result<WindowManager, ConfigError> {
+    match value.as_str() {
+        "umbriel" => Ok(WindowManager::Umbriel),
+        "plain" => Ok(WindowManager::Plain),
+        _ => Err(ConfigError::InvalidWindowManager {
+            variable: WINDOW_MANAGER,
+            value,
+        }),
+    }
+}
+
+/// Reads the cage's work roots, expanding `~` and `~/...` with the home directory. Every root
+/// must come out absolute.
+fn parse_work_roots(value: &str, home: Option<&Path>) -> Result<Vec<PathBuf>, ConfigError> {
+    entries(value)
+        .map(|entry| {
+            let root = match entry.strip_prefix('~') {
+                Some("") => home.map(Path::to_owned),
+                Some(rest) => rest
+                    .strip_prefix('/')
+                    .and_then(|rest| home.map(|home| home.join(rest))),
+                None => Some(PathBuf::from(entry)),
+            };
+            root.filter(|root| root.is_absolute())
+                .ok_or_else(|| ConfigError::InvalidWorkRoot {
+                    variable: CAGE_WORK_ROOTS,
+                    value: entry.to_owned(),
+                })
+        })
+        .collect()
 }
 
 /// Reads the listen addresses, without duplicates and without `127.0.0.1`, which is always bound.
@@ -370,6 +502,7 @@ mod tests {
                 listen: ListenAddresses::default(),
                 control_sockets: None,
                 search_path: None,
+                start: StartSettings::defaults(Some(Path::new("/home/tester"))),
             }
         );
     }
@@ -458,6 +591,10 @@ mod tests {
             (LISTEN_ADDRESSES, ""),
             (HOST_NAMES, ""),
             (ALLOW_PUBLIC_ADDRESSES, ""),
+            (TERMINAL, ""),
+            (WINDOW_MANAGER, ""),
+            (SESSION_OUTPUT, ""),
+            (CAGE_WORK_ROOTS, ""),
         ])
         .expect("empty values fall back to the defaults");
         assert_eq!(config, load(&[]).expect("defaults are valid"));
@@ -831,5 +968,153 @@ mod tests {
                 .to_string(),
             "SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES must be 1, true or yes to switch it on, or 0, false or no, got \"maybe\""
         );
+    }
+
+    fn roots(paths: &[&str]) -> Vec<PathBuf> {
+        paths.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn the_start_settings_default_to_alacritty_and_the_cages_work_roots() {
+        let start = load(&[]).expect("defaults are valid").start;
+
+        assert_eq!(start.terminal, "alacritty -e");
+        assert_eq!(start.window_manager, None);
+        assert_eq!(start.session_output, None);
+        assert_eq!(
+            start.cage_work_roots,
+            roots(&[
+                "/home/tester/code",
+                "/home/tester/code-private",
+                "/home/tester/triage-issues",
+                "/home/tester/tmp",
+            ])
+        );
+        assert_eq!(start.home, Some(PathBuf::from("/home/tester")));
+    }
+
+    #[test]
+    fn without_a_home_directory_there_are_no_default_work_roots() {
+        let config = Config::from_lookup(
+            |name| match name {
+                STATE => Some("/srv/board".to_owned()),
+                PROJECTS_DIR => Some("/srv/projects".to_owned()),
+                _ => None,
+            },
+            None,
+        )
+        .expect("set state and projects directories need no home");
+
+        assert_eq!(config.start, StartSettings::defaults(None));
+        assert_eq!(config.start.cage_work_roots, Vec::<PathBuf>::new());
+        assert_eq!(config.start.home, None);
+    }
+
+    #[test]
+    fn set_start_variables_override_the_defaults() {
+        let start = load(&[
+            (TERMINAL, "  foot --app-id board  "),
+            (WINDOW_MANAGER, "plain"),
+            (SESSION_OUTPUT, " DP-3 "),
+            (CAGE_WORK_ROOTS, "/work,/srv/projects"),
+        ])
+        .expect("valid values")
+        .start;
+
+        assert_eq!(start.terminal, "foot --app-id board");
+        assert_eq!(start.window_manager, Some(WindowManager::Plain));
+        assert_eq!(start.session_output.as_deref(), Some("DP-3"));
+        assert_eq!(start.cage_work_roots, roots(&["/work", "/srv/projects"]));
+    }
+
+    #[test]
+    fn the_window_manager_is_umbriel_or_plain() {
+        let umbriel = load(&[(WINDOW_MANAGER, "umbriel")]).expect("valid");
+        assert_eq!(umbriel.start.window_manager, Some(WindowManager::Umbriel));
+        assert_eq!(WindowManager::Umbriel.as_str(), "umbriel");
+        assert_eq!(WindowManager::Plain.as_str(), "plain");
+
+        for bad in ["Umbriel", "PLAIN", "sway", " plain", "umbriel plain"] {
+            let error = load(&[(WINDOW_MANAGER, bad)]).expect_err("not an integration");
+            assert!(
+                matches!(&error, ConfigError::InvalidWindowManager { variable: WINDOW_MANAGER, value } if value == bad),
+                "{bad}: {error}"
+            );
+        }
+        assert_eq!(
+            load(&[(WINDOW_MANAGER, "sway")])
+                .expect_err("not an integration")
+                .to_string(),
+            "SESSION_BOARD_WINDOW_MANAGER must be umbriel or plain, got \"sway\""
+        );
+    }
+
+    #[test]
+    fn whitespace_only_terminal_and_output_count_as_unset() {
+        let start = load(&[
+            (TERMINAL, "  "),
+            (SESSION_OUTPUT, "\t"),
+            (CAGE_WORK_ROOTS, " "),
+        ])
+        .expect("valid")
+        .start;
+
+        assert_eq!(start, load(&[]).expect("defaults are valid").start);
+    }
+
+    #[test]
+    fn work_roots_expand_the_home_directory_and_are_split_on_commas_and_whitespace() {
+        let start = load(&[(CAGE_WORK_ROOTS, "~ ,~/code\t/opt/x\n~/a/b,, ~/code")])
+            .expect("valid values")
+            .start;
+
+        assert_eq!(
+            start.cage_work_roots,
+            roots(&[
+                "/home/tester",
+                "/home/tester/code",
+                "/opt/x",
+                "/home/tester/a/b",
+                "/home/tester/code",
+            ])
+        );
+    }
+
+    #[test]
+    fn a_work_root_that_is_not_absolute_is_a_configuration_error() {
+        for bad in ["code", "./code", "~user/code", "~code", "../x"] {
+            let error = load(&[(CAGE_WORK_ROOTS, &format!("/work {bad}"))])
+                .expect_err("not an absolute directory");
+            assert!(
+                matches!(&error, ConfigError::InvalidWorkRoot { variable: CAGE_WORK_ROOTS, value } if value == bad),
+                "{bad}: {error}"
+            );
+        }
+        assert_eq!(
+            load(&[(CAGE_WORK_ROOTS, "/work, code")])
+                .expect_err("not an absolute directory")
+                .to_string(),
+            "SESSION_BOARD_CAGE_WORK_ROOTS must list absolute directories, got \"code\""
+        );
+    }
+
+    #[test]
+    fn a_home_relative_work_root_needs_the_home_directory() {
+        for root in ["~", "~/code"] {
+            let error = Config::from_lookup(
+                |name| match name {
+                    STATE => Some("/srv/board".to_owned()),
+                    PROJECTS_DIR => Some("/srv/projects".to_owned()),
+                    CAGE_WORK_ROOTS => Some(root.to_owned()),
+                    _ => None,
+                },
+                None,
+            )
+            .expect_err("no home directory to expand with");
+            assert!(
+                matches!(&error, ConfigError::InvalidWorkRoot { value, .. } if value == root),
+                "{root}: {error}"
+            );
+        }
     }
 }

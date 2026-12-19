@@ -36,6 +36,18 @@ const DEFAULT_ENV_FILE: &str = "\
 # WARNING: setting this to 1 lifts the refusal of public addresses and may put the board, with no
 # authentication, on the internet. Leave it unset unless you mean to do that.
 #SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES=
+# Starting sessions from the page (\"new session\").
+# The terminal command: a command line to which the launcher's words are appended, each quoted for
+# the shell. The default runs Alacritty.
+#SESSION_BOARD_TERMINAL=alacritty -e
+# How a started session's window is placed: umbriel (on a new last workspace) or plain (wherever
+# the desktop puts it). Unset: umbriel when the desktop's environment names umbriel's socket.
+#SESSION_BOARD_WINDOW_MANAGER=
+# The monitor a started session's window opens on, such as DP-3. Unset, or not connected: the
+# monitor that has focus.
+#SESSION_BOARD_SESSION_OUTPUT=
+# The cage's work roots, separated by commas or spaces; a cage started outside them gets --mount-cwd.
+#SESSION_BOARD_CAGE_WORK_ROOTS=~/code ~/code-private ~/triage-issues ~/tmp
 ";
 
 /// Writes the board service's unit, and creates its environment file when there is none.

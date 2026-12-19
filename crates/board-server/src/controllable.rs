@@ -131,7 +131,7 @@ mod tests {
     use std::time::Duration;
 
     use board_core::board::Link;
-    use board_core::config::Config;
+    use board_core::config::{Config, StartSettings};
     use board_core::listen::ListenAddresses;
     use board_core::store::{LoadError, Store};
     use tokio_util::sync::CancellationToken;
@@ -160,6 +160,7 @@ mod tests {
             listen: ListenAddresses::default(),
             control_sockets: with_sockets.then(|| sockets.path().to_owned()),
             search_path: None,
+            start: StartSettings::defaults(None),
         };
         let app = Arc::new(AppState::new(
             config,

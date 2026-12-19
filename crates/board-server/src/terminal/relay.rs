@@ -795,7 +795,7 @@ mod tests {
     use std::net::Ipv6Addr;
     use std::task::{Context, Poll};
 
-    use board_core::config::Config;
+    use board_core::config::{Config, StartSettings};
     use board_core::listen::ListenAddresses;
     use board_session_host::protocol::{SessionInfo, SessionLocation};
     use tokio::net::UnixStream;
@@ -1465,6 +1465,7 @@ mod tests {
             listen: ListenAddresses::default(),
             control_sockets: None,
             search_path: None,
+            start: StartSettings::defaults(None),
         };
         let app = Arc::new(AppState::new(
             config,

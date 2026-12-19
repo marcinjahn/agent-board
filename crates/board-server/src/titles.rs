@@ -230,7 +230,7 @@ mod tests {
     use axum::body::Body;
     use axum::extract::ConnectInfo;
     use axum::http::{Method, Request, StatusCode, header};
-    use board_core::config::Config;
+    use board_core::config::{Config, StartSettings};
     use board_core::json::to_file_text;
     use board_core::listen::ListenAddresses;
     use tower::ServiceExt;
@@ -472,6 +472,7 @@ mod tests {
             listen: ListenAddresses::default(),
             control_sockets: None,
             search_path: None,
+            start: StartSettings::defaults(None),
         });
         let (held, is_held) = mpsc::channel();
         let (release, released) = mpsc::channel();

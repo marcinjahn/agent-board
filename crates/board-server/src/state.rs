@@ -336,6 +336,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::time::Duration;
 
+    use board_core::config::StartSettings;
     use board_core::listen::ListenAddresses;
     use board_core::transcript::TranscriptTitles;
     use serde_json::json;
@@ -356,6 +357,7 @@ mod tests {
             listen: ListenAddresses::default(),
             control_sockets: None,
             search_path: None,
+            start: StartSettings::defaults(None),
         };
         AppState::new(
             config,

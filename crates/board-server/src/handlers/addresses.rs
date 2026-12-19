@@ -258,7 +258,7 @@ fn phone_link_of(entries: &[Entry]) -> Option<usize> {
 mod tests {
     use std::net::Ipv4Addr;
 
-    use board_core::config::Config;
+    use board_core::config::{Config, StartSettings};
     use board_core::local_name::LocalName;
     use tokio_util::sync::CancellationToken;
 
@@ -287,6 +287,7 @@ mod tests {
             listen,
             control_sockets: None,
             search_path: None,
+            start: StartSettings::defaults(None),
         };
         let name_check = NameCheckSettings {
             destination: std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9),
