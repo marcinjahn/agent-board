@@ -201,6 +201,46 @@ async fn a_session_and_an_item_without_titles_are_named_by_their_ids() {
 }
 
 #[tokio::test]
+async fn a_session_is_named_by_its_displayed_title() {
+    let desk = Desk::new();
+    desk.board
+        .write_board("s", &board("Own", &json!({}), &json!({})));
+    let _live = desk.live("s");
+    let project = desk.board.path("projects/-home-user-project");
+    fs::create_dir_all(&project).expect("project directory");
+    fs::write(
+        project.join("s.jsonl"),
+        format!(
+            "{}\n",
+            json!({"type": "custom-title", "customTitle": "Renamed", "sessionId": "s"})
+        ),
+    )
+    .expect("transcript");
+    drop(desk.start());
+
+    // The input is handed back only once the title is shown, as one handed back earlier would be
+    // announced before the transcript was read.
+    for _ in 0..400 {
+        let view = desk.board.get("/api/sessions/s").await.json();
+        if view["displayedTitle"] == "Renamed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(
+        desk.board.get("/api/sessions/s").await.json()["displayedTitle"],
+        "Renamed"
+    );
+    desk.board.write_board("s", &waiting("Own"));
+
+    desk.until_announced(1).await;
+    assert_eq!(
+        desk.calls()[0][1],
+        "Renamed: Claude has not seen your input"
+    );
+}
+
+#[tokio::test]
 async fn an_input_is_announced_once_however_often_the_boards_are_checked() {
     let desk = Desk::new();
     desk.board.write_board("s", &waiting("Work"));

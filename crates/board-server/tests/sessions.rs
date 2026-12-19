@@ -84,6 +84,7 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
                 "controllable": true,
                 "location": "cage",
                 "cwd": "/elsewhere",
+                "displayedTitle": "Sent by the session",
             }),
         )
         .await;
@@ -101,6 +102,7 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
     assert_eq!(view["controllable"], false);
     assert!(view.get("location").is_none());
     assert!(view.get("cwd").is_none());
+    assert_eq!(view["displayedTitle"], "Work");
     assert!(view["updatedAt"].as_str().unwrap().ends_with('Z'));
 
     let stored = board.read_board("s");
@@ -120,10 +122,37 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
         "controllable",
         "location",
         "cwd",
+        "displayedTitle",
     ] {
         assert!(stored["session"].get(derived).is_none(), "{derived}");
     }
     assert_ne!(stored["session"]["updatedAt"], "then");
+}
+
+#[tokio::test]
+async fn a_displayed_title_stored_in_a_board_file_is_never_shown() {
+    let board = Harness::new();
+    let stored = |title: Option<&str>| {
+        let session = title.map_or_else(
+            || json!({"displayedTitle": "Stored"}),
+            |title| json!({"title": title, "displayedTitle": "Stored"}),
+        );
+        json!({"version": 1, "seq": 1, "session": session, "items": {}, "deliveries": {}})
+    };
+    board.write_board("titled", &stored(Some("Own")));
+    board.write_board("untitled", &stored(None));
+
+    let titled = board.get("/api/sessions/titled").await.json();
+    assert_eq!(titled["displayedTitle"], "Own");
+    let untitled = board.get("/api/sessions/untitled").await.json();
+    assert!(untitled.get("displayedTitle").is_none(), "{untitled}");
+
+    let polled = board.get("/api/board").await.json();
+    let sessions = polled["sessions"].as_array().unwrap();
+    assert_eq!(sessions[0]["id"], "titled");
+    assert_eq!(sessions[0]["displayedTitle"], "Own");
+    assert_eq!(sessions[1]["id"], "untitled");
+    assert!(sessions[1].get("displayedTitle").is_none());
 }
 
 #[tokio::test]

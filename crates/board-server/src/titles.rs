@@ -219,10 +219,24 @@ impl Follower {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, OpenOptions};
+    use std::collections::BTreeSet;
+    use std::fs::{self, File, OpenOptions};
     use std::io::Write;
+    use std::net::SocketAddr;
+    use std::path::Path;
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    use axum::body::Body;
+    use axum::extract::ConnectInfo;
+    use axum::http::{Method, Request, StatusCode, header};
+    use board_core::config::Config;
+    use board_core::json::to_file_text;
+    use board_core::listen::ListenAddresses;
+    use tower::ServiceExt;
 
     use super::*;
+    use crate::App;
 
     const SID: &str = "sid-1";
 
@@ -388,5 +402,112 @@ mod tests {
         assert_eq!(titles.get(SID), known);
         titles.replace(HashMap::new());
         assert_eq!(titles.get(SID), TranscriptTitles::default());
+    }
+
+    /// Opens nothing: it reports that it was called, waits until it is released, and fails.
+    struct StallingOpener {
+        held: mpsc::Sender<()>,
+        released: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl Opener for StallingOpener {
+        fn open(&self, _path: &Path) -> io::Result<File> {
+            self.held.send(()).unwrap();
+            let released = self.released.lock().unwrap();
+            released
+                .recv_timeout(Duration::from_secs(10))
+                .map_err(|error| io::Error::other(error.to_string()))?;
+            Err(io::Error::other("released"))
+        }
+    }
+
+    async fn answered_within(app: &App, method: Method, path: &str, body: Body) -> StatusCode {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "127.0.0.1:47433")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 47434))));
+        let started = Instant::now();
+        let response =
+            tokio::time::timeout(Duration::from_millis(500), app.router().oneshot(request))
+                .await
+                .unwrap_or_else(|_| panic!("{path} was not answered within 500 ms"))
+                .unwrap();
+        assert!(started.elapsed() < Duration::from_millis(500));
+        response.status()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_read_that_is_held_up_holds_up_neither_the_board_poll_nor_a_board_write() {
+        let projects = Projects::new();
+        let state_dir = projects.dir.path().join("state");
+        let boards = state_dir.join("boards");
+        fs::create_dir_all(&boards).unwrap();
+        fs::write(
+            boards.join(format!("{SID}.json")),
+            to_file_text(&serde_json::json!({
+                "version": 1, "seq": 1, "session": {"title": "Own"}, "items": {}, "deliveries": {},
+            })),
+        )
+        .unwrap();
+        let lifelines = state_dir.join("lifelines");
+        fs::create_dir_all(&lifelines).unwrap();
+        let lifeline = File::create(lifelines.join(SID)).unwrap();
+        lifeline.try_lock().unwrap();
+        projects.rename("p", SID, "Renamed");
+
+        let app = App::new(Config {
+            state_dir,
+            port: 47433,
+            projects_dir: projects.dir.path().join("projects"),
+            deploy_owners: BTreeSet::new(),
+            redeliver_after: Duration::from_secs(300),
+            unwatched_after: Duration::from_secs(60),
+            remind_after: None,
+            listen: ListenAddresses::default(),
+            control_sockets: None,
+            search_path: None,
+        });
+        let (held, is_held) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let stalling = StallingOpener {
+            held,
+            released: Mutex::new(released),
+        };
+        let shutdown = app.shutdown().clone();
+        let task = tokio::spawn(keep_forever_with(
+            Arc::clone(&app.state),
+            shutdown.clone(),
+            Arc::new(stalling),
+        ));
+
+        tokio::task::spawn_blocking(move || is_held.recv_timeout(Duration::from_secs(10)))
+            .await
+            .unwrap()
+            .expect("the transcript is opened");
+
+        let polled = answered_within(&app, Method::GET, "/api/board", Body::empty()).await;
+        assert_eq!(polled, StatusCode::OK);
+        let written = answered_within(
+            &app,
+            Method::PATCH,
+            &format!("/api/sessions/{SID}"),
+            Body::from(r#"{"title": "Changed"}"#),
+        )
+        .await;
+        assert_eq!(written, StatusCode::OK);
+
+        release.send(()).unwrap();
+        shutdown.cancel();
+        tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect("the task stops")
+            .unwrap();
+        drop(lifeline);
     }
 }
