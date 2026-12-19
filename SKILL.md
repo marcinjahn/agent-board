@@ -23,9 +23,9 @@ it when it is not running, so there is nothing to set up. Inside a cage `sb` can
 says so, naming the service: tell the user then. The user opens the board with their shortcut;
 `sb start` prints its address if they ask for it.
 
-The board has no authentication. Anyone who can reach it can read every board and act on it: any
-process on this machine, any agent in a cage, and anyone on a network the board has been configured
-to listen on. Public addresses are refused unless the user explicitly allows them, but listening on a
+The board has no authentication. Anyone who can reach it can read every board and act on it, and
+can end any controllable session, with no question asked: any process on this machine, any agent in
+a cage, and anyone on a network the board has been configured to listen on. Public addresses are refused unless the user explicitly allows them, but listening on a
 tailnet (Tailscale) address opens the board to every device in that tailnet. Never put secrets,
 tokens or passwords on the board.
 
@@ -94,7 +94,9 @@ also has a tab when the board was never turned on in it: `sb register` links it 
 it runs under, which starts its lifeline. A session not started with `session-board launch` is not
 linked and stays off the page until the board is turned on in it. For a controllable session the
 user can switch the tab to the Control view (address `#<sid>/control`) to watch its terminal live
-and type into it from the board, on a phone too; the Decisions view stays the default.
+and type into it from the board, on a phone too; the Decisions view stays the default. The Control
+view of a live session also has an End session control, which asks for a second tap and does what
+`sb kill` does.
 
 Item (ids: short slugs such as `merge-pr-412`, `pick-cache-ttl`)
 

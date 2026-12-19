@@ -467,6 +467,9 @@ The program is not asked about unsaved work. To end a session politely instead, 
 exit the program. `kill` also works on sessions started before it existed, and it needs neither the
 board server nor a terminal.
 
+The Control view of the board page can end a controllable session the same way (see [The Control
+view](#the-control-view)).
+
 ### Size
 
 A session has one size. Typing in a terminal gives the session that terminal's size. A terminal
@@ -552,6 +555,32 @@ the other viewers: the board server drops what it cannot deliver in time and sen
 The page talks to the board server over a WebSocket, which joins the session as a browser viewer.
 What the page sends and the session shows is recorded as described under [Security](#security).
 
+### Ending a session from the Control view
+
+The End session control is in the control bar of the Control view of a live controllable session,
+away from the message box and the key row; the session list and the Decisions view have none. It
+does exactly what `session-board kill` does (see [Ending a session](#ending-a-session)): the
+polite stage, a grace period of 10 seconds, then the forced stage. For a cage session the container
+is removed, which needs `podman` on the `PATH` of the board service; the service has the user
+manager's `PATH`.
+
+- Tap "End session". It turns into "End <title>?", with the title the header shows (or "Untitled
+  session"), and "Cancel". Nothing is ended yet, and no browser dialog is shown. Tap "End <title>?"
+  to end the session. If you do nothing for 5 seconds, or choose "Cancel", another session or
+  another view, it turns back into "End session".
+- The control then shows "Ending…" until the session is gone, and the message box and the key row
+  are off meanwhile. The terminal stays visible and live. Every page showing the session shows the
+  same, because the board server holds the ending, not the page that asked.
+- When the session has ended, the Control view shows "This session has ended."
+- When it could not be ended, the control says "Could not end this session:" with the reason, the
+  "End session" button comes back, and the message box and the key row work again. Using the control
+  again clears the reason. A page that cannot reach the board says so, and the control comes back.
+
+A window the board opened for the session closes because its launcher exits. A session that is not
+linked to a tab has no Control view; end it with `session-board kill`. If the board service
+restarts while a session is being ended, the board server's part of it is dropped, and a polite
+stage already sent still takes effect; `session-board kill` remains available.
+
 ## Updating
 
 Build the new version before moving the default checkout to it, so the binary is already in place
@@ -624,6 +653,12 @@ deployments through the deploy hub. Through the Control view they can also watch
 every controllable session, host sessions included, and type into it: a host session runs what they
 type as you, on the host. A process in a cage that can reach the board can do the same.
 
+They can also end any controllable session, host sessions included, with `POST
+/api/sessions/<sid>/ending` (the End session control of the Control view): the program is asked to
+terminate and then killed, and for a cage session the container is removed, without anyone being
+asked anything and without any unsaved work being saved. Like every endpoint that writes, it takes
+only JSON and goes through the `Host` header check, which keep web pages out and nothing else.
+
 Who can reach it:
 
 - Every process on this machine, including every agent in a cage, because cages share the host's
@@ -670,3 +705,13 @@ session, the session host's name, the time, the remote address of the page and t
 minute for each page. Raw keystrokes are never recorded, so a password typed in the terminal is not
 in the log, but a password in a message is. The state directory is readable from every cage, so
 anything in a message is readable there too; do not send secrets in messages.
+
+Every request to end a session that reached a session with a board is recorded too, as an
+`end_requested` event, with the session, the session host's name (not for a refused request), the
+remote address of the requester when known, and the `outcome`: `ended` (the program ended when
+asked to, or was already ending), `killed` (the forced stage was needed), `gone` (the session was
+already gone), `failed` (with the reason in `error`) or `refused` (with the refusal in `error` and
+`status` 409: the session is not controllable, or has ended). A request that joined an ending
+already under way has `joined` set to `true`, and is recorded when that ending finishes, with the
+same outcome. A request still being ended when the service restarts is not recorded. A failure is also
+logged to `server.log` in the state directory.

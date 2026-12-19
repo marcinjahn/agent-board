@@ -95,6 +95,11 @@ cargo deny check advisories bans licenses sources
 - The `kill` tests are in `crates/board-cli/tests/kill.rs`, `kill_outcomes.rs` and `kill_cage.rs`.
   Tests shorten the grace period only by calling `end_session` with short `EndTimings`; there is no
   setting, option or environment variable for the timings, so the command runs with the real ones.
+- The tests of the endpoint that ends a session (`POST /api/sessions/<sid>/ending`) are in
+  `crates/board-server/tests/session_ending.rs` (in process) and
+  `crates/board-cli/tests/end_session.rs` (real session hosts). The board server of a `LinkedWorld`
+  gets the sandbox's `PATH`, so the `podman` it finds is the sandbox's stand-in. The server's timings
+  are the defaults too, so a test of the forced stage takes the 10-second grace period.
 - `crates/board-cli/tests/pty/peer.rs` has the peers of a session host's control socket: `Peer` (a
   viewer, listing or control client speaking the protocol through the library), `RawClient` (raw
   frames, for what the library's messages cannot say) and `FakeSessionHost` (a stand-in for a session
