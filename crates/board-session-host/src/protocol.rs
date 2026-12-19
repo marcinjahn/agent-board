@@ -41,6 +41,7 @@ const MESSAGE: u16 = 15;
 const JOIN: u16 = 16;
 const DETACH: u16 = 17;
 const DETACHED: u16 = 18;
+const RELEASE_SIZE: u16 = 19;
 
 /// What a peer is to the session host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +204,9 @@ pub enum Message {
     Detached {
         desktop_viewers: u32,
     },
+    /// Gives the size up, when the sending browser viewer is the size owner. Sent by the board
+    /// server only; a session host that does not know it ignores it.
+    ReleaseSize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -446,6 +450,10 @@ fn decode(message_type: u16, payload: Vec<u8>) -> Result<Option<Message>, Protoc
         DETACHED => Message::Detached {
             desktop_viewers: parse::<DetachedBody>(message_type, &payload)?.desktop_viewers,
         },
+        RELEASE_SIZE => {
+            parse::<EmptyBody>(message_type, &payload)?;
+            Message::ReleaseSize
+        }
         _ => return Ok(None),
     }))
 }
@@ -503,6 +511,7 @@ fn encode(message: &Message) -> Result<(u16, Vec<u8>), ProtocolError> {
                 },
             )?,
         ),
+        Message::ReleaseSize => (RELEASE_SIZE, to_json(RELEASE_SIZE, &EmptyBody {})?),
     })
 }
 
@@ -602,6 +611,7 @@ mod tests {
             Message::Join,
             Message::Detach,
             Message::Detached { desktop_viewers: 2 },
+            Message::ReleaseSize,
         ];
         let (mut writer, mut reader) = duplex(64 * 1024);
 
@@ -673,6 +683,7 @@ mod tests {
                 Message::Detached { desktop_viewers: 1 },
                 frame(18, br#"{"desktop_viewers":1}"#),
             ),
+            (Message::ReleaseSize, frame(19, b"{}")),
         ];
 
         for (message, expected) in cases {

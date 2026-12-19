@@ -47,6 +47,7 @@ pub mod frame_type {
     pub const JOIN: u16 = 16;
     pub const DETACH: u16 = 17;
     pub const DETACHED: u16 = 18;
+    pub const RELEASE_SIZE: u16 = 19;
 }
 
 /// How much of a long byte string a failure message shows: its end.
