@@ -21,7 +21,7 @@ use super::exit;
 use super::master::Master;
 use super::message_box;
 use super::queries::{Filtered, QueryFilter};
-use super::sizing::{self, Change, HandOver, Review};
+use super::sizing::{self, Change, GoneOwnerReview, Review};
 use super::viewers::{self, Connection, Delivery, LAUNCHING, Screen, ViewerId, Viewers};
 use crate::Size;
 use crate::error_file::{ErrorReport, OutputTail};
@@ -418,16 +418,16 @@ impl<'fd> Session<'fd> {
     /// due, at the desktop viewer's terminal size, or arms the wake-up for when it will be.
     fn review_gone_owner(&mut self) -> io::Result<()> {
         let desktop_viewers = self.viewers.desktop_viewers();
-        let hand_over = self
+        let outcome = self
             .viewers
             .owner_mut()
             .review_gone_owner(Instant::now(), &desktop_viewers);
-        match hand_over {
-            HandOver::Nothing => {
+        match outcome {
+            GoneOwnerReview::Nothing => {
                 self.gone_owner_wait = None;
                 Ok(())
             }
-            HandOver::WakeAt(due) => {
+            GoneOwnerReview::WakeAt(due) => {
                 match &mut self.gone_owner_wait {
                     Some(wait) if wait.deadline() == due && !wait.is_elapsed() => {}
                     Some(wait) => wait.as_mut().reset(due),
@@ -435,7 +435,7 @@ impl<'fd> Session<'fd> {
                 }
                 Ok(())
             }
-            HandOver::To(id) => {
+            GoneOwnerReview::HandTo(id) => {
                 self.gone_owner_wait = None;
                 let size = self.viewers.size(id);
                 let change = self.viewers.owner_mut().take(id, ViewerKind::Desktop, size);

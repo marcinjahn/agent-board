@@ -50,11 +50,11 @@ enum GoneBrowserOwner {
 
 /// What a review of a gone browser owner calls for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum HandOver {
+pub(super) enum GoneOwnerReview {
     /// Nothing is due, or nothing more: no desktop viewer is attached to take the size.
     Nothing,
     /// The desktop viewer is to take the size now.
-    To(ViewerId),
+    HandTo(ViewerId),
     /// A hand-over is due then; review again at that time.
     WakeAt(Instant),
 }
@@ -156,16 +156,16 @@ impl SizeOwner {
         &mut self,
         now: Instant,
         desktop_viewers: &[ViewerId],
-    ) -> HandOver {
+    ) -> GoneOwnerReview {
         let due = match self.gone {
-            None => return HandOver::Nothing,
+            None => return GoneOwnerReview::Nothing,
             Some(GoneBrowserOwner::GaveUp) => now,
             Some(GoneBrowserOwner::Left) => now + GONE_OWNER_WAIT,
             Some(GoneBrowserOwner::LeftUntil(due)) => due,
         };
         if due > now {
             self.gone = Some(GoneBrowserOwner::LeftUntil(due));
-            return HandOver::WakeAt(due);
+            return GoneOwnerReview::WakeAt(due);
         }
         self.gone = None;
         let attached = |id: &ViewerId| desktop_viewers.contains(id);
@@ -173,7 +173,7 @@ impl SizeOwner {
             .filter(attached)
             .or_else(|| Some(LAUNCHING).filter(attached))
             .or_else(|| desktop_viewers.first().copied())
-            .map_or(HandOver::Nothing, HandOver::To)
+            .map_or(GoneOwnerReview::Nothing, GoneOwnerReview::HandTo)
     }
 
     /// The terminal of viewer `id`, of `kind`, is now `size`. Only the owner's desktop terminal
@@ -358,11 +358,11 @@ mod tests {
         assert_eq!(owner.owner(), None);
         assert_eq!(
             owner.review_gone_owner(now, &[LAUNCHING, DESKTOP]),
-            HandOver::To(DESKTOP)
+            GoneOwnerReview::HandTo(DESKTOP)
         );
         assert_eq!(
             owner.review_gone_owner(now, &[LAUNCHING, DESKTOP]),
-            HandOver::Nothing
+            GoneOwnerReview::Nothing
         );
     }
 
@@ -376,7 +376,7 @@ mod tests {
         assert_eq!(owner.owner(), Some(DESKTOP));
         assert_eq!(
             owner.review_gone_owner(Instant::now(), &[DESKTOP]),
-            HandOver::Nothing
+            GoneOwnerReview::Nothing
         );
     }
 
@@ -391,17 +391,20 @@ mod tests {
         let due = left + GONE_OWNER_WAIT;
         assert_eq!(
             owner.review_gone_owner(left, &[DESKTOP]),
-            HandOver::WakeAt(due)
+            GoneOwnerReview::WakeAt(due)
         );
         assert_eq!(
             owner.review_gone_owner(due - Duration::from_millis(1), &[DESKTOP]),
-            HandOver::WakeAt(due)
+            GoneOwnerReview::WakeAt(due)
         );
         assert_eq!(
             owner.review_gone_owner(due, &[DESKTOP]),
-            HandOver::To(DESKTOP)
+            GoneOwnerReview::HandTo(DESKTOP)
         );
-        assert_eq!(owner.review_gone_owner(due, &[DESKTOP]), HandOver::Nothing);
+        assert_eq!(
+            owner.review_gone_owner(due, &[DESKTOP]),
+            GoneOwnerReview::Nothing
+        );
     }
 
     #[test]
@@ -413,7 +416,7 @@ mod tests {
         assert_eq!(owner.owner(), None);
         assert_eq!(
             owner.review_gone_owner(Instant::now(), &[LAUNCHING, OTHER_DESKTOP]),
-            HandOver::Nothing
+            GoneOwnerReview::Nothing
         );
     }
 
@@ -441,7 +444,7 @@ mod tests {
 
             assert_eq!(
                 owner.review_gone_owner(left + GONE_OWNER_WAIT, &[DESKTOP, OTHER_DESKTOP]),
-                HandOver::Nothing,
+                GoneOwnerReview::Nothing,
                 "take {index}"
             );
         }
@@ -460,7 +463,7 @@ mod tests {
 
         assert_eq!(
             owner.review_gone_owner(left, &[DESKTOP]),
-            HandOver::To(DESKTOP)
+            GoneOwnerReview::HandTo(DESKTOP)
         );
     }
 
@@ -470,16 +473,24 @@ mod tests {
             (
                 Some(OTHER_DESKTOP),
                 vec![LAUNCHING, DESKTOP, OTHER_DESKTOP],
-                HandOver::To(OTHER_DESKTOP),
+                GoneOwnerReview::HandTo(OTHER_DESKTOP),
             ),
             (
                 Some(OTHER_DESKTOP),
                 vec![DESKTOP, LAUNCHING],
-                HandOver::To(LAUNCHING),
+                GoneOwnerReview::HandTo(LAUNCHING),
             ),
-            (None, vec![DESKTOP, LAUNCHING], HandOver::To(LAUNCHING)),
-            (Some(OTHER_DESKTOP), vec![DESKTOP], HandOver::To(DESKTOP)),
-            (Some(OTHER_DESKTOP), vec![], HandOver::Nothing),
+            (
+                None,
+                vec![DESKTOP, LAUNCHING],
+                GoneOwnerReview::HandTo(LAUNCHING),
+            ),
+            (
+                Some(OTHER_DESKTOP),
+                vec![DESKTOP],
+                GoneOwnerReview::HandTo(DESKTOP),
+            ),
+            (Some(OTHER_DESKTOP), vec![], GoneOwnerReview::Nothing),
         ];
         for (last_desktop, attached, expected) in cases {
             let mut owner = SizeOwner {

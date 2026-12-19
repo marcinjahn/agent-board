@@ -556,7 +556,7 @@ mod tests {
     use tokio::time::{Instant, timeout};
 
     use super::*;
-    use crate::host::sizing::{GONE_OWNER_WAIT, HandOver};
+    use crate::host::sizing::{GONE_OWNER_WAIT, GoneOwnerReview};
     use crate::pty::Pty;
 
     const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -799,7 +799,7 @@ mod tests {
             let desktop = viewers.desktop_viewers();
             assert_eq!(
                 viewers.owner_mut().review_gone_owner(now, &desktop),
-                HandOver::WakeAt(now + GONE_OWNER_WAIT),
+                GoneOwnerReview::WakeAt(now + GONE_OWNER_WAIT),
                 "{index}"
             );
         }
@@ -823,7 +823,7 @@ mod tests {
             viewers
                 .owner_mut()
                 .review_gone_owner(Instant::now(), &desktop),
-            HandOver::Nothing
+            GoneOwnerReview::Nothing
         );
     }
 
