@@ -114,6 +114,7 @@ impl Harness {
         let mut config = Config {
             state_dir: dir.path().to_owned(),
             port: PORT,
+            projects_dir: dir.path().join("projects"),
             deploy_owners: BTreeSet::from(["acmegroup".to_owned()]),
             redeliver_after: Duration::from_secs(300),
             unwatched_after: Duration::from_secs(60),

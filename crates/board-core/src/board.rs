@@ -34,7 +34,7 @@ pub const UNNUMBERED: i64 = 0;
 pub const MAX_DELIVERIES: i64 = 3;
 
 /// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 13] = [
+pub const SESSION_DERIVED: [&str; 14] = [
     "id",
     "items",
     "needsYou",
@@ -48,6 +48,7 @@ pub const SESSION_DERIVED: [&str; 13] = [
     "location",
     "cwd",
     "ending",
+    "displayedTitle",
 ];
 
 /// Fields of an item the server derives, so a session may not write them.
@@ -189,6 +190,20 @@ impl<F: BorrowMut<Fields>> Session<F> {
     pub fn set_updated_at(&mut self, at: &str) {
         self.set("updatedAt", at);
     }
+}
+
+/// The title the board shows for a session: the custom title, else the session's own
+/// title, else the automatic title. Empty and blank text counts as no title.
+#[must_use]
+pub fn displayed_title<'a>(
+    custom: Option<&'a str>,
+    title: Option<&'a str>,
+    automatic: Option<&'a str>,
+) -> Option<&'a str> {
+    [custom, title, automatic]
+        .into_iter()
+        .flatten()
+        .find(|text| !text.trim().is_empty())
 }
 
 impl<F: Borrow<Fields>> User<F> {
@@ -886,6 +901,59 @@ mod tests {
     use super::*;
 
     const REDELIVER_AFTER: Duration = Duration::from_secs(300);
+
+    #[test]
+    fn the_custom_title_wins_over_the_title_and_the_automatic_title() {
+        assert_eq!(
+            displayed_title(Some("custom"), Some("title"), Some("automatic")),
+            Some("custom")
+        );
+    }
+
+    #[test]
+    fn the_title_wins_over_the_automatic_title() {
+        assert_eq!(
+            displayed_title(None, Some("title"), Some("automatic")),
+            Some("title")
+        );
+    }
+
+    #[test]
+    fn the_automatic_title_shows_alone() {
+        assert_eq!(
+            displayed_title(None, None, Some("automatic")),
+            Some("automatic")
+        );
+    }
+
+    #[test]
+    fn no_title_gives_none() {
+        assert_eq!(displayed_title(None, None, None), None);
+    }
+
+    #[test]
+    fn empty_and_blank_text_counts_as_no_title_at_every_position() {
+        for blank in ["", "  ", "\t\n"] {
+            assert_eq!(
+                displayed_title(Some(blank), Some("title"), Some("automatic")),
+                Some("title")
+            );
+            assert_eq!(
+                displayed_title(None, Some(blank), Some("automatic")),
+                Some("automatic")
+            );
+            assert_eq!(displayed_title(None, None, Some(blank)), None);
+            assert_eq!(displayed_title(Some(blank), Some(blank), Some(blank)), None);
+        }
+    }
+
+    #[test]
+    fn the_displayed_title_is_returned_as_given() {
+        assert_eq!(
+            displayed_title(Some("  spaced out "), None, None),
+            Some("  spaced out ")
+        );
+    }
 
     fn board(value: Value) -> Board {
         Board::from_value(value).expect("test input is a session board")

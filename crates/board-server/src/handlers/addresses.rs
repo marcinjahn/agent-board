@@ -277,6 +277,9 @@ mod tests {
         let config = Config {
             state_dir: std::env::temp_dir().join("board-handlers-addresses-unit-tests"),
             port: 47433,
+            projects_dir: std::env::temp_dir()
+                .join("board-handlers-addresses-unit-tests")
+                .join("projects"),
             deploy_owners: std::collections::BTreeSet::new(),
             redeliver_after: std::time::Duration::from_secs(300),
             unwatched_after: std::time::Duration::from_secs(60),

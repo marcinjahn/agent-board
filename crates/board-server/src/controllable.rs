@@ -152,6 +152,7 @@ mod tests {
         let config = Config {
             state_dir: state.path().to_owned(),
             port: 7433,
+            projects_dir: state.path().join("projects"),
             deploy_owners: BTreeSet::new(),
             redeliver_after: Duration::from_secs(300),
             unwatched_after: Duration::from_secs(60),

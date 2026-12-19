@@ -19,6 +19,8 @@ pub const RUNTIME_DIR_VARIABLE: &str = "SESSION_BOARD_RUNTIME_DIR";
 pub const XDG_RUNTIME_DIR_VARIABLE: &str = "XDG_RUNTIME_DIR";
 /// The name of the control-socket directory inside the runtime directory.
 pub const CONTROL_SOCKETS_SUBDIRECTORY: &str = "session-board";
+/// Claude Code's projects directory, where the server finds the transcripts it reads titles from.
+pub const PROJECTS_DIR: &str = "SESSION_BOARD_PROJECTS_DIR";
 /// The variable that holds the directories programs are looked up in.
 const SEARCH_PATH: &str = "PATH";
 const DEPLOY_OWNERS: &str = "SESSION_BOARD_DEPLOY_OWNERS";
@@ -62,7 +64,9 @@ pub enum ConfigError {
         variable: &'static str,
         value: String,
     },
-    #[error("the home directory is unknown, so the default state directory cannot be placed")]
+    #[error(
+        "the home directory is unknown, so the default state or projects directory cannot be placed"
+    )]
     UnknownHome,
 }
 
@@ -124,6 +128,9 @@ pub struct Config {
     /// Directory holding boards, lifelines, the event log and the server lock.
     pub state_dir: PathBuf,
     pub port: u16,
+    /// Claude Code's projects directory, holding one directory per project with the transcripts
+    /// of its sessions.
+    pub projects_dir: PathBuf,
     /// GitHub owners whose pull requests a deploy request is accepted for, lowercased.
     pub deploy_owners: BTreeSet<String>,
     /// How long a session has to confirm an input before it is delivered again.
@@ -150,8 +157,8 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError`] when a variable does not parse, or when the state directory is
-    /// not set and the home directory is unknown.
+    /// Returns [`ConfigError`] when a variable does not parse, or when the state or projects
+    /// directory is not set and the home directory is unknown.
     pub fn from_env() -> Result<Self, ConfigError> {
         let config = Self::from_lookup(
             |name| std::env::var(name).ok(),
@@ -164,13 +171,13 @@ impl Config {
     }
 
     /// Reads the configuration through `lookup`, which returns the value of a variable if it is
-    /// set. `home`, if known, places the default state directory; it is not needed when the
-    /// state directory is set. The machine is not read, so the configuration has no local name.
+    /// set. `home`, if known, places the default state and projects directories; it is not
+    /// needed when both are set. The machine is not read, so the configuration has no local name.
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError`] when a variable does not parse, or when the state directory is
-    /// not set and `home` is unknown.
+    /// Returns [`ConfigError`] when a variable does not parse, or when the state or projects
+    /// directory is not set and `home` is unknown.
     pub fn from_lookup(
         lookup: impl Fn(&str) -> Option<String>,
         home: Option<&Path>,
@@ -178,6 +185,13 @@ impl Config {
         let Endpoint { state_dir, port } = Endpoint::from_lookup(&lookup, home)?;
         let lookup = |name: &str| lookup(name).filter(|value| !value.is_empty());
 
+        let projects_dir = match lookup(PROJECTS_DIR) {
+            Some(projects_dir) => PathBuf::from(projects_dir),
+            None => home
+                .ok_or(ConfigError::UnknownHome)?
+                .join(".claude")
+                .join("projects"),
+        };
         let deploy_owners = lookup(DEPLOY_OWNERS)
             .as_deref()
             .unwrap_or(DEFAULT_DEPLOY_OWNERS)
@@ -196,6 +210,7 @@ impl Config {
         Ok(Self {
             state_dir,
             port,
+            projects_dir,
             deploy_owners,
             redeliver_after: seconds(REDELIVER_AFTER_SECONDS, DEFAULT_REDELIVER_AFTER)?,
             unwatched_after: seconds(UNWATCHED_AFTER_SECONDS, DEFAULT_UNWATCHED_AFTER)?,
@@ -347,6 +362,7 @@ mod tests {
             Config {
                 state_dir: PathBuf::from("/home/tester/.claude/session-board"),
                 port: 7433,
+                projects_dir: PathBuf::from("/home/tester/.claude/projects"),
                 deploy_owners: owners(&["acmegroup"]),
                 redeliver_after: Duration::from_secs(300),
                 unwatched_after: Duration::from_secs(60),
@@ -434,6 +450,7 @@ mod tests {
         let config = load(&[
             (STATE, ""),
             (PORT, ""),
+            (PROJECTS_DIR, ""),
             (DEPLOY_OWNERS, ""),
             (REDELIVER_AFTER_SECONDS, ""),
             (UNWATCHED_AFTER_SECONDS, ""),
@@ -447,20 +464,58 @@ mod tests {
     }
 
     #[test]
-    fn the_home_directory_is_needed_only_for_the_default_state_directory() {
+    fn the_home_directory_is_needed_only_for_the_default_directories() {
         let config = Config::from_lookup(
-            |name| (name == STATE).then(|| "/srv/board".to_owned()),
+            |name| match name {
+                STATE => Some("/srv/board".to_owned()),
+                PROJECTS_DIR => Some("/srv/projects".to_owned()),
+                _ => None,
+            },
             None,
         )
-        .expect("a set state directory needs no home");
+        .expect("set directories need no home");
         assert_eq!(config.state_dir, PathBuf::from("/srv/board"));
+        assert_eq!(config.projects_dir, PathBuf::from("/srv/projects"));
 
         for state in [None, Some("")] {
-            let error =
-                Config::from_lookup(|name| (name == STATE).then_some(state?.to_owned()), None)
-                    .expect_err("the default state directory needs a home");
+            let error = Config::from_lookup(
+                |name| match name {
+                    STATE => state.map(str::to_owned),
+                    PROJECTS_DIR => Some("/srv/projects".to_owned()),
+                    _ => None,
+                },
+                None,
+            )
+            .expect_err("the default state directory needs a home");
             assert!(matches!(error, ConfigError::UnknownHome), "{error}");
         }
+        for projects in [None, Some("")] {
+            let error = Config::from_lookup(
+                |name| match name {
+                    STATE => Some("/srv/board".to_owned()),
+                    PROJECTS_DIR => projects.map(str::to_owned),
+                    _ => None,
+                },
+                None,
+            )
+            .expect_err("the default projects directory needs a home");
+            assert!(matches!(error, ConfigError::UnknownHome), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_projects_directory_defaults_under_the_home_directory() {
+        let config = load(&[]).expect("defaults are valid");
+        assert_eq!(
+            config.projects_dir,
+            PathBuf::from("/home/tester/.claude/projects")
+        );
+    }
+
+    #[test]
+    fn a_set_projects_directory_wins_over_the_default() {
+        let config = load(&[(PROJECTS_DIR, "/srv/projects")]).expect("valid");
+        assert_eq!(config.projects_dir, PathBuf::from("/srv/projects"));
     }
 
     #[test]
