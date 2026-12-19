@@ -190,6 +190,14 @@ async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository(
     );
     assert_eq!(size.body, repository_file("terminal-size.js"));
 
+    let layout = board.get("/page-layout.js").await;
+    assert_eq!(layout.status, StatusCode::OK);
+    assert_eq!(
+        layout.headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(layout.body, repository_file("page-layout.js"));
+
     let script = board.get("/deploy-hub.user.js").await;
     assert_eq!(script.status, StatusCode::OK);
     assert_eq!(
@@ -381,6 +389,10 @@ async fn every_reply_says_not_to_cache_it() {
             .unwrap(),
         board
             .request(Method::GET, "/terminal-size.js")
+            .body(Body::empty())
+            .unwrap(),
+        board
+            .request(Method::GET, "/page-layout.js")
             .body(Body::empty())
             .unwrap(),
         board

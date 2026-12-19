@@ -15,6 +15,7 @@ use crate::error::Error;
 #[include = "deploy-hub.user.js"]
 #[include = "terminal-queue.js"]
 #[include = "terminal-size.js"]
+#[include = "page-layout.js"]
 #[include = "icons/favicon.svg"]
 #[include = "icons/favicon-badge.svg"]
 #[include = "icons/favicon.ico"]
@@ -28,6 +29,7 @@ pub(crate) const PAGE: &str = "board.html";
 pub(crate) const USERSCRIPT: &str = "deploy-hub.user.js";
 pub(crate) const TERMINAL_QUEUE: &str = "terminal-queue.js";
 pub(crate) const TERMINAL_SIZE: &str = "terminal-size.js";
+pub(crate) const PAGE_LAYOUT: &str = "page-layout.js";
 pub(crate) const FAVICON: &str = "icons/favicon.svg";
 pub(crate) const FAVICON_BADGE: &str = "icons/favicon-badge.svg";
 pub(crate) const FAVICON_ICO: &str = "icons/favicon.ico";
