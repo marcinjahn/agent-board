@@ -171,6 +171,7 @@
   .wrap.side-by-side > :not(.tabs):not(.control) {
     max-width: var(--side-column);
     margin-inline: 0;
+    overflow-wrap: anywhere;
   }
   .wrap.side-by-side > .control {
     position: fixed;
@@ -180,9 +181,6 @@
     width: auto;
     max-width: none;
     z-index: 4;
-  }
-  .wrap.side-by-side h1 {
-    overflow-wrap: anywhere;
   }
 
   /* Session tabs */
