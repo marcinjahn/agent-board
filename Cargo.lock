@@ -187,6 +187,7 @@ dependencies = [
  "assert_cmd",
  "axum",
  "board-core",
+ "board-desktop",
  "board-server",
  "board-session-host",
  "clap",
@@ -223,6 +224,15 @@ dependencies = [
  "thiserror",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "board-desktop"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

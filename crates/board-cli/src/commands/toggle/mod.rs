@@ -2,17 +2,16 @@
 
 pub mod browser;
 pub mod layout;
-pub mod umbriel;
 pub mod view;
 
 use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
+use board_desktop::umbriel::{Umbriel, jq_text};
 use serde_json::Value;
 
 use self::browser::OpenError;
-use self::umbriel::{Umbriel, jq_text};
 use crate::client::Client;
 use crate::commands::Failure;
 use crate::context::Context;

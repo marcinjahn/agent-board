@@ -1,0 +1,5 @@
+//! The desktop the board opens session windows on: the window manager, the user manager's
+//! environment and the terminal.
+
+pub mod process;
+pub mod umbriel;

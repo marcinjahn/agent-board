@@ -10,9 +10,8 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
+use board_desktop::umbriel::{Umbriel, UmbrielError, jq_text};
 use serde_json::Value;
-
-use super::umbriel::{Umbriel, UmbrielError, jq_text};
 
 /// Share of the screen width the terminal keeps while its board is open. The umbriel config
 /// opens the board as a column of the remaining width.
@@ -271,10 +270,10 @@ pub fn restore_terminals(
 mod tests {
     use std::fs::File;
 
+    use board_desktop::umbriel::test_support::StubUmbriel;
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::super::umbriel::test_support::StubUmbriel;
     use super::*;
 
     fn tiled(id: &str) -> Value {

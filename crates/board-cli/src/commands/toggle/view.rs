@@ -9,9 +9,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use board_core::procfs;
+use board_desktop::umbriel::{Umbriel, UmbrielError, jq_text};
 use serde_json::{Map, Value};
 
-use super::umbriel::{Umbriel, UmbrielError, jq_text};
 use crate::context::Context;
 
 #[derive(Debug, thiserror::Error)]
@@ -243,11 +243,11 @@ mod tests {
     use std::process::{Child, ChildStdin, Command, Stdio};
 
     use board_core::config::Endpoint;
+    use board_desktop::umbriel::test_support::StubUmbriel;
     use jiff::Timestamp;
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::super::umbriel::test_support::StubUmbriel;
     use super::*;
     use crate::checkout::Checkout;
     use crate::service::{ServerControl, Systemctl};

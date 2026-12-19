@@ -13,6 +13,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 axum.workspace = true
 board-core.workspace = true
+board-desktop.workspace = true
 board-server.workspace = true
 board-session-host.workspace = true
 clap.workspace = true
@@ -34,6 +35,7 @@ ureq.workspace = true
 
 [dev-dependencies]
 assert_cmd.workspace = true
+board-desktop = { workspace = true, features = ["test-support"] }
 insta.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "termios"] }
 tungstenite.workspace = true

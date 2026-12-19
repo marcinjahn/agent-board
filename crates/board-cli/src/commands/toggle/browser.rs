@@ -12,10 +12,10 @@ use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use board_desktop::umbriel::{Umbriel, UmbrielError, jq_text};
 use serde_json::Value;
 
 use super::notify;
-use super::umbriel::{Umbriel, UmbrielError, jq_text};
 use crate::context::Context;
 
 const ZEN_FLATPAK: &str = "app.zen_browser.zen";
@@ -365,10 +365,10 @@ pub fn open_board(ctx: &Context, umbriel: &Umbriel, sid: &str) -> Result<(), Ope
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
+    use board_desktop::umbriel::test_support::StubUmbriel;
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::super::umbriel::test_support::StubUmbriel;
     use super::*;
 
     fn lookup<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
