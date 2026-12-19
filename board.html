@@ -710,6 +710,128 @@
     font-family: var(--mono);
     overflow-wrap: anywhere;
   }
+  .start-panel {
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .start-form,
+  .start-field,
+  .start-browser {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .start-form {
+    gap: 14px;
+  }
+  .start-field {
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .start-field > label,
+  .start-field > legend {
+    padding: 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .start-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--control);
+    padding: 0 12px;
+    font: inherit;
+    font-size: 16px;
+    color: inherit;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  textarea.start-input {
+    padding-block: 8px;
+    resize: vertical;
+  }
+  .start-directory {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .start-directory .start-input {
+    flex: 1 1 200px;
+    width: auto;
+    font-family: var(--mono);
+  }
+  .start-recent,
+  .start-dirs {
+    display: flex;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .start-recent {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .start-dirs {
+    flex-direction: column;
+    gap: 4px;
+    max-height: 16rem;
+    overflow-y: auto;
+  }
+  .start-recent .btn,
+  .start-browser > .btn,
+  .start-dirs .btn {
+    max-width: 100%;
+    font-family: var(--mono);
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .start-dirs .btn {
+    display: flex;
+    align-items: center;
+    width: 100%;
+  }
+  .start-browser > .btn {
+    align-self: flex-start;
+  }
+  .start-browser {
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+  }
+  .start-path {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .start-choices,
+  .start-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  .start-actions {
+    gap: 8px;
+  }
+  .start-choice {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--control);
+  }
+  .start-choice input {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+  }
   .notify {
     display: flex;
     flex-wrap: wrap;
@@ -967,6 +1089,19 @@
     }
   }
   @media (max-width: 480px) {
+    .start-form .btn {
+      min-height: var(--control);
+    }
+    .start-directory .start-input {
+      flex-basis: 100%;
+    }
+  }
+  @media (max-width: 480px) and (pointer: coarse) {
+    .start-actions .btn {
+      flex: 1 1 100%;
+    }
+  }
+  @media (max-width: 480px) {
     .wrap {
       gap: 20px;
     }
@@ -995,6 +1130,18 @@
 </style>
 
 <div class="wrap">
+  <div class="start-bar" id="start-bar" hidden>
+    <button
+      type="button"
+      class="btn quiet"
+      id="start-open"
+      aria-expanded="false"
+      aria-controls="start-panel"
+    >
+      new session
+    </button>
+  </div>
+  <section class="start-panel" id="start-panel" aria-label="Start session" hidden></section>
   <nav class="tabs" id="tabs" aria-label="Sessions" hidden></nav>
   <p class="note" id="note" role="status" hidden></p>
   <header class="head" id="session"></header>
@@ -1120,6 +1267,10 @@
       endError: null, // the last end request that failed, with the sid it was for
       endShown: "", // what the End session control shows now
       endingShown: false, // whether the End session control shows "Ending…"
+      start: {
+        open: false,
+        generation: 0, // counts the openings and closings, so a late reply finds its panel gone
+      },
       showEnded: false,
       shownTabs: "",
       stripSid: null,
@@ -1664,6 +1815,7 @@
       var head = $("session");
       var app = $("app");
       var session = S.phase === "ready" ? currentSession() : null;
+      $("start-bar").hidden = S.phase !== "ready";
       var shown =
         session && !session.unreadable
           ? PageLayout.views({ wide: S.wide, state: controlState(session), view: S.view })
@@ -1703,7 +1855,7 @@
               { class: "goal" },
               "Run ",
               h("code", { text: "/board" }),
-              " in a Claude Code session. Its queue of things you need to do, decide and merge will appear here.",
+              " in a Claude Code session, or start one with new session. Its queue of things you need to do, decide and merge will appear here.",
             ),
           ),
         );
@@ -2049,6 +2201,14 @@
       else t.term.blur();
     }
 
+    /* What the start bar and the start panel take above the session tabs. */
+    function startRoom() {
+      var gap = parseFloat(getComputedStyle(wrap()).rowGap);
+      return [$("start-bar"), $("start-panel")].reduce(function (room, el) {
+        return el.hidden ? room : room + el.getBoundingClientRect().height + gap;
+      }, 0);
+    }
+
     /* Holds the terminal half below the session tabs, or level with the session header without
        them. The tabs are measured where they sit at the top of the page, not where they stick
        once it scrolls, which the body's margin sets apart, so the place does not depend on the
@@ -2061,6 +2221,7 @@
         page.getBoundingClientRect().top +
         window.scrollY +
         parseFloat(getComputedStyle(page).paddingTop) +
+        startRoom() +
         (tabs.hidden
           ? parseFloat(getComputedStyle($("session")).paddingTop)
           : tabs.getBoundingClientRect().height + parseFloat(cssValue("--half-gap")));
@@ -3496,7 +3657,9 @@
     function isTextEntry(el) {
       return (
         !!el &&
-        (el === $("q") || el === $("message-text") || (isTextField(el) && $("app").contains(el)))
+        (el === $("q") ||
+          el === $("message-text") ||
+          (isTextField(el) && ($("app").contains(el) || $("start-panel").contains(el))))
       );
     }
 
@@ -3538,6 +3701,12 @@
         closePhonePanel();
         return;
       }
+      if (e.key === "Escape" && S.start.open) {
+        e.preventDefault();
+        closeStartPanel();
+        return;
+      }
+      if ($("start-panel").contains(e.target)) return;
       if (e.ctrlKey || e.metaKey || e.altKey || S.phase !== "ready") return;
       var t = e.target;
       var tag = t.tagName;
@@ -4114,6 +4283,321 @@
       ]);
     }
 
+    /* ---------- start session ---------- */
+
+    /* The body of a reply that is JSON, or the reason it is not one that can be used. */
+    function getJson(url) {
+      return fetch(url).then(function (response) {
+        return response
+          .json()
+          .catch(function () {
+            return {};
+          })
+          .then(function (body) {
+            if (!response.ok) throw new Error(str(body.error) || "HTTP " + response.status);
+            return body;
+          });
+      });
+    }
+
+    function stringList(value) {
+      return (Array.isArray(value) ? value : []).filter(function (entry) {
+        return typeof entry === "string";
+      });
+    }
+
+    function showStartPanel(open) {
+      S.start.open = open;
+      S.start.generation += 1;
+      $("start-open").setAttribute("aria-expanded", open ? "true" : "false");
+      $("start-panel").hidden = !open;
+    }
+
+    function toggleStartPanel() {
+      if (S.start.open) closeStartPanel();
+      else openStartPanel();
+    }
+
+    /* The form is built once per opening, from what the server says right then, and render()
+       never touches it, so what the user typed survives the polls. */
+    function openStartPanel() {
+      var panel = $("start-panel");
+      showStartPanel(true);
+      var generation = S.start.generation;
+      panel.replaceChildren(h("p", { class: "hint", text: "Loading…" }));
+      getJson("api/start").then(
+        function (info) {
+          if (generation === S.start.generation) renderStartForm(panel, info);
+        },
+        function (error) {
+          if (generation !== S.start.generation) return;
+          panel.replaceChildren(
+            h("p", {
+              class: "note",
+              text: "Could not ask the board server whether a session can be started: " + error.message,
+            }),
+            startCloseButton(),
+          );
+        },
+      );
+    }
+
+    function closeStartPanel() {
+      showStartPanel(false);
+      $("start-panel").replaceChildren();
+      $("start-open").focus();
+    }
+
+    function startCloseButton() {
+      return h("button", {
+        type: "button",
+        class: "btn quiet",
+        text: "Close",
+        onclick: closeStartPanel,
+      });
+    }
+
+    function renderStartForm(panel, info) {
+      var available = info.available === true;
+      var reason = str(info.reason);
+      var form = h(
+        "form",
+        {
+          class: "start-form",
+          onchange: showStartMode,
+          onsubmit: function (e) {
+            e.preventDefault();
+            submitStart(startRequest());
+          },
+        },
+        available
+          ? null
+          : h("p", {
+              class: "note",
+              text: "Sessions cannot be started right now" + (reason ? ": " + reason : ""),
+            }),
+        startDirectoryField(info),
+        startLocationField(),
+        startModeField(info),
+        h(
+          "div",
+          { class: "start-field" },
+          h("label", { for: "start-prompt", text: "First prompt" }),
+          h("textarea", {
+            id: "start-prompt",
+            class: "start-input",
+            rows: "4",
+            placeholder: "First prompt (optional)",
+          }),
+        ),
+        h(
+          "div",
+          { class: "start-actions" },
+          h("button", { type: "submit", class: "btn", disabled: !available, text: "Start" }),
+          startCloseButton(),
+        ),
+      );
+      panel.replaceChildren(form);
+      if (!matchMedia("(pointer: coarse)").matches) $("start-directory").focus();
+    }
+
+    function startDirectoryField(info) {
+      var input = h("input", {
+        type: "text",
+        id: "start-directory",
+        class: "start-input",
+        autocomplete: "off",
+        spellcheck: "false",
+        placeholder: str(info.home) || null,
+      });
+      var browser = startBrowser(input);
+      var recent = stringList(info.recentDirectories);
+      return h(
+        "div",
+        { class: "start-field" },
+        h("label", { for: "start-directory", text: "Directory" }),
+        h("div", { class: "start-directory" }, input, browser.button),
+        recent.length
+          ? h(
+              "ul",
+              { class: "start-recent", "aria-label": "Recent directories" },
+              recent.map(function (directory) {
+                return h(
+                  "li",
+                  null,
+                  h("button", {
+                    type: "button",
+                    class: "btn quiet",
+                    text: directory,
+                    onclick: function () {
+                      input.value = directory;
+                      input.focus();
+                    },
+                  }),
+                );
+              }),
+            )
+          : null,
+        browser.box,
+      );
+    }
+
+    /* The directory browser lists what the server says is in the directory typed in the input,
+       and hands the directory it ends on back to the input. */
+    function startBrowser(input) {
+      var box = h("div", { class: "start-browser", id: "start-browser", hidden: true });
+      var listing = null; // the last directory that was listed
+      var requests = 0;
+      var button = h("button", {
+        type: "button",
+        class: "btn quiet",
+        "aria-expanded": "false",
+        "aria-controls": "start-browser",
+        text: "Browse",
+        onclick: function () {
+          listing = null;
+          list(input.value.trim());
+        },
+      });
+
+      function setOpen(open) {
+        box.hidden = !open;
+        button.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+
+      function list(path) {
+        var request = ++requests;
+        setOpen(true);
+        if (!listing) box.replaceChildren(h("p", { class: "hint", text: "Loading…" }));
+        getJson("api/directories" + (path ? "?path=" + encodeURIComponent(path) : "")).then(
+          function (reply) {
+            if (request !== requests) return;
+            listing = reply;
+            draw("");
+          },
+          function (error) {
+            if (request === requests) draw(error.message);
+          },
+        );
+      }
+
+      function close() {
+        requests += 1;
+        listing = null;
+        box.replaceChildren();
+        setOpen(false);
+      }
+
+      function entry(label, path, description) {
+        return h("button", {
+          type: "button",
+          class: "btn quiet",
+          text: label,
+          "aria-label": description || null,
+          onclick: function () {
+            list(path);
+          },
+        });
+      }
+
+      function draw(problem) {
+        var here = listing ? str(listing.path) : "";
+        var parent = listing ? listing.parent : null;
+        var names = listing ? stringList(listing.directories) : [];
+        box.replaceChildren();
+        append(box, [
+          problem ? h("p", { class: "note", role: "alert", text: problem }) : null,
+          listing ? h("h3", { class: "start-path", text: here }) : null,
+          typeof parent === "string" ? entry("..", parent, "Up to " + parent) : null,
+          listing && names.length
+            ? h(
+                "ul",
+                { class: "start-dirs", "aria-label": "Directories in " + here },
+                names.map(function (name) {
+                  var child = here.replace(/\/$/, "") + "/" + name;
+                  return h("li", null, entry(name, child));
+                }),
+              )
+            : null,
+          listing && !names.length ? h("p", { class: "hint", text: "No directories in here." }) : null,
+          h(
+            "div",
+            { class: "start-actions" },
+            listing
+              ? h("button", {
+                  type: "button",
+                  class: "btn quiet",
+                  text: "Use this directory",
+                  onclick: function () {
+                    input.value = here;
+                    close();
+                    input.focus();
+                  },
+                })
+              : null,
+            h("button", { type: "button", class: "btn quiet", text: "Close browser", onclick: close }),
+          ),
+        ]);
+      }
+
+      return { box: box, button: button };
+    }
+
+    function startLocationField() {
+      function choice(value, checked) {
+        return h(
+          "label",
+          { class: "start-choice" },
+          h("input", { type: "radio", name: "start-location", value: value, checked: checked }),
+          value,
+        );
+      }
+      return h(
+        "fieldset",
+        { class: "start-field" },
+        h("legend", { text: "Session location" }),
+        h("div", { class: "start-choices" }, choice("cage", true), choice("host", false)),
+      );
+    }
+
+    function startModeField(info) {
+      var fallback = str(info.defaultCageMode);
+      return h(
+        "div",
+        { class: "start-field", id: "start-mode-field" },
+        h("label", { for: "start-mode", text: "Cage mode" }),
+        h(
+          "select",
+          { id: "start-mode", class: "start-input" },
+          stringList(info.cageModes).map(function (mode) {
+            return h("option", { value: mode, text: mode, selected: mode === fallback });
+          }),
+        ),
+      );
+    }
+
+    function chosenLocation() {
+      return $("start-panel").querySelector("input[name=\"start-location\"]:checked").value;
+    }
+
+    /* The cage mode applies to a cage only. */
+    function showStartMode() {
+      $("start-mode-field").hidden = chosenLocation() !== "cage";
+    }
+
+    function startRequest() {
+      var location = chosenLocation();
+      var request = { directory: $("start-directory").value.trim(), location: location };
+      if (location === "cage") request.mode = $("start-mode").value;
+      var prompt = $("start-prompt").value;
+      if (prompt.trim()) request.prompt = prompt;
+      return request;
+    }
+
+    function submitStart(request) {
+      console.log(request);
+    }
+
     /* Why the code shows the address although the board has a local name, once the name check
        has run and not passed. */
     function phoneNameReason() {
@@ -4220,9 +4704,13 @@
       document.fonts.ready.then(updateLayout);
       document.fonts.addEventListener("loadingdone", updateLayout);
     }
-    new ResizeObserver(function () {
+    var halfPlace = new ResizeObserver(function () {
       if (placeTerminalHalf()) rescaleTerminalSoon();
-    }).observe($("tabs"));
+    });
+    [$("tabs"), $("start-bar"), $("start-panel")].forEach(function (el) {
+      halfPlace.observe(el);
+    });
+    $("start-open").addEventListener("click", toggleStartPanel);
     window.addEventListener("resize", rescaleTerminalSoon);
     if (window.visualViewport) window.visualViewport.addEventListener("resize", rescaleTerminalSoon);
     if (document.fonts) document.fonts.ready.then(rescaleTerminalSoon);
