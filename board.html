@@ -2048,12 +2048,16 @@
         size: null,
       };
       t.term.open(scaled);
+      /* xterm.js sizes its cells from this measurement, so the width of a character does not depend
+         on how many columns the terminal has, as screen.offsetWidth / cols does after rounding. */
+      var characters = document.createElement("canvas").getContext("2d");
       t.size = new TerminalSize.Follower(
         {
           measure: function () {
             var screen = t.term.element.querySelector(".xterm-screen");
+            characters.font = t.term.options.fontSize + "px " + t.term.options.fontFamily;
             var cell = {
-              width: screen.offsetWidth / t.term.cols,
+              width: characters.measureText("W").width,
               height: screen.offsetHeight / t.term.rows,
             };
             return cell.width && cell.height ? TerminalSize.fit(terminalRoom(), cell) : null;

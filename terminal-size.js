@@ -15,18 +15,29 @@
     return typeof value === "number" && isFinite(value) && value > 0;
   }
 
+  /* The largest column count whose drawn width, Math.round(cols * width), fits in `room`. */
+  function columnsWithin(room, width) {
+    var cols = Math.floor(room / width);
+    while (Math.round((cols + 1) * width) <= room) cols++;
+    while (cols > 0 && Math.round(cols * width) > room) cols--;
+    return cols;
+  }
+
   /* `room` is the room the page has for the terminal and `cell` one cell at scale 1, both
-     `{ width, height }` in CSS pixels. A room narrower than MIN_COLUMNS cells still gets
-     MIN_COLUMNS columns, which the page shows scaled down, so the rows are counted at that scale. */
+     `{ width, height }` in CSS pixels. `cell.width` is the unrounded width of one character: the
+     terminal draws Math.round(cols * width) pixels, so the columns that fit depend on that rounding
+     and not on a width measured from a drawn terminal, which would differ with the column count. A
+     room narrower than MIN_COLUMNS cells still gets MIN_COLUMNS columns, which the page shows
+     scaled down from the width that is really drawn, so the rows are counted at that scale. */
   function fit(room, cell) {
     if (!room || !cell) return null;
     if (!positive(room.width) || !positive(room.height)) return null;
     if (!positive(cell.width) || !positive(cell.height)) return null;
-    var cols = Math.floor(room.width / cell.width);
+    var cols = columnsWithin(room.width, cell.width);
     var scale = 1;
     if (cols < MIN_COLUMNS) {
       cols = MIN_COLUMNS;
-      scale = room.width / (MIN_COLUMNS * cell.width);
+      scale = room.width / Math.round(MIN_COLUMNS * cell.width);
     }
     var rows = Math.floor(room.height / (cell.height * scale));
     return {

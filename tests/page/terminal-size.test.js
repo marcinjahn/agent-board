@@ -126,6 +126,32 @@ test("fit gives a room narrower than the minimum the minimum columns and counts 
   );
 });
 
+test("fit returns the largest column count whose rounded drawn width fits a fractional character width", function () {
+  for (const width of [8.43, 7.8, 9.6015625]) {
+    for (const roomWidth of [700, 1000, 1457, 1458, 1459, 1460, 1700]) {
+      const { cols } = fit({ width: roomWidth, height: 900 }, { width, height: 20 });
+      assert.ok(Math.round(cols * width) <= roomWidth, `${cols} columns of ${width} overflow ${roomWidth}`);
+      assert.ok(Math.round((cols + 1) * width) > roomWidth, `${cols + 1} columns of ${width} fit ${roomWidth}`);
+    }
+  }
+  // 1458 / 8.43 is 172.9, but 173 columns draw round(1458.39) = 1458 pixels.
+  assert.strictEqual(fit({ width: 1458, height: 900 }, { width: 8.43, height: 20 }).cols, 173);
+});
+
+test("fit counts the rows below the minimum from the rounded width of the minimum columns", function () {
+  // 60 columns of 8.43 draw round(505.8) = 506 pixels, so 300 pixels scale them by 300 / 506 and
+  // 344 pixels hold 29 rows of 20; the unrounded 505.8 would give 28.
+  assert.deepStrictEqual(
+    fit({ width: 300, height: 344 }, { width: 8.43, height: 20 }),
+    { cols: 60, rows: 29 },
+  );
+  // 60 columns of 9.6015625 draw round(576.09) = 576 pixels; the unrounded width would give 53.
+  assert.deepStrictEqual(
+    fit({ width: 300, height: 552 }, { width: 9.6015625, height: 20 }),
+    { cols: 60, rows: 52 },
+  );
+});
+
 test("fit keeps at least 5 rows and at most 1000 columns and rows", function () {
   assert.deepStrictEqual(
     fit({ width: 1000, height: 50 }, { width: 10, height: 20 }),
