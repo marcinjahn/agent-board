@@ -992,7 +992,6 @@
     <div class="control-live" id="control-live" hidden>
       <div class="control-bar">
         <span class="control-state" id="control-state" role="status"></span>
-        <button type="button" class="btn quiet" id="control-fit" disabled>Fit to this screen</button>
         <div class="control-actions" id="control-actions"></div>
       </div>
       <div class="terminal-frame" id="terminal-frame"></div>
@@ -1011,6 +1010,7 @@
 
 <script src="xterm.js"></script>
 <script src="terminal-queue.js"></script>
+<script src="terminal-size.js"></script>
 <script>
   (function () {
     "use strict";
@@ -2045,14 +2045,42 @@
         retryTimer: 0,
         silenceTimer: 0,
         queue: null,
+        size: null,
       };
       t.term.open(scaled);
+      t.size = new TerminalSize.Follower(
+        {
+          measure: function () {
+            var screen = t.term.element.querySelector(".xterm-screen");
+            var cell = {
+              width: screen.offsetWidth / t.term.cols,
+              height: screen.offsetHeight / t.term.rows,
+            };
+            return cell.width && cell.height ? TerminalSize.fit(terminalRoom(), cell) : null;
+          },
+          current: function () {
+            return { cols: t.term.cols, rows: t.term.rows };
+          },
+          send: function (frame) {
+            if (!t.connected) return false;
+            sendTerminal(t, JSON.stringify(frame));
+            return true;
+          },
+        },
+        { visible: !document.hidden, focused: document.hasFocus() },
+      );
+      /* A size change made by someone else only rescales the terminal: it is not the page's own
+         room changing, so it never reaches the follower. */
       t.queue = new TerminalQueue(t.term, {
         size: function () {
           rescaleTerminal(t);
         },
+        reset: function () {
+          t.size.resetApplied();
+        },
         responder: function (isResponder) {
           t.responder = isResponder;
+          t.size.responderApplied(isResponder);
         },
       });
       answerQueriesOnlyAsResponder(t);
@@ -2076,6 +2104,8 @@
       var t = S.terminal;
       if (!t) return;
       S.terminal = null;
+      /* While the socket is still open, so the session size goes back before the connection closes. */
+      t.size.close();
       t.queue.close();
       clearTimeout(t.retryTimer);
       dropTerminalSocket(t);
@@ -2119,6 +2149,7 @@
       socket.onopen = function () {
         t.retries = 0;
         t.connected = true;
+        t.size.connected();
         showTerminalState(t, "Connected");
         watchTerminalSilence(t);
       };
@@ -2138,6 +2169,7 @@
       t.socket = null;
       t.connected = false;
       t.responder = false;
+      t.size.disconnected();
       t.queue.drop();
       if (!socket) return;
       socket.onopen = socket.onmessage = socket.onclose = null;
@@ -2177,7 +2209,6 @@
     /* The message box keeps its text while not connected; only what sends is disabled. */
     function enableControlInputs(connected) {
       var sends = connected && !S.endingShown;
-      $("control-fit").disabled = !connected;
       $("message-text").disabled = S.endingShown;
       $("message-send").disabled = !sends;
       $("key-row").querySelectorAll("button").forEach(function (button) {
@@ -2505,22 +2536,6 @@
         copy = new MouseEvent(e.type, init);
       }
       if (!e.target.dispatchEvent(copy)) e.preventDefault();
-    }
-
-    function fitTerminal(t) {
-      var screen = t.term.element.querySelector(".xterm-screen");
-      var cellWidth = screen.offsetWidth / t.term.cols;
-      var cellHeight = screen.offsetHeight / t.term.rows;
-      if (!cellWidth || !cellHeight) return;
-      var room = terminalRoom();
-      sendTerminal(
-        t,
-        JSON.stringify({
-          type: "fit",
-          cols: Math.min(1000, Math.max(20, Math.floor(room.width / cellWidth))),
-          rows: Math.min(1000, Math.max(5, Math.floor(room.height / cellHeight))),
-        }),
-      );
     }
 
     function renderUnreadable(session) {
@@ -3933,9 +3948,6 @@
 
     buildMessageBox();
     buildKeyRow();
-    $("control-fit").addEventListener("click", function () {
-      if (S.terminal) fitTerminal(S.terminal);
-    });
     $("terminal-frame").addEventListener("click", function () {
       if (S.terminal) S.terminal.term.focus();
     });
@@ -3960,7 +3972,9 @@
     });
     function rescaleTerminalSoon() {
       requestAnimationFrame(function () {
-        if (S.terminal) rescaleTerminal(S.terminal);
+        if (!S.terminal) return;
+        rescaleTerminal(S.terminal);
+        S.terminal.size.roomChanged();
       });
     }
     window.addEventListener("resize", rescaleTerminalSoon);
@@ -3979,7 +3993,26 @@
     poll();
     loadAddresses();
     setInterval(poll, POLL_MS);
+    window.addEventListener("focus", function () {
+      if (S.terminal) S.terminal.size.focused(true);
+    });
+    window.addEventListener("blur", function () {
+      if (S.terminal) S.terminal.size.focused(false);
+    });
+    window.addEventListener("pagehide", function () {
+      if (S.terminal) S.terminal.size.visible(false);
+    });
+    ["pointerdown", "keydown"].forEach(function (type) {
+      $("control-live").addEventListener(
+        type,
+        function () {
+          if (S.terminal) S.terminal.size.used();
+        },
+        { capture: true, passive: true },
+      );
+    });
     document.addEventListener("visibilitychange", function () {
+      if (S.terminal) S.terminal.size.visible(!document.hidden);
       wakeTerminal();
       if (document.hidden) return;
       if (S.phase === "ready") requestRender();
