@@ -10,7 +10,10 @@ mod pty;
 use std::fs;
 use std::num::NonZeroU16;
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
+use common::AT_ONCE;
 use pty::{
     ControlView, LAUNCH_SIZE, LINE_PROGRAM, LINE_PROGRAM_EXIT, LinkedSession, LinkedWorld,
     PATIENCE, RAW_RECORDER, SCREEN_DRAWN, SCREEN_WORDS, ViewFrame, contains, path_arg, report_dir,
@@ -20,6 +23,18 @@ use serde_json::{Value, json};
 
 /// The size the page asks for, which differs from the launching terminal's.
 const ASKED: (u16, u16) = (100, 30);
+
+/// What the program of [`size_stand_in`] reports once the session has [`ASKED`] for its size.
+const ASKED_LINE: &str = "30 100";
+
+/// How long a test waits to see that something did not happen.
+const QUIET: Duration = Duration::from_millis(500);
+
+/// A time within the wait before a gone page's size is handed over, which is 5 seconds.
+const BEFORE_THE_WAIT_ENDS: Duration = Duration::from_secs(3);
+
+/// A time that reaches past that wait.
+const AFTER_THE_WAIT_ENDS: Duration = Duration::from_secs(8);
 
 /// Launches a session whose program draws the screen stand-in's screen and records the input it is
 /// sent in `report`, and waits until it has drawn.
@@ -35,6 +50,58 @@ fn open(world: &LinkedWorld, session: &LinkedSession) -> ControlView {
     let mut view = ControlView::connect(world.board.port, &session.sid);
     view.wait_for(|frame| frame.is("responder"));
     view
+}
+
+/// Launches a session whose program reports its terminal's size to `sizes` each time it changes,
+/// and waits until it is ready.
+fn launch_size_stand_in(world: &LinkedWorld, name: &str, sizes: &Path) -> LinkedSession {
+    let session = world.launch(name, &size_stand_in(sizes), &[]);
+    session.terminal.wait_for(b"READY");
+    session
+}
+
+/// What the program of [`size_stand_in`] reports for the launching terminal's size.
+fn launch_line() -> String {
+    format!("{} {}", LAUNCH_SIZE.rows, LAUNCH_SIZE.cols)
+}
+
+/// The lines the program of [`size_stand_in`] has reported so far.
+fn reported(sizes: &Path) -> Vec<String> {
+    fs::read_to_string(sizes)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Makes the page take the size [`ASKED`] and waits until it has it and the program is told.
+fn take_the_size(view: &mut ControlView, sizes: &Path) {
+    let (cols, rows) = ASKED;
+    view.send_fit(cols, rows);
+    view.wait_for(|frame| frame.is_responder(true));
+    view.wait_for(|frame| frame.is_size(cols, rows));
+    wait_for_line(sizes, ASKED_LINE);
+}
+
+/// Every frame the page is sent within `duration`.
+fn frames_within(view: &mut ControlView, duration: Duration) -> Vec<ViewFrame> {
+    let deadline = Instant::now() + duration;
+    let mut frames = Vec::new();
+    while let Some(frame) = view.next(deadline.saturating_duration_since(Instant::now())) {
+        frames.push(frame);
+    }
+    frames
+}
+
+/// Asserts that `frames` change neither who is the responder nor the session size from `cols` by
+/// `rows`.
+fn assert_size_kept(frames: &[ViewFrame], cols: u16, rows: u16) {
+    for frame in frames {
+        assert!(
+            !frame.is("responder") && (!frame.is("size") || frame.is_size(cols, rows)),
+            "{frame} in {frames:#?}"
+        );
+    }
 }
 
 /// Waits until the program's input in `report` ends with `end`, and returns it.
@@ -215,29 +282,125 @@ fn input_bytes_reach_the_program_unchanged() {
 }
 
 #[test]
-fn a_fit_gives_the_page_the_size_it_asks_for_until_the_launching_terminal_types() {
+fn a_page_takes_the_size_it_asks_for_and_gives_it_back_to_the_launching_terminal_with_release() {
     let world = LinkedWorld::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
-    let session = world.launch("fitted", &size_stand_in(&sizes), &[]);
-    session.terminal.wait_for(b"READY");
+    let session = launch_size_stand_in(&world, "released", &sizes);
     let mut view = open(&world, &session);
-    let (cols, rows) = ASKED;
+    take_the_size(&mut view, &sizes);
 
-    view.send_fit(cols, rows);
+    view.send_release();
 
-    view.wait_for(|frame| frame.is_responder(true));
-    view.wait_for(|frame| frame.is_size(cols, rows));
-    wait_for_line(&sizes, &format!("{rows} {cols}"));
+    view.wait_for(|frame| frame.is_responder(false));
+    view.wait_for(|frame| frame.is_size(LAUNCH_SIZE.cols, LAUNCH_SIZE.rows));
+    wait_for_line(&sizes, &launch_line());
+    thread::sleep(QUIET);
+    assert_eq!(reported(&sizes), [ASKED_LINE, &launch_line()]);
+}
+
+#[test]
+fn typing_at_the_launching_terminal_still_takes_the_size_from_the_page() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let session = launch_size_stand_in(&world, "typed-over", &sizes);
+    let mut view = open(&world, &session);
+    take_the_size(&mut view, &sizes);
 
     session.terminal.write(b"x");
 
     view.wait_for(|frame| frame.is_responder(false));
     view.wait_for(|frame| frame.is_size(LAUNCH_SIZE.cols, LAUNCH_SIZE.rows));
-    wait_for_line(
-        &sizes,
-        &format!("{} {}", LAUNCH_SIZE.rows, LAUNCH_SIZE.cols),
+    wait_for_line(&sizes, &launch_line());
+}
+
+#[test]
+fn a_page_closing_its_connection_gives_the_size_back_after_the_wait() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let session = launch_size_stand_in(&world, "closed", &sizes);
+    let mut view = open(&world, &session);
+    take_the_size(&mut view, &sizes);
+
+    view.close();
+
+    thread::sleep(BEFORE_THE_WAIT_ENDS);
+    assert_eq!(reported(&sizes), [ASKED_LINE]);
+    wait_for_line(&sizes, &launch_line());
+    thread::sleep(QUIET);
+    assert_eq!(reported(&sizes), [ASKED_LINE, &launch_line()]);
+}
+
+#[test]
+fn a_release_sent_just_before_closing_gives_the_size_back_at_once() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let session = launch_size_stand_in(&world, "released-and-closed", &sizes);
+    let mut view = open(&world, &session);
+    take_the_size(&mut view, &sizes);
+
+    view.send_release();
+    view.close();
+
+    wait_until(
+        || reported(&sizes).contains(&launch_line()),
+        BEFORE_THE_WAIT_ENDS,
+        "the program to be told the launching terminal's size",
     );
+    thread::sleep(QUIET);
+    assert_eq!(reported(&sizes), [ASKED_LINE, &launch_line()]);
+}
+
+#[test]
+fn a_page_reconnecting_within_the_wait_takes_the_size_back_and_the_program_is_told_nothing() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let session = launch_size_stand_in(&world, "reconnected", &sizes);
+    let mut view = open(&world, &session);
+    take_the_size(&mut view, &sizes);
+
+    let dropped = Instant::now();
+    drop(view);
+    let mut view = open(&world, &session);
+    let (cols, rows) = ASKED;
+    view.send_fit(cols, rows);
+    assert!(
+        dropped.elapsed() < AT_ONCE,
+        "the page took too long to return"
+    );
+
+    view.wait_for(|frame| frame.is_responder(true));
+    let frames = frames_within(&mut view, AFTER_THE_WAIT_ENDS);
+    assert_size_kept(&frames, cols, rows);
+    assert_eq!(reported(&sizes), [ASKED_LINE]);
+}
+
+#[test]
+fn the_page_used_last_owns_the_size_and_the_other_is_told_it_is_not_the_responder() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let session = launch_size_stand_in(&world, "shared", &sizes);
+    let mut first = open(&world, &session);
+    let mut second = open(&world, &session);
+    take_the_size(&mut first, &sizes);
+    let (cols, rows) = (90, 28);
+
+    second.send_fit(cols, rows);
+
+    second.wait_for(|frame| frame.is_responder(true));
+    second.wait_for(|frame| frame.is_size(cols, rows));
+    first.wait_for(|frame| frame.is_responder(false));
+    first.wait_for(|frame| frame.is_size(cols, rows));
+    let second_frames = frames_within(&mut second, AT_ONCE);
+    let first_frames = frames_within(&mut first, QUIET);
+    assert_size_kept(&second_frames, cols, rows);
+    assert_size_kept(&first_frames, cols, rows);
+    assert_eq!(reported(&sizes), [ASKED_LINE, "28 90"]);
 }
 
 #[test]

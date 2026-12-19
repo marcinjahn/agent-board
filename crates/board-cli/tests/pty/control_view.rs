@@ -268,6 +268,20 @@ impl ControlView {
         self.send_json(&json!({"type": "fit", "cols": cols, "rows": rows}));
     }
 
+    /// Gives the size up.
+    pub fn send_release(&mut self) {
+        self.send_json(&json!({"type": "release"}));
+    }
+
+    /// Closes the WebSocket in an orderly way, as a page that is closed does, and waits for the
+    /// server to answer. Dropping the client instead ends the connection abruptly.
+    pub fn close(&mut self) {
+        self.socket
+            .close(None)
+            .unwrap_or_else(|error| panic!("the page cannot close: {error}"));
+        self.wait_for_close();
+    }
+
     /// Stops reading the socket, as a page that hangs does: what the server sends piles up in the
     /// connection. Frames read before are still there to take.
     pub fn stop_reading(&mut self) {
