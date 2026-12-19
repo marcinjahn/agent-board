@@ -132,6 +132,9 @@ directory (`~/.claude/session-board`).
 - `SESSION_BOARD_SERVICE` names the service explicitly. A process with its own `SESSION_BOARD_STATE`
   or `SESSION_BOARD_PORT` and no `SESSION_BOARD_SERVICE` never runs `systemctl`; run `sb serve` for
   such a board, which runs a server in the foreground.
+- `SESSION_BOARD_PROJECTS_DIR`: Claude Code's projects directory, where the board looks for session
+  titles (see [Session titles](#session-titles)). The default is `~/.claude/projects`; the service
+  unit does not change.
 
 ### Opening the board on a phone
 
@@ -358,6 +361,25 @@ remembered in that browser. Switching off stops them without changing the browse
 - They come only from an open board tab, with no service worker or push, and are independent of the
   desktop reminders.
 
+### Session titles
+
+For a session's title the board shows, in this order: the name you gave it with Claude Code's
+`/rename`, else the `title` the session set, else the title Claude Code makes up for it. With none of
+them, the page says "Untitled session". A rename shows within a few seconds, and nothing is asked of
+the session.
+
+The board server finds the session's transcript as `<project>/<sid>.jsonl` under the projects
+directory (`~/.claude/projects`, or `SESSION_BOARD_PROJECTS_DIR`), for cage sessions too, because
+their transcripts are on the host in the same place. It reads each transcript every 2 seconds, the
+last 2 MiB of it the first time and then only what was appended since. A title written long before
+the end of a large transcript is therefore not found until it is written again. Only the title is
+taken from a transcript: nothing else of it reaches the page or the log, and nothing is stored, so the
+titles are read again after a restart.
+
+A transcript that is missing, cannot be read or has a form the board does not know gives no title,
+and the board is as before. If an update of Claude Code changes that form, titles stop following
+renames and nothing else changes. Reminders name the session by the same title.
+
 ## Sessions you can leave and rejoin
 
 `session-board launch` starts Claude Code in the terminal you are in, as a session you can leave and
@@ -580,10 +602,10 @@ polite stage, a grace period of 10 seconds, then the forced stage. For a cage se
 is removed, which needs `podman` on the `PATH` of the board service; the service has the user
 manager's `PATH`.
 
-- Tap "End session". It turns into "End <title>?", with the title the header shows (or "Untitled
-  session"), and "Cancel". Nothing is ended yet, and no browser dialog is shown. Tap "End <title>?"
-  to end the session. If you do nothing for 5 seconds, or choose "Cancel", another session or
-  another view, it turns back into "End session".
+- Tap "End session". It turns into "End <title>?", with the session's title as the header shows it
+  (or "Untitled session"), and "Cancel". Nothing is ended yet, and no browser dialog is shown. Tap
+  "End <title>?" to end the session. If you do nothing for 5 seconds, or choose "Cancel", another
+  session or another view, it turns back into "End session".
 - The control then shows "Ending…" until the session is gone, and the message box and the key row
   are off meanwhile. The terminal stays visible and live. Every page showing the session shows the
   same, because the board server holds the ending, not the page that asked.
@@ -669,9 +691,11 @@ browser; it needs Node and nothing installed.
 The board has no authentication and speaks plain HTTP, with no TLS, pairing or token. That is a
 decision, not an omission. Whoever can reach the board can read every session's board (titles,
 goals, items and answers), answer decisions, tick actions as done, archive sessions, and request
-deployments through the deploy hub. Through the Control view they can also watch the terminal of
-every controllable session, host sessions included, and type into it: a host session runs what they
-type as you, on the host. A process in a cage that can reach the board can do the same.
+deployments through the deploy hub. Titles from Claude Code (the names you give with `/rename` and
+Claude Code's automatic titles) appear on the board too, read from the transcripts. Through the
+Control view they can also watch the terminal of every controllable session, host sessions included,
+and type into it: a host session runs what they type as you, on the host. A process in a cage that
+can reach the board can do the same.
 
 They can also end any controllable session, host sessions included, with `POST
 /api/sessions/<sid>/ending` (the End session control of the Control view): the program is asked to

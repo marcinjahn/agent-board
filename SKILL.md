@@ -69,6 +69,7 @@ Session
 | field                   | meaning                                                                                                                  |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `title`                 | Short name of the work, e.g. "updating icons"                                                                            |
+| `displayedTitle`        | Read-only: the title the board shows: the `/rename` name, else `title`, else Claude Code's own. Set `title`, never this. |
 | `goal`                  | One sentence: what this session delivers                                                                                 |
 | `state`                 | `working`, `waiting_for_you` (blocked on the user) or `done`                                                             |
 | `now`                   | What you are doing right now, one short line                                                                             |

@@ -120,6 +120,10 @@ package, no `npm install`); CI runs it in the `page` job.
   real `$XDG_RUNTIME_DIR`. The linking tests are in `crates/board-cli/tests/linking.rs`; they also
   cover releasing the session id that loses a link, each holding a real lifeline: the `lifeline`
   subcommand following a `sleep` the test started.
+- Tests never read the real `~/.claude`, including `~/.claude/projects`. The projects directory
+  (`SESSION_BOARD_PROJECTS_DIR`) in a test is a temporary one: `Harness` and the `Config` literals set
+  it, and `Board` runs with a temporary `HOME`. Transcripts are fabricated, never copied from a real
+  session.
 - A test that kills a session host to exercise the terminal guard kills it by its own pid only, never
   by name or pattern.
 - Snapshot accuracy tests (`crates/board-session-host/tests/snapshot.rs`) replay the synthetic

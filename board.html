@@ -1269,6 +1269,10 @@
       return !session.archived && !isEnded(session);
     }
 
+    function displayedTitle(session) {
+      return str(session.displayedTitle) || "Untitled session";
+    }
+
     /* Sessions that left the tabs when they ended and can be brought back; archived ones stay gone. */
     function endedSessions() {
       return S.sessions.filter(function (s) {
@@ -1654,7 +1658,7 @@
                 openSession(s.id);
               },
             },
-            h("span", { text: str(s.title) || "Untitled session" }),
+            h("span", { text: displayedTitle(s) }),
             flag
               ? h("span", {
                   class: "dot " + flag[0],
@@ -1779,7 +1783,7 @@
         session.state === "working" &&
         minutesSince(session.updatedAt) > STALE_AFTER_MIN;
       return [
-        h("h1", { text: str(session.title) || "Untitled session" }),
+        h("h1", { text: displayedTitle(session) }),
         session.goal
           ? h("p", { class: "goal", text: str(session.goal) })
           : null,
@@ -1955,7 +1959,7 @@
             type: "button",
             class: "btn quiet danger",
             id: "end-confirm",
-            text: "End " + (str(session.title) || "Untitled session") + "?",
+            text: "End " + displayedTitle(session) + "?",
             onclick: function () {
               endSession(sid);
             },
@@ -1996,7 +2000,7 @@
       var stage = shown ? endStage(shown) : "idle";
       if (stage === "ending") S.endError = null;
       var reason = shown && stage !== "ending" ? endReason(shown) : "";
-      var title = shown ? str(shown.title) : "";
+      var title = shown ? displayedTitle(shown) : "";
       var key = JSON.stringify([sid, stage, title, reason]);
       if (key === S.endShown) return;
       S.endShown = key;
@@ -3526,7 +3530,7 @@
         .map(function (s) {
           return {
             sid: s.id,
-            title: str(s.title) || "Untitled session",
+            title: displayedTitle(s),
             items: needsYou(s)
               .filter(function (i) {
                 return isFresh(itemKey(s.id, i.id));
