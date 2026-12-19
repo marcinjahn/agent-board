@@ -127,6 +127,11 @@ package, no `npm install`); CI runs it in the `page` job.
   real `$XDG_RUNTIME_DIR`. The linking tests are in `crates/board-cli/tests/linking.rs`; they also
   cover releasing the session id that loses a link, each holding a real lifeline: the `lifeline`
   subcommand following a `sleep` the test started.
+- No test may depend on a `claude` or `CLAUDE_PID` above the test run, because `register` looks at the
+  processes above it. End-to-end tests that run the real `register` use `Board::sb_detached`
+  (`crates/board-cli/tests/common/mod.rs`), which starts it through `setsid -f` so its ancestors are
+  not the test run's. Before every push run the full suite detached and without `CLAUDE_PID`:
+  `setsid -f env -u CLAUDE_PID sh -c 'cargo nextest run --locked --workspace > <log> 2>&1; echo "exit $?" >> <log>'`
 - Tests never read the real `~/.claude`, including `~/.claude/projects`. The projects directory
   (`SESSION_BOARD_PROJECTS_DIR`) in a test is a temporary one: `Harness` and the `Config` literals set
   it, and `Board` runs with a temporary `HOME`. Transcripts are fabricated, never copied from a real

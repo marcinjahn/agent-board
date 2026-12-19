@@ -424,26 +424,40 @@ session-board launch --name api --cwd ~/code/api
 A session started with `session-board launch` is linked to its board session, so it has a tab on the
 board while it runs, also when the board was never turned on in it, and the board's session carries
 `controllable`, `location` and `cwd` (see `SKILL.md`). The `register` hook that `install` adds does
-this: at every session start it reports the session's id, directory and process id to the board
-server, which looks for the session host in the control-socket directory and links the session when
-the process is the host's program or runs under it. The report prints nothing, never starts the
-board server and never fails the session, so it does nothing while the server is not running. A
-session started in a terminal without the launcher is not linked and stays off the board until the
-board is turned on in it. `/clear` and resuming give the session a new id in the same session host,
-and the report moves the link to it. The old session id is then released: its lifeline is ended, so
-it stops being live at once, and its board is deleted when it holds nothing but the link (no title,
-no items, nothing else), otherwise kept, unlinked, as an ended session with everything it holds, so
-no leftover "Untitled session" tab stays. Only the board that held that session host's link is
-released; every other session is untouched. On the host, a report from a process under the session's
-program (for example a `claude -p` the session runs) moves the link but releases nothing, so the
-outer session stays live; in a cage every report carries the wrapper's process id, so the old id is
-always released there. A failed release is logged by the server and does not fail the report. Tabs
-left over from before the update are not cleaned up: such a tab goes when its process ends, when
-`sb ended` runs for it, or after the 30 days the server keeps a board. Every `session`, `item` and
-`watch` command and every registration report for a controllable session starts a lifeline again, so
-a session released by mistake comes back by itself. The links are kept in the board files, so a
-server restart does not lose them. A session launched before the update that added the hook is
-linked at its next start event (`/clear`, resuming or compacting).
+this: at every session start it reports the session's id, directory and the process id of the nearest
+`claude` above it to the board server, which looks for the session host in the control-socket
+directory and links the session only when that process is the host's program. The report prints
+nothing, never starts the board server and never fails the session, so it does nothing while the
+server is not running. A session started in a terminal without the launcher is not linked and stays
+off the board until the board is turned on in it. `/clear` and resuming give the session a new id in
+the same session host, and the report moves the link to it. The old session id is then released: its
+lifeline is ended, so it stops being live at once, and its board is deleted when it holds nothing but
+the link (no title, no items, nothing else), otherwise kept, unlinked, as an ended session with
+everything it holds, so no leftover "Untitled session" tab stays. Only the board that held that
+session host's link is released; every other session is untouched. Every report that links comes from
+a session's own program, so the session id that loses the link is always released.
+
+A nested run is a `claude` started by a process of a running session, such as a `claude -p` run from
+the session's Bash tool. It never takes the link. On the host the server decides: a report whose
+nearest `claude` runs under the session host's program, not as that program, is answered as not
+controllable and changes nothing (no board, no link moved or removed, no lifeline), so the session
+keeps its tab and its Control view. In a cage every report carries the wrapper's process id, so the
+hook decides there: `register` looks at the processes above it and, when a second process named
+`claude` is above the nearest one, sends no report. The cage's process tree ends at the cage's first
+process, so nothing outside the cage counts; on the host the hook does not apply this rule. A nested
+run that turns the board on itself (`sb session`, `/board`) gets a board like any session that is
+not controllable.
+
+When the server starts, besides removing the boards older than the 30 days it keeps, it removes every
+board that is bare (it holds nothing but what a registration report creates), holds no link and is
+not live, together with its lifeline file. A bare board that holds a link is kept, so is a board that
+cannot be read and a board whose lifeline cannot be checked; a failed removal is logged and does not
+stop the start. Removed boards do not come back when an earlier binary is run. A session that was
+wrongly linked at the update gets its link back at its next start event (`/clear`, resuming or
+compacting). Every `session`, `item` and `watch` command and every registration report for a
+controllable session starts a lifeline again, so a session released by mistake comes back by itself.
+The links are kept in the board files, so a server restart does not lose them. A session launched
+before the update that added the hook is linked at its next start event.
 
 ### Names
 
