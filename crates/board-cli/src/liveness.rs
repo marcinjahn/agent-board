@@ -1,6 +1,7 @@
 //! Keep-alive: a session's lifeline and the Claude process it follows.
 
 use std::env;
+use std::iter;
 use std::process::{Command, Stdio};
 
 use board_core::lifeline::is_live;
@@ -22,6 +23,14 @@ pub fn claude_pid() -> Option<String> {
     )
 }
 
+/// Whether the Claude Code this process runs under was itself started under another Claude Code.
+/// This only says something where the process tree ends at the session's own surroundings, as in
+/// a cage; on the host any shell that runs under a Claude Code would count.
+#[must_use]
+pub fn is_nested_run() -> bool {
+    is_nested_run_from(std::process::id(), procfs::command_name, procfs::parent)
+}
+
 /// Walks up from `start` until a process named `claude`, the init process, or one that cannot be
 /// read, and answers `fallback` when it finds none.
 fn claude_pid_from(
@@ -30,16 +39,41 @@ fn claude_pid_from(
     parent: impl Fn(u32) -> Option<u32>,
     fallback: Option<String>,
 ) -> Option<String> {
-    let mut pid = start;
-    while pid > 1 {
-        let Some(name) = command_name(pid) else { break };
-        if name == "claude" {
-            return Some(pid.to_string());
+    claude_ancestors(start, command_name, parent)
+        .next()
+        .map(|pid| pid.to_string())
+        .or(fallback)
+}
+
+fn is_nested_run_from(
+    start: u32,
+    command_name: impl Fn(u32) -> Option<String>,
+    parent: impl Fn(u32) -> Option<u32>,
+) -> bool {
+    claude_ancestors(start, command_name, parent)
+        .nth(1)
+        .is_some()
+}
+
+/// The processes named `claude` on the way up from `start`, nearest first. The walk ends at the
+/// init process or at one that cannot be read.
+fn claude_ancestors(
+    start: u32,
+    command_name: impl Fn(u32) -> Option<String>,
+    parent: impl Fn(u32) -> Option<u32>,
+) -> impl Iterator<Item = u32> {
+    let mut next = Some(start);
+    iter::from_fn(move || {
+        while let Some(pid) = next.filter(|&pid| pid > 1) {
+            let Some(name) = command_name(pid) else { break };
+            next = parent(pid);
+            if name == "claude" {
+                return Some(pid);
+            }
         }
-        let Some(next) = parent(pid) else { break };
-        pid = next;
-    }
-    fallback
+        next = None;
+        None
+    })
 }
 
 /// Makes sure a process holds the session's lifeline for as long as its Claude Code runs, by
@@ -99,6 +133,14 @@ mod tests {
                 fallback.map(str::to_owned),
             )
         }
+
+        fn is_nested_run(&self, start: u32) -> bool {
+            is_nested_run_from(
+                start,
+                |pid| self.0.get(&pid).map(|&(name, _)| name.to_owned()),
+                |pid| self.0.get(&pid).map(|&(_, parent)| parent),
+            )
+        }
     }
 
     #[test]
@@ -152,5 +194,65 @@ mod tests {
             Some("123".to_owned())
         );
         assert_eq!(processes.claude_pid(60, None), None);
+    }
+
+    #[test]
+    fn one_claude_above_is_not_a_nested_run() {
+        let processes = Processes::new(&[
+            (50, "session-board", 40),
+            (40, "bash", 30),
+            (30, "claude", 1),
+        ]);
+
+        assert!(!processes.is_nested_run(50));
+    }
+
+    #[test]
+    fn a_second_claude_directly_above_the_first_is_a_nested_run() {
+        let processes = Processes::new(&[
+            (50, "session-board", 40),
+            (40, "claude", 30),
+            (30, "claude", 1),
+        ]);
+
+        assert!(processes.is_nested_run(50));
+    }
+
+    #[test]
+    fn a_second_claude_with_shells_between_is_a_nested_run() {
+        let processes = Processes::new(&[
+            (50, "session-board", 45),
+            (45, "sh", 40),
+            (40, "claude", 35),
+            (35, "bash", 30),
+            (30, "claude", 1),
+        ]);
+
+        assert!(processes.is_nested_run(50));
+    }
+
+    #[test]
+    fn without_a_claude_above_there_is_no_nested_run() {
+        let processes = Processes::new(&[(50, "session-board", 40), (40, "bash", 1)]);
+
+        assert!(!processes.is_nested_run(50));
+    }
+
+    #[test]
+    fn an_unreadable_process_before_the_second_claude_ends_the_walk() {
+        let processes = Processes::new(&[
+            (50, "session-board", 40),
+            (40, "claude", 35),
+            (30, "claude", 1),
+        ]);
+
+        assert!(!processes.is_nested_run(50));
+    }
+
+    #[test]
+    fn the_start_itself_may_be_the_nested_claude() {
+        let processes = Processes::new(&[(50, "claude", 40), (40, "bash", 30), (30, "claude", 1)]);
+
+        assert!(processes.is_nested_run(50));
     }
 }

@@ -43,6 +43,7 @@ fn report() -> Option<()> {
     let host_pid = host_pid(
         cage::in_this_cage(),
         env::var(CAGE_HOST_PID).ok(),
+        liveness::is_nested_run,
         liveness::claude_pid,
     )?;
     let ctx = Context::from_env().ok()?;
@@ -92,14 +93,19 @@ fn text(fields: &mut Map<String, Value>, name: &str) -> Option<String> {
 }
 
 /// The session's process id on the host: in a cage the one agent-cage reports, which is the
-/// wrapper's, and else the one of the Claude Code process. Only a positive number fitting `u32`
-/// is a pid.
+/// wrapper's, or `None` for a nested run, which is not reported; else the one of the Claude Code
+/// process. Only a positive number fitting `u32` is a pid.
 fn host_pid(
     in_cage: bool,
     cage_host_pid: Option<String>,
+    is_nested_run: impl FnOnce() -> bool,
     claude_pid: impl FnOnce() -> Option<String>,
 ) -> Option<u32> {
-    let pid = if in_cage { cage_host_pid } else { claude_pid() };
+    let pid = if in_cage {
+        cage_host_pid.filter(|_| !is_nested_run())
+    } else {
+        claude_pid()
+    };
     pid?.parse().ok().filter(|&pid| pid > 0)
 }
 
@@ -221,32 +227,52 @@ mod tests {
         assert_eq!(read_session(Broken, || Some("/here".to_owned())), None);
     }
 
-    fn pid(in_cage: bool, cage: Option<&str>, claude: Option<&str>) -> Option<u32> {
-        host_pid(in_cage, cage.map(str::to_owned), || {
-            claude.map(str::to_owned)
-        })
+    fn pid(in_cage: bool, cage: Option<&str>, nested: bool, claude: Option<&str>) -> Option<u32> {
+        host_pid(
+            in_cage,
+            cage.map(str::to_owned),
+            || nested,
+            || claude.map(str::to_owned),
+        )
     }
 
     #[test]
     fn in_a_cage_the_pid_is_the_one_agent_cage_reports() {
-        assert_eq!(pid(true, Some("48230"), Some("7")), Some(48230));
-        assert_eq!(pid(true, None, Some("7")), None);
+        assert_eq!(pid(true, Some("48230"), false, Some("7")), Some(48230));
+        assert_eq!(pid(true, None, false, Some("7")), None);
     }
 
     #[test]
     fn on_the_host_the_pid_is_the_one_of_claude() {
-        assert_eq!(pid(false, Some("48230"), Some("7")), Some(7));
-        assert_eq!(pid(false, Some("48230"), None), None);
+        assert_eq!(pid(false, Some("48230"), false, Some("7")), Some(7));
+        assert_eq!(pid(false, Some("48230"), false, None), None);
+    }
+
+    #[test]
+    fn in_a_cage_a_nested_run_is_not_reported() {
+        assert_eq!(pid(true, Some("48230"), true, Some("7")), None);
+    }
+
+    #[test]
+    fn on_the_host_the_process_tree_is_not_consulted() {
+        let pid = host_pid(
+            false,
+            Some("48230".to_owned()),
+            || panic!("the host does not look for a nested run"),
+            || Some("7".to_owned()),
+        );
+
+        assert_eq!(pid, Some(7));
     }
 
     #[test]
     fn a_pid_must_be_a_positive_number_that_fits_u32() {
         for text in ["", "0", "-5", "12x", "x", " 7", "4.2", "4294967296"] {
-            assert_eq!(pid(true, Some(text), None), None, "{text:?}");
-            assert_eq!(pid(false, None, Some(text)), None, "{text:?}");
+            assert_eq!(pid(true, Some(text), false, None), None, "{text:?}");
+            assert_eq!(pid(false, None, false, Some(text)), None, "{text:?}");
         }
-        assert_eq!(pid(true, Some("4294967295"), None), Some(u32::MAX));
-        assert_eq!(pid(false, None, Some("1")), Some(1));
+        assert_eq!(pid(true, Some("4294967295"), false, None), Some(u32::MAX));
+        assert_eq!(pid(false, None, false, Some("1")), Some(1));
     }
 
     #[test]
