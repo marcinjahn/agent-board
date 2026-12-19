@@ -15,6 +15,22 @@ pub(in crate::host) fn takes_size(input: &[u8]) -> bool {
     false
 }
 
+/// Whether input from a desktop viewer's terminal holds a focus-in report (`ESC [ I`) and
+/// otherwise only reports, focus or mouse: the terminal gained the focus, with no key typed.
+pub(in crate::host) fn reports_focus_in(input: &[u8]) -> bool {
+    const FOCUS_IN: &[u8] = b"\x1b[I";
+    let mut rest = input;
+    let mut focus_in = false;
+    while !rest.is_empty() {
+        let Some(length) = report_length(rest) else {
+            return false;
+        };
+        focus_in |= rest.starts_with(FOCUS_IN);
+        rest = &rest[length..];
+    }
+    focus_in
+}
+
 /// The length of the focus or mouse report `input` starts with.
 fn report_length(input: &[u8]) -> Option<usize> {
     const INTRODUCER: usize = 2;
@@ -66,9 +82,42 @@ mod tests {
     ];
 
     #[test]
-    fn a_single_focus_or_mouse_report_takes_nothing() {
-        for report in REPORTS {
+    fn a_focus_out_or_mouse_report_takes_nothing() {
+        for report in REPORTS.iter().filter(|&&report| report != FOCUS_IN) {
             assert!(!takes_size(report), "{}", report.escape_ascii());
+        }
+    }
+
+    #[test]
+    fn a_focus_in_report_alone_or_with_other_reports_reports_focus_in() {
+        for input in [
+            FOCUS_IN.to_vec(),
+            [FOCUS_IN, FOCUS_IN].concat(),
+            [FOCUS_OUT, FOCUS_IN].concat(),
+            [FOCUS_IN, SGR_PRESS, LEGACY_WHEEL].concat(),
+            [SGR_MOTION, FOCUS_IN].concat(),
+            REPORTS.concat(),
+        ] {
+            assert!(reports_focus_in(&input), "{}", input.escape_ascii());
+        }
+    }
+
+    #[test]
+    fn typed_keys_or_focus_out_alone_report_no_focus_in() {
+        for input in [
+            &b""[..],
+            FOCUS_OUT,
+            SGR_PRESS,
+            LEGACY_PRESS,
+            b"\x1b[I\x1b[",
+            b"\x1b[<0;12;5",
+            b"a",
+            b"\x1b[A",
+        ] {
+            assert!(!reports_focus_in(input), "{}", input.escape_ascii());
+        }
+        for input in [[FOCUS_IN, b"a"].concat(), [b"a", FOCUS_IN].concat()] {
+            assert!(!reports_focus_in(&input), "{}", input.escape_ascii());
         }
     }
 

@@ -277,7 +277,8 @@ fn two_servers_and_several_viewers_share_one_session() {
 }
 
 #[test]
-fn a_desktop_viewer_takes_the_size_by_typing_and_not_by_joining_or_by_focus_and_mouse_reports() {
+fn a_desktop_viewer_takes_the_size_by_typing_or_gaining_the_focus_and_not_by_joining_losing_it_or_mouse_reports()
+ {
     let sandbox = Sandbox::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
@@ -291,8 +292,7 @@ fn a_desktop_viewer_takes_the_size_by_typing_and_not_by_joining_or_by_focus_and_
     // The program's terminal echoes each report, which shows that the session host has had it,
     // and the size the viewer reported on joining before it.
     for (report, echoed) in [
-        (b"\x1b[I".as_slice(), b"[I".as_slice()),
-        (b"\x1b[<35;17;9M", b"[<35;17;9M"),
+        (b"\x1b[<35;17;9M".as_slice(), b"[<35;17;9M".as_slice()),
         (b"\x1b[<65;23;11M", b"[<65;23;11M"),
         (b"\x1b[O", b"[O"),
     ] {
@@ -302,11 +302,20 @@ fn a_desktop_viewer_takes_the_size_by_typing_and_not_by_joining_or_by_focus_and_
     let untaken = session_info(&sandbox, "typed");
     assert_eq!((untaken.size_owner, untaken.size), (Some(0), SIZE));
 
-    viewer.write(b"x");
+    viewer.write(b"\x1b[I");
 
     let id = attached_id(&untaken);
     wait_for_owner(&sandbox, "typed", Some(id), LARGER);
     wait_for_size(&mut observer, LARGER);
+    wait_for_program_size(&sizes, LARGER);
+
+    launching.write(b"y");
+    wait_for_owner(&sandbox, "typed", Some(0), SIZE);
+    wait_for_program_size(&sizes, SIZE);
+
+    viewer.write(b"x");
+
+    wait_for_owner(&sandbox, "typed", Some(id), LARGER);
     wait_for_program_size(&sizes, LARGER);
 }
 
@@ -334,6 +343,33 @@ fn a_browser_viewer_takes_the_size_it_asks_for_and_the_launching_terminal_takes_
     wait_for_size(&mut browser, SIZE);
     wait_for_owner(&sandbox, "asked", Some(0), SIZE);
     wait_for_program_size(&sizes, SIZE);
+}
+
+#[test]
+fn a_focus_report_at_the_desk_takes_the_size_back_from_a_browser_viewer() {
+    const ASKED: Size = Size { cols: 60, rows: 20 };
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let (launching, _launcher) = launch(&sandbox, "focused", SIZE, &size_stand_in(&sizes), &sizes);
+    let mut browser = join_browser(&sandbox, "focused");
+    let id = viewer_ids(&session_info(&sandbox, "focused"), ViewerKind::Browser)[0];
+    browser.send(Message::TakeSize(ASKED));
+    assert!(next_responder(&mut browser));
+    wait_for_owner(&sandbox, "focused", Some(id), ASKED);
+    wait_for_program_size(&sizes, ASKED);
+    let told = fs::read_to_string(&sizes)
+        .unwrap_or_default()
+        .lines()
+        .count();
+
+    launching.write(b"\x1b[I");
+
+    assert!(!next_responder(&mut browser));
+    wait_for_owner(&sandbox, "focused", Some(0), SIZE);
+    wait_for_program_size(&sizes, SIZE);
+    let sizes_told = fs::read_to_string(&sizes).unwrap_or_default();
+    assert_eq!(sizes_told.lines().count(), told + 1, "{sizes_told:?}");
 }
 
 #[test]

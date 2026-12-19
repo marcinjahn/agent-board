@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 pub(super) use notice::{Review, notice, review};
-pub(super) use typed::takes_size;
+pub(super) use typed::{reports_focus_in, takes_size};
 
 use super::viewers::{LAUNCHING, ViewerId};
 use crate::Size;

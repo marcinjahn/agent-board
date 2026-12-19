@@ -358,19 +358,21 @@ impl<'fd> Session<'fd> {
         }
     }
 
-    /// Delivers viewer `id`'s input to the program. Typing at a desktop viewer takes the size; the
-    /// input that takes it is not delivered while the viewer is shown the notice, as it was typed
-    /// without the program's screen in sight.
+    /// Delivers viewer `id`'s input to the program. Typing at a desktop viewer takes the size, and
+    /// so does its report of gaining the focus; the typed input that takes it is not delivered
+    /// while the viewer is shown the notice, as it was typed without the program's screen in
+    /// sight. A focus report is always delivered, as the program asked for it.
     fn on_input(&mut self, id: ViewerId, bytes: Vec<u8>) -> io::Result<()> {
         match self.viewers.kind(id) {
             Some(ViewerKind::Desktop) if sizing::takes_size(&bytes) => {
                 let noticed = self.viewers.noticed(id);
-                let size = self.viewers.size(id);
-                let change = self.viewers.owner_mut().take(id, ViewerKind::Desktop, size);
-                self.apply(change)?;
+                self.take_size_at_desktop_viewer(id)?;
                 if noticed {
                     return Ok(());
                 }
+            }
+            Some(ViewerKind::Desktop) if sizing::reports_focus_in(&bytes) => {
+                self.take_size_at_desktop_viewer(id)?;
             }
             Some(ViewerKind::Desktop) => {}
             Some(ViewerKind::Browser) => self.on_browser_input(id)?,
@@ -378,6 +380,13 @@ impl<'fd> Session<'fd> {
         }
         let _ = self.input.send(bytes);
         Ok(())
+    }
+
+    /// Makes desktop viewer `id` the size owner, at its terminal's size.
+    fn take_size_at_desktop_viewer(&mut self, id: ViewerId) -> io::Result<()> {
+        let size = self.viewers.size(id);
+        let change = self.viewers.owner_mut().take(id, ViewerKind::Desktop, size);
+        self.apply(change).map(drop)
     }
 
     fn on_browser_input(&mut self, id: ViewerId) -> io::Result<()> {
