@@ -31,7 +31,7 @@ fn input() -> String {
 /// without a word.
 fn register(board: &Board, stdin: &str, env: &[(&str, &str)]) {
     let started = Instant::now();
-    let output = board.sb_with(&["register"], stdin, env);
+    let output = board.sb_detached(&["register"], stdin, env);
     assert!(
         started.elapsed() < Duration::from_secs(10),
         "register took {:?}",
@@ -125,10 +125,8 @@ fn answer(mut stream: std::net::TcpStream, status: u16, body: &str) -> Request {
     }
 }
 
-/// Checks the one request the server got. A host pid of `None` is any positive one: on the host
-/// the report carries the nearest `claude` ancestor of the hook, which a test run from Claude Code
-/// has, and `CLAUDE_PID` is only the fallback.
-fn assert_one_registration(requests: &[Request], host_pid: Option<u32>) {
+/// Checks the one request the server got.
+fn assert_one_registration(requests: &[Request], host_pid: u32) {
     let [request] = requests else {
         panic!("one request expected, got {requests:?}");
     };
@@ -136,10 +134,7 @@ fn assert_one_registration(requests: &[Request], host_pid: Option<u32>) {
     assert_eq!(request.content_type.as_deref(), Some("application/json"));
     let body: Value = serde_json::from_str(&request.body).expect("a JSON body");
     assert_eq!(body["cwd"], CWD);
-    match host_pid {
-        Some(pid) => assert_eq!(body["hostPid"], pid),
-        None => assert!(body["hostPid"].as_u64().is_some_and(|pid| pid > 0)),
-    }
+    assert_eq!(body["hostPid"], host_pid);
     assert_eq!(body.as_object().map(serde_json::Map::len), Some(2));
 }
 
@@ -163,7 +158,7 @@ fn without_a_server_nothing_is_started_in_a_cage() {
 
 #[test]
 fn a_session_is_reported_with_its_host_pid_and_working_directory() {
-    for (env, host_pid) in [(&HOST[..], None), (&CAGE[..], Some(4242))] {
+    for (env, host_pid) in [(&HOST[..], 4343), (&CAGE[..], 4242)] {
         let board = Board::without_service();
         let server = StandInServer::start(&board, 200, r#"{"controllable": false}"#);
 
@@ -180,7 +175,7 @@ fn a_controllable_session_is_reported_the_same_way() {
 
     register(&board, &input(), &HOST);
 
-    assert_one_registration(&server.requests(), None);
+    assert_one_registration(&server.requests(), 4343);
 }
 
 #[test]
@@ -190,7 +185,7 @@ fn a_server_that_does_not_know_the_report_is_given_up_on() {
 
     register(&board, &input(), &HOST);
 
-    assert_one_registration(&server.requests(), None);
+    assert_one_registration(&server.requests(), 4343);
 }
 
 #[test]
@@ -208,7 +203,7 @@ fn a_server_error_or_an_answer_that_is_no_json_object_is_given_up_on() {
 
         register(&board, &input(), &HOST);
 
-        assert_one_registration(&server.requests(), None);
+        assert_one_registration(&server.requests(), 4343);
     }
 }
 

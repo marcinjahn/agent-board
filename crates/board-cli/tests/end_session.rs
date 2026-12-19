@@ -37,17 +37,19 @@ const SLOW_TO_END: &str =
 /// What `claude-cage` does in a launched session: it writes its process ID into the directory
 /// given as its first argument, reports the session as Claude Code's hook does inside a cage whose
 /// wrapper it is, given the session id and the binary to report with, and then ignores SIGTERM, so
-/// only the forced stage ends it. No ancestor of the report is named `claude` here, so the report
-/// names this process as the one the session's lifeline follows, instead of relying on a `claude`
-/// among the ancestors of the test run, which only a developer's machine has.
+/// only the forced stage ends it. The report runs in a process tree of its own, so no `claude` is
+/// above it and the lifeline follows `CLAUDE_PID`, this stand-in.
 const STUBBORN_IN_CAGE: &str = "#!/bin/sh\n\
     dir=$1\n\
     sid=$2\n\
     binary=$3\n\
     trap '' TERM\n\
     echo $$ >\"$dir/pid\"\n\
-    printf '{\"session_id\": \"%s\", \"cwd\": \"%s\"}' \"$sid\" \"$(pwd)\" |\n\
-      CLAUDE_PID=$$ AGENT_CAGE=1 AGENT_CAGE_HOST_PID=$$ \"$binary\" register >/dev/null 2>&1\n\
+    printf '{\"session_id\": \"%s\", \"cwd\": \"%s\"}' \"$sid\" \"$(pwd)\" >\"$dir/input\"\n\
+    CLAUDE_PID=$$ AGENT_CAGE=1 AGENT_CAGE_HOST_PID=$$ setsid -f sh -c \
+      '\"$1\" register <\"$2/input\" >/dev/null 2>&1; : >\"$2/registered\"' sh \"$binary\" \"$dir\"\n\
+    i=0\n\
+    while [ ! -e \"$dir/registered\" ] && [ \"$i\" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done\n\
     printf READY\n\
     while :; do sleep 0.05; done\n";
 

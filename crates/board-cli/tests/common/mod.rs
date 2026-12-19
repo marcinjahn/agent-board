@@ -238,6 +238,49 @@ impl Board {
         }
     }
 
+    /// Runs the binary like [`Board::sb_with`], but cut off from the test run's process tree: it
+    /// is started through `setsid -f`, so once `setsid` has ended its ancestors are only the
+    /// process that adopts it and the ones above that. For a command that looks at the processes
+    /// above it, which must not see the test run's own (a `claude` running the tests).
+    pub fn sb_detached(&self, args: &[&str], stdin: &str, extra_env: &[(&str, &str)]) -> Output {
+        const SCRIPT: &str = r#"dir=$1; shift; "$@" <"$dir/stdin" >"$dir/stdout" 2>"$dir/stderr"; echo "$?" >"$dir/status.part"; mv "$dir/status.part" "$dir/status""#;
+        let dir = temp_dir();
+        fs::write(dir.path().join("stdin"), stdin).expect("the standard input is written");
+        let mut command = self.command(args);
+        command.envs(extra_env.iter().copied());
+        let status = std::process::Command::new("setsid")
+            .env_clear()
+            .envs(
+                command
+                    .get_envs()
+                    .filter_map(|(name, value)| value.map(|value| (name, value))),
+            )
+            .args(["-f", "sh", "-c", SCRIPT, "sh"])
+            .arg(dir.path())
+            .arg(command.get_program())
+            .args(command.get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("setsid runs");
+        assert!(status.success(), "setsid failed: {status}");
+        let status_file = dir.path().join("status");
+        assert!(
+            wait_until(Duration::from_secs(60), || status_file.exists()),
+            "the detached run did not end within 60 s"
+        );
+        let read = |name: &str| {
+            String::from_utf8(fs::read(dir.path().join(name)).expect("the output is kept"))
+                .unwrap_or_else(|_| panic!("UTF-8 on {name}"))
+        };
+        Output {
+            code: Some(read("status").trim().parse().expect("an exit status")),
+            stdout: read("stdout"),
+            stderr: read("stderr"),
+        }
+    }
+
     /// The binary with the board's environment, for a test that runs it in the background.
     pub fn command(&self, args: &[&str]) -> std::process::Command {
         let mut command = std::process::Command::new(self.entry());

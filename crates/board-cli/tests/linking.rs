@@ -90,11 +90,12 @@ impl World {
         launched
     }
 
-    /// Runs `register` from the test, as a session in a cage whose wrapper has the process id
-    /// `host_pid` on the host does, and checks that it says nothing and succeeds.
+    /// Runs `register` cut off from the test run's processes, as a session in a cage whose
+    /// wrapper has the process id `host_pid` on the host does, and checks that it says nothing and
+    /// succeeds.
     fn register(&self, sid: &str, host_pid: &str) {
         let input = json!({"session_id": sid, "cwd": REPORTED_CWD}).to_string();
-        let output = self.linked.board.sb_with(
+        let output = self.linked.board.sb_detached(
             &["register"],
             &input,
             &[("AGENT_CAGE", "1"), ("AGENT_CAGE_HOST_PID", host_pid)],
