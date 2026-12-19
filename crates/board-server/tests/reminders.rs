@@ -333,12 +333,12 @@ async fn a_board_that_cannot_be_checked_is_logged_once_and_the_others_are_still_
 }
 
 #[tokio::test]
-async fn nothing_runs_while_reminders_are_off() {
+async fn nothing_is_reminded_while_reminders_are_off() {
     let desk = Desk::reminding_after(None);
     desk.board.write_board("s", &waiting("Work"));
     let _live = desk.live("s");
 
-    assert!(desk.start().is_none());
+    let _titles_only = desk.start().expect("the titles are kept");
     tokio::time::sleep(SEVERAL_CHECKS).await;
     assert_eq!(desk.calls(), Vec::<Vec<String>>::new());
     assert_eq!(desk.board.events(), Vec::<Value>::new());

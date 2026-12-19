@@ -29,6 +29,7 @@ exit: 0
       "seq": 2,
       "id": "pick-ttl"
     }
-  ]
+  ],
+  "displayedTitle": "icons"
 }
 --- stderr ---

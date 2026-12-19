@@ -150,7 +150,7 @@ fn overdue_on(
             continue;
         }
         let reminder = Reminder {
-            session: named(board.session().title(), sid),
+            session: named(locked.displayed_title(sid, board).as_deref(), sid),
             item: named(item.title(), &input.item),
             minutes: (now - at) / 60.0,
         };

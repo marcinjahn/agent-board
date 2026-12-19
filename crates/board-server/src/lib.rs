@@ -16,6 +16,7 @@ mod routes;
 mod session_hosts;
 mod state;
 mod terminal;
+mod titles;
 
 use std::ffi::OsString;
 use std::sync::Arc;
@@ -104,14 +105,19 @@ impl App {
         &self.shutdown
     }
 
-    /// Starts what the server does on its own, apart from answering requests: reminding the user
-    /// of input that nobody has picked up, unless the configuration turns that off, and checking
-    /// that the local name is answered with the board's addresses, when the machine has a local
-    /// name. They run on the current Tokio runtime until the shutdown handle is cancelled, and the
-    /// handle returned finishes once all of them have. `None` if there is nothing to run.
+    /// Starts what the server does on its own, apart from answering requests: keeping the titles
+    /// that Claude Code gives the sessions, reminding the user of input that nobody has picked
+    /// up, unless the configuration turns that off, and checking that the local name is answered
+    /// with the board's addresses, when the machine has a local name. They run on the current
+    /// Tokio runtime until the shutdown handle is cancelled, and the handle returned finishes
+    /// once all of them have.
     #[must_use]
     pub fn spawn_background(&self) -> Option<JoinHandle<()>> {
         let mut tasks = JoinSet::new();
+        tasks.spawn(titles::keep_forever(
+            Arc::clone(&self.state),
+            self.shutdown.clone(),
+        ));
         if let Some(remind_after) = self.state.config.remind_after {
             tasks.spawn(reminders::remind_forever(
                 Arc::clone(&self.state),
@@ -125,9 +131,6 @@ impl App {
                 Arc::clone(&self.state),
                 self.shutdown.clone(),
             ));
-        }
-        if tasks.is_empty() {
-            return None;
         }
         Some(tokio::spawn(async move {
             let mut panicked = None;

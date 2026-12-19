@@ -4,13 +4,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use board_core::board::{Board, Fields, Input, MalformedItem, Presence};
+use board_core::board::{Board, Fields, Input, MalformedItem, Presence, displayed_title};
 use board_core::config::Config;
 use board_core::deploy::{Deploys, HubPresence};
 use board_core::events::{EventLog, PendingEvents};
 use board_core::store::{ListedBoard, LoadError, Store, StoreError, UnreadableBoard};
 use board_core::time::{epoch_seconds, format_seconds};
 use jiff::Timestamp;
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::addresses::ListenStates;
@@ -20,12 +21,14 @@ use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
 use crate::presence::Listeners;
 use crate::routes::Id;
+use crate::titles::Titles;
 
 pub(crate) struct AppState {
     pub config: Config,
     pub shutdown: CancellationToken,
     pub listen_states: ListenStates,
     pub name_check: NameCheck,
+    pub titles: Titles,
     events: EventLog,
     boards: Mutex<Boards>,
     listeners: Listeners,
@@ -53,6 +56,7 @@ impl AppState {
             endings: Endings::default(),
             listen_states: ListenStates::new(config.listen.extra()),
             name_check: NameCheck::new(name_check),
+            titles: Titles::default(),
             shutdown,
             config,
         }
@@ -235,7 +239,23 @@ impl Locked<'_> {
         if let Some(ending) = ending {
             view.insert("ending".to_owned(), ending);
         }
+        // Derived here alone: a value stored in a board file is never shown.
+        match self.displayed_title(sid, board) {
+            Some(title) => view.insert("displayedTitle".to_owned(), Value::String(title)),
+            None => view.remove("displayedTitle"),
+        };
         Ok(view)
+    }
+
+    /// The title the board shows for the session.
+    pub fn displayed_title(&self, sid: &str, board: &Board) -> Option<String> {
+        let titles = self.app.titles.get(sid);
+        displayed_title(
+            titles.custom.as_deref(),
+            board.session().title(),
+            titles.automatic.as_deref(),
+        )
+        .map(str::to_owned)
     }
 
     /// The item as the API shows it, if the board has it.
@@ -302,6 +322,7 @@ mod tests {
     use std::time::Duration;
 
     use board_core::listen::ListenAddresses;
+    use board_core::transcript::TranscriptTitles;
     use serde_json::json;
 
     use super::*;
@@ -346,5 +367,47 @@ mod tests {
         app.endings().finish("sid", &Outcome::Ended, Instant::now());
         let view = app.lock().view("sid", &board).unwrap();
         assert!(!view.contains_key("ending"));
+    }
+
+    fn board_with(session: &serde_json::Value) -> Board {
+        Board::from_value(json!({
+            "version": board_core::store::BOARD_VERSION,
+            "session": session,
+            "items": {},
+            "deliveries": {},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_session_shows_the_title_that_is_known_for_it() {
+        let state = tempfile::tempdir().unwrap();
+        let app = app(&state);
+        let board = board_with(&json!({"archived": false, "title": "Own"}));
+        app.lock().store().save("sid", &board).unwrap();
+
+        let view = app.lock().view("sid", &board).unwrap();
+        assert_eq!(view["displayedTitle"], json!("Own"));
+
+        app.titles.replace(HashMap::from([(
+            "sid".to_owned(),
+            TranscriptTitles {
+                custom: Some("Renamed".to_owned()),
+                automatic: Some("Automatic".to_owned()),
+            },
+        )]));
+        let view = app.lock().view("sid", &board).unwrap();
+        assert_eq!(view["displayedTitle"], json!("Renamed"));
+    }
+
+    #[test]
+    fn a_session_without_any_title_has_no_displayed_title_whatever_its_board_holds() {
+        let state = tempfile::tempdir().unwrap();
+        let app = app(&state);
+        let board = board_with(&json!({"archived": false, "displayedTitle": "Stored"}));
+        app.lock().store().save("sid", &board).unwrap();
+
+        let view = app.lock().view("sid", &board).unwrap();
+        assert!(!view.contains_key("displayedTitle"));
     }
 }

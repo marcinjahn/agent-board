@@ -90,11 +90,11 @@ async fn the_name_is_checked_once_at_start() {
 }
 
 #[tokio::test]
-async fn without_a_local_name_nothing_is_sent_and_nothing_runs_without_reminders() {
+async fn without_a_local_name_nothing_is_sent() {
     let responder = StandInResponder::answering(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]).await;
     let board = Harness::with_name_check(|_| {}, asking(&responder, Duration::from_secs(2)));
 
-    assert!(board.app.spawn_background().is_none());
+    let _titles_only = board.app.spawn_background().expect("the titles are kept");
     tokio::time::sleep(SETTLED).await;
 
     assert_eq!(responder.queries(), 0);
