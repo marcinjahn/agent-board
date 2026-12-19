@@ -563,7 +563,8 @@
     border-color: var(--line);
   }
   button:disabled,
-  input:disabled {
+  input:disabled,
+  textarea:disabled {
     opacity: 0.55;
     cursor: default;
   }
@@ -765,7 +766,25 @@
   .control-actions {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
+    max-width: 100%;
+  }
+  .control-actions .btn {
+    flex: 0 1 auto;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .end-status,
+  .end-reason {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .end-status {
+    color: var(--muted);
+  }
+  .end-reason {
+    color: var(--bad);
   }
   .control-actions:empty,
   .message-box:empty,
@@ -871,6 +890,9 @@
     }
     .btn.quiet {
       min-height: var(--control);
+    }
+    .control-actions {
+      margin-inline-start: auto;
     }
     details > summary {
       display: flex;
@@ -991,6 +1013,7 @@
     var POLL_MS = 2000;
     var PLAIN_TITLE = "Session Board";
     var COPIED_MS = 2000;
+    var END_CONFIRM_MS = 5000;
     var SESSION_BOARD = "~/code-private/claude-code-board/bin/session-board";
     var UNSAFE_FOR_CLAUDE =
       /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
@@ -1052,6 +1075,12 @@
       cursor: null,
       doneOpen: false,
       confirmArchive: false,
+      endConfirm: null, // the sid whose End session control asks to be confirmed
+      endConfirmTimer: 0,
+      endRequests: {}, // the sids whose end request is on its way
+      endError: null, // the last end request that failed, with the sid it was for
+      endShown: "", // what the End session control shows now
+      endingShown: false, // whether the End session control shows "Ending…"
       showEnded: false,
       shownTabs: "",
       stripSid: null,
@@ -1325,14 +1354,32 @@
       openSession(list[(at + delta + list.length) % list.length].id);
     }
 
-    function send(path, body) {
+    function postJson(path, body) {
       return fetch("api/" + path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-      }).then(function (response) {
+      });
+    }
+
+    function send(path, body) {
+      return postJson(path, body).then(function (response) {
         if (!response.ok) throw new Error("HTTP " + response.status);
         return refresh();
+      });
+    }
+
+    /* Unlike send, this keeps the status and the JSON body of a refusal; it rejects only when
+       the board cannot be reached. */
+    function sendForReply(path, body) {
+      return postJson(path, body).then(function (response) {
+        return response.text().then(function (text) {
+          var parsed = null;
+          try {
+            parsed = JSON.parse(text);
+          } catch (e) {}
+          return { ok: response.ok, status: response.status, body: parsed };
+        });
       });
     }
 
@@ -1538,6 +1585,7 @@
       $("tools").hidden = !session || inControl;
       app.hidden = inControl;
       showControl(inControl ? session : null);
+      renderEndControl(inControl ? session : null);
       if (S.phase === "loading") {
         app.append(
           blank(h("p", { class: "empty", text: "Loading sessions…" })),
@@ -1787,7 +1835,10 @@
     /* not controllable | ended | live */
     function controlState(session) {
       if (!session.controllable) return "not controllable";
-      return isEnded(session) || S.terminalEnded === session.id ? "ended" : "live";
+      var ending = session.ending && session.ending.state;
+      return isEnded(session) || S.terminalEnded === session.id || ending === "ended"
+        ? "ended"
+        : "live";
     }
 
     function controlHint(state) {
@@ -1818,6 +1869,145 @@
       $("control-live").hidden = state !== "live";
       closeTerminal();
       if (state === "live") S.terminal = openTerminal(sid);
+    }
+
+    /* ---------- End session control ---------- */
+
+    /* idle | confirming | ending, as far as the page and the board's `ending` say */
+    function endStage(session) {
+      var ending = session.ending && session.ending.state;
+      if (S.endRequests[session.id] || ending === "ending") return "ending";
+      return S.endConfirm === session.id ? "confirming" : "idle";
+    }
+
+    function endReason(session) {
+      if (S.endError && S.endError.sid === session.id) return S.endError.reason;
+      var ending = session.ending;
+      return ending && ending.state === "failed"
+        ? "Could not end this session: " + str(ending.reason)
+        : "";
+    }
+
+    function controlSession() {
+      return S.controlSid
+        ? S.sessions.filter(function (s) {
+            return s.id === S.controlSid;
+          })[0]
+        : null;
+    }
+
+    /* The confirmation falls back by itself, so a tap meant for another moment cannot end a
+       session. */
+    function confirmEnd(sid) {
+      clearTimeout(S.endConfirmTimer);
+      S.endConfirm = sid;
+      if (!sid) return;
+      S.endConfirmTimer = setTimeout(function () {
+        if (S.endConfirm !== sid) return;
+        S.endConfirm = null;
+        renderEndControl(controlSession());
+      }, END_CONFIRM_MS);
+    }
+
+    function endSession(sid) {
+      confirmEnd(null);
+      S.endError = null;
+      S.endRequests[sid] = true;
+      renderEndControl(controlSession());
+      sendForReply("sessions/" + encodeURIComponent(sid) + "/ending", {})
+        .then(
+          function (reply) {
+            var error = str(reply.body && reply.body.error);
+            var refused = reply.status === 409 ? error : "";
+            var ended = refused === "this session has ended";
+            var uncontrollable = refused === "this session is not controllable";
+            if (ended) S.terminalEnded = sid;
+            else if (!reply.ok && !uncontrollable)
+              S.endError = {
+                sid: sid,
+                reason: "Could not end this session: " + (error || "HTTP " + reply.status),
+              };
+            /* A refresh that fails is for the poll to report. */
+            return refresh().catch(function () {});
+          },
+          function () {
+            S.endError = { sid: sid, reason: "Could not reach the board. Try again." };
+          },
+        )
+        .then(function () {
+          delete S.endRequests[sid];
+          requestRender();
+        });
+    }
+
+    function endControlParts(session, stage, reason) {
+      var sid = session.id;
+      if (stage === "ending")
+        return h("span", { class: "end-status", role: "status", text: "Ending…" });
+      var reasonLine = reason
+        ? h("span", { class: "end-reason", role: "status", text: reason })
+        : null;
+      if (stage === "confirming")
+        return [
+          reasonLine,
+          h("button", {
+            type: "button",
+            class: "btn quiet danger",
+            id: "end-confirm",
+            text: "End " + (str(session.title) || "Untitled session") + "?",
+            onclick: function () {
+              endSession(sid);
+            },
+          }),
+          h("button", {
+            type: "button",
+            class: "btn quiet",
+            id: "end-cancel",
+            text: "Cancel",
+            onclick: function () {
+              confirmEnd(null);
+              renderEndControl(controlSession());
+            },
+          }),
+        ];
+      return [
+        reasonLine,
+        h("button", {
+          type: "button",
+          class: "btn quiet danger",
+          id: "end-session",
+          text: "End session",
+          onclick: function () {
+            confirmEnd(sid);
+            renderEndControl(controlSession());
+          },
+        }),
+      ];
+    }
+
+    /* Rebuilds the control only when what it shows changes, so the poll never replaces a
+       button under a finger. It belongs to the Control view of a live session. */
+    function renderEndControl(session) {
+      var shown = session && S.controlState === "live" ? session : null;
+      var sid = shown ? shown.id : null;
+      if (S.endConfirm !== sid) confirmEnd(null);
+      if (S.endError && S.endError.sid !== sid) S.endError = null;
+      var stage = shown ? endStage(shown) : "idle";
+      if (stage === "ending") S.endError = null;
+      var reason = shown && stage !== "ending" ? endReason(shown) : "";
+      var title = shown ? str(shown.title) : "";
+      var key = JSON.stringify([sid, stage, title, reason]);
+      if (key === S.endShown) return;
+      S.endShown = key;
+      var actions = $("control-actions");
+      var focused = actions.contains(document.activeElement);
+      actions.replaceChildren();
+      if (shown) append(actions, endControlParts(shown, stage, reason));
+      S.endingShown = stage === "ending";
+      enableControlInputs(!!S.terminal && S.terminal.connected);
+      var first = actions.querySelector("button");
+      if (focused && first) first.focus({ preventScroll: true });
+      rescaleTerminalSoon();
     }
 
     /* ---------- terminal ---------- */
@@ -1967,10 +2157,12 @@
 
     /* The message box keeps its text while not connected; only what sends is disabled. */
     function enableControlInputs(connected) {
+      var sends = connected && !S.endingShown;
       $("control-fit").disabled = !connected;
-      $("message-send").disabled = !connected;
+      $("message-text").disabled = S.endingShown;
+      $("message-send").disabled = !sends;
       $("key-row").querySelectorAll("button").forEach(function (button) {
-        button.disabled = !connected;
+        button.disabled = !sends;
       });
     }
 
