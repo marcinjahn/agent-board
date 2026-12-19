@@ -36,6 +36,7 @@ mod desktop;
 mod linked;
 mod peer;
 mod podman;
+mod starting;
 mod typed_input;
 
 #[allow(
@@ -66,6 +67,14 @@ pub use peer::{ConnectError, FakeSessionHost, Frame, Peer, RawClient, frame_type
     reason = "each test file uses its own part of the support"
 )]
 pub use podman::{Lookup, REMOVAL_FAILURE, Removal, call, lookup_and_removal, podman_stand_in};
+#[allow(
+    unused_imports,
+    reason = "each test file uses its own part of the support"
+)]
+pub use starting::{
+    Recorded, SECOND_OUTPUT, Starting, TERMINAL, assert_only_known_requests, assert_requests,
+    canonical, focus, post_start, separate_spawn, switch, words,
+};
 #[allow(
     unused_imports,
     reason = "each test file uses its own part of the support"
