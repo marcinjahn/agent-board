@@ -25,7 +25,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
-node --test tests/page/terminal-queue.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js
 ```
 
 `cargo test --doc` is separate because nextest does not run doc tests. `cargo-nextest` and
@@ -50,6 +50,10 @@ package, no `npm install`); CI runs it in the `page` job.
   it before its own script, and the server sends it with `no-store` through `fixed_page`. It is a
   top-level file because `vendor/` holds only unmodified third-party files. Anything that reacts to
   a terminal frame goes through it.
+- `terminal-size.js` holds the page's side of the terminal size: the arithmetic that turns the
+  room the terminal has into a size, and the rules of when the page takes the size and gives it up.
+  The page loads it before its own script, and the server sends it with `no-store` through
+  `fixed_page`. It is a top-level file for the same reason as `terminal-queue.js`.
 - `vendor/xterm/` holds the unmodified third-party files of xterm.js, which the Control view uses.
   Never edit or reformat them (keep formatters away), and make sure their checksums, listed in
   `vendor/xterm/README.md`, still match after a commit. A new version follows the update rule in
@@ -91,8 +95,8 @@ package, no `npm install`); CI runs it in the `page` job.
   through `Harness::serve` in `crates/board-server/tests/common/mod.rs`. A test that opens a
   WebSocket sends an `Origin` the board accepts, because the handshake refuses any other.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
-- `tests/page/` holds the Node tests of page logic that lives outside `board.html`, run against the
-  vendored xterm.js itself. It is the page's only automated test. New page logic that can live
+- `tests/page/` holds the Node tests of page logic that lives outside `board.html`, run in Node
+  (`terminal-queue.js` against the vendored xterm.js itself). It is the page's only automated test. New page logic that can live
   outside `board.html` gets its test there.
 - Session-host tests run the real binary with stand-in programs on a real pseudo-terminal, through
   the support in `crates/board-cli/tests/pty/`. They give the control sockets a temporary runtime
