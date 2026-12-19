@@ -1,0 +1,617 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use board_core::config::{Config, StartSettings};
+use board_core::listen::ListenAddresses;
+use board_desktop::placement::{PlacementError, SessionWatch, Stopped};
+use board_desktop::terminal::shell_quote;
+use board_session_host::error_file::ErrorReport;
+use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
+
+use super::command::{CageMode, StartLocation};
+use super::*;
+use crate::name_check::NameCheckSettings;
+
+const LAUNCHER: &str = "/checkout/bin/session-board";
+
+fn short_timings() -> StartTimings {
+    StartTimings {
+        placement: Timings {
+            request: Duration::from_secs(5),
+            focus: Duration::from_millis(100),
+            appear: Duration::from_millis(300),
+            poll: Duration::from_millis(5),
+        },
+        settle: Duration::from_millis(30),
+    }
+}
+
+/// A board server's state over temporary directories, with the stand-in programs its start
+/// finds.
+struct World {
+    state: TempDir,
+    runtime: TempDir,
+    /// The server's own `PATH`, holding `systemctl` and `systemd-run`.
+    server_bin: TempDir,
+    /// The desktop's `PATH`, holding the terminal and `umbriel`.
+    desktop_bin: TempDir,
+    /// The directory sessions start in.
+    work: TempDir,
+}
+
+impl World {
+    fn new() -> Self {
+        let work = tempfile::Builder::new().prefix("app").tempdir().unwrap();
+        Self {
+            state: tempfile::tempdir().unwrap(),
+            runtime: tempfile::tempdir().unwrap(),
+            server_bin: tempfile::tempdir().unwrap(),
+            desktop_bin: tempfile::tempdir().unwrap(),
+            work,
+        }
+    }
+
+    fn sockets(&self) -> SocketDirectory {
+        SocketDirectory::new(self.runtime.path().join("session-board"))
+    }
+
+    fn config(&self) -> Config {
+        Config {
+            state_dir: self.state.path().to_owned(),
+            projects_dir: self.state.path().join("projects"),
+            port: 47433,
+            deploy_owners: BTreeSet::new(),
+            redeliver_after: Duration::from_secs(300),
+            unwatched_after: Duration::from_secs(60),
+            remind_after: None,
+            listen: ListenAddresses::default(),
+            control_sockets: Some(self.sockets().path().to_owned()),
+            search_path: Some(self.server_bin.path().as_os_str().to_owned()),
+            start: StartSettings::defaults(None),
+        }
+    }
+
+    fn app(&self, adjust: impl FnOnce(&mut Config)) -> AppState {
+        let mut config = self.config();
+        adjust(&mut config);
+        AppState::new(
+            config,
+            CancellationToken::new(),
+            NameCheckSettings::default(),
+        )
+        .starting_with(Some(PathBuf::from(LAUNCHER)), short_timings())
+    }
+
+    /// A `systemctl` whose user manager has the desktop's `PATH` and `variables`.
+    fn systemctl(&self, variables: &[&str]) {
+        let mut lines = vec![format!("PATH={}", self.desktop_bin.path().display())];
+        lines.extend(variables.iter().map(|variable| (*variable).to_owned()));
+        let printed: Vec<String> = lines.iter().map(|line| shell_quote(line)).collect();
+        self.server_program(
+            "systemctl",
+            &format!("printf '%s\\n' {}", printed.join(" ")),
+        );
+    }
+
+    fn server_program(&self, name: &str, body: &str) {
+        executable(self.server_bin.path(), name, body);
+    }
+
+    fn desktop_program(&self, name: &str) {
+        executable(self.desktop_bin.path(), name, "exit 99");
+    }
+
+    fn directory(&self) -> String {
+        canonical(self.work.path())
+    }
+
+    fn name(&self) -> SessionName {
+        SessionNaming::from_directory(Path::new(&self.directory()))
+            .candidates()
+            .next()
+            .unwrap()
+    }
+
+    fn request(&self, location: StartLocation, prompt: Option<&str>) -> StartRequest {
+        StartRequest {
+            directory: self.directory(),
+            location,
+            prompt: prompt.map(str::to_owned),
+        }
+    }
+}
+
+fn executable(directory: &Path, name: &str, body: &str) {
+    let path = directory.join(name);
+    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn canonical(path: &Path) -> String {
+    fs::canonicalize(path)
+        .unwrap()
+        .into_os_string()
+        .into_string()
+        .unwrap()
+}
+
+/// What the fake placement was asked to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Asked {
+    command: String,
+    session_output: Option<String>,
+    /// Whether the launcher's error file was there when the placement was asked.
+    error_file: bool,
+}
+
+type Open = dyn Fn(&mut dyn SessionWatch) -> Result<Placed, PlacementError> + Send + Sync;
+
+/// A placement that records what it was asked to open and then does what the test says.
+struct FakePlacement {
+    error_file: PathBuf,
+    asked: Arc<Mutex<Vec<Asked>>>,
+    open: Box<Open>,
+}
+
+impl Placement for FakePlacement {
+    fn open(
+        &self,
+        opening: &Opening<'_>,
+        watch: &mut dyn SessionWatch,
+    ) -> Result<Placed, PlacementError> {
+        self.asked.lock().unwrap().push(Asked {
+            command: opening.command.to_owned(),
+            session_output: opening.session_output.map(str::to_owned),
+            error_file: self.error_file.exists(),
+        });
+        (self.open)(watch)
+    }
+}
+
+impl World {
+    /// What a start needs, with a fake placement that does `open`, and the record of what it was
+    /// asked.
+    fn prepared(
+        &self,
+        open: impl Fn(&mut dyn SessionWatch) -> Result<Placed, PlacementError> + Send + Sync + 'static,
+    ) -> (Prepared, Arc<Mutex<Vec<Asked>>>) {
+        let sockets = self.sockets();
+        sockets.ensure().unwrap();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let placement = FakePlacement {
+            error_file: sockets.error_path(&self.name()),
+            asked: Arc::clone(&asked),
+            open: Box::new(open),
+        };
+        let prepared = Prepared {
+            launcher: PathBuf::from(LAUNCHER),
+            sockets,
+            environment: UserEnvironment::default(),
+            terminal: TerminalCommand::new("term -e"),
+            placement: Box::new(placement),
+        };
+        (prepared, asked)
+    }
+
+    fn start(
+        &self,
+        open: impl Fn(&mut dyn SessionWatch) -> Result<Placed, PlacementError> + Send + Sync + 'static,
+    ) -> Result<Started, StartFailure> {
+        let (prepared, _) = self.prepared(open);
+        run(
+            &self.app(|_| {}),
+            &prepared,
+            &self.request(StartLocation::Cage(CageMode::Auto), None),
+        )
+    }
+
+    fn report(&self, report: &ErrorReport) {
+        error_file::write(&self.sockets(), report).unwrap();
+    }
+
+    fn failed(&self, reason: &str) {
+        self.report(&ErrorReport::failed(&self.name(), reason));
+    }
+}
+
+fn on_new_workspace() -> Placed {
+    Placed::OnNewWorkspace {
+        output: "DP-3".to_owned(),
+        workspace: "4".to_owned(),
+    }
+}
+
+#[test]
+fn a_start_opens_the_launcher_named_after_the_directory() {
+    let world = World::new();
+    let app = world.app(|config| config.start.session_output = Some("DP-3".to_owned()));
+    let (prepared, asked) = world.prepared(|_| Ok(on_new_workspace()));
+
+    let started = run(
+        &app,
+        &prepared,
+        &world.request(StartLocation::Host, Some("go on")),
+    )
+    .unwrap();
+
+    assert_eq!(started.name, world.name());
+    assert_eq!(started.placed, on_new_workspace());
+    assert_eq!(started.warning(), None);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [Asked {
+            command: format!(
+                "term -e '{LAUNCHER}' 'launch' '--host' '--name' '{}' '--cwd' '{}' '--' '--' \
+                 'go on'",
+                world.name(),
+                world.directory()
+            ),
+            session_output: Some("DP-3".to_owned()),
+            error_file: false,
+        }]
+    );
+}
+
+#[test]
+fn a_cage_start_gives_its_mode() {
+    let world = World::new();
+    let (prepared, asked) = world.prepared(|_| Ok(Placed::Unplaced));
+
+    run(
+        &world.app(|_| {}),
+        &prepared,
+        &world.request(StartLocation::Cage(CageMode::Plan), None),
+    )
+    .unwrap();
+
+    let command = asked.lock().unwrap()[0].command.clone();
+    assert!(
+        command.ends_with(&format!(
+            "'--cwd' '{}' '--' '--mode' 'plan' '--mount-cwd'",
+            world.directory()
+        )),
+        "{command}"
+    );
+}
+
+#[test]
+fn a_name_another_session_holds_is_passed_over() {
+    let world = World::new();
+    let (prepared, _) = world.prepared(|_| Ok(Placed::Unplaced));
+    let _held = prepared.sockets.claim(&world.name()).unwrap();
+
+    let started = run(
+        &world.app(|_| {}),
+        &prepared,
+        &world.request(StartLocation::Host, None),
+    )
+    .unwrap();
+
+    assert_eq!(started.name.as_str(), format!("{}-2", world.name()));
+}
+
+#[test]
+fn a_stale_error_file_is_removed_before_the_spawn() {
+    let world = World::new();
+    let (prepared, asked) = world.prepared(|_| Ok(Placed::Unplaced));
+    world.failed("an earlier start failed");
+
+    run(
+        &world.app(|_| {}),
+        &prepared,
+        &world.request(StartLocation::Host, None),
+    )
+    .unwrap();
+
+    assert!(!asked.lock().unwrap()[0].error_file);
+}
+
+#[test]
+fn a_window_elsewhere_is_a_warning() {
+    let world = World::new();
+
+    let started = world
+        .start(|_| {
+            Ok(Placed::Elsewhere {
+                output: "eDP-1".to_owned(),
+                workspace: "2".to_owned(),
+            })
+        })
+        .unwrap();
+
+    assert_eq!(
+        started.warning(),
+        Some(format!(
+            "the session {} runs, but its window opened on workspace 2 of eDP-1, not on a new \
+             workspace; it was left there",
+            world.name()
+        ))
+    );
+}
+
+#[test]
+fn a_failed_placement_gives_its_message() {
+    let world = World::new();
+
+    let failure = world
+        .start(|_| {
+            Err(PlacementError::NoFocus {
+                output: "DP-3".to_owned(),
+            })
+        })
+        .unwrap_err();
+
+    assert_eq!(failure, StartFailure::NoFocus("DP-3".to_owned()));
+}
+
+#[test]
+fn a_timeout_names_the_wait_in_use() {
+    let world = World::new();
+
+    let window = world
+        .start(|_| Err(PlacementError::WindowTimeout))
+        .unwrap_err();
+    let session = world
+        .start(|_| Err(PlacementError::SessionTimeout))
+        .unwrap_err();
+
+    assert_eq!(
+        window.to_string(),
+        "the session's window did not appear within 0.3 seconds"
+    );
+    assert_eq!(
+        session.to_string(),
+        "the session's control socket did not appear within 0.3 seconds"
+    );
+}
+
+#[test]
+fn the_launcher_s_report_wins_over_a_timeout() {
+    let world = World::new();
+    let error_file = world.sockets().error_path(&world.name());
+    let sockets = world.sockets();
+    let name = world.name();
+
+    let failure = world
+        .start(move |_| {
+            error_file::write(&sockets, &ErrorReport::ended(&name, 1, b"cannot start\r\n"))
+                .unwrap();
+            Err(PlacementError::SessionTimeout)
+        })
+        .unwrap_err();
+
+    assert_eq!(
+        failure,
+        StartFailure::Ended {
+            exit_code: 1,
+            output: "cannot start\n".to_owned()
+        }
+    );
+    assert!(!error_file.exists());
+}
+
+#[test]
+fn the_watch_stops_at_the_launcher_s_report_and_gives_its_reason() {
+    let world = World::new();
+    let sockets = world.sockets();
+    let name = world.name();
+
+    let failure = world
+        .start(move |watch| {
+            assert_eq!(watch.session_host(), Ok(None));
+            error_file::write(&sockets, &ErrorReport::failed(&name, "podman is missing")).unwrap();
+            assert_eq!(watch.session_host(), Err(Stopped));
+            Err(PlacementError::Stopped)
+        })
+        .unwrap_err();
+
+    assert_eq!(
+        failure.to_string(),
+        "the launcher failed: podman is missing"
+    );
+}
+
+#[test]
+fn a_session_that_ends_at_once_fails_the_start() {
+    let world = World::new();
+    let sockets = world.sockets();
+    let name = world.name();
+
+    let failure = world
+        .start(move |_| {
+            let (sockets, name) = (sockets.clone(), name.clone());
+            // The program ends just after the placement found the session up.
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(10));
+                error_file::write(&sockets, &ErrorReport::ended(&name, 0, b"bye")).unwrap();
+            });
+            Ok(Placed::Unplaced)
+        })
+        .unwrap_err();
+
+    assert_eq!(
+        failure,
+        StartFailure::Ended {
+            exit_code: 0,
+            output: "bye".to_owned()
+        }
+    );
+}
+
+// prepare
+
+fn prepare_failure(world: &World, adjust: impl FnOnce(&mut Config)) -> String {
+    match prepare(&world.app(adjust)) {
+        Ok(_) => panic!("prepare succeeded"),
+        Err(failure) => failure.to_string(),
+    }
+}
+
+/// A desktop where everything a start needs is found.
+fn ready_world(variables: &[&str]) -> World {
+    let world = World::new();
+    world.systemctl(variables);
+    world.server_program("systemd-run", "exit 99");
+    world.desktop_program("alacritty");
+    world.desktop_program("umbriel");
+    world
+}
+
+#[test]
+fn prepare_finds_everything_through_either_integration() {
+    for variables in [
+        &["WAYLAND_DISPLAY=wayland-0"][..],
+        &["DISPLAY=:0", "UMBRIEL_SOCKET=/run/user/1000/umbriel.sock"],
+    ] {
+        let world = ready_world(variables);
+
+        assert!(prepare(&world.app(|_| {})).is_ok(), "{variables:?}");
+    }
+}
+
+#[test]
+fn prepare_needs_the_launcher() {
+    let world = ready_world(&["DISPLAY=:0"]);
+    let app = AppState::new(
+        world.config(),
+        CancellationToken::new(),
+        NameCheckSettings::default(),
+    );
+
+    assert_eq!(
+        prepare(&app)
+            .err()
+            .map(|failure| failure.to_string())
+            .as_deref(),
+        Some("the board server does not know where its launcher is")
+    );
+}
+
+#[test]
+fn prepare_needs_systemctl_on_the_server_s_path() {
+    let world = ready_world(&["DISPLAY=:0"]);
+
+    assert_eq!(
+        prepare_failure(&world, |config| config.search_path = None),
+        "no desktop session is reachable: systemctl is not on the board server's PATH"
+    );
+    fs::remove_file(world.server_bin.path().join("systemctl")).unwrap();
+    assert_eq!(
+        prepare_failure(&world, |_| {}),
+        "no desktop session is reachable: systemctl is not on the board server's PATH"
+    );
+}
+
+#[test]
+fn prepare_reports_a_user_manager_that_fails() {
+    let world = ready_world(&[]);
+    world.server_program("systemctl", "echo 'Failed to connect to bus' >&2\nexit 1");
+
+    assert_eq!(
+        prepare_failure(&world, |_| {}),
+        "no desktop session is reachable: systemctl --user show-environment failed: Failed to \
+         connect to bus"
+    );
+}
+
+#[test]
+fn prepare_needs_a_display() {
+    let world = ready_world(&["WAYLAND_DISPLAY=", "UMBRIEL_SOCKET=/run/umbriel.sock"]);
+
+    assert_eq!(
+        prepare_failure(&world, |_| {}),
+        "no desktop session is reachable: the user manager's environment has neither \
+         WAYLAND_DISPLAY nor DISPLAY"
+    );
+}
+
+#[test]
+fn umbriel_needs_its_socket() {
+    let world = ready_world(&["WAYLAND_DISPLAY=wayland-0"]);
+
+    assert_eq!(
+        prepare_failure(&world, |config| {
+            config.start.window_manager = Some(WindowManager::Umbriel);
+        }),
+        "the window manager does not answer: UMBRIEL_SOCKET is not set in the user manager's \
+         environment"
+    );
+}
+
+#[test]
+fn umbriel_is_chosen_by_its_socket_and_looked_up_on_the_desktop_s_path() {
+    let world = ready_world(&[
+        "WAYLAND_DISPLAY=wayland-0",
+        "UMBRIEL_SOCKET=/run/umbriel.sock",
+    ]);
+    fs::remove_file(world.desktop_bin.path().join("umbriel")).unwrap();
+    // On the server's own PATH it does not count.
+    world.server_program("umbriel", "exit 99");
+
+    assert_eq!(
+        prepare_failure(&world, |_| {}),
+        "the window manager does not answer: umbriel is not on the desktop's PATH"
+    );
+}
+
+#[test]
+fn plain_is_chosen_without_an_umbriel_socket_and_needs_systemd_run() {
+    let world = ready_world(&["WAYLAND_DISPLAY=wayland-0"]);
+    fs::remove_file(world.server_bin.path().join("systemd-run")).unwrap();
+
+    assert_eq!(
+        prepare_failure(&world, |_| {}),
+        "the terminal could not be started: systemd-run is not on the board server's PATH"
+    );
+}
+
+#[test]
+fn plain_can_be_chosen_with_an_umbriel_socket() {
+    let world = ready_world(&[
+        "WAYLAND_DISPLAY=wayland-0",
+        "UMBRIEL_SOCKET=/run/umbriel.sock",
+    ]);
+    fs::remove_file(world.server_bin.path().join("systemd-run")).unwrap();
+
+    assert_eq!(
+        prepare_failure(&world, |config| {
+            config.start.window_manager = Some(WindowManager::Plain);
+        }),
+        "the terminal could not be started: systemd-run is not on the board server's PATH"
+    );
+}
+
+#[test]
+fn prepare_needs_the_terminal_on_the_desktop_s_path() {
+    let world = ready_world(&["WAYLAND_DISPLAY=wayland-0"]);
+    world.server_program("foot", "exit 99");
+
+    assert_eq!(
+        prepare_failure(&world, |config| config.start.terminal =
+            "foot --app-id x".to_owned()),
+        "the terminal's program foot is not on the desktop's PATH"
+    );
+}
+
+#[test]
+fn prepare_needs_a_control_socket_directory() {
+    let world = ready_world(&["WAYLAND_DISPLAY=wayland-0"]);
+
+    assert_eq!(
+        prepare_failure(&world, |config| config.control_sockets = None),
+        "the board server has no control-socket directory"
+    );
+}
+
+#[test]
+fn prepare_changes_nothing() {
+    let world = ready_world(&["WAYLAND_DISPLAY=wayland-0"]);
+
+    prepare(&world.app(|_| {})).unwrap();
+
+    assert!(!world.sockets().path().exists());
+}

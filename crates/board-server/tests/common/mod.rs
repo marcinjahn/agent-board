@@ -19,7 +19,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use board_core::config::{Config, StartSettings};
 use board_core::json::to_file_text;
 use board_core::listen::ListenAddresses;
-use board_server::{App, NameCheckSettings};
+use board_server::{App, NameCheckSettings, StartTimings};
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::net::{TcpListener, UdpSocket};
@@ -101,6 +101,23 @@ impl Harness {
                 "a board with a notify program must not run the name check"
             );
             App::with_notify_program(config, program)
+        })
+    }
+
+    /// A board that starts sessions with `launcher`, waiting as `timings` say.
+    ///
+    /// As with [`Harness::with_notify_program`], the configuration must have no local name.
+    pub fn with_start(
+        adjust: impl FnOnce(&mut Config),
+        launcher: impl Into<PathBuf>,
+        timings: StartTimings,
+    ) -> Self {
+        Self::build(adjust, |config| {
+            assert!(
+                config.listen.local_name().is_none(),
+                "a board that starts sessions must not run the name check"
+            );
+            App::with_start_timings(config, launcher, timings)
         })
     }
 

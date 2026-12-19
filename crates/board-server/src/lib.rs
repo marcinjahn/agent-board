@@ -21,6 +21,7 @@ mod terminal;
 mod titles;
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
@@ -35,9 +36,29 @@ use tower_http::set_header::SetResponseHeaderLayer;
 pub use crate::addresses::{AddressState, ListenStates};
 pub use crate::name_check::{NameCheckSettings, NameCheckSources};
 use crate::notify::Notifier;
+pub use crate::start::StartTimings;
 use crate::state::AppState;
 
 const DEFAULT_NOTIFY_PROGRAM: &str = "notify-send";
+
+/// What an [`App`] may be given besides its configuration.
+struct Options {
+    notify_program: OsString,
+    name_check: NameCheckSettings,
+    launcher: Option<PathBuf>,
+    start_timings: StartTimings,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            notify_program: DEFAULT_NOTIFY_PROGRAM.into(),
+            name_check: NameCheckSettings::default(),
+            launcher: None,
+            start_timings: StartTimings::default(),
+        }
+    }
+}
 
 /// The board server minus its socket: the service that answers every request, and the handle
 /// that stops it.
@@ -54,25 +75,64 @@ impl App {
     /// for the host names of its port only.
     #[must_use]
     pub fn new(config: Config) -> Self {
-        Self::build(config, DEFAULT_NOTIFY_PROGRAM, NameCheckSettings::default())
+        Self::build(config, Options::default())
     }
 
     /// As [`App::new`], with desktop notifications shown by `program` in place of the
     /// `notify-send` found on `PATH`.
     #[must_use]
     pub fn with_notify_program(config: Config, program: impl Into<OsString>) -> Self {
-        Self::build(config, program, NameCheckSettings::default())
+        Self::build(
+            config,
+            Options {
+                notify_program: program.into(),
+                ..Options::default()
+            },
+        )
     }
 
     /// As [`App::new`], with the name check asking as `settings` say.
     #[must_use]
     pub fn with_name_check(config: Config, settings: NameCheckSettings) -> Self {
-        Self::build(config, DEFAULT_NOTIFY_PROGRAM, settings)
+        Self::build(
+            config,
+            Options {
+                name_check: settings,
+                ..Options::default()
+            },
+        )
     }
 
-    fn build(config: Config, program: impl Into<OsString>, name_check: NameCheckSettings) -> Self {
+    /// As [`App::new`], starting sessions from the page with `launcher`, the checkout's
+    /// `bin/session-board`. A server without one cannot start sessions.
+    #[must_use]
+    pub fn with_launcher(config: Config, launcher: impl Into<PathBuf>) -> Self {
+        Self::with_start_timings(config, launcher, StartTimings::default())
+    }
+
+    /// As [`App::with_launcher`], with the waits of a start given by `timings`.
+    #[must_use]
+    pub fn with_start_timings(
+        config: Config,
+        launcher: impl Into<PathBuf>,
+        timings: StartTimings,
+    ) -> Self {
+        Self::build(
+            config,
+            Options {
+                launcher: Some(launcher.into()),
+                start_timings: timings,
+                ..Options::default()
+            },
+        )
+    }
+
+    fn build(config: Config, options: Options) -> Self {
         let shutdown = CancellationToken::new();
-        let state = Arc::new(AppState::new(config, shutdown.clone(), name_check));
+        let state = Arc::new(
+            AppState::new(config, shutdown.clone(), options.name_check)
+                .starting_with(options.launcher, options.start_timings),
+        );
         let router = Router::new()
             .fallback(pipeline::handle)
             .with_state(Arc::clone(&state))
@@ -84,7 +144,7 @@ impl App {
         Self {
             router,
             state,
-            notifier: Notifier::new(program),
+            notifier: Notifier::new(options.notify_program),
             shutdown,
         }
     }

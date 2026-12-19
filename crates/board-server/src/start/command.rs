@@ -1,14 +1,6 @@
 //! The launcher's words for starting a session, and the rule for when a cage must mount the
 //! session's directory.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "nothing outside the tests builds a start command yet"
-    )
-)]
-
 use std::path::Path;
 use std::str::FromStr;
 

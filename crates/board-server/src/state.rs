@@ -1,6 +1,7 @@
 //! What every request shares, and the lock that serialises the work on the boards.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -23,6 +24,7 @@ use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
 use crate::presence::Listeners;
 use crate::routes::Id;
+use crate::start::StartTimings;
 use crate::titles::Titles;
 
 pub(crate) struct AppState {
@@ -31,6 +33,13 @@ pub(crate) struct AppState {
     pub listen_states: ListenStates,
     pub name_check: NameCheck,
     pub titles: Titles,
+    /// The `session-board` that starts sessions; `None` when this server was not told where it
+    /// is, and then it cannot start them.
+    pub launcher: Option<PathBuf>,
+    pub start_timings: StartTimings,
+    /// Taken by each start for its whole run, so that one runs at a time; never the board-write
+    /// lock.
+    pub starts: tokio::sync::Mutex<()>,
     events: EventLog,
     boards: Mutex<Boards>,
     listeners: Listeners,
@@ -48,6 +57,7 @@ struct Boards {
 }
 
 impl AppState {
+    /// The state of a server that cannot start sessions until it is given a launcher.
     pub fn new(config: Config, shutdown: CancellationToken, name_check: NameCheckSettings) -> Self {
         Self {
             events: EventLog::new(&config.state_dir),
@@ -63,9 +73,20 @@ impl AppState {
             name_check: NameCheck::new(name_check),
             titles: Titles::default(),
             page_connections: AtomicU64::new(0),
+            launcher: None,
+            start_timings: StartTimings::default(),
+            starts: tokio::sync::Mutex::new(()),
             shutdown,
             config,
         }
+    }
+
+    /// Starts sessions with `launcher`, waiting as `timings` say.
+    #[must_use]
+    pub fn starting_with(mut self, launcher: Option<PathBuf>, timings: StartTimings) -> Self {
+        self.launcher = launcher;
+        self.start_timings = timings;
+        self
     }
 
     pub const fn events(&self) -> &EventLog {

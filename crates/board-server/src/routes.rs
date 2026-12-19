@@ -52,6 +52,8 @@ pub(crate) enum Route {
     /// A request to end a controllable session, which is answered at once and ended without the
     /// board lock.
     EndSession(Id),
+    /// A request to start a session, which runs one start at a time on a lock of its own.
+    Start,
     Locked(LockedRoute),
 }
 
@@ -87,6 +89,7 @@ impl Route {
             ("POST", ["sessions", sid, "ending"]) => {
                 return Some(Self::EndSession(Id::parse(sid)?));
             }
+            ("POST", ["start"]) => return Some(Self::Start),
             ("GET", ["board"]) => LockedRoute::Board,
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
             ("POST", ["sessions", sid, "shown"]) => LockedRoute::ShowSession(Id::parse(sid)?),
@@ -128,6 +131,7 @@ impl Route {
             Self::ClaimInput(sid) => handlers::watcher::claim_input(app, sid, &input).await,
             Self::Register(sid) => handlers::registration::register(app, sid, &input).await,
             Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
+            Self::Start => handlers::start::start(app, input, remote).await,
             Self::Locked(route) => app.with_lock(move |locked| route.run(locked, &input)).await,
         }
     }
@@ -211,6 +215,7 @@ mod tests {
             parse(&Method::POST, "/api/sessions/s.1/ending"),
             Some(Route::EndSession(id("s.1")))
         );
+        assert_eq!(parse(&Method::POST, "/api/start"), Some(Route::Start));
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s/watchers/w.1/ended"),
             Some(Route::Locked(LockedRoute::WatcherEnded(id("s"), id("w.1"))))
@@ -253,6 +258,7 @@ mod tests {
         }
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/ending"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s/ending/"), None);
+        assert_eq!(parse(&Method::POST, "/api/start/"), None);
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s%20x/registration"),
             None

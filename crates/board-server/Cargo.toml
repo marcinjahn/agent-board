@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 axum.workspace = true
 board-core.workspace = true
+board-desktop.workspace = true
 board-session-host.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true

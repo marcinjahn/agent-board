@@ -1,4 +1,234 @@
-//! Starting a session from the page: the words of the launcher and the shell command line that
-//! runs them in the terminal.
+//! Starting a session from the page: what a start needs, checked before anything is spawned, and
+//! the start itself, from the session's name to its window and its first seconds.
 
 pub(crate) mod command;
+mod failure;
+mod request;
+mod watch;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use board_core::config::WindowManager;
+use board_desktop::placement::plain::PlainPlacement;
+use board_desktop::placement::umbriel::UmbrielPlacement;
+use board_desktop::placement::{Opening, Placed, Placement, Timings};
+use board_desktop::terminal::TerminalCommand;
+use board_desktop::user_manager::{UserEnvironment, UserManagerError, find_program_in};
+use board_session_host::error_file;
+use board_session_host::socket_dir::{ClaimError, SessionName, SessionNaming, SocketDirectory};
+
+use self::command::launcher_words;
+pub(crate) use self::failure::StartFailure;
+pub(crate) use self::request::StartRequest;
+use self::watch::LauncherWatch;
+use crate::state::AppState;
+
+const UMBRIEL_SOCKET: &str = "UMBRIEL_SOCKET";
+
+/// The waits of a start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartTimings {
+    /// The waits of the placement.
+    pub placement: Timings,
+    /// How long a session that came up is still watched for ending at once.
+    pub settle: Duration,
+}
+
+impl Default for StartTimings {
+    fn default() -> Self {
+        Self {
+            placement: Timings::default(),
+            settle: Duration::from_secs(2),
+        }
+    }
+}
+
+/// What a start needs, found before anything is spawned.
+pub(crate) struct Prepared {
+    launcher: PathBuf,
+    sockets: SocketDirectory,
+    environment: UserEnvironment,
+    terminal: TerminalCommand,
+    placement: Box<dyn Placement>,
+}
+
+/// A session that was started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Started {
+    pub name: SessionName,
+    pub placed: Placed,
+}
+
+impl Started {
+    /// What the user is told besides the name, when the window did not open where it should.
+    pub fn warning(&self) -> Option<String> {
+        match &self.placed {
+            Placed::Elsewhere { output, workspace } => Some(format!(
+                "the session {} runs, but its window opened on workspace {workspace} of \
+                 {output}, not on a new workspace; it was left there",
+                self.name
+            )),
+            Placed::OnNewWorkspace { .. } | Placed::Unplaced => None,
+        }
+    }
+}
+
+/// Checks, in this order, that the server knows its launcher, that the user manager can be asked
+/// for its environment and has a desktop session, that the window-manager integration and the
+/// terminal's program can be found, and that there is a control-socket directory. Nothing is
+/// started or changed.
+pub(crate) fn prepare(app: &AppState) -> Result<Prepared, StartFailure> {
+    let settings = &app.config.start;
+    let timings = app.start_timings.placement;
+    let launcher = app.launcher.clone().ok_or(StartFailure::NoLauncher)?;
+    let systemctl = find_on_server_path(app, "systemctl")
+        .ok_or_else(|| StartFailure::NoDesktop(UserManagerError::SystemctlMissing.to_string()))?;
+    let environment = UserEnvironment::read(&systemctl, timings.request)
+        .map_err(|error| StartFailure::NoDesktop(error.to_string()))?;
+    if !environment.has_display() {
+        return Err(StartFailure::NoDesktop(
+            "the user manager's environment has neither WAYLAND_DISPLAY nor DISPLAY".to_owned(),
+        ));
+    }
+    let placement = placement(app, &environment)?;
+    let terminal = TerminalCommand::new(settings.terminal.clone());
+    let program = terminal.program().unwrap_or_default();
+    if environment.find_program(program).is_none() {
+        return Err(StartFailure::NoTerminal(program.to_owned()));
+    }
+    let sockets = app
+        .config
+        .control_sockets
+        .clone()
+        .map(SocketDirectory::new)
+        .ok_or(StartFailure::NoControlSockets)?;
+    Ok(Prepared {
+        launcher,
+        sockets,
+        environment,
+        terminal,
+        placement,
+    })
+}
+
+/// The placement of the window-manager integration: the configured one, or umbriel when the
+/// user manager's environment has its socket and plain otherwise.
+fn placement(
+    app: &AppState,
+    environment: &UserEnvironment,
+) -> Result<Box<dyn Placement>, StartFailure> {
+    let timings = app.start_timings.placement;
+    let has_umbriel_socket = environment
+        .get(UMBRIEL_SOCKET)
+        .is_some_and(|value| !value.is_empty());
+    let window_manager = app
+        .config
+        .start
+        .window_manager
+        .unwrap_or(if has_umbriel_socket {
+            WindowManager::Umbriel
+        } else {
+            WindowManager::Plain
+        });
+    match window_manager {
+        WindowManager::Umbriel => {
+            if !has_umbriel_socket {
+                return Err(StartFailure::WindowManager(format!(
+                    "{UMBRIEL_SOCKET} is not set in the user manager's environment"
+                )));
+            }
+            let umbriel = environment.find_program("umbriel").ok_or_else(|| {
+                StartFailure::WindowManager("umbriel is not on the desktop's PATH".to_owned())
+            })?;
+            Ok(Box::new(UmbrielPlacement::new(umbriel, timings)))
+        }
+        WindowManager::Plain => {
+            let systemd_run = find_on_server_path(app, "systemd-run").ok_or_else(|| {
+                StartFailure::Spawn("systemd-run is not on the board server's PATH".to_owned())
+            })?;
+            Ok(Box::new(PlainPlacement::new(systemd_run, timings)))
+        }
+    }
+}
+
+fn find_on_server_path(app: &AppState, program: &str) -> Option<PathBuf> {
+    find_program_in(app.config.search_path.as_deref()?, program)
+}
+
+/// Starts the session `request` asks for: names it, has the placement open the launcher in a
+/// terminal window, and watches the session for its first seconds. A report the launcher left
+/// explains a failure better than the placement can, so it wins.
+pub(crate) fn run(
+    app: &AppState,
+    prepared: &Prepared,
+    request: &StartRequest,
+) -> Result<Started, StartFailure> {
+    let settings = &app.config.start;
+    let timings = app.start_timings;
+    let name = claim_name(&prepared.sockets, Path::new(&request.directory))?;
+    error_file::remove(&prepared.sockets, &name)
+        .map_err(|error| StartFailure::ControlSockets(error.to_string()))?;
+    let words = launcher_words(
+        &prepared.launcher,
+        &name,
+        &request.directory,
+        request.location,
+        request.prompt.as_deref(),
+        settings,
+    );
+    let command = prepared.terminal.line(&words);
+    let opening = Opening {
+        command: &command,
+        session_output: settings.session_output.as_deref(),
+        environment: &prepared.environment,
+    };
+    let mut watch = LauncherWatch::new(&prepared.sockets, &name);
+    let placed = prepared
+        .placement
+        .open(&opening, &mut watch)
+        .map_err(|error| {
+            watch
+                .take_failure()
+                .unwrap_or_else(|| StartFailure::of_placement(error, timings.placement.appear))
+        })?;
+    settle(&watch, timings)?;
+    Ok(Started { name, placed })
+}
+
+/// The first name for `directory` that no session holds.
+fn claim_name(sockets: &SocketDirectory, directory: &Path) -> Result<SessionName, StartFailure> {
+    sockets
+        .ensure()
+        .map_err(|error| StartFailure::ControlSockets(error.to_string()))?;
+    for name in SessionNaming::from_directory(directory).candidates() {
+        match sockets.claim_without_waiting(&name) {
+            // The launcher claims the name for itself; the claim only shows it is free now.
+            Ok(_claim) => return Ok(name),
+            Err(ClaimError::Taken(_)) => {}
+            Err(error @ ClaimError::Io { .. }) => {
+                return Err(StartFailure::ControlSockets(error.to_string()));
+            }
+        }
+    }
+    Err(StartFailure::NoName)
+}
+
+/// Watches the launcher's error file for the settle period, for a program that ended at once.
+fn settle(watch: &LauncherWatch<'_>, timings: StartTimings) -> Result<(), StartFailure> {
+    let deadline = Instant::now() + timings.settle;
+    loop {
+        if let Some(failure) = watch.reported() {
+            return Err(failure);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(());
+        }
+        thread::sleep(timings.placement.poll.min(remaining));
+    }
+}

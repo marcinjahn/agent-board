@@ -99,7 +99,11 @@ pub(crate) async fn handle(State(app): State<Arc<AppState>>, request: Request) -
 /// own, a generic one after the failure is logged.
 fn failure(parts: &Parts, error: &Error) -> Reply {
     if let Some((status, message)) = error.reply() {
-        return Reply::error(status, &message);
+        let mut body = json!({"error": message});
+        if let Some(output) = error.output() {
+            body["output"] = output.into();
+        }
+        return Reply::json(status, &body);
     }
     let (method, path) = (&parts.method, parts.uri.path());
     tracing::error!("{method} {path} failed:\n{}", chain(error));
@@ -329,6 +333,34 @@ mod tests {
         assert!(with("Application/JSON").is_err());
         assert!(with("text/plain").is_err());
         assert!(json_input(&HeaderMap::new(), &Bytes::new()).is_err());
+    }
+
+    fn parts() -> Parts {
+        Request::new(Body::empty()).into_parts().0
+    }
+
+    #[test]
+    fn a_failure_with_output_answers_it_after_the_message() {
+        let error = Error::from(crate::start::StartFailure::Ended {
+            exit_code: 0,
+            output: "bye\n".to_owned(),
+        });
+
+        let reply = failure(&parts(), &error);
+
+        assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            reply.body,
+            br#"{"error": "the session ended at once with exit status 0", "output": "bye\n"}"#
+        );
+    }
+
+    #[test]
+    fn a_failure_without_output_answers_the_message_alone() {
+        let reply = failure(&parts(), &Error::conflict("no"));
+
+        assert_eq!(reply.status, StatusCode::CONFLICT);
+        assert_eq!(reply.body, br#"{"error": "no"}"#);
     }
 
     #[test]

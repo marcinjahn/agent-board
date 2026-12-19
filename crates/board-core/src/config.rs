@@ -406,19 +406,26 @@ fn parse_window_manager(value: String) -> Result<WindowManager, ConfigError> {
     }
 }
 
+/// `text` as a path, with a leading `~` or `~/` standing for the home directory. `None` when it
+/// names the home directory and that is unknown, or names another user's (`~user`).
+#[must_use]
+pub fn expand_home(text: &str, home: Option<&Path>) -> Option<PathBuf> {
+    match text.strip_prefix('~') {
+        Some("") => home.map(Path::to_owned),
+        Some(rest) => rest
+            .strip_prefix('/')
+            .and_then(|rest| home.map(|home| home.join(rest))),
+        None => Some(PathBuf::from(text)),
+    }
+}
+
 /// Reads the cage's work roots, expanding `~` and `~/...` with the home directory. Every root
 /// must come out absolute.
 fn parse_work_roots(value: &str, home: Option<&Path>) -> Result<Vec<PathBuf>, ConfigError> {
     entries(value)
         .map(|entry| {
-            let root = match entry.strip_prefix('~') {
-                Some("") => home.map(Path::to_owned),
-                Some(rest) => rest
-                    .strip_prefix('/')
-                    .and_then(|rest| home.map(|home| home.join(rest))),
-                None => Some(PathBuf::from(entry)),
-            };
-            root.filter(|root| root.is_absolute())
+            expand_home(entry, home)
+                .filter(|root| root.is_absolute())
                 .ok_or_else(|| ConfigError::InvalidWorkRoot {
                     variable: CAGE_WORK_ROOTS,
                     value: entry.to_owned(),

@@ -9,6 +9,8 @@ use board_core::store::{LoadError, StoreError};
 use board_core::time::InvalidTimestamp;
 use tokio::task::JoinError;
 
+use crate::start::StartFailure;
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     /// A request the board turns down, with the reply it is given.
@@ -36,6 +38,8 @@ pub(crate) enum Error {
     MissingAsset(&'static str),
     #[error("the task serving the request did not finish")]
     Task(#[from] JoinError),
+    #[error(transparent)]
+    Start(#[from] StartFailure),
 }
 
 impl Error {
@@ -63,6 +67,7 @@ impl Error {
                 Some((StatusCode::NOT_FOUND, self.to_string()))
             }
             Self::WatcherEnd(_) => Some((StatusCode::BAD_REQUEST, self.to_string())),
+            Self::Start(_) => Some((StatusCode::SERVICE_UNAVAILABLE, self.to_string())),
             Self::Load(LoadError::Unreadable(_)) => {
                 Some((StatusCode::INTERNAL_SERVER_ERROR, self.to_string()))
             }
@@ -78,6 +83,14 @@ impl Error {
             | Self::Serialize(_)
             | Self::MissingAsset(_)
             | Self::Task(_) => None,
+        }
+    }
+
+    /// What a program printed that explains the failure, answered next to its message.
+    pub fn output(&self) -> Option<&str> {
+        match self {
+            Self::Start(failure) => failure.output(),
+            _ => None,
         }
     }
 }

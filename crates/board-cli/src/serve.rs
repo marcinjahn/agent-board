@@ -10,6 +10,7 @@ use board_core::store::{Store, StoreError};
 use board_server::App;
 use tokio::runtime::Builder;
 
+use crate::checkout::Checkout;
 use crate::logging;
 use crate::refusing_listener::{RefusingListener, with_peer_address};
 use crate::sockets;
@@ -95,7 +96,13 @@ async fn serve(config: Config) -> Result<(), ServeError> {
     store.remove_boards_older_than(BOARD_MAX_AGE)?;
     store.remove_bare_boards();
 
-    let app = App::new(config);
+    let app = match Checkout::from_current_exe() {
+        Ok(checkout) => App::with_launcher(config, checkout.session_board()),
+        Err(error) => {
+            tracing::warn!("cannot start sessions from the page: cannot find this binary: {error}");
+            App::new(config)
+        }
+    };
     let background = app.spawn_background();
     for address in extra {
         sockets::serve_extra(&app, address, port, refusal);
