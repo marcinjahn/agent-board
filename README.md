@@ -402,10 +402,21 @@ server, which looks for the session host in the control-socket directory and lin
 the process is the host's program or runs under it. The report prints nothing, never starts the
 board server and never fails the session, so it does nothing while the server is not running. A
 session started in a terminal without the launcher is not linked and stays off the board until the
-board is turned on in it. `/clear` and resuming give the session a new id in the same session host
-and move the link. The links are kept in the board files, so a server restart does not lose them. A
-session launched before the update that added the hook is linked at its next start event (`/clear`,
-resuming or compacting).
+board is turned on in it. `/clear` and resuming give the session a new id in the same session host,
+and the report moves the link to it. The old session id is then released: its lifeline is ended, so
+it stops being live at once, and its board is deleted when it holds nothing but the link (no title,
+no items, nothing else), otherwise kept, unlinked, as an ended session with everything it holds, so
+no leftover "Untitled session" tab stays. Only the board that held that session host's link is
+released; every other session is untouched. On the host, a report from a process under the session's
+program (for example a `claude -p` the session runs) moves the link but releases nothing, so the
+outer session stays live; in a cage every report carries the wrapper's process id, so the old id is
+always released there. A failed release is logged by the server and does not fail the report. Tabs
+left over from before the update are not cleaned up: such a tab goes when its process ends, when
+`sb ended` runs for it, or after the 30 days the server keeps a board. Every `session`, `item` and
+`watch` command and every registration report for a controllable session starts a lifeline again, so
+a session released by mistake comes back by itself. The links are kept in the board files, so a
+server restart does not lose them. A session launched before the update that added the hook is
+linked at its next start event (`/clear`, resuming or compacting).
 
 ### Names
 

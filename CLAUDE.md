@@ -108,7 +108,9 @@ cargo deny check advisories bans licenses sources
   `crates/board-cli/tests/pty/mod.rs`.
 - A board server started by a test finds session hosts only in the runtime directory the test gives
   it (`SESSION_BOARD_RUNTIME_DIR`); the test support clears the environment, so it never sees the
-  real `$XDG_RUNTIME_DIR`. The linking tests are in `crates/board-cli/tests/linking.rs`.
+  real `$XDG_RUNTIME_DIR`. The linking tests are in `crates/board-cli/tests/linking.rs`; they also
+  cover releasing the session id that loses a link, each holding a real lifeline: the `lifeline`
+  subcommand following a `sleep` the test started.
 - A test that kills a session host to exercise the terminal guard kills it by its own pid only, never
   by name or pattern.
 - Snapshot accuracy tests (`crates/board-session-host/tests/snapshot.rs`) replay the synthetic
