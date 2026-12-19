@@ -32,6 +32,7 @@ use rustix::termios::Termios;
 use tempfile::TempDir;
 
 mod control_view;
+mod desktop;
 mod linked;
 mod peer;
 mod podman;
@@ -42,6 +43,14 @@ mod typed_input;
     reason = "each test file uses its own part of the support"
 )]
 pub use control_view::{ControlView, Refused, ViewFrame};
+#[allow(
+    unused_imports,
+    reason = "each test file uses its own part of the support"
+)]
+pub use desktop::{
+    Desktop, DesktopOutput, DesktopWindow, DesktopWorkspace, FIRST_OUTPUT, FOREIGN_PID,
+    SpawnedProcess, Spawning, Switching, TerminalCall, UmbrielCall, WAYLAND_DISPLAY, WindowOpening,
+};
 #[allow(
     unused_imports,
     reason = "each test file uses its own part of the support"
@@ -75,7 +84,8 @@ const LIVE_PORT: u16 = 7433;
 /// The only directories that follow the stand-ins on a test's `PATH`.
 const SYSTEM_PATH: &str = "/usr/bin:/bin";
 /// The default stand-in, which shows that a test started a program it did not replace.
-const NOT_REPLACED: &str = "#!/bin/sh\ntouch \"$(dirname \"$0\")/not-replaced\"\nexit 99\n";
+/// It uses no other program, so it works on a `PATH` that holds nothing but stand-ins.
+const NOT_REPLACED: &str = "#!/bin/sh\n: >\"${0%/*}/not-replaced\"\nexit 99\n";
 
 /// A pseudo-terminal the test owns: the test holds the master, as a terminal emulator would, and
 /// the processes it starts get the slave.
