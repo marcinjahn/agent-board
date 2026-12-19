@@ -14,3 +14,5 @@ pub mod procfs;
 pub mod stats;
 pub mod store;
 pub mod time;
+/// The titles of a session read from its Claude Code transcript.
+pub mod transcript;
