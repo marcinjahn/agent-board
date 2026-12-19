@@ -3,3 +3,4 @@
 
 pub mod process;
 pub mod umbriel;
+pub mod user_manager;
