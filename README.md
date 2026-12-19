@@ -28,8 +28,10 @@ This repository is the `board` skill, and also the server and the tools that bui
   model and storage), `board-server` (the HTTP server), `board-session-host` (the session host:
   runs a program on a pseudo-terminal, passes the launching terminal through to it, keeps what a
   terminal that joins later needs to show the screen (a mode ledger and a snapshot) and serves the
-  session's control socket to several viewers) and `board-cli` (the executable: it builds the one `session-board`
-  binary, with every `sb` subcommand as well as `serve` and `install`).
+  session's control socket to several viewers), `board-desktop` (the desktop the board opens session
+  windows on: the umbriel client, running a program with a deadline, the user manager's environment,
+  the terminal command and the placement of a window) and `board-cli` (the executable: it builds the
+  one `session-board` binary, with every `sb` subcommand as well as `serve` and `install`).
 - `vendor/vt100/`: a patched copy of the `vt100` crate 0.18.1, used through `[patch.crates-io]` in
   `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
   (DECSTBM homes it, and an invalid region is ignored). It is removed once upstream releases the fix
@@ -138,11 +140,18 @@ directory (`~/.claude/session-board`).
   server does not answer. Inside a cage `sb` only talks to the server: `sb stop` refuses there, and
   the other commands fail with a message naming the service when the server does not answer.
 - `SESSION_BOARD_SERVICE` names the service explicitly. A process with its own `SESSION_BOARD_STATE`
-  or `SESSION_BOARD_PORT` and no `SESSION_BOARD_SERVICE` never runs `systemctl`; run `sb serve` for
-  such a board, which runs a server in the foreground.
+  or `SESSION_BOARD_PORT` and no `SESSION_BOARD_SERVICE` never starts, stops or restarts a service;
+  run `sb serve` for such a board, which runs a server in the foreground. That is about service
+  control only: any board server reads the user manager's environment
+  (`systemctl --user show-environment`) when a session is started from the page (see [Starting a
+  session from the page](#starting-a-session-from-the-page)).
 - `SESSION_BOARD_PROJECTS_DIR`: Claude Code's projects directory, where the board looks for session
   titles (see [Session titles](#session-titles)). The default is `~/.claude/projects`; the service
   unit does not change.
+- `SESSION_BOARD_TERMINAL`, `SESSION_BOARD_WINDOW_MANAGER`, `SESSION_BOARD_SESSION_OUTPUT` and
+  `SESSION_BOARD_CAGE_WORK_ROOTS` are the settings of starting a session from the page (see
+  [Settings of starting a session](#settings-of-starting-a-session)). `install` lists them,
+  commented out, in a new environment file.
 
 ### Opening the board on a phone
 
@@ -638,8 +647,8 @@ to the board](#linking-to-the-board)). In the side-by-side layout both addresses
 - **A session that is not controllable** has no terminal. The Control view says so: only sessions
   started with `session-board launch` can be watched and typed into (see [Sessions you can leave and
   rejoin](#sessions-you-can-leave-and-rejoin)).
-- **A session that has ended** shows "This session has ended." The page offers no way to start a
-  session.
+- **A session that has ended** shows "This session has ended." To start a new one, see [Starting a
+  session from the page](#starting-a-session-from-the-page).
 - **A live controllable session** shows its terminal, the message box and the key row, under a bar
   with the state of the connection.
 
@@ -763,6 +772,112 @@ linked to a tab has no Control view; end it with `session-board kill`. If the bo
 restarts while a session is being ended, the board server's part of it is dropped, and a polite
 stage already sent still takes effect; `session-board kill` remains available.
 
+## Starting a session from the page
+
+The "new session" button above the session tabs opens a form that starts a session on the desktop of
+the machine the board runs on. It asks for:
+
+- **Directory.** Type an absolute path (`~` and `~/...` stand for the home directory), pick one of
+  the recent directories (the ten most recent ones a session was started in, kept in
+  `recent-directories.json` in the state directory), or browse the directories on the machine. The
+  directory must exist.
+- **Where it runs.** `cage` (preselected) or `host`.
+- **Cage mode**, for a cage only: `auto` (preselected), `default`, `accept-edits`, `plan`,
+  `dont-ask` or `bypass`, the names of agent-cage's permission modes.
+- **First prompt**, optional. A blank one counts as none, and one that starts with `-` is still a
+  prompt, never an option.
+
+"Start" runs the checkout's own `session-board launch` (see [Sessions you can leave and
+rejoin](#sessions-you-can-leave-and-rejoin)) in a terminal window of its own, so a started session is
+an ordinary launched session: it has a name, it is listed by `session-board list`, it links to the
+board when it registers, and `toggle` and notifications find it like any other (`toggle` only after
+`/board` was run in it, as for any session). When the session has registered, the page opens its
+Control view. That can take a while, because a cage may need tens of seconds to start its agent, and
+the page waits without a time limit; if the session ends before it registered, the page says so. When
+the session's link names another directory than the one asked for, the page tells where it runs.
+
+- **A cage outside the work roots** gets `--mount-cwd`, so the directory is mounted into the cage. A
+  directory at or under a work root needs none (see `SESSION_BOARD_CAGE_WORK_ROOTS`). The home
+  directory itself is never mounted: agent-cage runs that session in its own scratch directory
+  (`~/tmp/cage-home`), and the page says where the session runs.
+- **A host session** starts with Claude's default permission prompts: the form has no mode for it.
+- **The window and the session survive restarts of the board.** The window is a child of the window
+  manager, and the session host is a child of the window, never of the board service. Closing the
+  window does not end the session either (see [Leaving and rejoining](#leaving-and-rejoining)).
+
+### Where the window opens
+
+With the `umbriel` integration, the window opens on a new last workspace of one monitor (see
+`SESSION_BOARD_SESSION_OUTPUT`), and the desktop is then returned to how it was:
+
+1. The monitor's last workspace must be empty (umbriel keeps an empty one at the end of every
+   monitor); the board switches the monitor to it, unless it already shows it and has the focus.
+2. The board has the window manager spawn the terminal, and waits until the session host is up and
+   the window of its process is found.
+3. Every monitor it changed shows the workspace it showed before, and the window that had the
+   keyboard has it again.
+
+You see the target monitor show an empty workspace, then the terminal, then what it showed before, in
+well under a second plus the window manager's animations. If the target is not the monitor you are
+using, that monitor's picture does not change, but it is without the keyboard for that moment.
+Anything you type during it goes into the new session. Someone starting a session from a phone sees
+nothing of it. The board only switches workspaces and focuses the window that had the focus: it
+never moves, resizes or closes a window.
+
+If the window turns out to be on another workspace than the new one, the session runs, the page shows
+a warning that names the workspace and the monitor, and still opens the Control view once the session
+registers. The window is left where it is.
+
+With the `plain` integration the terminal is started with `systemd-run --user`, and the desktop puts
+the window wherever it wants: the board changes nothing on the desktop and reports no placement. Use
+it on any desktop but umbriel's.
+
+### When a session cannot be started
+
+The start fails with a message that says why, and nothing is left running, when:
+
+- the request is wrong: no directory at the path, a path that is not absolute, a location that is not
+  `cage` or `host`, or a mode that is unknown or given for a host session;
+- the board server does not know where its launcher is, or cannot use its control-socket directory,
+  or every session name for the directory is taken;
+- no desktop session is reachable: `systemctl` is not on the board server's `PATH`, the user manager
+  does not answer, or its environment has neither `WAYLAND_DISPLAY` nor `DISPLAY`;
+- the window manager does not answer, or `umbriel` is not on the desktop's `PATH` (or `systemd-run`
+  not on the board server's, for `plain`);
+- the terminal's program is not on the desktop's `PATH`;
+- the window manager reports no monitor that has the focus, the monitor has no empty workspace at its
+  end, or it did not move the focus to the new workspace;
+- the terminal could not be started;
+- the session's window or its control socket did not appear within 15 seconds;
+- the launcher failed, or the session ended at once (within 2 seconds of coming up), when the message
+  shows what it printed.
+
+Only one session is started at a time; the board keeps answering meanwhile. When a start fails after
+the desktop was touched, the desktop is returned to how it was.
+
+### Settings of starting a session
+
+They go into the environment file `~/.config/session-board/session-board.env`; then run `systemctl
+--user restart session-board.service`. An empty value counts as unset.
+
+| Setting                         | Default                                                       | Meaning                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SESSION_BOARD_TERMINAL`        | `alacritty -e`                                                | The terminal command: the launcher's words are appended to it, each quoted for the shell. Its first word is the terminal's program, which must be on the desktop's `PATH`.                    |
+| `SESSION_BOARD_WINDOW_MANAGER`  | unset: `umbriel` when the desktop has `UMBRIEL_SOCKET`, else `plain` | `umbriel` or `plain`. Any other value stops the board server from starting.                                                                                                              |
+| `SESSION_BOARD_SESSION_OUTPUT`  | unset: the monitor that has the focus                         | The monitor the window opens on, by the name `umbriel outputs` gives it, such as `DP-3`. When no connected, enabled monitor has that name at the moment of a start, the focused one is used. |
+| `SESSION_BOARD_CAGE_WORK_ROOTS` | `~/code`, `~/code-private`, `~/triage-issues`, `~/tmp`        | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                         |
+
+To choose the monitor, add `SESSION_BOARD_SESSION_OUTPUT=DP-3`, with the monitor's name from
+`umbriel outputs`, to the environment file and restart the service. The name is checked at every
+start, so a monitor that is unplugged does not stop starts: the focused monitor is used.
+
+The board reads the user manager's environment (`systemctl --user show-environment`) at every
+start, never its own, because the board service has no display variables of its own. `WAYLAND_DISPLAY`
+or `DISPLAY` there means a desktop session is reachable.
+`UMBRIEL_SOCKET`, `umbriel`, the terminal's program and everything the window manager runs are looked
+up on that environment's `PATH`; `systemctl` and `systemd-run` are found on the board server's own.
+Every start is also recorded in the event log (see [Security](#security)).
+
 ## Updating
 
 Build the new version before moving the default checkout to it, so the binary is already in place
@@ -825,7 +940,8 @@ node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js t
 
 Every Rust test runs its own server on a free port with a temporary state directory and home, so none
 touches a running board. No test runs the real `systemctl`; they use a stand-in service named
-`board-test.service`.
+`board-test.service`. No test opens a window or reaches a window manager or the user manager: the
+tests of starting a session run the board server on a stand-in desktop.
 
 The Node tests run the page's terminal queue (against the vendored xterm.js), its terminal size rules,
 its layout rules and its rule for following a moved session, with no server and no browser; they need Node and nothing installed.
@@ -846,6 +962,12 @@ They can also end any controllable session, host sessions included, with `POST
 terminate and then killed, and for a cage session the container is removed, without anyone being
 asked anything and without any unsaved work being saved. Like every endpoint that writes, it takes
 only JSON and goes through the `Host` header check, which keep web pages out and nothing else.
+
+They can also start sessions: `POST /api/start` opens a terminal window on the desktop of the machine
+the board runs on (see [Starting a session from the page](#starting-a-session-from-the-page)) and
+starts a session in any directory they name, with any prompt. A host session runs as you, on the host,
+and a cage session in agent-cage. Nothing asks you first, and the window appears on your screen. A
+tailnet listener is included: every device in the tailnet can do it.
 
 Who can reach it:
 
@@ -914,3 +1036,9 @@ It holds the `session` that reported, the `pid` it reported and, when a session 
 lost the link and what became of its `board`, `deleted` or `kept`), `nested_run` (the answer was
 "not controllable") or `no_session_host` (with `link_removed`: whether a link was removed). The
 working directory is never recorded.
+
+Every session started from the page is recorded as a `session_started` event, once the session is up
+(a warning about the window included): the session host's `name`, the `location` (`host` or `cage`),
+the `directory`, the cage `mode` (cages only), the first `prompt` (only when one was given, and in
+full, so do not put secrets into a prompt) and the `remote` address of the requester when known. A
+start that failed is not recorded there; it is logged to `server.log`.

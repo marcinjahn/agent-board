@@ -96,6 +96,17 @@ package, no `npm install`); CI runs it in the `page` job.
   `Server`), or the application in process through `Harness` in
   `crates/board-server/tests/common/mod.rs`. Start servers in new integration tests through these
   rather than by hand, so they stay isolated.
+- Agents and tests never open a real window and never reach a real window manager or the real user
+  manager, the cage's display broker included. Never run the real `systemctl`, `systemd-run`,
+  `umbriel` or a terminal emulator, not even to look. The tests of starting a session from the page
+  use the fake desktop in `crates/board-cli/tests/pty/desktop.rs` (stand-ins for those four, and a
+  window manager in the test) on a `PATH` of stand-ins only, with no display variables
+  (`WAYLAND_DISPLAY`, `DISPLAY`, `UMBRIEL_SOCKET`) in the environment.
+- The start tests are `crates/board-cli/tests/start.rs` (end to end), `start_command.rs` (the
+  terminal command and the requests that place the window), `start_failures.rs` (every failure, the
+  desktop returned, no session left) and `start_endpoints.rs` (the start signal, the directories,
+  the started session, recent directories and the event log). The umbriel client and the placement
+  are in `crates/board-desktop`, whose `test-support` feature exports the umbriel stub.
 - A public address a test listens on comes from a documentation range (`203.0.113.x`,
   `2001:db8::`).
 - The name check runs whenever the machine has a local name, which the binary takes from the kernel
