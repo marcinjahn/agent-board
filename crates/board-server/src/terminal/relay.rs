@@ -1,31 +1,33 @@
 //! Relays one page's terminal WebSocket to one session host, as a browser viewer.
 //!
-//! Three parts run side by side: a task that reads from the session host and queues what the page
-//! is to be shown, a task that writes that queue (and the keepalives) to the page, and the relay
-//! itself, which reads what the page sends, passes it on to the session host and decides when to
-//! join the session again or end.
+//! Four parts run side by side: a task that reads from the session host and queues what the page
+//! is to be shown, a task that writes that queue (and the keepalives) to the page, a task that
+//! writes what the page sends to the session host, and the relay itself, which reads what the page
+//! sends, hands it to that task and decides when to join the session again or end.
 
 use std::net::IpAddr;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::ws::{self, CloseFrame, WebSocket, close_code};
 use board_session_host::Size;
 use board_session_host::client::{self, ClientError, Connection};
-use board_session_host::protocol::{self, Message, Role};
+use board_session_host::protocol::{self, Message, ProtocolError, Role};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use jiff::Timestamp;
 use serde_json::Value;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::Notify;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
 use super::frames::{PageFrame, ServerFrame};
+use super::outbox::{Outbox, SizeRequest};
 use super::queue::{Outgoing, PAGE_QUEUE_BYTES, PageQueue, Pushed};
 use crate::pipeline::remote_text;
 use crate::state::AppState;
@@ -42,6 +44,8 @@ const LOOKUP_INTERVAL: Duration = Duration::from_secs(1);
 const KEY_INPUT_EVENT_INTERVAL: Duration = Duration::from_secs(60);
 /// How long the closing frame may take to reach a page.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long what still waits for the session host may take to be written once the relay ends.
+const HOST_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The session a page's terminal shows.
 #[derive(Debug, Clone)]
@@ -78,6 +82,7 @@ struct Settings {
     lookup_interval: Duration,
     key_input_event_interval: Duration,
     close_timeout: Duration,
+    host_close_timeout: Duration,
 }
 
 impl Default for Settings {
@@ -89,6 +94,7 @@ impl Default for Settings {
             lookup_interval: LOOKUP_INTERVAL,
             key_input_event_interval: KEY_INPUT_EVENT_INTERVAL,
             close_timeout: CLOSE_TIMEOUT,
+            host_close_timeout: HOST_CLOSE_TIMEOUT,
         }
     }
 }
@@ -121,12 +127,12 @@ impl Relay {
             self.shutdown.clone(),
             self.settings,
         ));
-        let mut host = Host::Joining(Box::pin(join_or_look_again(
+        let mut host = Host::joining(join_or_look_again(
             host,
             Arc::clone(&self.target),
             self.queue.clone(),
             self.settings,
-        )));
+        ));
         let silence = tokio::time::sleep(self.settings.page_silence_limit);
         tokio::pin!(silence);
         let mut writer_ended = false;
@@ -140,7 +146,7 @@ impl Relay {
                     break;
                 }
                 () = &mut silence => break,
-                frame = page.next() => {
+                frame = page.next(), if host.takes_page_frames() => {
                     let Some(Ok(frame)) = frame else { break };
                     silence
                         .as_mut()
@@ -148,14 +154,12 @@ impl Relay {
                     if matches!(frame, ws::Message::Close(_)) {
                         break;
                     }
-                    // What the page sends while the relay joins again is dropped: it was sent
-                    // without the session's current screen in sight.
-                    if let Host::Joined(joined) = &mut host
-                        && let Some(request) = page_request(frame)
-                    {
-                        self.forward(request, joined).await;
+                    if let Some(request) = page_request(frame) {
+                        self.forward(request, &mut host);
                     }
                 }
+                // Before `host.changed()`, which borrows `host` for as long as the select runs.
+                () = host.room(), if !host.takes_page_frames() => {}
                 change = host.changed() => match change {
                     Change::Joined => {}
                     Change::Departed(Departure::Exited(exit_code)) => {
@@ -163,11 +167,11 @@ impl Relay {
                         host = Host::Ended;
                     }
                     Change::Departed(Departure::Lost | Departure::Overflowed) => {
-                        host = Host::Joining(Box::pin(look_again(
+                        host.join_again(look_again(
                             Arc::clone(&self.target),
                             self.queue.clone(),
                             self.settings,
-                        )));
+                        ));
                     }
                     Change::NotFound => {
                         self.end(None);
@@ -177,7 +181,7 @@ impl Relay {
             }
         }
 
-        host.close().await;
+        host.close(self.settings.host_close_timeout).await;
         if !writer_ended {
             // On shutdown the writer closes the WebSocket as going away by itself, within its
             // close timeout; otherwise the page is gone or does not answer.
@@ -189,21 +193,17 @@ impl Relay {
         self.events.finish().await;
     }
 
-    /// Passes what the page sent on to the session host.
-    async fn forward(&mut self, request: PageRequest, joined: &mut Joined) {
-        match request {
-            PageRequest::Input(bytes) => {
-                self.events.key_input(Instant::now());
-                for chunk in bytes.chunks(protocol::MAX_PAYLOAD) {
-                    joined.send(&Message::Input(chunk.to_vec())).await;
-                }
+    /// Passes what the page sent on to the session host, recording the input and messages that
+    /// are passed on.
+    fn forward(&mut self, request: PageRequest, host: &mut Host) {
+        if matches!(host, Host::Joined(_)) {
+            match &request {
+                PageRequest::Input(_) => self.events.key_input(Instant::now()),
+                PageRequest::Message(text) => self.events.message(text),
+                PageRequest::Fit(_) | PageRequest::Release => {}
             }
-            PageRequest::Message(text) => {
-                self.events.message(&text);
-                joined.send(&Message::Message { text }).await;
-            }
-            PageRequest::Fit(size) => joined.send(&Message::TakeSize(size)).await,
         }
+        host.pass_on(request);
     }
 
     /// Tells the page the session ended, after everything already queued; the writer then closes
@@ -221,7 +221,12 @@ impl Relay {
 /// The relay's connection to the session host.
 enum Host {
     /// Joining, on the connection the relay started with or on a new one.
-    Joining(Pin<Box<dyn Future<Output = Option<Joined>> + Send>>),
+    Joining {
+        joining: Pin<Box<dyn Future<Output = Option<Joined>> + Send>>,
+        /// The latest size request the page sent since the last connection, passed on right
+        /// after the join.
+        held: Option<SizeRequest>,
+    },
     Joined(Joined),
     /// The session ended, or its session host could not be found again.
     Ended,
@@ -236,11 +241,73 @@ enum Change {
 }
 
 impl Host {
+    fn joining(joining: impl Future<Output = Option<Joined>> + Send + 'static) -> Self {
+        Self::Joining {
+            joining: Box::pin(joining),
+            held: None,
+        }
+    }
+
+    /// Replaces the connection that departed with `joining`. A size request that still waited
+    /// for it is held for the new one; input and messages that waited are dropped.
+    fn join_again(&mut self, joining: impl Future<Output = Option<Joined>> + Send + 'static) {
+        let held = match std::mem::replace(self, Self::Ended) {
+            Self::Joining { held, .. } => held,
+            Self::Joined(joined) => joined.writer.take_size(),
+            Self::Ended => None,
+        };
+        *self = Self::Joining {
+            joining: Box::pin(joining),
+            held,
+        };
+    }
+
+    /// Hands what the page asks for to the session host's writer.
+    fn pass_on(&mut self, request: PageRequest) {
+        match self {
+            Self::Joined(joined) => joined.writer.pass_on(request),
+            // Input and messages the page sends while the relay joins again are dropped: they
+            // were sent without the session's current screen in sight. The latest size request
+            // is held: it still says what size the page's terminal fits.
+            Self::Joining { held, .. } => {
+                if let Some(size) = request.size() {
+                    *held = Some(size);
+                }
+            }
+            Self::Ended => {}
+        }
+    }
+
+    /// Whether the page is read: not while too much waits for a session host that reads slowly.
+    fn takes_page_frames(&self) -> bool {
+        match self {
+            Self::Joined(joined) => !joined.writer.is_full(),
+            Self::Joining { .. } | Self::Ended => true,
+        }
+    }
+
+    /// Completes once the writer has taken something out, so the page may be read again.
+    fn room(&self) -> impl Future<Output = ()> + Send + 'static {
+        let pending = match self {
+            Self::Joined(joined) => Some(Arc::clone(&joined.writer.pending)),
+            Self::Joining { .. } | Self::Ended => None,
+        };
+        async move {
+            match pending {
+                Some(pending) => pending.room.notified().await,
+                None => std::future::pending().await,
+            }
+        }
+    }
+
     /// Waits until the connection changes. Cancelling the wait loses nothing.
     async fn changed(&mut self) -> Change {
         match self {
-            Self::Joining(joining) => {
+            Self::Joining { joining, held } => {
                 if let Some(joined) = joining.await {
+                    if let Some(size) = held.take() {
+                        joined.writer.push_size(size);
+                    }
                     *self = Self::Joined(joined);
                     Change::Joined
                 } else {
@@ -255,34 +322,147 @@ impl Host {
         }
     }
 
-    async fn close(self) {
+    async fn close(self, timeout: Duration) {
         if let Self::Joined(joined) = self {
-            joined.close().await;
+            joined.close(timeout).await;
         }
     }
 }
 
 /// A connection to the session host on which the relay joined as a browser viewer.
 struct Joined {
-    writer: OwnedWriteHalf,
+    writer: HostWriter,
     /// Reads from the session host into the page's queue until the connection must be replaced
     /// or the session ended.
     reader: JoinHandle<Departure>,
 }
 
 impl Joined {
-    /// Sends `message` to the session host. A message too long for one frame is dropped, and a
-    /// connection that fails is noticed by the reader.
-    async fn send(&mut self, message: &Message) {
-        if let Err(error) = protocol::write_message(&mut self.writer, message).await {
-            tracing::debug!("cannot pass the page's input on to the session host: {error}");
+    /// Closes both halves of the connection, which makes the session host remove the viewer,
+    /// once what still waits is written or `timeout` passed.
+    async fn close(self, timeout: Duration) {
+        self.writer.finish(timeout).await;
+        self.reader.abort();
+        let _ = self.reader.await;
+    }
+}
+
+/// Writes what the page sends to the session host from a task of its own, so that a session host
+/// that reads slowly never holds the relay up. Dropping it ends the task and the connection's
+/// writing half.
+struct HostWriter {
+    pending: Arc<Pending>,
+    task: JoinHandle<()>,
+}
+
+/// What waits for the writer task, shared with it.
+#[derive(Debug, Default)]
+struct Pending {
+    state: Mutex<PendingState>,
+    /// Holds a permit while there may be something for the writer task to do.
+    wake: Notify,
+    /// Holds a permit once the writer task took something out of the outbox.
+    room: Notify,
+}
+
+#[derive(Debug, Default)]
+struct PendingState {
+    outbox: Outbox,
+    /// The writer task ends once the outbox is empty.
+    closing: bool,
+}
+
+impl HostWriter {
+    fn spawn(writer: OwnedWriteHalf) -> Self {
+        let pending = Arc::new(Pending::default());
+        Self {
+            task: tokio::spawn(write_host(writer, Arc::clone(&pending))),
+            pending,
         }
     }
 
-    /// Closes both halves of the connection, which makes the session host remove the viewer.
-    async fn close(self) {
-        self.reader.abort();
-        let _ = self.reader.await;
+    fn pass_on(&self, request: PageRequest) {
+        let mut state = self.pending.state();
+        match request {
+            PageRequest::Input(bytes) => {
+                if bytes.len() <= protocol::MAX_PAYLOAD {
+                    state.outbox.push_input(bytes);
+                } else {
+                    for chunk in bytes.chunks(protocol::MAX_PAYLOAD) {
+                        state.outbox.push_input(chunk.to_vec());
+                    }
+                }
+            }
+            PageRequest::Message(text) => state.outbox.push_message(text),
+            PageRequest::Fit(size) => state.outbox.push_size(SizeRequest::Take(size)),
+            PageRequest::Release => state.outbox.push_size(SizeRequest::Release),
+        }
+        drop(state);
+        self.pending.wake.notify_one();
+    }
+
+    fn push_size(&self, request: SizeRequest) {
+        self.pending.state().outbox.push_size(request);
+        self.pending.wake.notify_one();
+    }
+
+    fn take_size(&self) -> Option<SizeRequest> {
+        self.pending.state().outbox.take_size()
+    }
+
+    fn is_full(&self) -> bool {
+        self.pending.state().outbox.is_full()
+    }
+
+    /// Lets the writer task write what still waits, for at most `timeout`.
+    async fn finish(mut self, timeout: Duration) {
+        self.pending.state().closing = true;
+        self.pending.wake.notify_one();
+        let _ = tokio::time::timeout(timeout, &mut self.task).await;
+    }
+}
+
+impl Drop for HostWriter {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Pending {
+    fn state(&self) -> MutexGuard<'_, PendingState> {
+        // The state is consistent between its updates, so a panicking holder leaves nothing to
+        // repair.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Writes what waits in the outbox to the session host, one message at a time, until it is
+/// closing and empty or the connection fails, which the reader notices.
+async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>) {
+    loop {
+        let next = {
+            let mut state = pending.state();
+            match state.outbox.pop() {
+                Some(message) => Some(message),
+                None if state.closing => return,
+                None => None,
+            }
+        };
+        let Some(message) = next else {
+            pending.wake.notified().await;
+            continue;
+        };
+        pending.room.notify_one();
+        match protocol::write_message(&mut writer, &message).await {
+            Ok(()) => {}
+            Err(error @ ProtocolError::FrameTooLarge(_)) => {
+                tracing::debug!("cannot pass the page's message on to the session host: {error}");
+            }
+            Err(error) => {
+                tracing::debug!("cannot pass the page's input on to the session host: {error}");
+                return;
+            }
+        }
     }
 }
 
@@ -346,7 +526,7 @@ async fn join(connection: Connection, queue: PageQueue) -> Option<Joined> {
         .await
         .ok()?;
     Some(Joined {
-        writer,
+        writer: HostWriter::spawn(writer),
         reader: tokio::spawn(read_host(reader, queue)),
     })
 }
@@ -395,6 +575,17 @@ enum PageRequest {
     Input(Vec<u8>),
     Message(String),
     Fit(Size),
+    Release,
+}
+
+impl PageRequest {
+    fn size(&self) -> Option<SizeRequest> {
+        match self {
+            Self::Fit(size) => Some(SizeRequest::Take(*size)),
+            Self::Release => Some(SizeRequest::Release),
+            Self::Input(_) | Self::Message(_) => None,
+        }
+    }
 }
 
 /// What the page's `frame` asks for, if anything. Pings are answered by the WebSocket itself.
@@ -404,6 +595,7 @@ fn page_request(frame: ws::Message) -> Option<PageRequest> {
         ws::Message::Text(text) => match PageFrame::parse(text.as_str())? {
             PageFrame::Message { text } => Some(PageRequest::Message(text)),
             PageFrame::Fit { cols, rows } => Some(PageRequest::Fit(Size { cols, rows })),
+            PageFrame::Release => Some(PageRequest::Release),
         },
         ws::Message::Ping(_) | ws::Message::Pong(_) | ws::Message::Close(_) => None,
     }
@@ -663,6 +855,14 @@ mod tests {
     }
 
     #[test]
+    fn a_release_frame_gives_the_size_up() {
+        assert_eq!(
+            page_request(ws::Message::Text(r#"{"type":"release"}"#.into())),
+            Some(PageRequest::Release)
+        );
+    }
+
+    #[test]
     fn other_frames_ask_for_nothing() {
         for frame in [
             ws::Message::Text(r#"{"type":"fit","cols":0,"rows":30}"#.into()),
@@ -841,7 +1041,7 @@ mod tests {
         let queue = PageQueue::new(PAGE_QUEUE_BYTES);
         let (joined, mut host) = joined(&queue).await;
 
-        joined.close().await;
+        joined.close(HOST_CLOSE_TIMEOUT).await;
 
         assert_eq!(received(&mut host).await, None);
     }
@@ -849,15 +1049,17 @@ mod tests {
     #[tokio::test]
     async fn input_messages_and_sizes_reach_the_session_host_unchanged() {
         let queue = PageQueue::new(PAGE_QUEUE_BYTES);
-        let (mut joined, mut host) = joined(&queue).await;
+        let (joined, mut host) = joined(&queue).await;
 
-        joined.send(&Message::Input(b"\x1b[A".to_vec())).await;
         joined
-            .send(&Message::Message {
-                text: " two\nlines ".into(),
-            })
-            .await;
-        joined.send(&Message::TakeSize(SIZE)).await;
+            .writer
+            .pass_on(PageRequest::Input(b"\x1b[A".to_vec()));
+        joined
+            .writer
+            .pass_on(PageRequest::Message(" two\nlines ".into()));
+        joined.writer.pass_on(PageRequest::Fit(SIZE));
+        tokio::task::yield_now().await;
+        joined.writer.pass_on(PageRequest::Release);
 
         assert_eq!(
             received(&mut host).await,
@@ -870,6 +1072,199 @@ mod tests {
             })
         );
         assert_eq!(received(&mut host).await, Some(Message::TakeSize(SIZE)));
+        assert_eq!(received(&mut host).await, Some(Message::ReleaseSize));
+    }
+
+    #[tokio::test]
+    async fn input_longer_than_one_frame_is_passed_on_in_frames() {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (joined, mut host) = joined(&queue).await;
+        let input: Vec<u8> = (0..=u8::MAX)
+            .cycle()
+            .take(protocol::MAX_PAYLOAD + 10)
+            .collect();
+
+        joined.writer.pass_on(PageRequest::Input(input.clone()));
+
+        assert_eq!(
+            received(&mut host).await,
+            Some(Message::Input(input[..protocol::MAX_PAYLOAD].to_vec()))
+        );
+        assert_eq!(
+            received(&mut host).await,
+            Some(Message::Input(input[protocol::MAX_PAYLOAD..].to_vec()))
+        );
+    }
+
+    /// Input that fills the connection while the session host end does not read: more than the
+    /// socket holds, less than the outbox limit.
+    fn filler() -> Vec<Vec<u8>> {
+        (0..12u8).map(|n| vec![n; 64 * 1024]).collect()
+    }
+
+    /// Reads `filler` from the session host end, in order.
+    async fn read_filler(host: &mut UnixStream, filler: Vec<Vec<u8>>) {
+        for chunk in filler {
+            assert_eq!(received(host).await, Some(Message::Input(chunk)));
+        }
+    }
+
+    /// Passes `filler` on and waits until the writer can write no more of it.
+    async fn fill(joined: &Joined, filler: &[Vec<u8>]) {
+        for chunk in filler {
+            joined.writer.pass_on(PageRequest::Input(chunk.clone()));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!joined.writer.pending.state().outbox.is_empty());
+    }
+
+    #[tokio::test]
+    async fn size_requests_held_behind_a_session_host_that_does_not_read_pass_on_only_the_latest() {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (joined, mut host) = joined(&queue).await;
+        let filler = filler();
+        fill(&joined, &filler).await;
+
+        for request in [
+            PageRequest::Fit(SIZE),
+            PageRequest::Input(b"x".to_vec()),
+            PageRequest::Fit(Size {
+                cols: 200,
+                rows: 60,
+            }),
+            PageRequest::Release,
+            PageRequest::Input(b"y".to_vec()),
+        ] {
+            joined.writer.pass_on(request);
+            tokio::task::yield_now().await;
+        }
+
+        read_filler(&mut host, filler).await;
+        assert_eq!(
+            received(&mut host).await,
+            Some(Message::Input(b"x".to_vec()))
+        );
+        assert_eq!(received(&mut host).await, Some(Message::ReleaseSize));
+        assert_eq!(
+            received(&mut host).await,
+            Some(Message::Input(b"y".to_vec()))
+        );
+        joined.close(HOST_CLOSE_TIMEOUT).await;
+        assert_eq!(received(&mut host).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_release_the_page_sends_before_closing_reaches_the_session_host() {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (joined, mut host) = joined(&queue).await;
+        let filler = filler();
+        fill(&joined, &filler).await;
+
+        joined.writer.pass_on(PageRequest::Release);
+        let closing = tokio::spawn(joined.close(SOON));
+
+        read_filler(&mut host, filler).await;
+        assert_eq!(received(&mut host).await, Some(Message::ReleaseSize));
+        assert_eq!(received(&mut host).await, None);
+        timeout(SOON, closing).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn closing_with_nothing_waiting_does_not_wait_for_the_session_host() {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (joined, mut host) = joined(&queue).await;
+
+        timeout(Duration::from_millis(100), joined.close(SOON))
+            .await
+            .unwrap();
+
+        assert_eq!(received(&mut host).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_session_host_that_ignores_release_keeps_working() {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (joined, mut host) = joined(&queue).await;
+
+        joined.writer.pass_on(PageRequest::Release);
+        joined.writer.pass_on(PageRequest::Input(b"a".to_vec()));
+        assert_eq!(received(&mut host).await, Some(Message::ReleaseSize));
+        assert_eq!(
+            received(&mut host).await,
+            Some(Message::Input(b"a".to_vec()))
+        );
+        joined.writer.pass_on(PageRequest::Input(b"b".to_vec()));
+        assert_eq!(
+            received(&mut host).await,
+            Some(Message::Input(b"b".to_vec()))
+        );
+
+        let more = timeout(
+            Duration::from_millis(200),
+            protocol::read_message(&mut host),
+        )
+        .await;
+        assert!(more.is_err(), "the relay sent more: {more:?}");
+        assert!(!joined.reader.is_finished());
+    }
+
+    #[tokio::test]
+    async fn a_size_request_sent_while_joining_is_passed_on_after_the_join() {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (connection, mut session_host) = connection();
+        let mut host = Host::joining(join(connection, queue.clone()));
+
+        host.pass_on(PageRequest::Fit(SIZE));
+        host.pass_on(PageRequest::Input(b"dropped".to_vec()));
+        host.pass_on(PageRequest::Message("dropped".into()));
+        host.pass_on(PageRequest::Release);
+        send(&mut session_host, session_info()).await;
+
+        assert!(matches!(
+            timeout(SOON, host.changed()).await.unwrap(),
+            Change::Joined
+        ));
+        assert_eq!(received(&mut session_host).await, Some(Message::Join));
+        assert_eq!(
+            received(&mut session_host).await,
+            Some(Message::ReleaseSize)
+        );
+        host.close(HOST_CLOSE_TIMEOUT).await;
+        assert_eq!(received(&mut session_host).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_size_request_still_waiting_when_the_connection_is_lost_is_passed_on_after_joining_again()
+     {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (joined, lost) = joined(&queue).await;
+        fill(&joined, &filler()).await;
+        joined.writer.pass_on(PageRequest::Fit(SIZE));
+        joined
+            .writer
+            .pass_on(PageRequest::Input(b"dropped".to_vec()));
+        let mut host = Host::Joined(joined);
+        drop(lost);
+
+        assert!(matches!(
+            timeout(SOON, host.changed()).await.unwrap(),
+            Change::Departed(Departure::Lost)
+        ));
+        let (connection, mut session_host) = connection();
+        host.join_again(join(connection, queue.clone()));
+        send(&mut session_host, session_info()).await;
+
+        assert!(matches!(
+            timeout(SOON, host.changed()).await.unwrap(),
+            Change::Joined
+        ));
+        assert_eq!(received(&mut session_host).await, Some(Message::Join));
+        assert_eq!(
+            received(&mut session_host).await,
+            Some(Message::TakeSize(SIZE))
+        );
+        host.close(HOST_CLOSE_TIMEOUT).await;
+        assert_eq!(received(&mut session_host).await, None);
     }
 
     #[tokio::test]

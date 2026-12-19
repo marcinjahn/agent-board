@@ -46,6 +46,8 @@ pub(super) enum PageFrame {
     Message { text: String },
     /// The size the page's terminal fits, which the page asks to become the session size.
     Fit { cols: u16, rows: u16 },
+    /// The page gives the size up, when its browser viewer is the size owner.
+    Release,
 }
 
 impl PageFrame {
@@ -219,6 +221,14 @@ mod tests {
     }
 
     #[test]
+    fn a_release_is_parsed() {
+        assert_eq!(
+            PageFrame::parse(r#"{"type":"release"}"#),
+            Some(PageFrame::Release)
+        );
+    }
+
+    #[test]
     fn unknown_fields_are_ignored() {
         assert_eq!(
             PageFrame::parse(r#"{"type":"fit","cols":80,"rows":24,"extra":true}"#),
@@ -227,6 +237,10 @@ mod tests {
         assert_eq!(
             PageFrame::parse(r#"{"extra":1,"type":"message","text":"a"}"#),
             Some(PageFrame::Message { text: "a".into() })
+        );
+        assert_eq!(
+            PageFrame::parse(r#"{"type":"release","cols":80}"#),
+            Some(PageFrame::Release)
         );
     }
 

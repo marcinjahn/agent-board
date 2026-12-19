@@ -1,0 +1,222 @@
+//! What waits to be written to one session host connection, in the order the page sent it.
+//!
+//! Input and messages are only ever appended. At most one size request waits: a newer one
+//! replaces it and goes to the end, so only the latest size request is passed on, and never
+//! ahead of input the page sent before it.
+
+use std::collections::VecDeque;
+
+use board_session_host::Size;
+use board_session_host::protocol::Message;
+
+/// The most bytes of input and messages that may wait before the page is no longer read.
+pub(super) const OUTBOX_LIMIT_BYTES: usize = 1024 * 1024;
+
+/// What the page asks the session size to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SizeRequest {
+    /// Take the size, at the size the page's terminal fits.
+    Take(Size),
+    /// Give the size up.
+    Release,
+}
+
+impl From<SizeRequest> for Message {
+    fn from(request: SizeRequest) -> Self {
+        match request {
+            SizeRequest::Take(size) => Self::TakeSize(size),
+            SizeRequest::Release => Self::ReleaseSize,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Outbox {
+    waiting: VecDeque<Waiting>,
+    /// The bytes of input and messages in `waiting`.
+    bytes: usize,
+    /// Where in `waiting` the size request is, when one waits.
+    size_at: Option<usize>,
+}
+
+#[derive(Debug)]
+enum Waiting {
+    Input(Vec<u8>),
+    Message(String),
+    Size(SizeRequest),
+}
+
+impl Outbox {
+    pub(super) fn push_input(&mut self, bytes: Vec<u8>) {
+        self.bytes += bytes.len();
+        self.waiting.push_back(Waiting::Input(bytes));
+    }
+
+    pub(super) fn push_message(&mut self, text: String) {
+        self.bytes += text.len();
+        self.waiting.push_back(Waiting::Message(text));
+    }
+
+    /// Appends `request`, dropping the size request that still waits, if any.
+    pub(super) fn push_size(&mut self, request: SizeRequest) {
+        self.take_size();
+        self.size_at = Some(self.waiting.len());
+        self.waiting.push_back(Waiting::Size(request));
+    }
+
+    /// Takes the size request that still waits out, leaving everything else in order.
+    pub(super) fn take_size(&mut self) -> Option<SizeRequest> {
+        let at = self.size_at.take()?;
+        match self.waiting.remove(at) {
+            Some(Waiting::Size(request)) => Some(request),
+            other => unreachable!("the outbox lost track of its size request: {other:?}"),
+        }
+    }
+
+    /// The message to write next.
+    pub(super) fn pop(&mut self) -> Option<Message> {
+        let next = self.waiting.pop_front()?;
+        self.size_at = self.size_at.and_then(|at| at.checked_sub(1));
+        Some(match next {
+            Waiting::Input(bytes) => {
+                self.bytes -= bytes.len();
+                Message::Input(bytes)
+            }
+            Waiting::Message(text) => {
+                self.bytes -= text.len();
+                Message::Message { text }
+            }
+            Waiting::Size(request) => request.into(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    /// Whether more input and messages wait than the page may send before it is read again.
+    pub(super) fn is_full(&self) -> bool {
+        self.bytes > OUTBOX_LIMIT_BYTES
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SMALL: Size = Size { cols: 80, rows: 24 };
+    const LARGE: Size = Size {
+        cols: 200,
+        rows: 60,
+    };
+
+    fn drained(outbox: &mut Outbox) -> Vec<Message> {
+        std::iter::from_fn(|| outbox.pop()).collect()
+    }
+
+    #[test]
+    fn input_and_messages_are_written_in_the_order_they_were_pushed() {
+        let mut outbox = Outbox::default();
+        outbox.push_input(b"a".to_vec());
+        outbox.push_message("hello".into());
+        outbox.push_input(b"b".to_vec());
+
+        assert_eq!(
+            drained(&mut outbox),
+            [
+                Message::Input(b"a".to_vec()),
+                Message::Message {
+                    text: "hello".into()
+                },
+                Message::Input(b"b".to_vec()),
+            ]
+        );
+        assert!(outbox.is_empty());
+    }
+
+    #[test]
+    fn a_second_size_request_replaces_the_first_and_goes_to_the_end() {
+        let mut outbox = Outbox::default();
+        outbox.push_size(SizeRequest::Take(SMALL));
+        outbox.push_input(b"x".to_vec());
+        outbox.push_size(SizeRequest::Take(LARGE));
+        outbox.push_input(b"y".to_vec());
+
+        assert_eq!(
+            drained(&mut outbox),
+            [
+                Message::Input(b"x".to_vec()),
+                Message::TakeSize(LARGE),
+                Message::Input(b"y".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_release_after_a_fit_is_not_overtaken_by_it() {
+        let mut outbox = Outbox::default();
+        outbox.push_input(b"before".to_vec());
+        outbox.push_size(SizeRequest::Take(SMALL));
+        outbox.push_size(SizeRequest::Release);
+
+        assert_eq!(
+            drained(&mut outbox),
+            [Message::Input(b"before".to_vec()), Message::ReleaseSize]
+        );
+    }
+
+    #[test]
+    fn a_size_request_pushed_after_the_last_was_written_waits_again() {
+        let mut outbox = Outbox::default();
+        outbox.push_size(SizeRequest::Take(SMALL));
+        outbox.push_input(b"x".to_vec());
+        assert_eq!(outbox.pop(), Some(Message::TakeSize(SMALL)));
+
+        outbox.push_size(SizeRequest::Release);
+
+        assert_eq!(
+            drained(&mut outbox),
+            [Message::Input(b"x".to_vec()), Message::ReleaseSize]
+        );
+    }
+
+    #[test]
+    fn the_outbox_is_full_only_above_the_limit() {
+        let mut outbox = Outbox::default();
+        outbox.push_input(vec![b'x'; OUTBOX_LIMIT_BYTES - 5]);
+        outbox.push_message("hello".into());
+        outbox.push_size(SizeRequest::Take(SMALL));
+        assert!(!outbox.is_full());
+
+        outbox.push_input(b"!".to_vec());
+        assert!(outbox.is_full());
+
+        outbox.pop();
+        assert!(!outbox.is_full());
+    }
+
+    #[test]
+    fn the_waiting_size_request_can_be_taken_out() {
+        let mut outbox = Outbox::default();
+        outbox.push_input(b"x".to_vec());
+        outbox.push_size(SizeRequest::Release);
+        outbox.push_input(b"y".to_vec());
+
+        assert_eq!(outbox.take_size(), Some(SizeRequest::Release));
+        assert_eq!(outbox.take_size(), None);
+        assert_eq!(
+            drained(&mut outbox),
+            [Message::Input(b"x".to_vec()), Message::Input(b"y".to_vec())]
+        );
+    }
+
+    #[test]
+    fn nothing_is_taken_out_once_the_size_request_was_written() {
+        let mut outbox = Outbox::default();
+        outbox.push_size(SizeRequest::Take(SMALL));
+        outbox.pop();
+
+        assert_eq!(outbox.take_size(), None);
+    }
+}
