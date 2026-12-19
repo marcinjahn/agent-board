@@ -54,6 +54,10 @@ pub(crate) enum Route {
     EndSession(Id),
     /// A request to start a session, which runs one start at a time on a lock of its own.
     Start,
+    /// A question whether sessions can be started, which takes no lock.
+    StartSignal,
+    /// A listing of the directories in a directory, which the board lock does not guard.
+    Directories,
     Locked(LockedRoute),
 }
 
@@ -72,6 +76,8 @@ pub(crate) enum LockedRoute {
     GetDeployRequest,
     RequestDeploy,
     Shutdown,
+    /// Where the session host of this name, as the request gave it, stands.
+    StartedSession(String),
 }
 
 impl Route {
@@ -90,6 +96,8 @@ impl Route {
                 return Some(Self::EndSession(Id::parse(sid)?));
             }
             ("POST", ["start"]) => return Some(Self::Start),
+            ("GET", ["start"]) => return Some(Self::StartSignal),
+            ("GET", ["directories"]) => return Some(Self::Directories),
             ("GET", ["board"]) => LockedRoute::Board,
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
             ("POST", ["sessions", sid, "shown"]) => LockedRoute::ShowSession(Id::parse(sid)?),
@@ -110,6 +118,7 @@ impl Route {
             ("GET", ["deploy-requests"]) => LockedRoute::GetDeployRequest,
             ("POST", ["deploy-requests"]) => LockedRoute::RequestDeploy,
             ("POST", ["shutdown"]) => LockedRoute::Shutdown,
+            ("GET", ["start", name]) => LockedRoute::StartedSession((*name).to_owned()),
             _ => return None,
         };
         Some(Self::Locked(locked))
@@ -132,6 +141,11 @@ impl Route {
             Self::Register(sid) => handlers::registration::register(app, sid, &input).await,
             Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
             Self::Start => handlers::start::start(app, input, remote).await,
+            Self::StartSignal => handlers::start::signal(app).await,
+            Self::Directories => {
+                tokio::task::spawn_blocking(move || handlers::directories::get(&app, &input))
+                    .await?
+            }
             Self::Locked(route) => app.with_lock(move |locked| route.run(locked, &input)).await,
         }
     }
@@ -158,6 +172,7 @@ impl LockedRoute {
             Self::GetDeployRequest => handlers::deploy::get(locked, input),
             Self::RequestDeploy => handlers::deploy::request(locked, input),
             Self::Shutdown => Ok(handlers::shutdown::stop(locked)),
+            Self::StartedSession(name) => handlers::start::started_session(locked, &name),
         }
     }
 }
@@ -216,6 +231,17 @@ mod tests {
             Some(Route::EndSession(id("s.1")))
         );
         assert_eq!(parse(&Method::POST, "/api/start"), Some(Route::Start));
+        assert_eq!(parse(&Method::GET, "/api/start"), Some(Route::StartSignal));
+        assert_eq!(
+            parse(&Method::GET, "/api/directories"),
+            Some(Route::Directories)
+        );
+        assert_eq!(
+            parse(&Method::GET, "/api/start/app.1"),
+            Some(Route::Locked(LockedRoute::StartedSession(
+                "app.1".to_owned()
+            )))
+        );
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s/watchers/w.1/ended"),
             Some(Route::Locked(LockedRoute::WatcherEnded(id("s"), id("w.1"))))
@@ -259,6 +285,10 @@ mod tests {
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/ending"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s/ending/"), None);
         assert_eq!(parse(&Method::POST, "/api/start/"), None);
+        assert_eq!(parse(&Method::POST, "/api/start/app"), None);
+        assert_eq!(parse(&Method::PATCH, "/api/start"), None);
+        assert_eq!(parse(&Method::POST, "/api/directories"), None);
+        assert_eq!(parse(&Method::GET, "/api/start/app/extra"), None);
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s%20x/registration"),
             None

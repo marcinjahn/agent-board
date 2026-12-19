@@ -1,17 +1,21 @@
-//! Starting a session from the page, one start at a time and without the board-write lock.
+//! Starting a session from the page, one start at a time and without the board-write lock, and
+//! what the page asks about starting.
 
 use std::net::IpAddr;
+use std::path::Path;
 use std::sync::Arc;
 
 use board_core::board::Fields;
+use board_core::recent::RecentDirectories;
+use board_session_host::socket_dir::{InvalidSessionName, SessionName, SocketDirectory};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::error::Error;
 use crate::pipeline::remote_text;
-use crate::start::command::StartLocation;
-use crate::start::{self, StartRequest, Started};
-use crate::state::AppState;
+use crate::start::command::{CageMode, StartLocation};
+use crate::start::{self, StartFailure, StartRequest, Started};
+use crate::state::{AppState, Locked};
 
 const EVENT: &str = "session_started";
 
@@ -31,7 +35,9 @@ pub(crate) async fn start(
         let (app, starting) = (Arc::clone(&app), request.clone());
         tokio::task::spawn_blocking(move || {
             let prepared = start::prepare(&app)?;
-            start::run(&app, &prepared, &starting)
+            let started = start::run(&app, &prepared, &starting)?;
+            remember(&app.config.state_dir, &starting.directory);
+            Ok::<_, StartFailure>(started)
         })
         .await?
         .inspect_err(|failure| {
@@ -44,6 +50,68 @@ pub(crate) async fn start(
         reply["warning"] = warning.into();
     }
     Ok(reply)
+}
+
+/// Adds the directory to the recent ones. A start that worked is not failed for it.
+fn remember(state_dir: &Path, directory: &str) {
+    if let Err(error) = RecentDirectories::remember(state_dir, directory) {
+        tracing::warn!("cannot remember {directory} as a recent directory: {error}");
+    }
+}
+
+/// Whether sessions can be started from here and what the page needs to offer it. It checks what
+/// a start would and takes no start lock, so it answers while one is under way.
+pub(crate) async fn signal(app: Arc<AppState>) -> Result<Value, Error> {
+    Ok(tokio::task::spawn_blocking(move || signal_of(&app)).await?)
+}
+
+fn signal_of(app: &AppState) -> Value {
+    let settings = &app.config.start;
+    let (reason, window_manager) = match start::prepare(app) {
+        Ok(prepared) => (None, Some(prepared.window_manager().as_str())),
+        Err(failure) => (Some(failure.to_string()), None),
+    };
+    json!({
+        "available": reason.is_none(),
+        "reason": reason,
+        "windowManager": window_manager,
+        "sessionOutput": settings.session_output,
+        "cageModes": CageMode::ALL.map(CageMode::as_str),
+        "defaultCageMode": CageMode::default().as_str(),
+        "recentDirectories": RecentDirectories::read(&app.config.state_dir),
+        "home": settings.home.as_deref().and_then(Path::to_str),
+    })
+}
+
+/// The live session whose link names the session host `name`, the one written last when several
+/// do, and whether the session host's control socket exists.
+pub(crate) fn started_session(locked: &mut Locked<'_>, name: &str) -> Result<Value, Error> {
+    let name: SessionName = name
+        .parse()
+        .map_err(|error: InvalidSessionName| Error::bad_request(error.to_string()))?;
+    let mut linked = Vec::new();
+    for (sid, board) in locked.all_boards()? {
+        let Ok(board) = board else { continue };
+        let Some(link) = board.link().filter(|link| link.name == name.as_str()) else {
+            continue;
+        };
+        if locked.store().is_live(&sid)? {
+            linked.push((board.seq(), sid, link.cwd));
+        }
+    }
+    let session = linked.into_iter().max_by_key(|(seq, ..)| *seq);
+    let running = locked
+        .app()
+        .config
+        .control_sockets
+        .clone()
+        .map(SocketDirectory::new)
+        .is_some_and(|sockets| sockets.socket_path(&name).exists());
+    Ok(json!({
+        "sid": session.as_ref().map(|(_, sid, _)| sid),
+        "directory": session.as_ref().map(|(.., directory)| directory),
+        "running": running,
+    }))
 }
 
 /// Writes the event off the async workers.

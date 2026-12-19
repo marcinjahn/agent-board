@@ -54,6 +54,14 @@ impl Error {
         Self::rejected(StatusCode::BAD_REQUEST, message)
     }
 
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::rejected(StatusCode::NOT_FOUND, message)
+    }
+
+    pub fn forbidden(message: impl Into<String>) -> Self {
+        Self::rejected(StatusCode::FORBIDDEN, message)
+    }
+
     pub fn conflict(message: impl Into<String>) -> Self {
         Self::rejected(StatusCode::CONFLICT, message)
     }

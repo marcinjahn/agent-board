@@ -436,7 +436,7 @@ fn stored_seq(file: &Path) -> i64 {
 /// either the old file or the new one, and the new one once this returns.
 ///
 /// The text goes to a temporary file beside it first, which a crash may leave behind.
-fn write_durably(file: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_durably(file: &Path, text: &str) -> io::Result<()> {
     let tmp = file.with_extension(UNFINISHED_EXTENSION);
     let mut out = File::create(&tmp)?;
     out.write_all(text.as_bytes())?;

@@ -280,3 +280,123 @@ async fn the_board_is_answered_while_a_start_waits() {
         "the session's control socket did not appear within 1.5 seconds"
     );
 }
+
+const CAGE_MODES: [&str; 6] = [
+    "auto",
+    "default",
+    "accept-edits",
+    "plan",
+    "dont-ask",
+    "bypass",
+];
+
+#[tokio::test]
+async fn the_start_signal_says_what_the_page_may_offer() {
+    let desk = Desk::new(Duration::from_secs(5));
+
+    let reply = desk.board.get("/api/start").await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(
+        reply.json(),
+        json!({
+            "available": true,
+            "reason": null,
+            "windowManager": "plain",
+            "sessionOutput": null,
+            "cageModes": CAGE_MODES,
+            "defaultCageMode": "auto",
+            "recentDirectories": [],
+            "home": null,
+        })
+    );
+}
+
+#[tokio::test]
+async fn the_start_signal_gives_the_reason_a_start_is_not_available() {
+    let desk = Desk::build(Duration::from_secs(5), None);
+
+    let reply = desk.board.get("/api/start").await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let signal = reply.json();
+    assert_eq!(signal["available"], json!(false));
+    assert_eq!(
+        signal["reason"],
+        json!("the board server does not know where its launcher is")
+    );
+    assert_eq!(signal["windowManager"], Value::Null);
+    assert_eq!(signal["cageModes"], json!(CAGE_MODES));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_start_signal_is_answered_while_a_start_waits() {
+    let desk = std::sync::Arc::new(Desk::new(Duration::from_millis(1500)));
+    let starting = {
+        let desk = std::sync::Arc::clone(&desk);
+        tokio::spawn(async move { desk.start(&desk.cage()).await })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let asked = Instant::now();
+    let signal = desk.board.get("/api/start").await;
+    let answered = asked.elapsed();
+    starting.await.expect("the start finishes");
+
+    assert_eq!(signal.json()["available"], json!(true));
+    assert!(answered < ANSWERED_WITHIN, "answered after {answered:?}");
+}
+
+#[tokio::test]
+async fn a_started_session_is_remembered_as_a_recent_directory() {
+    let desk = Desk::new(Duration::from_secs(5));
+    let host = serve_session_host(&desk.sockets(), &desk.name());
+
+    let reply = desk.start(&desk.cage()).await;
+    host.abort();
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let recent = json!([desk.directory()]);
+    assert_eq!(
+        desk.board.get("/api/start").await.json()["recentDirectories"],
+        recent
+    );
+    let stored: Value = serde_json::from_str(
+        &fs::read_to_string(desk.board.path("recent-directories.json")).expect("the file"),
+    )
+    .expect("JSON");
+    assert_eq!(stored, json!({"directories": recent}));
+}
+
+#[tokio::test]
+async fn a_start_that_failed_remembers_nothing() {
+    let desk = Desk::new(Duration::from_secs(5));
+    desk.systemd_run("exit 1");
+
+    let reply = desk.start(&desk.cage()).await;
+
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!desk.board.path("recent-directories.json").exists());
+}
+
+#[tokio::test]
+async fn a_start_is_not_failed_by_a_recent_directory_that_cannot_be_written() {
+    common::capture_logs();
+    let desk = Desk::new(Duration::from_secs(5));
+    let host = serve_session_host(&desk.sockets(), &desk.name());
+    fs::create_dir(desk.board.path("recent-directories.json")).expect("an obstacle");
+
+    let reply = desk.start(&desk.cage()).await;
+    host.abort();
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(reply.json(), json!({"name": desk.name().as_str()}));
+    assert!(
+        common::logged().contains(&format!(
+            "cannot remember {} as a recent directory",
+            desk.directory().display()
+        )),
+        "{}",
+        common::logged()
+    );
+}

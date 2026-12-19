@@ -188,6 +188,7 @@ impl World {
             open: Box::new(open),
         };
         let prepared = Prepared {
+            window_manager: WindowManager::Plain,
             launcher: PathBuf::from(LAUNCHER),
             sockets,
             environment: UserEnvironment::default(),
@@ -471,6 +472,21 @@ fn prepare_finds_everything_through_either_integration() {
 
         assert!(prepare(&world.app(|_| {})).is_ok(), "{variables:?}");
     }
+}
+
+#[test]
+fn prepare_knows_the_integration_it_found() {
+    let plain = ready_world(&["WAYLAND_DISPLAY=wayland-0"]);
+    let umbriel = ready_world(&["DISPLAY=:0", "UMBRIEL_SOCKET=/run/umbriel.sock"]);
+
+    assert_eq!(
+        prepare(&plain.app(|_| {})).unwrap().window_manager(),
+        WindowManager::Plain
+    );
+    assert_eq!(
+        prepare(&umbriel.app(|_| {})).unwrap().window_manager(),
+        WindowManager::Umbriel
+    );
 }
 
 #[test]

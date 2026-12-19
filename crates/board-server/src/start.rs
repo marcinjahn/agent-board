@@ -50,11 +50,19 @@ impl Default for StartTimings {
 
 /// What a start needs, found before anything is spawned.
 pub(crate) struct Prepared {
+    window_manager: WindowManager,
     launcher: PathBuf,
     sockets: SocketDirectory,
     environment: UserEnvironment,
     terminal: TerminalCommand,
     placement: Box<dyn Placement>,
+}
+
+impl Prepared {
+    /// The window-manager integration that opens the session's window.
+    pub const fn window_manager(&self) -> WindowManager {
+        self.window_manager
+    }
 }
 
 /// A session that was started.
@@ -95,7 +103,7 @@ pub(crate) fn prepare(app: &AppState) -> Result<Prepared, StartFailure> {
             "the user manager's environment has neither WAYLAND_DISPLAY nor DISPLAY".to_owned(),
         ));
     }
-    let placement = placement(app, &environment)?;
+    let (window_manager, placement) = placement(app, &environment)?;
     let terminal = TerminalCommand::new(settings.terminal.clone());
     let program = terminal.program().unwrap_or_default();
     if environment.find_program(program).is_none() {
@@ -108,6 +116,7 @@ pub(crate) fn prepare(app: &AppState) -> Result<Prepared, StartFailure> {
         .map(SocketDirectory::new)
         .ok_or(StartFailure::NoControlSockets)?;
     Ok(Prepared {
+        window_manager,
         launcher,
         sockets,
         environment,
@@ -116,12 +125,12 @@ pub(crate) fn prepare(app: &AppState) -> Result<Prepared, StartFailure> {
     })
 }
 
-/// The placement of the window-manager integration: the configured one, or umbriel when the
-/// user manager's environment has its socket and plain otherwise.
+/// The window-manager integration, the configured one or umbriel when the user manager's
+/// environment has its socket and plain otherwise, with its placement.
 fn placement(
     app: &AppState,
     environment: &UserEnvironment,
-) -> Result<Box<dyn Placement>, StartFailure> {
+) -> Result<(WindowManager, Box<dyn Placement>), StartFailure> {
     let timings = app.start_timings.placement;
     let has_umbriel_socket = environment
         .get(UMBRIEL_SOCKET)
@@ -135,7 +144,7 @@ fn placement(
         } else {
             WindowManager::Plain
         });
-    match window_manager {
+    let placement: Box<dyn Placement> = match window_manager {
         WindowManager::Umbriel => {
             if !has_umbriel_socket {
                 return Err(StartFailure::WindowManager(format!(
@@ -145,15 +154,16 @@ fn placement(
             let umbriel = environment.find_program("umbriel").ok_or_else(|| {
                 StartFailure::WindowManager("umbriel is not on the desktop's PATH".to_owned())
             })?;
-            Ok(Box::new(UmbrielPlacement::new(umbriel, timings)))
+            Box::new(UmbrielPlacement::new(umbriel, timings))
         }
         WindowManager::Plain => {
             let systemd_run = find_on_server_path(app, "systemd-run").ok_or_else(|| {
                 StartFailure::Spawn("systemd-run is not on the board server's PATH".to_owned())
             })?;
-            Ok(Box::new(PlainPlacement::new(systemd_run, timings)))
+            Box::new(PlainPlacement::new(systemd_run, timings))
         }
-    }
+    };
+    Ok((window_manager, placement))
 }
 
 fn find_on_server_path(app: &AppState, program: &str) -> Option<PathBuf> {
