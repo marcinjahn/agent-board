@@ -55,4 +55,4 @@ jobs:
         with:
           persist-credentials: false
       - run: node --version
-      - run: node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js
+      - run: node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js
