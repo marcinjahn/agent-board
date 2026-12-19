@@ -94,6 +94,9 @@ package, no `npm install`); CI runs it in the `page` job.
   sessions with a real board server) and `pty/control_view.rs` (a page client), and in process
   through `Harness::serve` in `crates/board-server/tests/common/mod.rs`. A test that opens a
   WebSocket sends an `Origin` the board accepts, because the handshake refuses any other.
+- The hand-over of the session size is tested in `crates/board-cli/tests/viewers.rs` (session hosts
+  and their viewers) and `crates/board-cli/tests/control_view.rs` (a page through a real board
+  server). The 5-second wait before a gone page's size is handed over is real time in those tests.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
 - `tests/page/` holds the Node tests of page logic that lives outside `board.html`, run in Node
   (`terminal-queue.js` against the vendored xterm.js itself). It is the page's only automated test. New page logic that can live

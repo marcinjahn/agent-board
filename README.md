@@ -510,10 +510,12 @@ view](#the-control-view)).
 
 ### Size
 
-A session has one size. Typing in a terminal gives the session that terminal's size. A terminal
-smaller than the session shows a notice until you type or enlarge the window; a larger one shows the
-session in part of its window. A Control view in a browser shows the session at its size and
-changes it only when you press "Fit to this screen" (see [The Control view](#the-control-view)).
+A session has one size, and the viewer you look at owns it. Typing in a terminal gives the session
+that terminal's size, as does clicking into its window while the program has focus reporting on
+(Claude Code's fullscreen renderer does). A browser page that shows the session's Control view gives
+it the size that fits the page by itself, and gives it back to a terminal when you look elsewhere
+(see [The Control view](#the-control-view)). A terminal smaller than the session shows a notice
+until you type or enlarge the window; a larger one shows the session in part of its window.
 
 ### Where it runs
 
@@ -559,16 +561,43 @@ default.
 - **A session that has ended** shows "This session has ended." The page offers no way to start a
   session.
 - **A live controllable session** shows its terminal, the message box and the key row, under a bar
-  with the state of the connection and the "Fit to this screen" button.
+  with the state of the connection.
 
 The terminal shows the session as it is now, at the session size, scaled down to fit the width of
 the screen. A session that was started before you opened the page shows its current screen, with no
 earlier history. This is polished for Claude Code's fullscreen renderer; with the classic renderer
 the page shows only the visible screen at first.
 
-"Fit to this screen" gives the session the size that fits the page's terminal on this screen, for
-everyone watching. Typing a key in a desktop terminal gives the size back to that terminal. Watching
-changes nothing for anyone else: the page changes the session size only when you press the button.
+The page you look at gives the session its own size by itself; there is no control for it. A page
+that shows a session's Control view, is visible and whose window has the focus (an active page)
+takes the size when it becomes active, after every reconnection, and when its room changes (the
+window, a phone turned, the on-screen keyboard, the message box), once the room has settled. It
+never makes the session narrower than 60 columns: a screen narrower than that shows those 60
+columns scaled down. The Control view uses the window's full width; the Decisions view keeps its
+reading column.
+
+A page gives the size up when you show another session or the Decisions view, hide the browser tab,
+move to another window (after a second), or close the page. The session then takes the size of a
+desktop terminal: the one that had it last, else the one it was launched in, else another attached
+one. When the page's connection is lost, or the board server restarts, the same happens after 5
+seconds, unless a page takes the size again within them; a reconnecting page does, so a server
+update does not resize the session twice. With no desktop terminal attached, the size stays as it
+is when the page leaves. Typing a key in a desktop terminal takes the size back, as does clicking
+into its window while the program has focus reporting on.
+
+- **Two pages on one session**, such as a phone and a desktop browser: the one you used last
+  (opened, focused, tapped or typed into) owns the size, and the other shows the session scaled
+  until you use it. When the owning page leaves, the size goes to the desktop terminal even if the
+  other page is still open.
+- **A desktop terminal and a page showing the same session on one screen** cannot both fit: one of
+  them shows the session at the other's size, with a notice in a smaller desktop terminal and a
+  scaled picture in the page.
+- **Every hand-over is a size change** that the program redraws for. With the classic renderer each
+  redraw prints the screen again into the scrollback.
+- **Sessions launched before this update** keep their old session host until they end. There the
+  page still takes the size by itself, but the size stays with the browser until a key is typed at
+  the desk. A page loaded before the update keeps its old button for fitting the size until you
+  reload it.
 
 To type, tap or click the terminal and use the keyboard; what you type goes to the session as typed.
 Two inputs help on a phone:
