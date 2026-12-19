@@ -159,6 +159,10 @@
     max-width: 760px;
     margin-inline: auto;
   }
+  /* The Control view has no reading column: the terminal takes the window's width. */
+  .wrap > .control {
+    max-width: none;
+  }
 
   /* Session tabs */
   .tabs {
@@ -794,7 +798,8 @@
   .terminal-frame {
     border: 1px solid var(--line);
     border-radius: 8px;
-    background: var(--surface);
+    padding-bottom: 4px;
+    background: #000;
     overflow: hidden;
     touch-action: none;
   }
@@ -2352,18 +2357,19 @@
     }
 
     /* The width of the frame, and the height of the window below the frame's top less what sits
-       under the frame in the Control view. */
+       under the frame in the Control view, the frame's borders and its bottom padding. */
     function terminalRoom() {
       var frame = $("terminal-frame");
       var box = frame.getBoundingClientRect();
       var below = $("control-live").getBoundingClientRect().bottom - box.bottom;
       var borders = frame.offsetHeight - frame.clientHeight;
+      var padding = parseFloat(getComputedStyle(frame).paddingBottom);
       var viewport = window.visualViewport ? window.visualViewport.height : window.innerHeight;
       return {
         width: frame.clientWidth,
         height: Math.max(
           TERMINAL_MIN_HEIGHT,
-          Math.floor(viewport - (box.top + window.scrollY) - below - borders - 16),
+          Math.floor(viewport - (box.top + window.scrollY) - below - borders - padding - 16),
         ),
       };
     }
