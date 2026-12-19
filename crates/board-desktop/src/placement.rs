@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::user_manager::UserEnvironment;
 
 pub mod plain;
+pub mod umbriel;
 
 /// Tells a placement whether the session it opened is up.
 pub trait SessionWatch {

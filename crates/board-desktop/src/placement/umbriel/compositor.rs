@@ -1,0 +1,358 @@
+//! What the umbriel placement asks of the window manager, and how umbriel answers it.
+//!
+//! Only the fields the placement needs are read from umbriel's replies; a window's title and
+//! the rest of its listing entry are never kept.
+
+use serde_json::{Map, Value};
+
+use crate::umbriel::{Umbriel, UmbrielError, jq_text};
+
+/// Why the window manager could not answer or do what was asked.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub(super) struct CompositorError(pub(super) String);
+
+impl From<UmbrielError> for CompositorError {
+    fn from(error: UmbrielError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// A monitor connected to the desktop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Output {
+    /// The connector name, such as `DP-3`.
+    pub(super) name: String,
+    pub(super) enabled: bool,
+    /// Whether the window manager calls it the focused output. This follows the pointer and the
+    /// last workspace switch, not the keyboard focus.
+    pub(super) focused: bool,
+    /// The id of the workspace it shows.
+    pub(super) active_workspace: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Workspace {
+    /// Unique for the window manager's lifetime, unlike the name and the index.
+    pub(super) id: String,
+    pub(super) name: String,
+    /// The 1-based position on its output.
+    pub(super) index: u32,
+    pub(super) output: String,
+    /// `None` when the window manager did not say.
+    pub(super) window_count: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Window {
+    pub(super) id: String,
+    /// `None` for a window that publishes no process id.
+    pub(super) pid: Option<u32>,
+    /// The id of the workspace it is on.
+    pub(super) workspace: String,
+    pub(super) output: String,
+}
+
+/// The window manager as the placement uses it: four queries and the only three requests the
+/// placement ever sends.
+pub(super) trait Compositor {
+    fn outputs(&self) -> Result<Vec<Output>, CompositorError>;
+
+    fn workspaces(&self) -> Result<Vec<Workspace>, CompositorError>;
+
+    fn windows(&self) -> Result<Vec<Window>, CompositorError>;
+
+    /// The id of the window that has the keyboard, `None` when there is none or the window
+    /// manager cannot tell.
+    fn focused_window(&self) -> Option<String>;
+
+    /// Shows the workspace at `index` on `output`, which also gives `output` the focus.
+    fn switch(&self, index: u32, output: &str) -> Result<(), CompositorError>;
+
+    /// Starts `command`, a command line for the shell.
+    fn spawn(&self, command: &str) -> Result<(), CompositorError>;
+
+    /// Gives `window` the keyboard focus.
+    fn focus(&self, window: &str) -> Result<(), CompositorError>;
+}
+
+impl Compositor for Umbriel {
+    fn outputs(&self) -> Result<Vec<Output>, CompositorError> {
+        read_list("outputs", Umbriel::outputs(self)?, |output| {
+            Some(Output {
+                name: text(output, "name")?,
+                enabled: flag(output, "enabled"),
+                focused: flag(output, "focused"),
+                active_workspace: text(output, "active_workspace").unwrap_or_default(),
+            })
+        })
+    }
+
+    fn workspaces(&self) -> Result<Vec<Workspace>, CompositorError> {
+        read_list("workspaces", Umbriel::workspaces(self)?, |workspace| {
+            let id = text(workspace, "id")?;
+            Some(Workspace {
+                name: text(workspace, "name").unwrap_or_else(|| id.clone()),
+                id,
+                index: workspace
+                    .get("index")?
+                    .as_u64()
+                    .and_then(|index| u32::try_from(index).ok())?,
+                output: text(workspace, "output")?,
+                window_count: workspace.get("window_count").and_then(Value::as_u64),
+            })
+        })
+    }
+
+    fn windows(&self) -> Result<Vec<Window>, CompositorError> {
+        read_list("windows", Umbriel::windows(self)?, |window| {
+            Some(Window {
+                id: text(window, "id")?,
+                pid: window
+                    .get("pid")
+                    .and_then(Value::as_u64)
+                    .and_then(|pid| u32::try_from(pid).ok()),
+                workspace: text(window, "workspace").unwrap_or_default(),
+                output: text(window, "output").unwrap_or_default(),
+            })
+        })
+    }
+
+    fn focused_window(&self) -> Option<String> {
+        // How umbriel answers when nothing has the keyboard is not certain, so every failure
+        // counts as no focused window.
+        Umbriel::focused_window(self).unwrap_or_else(|error| {
+            tracing::debug!("taking the focused window as none: {error}");
+            None
+        })
+    }
+
+    fn switch(&self, index: u32, output: &str) -> Result<(), CompositorError> {
+        Ok(self.msg([
+            "workspace-switch",
+            "--index",
+            &index.to_string(),
+            "--output",
+            output,
+        ])?)
+    }
+
+    fn spawn(&self, command: &str) -> Result<(), CompositorError> {
+        Ok(self.msg(["spawn", command])?)
+    }
+
+    fn focus(&self, window: &str) -> Result<(), CompositorError> {
+        Ok(self.msg(["window-focus", window])?)
+    }
+}
+
+/// The entries of a list umbriel printed, as an array or as an object of values. Entries that
+/// are not objects or lack a field `read` needs are skipped.
+fn read_list<T>(
+    what: &str,
+    list: Value,
+    read: impl Fn(&Map<String, Value>) -> Option<T>,
+) -> Result<Vec<T>, CompositorError> {
+    let entries = match list {
+        Value::Array(entries) => entries,
+        Value::Object(entries) => entries.into_iter().map(|(_, entry)| entry).collect(),
+        _ => return Err(CompositorError(format!("umbriel's {what} are not a list"))),
+    };
+    Ok(entries
+        .iter()
+        .filter_map(Value::as_object)
+        .filter_map(read)
+        .collect())
+}
+
+/// A field as text, `None` when it is missing, `null` or empty.
+fn text(entry: &Map<String, Value>, key: &str) -> Option<String> {
+    entry
+        .get(key)
+        .filter(|value| !value.is_null())
+        .map(jq_text)
+        .filter(|text| !text.is_empty())
+}
+
+fn flag(entry: &Map<String, Value>, key: &str) -> bool {
+    entry.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use crate::umbriel::test_support::StubUmbriel;
+
+    use super::*;
+
+    fn client(stub: &StubUmbriel) -> Umbriel {
+        stub.isolated_client(Duration::from_secs(10))
+    }
+
+    #[test]
+    fn the_confirmed_shapes_are_read() {
+        let stub = StubUmbriel::new()
+            .reply(
+                "outputs",
+                r#"[{"name": "eDP-1", "enabled": true, "focused": false, "active_workspace": "ws-1", "scale": 1.5},
+                    {"name": "DP-3", "enabled": true, "focused": true, "active_workspace": "ws-3"}]"#,
+            )
+            .reply(
+                "workspaces",
+                r#"[{"id": "ws-4", "name": "2", "index": 2, "output": "eDP-1", "window_count": 0, "layout": "scrolling"},
+                    {"id": "ws-1", "name": "1", "index": 1, "output": "eDP-1", "window_count": 3}]"#,
+            )
+            .reply(
+                "windows",
+                r#"[{"id": "854dc9d5", "pid": 4242, "app_id": "Alacritty", "workspace": "ws-1", "output": "eDP-1", "focused": true}]"#,
+            );
+        let umbriel = client(&stub);
+
+        assert_eq!(
+            Compositor::outputs(&umbriel).expect("outputs are read"),
+            [
+                Output {
+                    name: "eDP-1".into(),
+                    enabled: true,
+                    focused: false,
+                    active_workspace: "ws-1".into(),
+                },
+                Output {
+                    name: "DP-3".into(),
+                    enabled: true,
+                    focused: true,
+                    active_workspace: "ws-3".into(),
+                },
+            ]
+        );
+        assert_eq!(
+            Compositor::workspaces(&umbriel).expect("workspaces are read"),
+            [
+                Workspace {
+                    id: "ws-4".into(),
+                    name: "2".into(),
+                    index: 2,
+                    output: "eDP-1".into(),
+                    window_count: Some(0),
+                },
+                Workspace {
+                    id: "ws-1".into(),
+                    name: "1".into(),
+                    index: 1,
+                    output: "eDP-1".into(),
+                    window_count: Some(3),
+                },
+            ]
+        );
+        assert_eq!(
+            Compositor::windows(&umbriel).expect("windows are read"),
+            [Window {
+                id: "854dc9d5".into(),
+                pid: Some(4242),
+                workspace: "ws-1".into(),
+                output: "eDP-1".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn entries_without_what_the_placement_needs_are_skipped() {
+        let stub = StubUmbriel::new()
+            .reply(
+                "outputs",
+                r#"{"a": {"name": "DP-3", "active_workspace": "ws-2"}, "b": {"enabled": true}, "c": 7}"#,
+            )
+            .reply(
+                "workspaces",
+                r#"[{"id": "ws-2", "index": 1, "output": "DP-3"}, {"id": "ws-3", "output": "DP-3"}, null]"#,
+            )
+            .reply(
+                "windows",
+                r#"[{"id": "x11", "pid": -1, "workspace": "ws-2"}, {"pid": 5}]"#,
+            );
+        let umbriel = client(&stub);
+
+        assert_eq!(
+            Compositor::outputs(&umbriel).expect("outputs are read"),
+            [Output {
+                name: "DP-3".into(),
+                enabled: false,
+                focused: false,
+                active_workspace: "ws-2".into(),
+            }]
+        );
+        assert_eq!(
+            Compositor::workspaces(&umbriel).expect("workspaces are read"),
+            [Workspace {
+                id: "ws-2".into(),
+                name: "ws-2".into(),
+                index: 1,
+                output: "DP-3".into(),
+                window_count: None,
+            }]
+        );
+        assert_eq!(
+            Compositor::windows(&umbriel).expect("windows are read"),
+            [Window {
+                id: "x11".into(),
+                pid: None,
+                workspace: "ws-2".into(),
+                output: String::new(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_reply_that_is_not_a_list_is_an_error() {
+        let stub = StubUmbriel::new().reply("outputs", r#""DP-3""#);
+
+        assert_eq!(
+            Compositor::outputs(&client(&stub)),
+            Err(CompositorError("umbriel's outputs are not a list".into()))
+        );
+    }
+
+    #[test]
+    fn a_failing_focused_window_query_is_no_focused_window() {
+        for stub in [
+            StubUmbriel::new().failing("focused-window"),
+            StubUmbriel::new().reply("focused-window", ""),
+            StubUmbriel::new().reply("focused-window", "[]"),
+            StubUmbriel::new().reply("focused-window", r#"{"err": "no focused window"}"#),
+        ] {
+            assert_eq!(Compositor::focused_window(&client(&stub)), None);
+        }
+        let stub = StubUmbriel::new().reply("focused-window", r#"{"id": "854dc9d5", "pid": 1}"#);
+        assert_eq!(
+            Compositor::focused_window(&client(&stub)).as_deref(),
+            Some("854dc9d5")
+        );
+    }
+
+    #[test]
+    fn a_refused_request_carries_umbriels_message() {
+        let (_dir, umbriel) = stand_in("echo 'error: unknown output: NO-SUCH-OUTPUT' >&2; exit 1");
+
+        let error = Compositor::switch(&umbriel, 64, "NO-SUCH-OUTPUT").expect_err("switch fails");
+
+        assert!(
+            error.0.ends_with(": error: unknown output: NO-SUCH-OUTPUT"),
+            "{error}"
+        );
+    }
+
+    /// A `umbriel` whose whole behaviour is `body`, a shell script.
+    fn stand_in(body: &str) -> (tempfile::TempDir, Umbriel) {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::TempDir::new().expect("temp dir is created");
+        let path = dir.path().join("umbriel");
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("script is written");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+            .expect("script is made executable");
+        let umbriel = Umbriel::in_environment(path, [], Duration::from_secs(10));
+        (dir, umbriel)
+    }
+}

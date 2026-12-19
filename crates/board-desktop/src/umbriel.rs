@@ -303,6 +303,7 @@ pub mod test_support {
     use std::ffi::OsString;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
     use std::time::Duration;
 
     use tempfile::TempDir;
@@ -330,6 +331,8 @@ pub mod test_support {
                 "#!/bin/sh\n\
                  dir=$(dirname \"$0\")\n\
                  echo \"$*\" >>\"$dir/calls\"\n\
+                 for word in \"$@\"; do printf '[%s]' \"$word\"; done >>\"$dir/words\"\n\
+                 echo >>\"$dir/words\"\n\
                  [ -f \"$dir/$1.fail\" ] && exit 3\n\
                  if [ -f \"$dir/$1.later\" ] && [ -f \"$dir/$1.asked\" ]; then\n\
                  cat \"$dir/$1.later\"\n\
@@ -366,24 +369,35 @@ pub mod test_support {
             self
         }
 
+        /// The stand-in's path.
+        pub fn program(&self) -> PathBuf {
+            self.dir.path().join("umbriel")
+        }
+
         pub fn client(&self) -> Umbriel {
-            Umbriel::new(self.dir.path().join("umbriel"))
+            Umbriel::new(self.program())
         }
 
         /// A client that runs the stand-in in an environment of its own: the test's `PATH`, which
         /// the script needs, and nothing else.
         pub fn isolated_client(&self, deadline: Duration) -> Umbriel {
             let path = std::env::var_os("PATH").expect("PATH is set");
-            Umbriel::in_environment(
-                self.dir.path().join("umbriel"),
-                [(OsString::from("PATH"), path)],
-                deadline,
-            )
+            Umbriel::in_environment(self.program(), [(OsString::from("PATH"), path)], deadline)
         }
 
         /// The arguments of every call so far, one line each.
         pub fn calls(&self) -> Vec<String> {
             fs::read_to_string(self.dir.path().join("calls"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        }
+
+        /// The arguments of every call so far, one line each, every argument in brackets, so
+        /// that an argument holding spaces shows as one: `[msg][spawn][alacritty -e x]`.
+        pub fn words(&self) -> Vec<String> {
+            fs::read_to_string(self.dir.path().join("words"))
                 .unwrap_or_default()
                 .lines()
                 .map(str::to_owned)
