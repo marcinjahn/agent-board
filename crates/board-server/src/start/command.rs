@@ -1,0 +1,425 @@
+//! The launcher's words for starting a session, and the rule for when a cage must mount the
+//! session's directory.
+
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "nothing outside the tests builds a start command yet"
+    )
+)]
+
+use std::path::Path;
+use std::str::FromStr;
+
+use board_core::config::StartSettings;
+use board_session_host::socket_dir::SessionName;
+
+/// The permission modes of a session in a cage, named as agent-cage names them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CageMode {
+    #[default]
+    Auto,
+    Default,
+    AcceptEdits,
+    Plan,
+    DontAsk,
+    Bypass,
+}
+
+impl CageMode {
+    /// Every mode, in the order the page offers them.
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Auto,
+        Self::Default,
+        Self::AcceptEdits,
+        Self::Plan,
+        Self::DontAsk,
+        Self::Bypass,
+    ];
+
+    /// The name agent-cage and the page use for this mode.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Default => "default",
+            Self::AcceptEdits => "accept-edits",
+            Self::Plan => "plan",
+            Self::DontAsk => "dont-ask",
+            Self::Bypass => "bypass",
+        }
+    }
+}
+
+/// The text is not the name of a cage mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("mode must be one of auto, default, accept-edits, plan, dont-ask, bypass")]
+pub(crate) struct UnknownCageMode;
+
+impl FromStr for CageMode {
+    type Err = UnknownCageMode;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.as_str() == text)
+            .ok_or(UnknownCageMode)
+    }
+}
+
+/// Where a started session runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartLocation {
+    Host,
+    Cage(CageMode),
+}
+
+/// Whether a cage has to be told to mount `directory`, because agent-cage does not already
+/// reach it: it is neither the home directory itself, which a cage replaces with a scratch
+/// directory, nor at or under one of the work roots.
+///
+/// `directory` is canonical; the roots are compared as configured, component by component.
+pub(crate) fn needs_mount_cwd(directory: &Path, settings: &StartSettings) -> bool {
+    settings.home.as_deref() != Some(directory)
+        && !settings
+            .cage_work_roots
+            .iter()
+            .any(|root| directory.starts_with(root))
+}
+
+/// The words that follow the terminal command: the launcher, its options and the program's
+/// arguments.
+///
+/// A prompt follows `--`, so that one starting with `-` is never read as an option. In a cage the
+/// launcher drops the first `--` and `claude-cage` the second, which leaves `claude` the prompt
+/// behind its own.
+pub(crate) fn launcher_words(
+    launcher: &Path,
+    name: &SessionName,
+    directory: &str,
+    location: StartLocation,
+    prompt: Option<&str>,
+    settings: &StartSettings,
+) -> Vec<String> {
+    let mut words = vec![
+        launcher.to_string_lossy().into_owned(),
+        "launch".to_owned(),
+        match location {
+            StartLocation::Host => "--host",
+            StartLocation::Cage(_) => "--cage",
+        }
+        .to_owned(),
+        "--name".to_owned(),
+        name.to_string(),
+        "--cwd".to_owned(),
+        directory.to_owned(),
+        "--".to_owned(),
+    ];
+    match location {
+        StartLocation::Host => {}
+        StartLocation::Cage(mode) => {
+            words.push("--mode".to_owned());
+            words.push(mode.as_str().to_owned());
+            if needs_mount_cwd(Path::new(directory), settings) {
+                words.push("--mount-cwd".to_owned());
+            }
+            if prompt.is_some() {
+                words.push("--".to_owned());
+            }
+        }
+    }
+    if let Some(prompt) = prompt {
+        words.push("--".to_owned());
+        words.push(prompt.to_owned());
+    }
+    words
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    const LAUNCHER: &str = "/opt/board/bin/session-board";
+
+    fn settings() -> StartSettings {
+        StartSettings::defaults(Some(Path::new("/home/user")))
+    }
+
+    fn name() -> SessionName {
+        "work-1".parse().unwrap()
+    }
+
+    fn words(directory: &str, location: StartLocation, prompt: Option<&str>) -> Vec<String> {
+        launcher_words(
+            Path::new(LAUNCHER),
+            &name(),
+            directory,
+            location,
+            prompt,
+            &settings(),
+        )
+    }
+
+    fn strs(words: &[String]) -> Vec<&str> {
+        words.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn a_host_without_a_prompt_ends_at_the_separator() {
+        let words = words("/home/user/code/app", StartLocation::Host, None);
+
+        assert_eq!(
+            strs(&words),
+            [
+                LAUNCHER,
+                "launch",
+                "--host",
+                "--name",
+                "work-1",
+                "--cwd",
+                "/home/user/code/app",
+                "--",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_host_with_a_prompt_gives_it_after_a_second_separator() {
+        let words = words("/home/user/code/app", StartLocation::Host, Some("-fix it"));
+
+        assert_eq!(
+            strs(&words),
+            [
+                LAUNCHER,
+                "launch",
+                "--host",
+                "--name",
+                "work-1",
+                "--cwd",
+                "/home/user/code/app",
+                "--",
+                "--",
+                "-fix it",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_host_never_gets_a_permission_flag() {
+        for prompt in [None, Some("go")] {
+            let words = words("/elsewhere", StartLocation::Host, prompt);
+
+            assert!(!words.iter().any(|word| word.starts_with("--mode")));
+            assert!(!words.iter().any(|word| word.contains("permission")));
+            assert!(!words.contains(&"--mount-cwd".to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_cage_gives_each_mode() {
+        for mode in CageMode::ALL {
+            let words = words("/home/user/code/app", StartLocation::Cage(mode), None);
+
+            assert_eq!(
+                strs(&words),
+                [
+                    LAUNCHER,
+                    "launch",
+                    "--cage",
+                    "--name",
+                    "work-1",
+                    "--cwd",
+                    "/home/user/code/app",
+                    "--",
+                    "--mode",
+                    mode.as_str(),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_cage_with_a_prompt_separates_it_once_for_each_program_that_drops_a_separator() {
+        for mode in CageMode::ALL {
+            let words = words(
+                "/home/user/code/app",
+                StartLocation::Cage(mode),
+                Some("--dangerous"),
+            );
+
+            assert_eq!(
+                strs(&words),
+                [
+                    LAUNCHER,
+                    "launch",
+                    "--cage",
+                    "--name",
+                    "work-1",
+                    "--cwd",
+                    "/home/user/code/app",
+                    "--",
+                    "--mode",
+                    mode.as_str(),
+                    "--",
+                    "--",
+                    "--dangerous",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_cage_outside_the_roots_mounts_its_directory() {
+        let words = words("/srv/project", StartLocation::Cage(CageMode::Plan), None);
+
+        assert_eq!(
+            strs(&words)[8..],
+            ["--mode", "plan", "--mount-cwd"],
+            "{words:?}"
+        );
+    }
+
+    #[test]
+    fn the_mount_comes_before_the_prompt() {
+        let words = words(
+            "/srv/project",
+            StartLocation::Cage(CageMode::Auto),
+            Some("hello"),
+        );
+
+        assert_eq!(
+            strs(&words)[8..],
+            ["--mode", "auto", "--mount-cwd", "--", "--", "hello"]
+        );
+    }
+
+    #[test]
+    fn a_cage_in_the_home_directory_does_not_mount_it() {
+        let words = words(
+            "/home/user",
+            StartLocation::Cage(CageMode::Auto),
+            Some("hi"),
+        );
+
+        assert_eq!(strs(&words)[8..], ["--mode", "auto", "--", "--", "hi"]);
+    }
+
+    #[test]
+    fn the_launcher_path_and_directory_are_passed_unchanged() {
+        let words = launcher_words(
+            Path::new("/opt/my board/bin/session-board"),
+            &name(),
+            "/tmp/it's a \"dir\"",
+            StartLocation::Host,
+            None,
+            &settings(),
+        );
+
+        assert_eq!(words[0], "/opt/my board/bin/session-board");
+        assert_eq!(words[6], "/tmp/it's a \"dir\"");
+    }
+
+    #[test]
+    fn a_directory_inside_a_root_needs_no_mount() {
+        assert!(!needs_mount_cwd(
+            Path::new("/home/user/code/app/src"),
+            &settings()
+        ));
+    }
+
+    #[test]
+    fn a_root_itself_needs_no_mount() {
+        for root in ["code", "code-private", "triage-issues", "tmp"] {
+            let directory = Path::new("/home/user").join(root);
+
+            assert!(!needs_mount_cwd(&directory, &settings()), "{directory:?}");
+        }
+    }
+
+    #[test]
+    fn a_directory_outside_the_roots_needs_a_mount() {
+        assert!(needs_mount_cwd(Path::new("/srv/project"), &settings()));
+        assert!(needs_mount_cwd(Path::new("/"), &settings()));
+    }
+
+    #[test]
+    fn the_home_directory_itself_needs_no_mount() {
+        assert!(!needs_mount_cwd(Path::new("/home/user"), &settings()));
+    }
+
+    #[test]
+    fn a_directory_under_home_outside_the_roots_needs_a_mount() {
+        assert!(needs_mount_cwd(
+            Path::new("/home/user/Documents"),
+            &settings()
+        ));
+        assert!(needs_mount_cwd(
+            Path::new("/home/user/.config/x"),
+            &settings()
+        ));
+    }
+
+    #[test]
+    fn a_root_does_not_match_a_sibling_that_starts_with_its_name() {
+        let settings = StartSettings {
+            cage_work_roots: vec![PathBuf::from("/a/b")],
+            ..settings()
+        };
+
+        assert!(!needs_mount_cwd(Path::new("/a/b/c"), &settings));
+        assert!(needs_mount_cwd(Path::new("/a/bc"), &settings));
+        assert!(needs_mount_cwd(Path::new("/a"), &settings));
+    }
+
+    #[test]
+    fn without_a_home_directory_only_the_roots_count() {
+        let settings = StartSettings {
+            cage_work_roots: vec![PathBuf::from("/work")],
+            home: None,
+            ..settings()
+        };
+
+        assert!(!needs_mount_cwd(Path::new("/work/app"), &settings));
+        assert!(needs_mount_cwd(Path::new("/home/user"), &settings));
+    }
+
+    #[test]
+    fn cage_modes_round_trip_through_their_names() {
+        for mode in CageMode::ALL {
+            assert_eq!(mode.as_str().parse::<CageMode>(), Ok(mode));
+        }
+        assert_eq!(
+            CageMode::ALL.map(CageMode::as_str),
+            [
+                "auto",
+                "default",
+                "accept-edits",
+                "plan",
+                "dont-ask",
+                "bypass"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_default_cage_mode_is_auto() {
+        assert_eq!(CageMode::default(), CageMode::Auto);
+    }
+
+    #[test]
+    fn an_unknown_cage_mode_names_the_valid_ones() {
+        for text in ["", "Auto", "acceptEdits", "yolo", " auto"] {
+            let error = text.parse::<CageMode>().unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "mode must be one of {}",
+                    CageMode::ALL.map(CageMode::as_str).join(", ")
+                )
+            );
+        }
+    }
+}
