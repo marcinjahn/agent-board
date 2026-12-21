@@ -6,6 +6,7 @@ mod controllable;
 mod ending;
 mod error;
 mod handlers;
+mod moves;
 mod name_check;
 mod notify;
 mod pipeline;

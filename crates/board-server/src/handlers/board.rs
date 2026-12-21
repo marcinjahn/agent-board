@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use serde_json::{Value, json};
 
 use crate::error::Error;
@@ -26,5 +28,9 @@ pub(crate) fn get(locked: &mut Locked<'_>) -> Result<Value, Error> {
         let live = locked.store().is_live(&sid)?;
         unreadable.push(json!({"id": sid, "error": reason, "live": live}));
     }
-    Ok(json!({"sessions": sessions, "unreadable": unreadable}))
+    Ok(json!({
+        "sessions": sessions,
+        "unreadable": unreadable,
+        "moved": locked.moves().moved(Instant::now()),
+    }))
 }

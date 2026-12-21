@@ -1,6 +1,7 @@
 //! A session's registration report, which links its board to the controllable session it runs in.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use board_core::board::{Board, Fields, Link};
 use board_core::store::LoadError;
@@ -51,16 +52,23 @@ pub(crate) async fn register(app: Arc<AppState>, sid: Id, body: &Fields) -> Resu
     }
     let controllable = session_host.is_some();
     app.with_lock(move |locked| match session_host {
-        Some(info) => link(
-            locked,
-            &sid,
-            &Link {
-                name: info.name,
-                program_pid: info.program_pid,
-                location: info.location.to_string(),
-                cwd: registration.cwd,
-            },
-        ),
+        Some(info) => {
+            let lost = link(
+                locked,
+                &sid,
+                &Link {
+                    name: info.name,
+                    program_pid: info.program_pid,
+                    location: info.location.to_string(),
+                    cwd: registration.cwd,
+                },
+            )?;
+            // Under the board lock, so a poll never sees the old board gone without the move.
+            for from in &lost {
+                locked.moves().record(from, sid.as_str(), Instant::now());
+            }
+            Ok(())
+        }
         None => unlink(locked, &sid),
     })
     .await?;
@@ -76,13 +84,14 @@ fn is_nested_run(session_host: &SessionInfo, host_pid: u32) -> bool {
 
 /// Links the session's board, created if there is none, and takes the link from every other
 /// board, since a session host runs one session at a time. The boards that lose the link are
-/// released.
-fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<(), Error> {
+/// released. Returns the session ids that lost the link.
+fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<String>, Error> {
     let mut board = match locked.load(sid) {
         Ok(board) => board,
         Err(LoadError::NoBoard { .. }) => new_board(),
         Err(error) => return Err(error.into()),
     };
+    let mut lost = Vec::new();
     for (other, listed) in locked.all_boards()? {
         let Ok(mut other_board) = listed else {
             continue;
@@ -95,6 +104,7 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<(), Error> {
             locked.store().touch(&mut other_board)?;
             locked.save(&other, &other_board)?;
             release(locked, &other, &other_board);
+            lost.push(other);
         }
     }
     if board.link().as_ref() != Some(link) {
@@ -102,7 +112,7 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<(), Error> {
         locked.store().touch(&mut board)?;
         locked.save(sid.as_str(), &board)?;
     }
-    Ok(())
+    Ok(lost)
 }
 
 /// Releases a session id whose board has just lost the link: a bare board is deleted with its

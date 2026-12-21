@@ -37,7 +37,19 @@ async fn the_board_lists_every_session_in_order_of_file_name() {
 async fn an_empty_state_directory_has_an_empty_board() {
     let board = Harness::new();
     let reply = board.get("/api/board").await;
-    assert_eq!(reply.text(), r#"{"sessions": [], "unreadable": []}"#);
+    assert_eq!(
+        reply.text(),
+        r#"{"sessions": [], "unreadable": [], "moved": {}}"#
+    );
+}
+
+#[tokio::test]
+async fn a_board_with_nothing_moved_has_no_moves() {
+    let board = Harness::new();
+    board.write_board("a", &session_board("First"));
+    let body = board.get("/api/board").await.json();
+    assert_eq!(body["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(body["moved"], json!({}));
 }
 
 #[tokio::test]

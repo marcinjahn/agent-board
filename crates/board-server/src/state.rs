@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::addresses::ListenStates;
 use crate::ending::Endings;
 use crate::error::{Error, chain};
+use crate::moves::Moves;
 use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
 use crate::presence::Listeners;
@@ -33,6 +34,7 @@ pub(crate) struct AppState {
     boards: Mutex<Boards>,
     listeners: Listeners,
     endings: Endings,
+    moves: Moves,
 }
 
 /// What only the holder of the board-write lock may touch.
@@ -54,6 +56,7 @@ impl AppState {
             }),
             listeners: Listeners::new(config.unwatched_after),
             endings: Endings::default(),
+            moves: Moves::default(),
             listen_states: ListenStates::new(config.listen.extra()),
             name_check: NameCheck::new(name_check),
             titles: Titles::default(),
@@ -110,6 +113,10 @@ impl Locked<'_> {
 
     pub fn at(&self) -> Timestamp {
         self.at
+    }
+
+    pub(crate) fn moves(&self) -> &Moves {
+        &self.app.moves
     }
 
     /// The moment as the boards store it.
