@@ -255,15 +255,61 @@ fn the_window_opens_on_a_new_workspace_of_the_session_output_and_the_desktop_ret
 }
 
 #[test]
-fn a_session_output_that_is_not_connected_gives_way_to_the_focused_output() {
+fn a_session_output_named_by_its_identity_in_another_case_gets_the_window_without_a_warning() {
+    let identity = "TEST VENDOR MONITOR 0002";
+    let starting = Starting::new(&[("SESSION_BOARD_SESSION_OUTPUT", identity)]);
+    starting.record("claude");
+    let desktop = &starting.desktop;
+    desktop.add_output(SECOND_OUTPUT);
+    assert_eq!(
+        desktop.output_identity(SECOND_OUTPUT).as_deref(),
+        Some("Test Vendor Monitor 0002")
+    );
+    desktop.add_window(SECOND_OUTPUT);
+    let earlier_window = desktop.add_window(FIRST_OUTPUT);
+    let new_workspace = desktop.workspace_id(SECOND_OUTPUT, 2);
+    let directory = starting.directory_outside_work_roots("harbor-app");
+
+    starting.start_cleanly(&json!({"directory": path_arg(&directory), "location": "host"}));
+
+    assert_requests(
+        desktop,
+        &starting.terminal_words(),
+        &[
+            switch(2, SECOND_OUTPUT),
+            words(&["spawn"]),
+            switch(1, SECOND_OUTPUT),
+            switch(1, FIRST_OUTPUT),
+            focus(&earlier_window),
+        ],
+    );
+    let spawned = desktop.wait_for_spawns(1);
+    assert!(
+        desktop
+            .windows()
+            .iter()
+            .any(|window| window.pid == spawned[0].pid && window.workspace == new_workspace)
+    );
+}
+
+#[test]
+fn a_session_output_that_is_not_connected_gives_way_to_the_focused_output_with_a_warning() {
     let starting = Starting::new(&[("SESSION_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
     starting.record("claude");
     let desktop = &starting.desktop;
     let earlier_window = desktop.add_window(FIRST_OUTPUT);
     let directory = starting.directory_outside_work_roots("harbor-app");
 
-    starting.start_cleanly(&json!({"directory": path_arg(&directory), "location": "host"}));
+    let warning = start_with_warning(
+        &starting,
+        &json!({"directory": path_arg(&directory), "location": "host"}),
+    );
 
+    assert_eq!(
+        warning,
+        "the session output DP-3 is not connected, so the window opened on DP-1 \
+         (Test Vendor Monitor 0001)"
+    );
     assert_requests(
         desktop,
         &starting.terminal_words(),
@@ -277,18 +323,26 @@ fn a_session_output_that_is_not_connected_gives_way_to_the_focused_output() {
 }
 
 #[test]
-fn a_session_output_that_is_disabled_gives_way_to_the_focused_output() {
+fn a_session_output_that_is_disabled_gives_way_to_the_focused_output_with_a_warning() {
     let starting = Starting::new(&[("SESSION_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
     starting.record("claude");
     let desktop = &starting.desktop;
+    desktop.set_output_identity(FIRST_OUTPUT, None);
     desktop.add_output(SECOND_OUTPUT);
     desktop.add_window(SECOND_OUTPUT);
     desktop.set_output_enabled(SECOND_OUTPUT, false);
     let earlier_window = desktop.add_window(FIRST_OUTPUT);
     let directory = starting.directory_outside_work_roots("harbor-app");
 
-    starting.start_cleanly(&json!({"directory": path_arg(&directory), "location": "host"}));
+    let warning = start_with_warning(
+        &starting,
+        &json!({"directory": path_arg(&directory), "location": "host"}),
+    );
 
+    assert_eq!(
+        warning,
+        "the session output DP-3 is not connected, so the window opened on DP-1"
+    );
     assert_requests(
         desktop,
         &starting.terminal_words(),
@@ -299,6 +353,19 @@ fn a_session_output_that_is_disabled_gives_way_to_the_focused_output() {
             focus(&earlier_window),
         ],
     );
+}
+
+/// Starts a session that comes up with a warning, and returns the warning.
+fn start_with_warning(starting: &Starting, request: &serde_json::Value) -> String {
+    let (status, reply) = starting.start(request);
+    assert_eq!(status, 200, "{reply}");
+    assert!(reply["name"].is_string(), "{reply}");
+    assert_eq!(
+        reply.as_object().map(serde_json::Map::len),
+        Some(2),
+        "{reply}"
+    );
+    reply["warning"].as_str().expect("a warning").to_owned()
 }
 
 #[test]

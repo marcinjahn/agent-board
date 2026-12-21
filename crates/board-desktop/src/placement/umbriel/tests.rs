@@ -8,6 +8,10 @@ use crate::user_manager::UserEnvironment;
 use super::*;
 
 const COMMAND: &str = "alacritty -e '/checkout/bin/session-board' 'launch' '--cage'";
+/// The identity of `eDP-1` in [`Desktop::two_outputs`].
+const PANEL: &str = "Lenovo Group Limited 0x40A9 Unknown";
+/// The identity of `DP-3` in [`Desktop::two_outputs`].
+const MONITOR: &str = "LG Electronics LG ULTRAGEAR 000000000000";
 
 /// A request the placement sent to the fake desktop.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,12 +66,16 @@ struct Desktop {
 }
 
 impl Desktop {
-    /// `eDP-1` with workspaces `ws-1` (index 1, shown, focused, holding `w-edp`) and `ws-2`
-    /// (index 2, empty); `DP-3` with `ws-3` (index 1, shown, holding `w-dp`) and `ws-4` (index 2,
-    /// empty). The keyboard is in `w-edp`; a spawn opens a window of pid 400 at once.
+    /// `eDP-1` ([`PANEL`]) with workspaces `ws-1` (index 1, shown, focused, holding `w-edp`)
+    /// and `ws-2` (index 2, empty); `DP-3` ([`MONITOR`]) with `ws-3` (index 1, shown, holding
+    /// `w-dp`) and `ws-4` (index 2, empty). The keyboard is in `w-edp`; a spawn opens a window of
+    /// pid 400 at once.
     fn two_outputs() -> Self {
         Self {
-            outputs: vec![output("eDP-1", true, "ws-1"), output("DP-3", false, "ws-3")],
+            outputs: vec![
+                output("eDP-1", Some(PANEL), true, "ws-1"),
+                output("DP-3", Some(MONITOR), false, "ws-3"),
+            ],
             workspaces: vec![
                 workspace("ws-4", 2, "DP-3", 0),
                 workspace("ws-1", 1, "eDP-1", 1),
@@ -133,9 +141,10 @@ impl Desktop {
     }
 }
 
-fn output(name: &str, focused: bool, active_workspace: &str) -> Output {
+fn output(name: &str, identity: Option<&str>, focused: bool, active_workspace: &str) -> Output {
     Output {
         name: name.to_owned(),
+        config_name: identity.map(str::to_owned),
         enabled: true,
         focused,
         active_workspace: active_workspace.to_owned(),
@@ -300,7 +309,7 @@ fn open(
     desktop: Desktop,
     session_output: Option<&str>,
     watch: &mut Scripted,
-) -> (Result<Placed, PlacementError>, Fake) {
+) -> (Result<Opened, PlacementError>, Fake) {
     let had_keyboard = desktop.focused_window.clone();
     let fake = Fake(RefCell::new(desktop));
     let environment = UserEnvironment::default();
@@ -351,7 +360,7 @@ fn a_connected_session_output_gets_the_window_and_both_outputs_come_back() {
     );
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         on_new_workspace("DP-3", "2")
     );
     assert_eq!(
@@ -374,18 +383,28 @@ fn a_connected_session_output_gets_the_window_and_both_outputs_come_back() {
 fn without_a_usable_session_output_the_focused_output_gets_the_window() {
     let mut disabled = Desktop::two_outputs();
     disabled.output_mut("DP-3").enabled = false;
+    let mut disabled_by_identity = Desktop::two_outputs();
+    disabled_by_identity.output_mut("DP-3").enabled = false;
     let cases = [
         (Desktop::two_outputs(), Some("HDMI-1")),
         (disabled, Some("DP-3")),
+        (disabled_by_identity, Some(MONITOR)),
         (Desktop::two_outputs(), None),
     ];
 
     for (desktop, session_output) in cases {
-        let (placed, fake) = open(desktop, session_output, &mut Scripted::up(&[500, 400]));
+        let (opened, fake) = open(desktop, session_output, &mut Scripted::up(&[500, 400]));
 
         assert_eq!(
-            placed.expect("window is placed"),
-            on_new_workspace("eDP-1", "2"),
+            opened.expect("window is placed"),
+            Opened {
+                placed: on_new_workspace("eDP-1", "2"),
+                fallback: session_output.map(|configured| OutputFallback {
+                    configured: configured.to_owned(),
+                    used: "eDP-1".to_owned(),
+                    used_identity: Some(PANEL.to_owned()),
+                }),
+            },
             "for {session_output:?}"
         );
         assert_eq!(
@@ -403,6 +422,54 @@ fn without_a_usable_session_output_the_focused_output_gets_the_window() {
 }
 
 #[test]
+fn a_session_output_matches_its_connector_name_or_its_identity_in_any_case() {
+    for session_output in ["DP-3", "dp-3", MONITOR, &MONITOR.to_uppercase()] {
+        let (opened, _fake) = open(
+            Desktop::two_outputs(),
+            Some(session_output),
+            &mut Scripted::up(&[400]),
+        );
+
+        assert_eq!(
+            opened.expect("window is placed"),
+            on_new_workspace("DP-3", "2").into(),
+            "for {session_output:?}"
+        );
+    }
+}
+
+#[test]
+fn an_identity_wins_over_another_outputs_connector_name() {
+    let mut desktop = Desktop::two_outputs();
+    // The monitor reports an identity that is the panel's connector name.
+    desktop.output_mut("DP-3").config_name = Some("eDP-1".to_owned());
+
+    let (opened, _fake) = open(desktop, Some("EDP-1"), &mut Scripted::up(&[400]));
+
+    assert_eq!(
+        opened.expect("window is placed"),
+        on_new_workspace("DP-3", "2").into()
+    );
+}
+
+#[test]
+fn a_fallback_to_an_output_without_an_identity_names_only_its_connector() {
+    let mut desktop = Desktop::two_outputs();
+    desktop.output_mut("eDP-1").config_name = None;
+
+    let (opened, _fake) = open(desktop, Some("DP-4"), &mut Scripted::up(&[400]));
+
+    assert_eq!(
+        opened.expect("window is placed").fallback,
+        Some(OutputFallback {
+            configured: "DP-4".to_owned(),
+            used: "eDP-1".to_owned(),
+            used_identity: None,
+        })
+    );
+}
+
+#[test]
 fn an_empty_last_workspace_already_shown_on_the_focused_output_is_not_switched_to() {
     let mut desktop = Desktop::two_outputs();
     desktop.output_mut("eDP-1").active_workspace = "ws-2".to_owned();
@@ -410,7 +477,7 @@ fn an_empty_last_workspace_already_shown_on_the_focused_output_is_not_switched_t
     let (placed, fake) = open(desktop, Some("eDP-1"), &mut Scripted::up(&[400]));
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         on_new_workspace("eDP-1", "2")
     );
     assert_eq!(fake.requests(), [spawn(), focus("w-edp")]);
@@ -424,7 +491,7 @@ fn an_empty_last_workspace_shown_on_an_output_without_focus_is_switched_to() {
     let (placed, fake) = open(desktop, Some("DP-3"), &mut Scripted::up(&[400]));
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         on_new_workspace("DP-3", "2")
     );
     assert_eq!(
@@ -455,7 +522,7 @@ fn without_a_focused_window_no_window_is_focused_back() {
     let (placed, fake) = open(desktop, Some("DP-3"), &mut Scripted::up(&[400]));
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         on_new_workspace("DP-3", "2")
     );
     assert_eq!(
@@ -524,7 +591,7 @@ fn a_window_from_before_the_spawn_is_never_the_sessions_window() {
     let (placed, fake) = open(desktop, Some("DP-3"), &mut Scripted::up(&[500, 100]));
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         on_new_workspace("DP-3", "2")
     );
     assert_eq!(fake.0.borrow().windows.len(), 3);
@@ -562,7 +629,7 @@ fn of_several_new_windows_the_closest_ancestor_of_the_session_host_is_chosen() {
     let (placed, _fake) = open(desktop, Some("DP-3"), &mut Scripted::up(&[500, 400, 450]));
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         on_new_workspace("DP-3", "2")
     );
 }
@@ -641,7 +708,7 @@ fn the_session_host_coming_up_late_is_waited_for() {
     );
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         on_new_workspace("DP-3", "2")
     );
     assert_returned(&fake);
@@ -677,7 +744,7 @@ fn a_window_on_another_workspace_is_reported_and_left_there() {
     let (placed, fake) = open(desktop, Some("DP-3"), &mut Scripted::up(&[400]));
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         Placed::Elsewhere {
             output: "eDP-1".to_owned(),
             workspace: "1".to_owned(),
@@ -698,7 +765,7 @@ fn a_recorded_workspace_that_is_gone_is_not_switched_back_to() {
     let (placed, fake) = open(desktop, Some("DP-3"), &mut Scripted::up(&[400]));
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         on_new_workspace("DP-3", "2")
     );
     assert_eq!(
@@ -722,7 +789,7 @@ fn a_recorded_window_that_is_gone_is_not_focused_back() {
     let (placed, fake) = open(desktop, Some("DP-3"), &mut Scripted::up(&[400]));
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         on_new_workspace("DP-3", "2")
     );
     assert_eq!(
@@ -744,7 +811,7 @@ fn a_failure_while_returning_does_not_change_the_result() {
     let (placed, fake) = open(desktop, Some("DP-3"), &mut Scripted::up(&[400]));
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         on_new_workspace("DP-3", "2")
     );
     assert_eq!(fake.requests().last(), Some(&focus("w-edp")));
@@ -804,7 +871,7 @@ fn the_real_client_sends_the_exact_command_lines() {
     );
 
     assert_eq!(
-        placed.expect("window is placed"),
+        placed.expect("window is placed").placed,
         on_new_workspace("DP-3", "2")
     );
     assert_eq!(

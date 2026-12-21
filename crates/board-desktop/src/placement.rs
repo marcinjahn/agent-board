@@ -28,8 +28,9 @@ pub struct Stopped;
 pub struct Opening<'a> {
     /// The command line, for a shell, that opens the session in a terminal window.
     pub command: &'a str,
-    /// The output to open the window on. `None`, or an output that is not connected and
-    /// enabled, means the output that has focus.
+    /// The output to open the window on, by its connector name or its identity. `None`, or a
+    /// name that matches no output that is connected and enabled, means the output that has
+    /// focus.
     pub session_output: Option<&'a str>,
     /// The environment of the user manager, which the desktop's programs run with.
     pub environment: &'a UserEnvironment,
@@ -45,6 +46,35 @@ pub enum Placed {
     /// The window manager does not place windows, so the session is up but nothing is known
     /// about its window.
     Unplaced,
+}
+
+/// What a placement opened: where the window ended up, and whether it went to the output that
+/// has focus because the session output matched no output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub placed: Placed,
+    /// `Some` only when a session output was given and no enabled output matched it.
+    pub fallback: Option<OutputFallback>,
+}
+
+impl From<Placed> for Opened {
+    fn from(placed: Placed) -> Self {
+        Self {
+            placed,
+            fallback: None,
+        }
+    }
+}
+
+/// The session output that matched no enabled output, and the output used instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputFallback {
+    /// The session output as it was given.
+    pub configured: String,
+    /// The connector name of the output used.
+    pub used: String,
+    /// The identity of the output used, when it reports one.
+    pub used_identity: Option<String>,
 }
 
 /// Why a window could not be opened. The messages are the details only; whoever reports the
@@ -82,7 +112,7 @@ pub trait Placement: Send + Sync {
         &self,
         opening: &Opening<'_>,
         watch: &mut dyn SessionWatch,
-    ) -> Result<Placed, PlacementError>;
+    ) -> Result<Opened, PlacementError>;
 }
 
 /// The waits of a placement.

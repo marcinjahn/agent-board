@@ -23,6 +23,9 @@ impl From<UmbrielError> for CompositorError {
 pub(super) struct Output {
     /// The connector name, such as `DP-3`.
     pub(super) name: String,
+    /// The monitor's identity, umbriel's `config_name` (make, model and serial), which stays
+    /// the same when the connector name changes with a replug.
+    pub(super) config_name: Option<String>,
     pub(super) enabled: bool,
     /// Whether the window manager calls it the focused output. This follows the pointer and the
     /// last workspace switch, not the keyboard focus.
@@ -81,6 +84,7 @@ impl Compositor for Umbriel {
         read_list("outputs", Umbriel::outputs(self)?, |output| {
             Some(Output {
                 name: text(output, "name")?,
+                config_name: string(output, "config_name"),
                 enabled: flag(output, "enabled"),
                 focused: flag(output, "focused"),
                 active_workspace: text(output, "active_workspace").unwrap_or_default(),
@@ -174,6 +178,15 @@ fn text(entry: &Map<String, Value>, key: &str) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+/// A field that must be a string, `None` when it is anything else or blank.
+fn string(entry: &Map<String, Value>, key: &str) -> Option<String> {
+    entry
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
+}
+
 fn flag(entry: &Map<String, Value>, key: &str) -> bool {
     entry.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
@@ -195,8 +208,8 @@ mod tests {
         let stub = StubUmbriel::new()
             .reply(
                 "outputs",
-                r#"[{"name": "eDP-1", "enabled": true, "focused": false, "active_workspace": "ws-1", "scale": 1.5},
-                    {"name": "DP-3", "enabled": true, "focused": true, "active_workspace": "ws-3"}]"#,
+                r#"[{"name": "eDP-1", "config_name": "Lenovo Group Limited 0x40A9 Unknown", "serial": "", "enabled": true, "focused": false, "active_workspace": "ws-1", "scale": 1.5},
+                    {"name": "DP-3", "config_name": "LG Electronics LG ULTRAGEAR 000000000000", "enabled": true, "focused": true, "active_workspace": "ws-3"}]"#,
             )
             .reply(
                 "workspaces",
@@ -214,12 +227,14 @@ mod tests {
             [
                 Output {
                     name: "eDP-1".into(),
+                    config_name: Some("Lenovo Group Limited 0x40A9 Unknown".into()),
                     enabled: true,
                     focused: false,
                     active_workspace: "ws-1".into(),
                 },
                 Output {
                     name: "DP-3".into(),
+                    config_name: Some("LG Electronics LG ULTRAGEAR 000000000000".into()),
                     enabled: true,
                     focused: true,
                     active_workspace: "ws-3".into(),
@@ -277,6 +292,7 @@ mod tests {
             Compositor::outputs(&umbriel).expect("outputs are read"),
             [Output {
                 name: "DP-3".into(),
+                config_name: None,
                 enabled: false,
                 focused: false,
                 active_workspace: "ws-2".into(),
@@ -300,6 +316,36 @@ mod tests {
                 workspace: "ws-2".into(),
                 output: String::new(),
             }]
+        );
+    }
+
+    #[test]
+    fn an_identity_that_is_not_usable_text_is_absent_and_keeps_its_output() {
+        let stub = StubUmbriel::new().reply(
+            "outputs",
+            r#"[{"name": "DP-1", "config_name": null},
+                {"name": "DP-2"},
+                {"name": "DP-3", "config_name": ""},
+                {"name": "DP-4", "config_name": "  "},
+                {"name": "DP-5", "config_name": 7},
+                {"name": "DP-6", "config_name": {"make": "LG"}}]"#,
+        );
+
+        let outputs = Compositor::outputs(&client(&stub)).expect("outputs are read");
+
+        assert_eq!(
+            outputs
+                .iter()
+                .map(|output| (output.name.as_str(), output.config_name.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("DP-1", None),
+                ("DP-2", None),
+                ("DP-3", None),
+                ("DP-4", None),
+                ("DP-5", None),
+                ("DP-6", None),
+            ]
         );
     }
 

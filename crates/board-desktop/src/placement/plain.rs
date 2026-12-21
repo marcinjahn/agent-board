@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use crate::process::{self, RunError};
 
-use super::{Opening, Placed, Placement, PlacementError, SessionWatch, Stopped, Timings};
+use super::{Opened, Opening, Placed, Placement, PlacementError, SessionWatch, Stopped, Timings};
 
 /// Starts the terminal command with `systemd-run`, which has the user manager run it with the
 /// environment the manager has now, and then waits for the session host.
@@ -60,12 +60,12 @@ impl Placement for PlainPlacement {
         &self,
         opening: &Opening<'_>,
         watch: &mut dyn SessionWatch,
-    ) -> Result<Placed, PlacementError> {
+    ) -> Result<Opened, PlacementError> {
         self.start_unit(opening.command)?;
         let spawned = Instant::now();
         loop {
             match watch.session_host() {
-                Ok(Some(_)) => return Ok(Placed::Unplaced),
+                Ok(Some(_)) => return Ok(Placed::Unplaced.into()),
                 Ok(None) => {}
                 Err(Stopped) => return Err(PlacementError::Stopped),
             }
@@ -163,7 +163,7 @@ mod tests {
         stand_in: &StandIn,
         timings: Timings,
         watch: &mut Scripted,
-    ) -> Result<Placed, PlacementError> {
+    ) -> Result<Opened, PlacementError> {
         let environment = UserEnvironment::default();
         PlainPlacement::new(stand_in.path(), timings).open(
             &Opening {
@@ -264,7 +264,7 @@ mod tests {
 
         let result = open(&stand_in, quick(), &mut watch);
 
-        assert_eq!(result.expect("session comes up"), Placed::Unplaced);
+        assert_eq!(result.expect("session comes up"), Placed::Unplaced.into());
         assert_eq!(watch.asked, 3);
     }
 

@@ -198,7 +198,9 @@ pub struct StartSettings {
     pub terminal: String,
     /// The window-manager integration; `None` leaves the choice to the desktop's environment.
     pub window_manager: Option<WindowManager>,
-    /// The output the session's window opens on; `None` means the output that has focus.
+    /// The output the session's window opens on, by its connector name (`DP-3`) or its identity
+    /// (umbriel's `config_name`), either without regard to case; `None`, or a name that matches no
+    /// connected and enabled output, means the output that has focus.
     pub session_output: Option<String>,
     /// The directories where a cage runs a session without mounting its directory.
     pub cage_work_roots: Vec<PathBuf>,

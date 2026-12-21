@@ -883,12 +883,18 @@ They go into the environment file `~/.config/session-board/session-board.env`; t
 | ------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SESSION_BOARD_TERMINAL`        | `alacritty -e`                                                | The terminal command: the launcher's words are appended to it, each quoted for the shell. Its first word is the terminal's program, which must be on the desktop's `PATH`.                    |
 | `SESSION_BOARD_WINDOW_MANAGER`  | unset: `umbriel` when the desktop has `UMBRIEL_SOCKET`, else `plain` | `umbriel` or `plain`. Any other value stops the board server from starting.                                                                                                              |
-| `SESSION_BOARD_SESSION_OUTPUT`  | unset: the monitor that has the focus                         | The monitor the window opens on, by the name `umbriel outputs` gives it, such as `DP-3`. When no connected, enabled monitor has that name at the moment of a start, the focused one is used. |
+| `SESSION_BOARD_SESSION_OUTPUT`  | unset: the monitor that has the focus                         | The monitor the window opens on, by its connector name, such as `DP-3`, or by its identity, the `config_name` of `umbriel outputs --json`, either without regard to case. When no connected, enabled monitor matches at the moment of a start, the focused one is used and the start warns. |
 | `SESSION_BOARD_CAGE_WORK_ROOTS` | `~/code`, `~/code-private`, `~/triage-issues`, `~/tmp`        | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                         |
 
-To choose the monitor, add `SESSION_BOARD_SESSION_OUTPUT=DP-3`, with the monitor's name from
-`umbriel outputs`, to the environment file and restart the service. The name is checked at every
-start, so a monitor that is unplugged does not stop starts: the focused monitor is used.
+To choose the monitor, add `SESSION_BOARD_SESSION_OUTPUT=DP-3`, with the monitor's connector name
+from `umbriel outputs`, to the environment file and restart the service. The monitor's identity
+works too, and survives a replug that gives the monitor another connector name: it is the
+`config_name` that `umbriel outputs --json` reports for it (make, model and serial), such as
+`SESSION_BOARD_SESSION_OUTPUT=LG Electronics LG ULTRAGEAR 000000000000`, written without quotes.
+Either is matched without regard to case, and an identity wins over another monitor's connector
+name. The setting is checked at every start, so a monitor that is unplugged does not stop starts:
+the focused monitor is used, and the start's reply warns that the session output is not connected
+and names the monitor used, which the page shows.
 
 The board reads the user manager's environment (`systemctl --user show-environment`) at every
 start, never its own, because the board service has no display variables of its own. `WAYLAND_DISPLAY`

@@ -125,6 +125,8 @@ pub struct SpawnedProcess {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopOutput {
     pub name: String,
+    /// The monitor's identity, umbriel's `config_name`; left out of the listing when `None`.
+    pub config_name: Option<String>,
     pub enabled: bool,
     pub focused: bool,
     /// The id of the workspace it shows.
@@ -318,9 +320,20 @@ impl Desktop {
     }
 
     /// Adds an enabled output with one empty workspace, which it shows. The first output of a
-    /// desktop has the focus, the others do not.
+    /// desktop has the focus, the others do not. The `n`-th output of a desktop has the identity
+    /// `Test Vendor Monitor 000n`.
     pub fn add_output(&self, name: &str) {
         self.change(|model| model.add_output(name));
+    }
+
+    /// The identity of `name`, `None` for an output that reports none.
+    pub fn output_identity(&self, name: &str) -> Option<String> {
+        self.world().model.output(name).config_name.clone()
+    }
+
+    /// Gives `name` the identity `identity`, or none.
+    pub fn set_output_identity(&self, name: &str, identity: Option<&str>) {
+        self.change(|model| model.output_mut(name).config_name = identity.map(str::to_owned));
     }
 
     pub fn set_output_enabled(&self, name: &str, enabled: bool) {
@@ -791,8 +804,10 @@ impl Model {
         );
         let workspace = self.add_workspace(name, 1);
         let focused = self.outputs.is_empty();
+        let config_name = format!("Test Vendor Monitor {:04}", self.outputs.len() + 1);
         self.outputs.push(DesktopOutput {
             name: name.to_owned(),
+            config_name: Some(config_name),
             enabled: true,
             focused,
             active_workspace: workspace,
@@ -931,12 +946,16 @@ impl Model {
         self.outputs
             .iter()
             .map(|output| {
-                json!({
+                let mut entry = json!({
                     "name": output.name,
                     "enabled": output.enabled,
                     "focused": output.focused,
                     "active_workspace": output.active_workspace,
-                })
+                });
+                if let Some(config_name) = &output.config_name {
+                    entry["config_name"] = json!(config_name);
+                }
+                entry
             })
             .collect()
     }

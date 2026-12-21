@@ -43,8 +43,9 @@ const DEFAULT_ENV_FILE: &str = "\
 # How a started session's window is placed: umbriel (on a new last workspace) or plain (wherever
 # the desktop puts it). Unset: umbriel when the desktop's environment names umbriel's socket.
 #SESSION_BOARD_WINDOW_MANAGER=
-# The monitor a started session's window opens on, such as DP-3. Unset, or not connected: the
-# monitor that has focus.
+# The monitor a started session's window opens on: its connector name, such as DP-3, or its
+# identity (config_name in `umbriel outputs --json`), matched without regard to case. Unset: the
+# monitor that has focus; set but not connected: the monitor that has focus, and the start warns.
 #SESSION_BOARD_SESSION_OUTPUT=
 # The cage's work roots, separated by commas or spaces; a cage started outside them gets --mount-cwd.
 #SESSION_BOARD_CAGE_WORK_ROOTS=~/code ~/code-private ~/triage-issues ~/tmp

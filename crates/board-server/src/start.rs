@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use board_core::config::WindowManager;
 use board_desktop::placement::plain::PlainPlacement;
 use board_desktop::placement::umbriel::UmbrielPlacement;
-use board_desktop::placement::{Opening, Placed, Placement, Timings};
+use board_desktop::placement::{Opening, OutputFallback, Placed, Placement, Timings};
 use board_desktop::terminal::TerminalCommand;
 use board_desktop::user_manager::{UserEnvironment, UserManagerError, find_program_in};
 use board_session_host::error_file;
@@ -70,19 +70,33 @@ impl Prepared {
 pub(crate) struct Started {
     pub name: SessionName,
     pub placed: Placed,
+    /// The session output that matched no output, and the output used instead.
+    pub fallback: Option<OutputFallback>,
 }
 
 impl Started {
     /// What the user is told besides the name, when the window did not open where it should.
     pub fn warning(&self) -> Option<String> {
-        match &self.placed {
+        let fallback = self.fallback.as_ref().map(|fallback| {
+            let identity = fallback
+                .used_identity
+                .as_ref()
+                .map_or_else(String::new, |identity| format!(" ({identity})"));
+            format!(
+                "the session output {} is not connected, so the window opened on {}{identity}",
+                fallback.configured, fallback.used
+            )
+        });
+        let elsewhere = match &self.placed {
             Placed::Elsewhere { output, workspace } => Some(format!(
                 "the session {} runs, but its window opened on workspace {workspace} of \
                  {output}, not on a new workspace; it was left there",
                 self.name
             )),
             Placed::OnNewWorkspace { .. } | Placed::Unplaced => None,
-        }
+        };
+        let sentences: Vec<String> = fallback.into_iter().chain(elsewhere).collect();
+        (!sentences.is_empty()).then(|| sentences.join("; "))
     }
 }
 
@@ -198,7 +212,7 @@ pub(crate) fn run(
         environment: &prepared.environment,
     };
     let mut watch = LauncherWatch::new(&prepared.sockets, &name);
-    let placed = prepared
+    let opened = prepared
         .placement
         .open(&opening, &mut watch)
         .map_err(|error| {
@@ -207,7 +221,11 @@ pub(crate) fn run(
                 .unwrap_or_else(|| StartFailure::of_placement(error, timings.placement.appear))
         })?;
     settle(&watch, timings)?;
-    Ok(Started { name, placed })
+    Ok(Started {
+        name,
+        placed: opened.placed,
+        fallback: opened.fallback,
+    })
 }
 
 /// The first name for `directory` that no session holds.

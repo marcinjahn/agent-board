@@ -13,7 +13,10 @@ use std::time::Instant;
 use crate::umbriel::Umbriel;
 
 use self::compositor::{Compositor, CompositorError, Output, Window, Workspace};
-use super::{Opening, Placed, Placement, PlacementError, SessionWatch, Stopped, Timings};
+use super::{
+    Opened, Opening, OutputFallback, Placed, Placement, PlacementError, SessionWatch, Stopped,
+    Timings,
+};
 
 mod compositor;
 #[cfg(test)]
@@ -44,7 +47,7 @@ impl Placement for UmbrielPlacement {
         &self,
         opening: &Opening<'_>,
         watch: &mut dyn SessionWatch,
-    ) -> Result<Placed, PlacementError> {
+    ) -> Result<Opened, PlacementError> {
         let umbriel = Umbriel::in_environment(
             &self.program,
             opening
@@ -90,10 +93,24 @@ fn place(
     timings: Timings,
     opening: &Opening<'_>,
     watch: &mut dyn SessionWatch,
-) -> Result<Placed, PlacementError> {
+) -> Result<Opened, PlacementError> {
     let outputs = desktop.outputs().map_err(window_manager)?;
     let workspaces = desktop.workspaces().map_err(window_manager)?;
-    let target = target_output(&outputs, opening.session_output).ok_or(PlacementError::NoOutput)?;
+    let session_output = opening
+        .session_output
+        .map(|configured| (configured, matching_output(&outputs, configured)));
+    let target = session_output
+        .and_then(|(_, matching)| matching)
+        .or_else(|| outputs.iter().find(|output| output.focused))
+        .ok_or(PlacementError::NoOutput)?;
+    let fallback = match session_output {
+        Some((configured, None)) => Some(OutputFallback {
+            configured: configured.to_owned(),
+            used: target.name.clone(),
+            used_identity: target.config_name.clone(),
+        }),
+        _ => None,
+    };
     let workspace = last_workspace(&workspaces, &target.name)
         .filter(|workspace| workspace.window_count == Some(0))
         .ok_or_else(|| PlacementError::NoEmptyWorkspace {
@@ -119,18 +136,22 @@ fn place(
     };
     let placed = placing.switch_spawn_and_find(switching, target, workspace, opening, watch);
     placing.restore(switching);
-    placed
+    Ok(Opened {
+        placed: placed?,
+        fallback,
+    })
 }
 
-/// The session output when it is connected and enabled, otherwise the focused output.
-fn target_output<'a>(outputs: &'a [Output], session_output: Option<&str>) -> Option<&'a Output> {
-    session_output
-        .and_then(|name| {
-            outputs
-                .iter()
-                .find(|output| output.name == name && output.enabled)
-        })
-        .or_else(|| outputs.iter().find(|output| output.focused))
+/// The enabled output that `configured` names, by its identity or else by its connector name,
+/// either without regard to case. An identity match wins, so that a monitor named by its
+/// identity is found even when another monitor took its old connector name.
+fn matching_output<'a>(outputs: &'a [Output], configured: &str) -> Option<&'a Output> {
+    let wanted = configured.to_lowercase();
+    let names = |name: &str| name.to_lowercase() == wanted;
+    let enabled = || outputs.iter().filter(|output| output.enabled);
+    enabled()
+        .find(|output| output.config_name.as_deref().is_some_and(names))
+        .or_else(|| enabled().find(|output| names(&output.name)))
 }
 
 /// The workspace with the highest index on `output`.

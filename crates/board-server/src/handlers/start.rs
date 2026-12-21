@@ -175,6 +175,7 @@ mod tests {
         Started {
             name: "app".parse().unwrap(),
             placed: Placed::Unplaced,
+            fallback: None,
         }
     }
 

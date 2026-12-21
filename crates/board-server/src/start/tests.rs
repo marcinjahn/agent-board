@@ -6,7 +6,7 @@ use std::thread;
 
 use board_core::config::{Config, StartSettings};
 use board_core::listen::ListenAddresses;
-use board_desktop::placement::{PlacementError, SessionWatch, Stopped};
+use board_desktop::placement::{Opened, PlacementError, SessionWatch, Stopped};
 use board_desktop::terminal::shell_quote;
 use board_session_host::error_file::ErrorReport;
 use tempfile::TempDir;
@@ -148,7 +148,7 @@ struct Asked {
     error_file: bool,
 }
 
-type Open = dyn Fn(&mut dyn SessionWatch) -> Result<Placed, PlacementError> + Send + Sync;
+type Open = dyn Fn(&mut dyn SessionWatch) -> Result<Opened, PlacementError> + Send + Sync;
 
 /// A placement that records what it was asked to open and then does what the test says.
 struct FakePlacement {
@@ -162,7 +162,7 @@ impl Placement for FakePlacement {
         &self,
         opening: &Opening<'_>,
         watch: &mut dyn SessionWatch,
-    ) -> Result<Placed, PlacementError> {
+    ) -> Result<Opened, PlacementError> {
         self.asked.lock().unwrap().push(Asked {
             command: opening.command.to_owned(),
             session_output: opening.session_output.map(str::to_owned),
@@ -177,7 +177,7 @@ impl World {
     /// asked.
     fn prepared(
         &self,
-        open: impl Fn(&mut dyn SessionWatch) -> Result<Placed, PlacementError> + Send + Sync + 'static,
+        open: impl Fn(&mut dyn SessionWatch) -> Result<Opened, PlacementError> + Send + Sync + 'static,
     ) -> (Prepared, Arc<Mutex<Vec<Asked>>>) {
         let sockets = self.sockets();
         sockets.ensure().unwrap();
@@ -200,7 +200,7 @@ impl World {
 
     fn start(
         &self,
-        open: impl Fn(&mut dyn SessionWatch) -> Result<Placed, PlacementError> + Send + Sync + 'static,
+        open: impl Fn(&mut dyn SessionWatch) -> Result<Opened, PlacementError> + Send + Sync + 'static,
     ) -> Result<Started, StartFailure> {
         let (prepared, _) = self.prepared(open);
         run(
@@ -230,7 +230,7 @@ fn on_new_workspace() -> Placed {
 fn a_start_opens_the_launcher_named_after_the_directory() {
     let world = World::new();
     let app = world.app(|config| config.start.session_output = Some("DP-3".to_owned()));
-    let (prepared, asked) = world.prepared(|_| Ok(on_new_workspace()));
+    let (prepared, asked) = world.prepared(|_| Ok(on_new_workspace().into()));
 
     let started = run(
         &app,
@@ -260,7 +260,7 @@ fn a_start_opens_the_launcher_named_after_the_directory() {
 #[test]
 fn a_cage_start_gives_its_mode() {
     let world = World::new();
-    let (prepared, asked) = world.prepared(|_| Ok(Placed::Unplaced));
+    let (prepared, asked) = world.prepared(|_| Ok(Placed::Unplaced.into()));
 
     run(
         &world.app(|_| {}),
@@ -282,7 +282,7 @@ fn a_cage_start_gives_its_mode() {
 #[test]
 fn a_name_another_session_holds_is_passed_over() {
     let world = World::new();
-    let (prepared, _) = world.prepared(|_| Ok(Placed::Unplaced));
+    let (prepared, _) = world.prepared(|_| Ok(Placed::Unplaced.into()));
     let _held = prepared.sockets.claim(&world.name()).unwrap();
 
     let started = run(
@@ -298,7 +298,7 @@ fn a_name_another_session_holds_is_passed_over() {
 #[test]
 fn a_stale_error_file_is_removed_before_the_spawn() {
     let world = World::new();
-    let (prepared, asked) = world.prepared(|_| Ok(Placed::Unplaced));
+    let (prepared, asked) = world.prepared(|_| Ok(Placed::Unplaced.into()));
     world.failed("an earlier start failed");
 
     run(
@@ -320,7 +320,8 @@ fn a_window_elsewhere_is_a_warning() {
             Ok(Placed::Elsewhere {
                 output: "eDP-1".to_owned(),
                 workspace: "2".to_owned(),
-            })
+            }
+            .into())
         })
         .unwrap();
 
@@ -331,6 +332,78 @@ fn a_window_elsewhere_is_a_warning() {
              workspace; it was left there",
             world.name()
         ))
+    );
+}
+
+#[test]
+fn a_fallback_from_the_session_output_is_a_warning_naming_both_outputs() {
+    let world = World::new();
+
+    let started = world
+        .start(|_| {
+            Ok(Opened {
+                placed: on_new_workspace(),
+                fallback: Some(OutputFallback {
+                    configured: "DP-4".to_owned(),
+                    used: "DP-3".to_owned(),
+                    used_identity: Some("LG Electronics LG ULTRAGEAR 000000000000".to_owned()),
+                }),
+            })
+        })
+        .unwrap();
+
+    assert_eq!(
+        started.warning().as_deref(),
+        Some(
+            "the session output DP-4 is not connected, so the window opened on DP-3 \
+             (LG Electronics LG ULTRAGEAR 000000000000)"
+        )
+    );
+}
+
+#[test]
+fn a_fallback_to_an_output_without_an_identity_names_its_connector_only() {
+    let started = Started {
+        name: "app".parse().unwrap(),
+        placed: Placed::Unplaced,
+        fallback: Some(OutputFallback {
+            configured: "LG Electronics LG ULTRAGEAR 000000000000".to_owned(),
+            used: "eDP-1".to_owned(),
+            used_identity: None,
+        }),
+    };
+
+    assert_eq!(
+        started.warning().as_deref(),
+        Some(
+            "the session output LG Electronics LG ULTRAGEAR 000000000000 is not connected, so \
+             the window opened on eDP-1"
+        )
+    );
+}
+
+#[test]
+fn a_fallback_and_a_window_elsewhere_are_one_warning_fallback_first() {
+    let started = Started {
+        name: "app".parse().unwrap(),
+        placed: Placed::Elsewhere {
+            output: "eDP-1".to_owned(),
+            workspace: "2".to_owned(),
+        },
+        fallback: Some(OutputFallback {
+            configured: "DP-4".to_owned(),
+            used: "eDP-1".to_owned(),
+            used_identity: None,
+        }),
+    };
+
+    assert_eq!(
+        started.warning().as_deref(),
+        Some(
+            "the session output DP-4 is not connected, so the window opened on eDP-1; the \
+             session app runs, but its window opened on workspace 2 of eDP-1, not on a new \
+             workspace; it was left there"
+        )
     );
 }
 
@@ -430,7 +503,7 @@ fn a_session_that_ends_at_once_fails_the_start() {
                 thread::sleep(Duration::from_millis(10));
                 error_file::write(&sockets, &ErrorReport::ended(&name, 0, b"bye")).unwrap();
             });
-            Ok(Placed::Unplaced)
+            Ok(Placed::Unplaced.into())
         })
         .unwrap_err();
 
