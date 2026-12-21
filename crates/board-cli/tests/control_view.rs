@@ -36,6 +36,20 @@ const BEFORE_THE_WAIT_ENDS: Duration = Duration::from_secs(3);
 /// A time that reaches past that wait.
 const AFTER_THE_WAIT_ENDS: Duration = Duration::from_secs(8);
 
+/// How long the board waits for a sign of life from a page before it ends the page's connection.
+const SILENCE_LIMIT: Duration = Duration::from_secs(6);
+
+/// How long the session host waits after the page that owns the size has gone before it hands the
+/// size to the launching terminal.
+const HAND_OVER_WAIT: Duration = Duration::from_secs(5);
+
+/// The time a loaded machine may add to the limit and the wait together.
+const MARGIN: Duration = Duration::from_secs(3);
+
+/// How long a test watches a page that keeps reading, which is longer than the limit and the wait
+/// together, with a margin; the board sends it a frame about every 2 seconds meanwhile.
+const WATCHED: Duration = Duration::from_secs(16);
+
 /// Launches a session whose program draws the screen stand-in's screen and records the input it is
 /// sent in `report`, and waits until it has drawn.
 fn launch_screen(world: &LinkedWorld, name: &str, report: &Path) -> LinkedSession {
@@ -345,6 +359,52 @@ fn a_page_closing_its_connection_gives_the_size_back_after_the_wait() {
     wait_for_line(&sizes, &launch_line());
     thread::sleep(QUIET);
     assert_eq!(reported(&sizes), [ASKED_LINE, &launch_line()]);
+}
+
+#[test]
+fn a_page_owning_the_size_that_goes_silent_loses_its_connection_and_the_size_goes_back() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let session = launch_size_stand_in(&world, "frozen", &sizes);
+    let mut view = open(&world, &session);
+    take_the_size(&mut view, &sizes);
+
+    view.stop_reading();
+    let silent_since = Instant::now();
+    let gives_up = SILENCE_LIMIT + HAND_OVER_WAIT + MARGIN;
+    wait_until(
+        || reported(&sizes).contains(&launch_line()),
+        gives_up,
+        &format!("the program to be told the launching terminal's size within {gives_up:?}"),
+    );
+    let handed_over_after = silent_since.elapsed();
+
+    assert!(
+        handed_over_after >= HAND_OVER_WAIT,
+        "the size went back after {handed_over_after:?}, before the wait of {HAND_OVER_WAIT:?}"
+    );
+    assert_eq!(reported(&sizes), [ASKED_LINE, &launch_line()]);
+    view.resume_reading();
+    view.wait_for_close();
+}
+
+#[test]
+fn a_page_owning_the_size_that_keeps_reading_keeps_its_connection_and_the_size() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let session = launch_size_stand_in(&world, "reading", &sizes);
+    let mut view = open(&world, &session);
+    take_the_size(&mut view, &sizes);
+    let (cols, rows) = ASKED;
+
+    let frames = frames_within(&mut view, WATCHED);
+
+    assert_size_kept(&frames, cols, rows);
+    let alive = frames.iter().filter(|frame| frame.is("alive")).count();
+    assert!(alive >= 6, "{alive} alive frames in {frames:#?}");
+    assert_eq!(reported(&sizes), [ASKED_LINE]);
 }
 
 #[test]

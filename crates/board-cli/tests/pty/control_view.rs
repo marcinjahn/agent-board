@@ -342,6 +342,16 @@ impl ControlView {
                 Ok(_) => {}
                 Err(Error::Io(error)) if error.kind() == ErrorKind::Interrupted => {}
                 Err(Error::Io(error)) if is_timeout(&error) => return Read::Nothing,
+                // Answering a Ping of a server that has already gone fails to write.
+                Err(Error::Io(error))
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+                    ) =>
+                {
+                    self.closed = true;
+                    return Read::Closed;
+                }
                 Err(
                     Error::ConnectionClosed
                     | Error::AlreadyClosed
