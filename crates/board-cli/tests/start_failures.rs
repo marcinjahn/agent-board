@@ -1,7 +1,7 @@
 //! Every way a start session can fail through the real board server on the stand-in desktop: the
 //! status, the exact message and the explaining output of each, that the desktop was returned to
 //! how it was, and that no session was left running. Also that two starts at once run one after
-//! the other while the board keeps answering.
+//! the other while the board keeps answering, also when the first start's client has left.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use pty::{
     Desktop, DesktopOutput, FIRST_OUTPUT, PATIENCE, SECOND_OUTPUT, Spawning, Starting, Switching,
-    WindowOpening, assert_requests, focus, path_arg, post_start, separate_spawn, switch,
-    wait_until, words,
+    WindowOpening, assert_requests, focus, path_arg, post_start, post_start_unanswered,
+    separate_spawn, switch, wait_until, words,
 };
 use serde_json::{Value, json};
 
@@ -627,4 +627,82 @@ fn two_starts_at_once_run_one_after_the_other_while_the_board_answers() {
         ]
     );
     assert_eq!(desktop.spawned().len(), 2);
+}
+
+#[test]
+fn a_start_whose_client_left_still_holds_the_lock_and_is_recorded() {
+    let starting = Starting::new(&[]);
+    starting.record("claude");
+    let desktop = &starting.desktop;
+    let earlier_window = desktop.add_window(FIRST_OUTPUT);
+    desktop.hold_spawns();
+    let first = host_request(&starting.directory_outside_work_roots("first-app"));
+    let second = host_request(&starting.directory_outside_work_roots("second-app"));
+    let port = starting.board.port;
+
+    let first_client = post_start_unanswered(port, &first);
+    wait_until(
+        || {
+            desktop
+                .umbriel_requests()
+                .iter()
+                .any(|request| request[0] == "spawn")
+        },
+        PATIENCE,
+        "the first start to spawn its terminal",
+    );
+    drop(first_client);
+    // Long enough for the server to have noticed the client's departure.
+    thread::sleep(SECOND_START_ARRIVES);
+
+    let second_reply = thread::scope(|scope| {
+        let second = scope.spawn(|| post_start(port, &second));
+        thread::sleep(SECOND_START_ARRIVES);
+        let waiting = desktop.umbriel_calls();
+        let spawned_at = waiting
+            .iter()
+            .position(|call| call.words[..2] == words(&["msg", "spawn"]))
+            .expect("the first start spawned");
+        assert!(
+            waiting[spawned_at + 1..]
+                .iter()
+                .all(|call| call.words == words(&["windows", "--json"])),
+            "the second start reached the window manager while the first waited: {waiting:?}"
+        );
+
+        desktop.release_spawns();
+        second.join().expect("the second start ends")
+    });
+
+    assert_eq!(second_reply.0, 200, "{}", second_reply.1);
+    assert_eq!(second_reply.1["name"], "second-app");
+    let requests: Vec<Vec<String>> = desktop
+        .umbriel_requests()
+        .into_iter()
+        .map(|request| {
+            if request[0] == "spawn" {
+                words(&["spawn"])
+            } else {
+                request
+            }
+        })
+        .collect();
+    assert_eq!(
+        requests,
+        [
+            switch(2, FIRST_OUTPUT),
+            words(&["spawn"]),
+            switch(1, FIRST_OUTPUT),
+            focus(&earlier_window),
+            switch(3, FIRST_OUTPUT),
+            words(&["spawn"]),
+            switch(1, FIRST_OUTPUT),
+            focus(&earlier_window),
+        ]
+    );
+    let events = starting
+        .board
+        .wait_for_events("session_started", 2, PATIENCE);
+    let names: Vec<&Value> = events.iter().map(|event| &event["name"]).collect();
+    assert_eq!(names, ["first-app", "second-app"], "{events:?}");
 }

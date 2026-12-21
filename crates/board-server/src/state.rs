@@ -37,8 +37,8 @@ pub(crate) struct AppState {
     /// is, and then it cannot start them.
     pub launcher: Option<PathBuf>,
     pub start_timings: StartTimings,
-    /// Taken by each start for its whole run, so that one runs at a time; never the board-write
-    /// lock.
+    /// Taken by each start for its whole run, its event record included, so that one runs at a
+    /// time; never the board-write lock.
     pub starts: tokio::sync::Mutex<()>,
     events: EventLog,
     boards: Mutex<Boards>,

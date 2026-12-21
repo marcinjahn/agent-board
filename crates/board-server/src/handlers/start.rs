@@ -30,26 +30,36 @@ pub(crate) async fn start(
     let request =
         tokio::task::spawn_blocking(move || StartRequest::from_request(&body, home.as_deref()))
             .await??;
-    let started = {
-        let _start = app.starts.lock().await;
-        let (app, starting) = (Arc::clone(&app), request.clone());
-        tokio::task::spawn_blocking(move || {
-            let prepared = start::prepare(&app)?;
-            let started = start::run(&app, &prepared, &starting)?;
-            remember(&app.config.state_dir, &starting.directory);
-            Ok::<_, StartFailure>(started)
-        })
-        .await?
-        .inspect_err(|failure| {
-            tracing::warn!("cannot start a session in {}: {failure}", request.directory);
-        })?
-    };
-    record(&app, event_fields(&started, &request, remote)).await;
+    // The start runs in a task of its own: a client that leaves drops this future, and the start
+    // must still finish, hold the lock until then and be recorded.
+    let started = tokio::spawn(run_and_record(app, request, remote)).await??;
     let mut reply = json!({"name": started.name.as_str()});
     if let Some(warning) = started.warning() {
         reply["warning"] = warning.into();
     }
     Ok(reply)
+}
+
+/// Runs the start under the start lock and records it, the lock held until the record is written.
+async fn run_and_record(
+    app: Arc<AppState>,
+    request: StartRequest,
+    remote: Option<IpAddr>,
+) -> Result<Started, Error> {
+    let _start = app.starts.lock().await;
+    let (worker, starting) = (Arc::clone(&app), request.clone());
+    let started = tokio::task::spawn_blocking(move || {
+        let prepared = start::prepare(&worker)?;
+        let started = start::run(&worker, &prepared, &starting)?;
+        remember(&worker.config.state_dir, &starting.directory);
+        Ok::<_, StartFailure>(started)
+    })
+    .await?
+    .inspect_err(|failure| {
+        tracing::warn!("cannot start a session in {}: {failure}", request.directory);
+    })?;
+    record(&app, event_fields(&started, &request, remote)).await;
+    Ok(started)
 }
 
 /// Adds the directory to the recent ones. A start that worked is not failed for it.

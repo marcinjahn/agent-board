@@ -3,6 +3,8 @@
 //! against the only ones a start may send.
 
 use std::fs;
+use std::io::Write;
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -189,6 +191,21 @@ pub fn post_start(port: u16, request: &Value) -> (u16, Value) {
     let status = response.status().as_u16();
     let text = response.body_mut().read_to_string().expect("an answer");
     (status, serde_json::from_str(&text).expect("a JSON answer"))
+}
+
+/// Posts a start to the board on `port` without waiting for the reply. Dropping the returned
+/// connection ends it, as a page does that is closed or reloaded while its start is under way.
+pub fn post_start_unanswered(port: u16, request: &Value) -> TcpStream {
+    let body = request.to_string();
+    let mut connection = TcpStream::connect(("127.0.0.1", port)).expect("the board listens");
+    write!(
+        connection,
+        "POST /api/start HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("the request is sent");
+    connection
 }
 
 pub fn canonical(path: &Path) -> PathBuf {
