@@ -15,8 +15,9 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `terminal-size.js`: the page's side of the terminal size (the arithmetic from the room the terminal
   has to a size, and when the page takes the size and gives it up), served and loaded the same way.
 - `page-layout.js`: the page's layout rules (the window width at which the Decisions view and the
-  Control view sit side by side, what to show for a session, and the recognition of the Alt+`
-  chord), served and loaded the same way.
+  Control view sit side by side, what to show for a session, which parts of the page surround the
+  terminal, when the on-screen keyboard counts as open, and the recognition of the Alt+` chord),
+  served and loaded the same way.
 - `session-follow.js`: the page's rule for following a session to its new id after `/clear` or a
   resume (when to go, where to, and when to wait), served and loaded the same way.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
@@ -707,7 +708,8 @@ The board page can show a controllable session's terminal, live, and type into i
 two views, chosen with the "Decisions" and "Control" buttons in the session's header: the Decisions
 view is the board's items, as always, and the Control view is the terminal. The "Decisions" button
 shows how many items need you, so the count stays in sight in the Control view, where the tab strip
-keeps its counts too. The Control view has no search, and the page's keyboard shortcuts are off while
+keeps its counts too (on a phone or tablet the Control view of a live session has no tab strip, and
+the switch in its bar keeps the count). The Control view has no search, and the page's keyboard shortcuts are off while
 the focus is in the terminal, the message box or the key row. On a wide screen with a mouse or
 trackpad the two views are shown side by side and the buttons are not shown (see [Both views side by
 side](#both-views-side-by-side)).
@@ -725,8 +727,9 @@ to the board](#linking-to-the-board)). In the side-by-side layout both addresses
   rejoin](#sessions-you-can-leave-and-rejoin)).
 - **A session that has ended** shows "This session has ended." To start a new one, see [Starting a
   session from the page](#starting-a-session-from-the-page).
-- **A live controllable session** shows its terminal, the message box and the key row, under a bar
-  with the state of the connection.
+- **A live controllable session** shows its terminal and the message box, and on a phone or tablet
+  the key row too, under a bar with the state of the connection (see [On a desk and on a
+  phone](#on-a-desk-and-on-a-phone)).
 
 The terminal shows the session as it is now, at the session size, scaled down to fit the width of
 the screen. A session that was started before you opened the page shows its current screen, with no
@@ -736,11 +739,21 @@ the page shows only the visible screen at first.
 The page you look at gives the session its own size by itself; there is no control for it. A page
 that shows a session's Control view, is visible and whose window has the focus (an active page)
 takes the size when it becomes active, after every reconnection, and when its room changes (the
-window, a phone turned, the on-screen keyboard, the message box), once the room has settled. It
-never makes the session narrower than 60 columns: a screen narrower than that shows those 60
-columns scaled down. The Control view uses the window's full width; the Decisions view keeps its
-reading column. In the side-by-side layout the room of the terminal half counts, also while you only
-read the Decisions view, and scrolling the Decisions view does not change it.
+window, a phone turned, the on-screen keyboard, the message box), once the room has settled. The
+room is what the terminal has between its top and the bottom of the window (the visible viewport on
+a phone or tablet), less the message box and the key row under it; there is no minimum height in
+pixels, but the session never gets fewer than 5 rows, and never fewer than 60 columns: a screen
+narrower than that shows those 60 columns scaled down. The Control view uses the window's full
+width; the Decisions view keeps its reading column. In the side-by-side layout the room of the
+terminal half counts, also while you only read the Decisions view, and scrolling the Decisions view
+does not change it.
+
+Opening the Control view, and every reconnection, asks for the size once, after the room has
+settled (about a quarter of a second), so a page whose layout is still moving does not resize the
+session several times. Showing the page's browser tab again, and a click or a key in the Control
+view, take the size at once. A window that gets the focus back after it had lost it for a second or
+more takes the size only when the focus is held for about 300 ms, so a window you pass through on the
+way to another does not take the size from the desktop terminal.
 
 A page gives the size up when you show another session or the Decisions view, hide the browser tab,
 move to another window (after a second), or close the page. The session then takes the size of a
@@ -776,14 +789,16 @@ Two inputs help on a phone:
   it, and the box empties. The session receives it as one paste followed by Enter when its program
   has switched bracketed paste on, and as plain text followed by Enter otherwise.
 - **The key row** has the keys a phone keyboard lacks: Esc, Tab, Shift+Tab, the four arrows, Enter and
-  Ctrl-C. A button does not move the focus, so it does not open or close the on-screen keyboard.
+  Ctrl-C. It is one line that scrolls sideways. A button does not move the focus, so it does not
+  open or close the on-screen keyboard. With a mouse or trackpad there is no key row: a desk
+  keyboard has those keys.
 
 To scroll, drag a finger over the terminal or use the mouse wheel. With the fullscreen renderer,
 Claude Code scrolls its conversation; with the classic renderer the page scrolls only what it has
 received since it connected, which is the last 5000 lines.
 
 The connection state shows above the terminal: "Connecting…", "Connected", "Reconnecting… (attempt
-N)" and "Ended". When the connection drops, or nothing arrives for a minute (the server sends
+N)" and "Ended". When the connection drops, or nothing arrives for about 10 seconds (the server sends
 something every 2 seconds), the page reconnects by itself, after 1, 2, 4, 8 and then every 10
 seconds, and at once when you come back to the page. Every reconnection shows the session's current screen again. While not connected, the buttons are off and
 the message box keeps its text. A page that is slow, or stops reading, never slows the session or
@@ -791,6 +806,39 @@ the other viewers: the board server drops what it cannot deliver in time and sen
 
 The page talks to the board server over a WebSocket, which joins the session as a browser viewer.
 What the page sends and the session shows is recorded as described under [Security](#security).
+
+### On a desk and on a phone
+
+The Control view is arranged by the pointer. With a mouse or trackpad (a fine pointer):
+
+- **The tab strip** is one row in every view. A tab narrows to 120 px, and then the row scrolls
+  sideways: the mouse wheel scrolls it, and the selected tab stays in view.
+- **The message box** is one line, and grows while it has the focus or holds text. There is no key
+  row.
+- **Below the side-by-side width** the Control view's header is one line: the session's displayed
+  title and the Decisions/Control switch. The goal, the state and what the session is doing now are
+  in the Decisions view.
+- **The terminal** ends at the bottom of the window.
+
+Without a fine pointer (a phone or tablet), the Control view of a live session fills the visible
+viewport, the part of the window the on-screen keyboard does not cover:
+
+- **A one-line bar** at the top has the session's displayed title (or the state of the connection
+  while the terminal is not connected), the Decisions/Control switch with the count of items that
+  need you, and a menu button `⋯`. The menu holds the state of the connection and the End session
+  control (see [Ending a session from the Control view](#ending-a-session-from-the-control-view)).
+- **There is no tab strip and no session header** in the Control view; choose another session from
+  the Decisions view.
+- **The terminal** takes the height between the bar and the bottom, where the message box (one line,
+  growing while it has the focus) and the key row (one line that scrolls sideways) sit.
+- **While the on-screen keyboard is open** the bar goes, and the message box shows only while it is
+  the focused field: with the keyboard open and the terminal focused it is hidden, and you reach it
+  by closing the keyboard first. Once the room has settled, the session gets the rows that fit above
+  the key row; when the keyboard closes, it gets the larger size the same way. Each is a size change
+  that the program redraws for.
+
+A session that has ended, or is not controllable, keeps the tab strip and the full header with the
+switch in its Control view on a phone as well, so there is a way back to the Decisions view.
 
 ### Both views side by side
 
@@ -821,11 +869,14 @@ a time with the switch, and the Decisions view keeps its 760 px column.
   marked: an accent frame around the terminal, and a hint line in the control bar. The page opens
   with the focus outside the terminal.
 - **The End session control** stays in the control bar of the Control view, in the right half.
+- **The header** stays full, with the goal, the state and what the session is doing now, in
+  the left half.
 
 ### Ending a session from the Control view
 
 The End session control is in the control bar of the Control view of a live controllable session,
-away from the message box and the key row; the session list and the Decisions view have none. It
+away from the message box and the key row (on a phone or tablet, in the menu `⋯` of the bar above the
+terminal); the session list and the Decisions view have none. It
 does exactly what `session-board kill` does (see [Ending a session](#ending-a-session)): the
 polite stage, a grace period of 10 seconds, then the forced stage. For a cage session the container
 is removed, which needs `podman` on the `PATH` of the board service; the service has the user

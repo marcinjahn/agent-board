@@ -66,12 +66,15 @@ package, no `npm install`); CI runs it in the `page` job.
   top-level file because `vendor/` holds only unmodified third-party files. Anything that reacts to
   a terminal frame goes through it.
 - `terminal-size.js` holds the page's side of the terminal size: the arithmetic that turns the
-  room the terminal has into a size, and the rules of when the page takes the size and gives it up.
+  room the terminal has into a size (`room()` from the page's measures, `fit()` from the room; the
+  room has no minimum height in pixels, only the 5-row and 60-column floors of `fit()`), and the
+  rules of when the page takes the size and gives it up, with their timings.
   The page loads it before its own script, and the server sends it with `no-store` through
   `fixed_page`. It is a top-level file for the same reason as `terminal-queue.js`.
 - `page-layout.js` (global `PageLayout`) holds the page's layout rules: the window width at which the
-  side-by-side layout applies, the choice of what to show for a session, and the recognition of the
-  Alt+` chord. The page loads it before its own script, and the server sends it at `/page-layout.js`
+  side-by-side layout applies, the choice of what to show for a session, which parts of the page
+  surround the terminal (`controlParts()`: tab strip, header, compact bar, key row, message box, by
+  pointer and view), whether the on-screen keyboard is open, and the recognition of the Alt+` chord. The page loads it before its own script, and the server sends it at `/page-layout.js`
   with `no-store` through `fixed_page`, like `terminal-size.js`. The side-by-side layout's CSS is
   keyed on the `side-by-side` class of `.wrap`. The terminal half is fixed, so `terminalRoom()`
   measures it from the window, not from the page's flow.
