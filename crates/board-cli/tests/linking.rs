@@ -104,6 +104,14 @@ impl World {
         assert_eq!(output, Output::of(0, ""));
     }
 
+    /// Runs `ended` as the `SessionEnd` hook of the session does, cut off from the test run's
+    /// processes like `register`, and checks that it says nothing and succeeds.
+    fn ended(&self, sid: &str) {
+        let input = json!({"session_id": sid, "cwd": REPORTED_CWD}).to_string();
+        let output = self.linked.board.sb_detached(&["ended"], &input, &[]);
+        assert_eq!(output, Output::of(0, ""));
+    }
+
     /// The board file of the session, which the server wrote.
     fn board_file(&self, sid: &str) -> Value {
         let text = fs::read_to_string(self.linked.board.board_file(sid)).expect("the board file");
@@ -185,6 +193,24 @@ impl World {
             .flat_map(|list| poll[list].as_array().expect("a list").clone())
             .map(|entry| entry["id"].as_str().expect("an id").to_owned())
             .collect()
+    }
+
+    /// The `moved` of the poll, which must be an object.
+    fn moved(&self) -> Value {
+        let poll = self.linked.board.api("GET", "board", None);
+        assert!(poll["moved"].is_object(), "{poll}");
+        poll["moved"].clone()
+    }
+
+    /// The entry of the session in the list of the poll that holds the readable sessions.
+    fn poll_entry(&self, sid: &str) -> Option<Value> {
+        let poll = self.linked.board.api("GET", "board", None);
+        poll["sessions"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .find(|entry| entry["id"] == sid)
+            .cloned()
     }
 
     fn assert_not_in_poll(&self, sid: &str) {
@@ -712,4 +738,121 @@ fn links_survive_a_server_restart_and_new_ones_are_made_after_it() {
     world.assert_linked(SECOND, "web", second_pid, Location::Cage, REPORTED_CWD);
     first.end();
     second.end();
+}
+
+/// A session in the state Claude Code leaves it in between `SessionEnd` and the `SessionStart`
+/// of the session id that replaces it: not live, but still linked.
+fn assert_ended_but_still_linked_and_not_moved(
+    world: &World,
+    sid: &str,
+    lifeline: &mut HeldLifeline,
+) {
+    world.assert_lifeline_ended(sid, lifeline);
+    let entry = world
+        .poll_entry(sid)
+        .unwrap_or_else(|| panic!("{sid} is not on the page"));
+    assert_eq!(entry["live"], false, "{entry}");
+    assert_eq!(entry["controllable"], true, "{entry}");
+    assert_eq!(world.moved(), json!({}));
+}
+
+#[test]
+fn a_bare_old_session_id_is_reported_as_moved_to_the_new_one() {
+    let world = world();
+    let session = world.start("api", Location::Host);
+    let host_pid = session.program_pid().to_string();
+    world.register(FIRST, &host_pid);
+    let mut lifeline = world.hold_lifeline(FIRST);
+
+    world.ended(FIRST);
+    assert_ended_but_still_linked_and_not_moved(&world, FIRST, &mut lifeline);
+    world.register(SECOND, &host_pid);
+
+    assert_eq!(world.moved(), json!({FIRST: SECOND}));
+    world.assert_not_in_poll(FIRST);
+    assert!(world.poll_entry(SECOND).is_some());
+    session.end();
+}
+
+#[test]
+fn a_kept_old_session_id_is_reported_as_moved_to_the_new_one() {
+    let world = world();
+    let session = world.start("api", Location::Host);
+    let host_pid = session.program_pid().to_string();
+    world.register(FIRST, &host_pid);
+    world.linked.board.item(
+        FIRST,
+        "todo",
+        &json!({"kind": "action", "status": "open", "title": "T"}),
+    );
+    let mut lifeline = world.hold_lifeline(FIRST);
+
+    world.ended(FIRST);
+    assert_ended_but_still_linked_and_not_moved(&world, FIRST, &mut lifeline);
+    world.register(SECOND, &host_pid);
+
+    assert_eq!(world.moved(), json!({FIRST: SECOND}));
+    let entry = world
+        .poll_entry(FIRST)
+        .unwrap_or_else(|| panic!("{FIRST} is not on the page"));
+    assert_eq!(entry["live"], false, "{entry}");
+    assert_eq!(entry["controllable"], false, "{entry}");
+    session.end();
+}
+
+#[test]
+fn a_chain_of_moves_and_a_return_to_the_first_session_id_are_reported_exactly() {
+    let world = world();
+    let session = world.start("api", Location::Host);
+    let host_pid = session.program_pid().to_string();
+    world.register(FIRST, &host_pid);
+    world.linked.board.item(
+        FIRST,
+        "todo",
+        &json!({"kind": "action", "status": "open", "title": "T"}),
+    );
+
+    world.register(SECOND, &host_pid);
+    world.register(THIRD, &host_pid);
+    assert_eq!(world.moved(), json!({FIRST: SECOND, SECOND: THIRD}));
+
+    world.register(FIRST, &host_pid);
+    assert_eq!(world.moved(), json!({SECOND: THIRD, THIRD: FIRST}));
+    session.end();
+}
+
+#[test]
+fn a_report_from_another_session_host_or_a_nested_run_adds_no_move() {
+    let world = world();
+    let api = world.start("api", Location::Host);
+    let web = world.start("web", Location::Host);
+    let api_pid = api.program_pid();
+    let web_pid = web.program_pid();
+    world.register(FIRST, &api_pid.to_string());
+    world.register(SECOND, &api_pid.to_string());
+    let moved = json!({FIRST: SECOND});
+    assert_eq!(world.moved(), moved);
+
+    world.register(THIRD, &web_pid.to_string());
+    assert_eq!(world.moved(), moved);
+    world.register(FOURTH, &api.descendant_pid().to_string());
+    assert_eq!(world.moved(), moved);
+    api.end();
+    web.end();
+}
+
+#[test]
+fn nothing_is_reported_as_moved_while_no_link_has_moved() {
+    let world = world();
+    let api = world.start("api", Location::Host);
+    let web = world.start("web", Location::Host);
+    assert_eq!(world.moved(), json!({}));
+
+    world.register(FIRST, &api.program_pid().to_string());
+    world.register(SECOND, &web.program_pid().to_string());
+    world.register(FIRST, &api.program_pid().to_string());
+
+    assert_eq!(world.moved(), json!({}));
+    api.end();
+    web.end();
 }
