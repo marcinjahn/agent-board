@@ -6,7 +6,7 @@ use std::thread;
 
 use board_core::config::{Config, StartSettings};
 use board_core::listen::ListenAddresses;
-use board_desktop::placement::{Opened, PlacementError, SessionWatch, Stopped};
+use board_desktop::placement::{Opened, PlacementError, SessionWatch, StartKind, Stopped};
 use board_desktop::terminal::shell_quote;
 use board_session_host::error_file::ErrorReport;
 use tempfile::TempDir;
@@ -155,6 +155,8 @@ struct FakePlacement {
     error_file: PathBuf,
     asked: Arc<Mutex<Vec<Asked>>>,
     open: Box<Open>,
+    /// What it answers when asked what kind of start a start made now would be.
+    start_kind: Result<StartKind, WindowManagerFailure>,
 }
 
 impl Placement for FakePlacement {
@@ -169,6 +171,10 @@ impl Placement for FakePlacement {
             error_file: self.error_file.exists(),
         });
         (self.open)(watch)
+    }
+
+    fn start_kind(&self, _: &UserEnvironment) -> Result<StartKind, WindowManagerFailure> {
+        self.start_kind.clone()
     }
 }
 
@@ -186,6 +192,7 @@ impl World {
             error_file: sockets.error_path(&self.name()),
             asked: Arc::clone(&asked),
             open: Box::new(open),
+            start_kind: Ok(StartKind::Ordinary),
         };
         let prepared = Prepared {
             window_manager: WindowManager::Plain,
@@ -345,6 +352,7 @@ fn a_fallback_from_the_session_output_is_a_warning_naming_both_outputs() {
                 placed: on_new_workspace(),
                 fallback: Some(OutputFallback {
                     configured: "DP-4".to_owned(),
+                    reason: FallbackReason::NotConnected,
                     used: "DP-3".to_owned(),
                     used_identity: Some("LG Electronics LG ULTRAGEAR 000000000000".to_owned()),
                 }),
@@ -362,12 +370,58 @@ fn a_fallback_from_the_session_output_is_a_warning_naming_both_outputs() {
 }
 
 #[test]
+fn a_powered_off_session_output_is_a_warning_naming_both_outputs() {
+    let world = World::new();
+
+    let started = world
+        .start(|_| {
+            Ok(Opened {
+                placed: on_new_workspace(),
+                fallback: Some(OutputFallback {
+                    configured: "DP-3".to_owned(),
+                    reason: FallbackReason::PoweredOff,
+                    used: "eDP-1".to_owned(),
+                    used_identity: Some("Lenovo Group Limited 0x40A9 Unknown".to_owned()),
+                }),
+            })
+        })
+        .unwrap();
+
+    assert_eq!(
+        started.warning().as_deref(),
+        Some(
+            "the session output DP-3 is powered off, so the window opened on eDP-1 \
+             (Lenovo Group Limited 0x40A9 Unknown)"
+        )
+    );
+}
+
+#[test]
+fn a_waiting_window_is_a_warning() {
+    let world = World::new();
+
+    let started = world.start(|_| Ok(Placed::Waiting.into())).unwrap();
+
+    assert_eq!(started.placed, Placed::Waiting);
+    assert_eq!(
+        started.warning(),
+        Some(format!(
+            "the session {} runs, but the monitors are powered off, so its window has no \
+             workspace of its own; it will appear on the workspace a monitor shows when the \
+             monitors come on",
+            world.name()
+        ))
+    );
+}
+
+#[test]
 fn a_fallback_to_an_output_without_an_identity_names_its_connector_only() {
     let started = Started {
         name: "app".parse().unwrap(),
         placed: Placed::Unplaced,
         fallback: Some(OutputFallback {
             configured: "LG Electronics LG ULTRAGEAR 000000000000".to_owned(),
+            reason: FallbackReason::NotConnected,
             used: "eDP-1".to_owned(),
             used_identity: None,
         }),
@@ -392,6 +446,7 @@ fn a_fallback_and_a_window_elsewhere_are_one_warning_fallback_first() {
         },
         fallback: Some(OutputFallback {
             configured: "DP-4".to_owned(),
+            reason: FallbackReason::NotConnected,
             used: "eDP-1".to_owned(),
             used_identity: None,
         }),

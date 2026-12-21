@@ -29,8 +29,8 @@ pub struct Opening<'a> {
     /// The command line, for a shell, that opens the session in a terminal window.
     pub command: &'a str,
     /// The output to open the window on, by its connector name or its identity. `None`, or a
-    /// name that matches no output that is connected and enabled, means the output that has
-    /// focus.
+    /// name that matches no output that is connected, enabled and powered, means the output that
+    /// has focus.
     pub session_output: Option<&'a str>,
     /// The environment of the user manager, which the desktop's programs run with.
     pub environment: &'a UserEnvironment,
@@ -46,14 +46,27 @@ pub enum Placed {
     /// The window manager does not place windows, so the session is up but nothing is known
     /// about its window.
     Unplaced,
+    /// A waiting window: every monitor is powered off, so the window has no workspace of its own
+    /// until a monitor comes on.
+    Waiting,
+}
+
+/// What kind of start a start made now would be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartKind {
+    /// The window opens on a new last workspace of an output.
+    Ordinary,
+    /// A screens-off start: there is an enabled output and none of the enabled outputs is
+    /// powered, so the session's window will be a waiting window.
+    ScreensOff,
 }
 
 /// What a placement opened: where the window ended up, and whether it went to the output that
-/// has focus because the session output matched no output.
+/// has focus because the session output could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
     pub placed: Placed,
-    /// `Some` only when a session output was given and no enabled output matched it.
+    /// `Some` only when a session output was given and no enabled, powered output matched it.
     pub fallback: Option<OutputFallback>,
 }
 
@@ -66,15 +79,26 @@ impl From<Placed> for Opened {
     }
 }
 
-/// The session output that matched no enabled output, and the output used instead.
+/// The session output that could not be used, why, and the output used instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputFallback {
     /// The session output as it was given.
     pub configured: String,
+    /// Why the session output was not used.
+    pub reason: FallbackReason,
     /// The connector name of the output used.
     pub used: String,
     /// The identity of the output used, when it reports one.
     pub used_identity: Option<String>,
+}
+
+/// Why the session output was not used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FallbackReason {
+    /// It names no enabled output.
+    NotConnected,
+    /// It names an enabled output that is powered off.
+    PoweredOff,
 }
 
 /// What went wrong with a request to the window manager. The messages are the details only,
@@ -146,6 +170,14 @@ pub trait Placement: Send + Sync {
         opening: &Opening<'_>,
         watch: &mut dyn SessionWatch,
     ) -> Result<Opened, PlacementError>;
+
+    /// What kind of start a start made now, with the user manager's `environment`, would be.
+    /// Nothing on the desktop is changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WindowManagerFailure`] when the window manager could not be asked.
+    fn start_kind(&self, environment: &UserEnvironment) -> Result<StartKind, WindowManagerFailure>;
 }
 
 /// The waits of a placement.

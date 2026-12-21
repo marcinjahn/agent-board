@@ -7,10 +7,11 @@ use std::thread;
 use std::time::Instant;
 
 use crate::process::{self, RunError};
+use crate::user_manager::UserEnvironment;
 
 use super::{
-    Opened, Opening, Placed, Placement, PlacementError, SessionWatch, SpawnFailure, Stopped,
-    Timings,
+    Opened, Opening, Placed, Placement, PlacementError, SessionWatch, SpawnFailure, StartKind,
+    Stopped, Timings, WindowManagerFailure,
 };
 
 /// Starts the terminal command with `systemd-run`, which has the user manager run it with the
@@ -83,6 +84,12 @@ impl Placement for PlainPlacement {
             thread::sleep(self.timings.poll.min(remaining));
         }
     }
+
+    /// Always [`StartKind::Ordinary`]: the window manager is left alone, so whether a monitor is
+    /// powered makes no difference to a start.
+    fn start_kind(&self, _: &UserEnvironment) -> Result<StartKind, WindowManagerFailure> {
+        Ok(StartKind::Ordinary)
+    }
 }
 
 #[cfg(test)]
@@ -93,8 +100,6 @@ mod tests {
     use std::time::Duration;
 
     use tempfile::TempDir;
-
-    use crate::user_manager::UserEnvironment;
 
     use super::*;
 
@@ -298,5 +303,16 @@ mod tests {
             "{result:?}"
         );
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn every_start_is_ordinary_and_asking_runs_nothing() {
+        let stand_in = StandIn::new("exit 0");
+        let placement = PlainPlacement::new(stand_in.path(), quick());
+
+        let kind = placement.start_kind(&UserEnvironment::default());
+
+        assert_eq!(kind, Ok(StartKind::Ordinary));
+        assert!(!stand_in.directory.path().join("args").exists());
     }
 }

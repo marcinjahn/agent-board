@@ -58,6 +58,9 @@ pub(super) struct Output {
     /// the same when the connector name changes with a replug.
     pub(super) config_name: Option<String>,
     pub(super) enabled: bool,
+    /// Whether the monitor is powered; an enabled output that is not is powered off, and the
+    /// window manager refuses every workspace request that names it.
+    pub(super) powered: bool,
     /// Whether the window manager calls it the focused output. This follows the pointer and the
     /// last workspace switch, not the keyboard focus.
     pub(super) focused: bool,
@@ -82,8 +85,9 @@ pub(super) struct Window {
     pub(super) id: String,
     /// `None` for a window that publishes no process id.
     pub(super) pid: Option<u32>,
-    /// The id of the workspace it is on.
+    /// The id of the workspace it is on; empty for a window on no workspace.
     pub(super) workspace: String,
+    /// Empty for a window on no output.
     pub(super) output: String,
 }
 
@@ -116,8 +120,9 @@ impl Compositor for Umbriel {
             Some(Output {
                 name: text(output, "name")?,
                 config_name: string(output, "config_name"),
-                enabled: flag(output, "enabled"),
-                focused: flag(output, "focused"),
+                enabled: flag(output, "enabled").unwrap_or(false),
+                powered: flag(output, "powered").unwrap_or(true),
+                focused: flag(output, "focused").unwrap_or(false),
                 active_workspace: text(output, "active_workspace").unwrap_or_default(),
             })
         })
@@ -222,15 +227,16 @@ fn string(entry: &Map<String, Value>, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn flag(entry: &Map<String, Value>, key: &str) -> bool {
-    entry.get(key).and_then(Value::as_bool).unwrap_or(false)
+/// A field that must be a boolean, `None` when it is anything else.
+fn flag(entry: &Map<String, Value>, key: &str) -> Option<bool> {
+    entry.get(key).and_then(Value::as_bool)
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
-    use crate::umbriel::test_support::StubUmbriel;
+    use crate::umbriel::test_support::{StubUmbriel, powered_off};
 
     use super::*;
 
@@ -264,6 +270,7 @@ mod tests {
                     name: "eDP-1".into(),
                     config_name: Some("Lenovo Group Limited 0x40A9 Unknown".into()),
                     enabled: true,
+                    powered: true,
                     focused: false,
                     active_workspace: "ws-1".into(),
                 },
@@ -271,6 +278,7 @@ mod tests {
                     name: "DP-3".into(),
                     config_name: Some("LG Electronics LG ULTRAGEAR 000000000000".into()),
                     enabled: true,
+                    powered: true,
                     focused: true,
                     active_workspace: "ws-3".into(),
                 },
@@ -329,6 +337,7 @@ mod tests {
                 name: "DP-3".into(),
                 config_name: None,
                 enabled: false,
+                powered: true,
                 focused: false,
                 active_workspace: "ws-2".into(),
             }]
@@ -382,6 +391,71 @@ mod tests {
                 ("DP-6", None),
             ]
         );
+    }
+
+    #[test]
+    fn outputs_powered_off_by_idle_are_read_as_not_powered() {
+        let stub = StubUmbriel::new().reply("outputs", powered_off::OUTPUTS);
+
+        let outputs = Compositor::outputs(&client(&stub)).expect("outputs are read");
+
+        assert_eq!(
+            outputs
+                .iter()
+                .map(|output| (output.name.as_str(), output.enabled, output.powered))
+                .collect::<Vec<_>>(),
+            [("eDP-1", true, false), ("DP-3", true, false)]
+        );
+    }
+
+    #[test]
+    fn a_power_flag_that_is_missing_or_not_a_boolean_is_powered() {
+        let stub = StubUmbriel::new().reply(
+            "outputs",
+            r#"[{"name": "DP-1"},
+                {"name": "DP-2", "powered": null},
+                {"name": "DP-3", "powered": "false"},
+                {"name": "DP-4", "powered": 0},
+                {"name": "DP-5", "powered": true},
+                {"name": "DP-6", "powered": false}]"#,
+        );
+
+        let outputs = Compositor::outputs(&client(&stub)).expect("outputs are read");
+
+        assert_eq!(
+            outputs
+                .iter()
+                .map(|output| (output.name.as_str(), output.powered))
+                .collect::<Vec<_>>(),
+            [
+                ("DP-1", true),
+                ("DP-2", true),
+                ("DP-3", true),
+                ("DP-4", true),
+                ("DP-5", true),
+                ("DP-6", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_waiting_window_is_on_no_workspace_and_no_output() {
+        let stub = StubUmbriel::new().reply("windows", powered_off::WINDOWS_WITH_WAITING);
+
+        let windows = Compositor::windows(&client(&stub)).expect("windows are read");
+
+        assert_eq!(
+            windows
+                .iter()
+                .find(|window| window.pid == Some(powered_off::WAITING_PID)),
+            Some(&Window {
+                id: "a80ee8bc0af81d5bc9935635ff2c7757".into(),
+                pid: Some(powered_off::WAITING_PID),
+                workspace: String::new(),
+                output: String::new(),
+            })
+        );
+        assert_eq!(windows.len(), 3);
     }
 
     #[test]

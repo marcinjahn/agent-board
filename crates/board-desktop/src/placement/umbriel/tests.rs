@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::placement::WindowManagerFailure;
-use crate::umbriel::test_support::StubUmbriel;
+use crate::umbriel::test_support::{StubUmbriel, powered_off};
 use crate::user_manager::UserEnvironment;
 
 use super::*;
@@ -41,7 +41,7 @@ fn focus(window: &str) -> Request {
 struct Opens {
     pid: u32,
     /// The id of the workspace it opens on; `None` is the workspace the focused output shows at
-    /// the spawn, as umbriel does.
+    /// the spawn, or no workspace when every enabled output is powered off, as umbriel does.
     workspace: Option<String>,
     /// How many window listings after the spawn still leave it out.
     after_listings: usize,
@@ -58,6 +58,7 @@ struct Desktop {
     /// Whether a switch shows the workspace and focuses its output, as umbriel does.
     switch_takes_focus: bool,
     refuses_focus: bool,
+    refuses_spawn: bool,
     opens: Option<Opens>,
     /// What else happens to the desktop when the terminal is spawned.
     on_spawn: Option<Change>,
@@ -90,6 +91,7 @@ impl Desktop {
             focused_window: Some("w-edp".to_owned()),
             switch_takes_focus: true,
             refuses_focus: false,
+            refuses_spawn: false,
             opens: Some(Opens {
                 pid: 400,
                 workspace: None,
@@ -109,6 +111,22 @@ impl Desktop {
             .expect("the output exists")
     }
 
+    /// Powers the output off, as idle does: umbriel then calls it unfocused and refuses every
+    /// workspace request that names it.
+    fn power_off(&mut self, name: &str) {
+        let output = self.output_mut(name);
+        output.powered = false;
+        output.focused = false;
+    }
+
+    /// [`Desktop::two_outputs`] with both outputs powered off.
+    fn screens_off() -> Self {
+        let mut desktop = Self::two_outputs();
+        desktop.power_off("eDP-1");
+        desktop.power_off("DP-3");
+        desktop
+    }
+
     fn shown(&self) -> Vec<(String, String)> {
         self.outputs
             .iter()
@@ -123,9 +141,29 @@ impl Desktop {
             .map(|output| output.name.as_str())
     }
 
+    /// The workspace a spawned window opens on when it is not told: the one the focused output
+    /// shows, or none, as an empty id, while every enabled output is powered off.
+    fn focused_workspace(&self) -> String {
+        if let Some(focused) = self.outputs.iter().find(|output| output.focused) {
+            return focused.active_workspace.clone();
+        }
+        assert!(
+            self.outputs
+                .iter()
+                .all(|output| !output.enabled || !output.powered),
+            "a spawn with no output focused while a monitor is lit"
+        );
+        String::new()
+    }
+
     /// Lists the window that opened on its workspace; a window on the last workspace of an
-    /// output gets a new empty last workspace after it, as umbriel does.
+    /// output gets a new empty last workspace after it, as umbriel does. A window on no
+    /// workspace changes no workspace.
     fn open_window(&mut self, window: Window) {
+        if window.workspace.is_empty() {
+            self.windows.push(window);
+            return;
+        }
         let opened_on = self
             .workspaces
             .iter_mut()
@@ -147,6 +185,7 @@ fn output(name: &str, identity: Option<&str>, focused: bool, active_workspace: &
         name: name.to_owned(),
         config_name: identity.map(str::to_owned),
         enabled: true,
+        powered: true,
         focused,
         active_workspace: active_workspace.to_owned(),
     }
@@ -215,6 +254,13 @@ impl Compositor for Fake {
     fn switch(&self, index: u32, output: &str) -> Result<(), CompositorError> {
         let mut desktop = self.0.borrow_mut();
         desktop.requests.push(switch(index, output));
+        if desktop
+            .outputs
+            .iter()
+            .any(|each| each.name == output && !each.powered)
+        {
+            return Err(refused(powered_off::unknown_output(output)));
+        }
         let shown = desktop
             .workspaces
             .iter()
@@ -233,25 +279,26 @@ impl Compositor for Fake {
     fn spawn(&self, command: &str) -> Result<(), CompositorError> {
         let mut desktop = self.0.borrow_mut();
         desktop.requests.push(Request::Spawn(command.to_owned()));
+        if desktop.refuses_spawn {
+            return Err(refused("error: cannot spawn".to_owned()));
+        }
         if let Some(change) = desktop.on_spawn.take() {
             change(&mut desktop);
         }
         if let Some(opens) = desktop.opens.take() {
-            let on = opens.workspace.unwrap_or_else(|| {
-                let focused = desktop.focused_output().expect("an output has focus");
+            let on = opens
+                .workspace
+                .unwrap_or_else(|| desktop.focused_workspace());
+            let output = if on.is_empty() {
+                String::new()
+            } else {
                 desktop
-                    .outputs
+                    .workspaces
                     .iter()
-                    .find(|output| output.name == focused)
-                    .map(|output| output.active_workspace.clone())
-                    .expect("the focused output is listed")
-            });
-            let output = desktop
-                .workspaces
-                .iter()
-                .find(|workspace| workspace.id == on)
-                .map(|workspace| workspace.output.clone())
-                .expect("the workspace exists");
+                    .find(|workspace| workspace.id == on)
+                    .map(|workspace| workspace.output.clone())
+                    .expect("the workspace exists")
+            };
             desktop.pending = Some((
                 opens.after_listings,
                 window("w-new", opens.pid, &on, &output),
@@ -410,6 +457,7 @@ fn without_a_usable_session_output_the_focused_output_gets_the_window() {
                 placed: on_new_workspace("eDP-1", "2"),
                 fallback: session_output.map(|configured| OutputFallback {
                     configured: configured.to_owned(),
+                    reason: FallbackReason::NotConnected,
                     used: "eDP-1".to_owned(),
                     used_identity: Some(PANEL.to_owned()),
                 }),
@@ -472,6 +520,7 @@ fn a_fallback_to_an_output_without_an_identity_names_only_its_connector() {
         opened.expect("window is placed").fallback,
         Some(OutputFallback {
             configured: "DP-4".to_owned(),
+            reason: FallbackReason::NotConnected,
             used: "eDP-1".to_owned(),
             used_identity: None,
         })
@@ -826,6 +875,7 @@ fn a_failure_while_returning_does_not_change_the_result() {
     assert_eq!(fake.requests().last(), Some(&focus("w-edp")));
 }
 
+/// On outputs that do not report `powered` at all, which counts as powered.
 #[test]
 fn the_real_client_sends_the_exact_command_lines() {
     let stub = StubUmbriel::new()
@@ -901,5 +951,342 @@ fn the_real_client_sends_the_exact_command_lines() {
             "[windows][--json]",
             "[msg][window-focus][854dc9d5]",
         ]
+    );
+}
+
+/// What a screens-off start must leave as it was.
+fn untouched(desktop: &Desktop) -> (Vec<Output>, Vec<Workspace>, Option<String>) {
+    (
+        desktop.outputs.clone(),
+        desktop.workspaces.clone(),
+        desktop.focused_window.clone(),
+    )
+}
+
+#[test]
+fn with_every_output_powered_off_only_the_spawn_is_sent_and_the_window_waits() {
+    for session_output in [None, Some("DP-3"), Some(MONITOR), Some("HDMI-1")] {
+        let before = untouched(&Desktop::screens_off());
+
+        let (opened, fake) = open(
+            Desktop::screens_off(),
+            session_output,
+            &mut Scripted::up(&[500, 400]),
+        );
+
+        assert_eq!(
+            opened.expect("window is placed"),
+            Opened {
+                placed: Placed::Waiting,
+                fallback: None,
+            },
+            "for {session_output:?}"
+        );
+        assert_eq!(fake.requests(), [spawn()], "for {session_output:?}");
+        let desktop = fake.0.borrow();
+        assert_eq!(untouched(&desktop), before, "for {session_output:?}");
+        assert!(
+            desktop
+                .windows
+                .iter()
+                .any(|window| window.pid == Some(400) && window.workspace.is_empty()),
+            "for {session_output:?}"
+        );
+    }
+}
+
+#[test]
+fn a_screens_off_window_that_umbriel_put_on_a_workspace_is_reported_there() {
+    let mut desktop = Desktop::screens_off();
+    desktop.opens = Some(Opens {
+        pid: 400,
+        workspace: Some("ws-1".to_owned()),
+        after_listings: 0,
+    });
+
+    let (opened, fake) = open(desktop, Some("DP-3"), &mut Scripted::up(&[400]));
+
+    assert_eq!(
+        opened.expect("window is placed"),
+        Opened {
+            placed: Placed::Elsewhere {
+                output: "eDP-1".to_owned(),
+                workspace: "1".to_owned(),
+            },
+            fallback: None,
+        }
+    );
+    assert_eq!(fake.requests(), [spawn()]);
+}
+
+#[test]
+fn a_refused_screens_off_spawn_is_a_window_manager_spawn_failure() {
+    let mut desktop = Desktop::screens_off();
+    desktop.refuses_spawn = true;
+
+    let (placed, fake) = open(desktop, None, &mut Scripted::up(&[400]));
+
+    assert!(
+        matches!(
+            &placed,
+            Err(PlacementError::Spawn(SpawnFailure::WindowManager(
+                WindowManagerFailure::Refused { words, .. }
+            ))) if words == "error: cannot spawn"
+        ),
+        "{placed:?}"
+    );
+    assert_eq!(fake.requests(), [spawn()]);
+}
+
+/// Runs a screens-off start that fails, checks that the spawn was the only request, and returns
+/// the failure.
+fn failed_screens_off(desktop: Desktop, watch: &mut Scripted) -> PlacementError {
+    let (placed, fake) = open(desktop, Some("DP-3"), watch);
+    let error = placed.expect_err("the start fails");
+    assert_eq!(fake.requests(), [spawn()], "{error:?}");
+    error
+}
+
+#[test]
+fn no_new_window_with_the_screens_off_is_a_window_timeout() {
+    let mut desktop = Desktop::screens_off();
+    desktop.opens = None;
+
+    let error = failed_screens_off(desktop, &mut Scripted::up(&[500, 400]));
+
+    assert!(matches!(error, PlacementError::WindowTimeout), "{error:?}");
+}
+
+#[test]
+fn a_session_host_that_never_comes_up_with_the_screens_off_is_a_session_timeout() {
+    let error = failed_screens_off(Desktop::screens_off(), &mut Scripted::never_up());
+
+    assert!(matches!(error, PlacementError::SessionTimeout), "{error:?}");
+}
+
+#[test]
+fn a_stopping_watch_stops_a_screens_off_start() {
+    let mut desktop = Desktop::screens_off();
+    desktop.opens = None;
+
+    let error = failed_screens_off(desktop, &mut Scripted::after(2, Err(Stopped)));
+
+    assert!(matches!(error, PlacementError::Stopped), "{error:?}");
+}
+
+#[test]
+fn a_waiting_window_from_before_the_spawn_is_never_the_sessions_window() {
+    let mut desktop = Desktop::screens_off();
+    desktop.windows.push(window("w-waiting", 400, "", ""));
+    desktop.opens = None;
+
+    let (placed, fake) = open(desktop, None, &mut Scripted::up(&[500, 400]));
+
+    assert!(
+        matches!(placed, Err(PlacementError::WindowTimeout)),
+        "{placed:?}"
+    );
+    assert_eq!(fake.requests(), [spawn()]);
+}
+
+#[test]
+fn a_powered_off_session_output_beside_a_lit_one_falls_back_to_the_lit_one() {
+    for session_output in ["DP-3", MONITOR] {
+        let mut desktop = Desktop::two_outputs();
+        desktop.power_off("DP-3");
+
+        let (opened, fake) = open(desktop, Some(session_output), &mut Scripted::up(&[400]));
+
+        assert_eq!(
+            opened.expect("window is placed"),
+            Opened {
+                placed: on_new_workspace("eDP-1", "2"),
+                fallback: Some(OutputFallback {
+                    configured: session_output.to_owned(),
+                    reason: FallbackReason::PoweredOff,
+                    used: "eDP-1".to_owned(),
+                    used_identity: Some(PANEL.to_owned()),
+                }),
+            },
+            "for {session_output:?}"
+        );
+        assert_eq!(
+            fake.requests(),
+            [
+                switch(2, "eDP-1"),
+                spawn(),
+                switch(1, "eDP-1"),
+                focus("w-edp")
+            ],
+            "for {session_output:?}"
+        );
+    }
+}
+
+#[test]
+fn a_session_output_naming_no_output_beside_a_powered_off_one_is_not_connected() {
+    let mut desktop = Desktop::two_outputs();
+    desktop.power_off("DP-3");
+
+    let (opened, _fake) = open(desktop, Some("HDMI-1"), &mut Scripted::up(&[400]));
+
+    assert_eq!(
+        opened.expect("window is placed").fallback,
+        Some(OutputFallback {
+            configured: "HDMI-1".to_owned(),
+            reason: FallbackReason::NotConnected,
+            used: "eDP-1".to_owned(),
+            used_identity: Some(PANEL.to_owned()),
+        })
+    );
+}
+
+#[test]
+fn a_powered_off_focused_output_beside_a_lit_one_is_no_output() {
+    let mut unfocused = Desktop::two_outputs();
+    unfocused.power_off("eDP-1");
+    let mut still_focused = Desktop::two_outputs();
+    still_focused.output_mut("eDP-1").powered = false;
+
+    for desktop in [unfocused, still_focused] {
+        let (placed, fake) = open(desktop, None, &mut Scripted::up(&[400]));
+
+        assert!(
+            matches!(placed, Err(PlacementError::NoOutput)),
+            "{placed:?}"
+        );
+        assert_eq!(fake.requests(), []);
+    }
+}
+
+#[test]
+fn without_an_enabled_output_a_start_is_ordinary_and_has_no_output() {
+    let mut desktop = Desktop::screens_off();
+    for output in &mut desktop.outputs {
+        output.enabled = false;
+    }
+    assert_eq!(start_kind(&desktop.outputs), StartKind::Ordinary);
+
+    let (placed, fake) = open(desktop, None, &mut Scripted::up(&[400]));
+
+    assert!(
+        matches!(placed, Err(PlacementError::NoOutput)),
+        "{placed:?}"
+    );
+    assert_eq!(fake.requests(), []);
+}
+
+#[test]
+fn a_start_is_screens_off_only_when_every_enabled_output_is_powered_off() {
+    let mut lit_but_disabled = Desktop::screens_off();
+    let disabled = lit_but_disabled.output_mut("DP-3");
+    disabled.enabled = false;
+    disabled.powered = true;
+    let mut one_lit = Desktop::two_outputs();
+    one_lit.power_off("DP-3");
+    let cases = [
+        (Desktop::two_outputs(), StartKind::Ordinary),
+        (one_lit, StartKind::Ordinary),
+        (Desktop::screens_off(), StartKind::ScreensOff),
+        (lit_but_disabled, StartKind::ScreensOff),
+    ];
+
+    for (desktop, expected) in cases {
+        assert_eq!(
+            start_kind(&desktop.outputs),
+            expected,
+            "{:?}",
+            desktop.outputs
+        );
+    }
+}
+
+fn desktop_environment() -> UserEnvironment {
+    let path = std::env::var("PATH").expect("PATH is set");
+    UserEnvironment::parse(&format!("PATH={path}\n"))
+}
+
+fn real_placement(stub: &StubUmbriel) -> UmbrielPlacement {
+    UmbrielPlacement::new(
+        stub.program(),
+        Timings {
+            request: Duration::from_secs(10),
+            poll: Duration::from_millis(10),
+            ..Timings::default()
+        },
+    )
+}
+
+#[test]
+fn the_real_client_starts_with_the_screens_off_with_the_spawn_alone() {
+    let stub = StubUmbriel::new()
+        .reply("outputs", powered_off::OUTPUTS)
+        .reply("workspaces", powered_off::WORKSPACES)
+        .reply("windows", powered_off::WINDOWS)
+        .reply_after_first("windows", powered_off::WINDOWS_WITH_WAITING)
+        .failing("focused-window");
+    let environment = desktop_environment();
+
+    let opened = real_placement(&stub).open(
+        &Opening {
+            command: COMMAND,
+            session_output: Some("DP-3"),
+            environment: &environment,
+        },
+        &mut Scripted::up(&[4300, powered_off::WAITING_PID]),
+    );
+
+    assert_eq!(opened.expect("window is placed"), Placed::Waiting.into());
+    assert_eq!(
+        stub.words(),
+        [
+            "[outputs][--json]",
+            "[windows][--json]",
+            &format!("[msg][spawn][{COMMAND}]"),
+            "[windows][--json]",
+        ]
+    );
+}
+
+#[test]
+fn the_start_kind_asks_for_the_outputs_alone() {
+    let screens_off = StubUmbriel::new().reply("outputs", powered_off::OUTPUTS);
+
+    assert_eq!(
+        real_placement(&screens_off).start_kind(&desktop_environment()),
+        Ok(StartKind::ScreensOff)
+    );
+    assert_eq!(screens_off.words(), ["[outputs][--json]"]);
+
+    for outputs in [
+        r#"[{"name": "eDP-1", "enabled": true, "powered": true},
+            {"name": "DP-3", "enabled": true, "powered": true}]"#,
+        r#"[{"name": "eDP-1", "enabled": true, "powered": false},
+            {"name": "DP-3", "enabled": true, "powered": true}]"#,
+        r#"[{"name": "eDP-1", "enabled": false, "powered": false},
+            {"name": "DP-3", "enabled": false, "powered": false}]"#,
+    ] {
+        let stub = StubUmbriel::new().reply("outputs", outputs);
+
+        assert_eq!(
+            real_placement(&stub).start_kind(&desktop_environment()),
+            Ok(StartKind::Ordinary),
+            "for {outputs}"
+        );
+    }
+}
+
+#[test]
+fn a_failing_outputs_query_is_the_start_kinds_failure() {
+    let stub = StubUmbriel::new().failing("outputs");
+
+    let kind = real_placement(&stub).start_kind(&desktop_environment());
+
+    assert_eq!(
+        kind,
+        Err(WindowManagerFailure::Refused {
+            request: format!("{} outputs --json", stub.program().display()),
+            words: "exit status: 3".to_owned(),
+        })
     );
 }

@@ -17,7 +17,8 @@ use board_core::config::WindowManager;
 use board_desktop::placement::plain::PlainPlacement;
 use board_desktop::placement::umbriel::UmbrielPlacement;
 use board_desktop::placement::{
-    Opening, OutputFallback, Placed, Placement, SpawnFailure, Timings, WindowManagerFailure,
+    FallbackReason, Opening, OutputFallback, Placed, Placement, SpawnFailure, Timings,
+    WindowManagerFailure,
 };
 use board_desktop::terminal::TerminalCommand;
 use board_desktop::user_manager::{UserEnvironment, UserManagerError, find_program_in};
@@ -72,7 +73,7 @@ impl Prepared {
 pub(crate) struct Started {
     pub name: SessionName,
     pub placed: Placed,
-    /// The session output that matched no output, and the output used instead.
+    /// The session output that could not be used, and the output used instead.
     pub fallback: Option<OutputFallback>,
 }
 
@@ -84,20 +85,30 @@ impl Started {
                 .used_identity
                 .as_ref()
                 .map_or_else(String::new, |identity| format!(" ({identity})"));
+            let state = match fallback.reason {
+                FallbackReason::NotConnected => "not connected",
+                FallbackReason::PoweredOff => "powered off",
+            };
             format!(
-                "the session output {} is not connected, so the window opened on {}{identity}",
+                "the session output {} is {state}, so the window opened on {}{identity}",
                 fallback.configured, fallback.used
             )
         });
-        let elsewhere = match &self.placed {
+        let placed = match &self.placed {
             Placed::Elsewhere { output, workspace } => Some(format!(
                 "the session {} runs, but its window opened on workspace {workspace} of \
                  {output}, not on a new workspace; it was left there",
                 self.name
             )),
+            Placed::Waiting => Some(format!(
+                "the session {} runs, but the monitors are powered off, so its window has no \
+                 workspace of its own; it will appear on the workspace a monitor shows when the \
+                 monitors come on",
+                self.name
+            )),
             Placed::OnNewWorkspace { .. } | Placed::Unplaced => None,
         };
-        let sentences: Vec<String> = fallback.into_iter().chain(elsewhere).collect();
+        let sentences: Vec<String> = fallback.into_iter().chain(placed).collect();
         (!sentences.is_empty()).then(|| sentences.join("; "))
     }
 }

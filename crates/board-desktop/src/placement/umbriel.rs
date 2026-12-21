@@ -3,6 +3,9 @@
 //!
 //! The only requests ever sent are `workspace-switch`, `spawn` and `window-focus`, the last one
 //! only for the window that had the keyboard before. No window is ever moved, closed or resized.
+//!
+//! A screens-off start sends the spawn alone: while no monitor is powered, umbriel refuses every
+//! workspace request, and it lists the spawned window on no workspace until a monitor comes on.
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -14,9 +17,10 @@ use crate::umbriel::Umbriel;
 
 use self::compositor::{Compositor, CompositorError, Output, Window, Workspace};
 use super::{
-    Opened, Opening, OutputFallback, Placed, Placement, PlacementError, SessionWatch, SpawnFailure,
-    Stopped, Timings,
+    FallbackReason, Opened, Opening, OutputFallback, Placed, Placement, PlacementError,
+    SessionWatch, SpawnFailure, StartKind, Stopped, Timings, WindowManagerFailure,
 };
+use crate::user_manager::UserEnvironment;
 
 mod compositor;
 #[cfg(test)]
@@ -40,6 +44,16 @@ impl UmbrielPlacement {
             timings,
         }
     }
+
+    fn client(&self, environment: &UserEnvironment) -> Umbriel {
+        Umbriel::in_environment(
+            &self.program,
+            environment
+                .variables()
+                .map(|(name, value)| (OsString::from(name), value.to_owned())),
+            self.timings.request,
+        )
+    }
 }
 
 impl Placement for UmbrielPlacement {
@@ -48,15 +62,27 @@ impl Placement for UmbrielPlacement {
         opening: &Opening<'_>,
         watch: &mut dyn SessionWatch,
     ) -> Result<Opened, PlacementError> {
-        let umbriel = Umbriel::in_environment(
-            &self.program,
-            opening
-                .environment
-                .variables()
-                .map(|(name, value)| (OsString::from(name), value.to_owned())),
-            self.timings.request,
-        );
-        place(&umbriel, self.timings, opening, watch)
+        place(
+            &self.client(opening.environment),
+            self.timings,
+            opening,
+            watch,
+        )
+    }
+
+    fn start_kind(&self, environment: &UserEnvironment) -> Result<StartKind, WindowManagerFailure> {
+        let outputs = Compositor::outputs(&self.client(environment)).map_err(|error| error.0)?;
+        Ok(start_kind(&outputs))
+    }
+}
+
+/// A screens-off start when some output is enabled and no enabled output is powered.
+fn start_kind(outputs: &[Output]) -> StartKind {
+    let mut enabled = outputs.iter().filter(|output| output.enabled).peekable();
+    if enabled.peek().is_some() && enabled.all(|output| !output.powered) {
+        StartKind::ScreensOff
+    } else {
+        StartKind::Ordinary
     }
 }
 
@@ -95,17 +121,63 @@ fn place(
     watch: &mut dyn SessionWatch,
 ) -> Result<Opened, PlacementError> {
     let outputs = desktop.outputs().map_err(window_manager)?;
+    match start_kind(&outputs) {
+        StartKind::Ordinary => place_on_new_workspace(desktop, timings, &outputs, opening, watch),
+        StartKind::ScreensOff => {
+            place_waiting(desktop, timings, opening.command, watch).map(Into::into)
+        }
+    }
+}
+
+/// A screens-off start: the terminal is spawned and its window found, and nothing else is asked
+/// of the desktop. The session output plays no part, since every output is powered off.
+fn place_waiting(
+    desktop: &impl Compositor,
+    timings: Timings,
+    command: &str,
+    watch: &mut dyn SessionWatch,
+) -> Result<Placed, PlacementError> {
+    let before = window_ids(desktop)?;
+    spawn(desktop, command)?;
+    let window = session_window(desktop, timings, &before, watch)?;
+    Ok(if window.workspace.is_empty() {
+        Placed::Waiting
+    } else {
+        elsewhere(desktop, window)
+    })
+}
+
+/// An ordinary start: the window goes to a new last workspace of the session output when that
+/// is enabled and powered, else of the focused output, and the desktop is switched back.
+fn place_on_new_workspace(
+    desktop: &impl Compositor,
+    timings: Timings,
+    outputs: &[Output],
+    opening: &Opening<'_>,
+    watch: &mut dyn SessionWatch,
+) -> Result<Opened, PlacementError> {
     let workspaces = desktop.workspaces().map_err(window_manager)?;
-    let session_output = opening
-        .session_output
-        .map(|configured| (configured, matching_output(&outputs, configured)));
+    let enabled = || outputs.iter().filter(|output| output.enabled);
+    let session_output = opening.session_output.map(|configured| {
+        let lit = matching_output(&enabled().filter(|output| output.powered), configured);
+        (configured, lit)
+    });
     let target = session_output
-        .and_then(|(_, matching)| matching)
-        .or_else(|| outputs.iter().find(|output| output.focused))
+        .and_then(|(_, lit)| lit)
+        .or_else(|| {
+            outputs
+                .iter()
+                .find(|output| output.focused && output.powered)
+        })
         .ok_or(PlacementError::NoOutput)?;
     let fallback = match session_output {
         Some((configured, None)) => Some(OutputFallback {
             configured: configured.to_owned(),
+            reason: if matching_output(&enabled(), configured).is_some() {
+                FallbackReason::PoweredOff
+            } else {
+                FallbackReason::NotConnected
+            },
             used: target.name.clone(),
             used_identity: target.config_name.clone(),
         }),
@@ -120,12 +192,7 @@ fn place(
         target: Shown::of(target),
         focused_output: outputs.iter().find(|output| output.focused).map(Shown::of),
         focused_window: desktop.focused_window(),
-        windows: desktop
-            .windows()
-            .map_err(window_manager)?
-            .into_iter()
-            .map(|window| window.id)
-            .collect(),
+        windows: window_ids(desktop)?,
     };
     let switching = !(target.focused && target.active_workspace == workspace.id);
 
@@ -142,16 +209,19 @@ fn place(
     })
 }
 
-/// The enabled output that `configured` names, by its identity or else by its connector name,
-/// either without regard to case. An identity match wins, so that a monitor named by its
+/// Of `candidates`, the output that `configured` names, by its identity or else by its connector
+/// name, either without regard to case. An identity match wins, so that a monitor named by its
 /// identity is found even when another monitor took its old connector name.
-fn matching_output<'a>(outputs: &'a [Output], configured: &str) -> Option<&'a Output> {
+fn matching_output<'a>(
+    candidates: &(impl Iterator<Item = &'a Output> + Clone),
+    configured: &str,
+) -> Option<&'a Output> {
     let wanted = configured.to_lowercase();
     let names = |name: &str| name.to_lowercase() == wanted;
-    let enabled = || outputs.iter().filter(|output| output.enabled);
-    enabled()
+    candidates
+        .clone()
         .find(|output| output.config_name.as_deref().is_some_and(names))
-        .or_else(|| enabled().find(|output| names(&output.name)))
+        .or_else(|| candidates.clone().find(|output| names(&output.name)))
 }
 
 /// The workspace with the highest index on `output`.
@@ -164,6 +234,85 @@ fn last_workspace<'a>(workspaces: &'a [Workspace], output: &str) -> Option<&'a W
 
 fn window_manager(error: CompositorError) -> PlacementError {
     PlacementError::WindowManager(error.0)
+}
+
+/// The id of every window there is.
+fn window_ids(desktop: &impl Compositor) -> Result<HashSet<String>, PlacementError> {
+    Ok(desktop
+        .windows()
+        .map_err(window_manager)?
+        .into_iter()
+        .map(|window| window.id)
+        .collect())
+}
+
+fn spawn(desktop: &impl Compositor, command: &str) -> Result<(), PlacementError> {
+    desktop
+        .spawn(command)
+        .map_err(|error| PlacementError::Spawn(SpawnFailure::WindowManager(error.0)))
+}
+
+/// Waits for a window that is not in `before` and belongs to the session host's process
+/// ancestry.
+fn session_window(
+    desktop: &impl Compositor,
+    timings: Timings,
+    before: &HashSet<String>,
+    watch: &mut dyn SessionWatch,
+) -> Result<Window, PlacementError> {
+    let spawned = Instant::now();
+    let mut ancestry = None;
+    let mut new_windows_seen = false;
+    loop {
+        match watch.session_host() {
+            Ok(Some(up)) => ancestry = Some(up),
+            Ok(None) => {}
+            Err(Stopped) => return Err(PlacementError::Stopped),
+        }
+        let windows = desktop.windows().map_err(window_manager)?;
+        let new_windows: Vec<Window> = windows
+            .into_iter()
+            .filter(|window| !before.contains(&window.id))
+            .collect();
+        new_windows_seen |= !new_windows.is_empty();
+        if let Some(window) = ancestry
+            .as_deref()
+            .and_then(|ancestry| closest_window(new_windows, ancestry))
+        {
+            return Ok(window);
+        }
+        let remaining = timings.appear.saturating_sub(spawned.elapsed());
+        if remaining.is_zero() {
+            return Err(if ancestry.is_none() && new_windows_seen {
+                PlacementError::SessionTimeout
+            } else {
+                PlacementError::WindowTimeout
+            });
+        }
+        thread::sleep(timings.poll.min(remaining));
+    }
+}
+
+/// Where a window that did not open on the new workspace is, by its workspace's name when that
+/// can still be found.
+fn elsewhere(desktop: &impl Compositor, window: Window) -> Placed {
+    let workspaces = desktop.workspaces().unwrap_or_else(|error| {
+        tracing::warn!("cannot name the workspace the session's window opened on: {error}");
+        Vec::new()
+    });
+    match workspaces
+        .into_iter()
+        .find(|workspace| workspace.id == window.workspace)
+    {
+        Some(workspace) => Placed::Elsewhere {
+            output: workspace.output,
+            workspace: workspace.name,
+        },
+        None => Placed::Elsewhere {
+            output: window.output,
+            workspace: window.workspace,
+        },
+    }
 }
 
 /// One placement under way, from the switch on.
@@ -185,17 +334,15 @@ impl<C: Compositor> Placing<'_, C> {
         if switching {
             self.show(target, workspace)?;
         }
-        self.desktop
-            .spawn(opening.command)
-            .map_err(|error| PlacementError::Spawn(SpawnFailure::WindowManager(error.0)))?;
-        let window = self.session_window(watch)?;
+        spawn(self.desktop, opening.command)?;
+        let window = session_window(self.desktop, self.timings, &self.recorded.windows, watch)?;
         Ok(if window.workspace == workspace.id {
             Placed::OnNewWorkspace {
                 output: target.name.clone(),
                 workspace: workspace.name.clone(),
             }
         } else {
-            self.elsewhere(window)
+            elsewhere(self.desktop, window)
         })
     }
 
@@ -226,64 +373,6 @@ impl<C: Compositor> Placing<'_, C> {
                 });
             }
             thread::sleep(self.timings.poll.min(remaining));
-        }
-    }
-
-    /// Waits for a window that is new since the spawn and belongs to the session host's process
-    /// ancestry.
-    fn session_window(&self, watch: &mut dyn SessionWatch) -> Result<Window, PlacementError> {
-        let spawned = Instant::now();
-        let mut ancestry = None;
-        let mut new_windows_seen = false;
-        loop {
-            match watch.session_host() {
-                Ok(Some(up)) => ancestry = Some(up),
-                Ok(None) => {}
-                Err(Stopped) => return Err(PlacementError::Stopped),
-            }
-            let windows = self.desktop.windows().map_err(window_manager)?;
-            let new_windows: Vec<Window> = windows
-                .into_iter()
-                .filter(|window| !self.recorded.windows.contains(&window.id))
-                .collect();
-            new_windows_seen |= !new_windows.is_empty();
-            if let Some(window) = ancestry
-                .as_deref()
-                .and_then(|ancestry| closest_window(new_windows, ancestry))
-            {
-                return Ok(window);
-            }
-            let remaining = self.timings.appear.saturating_sub(spawned.elapsed());
-            if remaining.is_zero() {
-                return Err(if ancestry.is_none() && new_windows_seen {
-                    PlacementError::SessionTimeout
-                } else {
-                    PlacementError::WindowTimeout
-                });
-            }
-            thread::sleep(self.timings.poll.min(remaining));
-        }
-    }
-
-    /// Where a window that did not open on the new workspace is, by its workspace's name when
-    /// that can still be found.
-    fn elsewhere(&self, window: Window) -> Placed {
-        let workspaces = self.desktop.workspaces().unwrap_or_else(|error| {
-            tracing::warn!("cannot name the workspace the session's window opened on: {error}");
-            Vec::new()
-        });
-        match workspaces
-            .into_iter()
-            .find(|workspace| workspace.id == window.workspace)
-        {
-            Some(workspace) => Placed::Elsewhere {
-                output: workspace.output,
-                workspace: workspace.name,
-            },
-            None => Placed::Elsewhere {
-                output: window.output,
-                workspace: window.workspace,
-            },
         }
     }
 
