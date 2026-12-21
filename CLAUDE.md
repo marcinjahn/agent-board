@@ -126,9 +126,12 @@ package, no `npm install`); CI runs it in the `page` job.
   that fake desktop can play it: `Desktop::powered_off_as_recorded`.
 - The start tests are `crates/board-cli/tests/start.rs` (end to end), `start_command.rs` (the
   terminal command and the requests that place the window), `start_failures.rs` (every failure and
-  the desktop returned after it) and `start_endpoints.rs` (the start signal, the directories,
-  the started session, recent directories and the event log). The umbriel client and the placement
-  are in `crates/board-desktop`, whose `test-support` feature exports the umbriel stub.
+  the desktop returned after it), `start_endpoints.rs` (the start signal, the directories, the
+  started session, recent directories and the event log, and the tests of the fake desktop itself,
+  `mod stand_in`) and `start_screens_off.rs` (a start while the monitors are powered off: the
+  waiting window and its warning, a refused spawn, a window that never appears, a window put on a
+  workspace after all, the fallback for a powered-off session output). The umbriel client and the
+  placement are in `crates/board-desktop`, whose `test-support` feature exports the umbriel stub.
 - A public address a test listens on comes from a documentation range (`203.0.113.x`,
   `2001:db8::`).
 - The name check runs whenever the machine has a local name, which the binary takes from the kernel
