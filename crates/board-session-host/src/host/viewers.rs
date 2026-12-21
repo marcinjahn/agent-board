@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use tokio::task::JoinHandle;
 
 use super::queries::Filtered;
-use super::sizing::SizeOwner;
+use super::sizing::{Handover, SizeOwner};
 use super::viewer_queue::{Pushed, ViewerQueue};
 use crate::Size;
 use crate::protocol::{MAX_PAYLOAD, Message, ViewerInfo, ViewerKind};
@@ -93,6 +93,8 @@ pub(super) struct Viewers {
     next: u64,
     /// Kept here so that it never names a viewer that is gone.
     owner: SizeOwner,
+    /// The changes of the size owner made by viewers leaving, until the session takes them.
+    owners_left: Vec<Handover>,
 }
 
 impl Viewers {
@@ -108,6 +110,7 @@ impl Viewers {
             connections: BTreeMap::new(),
             next: LAUNCHING.0 + 1,
             owner: SizeOwner::launched(),
+            owners_left: Vec::new(),
         }
     }
 
@@ -117,6 +120,12 @@ impl Viewers {
 
     pub(super) fn owner_mut(&mut self) -> &mut SizeOwner {
         &mut self.owner
+    }
+
+    /// Takes the changes of the size owner made by viewers leaving since this was last called, in
+    /// the order they happened.
+    pub(super) fn take_owners_left(&mut self) -> Vec<Handover> {
+        std::mem::take(&mut self.owners_left)
     }
 
     /// The viewer sent the program's terminal queries: the size owner.
@@ -135,7 +144,8 @@ impl Viewers {
     /// Removes the launching terminal, and gives its link with the bytes still waiting for it.
     pub(super) fn take_launching(&mut self) -> Option<(TerminalLink, Vec<u8>)> {
         let launching = self.launching.take()?;
-        self.owner.left(LAUNCHING, ViewerKind::Desktop);
+        self.owners_left
+            .extend(self.owner.left(LAUNCHING, ViewerKind::Desktop));
         Some((launching.link, launching.waiting))
     }
 
@@ -351,7 +361,7 @@ impl Viewers {
     /// Removes connection `id`, dropping everything still queued for it.
     pub(super) fn remove(&mut self, id: ViewerId) {
         if let Some(connection) = self.connections.remove(&id) {
-            connection_left(&mut self.owner, id, &connection);
+            self.connection_left(id, &connection);
             connection.queue.discard();
         }
     }
@@ -372,7 +382,7 @@ impl Viewers {
     /// before it ends. Nobody waits for it to be written.
     pub(super) fn let_go(&mut self, id: ViewerId, message: Option<Message>) {
         if let Some(connection) = self.connections.remove(&id) {
-            connection_left(&mut self.owner, id, &connection);
+            self.connection_left(id, &connection);
             drop(connection.close_after(message));
         }
     }
@@ -386,7 +396,7 @@ impl Viewers {
         taken
             .into_iter()
             .map(|(id, connection)| {
-                connection_left(&mut self.owner, id, &connection);
+                self.connection_left(id, &connection);
                 connection
             })
             .collect()
@@ -396,7 +406,7 @@ impl Viewers {
     pub(super) fn take_connections(&mut self) -> Vec<Connection> {
         let taken = std::mem::take(&mut self.connections);
         for (&id, connection) in &taken {
-            connection_left(&mut self.owner, id, connection);
+            self.connection_left(id, connection);
         }
         taken.into_values().collect()
     }
@@ -518,12 +528,13 @@ impl Viewers {
         });
         launching.into_iter().chain(remote).collect()
     }
-}
 
-/// Tells `owner` that connection `id` is gone. A connection that never joined cannot own the size.
-fn connection_left(owner: &mut SizeOwner, id: ViewerId, connection: &Connection) {
-    if let Some(kind) = connection.kind() {
-        owner.left(id, kind);
+    /// Tells the size owner that connection `id` is gone. A connection that never joined cannot
+    /// own the size.
+    fn connection_left(&mut self, id: ViewerId, connection: &Connection) {
+        if let Some(kind) = connection.kind() {
+            self.owners_left.extend(self.owner.left(id, kind));
+        }
     }
 }
 
@@ -556,7 +567,7 @@ mod tests {
     use tokio::time::{Instant, timeout};
 
     use super::*;
-    use crate::host::sizing::{GONE_OWNER_WAIT, GoneOwnerReview};
+    use crate::host::sizing::{GONE_OWNER_WAIT, GoneOwnerReview, OwnerReason};
     use crate::pty::Pty;
 
     const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -624,13 +635,16 @@ mod tests {
 
         assert_eq!(viewers.responder(), Some(LAUNCHING));
         assert_eq!(viewers.broadcast_output(&with_query()), []);
-        let _ = viewers
-            .owner_mut()
-            .take(browser_id, ViewerKind::Browser, None);
+        let _ = viewers.owner_mut().take(
+            browser_id,
+            ViewerKind::Browser,
+            None,
+            OwnerReason::PageAsked,
+        );
         assert_eq!(viewers.broadcast_output(&with_query()), []);
         let _ = viewers
             .owner_mut()
-            .take(desktop_id, ViewerKind::Desktop, None);
+            .take(desktop_id, ViewerKind::Desktop, None, OwnerReason::Typed);
         assert_eq!(viewers.broadcast_output(&with_query()), []);
 
         assert_eq!(
@@ -653,7 +667,7 @@ mod tests {
         viewers.queue_output_for_launching(&with_query());
         let _ = viewers
             .owner_mut()
-            .take(desktop_id, ViewerKind::Desktop, None);
+            .take(desktop_id, ViewerKind::Desktop, None, OwnerReason::Typed);
         viewers.queue_output_for_launching(&with_query());
 
         let (_, waiting) = viewers.take_launching().unwrap();
@@ -758,18 +772,35 @@ mod tests {
             })
             .collect();
 
+        let left = |id| Handover {
+            from: Some(id),
+            to: None,
+            reason: OwnerReason::OwnerLeft,
+        };
+
         assert!(viewers.let_go_launching().is_some());
         assert_eq!(viewers.responder(), None);
-        let _ = viewers.owner_mut().take(ids[0], ViewerKind::Desktop, None);
+        assert_eq!(viewers.take_owners_left(), [left(LAUNCHING)]);
+        let _ = viewers
+            .owner_mut()
+            .take(ids[0], ViewerKind::Desktop, None, OwnerReason::Typed);
         viewers.remove(ids[0]);
         assert_eq!(viewers.responder(), None);
-        let _ = viewers.owner_mut().take(ids[1], ViewerKind::Desktop, None);
+        assert_eq!(viewers.take_owners_left(), [left(ids[0])]);
+        let _ = viewers
+            .owner_mut()
+            .take(ids[1], ViewerKind::Desktop, None, OwnerReason::Typed);
         viewers.let_go(ids[1], None);
         assert_eq!(viewers.responder(), None);
-        let _ = viewers.owner_mut().take(ids[2], ViewerKind::Desktop, None);
+        assert_eq!(viewers.take_owners_left(), [left(ids[1])]);
+        let _ = viewers
+            .owner_mut()
+            .take(ids[2], ViewerKind::Desktop, None, OwnerReason::Typed);
         drop(viewers.take_desktop_connections());
         assert_eq!(viewers.responder(), None);
         assert!(!viewers.has_desktop_viewer());
+        assert_eq!(viewers.take_owners_left(), [left(ids[2])]);
+        assert_eq!(viewers.take_owners_left(), []);
     }
 
     #[tokio::test]
@@ -789,13 +820,24 @@ mod tests {
             let queue = ViewerQueue::new();
             let id = connect(&mut viewers, &queue);
             viewers.join(id, ViewerKind::Browser);
-            let _ = viewers.owner_mut().take(id, ViewerKind::Browser, None);
+            let _ = viewers
+                .owner_mut()
+                .take(id, ViewerKind::Browser, None, OwnerReason::PageAsked);
             let now = Instant::now();
 
             go(&mut viewers, id, &queue);
 
             assert_eq!(viewers.kind(id), None, "{index}");
             assert_eq!(viewers.responder(), None, "{index}");
+            assert_eq!(
+                viewers.take_owners_left(),
+                [Handover {
+                    from: Some(id),
+                    to: None,
+                    reason: OwnerReason::OwnerLeft
+                }],
+                "{index}"
+            );
             let desktop = viewers.desktop_viewers();
             assert_eq!(
                 viewers.owner_mut().review_gone_owner(now, &desktop),
@@ -812,7 +854,9 @@ mod tests {
         let queue = ViewerQueue::new();
         let id = connect(&mut viewers, &queue);
         viewers.join(id, ViewerKind::Desktop);
-        let _ = viewers.owner_mut().take(id, ViewerKind::Desktop, None);
+        let _ = viewers
+            .owner_mut()
+            .take(id, ViewerKind::Desktop, None, OwnerReason::Typed);
         queue.discard();
 
         assert_eq!(viewers.broadcast(&Message::Size(SIZE)), []);
@@ -1040,7 +1084,9 @@ mod tests {
         let id = connect(&mut viewers, &queue);
         viewers.join(id, ViewerKind::Browser);
 
-        let _ = viewers.owner_mut().take(id, ViewerKind::Browser, None);
+        let _ = viewers
+            .owner_mut()
+            .take(id, ViewerKind::Browser, None, OwnerReason::PageAsked);
         assert_eq!(
             viewers.send(id, Message::Responder { responder: true }),
             Delivery::Queued

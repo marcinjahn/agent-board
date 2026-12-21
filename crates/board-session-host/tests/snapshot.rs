@@ -119,7 +119,7 @@ fn replay(engine: &impl Fn(Size) -> Box<dyn SnapshotEngine>, case: &str, offset:
                 session.ledger.clear_scroll_region();
                 session.snapshotter.resize(size);
             }
-            RecordedKind::End(_) => {}
+            RecordedKind::Owner { .. } | RecordedKind::End(_) => {}
         }
     }
     replayed.expect("a recording with a start")

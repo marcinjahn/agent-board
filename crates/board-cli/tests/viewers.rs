@@ -14,7 +14,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use board_session_host::Size;
+use board_session_host::host::OwnerReason;
 use board_session_host::protocol::{Message, Role, SessionInfo, ViewerKind};
+use board_session_host::recording::{RecordedKind, Recording};
 use rustix::process::Signal;
 
 use pty::{
@@ -499,6 +501,60 @@ fn a_browser_owner_whose_connection_is_dropped_hands_the_size_over_after_the_wai
 
     assert_launching_terminal_takes_the_size_after_the_wait(
         &sandbox, "dropped", &sizes, gone_at, told,
+    );
+}
+
+#[test]
+fn a_recorded_session_records_every_change_of_the_size_owner_with_its_reason() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let recording = reports.path().join("rec");
+    sandbox.stand_in("claude", &size_stand_in(&sizes));
+    let launching = Terminal::new(SIZE);
+    let _launcher = sandbox.start(
+        &launching,
+        [
+            "launch",
+            "--name",
+            "traced",
+            "--record",
+            path_arg(&recording),
+            "--host",
+            "--",
+        ],
+    );
+    launching.wait_for(b"READY");
+
+    let (mut browser, id) = browser_takes_size(&sandbox, "traced", &sizes);
+    launching.write(b"x");
+    wait_for_owner(&sandbox, "traced", Some(0), SIZE);
+    browser.send(Message::TakeSize(BROWSER_SIZE));
+    wait_for_owner(&sandbox, "traced", Some(id), BROWSER_SIZE);
+    browser.close();
+    wait_for_owner(&sandbox, "traced", None, BROWSER_SIZE);
+    wait_for_owner(&sandbox, "traced", Some(0), SIZE);
+
+    let owners: Vec<(Option<(u64, ViewerKind)>, OwnerReason)> = Recording::open(&recording)
+        .expect("a readable recording")
+        .into_events()
+        .into_iter()
+        .filter_map(|event| match event.kind {
+            RecordedKind::Owner { viewer, reason } => Some((viewer, reason)),
+            _ => None,
+        })
+        .collect();
+    let browser_owner = Some((id, ViewerKind::Browser));
+    let launching_owner = Some((0, ViewerKind::Desktop));
+    assert_eq!(
+        owners,
+        [
+            (browser_owner, OwnerReason::PageAsked),
+            (launching_owner, OwnerReason::Typed),
+            (browser_owner, OwnerReason::PageAsked),
+            (None, OwnerReason::OwnerLeft),
+            (launching_owner, OwnerReason::HandedOver),
+        ]
     );
 }
 

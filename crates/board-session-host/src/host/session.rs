@@ -21,7 +21,7 @@ use super::exit;
 use super::master::Master;
 use super::message_box;
 use super::queries::{Filtered, QueryFilter};
-use super::sizing::{self, Change, GoneOwnerReview, Review};
+use super::sizing::{self, Change, GoneOwnerReview, Handover, OwnerReason, Review};
 use super::viewers::{self, Connection, Delivery, LAUNCHING, Screen, ViewerId, Viewers};
 use crate::Size;
 use crate::error_file::{ErrorReport, OutputTail};
@@ -218,6 +218,7 @@ impl<'fd> Session<'fd> {
             if let Some(ending) = self.step().await {
                 break ending;
             }
+            self.record_owners_left();
             if let Err(error) = self.review_gone_owner() {
                 break Ending::Failed(error);
             }
@@ -366,13 +367,13 @@ impl<'fd> Session<'fd> {
         match self.viewers.kind(id) {
             Some(ViewerKind::Desktop) if sizing::takes_size(&bytes) => {
                 let noticed = self.viewers.noticed(id);
-                self.take_size_at_desktop_viewer(id)?;
+                self.take_size_at_desktop_viewer(id, OwnerReason::Typed)?;
                 if noticed {
                     return Ok(());
                 }
             }
             Some(ViewerKind::Desktop) if sizing::reports_focus_in(&bytes) => {
-                self.take_size_at_desktop_viewer(id)?;
+                self.take_size_at_desktop_viewer(id, OwnerReason::FocusReport)?;
             }
             Some(ViewerKind::Desktop) => {}
             Some(ViewerKind::Browser) => self.on_browser_input(id)?,
@@ -383,9 +384,12 @@ impl<'fd> Session<'fd> {
     }
 
     /// Makes desktop viewer `id` the size owner, at its terminal's size.
-    fn take_size_at_desktop_viewer(&mut self, id: ViewerId) -> io::Result<()> {
+    fn take_size_at_desktop_viewer(&mut self, id: ViewerId, reason: OwnerReason) -> io::Result<()> {
         let size = self.viewers.size(id);
-        let change = self.viewers.owner_mut().take(id, ViewerKind::Desktop, size);
+        let change = self
+            .viewers
+            .owner_mut()
+            .take(id, ViewerKind::Desktop, size, reason);
         self.apply(change).map(drop)
     }
 
@@ -399,10 +403,12 @@ impl<'fd> Session<'fd> {
         if self.viewers.kind(id) != Some(ViewerKind::Browser) {
             return Ok(());
         }
-        let change = self
-            .viewers
-            .owner_mut()
-            .take(id, ViewerKind::Browser, Some(size));
+        let change = self.viewers.owner_mut().take(
+            id,
+            ViewerKind::Browser,
+            Some(size),
+            OwnerReason::PageAsked,
+        );
         self.apply(change).map(drop)
     }
 
@@ -437,17 +443,16 @@ impl<'fd> Session<'fd> {
             }
             GoneOwnerReview::HandTo(id) => {
                 self.gone_owner_wait = None;
-                let size = self.viewers.size(id);
-                let change = self.viewers.owner_mut().take(id, ViewerKind::Desktop, size);
-                self.apply(change).map(drop)
+                self.take_size_at_desktop_viewer(id, OwnerReason::HandedOver)
             }
         }
     }
 
-    /// Tells the previous and the new responder, and applies the size the session takes. Returns
-    /// whether the session size changed.
+    /// Records a change of the size owner, tells the previous and the new responder, and applies
+    /// the size the session takes. Returns whether the session size changed.
     fn apply(&mut self, change: Change) -> io::Result<bool> {
         if let Some(handover) = change.handover {
+            self.record_owner(handover);
             for (id, responder) in [(handover.from, false), (handover.to, true)] {
                 // The launching terminal answers queries without being told.
                 if let Some(id) = id.filter(|&id| id != LAUNCHING) {
@@ -638,8 +643,10 @@ impl<'fd> Session<'fd> {
         if !self.viewers.join(id, kind) {
             return;
         }
-        if kind == ViewerKind::Desktop {
-            self.viewers.owner_mut().desktop_joined(id);
+        if kind == ViewerKind::Desktop
+            && let Some(handover) = self.viewers.owner_mut().desktop_joined(id)
+        {
+            self.record_owner(handover);
         }
         let snapshot = self.catch_up();
         self.viewers
@@ -678,8 +685,29 @@ impl<'fd> Session<'fd> {
         None
     }
 
-    /// A recording that fails to write is stopped, and the session carries on without it.
+    /// Records the size owner `handover` made, naming the new owner while it is still attached.
+    fn record_owner(&mut self, handover: Handover) {
+        let owner = handover
+            .to
+            .and_then(|id| Some((id.0, self.viewers.kind(id)?)));
+        self.record(|recorder| recorder.owner_change(owner, handover.reason));
+    }
+
+    /// Records the changes of the size owner made by viewers leaving, which happen wherever a
+    /// viewer is removed, so that they come before every event recorded after them.
+    fn record_owners_left(&mut self) {
+        for handover in self.viewers.take_owners_left() {
+            self.write_recording(|recorder| recorder.owner_change(None, handover.reason));
+        }
+    }
+
     fn record(&mut self, write: impl FnOnce(&mut Recorder) -> Result<(), RecordingError>) {
+        self.record_owners_left();
+        self.write_recording(write);
+    }
+
+    /// A recording that fails to write is stopped, and the session carries on without it.
+    fn write_recording(&mut self, write: impl FnOnce(&mut Recorder) -> Result<(), RecordingError>) {
         if let Some(recorder) = &mut self.recorder
             && write(recorder).is_err()
         {
@@ -705,6 +733,7 @@ impl<'fd> Session<'fd> {
         };
         tokio::join!(connections, launching);
         let _ = self.raw_mode.restore();
+        self.record_owners_left();
         if let Some(recorder) = self.recorder.take() {
             let _ = recorder.end(ending.exit_code());
         }

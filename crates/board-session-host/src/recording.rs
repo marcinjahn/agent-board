@@ -8,6 +8,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::Size;
+use crate::host::OwnerReason;
+use crate::protocol::ViewerKind;
 
 const OUTPUT_FILE: &str = "output.bin";
 const EVENTS_FILE: &str = "events.jsonl";
@@ -56,6 +58,8 @@ pub enum InvalidRecording {
     Offset { expected: u64, found: u64 },
     #[error("the output events cover {covered} bytes, but the output file holds {length}")]
     OutputLength { covered: u64, length: u64 },
+    #[error("an owner event names a viewer without its kind, or a kind without a viewer")]
+    OwnerViewer,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -69,10 +73,27 @@ struct Line {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "lowercase")]
 enum Event {
-    Start { cols: u16, rows: u16 },
-    Output { length: usize },
-    Size { cols: u16, rows: u16 },
-    End { exit_code: u8 },
+    Start {
+        cols: u16,
+        rows: u16,
+    },
+    Output {
+        length: usize,
+    },
+    Size {
+        cols: u16,
+        rows: u16,
+    },
+    Owner {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        viewer: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<ViewerKind>,
+        reason: OwnerReason,
+    },
+    End {
+        exit_code: u8,
+    },
 }
 
 impl Recorder {
@@ -158,6 +179,25 @@ impl Recorder {
         })
     }
 
+    /// Records a change of the size owner at the current position in the output: the viewer that
+    /// owns the size from now on, with its kind, or nobody, and why.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordingError::Io`] when the events file cannot be written.
+    pub fn owner_change(
+        &mut self,
+        owner: Option<(u64, ViewerKind)>,
+        reason: OwnerReason,
+    ) -> Result<(), RecordingError> {
+        let (viewer, kind) = owner.unzip();
+        self.event(Event::Owner {
+            viewer,
+            kind,
+            reason,
+        })
+    }
+
     /// Ends the recording with the program's exit code.
     ///
     /// # Errors
@@ -219,6 +259,12 @@ pub enum RecordedKind {
     Output(Vec<u8>),
     /// The session changed to this size.
     Size(Size),
+    /// The size owner changed: the viewer that owns the size from then on, with its kind, or
+    /// nobody, and why.
+    Owner {
+        viewer: Option<(u64, ViewerKind)>,
+        reason: OwnerReason,
+    },
     /// The program exited with this code.
     End(u8),
 }
@@ -287,6 +333,21 @@ impl Recording {
                     RecordedKind::Output(chunk.to_vec())
                 }
                 (_, Event::Size { cols, rows }) => RecordedKind::Size(Size { cols, rows }),
+                (
+                    _,
+                    Event::Owner {
+                        viewer,
+                        kind,
+                        reason,
+                    },
+                ) => {
+                    let viewer = match (viewer, kind) {
+                        (Some(viewer), Some(kind)) => Some((viewer, kind)),
+                        (None, None) => None,
+                        _ => return Err(invalid(number, InvalidRecording::OwnerViewer)),
+                    };
+                    RecordedKind::Owner { viewer, reason }
+                }
                 (_, Event::End { exit_code }) => {
                     ended = true;
                     RecordedKind::End(exit_code)
@@ -525,6 +586,166 @@ mod tests {
                 (12, RecordedKind::End(3)),
             ]
         );
+    }
+
+    #[test]
+    fn owner_changes_are_written_with_the_viewer_or_without_one_and_before_the_size() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut recorder = Recorder::create(dir.path(), size(80, 24)).expect("create");
+        recorder.output(b"ab").expect("chunk");
+        recorder
+            .owner_change(Some((3, ViewerKind::Browser)), OwnerReason::PageAsked)
+            .expect("owner change");
+        recorder.size_change(size(60, 20)).expect("size change");
+        recorder
+            .owner_change(None, OwnerReason::OwnerLeft)
+            .expect("owner change");
+        recorder
+            .owner_change(Some((0, ViewerKind::Desktop)), OwnerReason::HandedOver)
+            .expect("owner change");
+        recorder.end(0).expect("end");
+
+        let written: Vec<Value> = events_in(dir.path()).iter().map(without_time).collect();
+
+        assert_eq!(
+            written[2..5],
+            [
+                json!({"event": "owner", "offset": 2, "viewer": 3, "kind": "browser", "reason": "page_asked"}),
+                json!({"event": "size", "offset": 2, "cols": 60, "rows": 20}),
+                json!({"event": "owner", "offset": 2, "reason": "owner_left"}),
+            ]
+        );
+        assert_eq!(
+            written[5],
+            json!({"event": "owner", "offset": 2, "viewer": 0, "kind": "desktop", "reason": "handed_over"})
+        );
+        assert_eq!(
+            recorded(dir.path()),
+            [
+                (0, RecordedKind::Start(size(80, 24))),
+                (0, RecordedKind::Output(b"ab".to_vec())),
+                (
+                    2,
+                    RecordedKind::Owner {
+                        viewer: Some((3, ViewerKind::Browser)),
+                        reason: OwnerReason::PageAsked
+                    }
+                ),
+                (2, RecordedKind::Size(size(60, 20))),
+                (
+                    2,
+                    RecordedKind::Owner {
+                        viewer: None,
+                        reason: OwnerReason::OwnerLeft
+                    }
+                ),
+                (
+                    2,
+                    RecordedKind::Owner {
+                        viewer: Some((0, ViewerKind::Desktop)),
+                        reason: OwnerReason::HandedOver
+                    }
+                ),
+                (2, RecordedKind::End(0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn every_owner_reason_reads_back_by_its_name() {
+        let reasons = [
+            ("typed", OwnerReason::Typed),
+            ("focus_report", OwnerReason::FocusReport),
+            ("page_asked", OwnerReason::PageAsked),
+            ("browser_input", OwnerReason::BrowserInput),
+            ("desktop_joined", OwnerReason::DesktopJoined),
+            ("gave_up", OwnerReason::GaveUp),
+            ("owner_left", OwnerReason::OwnerLeft),
+            ("handed_over", OwnerReason::HandedOver),
+        ];
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let events: Vec<Value> =
+            std::iter::once(
+                json!({"event": "start", "time": "t", "offset": 0, "cols": 80, "rows": 24}),
+            )
+            .chain(reasons.iter().map(
+                |(name, _)| json!({"event": "owner", "time": "t", "offset": 0, "reason": name}),
+            ))
+            .collect();
+        write_recording(dir.path(), b"", &events);
+
+        let read: Vec<RecordedKind> = recorded(dir.path())
+            .into_iter()
+            .skip(1)
+            .map(|(_, kind)| kind)
+            .collect();
+
+        let expected: Vec<RecordedKind> = reasons
+            .iter()
+            .map(|&(_, reason)| RecordedKind::Owner {
+                viewer: None,
+                reason,
+            })
+            .collect();
+        assert_eq!(read, expected);
+    }
+
+    #[test]
+    fn a_recording_without_owner_events_reads_as_before() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        write_recording(
+            dir.path(),
+            b"abc",
+            &[
+                json!({"event": "start", "time": "t", "offset": 0, "cols": 80, "rows": 24}),
+                json!({"event": "output", "time": "t", "offset": 0, "length": 3}),
+                json!({"event": "size", "time": "t", "offset": 3, "cols": 81, "rows": 24}),
+                json!({"event": "end", "time": "t", "offset": 3, "exit_code": 0}),
+            ],
+        );
+
+        assert_eq!(
+            recorded(dir.path()),
+            [
+                (0, RecordedKind::Start(size(80, 24))),
+                (0, RecordedKind::Output(b"abc".to_vec())),
+                (3, RecordedKind::Size(size(81, 24))),
+                (3, RecordedKind::End(0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_owner_event_with_a_viewer_or_a_kind_alone_or_an_unknown_reason_is_rejected() {
+        let owners = [
+            json!({"event": "owner", "time": "t", "offset": 0, "viewer": 3, "reason": "typed"}),
+            json!({"event": "owner", "time": "t", "offset": 0, "kind": "desktop", "reason": "typed"}),
+            json!({"event": "owner", "time": "t", "offset": 0, "reason": "guessed"}),
+            json!({"event": "owner", "time": "t", "offset": 0}),
+        ];
+        for (index, owner) in owners.into_iter().enumerate() {
+            let dir = tempfile::tempdir().expect("a temporary directory");
+            write_recording(
+                dir.path(),
+                b"",
+                &[
+                    json!({"event": "start", "time": "t", "offset": 0, "cols": 80, "rows": 24}),
+                    owner,
+                ],
+            );
+
+            let (line, problem) = invalid_problem(dir.path());
+
+            assert_eq!(line, 2, "{index}");
+            assert!(
+                matches!(
+                    (index, problem),
+                    (0 | 1, InvalidRecording::OwnerViewer)
+                        | (2 | 3, InvalidRecording::NotAnEvent(_))
+                ),
+                "{index}"
+            );
+        }
     }
 
     #[test]

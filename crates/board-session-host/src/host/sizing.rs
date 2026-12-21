@@ -5,6 +5,7 @@ mod typed;
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 pub(super) use notice::{Review, notice, review};
@@ -73,6 +74,29 @@ pub(super) struct Change {
 pub(super) struct Handover {
     pub(super) from: Option<ViewerId>,
     pub(super) to: Option<ViewerId>,
+    pub(super) reason: OwnerReason,
+}
+
+/// Why the size owner changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnerReason {
+    /// A desktop viewer typed.
+    Typed,
+    /// A desktop viewer's terminal reported gaining the focus.
+    FocusReport,
+    /// A browser viewer asked for the size.
+    PageAsked,
+    /// A browser viewer typed or sent a message with no desktop viewer attached.
+    BrowserInput,
+    /// A desktop viewer joined while nobody owned the size.
+    DesktopJoined,
+    /// The browser owner gave the size up.
+    GaveUp,
+    /// The owner left or was let go.
+    OwnerLeft,
+    /// A desktop viewer was handed the size of a browser owner that gave it up or left.
+    HandedOver,
 }
 
 impl SizeOwner {
@@ -89,11 +113,18 @@ impl SizeOwner {
         self.owner
     }
 
-    /// Viewer `id`, of `kind`, takes the size: a desktop viewer by typing, a browser viewer by
-    /// asking. The session takes `size`, the viewer's terminal size, when it is known.
-    pub(super) fn take(&mut self, id: ViewerId, kind: ViewerKind, size: Option<Size>) -> Change {
+    /// Viewer `id`, of `kind`, takes the size, for `reason`: a desktop viewer by typing, by gaining
+    /// the focus or by being handed it, a browser viewer by asking. The session takes `size`, the
+    /// viewer's terminal size, when it is known.
+    pub(super) fn take(
+        &mut self,
+        id: ViewerId,
+        kind: ViewerKind,
+        size: Option<Size>,
+        reason: OwnerReason,
+    ) -> Change {
         Change {
-            handover: self.hand_to(id, kind),
+            handover: self.hand_to(id, kind, reason),
             size,
         }
     }
@@ -105,17 +136,19 @@ impl SizeOwner {
             return Change::default();
         }
         Change {
-            handover: self.hand_to(id, ViewerKind::Browser),
+            handover: self.hand_to(id, ViewerKind::Browser, OwnerReason::BrowserInput),
             size: None,
         }
     }
 
     /// Desktop viewer `id` joined: it becomes the owner when nobody owns the size. Its terminal
     /// size is not known yet; the session takes it once the viewer reports it.
-    pub(super) fn desktop_joined(&mut self, id: ViewerId) {
-        if self.owner.is_none() {
-            let _ = self.hand_to(id, ViewerKind::Desktop);
+    #[must_use]
+    pub(super) fn desktop_joined(&mut self, id: ViewerId) -> Option<Handover> {
+        if self.owner.is_some() {
+            return None;
         }
+        self.hand_to(id, ViewerKind::Desktop, OwnerReason::DesktopJoined)
     }
 
     /// Browser viewer `id` gives the size up. When it owns the size, nobody owns it from then on,
@@ -130,6 +163,7 @@ impl SizeOwner {
             handover: Some(Handover {
                 from: Some(id),
                 to: None,
+                reason: OwnerReason::GaveUp,
             }),
             size: None,
         }
@@ -138,14 +172,20 @@ impl SizeOwner {
     /// Viewer `id`, of `kind`, left or was let go. Nobody owns the size until a viewer takes it,
     /// and the session size stays as it is; a browser owner's size is handed to a desktop viewer
     /// after [`GONE_OWNER_WAIT`], unless a viewer takes it first.
-    pub(super) fn left(&mut self, id: ViewerId, kind: ViewerKind) {
+    #[must_use]
+    pub(super) fn left(&mut self, id: ViewerId, kind: ViewerKind) -> Option<Handover> {
         if self.owner != Some(id) {
-            return;
+            return None;
         }
         self.owner = None;
         if kind == ViewerKind::Browser {
             self.gone = Some(GoneBrowserOwner::Left);
         }
+        Some(Handover {
+            from: Some(id),
+            to: None,
+            reason: OwnerReason::OwnerLeft,
+        })
     }
 
     /// Whether a gone browser owner's size is to be handed over at `now`, and to which of the
@@ -186,13 +226,17 @@ impl SizeOwner {
         }
     }
 
-    fn hand_to(&mut self, to: ViewerId, kind: ViewerKind) -> Option<Handover> {
+    fn hand_to(&mut self, to: ViewerId, kind: ViewerKind, reason: OwnerReason) -> Option<Handover> {
         self.gone = None;
         if kind == ViewerKind::Desktop {
             self.last_desktop = Some(to);
         }
         let from = self.owner.replace(to);
-        (from != Some(to)).then_some(Handover { from, to: Some(to) })
+        (from != Some(to)).then_some(Handover {
+            from,
+            to: Some(to),
+            reason,
+        })
     }
 }
 
@@ -216,8 +260,8 @@ mod tests {
         }
     }
 
-    fn handover(from: Option<ViewerId>, to: Option<ViewerId>) -> Handover {
-        Handover { from, to }
+    fn handover(from: Option<ViewerId>, to: Option<ViewerId>, reason: OwnerReason) -> Handover {
+        Handover { from, to, reason }
     }
 
     #[test]
@@ -226,35 +270,41 @@ mod tests {
     }
 
     #[test]
-    fn taking_the_size_hands_it_over_at_the_takers_size() {
-        let cases = [
-            (
-                Some(LAUNCHING),
-                Some(size(90, 30)),
-                Some(handover(Some(LAUNCHING), Some(DESKTOP))),
-            ),
-            (
-                None,
-                Some(size(90, 30)),
-                Some(handover(None, Some(DESKTOP))),
-            ),
-            (None, None, Some(handover(None, Some(DESKTOP)))),
-            (Some(DESKTOP), Some(size(90, 30)), None),
-        ];
-        for (before, terminal, expected) in cases {
-            let mut owner = owned_by(before);
+    fn taking_the_size_hands_it_over_at_the_takers_size_for_the_reason_given() {
+        for reason in [
+            OwnerReason::Typed,
+            OwnerReason::FocusReport,
+            OwnerReason::HandedOver,
+        ] {
+            let cases = [
+                (
+                    Some(LAUNCHING),
+                    Some(size(90, 30)),
+                    Some(handover(Some(LAUNCHING), Some(DESKTOP), reason)),
+                ),
+                (
+                    None,
+                    Some(size(90, 30)),
+                    Some(handover(None, Some(DESKTOP), reason)),
+                ),
+                (None, None, Some(handover(None, Some(DESKTOP), reason))),
+                (Some(DESKTOP), Some(size(90, 30)), None),
+            ];
+            for (before, terminal, expected) in cases {
+                let mut owner = owned_by(before);
 
-            let change = owner.take(DESKTOP, ViewerKind::Desktop, terminal);
+                let change = owner.take(DESKTOP, ViewerKind::Desktop, terminal, reason);
 
-            assert_eq!(
-                change,
-                Change {
-                    handover: expected,
-                    size: terminal
-                },
-                "{before:?}"
-            );
-            assert_eq!(owner.owner(), Some(DESKTOP));
+                assert_eq!(
+                    change,
+                    Change {
+                        handover: expected,
+                        size: terminal
+                    },
+                    "{before:?} {reason:?}"
+                );
+                assert_eq!(owner.owner(), Some(DESKTOP));
+            }
         }
     }
 
@@ -262,12 +312,21 @@ mod tests {
     fn a_browser_takes_the_size_it_asks_for() {
         let mut owner = SizeOwner::launched();
 
-        let change = owner.take(BROWSER, ViewerKind::Browser, Some(size(46, 30)));
+        let change = owner.take(
+            BROWSER,
+            ViewerKind::Browser,
+            Some(size(46, 30)),
+            OwnerReason::PageAsked,
+        );
 
         assert_eq!(
             change,
             Change {
-                handover: Some(handover(Some(LAUNCHING), Some(BROWSER))),
+                handover: Some(handover(
+                    Some(LAUNCHING),
+                    Some(BROWSER),
+                    OwnerReason::PageAsked
+                )),
                 size: Some(size(46, 30)),
             }
         );
@@ -283,13 +342,17 @@ mod tests {
                 Some(DESKTOP),
                 false,
                 Some(BROWSER),
-                Some(handover(Some(DESKTOP), Some(BROWSER))),
+                Some(handover(
+                    Some(DESKTOP),
+                    Some(BROWSER),
+                    OwnerReason::BrowserInput,
+                )),
             ),
             (
                 None,
                 false,
                 Some(BROWSER),
-                Some(handover(None, Some(BROWSER))),
+                Some(handover(None, Some(BROWSER), OwnerReason::BrowserInput)),
             ),
             (Some(BROWSER), false, Some(BROWSER), None),
         ];
@@ -315,9 +378,14 @@ mod tests {
         let mut unowned = owned_by(None);
         let mut owned = owned_by(Some(BROWSER));
 
-        unowned.desktop_joined(DESKTOP);
-        owned.desktop_joined(DESKTOP);
+        let unowned_handover = unowned.desktop_joined(DESKTOP);
+        let owned_handover = owned.desktop_joined(DESKTOP);
 
+        assert_eq!(
+            unowned_handover,
+            Some(handover(None, Some(DESKTOP), OwnerReason::DesktopJoined))
+        );
+        assert_eq!(owned_handover, None);
         assert_eq!(unowned.owner(), Some(DESKTOP));
         assert_eq!(owned.owner(), Some(BROWSER));
     }
@@ -326,9 +394,12 @@ mod tests {
     fn the_owner_leaving_leaves_nobody_owning_the_size() {
         let mut owner = owned_by(Some(DESKTOP));
 
-        owner.left(OTHER_DESKTOP, ViewerKind::Desktop);
+        assert_eq!(owner.left(OTHER_DESKTOP, ViewerKind::Desktop), None);
         assert_eq!(owner.owner(), Some(DESKTOP));
-        owner.left(DESKTOP, ViewerKind::Desktop);
+        assert_eq!(
+            owner.left(DESKTOP, ViewerKind::Desktop),
+            Some(handover(Some(DESKTOP), None, OwnerReason::OwnerLeft))
+        );
         assert_eq!(owner.owner(), None);
     }
 
@@ -336,8 +407,13 @@ mod tests {
     /// size before a browser viewer took it.
     fn browser_owner_after_desktop() -> SizeOwner {
         let mut owner = SizeOwner::launched();
-        let _ = owner.take(DESKTOP, ViewerKind::Desktop, None);
-        let _ = owner.take(BROWSER, ViewerKind::Browser, Some(size(46, 30)));
+        let _ = owner.take(DESKTOP, ViewerKind::Desktop, None, OwnerReason::Typed);
+        let _ = owner.take(
+            BROWSER,
+            ViewerKind::Browser,
+            Some(size(46, 30)),
+            OwnerReason::PageAsked,
+        );
         owner
     }
 
@@ -351,7 +427,7 @@ mod tests {
         assert_eq!(
             change,
             Change {
-                handover: Some(handover(Some(BROWSER), None)),
+                handover: Some(handover(Some(BROWSER), None, OwnerReason::GaveUp)),
                 size: None,
             }
         );
@@ -385,8 +461,12 @@ mod tests {
         let mut owner = browser_owner_after_desktop();
         let left = Instant::now();
 
-        owner.left(BROWSER, ViewerKind::Browser);
+        let handover_on_leaving = owner.left(BROWSER, ViewerKind::Browser);
 
+        assert_eq!(
+            handover_on_leaving,
+            Some(handover(Some(BROWSER), None, OwnerReason::OwnerLeft))
+        );
         assert_eq!(owner.owner(), None);
         let due = left + GONE_OWNER_WAIT;
         assert_eq!(
@@ -411,7 +491,7 @@ mod tests {
     fn a_desktop_owner_leaving_hands_nothing_over() {
         let mut owner = owned_by(Some(DESKTOP));
 
-        owner.left(DESKTOP, ViewerKind::Desktop);
+        let _ = owner.left(DESKTOP, ViewerKind::Desktop);
 
         assert_eq!(owner.owner(), None);
         assert_eq!(
@@ -424,12 +504,19 @@ mod tests {
     fn a_viewer_taking_the_size_within_the_wait_cancels_the_hand_over() {
         let takes: [fn(&mut SizeOwner); 4] = [
             |owner| {
-                let _ = owner.take(BROWSER, ViewerKind::Browser, Some(size(46, 30)));
+                let _ = owner.take(
+                    BROWSER,
+                    ViewerKind::Browser,
+                    Some(size(46, 30)),
+                    OwnerReason::PageAsked,
+                );
             },
             |owner| {
-                let _ = owner.take(OTHER_DESKTOP, ViewerKind::Desktop, None);
+                let _ = owner.take(OTHER_DESKTOP, ViewerKind::Desktop, None, OwnerReason::Typed);
             },
-            |owner| owner.desktop_joined(OTHER_DESKTOP),
+            |owner| {
+                let _ = owner.desktop_joined(OTHER_DESKTOP);
+            },
             |owner| {
                 let _ = owner.browser_input(BROWSER, false);
             },
@@ -437,7 +524,7 @@ mod tests {
         for (index, take) in takes.into_iter().enumerate() {
             let mut owner = browser_owner_after_desktop();
             let left = Instant::now();
-            owner.left(BROWSER, ViewerKind::Browser);
+            let _ = owner.left(BROWSER, ViewerKind::Browser);
             let _ = owner.review_gone_owner(left, &[DESKTOP]);
 
             take(&mut owner);
@@ -454,10 +541,15 @@ mod tests {
     fn a_new_browser_owner_giving_the_size_up_hands_it_over_at_once_within_the_wait() {
         let mut owner = browser_owner_after_desktop();
         let left = Instant::now();
-        owner.left(BROWSER, ViewerKind::Browser);
+        let _ = owner.left(BROWSER, ViewerKind::Browser);
         let _ = owner.review_gone_owner(left, &[DESKTOP]);
         let other_browser = ViewerId(4);
-        let _ = owner.take(other_browser, ViewerKind::Browser, Some(size(46, 30)));
+        let _ = owner.take(
+            other_browser,
+            ViewerKind::Browser,
+            Some(size(46, 30)),
+            OwnerReason::PageAsked,
+        );
 
         let _ = owner.browser_gave_up(other_browser);
 
@@ -512,11 +604,11 @@ mod tests {
         let mut owner = SizeOwner::launched();
         assert_eq!(owner.last_desktop, Some(LAUNCHING));
 
-        let _ = owner.take(DESKTOP, ViewerKind::Desktop, None);
-        let _ = owner.take(BROWSER, ViewerKind::Browser, None);
+        let _ = owner.take(DESKTOP, ViewerKind::Desktop, None, OwnerReason::Typed);
+        let _ = owner.take(BROWSER, ViewerKind::Browser, None, OwnerReason::PageAsked);
         assert_eq!(owner.last_desktop, Some(DESKTOP));
-        owner.left(BROWSER, ViewerKind::Browser);
-        owner.desktop_joined(OTHER_DESKTOP);
+        let _ = owner.left(BROWSER, ViewerKind::Browser);
+        let _ = owner.desktop_joined(OTHER_DESKTOP);
         assert_eq!(owner.last_desktop, Some(OTHER_DESKTOP));
     }
 
