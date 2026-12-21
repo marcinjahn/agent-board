@@ -237,6 +237,9 @@
     border-color: transparent;
     font-size: 13px;
   }
+  .tabs > .btn {
+    flex: none;
+  }
   .dot {
     flex: none;
     width: 8px;
@@ -1962,7 +1965,8 @@
 
     function rememberFocus() {
       var a = document.activeElement;
-      if (!a || !($("app").contains(a) || $("session").contains(a))) return null;
+      if (!a || !($("app").contains(a) || $("session").contains(a) || a === startButton))
+        return null;
       var row = a.closest("[data-item]");
       return { id: a.id, row: row ? row.id : "" };
     }
@@ -1989,7 +1993,6 @@
       var head = $("session");
       var app = $("app");
       var session = S.phase === "ready" ? currentSession() : null;
-      $("start-bar").hidden = S.phase !== "ready";
       var shown =
         session && !session.unreadable
           ? PageLayout.views({ wide: S.wide, state: controlState(session), view: S.view })
@@ -2330,11 +2333,31 @@
       showCompact(compact);
       var parts = S.parts;
       $("tabs").hidden = !parts.tabs || !tabsWanted();
+      placeStartButton(parts.start);
       $("session").classList.toggle("line", parts.header === "line");
       if (parts.header === "none") $("session").hidden = true;
       $("compact-bar").hidden = !parts.bar;
       $("message-box").hidden = !parts.messageBox;
       $("key-row").hidden = !parts.keyRow;
+    }
+
+    /* Held rather than looked up by its id: renderTabs() takes it out of the document for a
+       moment while it is in the tab strip. */
+    var startButton = $("start-open");
+
+    /* Puts the start button where `place` says: its own bar above the tab strip, the end of the
+       strip when the strip is shown, or nowhere, which also closes an open start panel. The one
+       element moves, so its listener and its state go with it. renderTabs() empties the strip, so
+       this runs after it. */
+    function placeStartButton(place) {
+      var bar = $("start-bar");
+      var tabs = $("tabs");
+      var ready = S.phase === "ready";
+      var inStrip = ready && place === "tabs" && !tabs.hidden;
+      var home = inStrip ? tabs : bar;
+      if (home.lastElementChild !== startButton) home.append(startButton);
+      bar.hidden = !ready || inStrip || place === "none";
+      if (place === "none" && S.start.open) dismissStartPanel();
     }
 
     function controlLive() {
@@ -4668,7 +4691,7 @@
     function showStartPanel(open) {
       S.start.open = open;
       S.start.generation += 1;
-      $("start-open").setAttribute("aria-expanded", open ? "true" : "false");
+      startButton.setAttribute("aria-expanded", open ? "true" : "false");
       $("start-panel").hidden = !open;
     }
 
@@ -4702,10 +4725,14 @@
     }
 
     function closeStartPanel() {
+      dismissStartPanel();
+      startButton.focus();
+    }
+
+    function dismissStartPanel() {
       clearTimeout(S.start.timer);
       showStartPanel(false);
       $("start-panel").replaceChildren();
-      $("start-open").focus();
     }
 
     function startCloseButton() {
@@ -5169,13 +5196,16 @@
       document.fonts.ready.then(updateLayout);
       document.fonts.addEventListener("loadingdone", updateLayout);
     }
-    var halfPlace = new ResizeObserver(function () {
-      if (placeTerminalHalf()) rescaleTerminalSoon();
+    /* What sits above the terminal moves it: side by side the half is placed again, and in one
+       view the frame's place in the page changes the room. */
+    var aboveTerminal = new ResizeObserver(function () {
+      placeTerminalHalf();
+      rescaleTerminalSoon();
     });
     [$("tabs"), $("start-bar"), $("start-panel")].forEach(function (el) {
-      halfPlace.observe(el);
+      aboveTerminal.observe(el);
     });
-    $("start-open").addEventListener("click", toggleStartPanel);
+    startButton.addEventListener("click", toggleStartPanel);
     /* A mouse wheel turns the overflowing strip sideways; a sideways gesture is left alone. */
     $("tabs").addEventListener(
       "wheel",

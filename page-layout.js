@@ -100,7 +100,12 @@
      one-line header and the Decisions view the full one and no message box. Without a fine pointer
      the Decisions view is unchanged, and the Control view drops the tab strip and the header for a
      compact bar and a key row; while the on-screen keyboard is open the bar goes and the message
-     box stays only while it is the focused field. */
+     box stays only while it is the focused field.
+     `start` says where the button that starts a new session goes: "bar", its own row above the
+     tab strip; "tabs", the end of the tab strip, so that it costs the terminal no row; "none",
+     nowhere. With a fine pointer it is in the strip while a terminal is on screen (side by side or
+     the Control view) and in the bar otherwise; without one the Decisions view has the bar and the
+     compact Control view no button. */
   function controlParts(input) {
     if (input.finePointer) {
       var control = input.view === "control";
@@ -111,6 +116,7 @@
         keyRow: false,
         messageBox: input.wide || control,
         messageGrows: "focus-or-text",
+        start: input.wide || control ? "tabs" : "bar",
       };
     }
     if (input.view === "decisions") {
@@ -121,6 +127,7 @@
         keyRow: false,
         messageBox: false,
         messageGrows: "focus",
+        start: "bar",
       };
     }
     return {
@@ -130,6 +137,7 @@
       keyRow: true,
       messageBox: !input.keyboardOpen || input.messageFocused,
       messageGrows: "focus",
+      start: "none",
     };
   }
 

@@ -302,6 +302,7 @@ const FINE_PARTS = {
   keyRow: false,
   messageBox: true,
   messageGrows: "focus-or-text",
+  start: "tabs",
 };
 
 test("with a fine pointer side by side, the header stays full and the message box shows in either view", function () {
@@ -331,6 +332,7 @@ test("with a fine pointer below the side-by-side width, the Control view has a o
     keyRow: false,
     messageBox: true,
     messageGrows: "focus-or-text",
+    start: "tabs",
   });
 });
 
@@ -342,6 +344,7 @@ test("with a fine pointer below the side-by-side width, the Decisions view has t
     keyRow: false,
     messageBox: false,
     messageGrows: "focus-or-text",
+    start: "bar",
   });
 });
 
@@ -366,6 +369,7 @@ test("without a fine pointer, the Decisions view is unchanged whatever the windo
         keyRow: false,
         messageBox: false,
         messageGrows: "focus",
+        start: "bar",
       },
       "wide " + wideWindow,
     );
@@ -395,6 +399,7 @@ test("without a fine pointer, the Control view is compact with a bar, a key row 
         keyRow: true,
         messageBox: true,
         messageGrows: "focus",
+        start: "none",
       },
       "wide " + wideWindow,
     );
@@ -418,6 +423,7 @@ test("without a fine pointer, an open keyboard with the terminal focused drops t
         keyRow: true,
         messageBox: false,
         messageGrows: "focus",
+        start: "none",
       },
       "wide " + wideWindow,
     );
@@ -439,6 +445,7 @@ test("without a fine pointer, an open keyboard with the message box focused drop
       keyRow: true,
       messageBox: true,
       messageGrows: "focus",
+      start: "none",
     },
   );
 });
@@ -448,6 +455,33 @@ test("without a fine pointer, a focused message box changes nothing while the ke
     parts({ finePointer: false, view: "control", messageFocused: true }),
     parts({ finePointer: false, view: "control" }),
   );
+});
+
+test("the start button is in the tab strip while a terminal is on screen at a desk, in the bar in the Decisions view, and absent from the compact Control view", function () {
+  const cases = [
+    [true, true, "control", "tabs"],
+    [true, true, "decisions", "tabs"],
+    [true, false, "control", "tabs"],
+    [true, false, "decisions", "bar"],
+    [false, false, "control", "none"],
+    [false, true, "control", "none"],
+    [false, false, "decisions", "bar"],
+    [false, true, "decisions", "bar"],
+  ];
+  for (const [finePointer, wideWindow, view, start] of cases) {
+    for (const keyboardOpen of [false, true]) {
+      assert.strictEqual(
+        parts({
+          finePointer: finePointer,
+          wide: wideWindow,
+          view: view,
+          keyboardOpen: keyboardOpen,
+        }).start,
+        start,
+        [finePointer, wideWindow, view, keyboardOpen].join(" "),
+      );
+    }
+  }
 });
 
 function keyboard(changes) {

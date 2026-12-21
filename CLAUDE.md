@@ -74,7 +74,8 @@ package, no `npm install`); CI runs it in the `page` job.
 - `page-layout.js` (global `PageLayout`) holds the page's layout rules: the window width at which the
   side-by-side layout applies, the choice of what to show for a session, which parts of the page
   surround the terminal (`controlParts()`: tab strip, header, compact bar, key row, message box, by
-  pointer and view), whether the on-screen keyboard is open, and the recognition of the Alt+` chord. The page loads it before its own script, and the server sends it at `/page-layout.js`
+  pointer and view, and where the start button goes: its own bar, the end of the tab strip, or
+  nowhere), whether the on-screen keyboard is open, and the recognition of the Alt+` chord. The page loads it before its own script, and the server sends it at `/page-layout.js`
   with `no-store` through `fixed_page`, like `terminal-size.js`. The side-by-side layout's CSS is
   keyed on the `side-by-side` class of `.wrap`. The terminal half is fixed, so `terminalRoom()`
   measures it from the window, not from the page's flow.
