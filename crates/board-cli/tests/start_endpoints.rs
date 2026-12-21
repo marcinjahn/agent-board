@@ -14,8 +14,8 @@ use std::path::Path;
 use board_desktop::umbriel::test_support::powered_off;
 use common::Board;
 use pty::{
-    Desktop, PATIENCE, SECOND_OUTPUT, Spawning, Starting, WindowOpening, canonical, path_arg,
-    wait_until,
+    Desktop, FIRST_OUTPUT, PATIENCE, SECOND_OUTPUT, Spawning, Starting, WindowOpening, canonical,
+    path_arg, wait_until,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -28,6 +28,8 @@ const CAGE_MODES: [&str; 6] = [
     "dont-ask",
     "bypass",
 ];
+const START_NOTICE: &str = "the monitors are powered off, so the session's window will get no \
+    workspace of its own; it will appear on the workspace a monitor shows when the monitors come on";
 const SESSION_ID: &str = "00000001-5c3e-4f71-a8d2-6e4b0c9f1a35";
 
 /// What `claude` does in a started session: it waits for the test to open the gate, then reports
@@ -89,6 +91,20 @@ mod start_signal {
         assert_eq!(signal["startNotice"], Value::Null, "{signal}");
     }
 
+    /// What the start information says when the window manager cannot say what a start would be.
+    fn assert_unavailable_for_the_window_manager(starting: &Starting, reason: &str) {
+        let signal = signal(&starting.board);
+
+        assert_eq!(signal["available"], false, "{signal}");
+        assert_eq!(signal["reason"], reason, "{signal}");
+        assert_eq!(signal["windowManager"], "umbriel", "{signal}");
+        assert_eq!(signal["startNotice"], Value::Null, "{signal}");
+    }
+
+    fn umbriel_program(desktop: &Desktop) -> String {
+        path_arg(&desktop.stand_ins().join("umbriel")).to_owned()
+    }
+
     #[test]
     fn the_stand_in_desktop_can_start_sessions_and_the_page_gets_what_it_offers() {
         let starting = Starting::new(&[("SESSION_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
@@ -115,6 +131,120 @@ mod start_signal {
         let starting = Starting::new(&[]);
 
         assert_eq!(signal(&starting.board)["sessionOutput"], Value::Null);
+    }
+
+    #[test]
+    fn an_ordinary_desktop_offers_a_start_with_no_notice() {
+        let starting = Starting::new(&[]);
+
+        let signal = signal(&starting.board);
+
+        assert_eq!(signal["available"], true, "{signal}");
+        assert_eq!(signal["reason"], Value::Null, "{signal}");
+        assert_eq!(signal["startNotice"], Value::Null, "{signal}");
+    }
+
+    #[test]
+    fn powered_off_monitors_give_a_notice_and_the_board_only_asks_questions() {
+        let starting = Starting::on(Desktop::powered_off_as_recorded(), &[]);
+        let desktop = &starting.desktop;
+        let (outputs, workspaces, windows) =
+            (desktop.outputs(), desktop.workspaces(), desktop.windows());
+
+        let signal = signal(&starting.board);
+
+        assert_eq!(signal["available"], true, "{signal}");
+        assert_eq!(signal["reason"], Value::Null, "{signal}");
+        assert_eq!(signal["windowManager"], "umbriel", "{signal}");
+        assert_eq!(signal["startNotice"], START_NOTICE, "{signal}");
+        assert_eq!(desktop.umbriel_requests(), Vec::<Vec<String>>::new());
+        assert!(
+            desktop
+                .umbriel_calls()
+                .iter()
+                .any(|call| call.words.first().map(String::as_str) == Some("outputs"))
+        );
+        assert_eq!(desktop.outputs(), outputs);
+        assert_eq!(desktop.workspaces(), workspaces);
+        assert_eq!(desktop.windows(), windows);
+    }
+
+    #[test]
+    fn one_dark_monitor_beside_a_lit_one_gives_no_notice() {
+        let starting = Starting::new(&[]);
+        starting.desktop.add_output(SECOND_OUTPUT);
+        starting
+            .desktop
+            .set_output_powered(SECOND_OUTPUT, Some(false));
+
+        let signal = signal(&starting.board);
+
+        assert_eq!(signal["available"], true, "{signal}");
+        assert_eq!(signal["startNotice"], Value::Null, "{signal}");
+    }
+
+    #[test]
+    fn outputs_that_do_not_say_whether_they_are_powered_give_no_notice() {
+        let starting = Starting::new(&[]);
+        starting.desktop.add_output(SECOND_OUTPUT);
+        for output in [FIRST_OUTPUT, SECOND_OUTPUT] {
+            starting.desktop.set_output_powered(output, None);
+        }
+
+        let signal = signal(&starting.board);
+
+        assert_eq!(signal["available"], true, "{signal}");
+        assert_eq!(signal["startNotice"], Value::Null, "{signal}");
+    }
+
+    #[test]
+    fn nothing_is_available_when_the_window_manager_refuses_the_outputs() {
+        let starting = Starting::new(&[]);
+        starting
+            .desktop
+            .fail_umbriel("outputs", 1, "error: no outputs");
+
+        assert_unavailable_for_the_window_manager(
+            &starting,
+            &format!(
+                "the window manager refused `{} outputs --json`: error: no outputs",
+                umbriel_program(&starting.desktop)
+            ),
+        );
+    }
+
+    #[test]
+    fn nothing_is_available_when_the_compositor_cannot_be_reached() {
+        let words = "error: cannot connect to umbriel socket (is the compositor running?)";
+        let starting = Starting::new(&[]);
+        starting.desktop.fail_umbriel("outputs", 1, words);
+
+        assert_unavailable_for_the_window_manager(
+            &starting,
+            &format!("the window manager cannot be reached: {words}"),
+        );
+    }
+
+    #[test]
+    fn nothing_is_available_when_the_window_manager_does_not_answer_with_a_list() {
+        let starting = Starting::new(&[]);
+        starting.desktop.garble_umbriel("outputs");
+
+        let signal = signal(&starting.board);
+
+        assert_eq!(signal["available"], false, "{signal}");
+        assert_eq!(signal["windowManager"], "umbriel", "{signal}");
+        assert_eq!(signal["startNotice"], Value::Null, "{signal}");
+        let prefix = format!(
+            "the window manager does not answer: `{} outputs --json` did not print JSON",
+            umbriel_program(&starting.desktop)
+        );
+        assert!(
+            signal["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.starts_with(&prefix)),
+            "{signal}"
+        );
     }
 
     #[test]

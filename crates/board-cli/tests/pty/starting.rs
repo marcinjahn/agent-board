@@ -39,7 +39,11 @@ pub struct Starting {
 
 impl Starting {
     pub fn new(settings: &[(&str, &str)]) -> Self {
-        let desktop = Desktop::new();
+        Self::on(Desktop::new(), settings)
+    }
+
+    /// Like [`Starting::new`], on `desktop`.
+    pub fn on(desktop: Desktop, settings: &[(&str, &str)]) -> Self {
         let projects = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a projects directory");
         let work = projects.path().join("work");
         fs::create_dir(&work).expect("the work root");
