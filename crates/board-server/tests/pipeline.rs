@@ -198,6 +198,14 @@ async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository(
     );
     assert_eq!(layout.body, repository_file("page-layout.js"));
 
+    let follow = board.get("/session-follow.js").await;
+    assert_eq!(follow.status, StatusCode::OK);
+    assert_eq!(
+        follow.headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(follow.body, repository_file("session-follow.js"));
+
     let script = board.get("/deploy-hub.user.js").await;
     assert_eq!(script.status, StatusCode::OK);
     assert_eq!(
@@ -393,6 +401,10 @@ async fn every_reply_says_not_to_cache_it() {
             .unwrap(),
         board
             .request(Method::GET, "/page-layout.js")
+            .body(Body::empty())
+            .unwrap(),
+        board
+            .request(Method::GET, "/session-follow.js")
             .body(Body::empty())
             .unwrap(),
         board

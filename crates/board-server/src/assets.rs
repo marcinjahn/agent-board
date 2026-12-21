@@ -1,5 +1,5 @@
-//! The page, its terminal queue and size scripts, the userscript, the icons, the terminal emulator and the symbols
-//! font, which the server serves from the repository root.
+//! The page, its terminal queue, size, layout and session-follow scripts, the userscript, the icons, the terminal
+//! emulator and the symbols font, which the server serves from the repository root.
 
 use std::borrow::Cow;
 
@@ -16,6 +16,7 @@ use crate::error::Error;
 #[include = "terminal-queue.js"]
 #[include = "terminal-size.js"]
 #[include = "page-layout.js"]
+#[include = "session-follow.js"]
 #[include = "icons/favicon.svg"]
 #[include = "icons/favicon-badge.svg"]
 #[include = "icons/favicon.ico"]
@@ -30,6 +31,7 @@ pub(crate) const USERSCRIPT: &str = "deploy-hub.user.js";
 pub(crate) const TERMINAL_QUEUE: &str = "terminal-queue.js";
 pub(crate) const TERMINAL_SIZE: &str = "terminal-size.js";
 pub(crate) const PAGE_LAYOUT: &str = "page-layout.js";
+pub(crate) const SESSION_FOLLOW: &str = "session-follow.js";
 pub(crate) const FAVICON: &str = "icons/favicon.svg";
 pub(crate) const FAVICON_BADGE: &str = "icons/favicon-badge.svg";
 pub(crate) const FAVICON_ICO: &str = "icons/favicon.ico";
