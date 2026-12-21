@@ -350,12 +350,12 @@ TEXT=$'caf\303\251 and ünï'
         #[test]
         fn the_environment_is_what_systemctl_prints_for_the_user_manager() {
             let directory = TempDir::new().expect("temporary directory");
+            // `printf`, because dash's `echo` would turn the `\n` into a newline.
             let systemctl = script(
                 directory.path(),
                 "systemctl",
                 r#"[ "$*" = "--user show-environment" ] || exit 2
-echo "WAYLAND_DISPLAY=wayland-1"
-echo "WORD=\$'a\nb'""#,
+printf '%s\n' "WAYLAND_DISPLAY=wayland-1" "WORD=\$'a\\nb'""#,
                 0o755,
             );
 

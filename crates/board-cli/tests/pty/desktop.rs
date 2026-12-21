@@ -1052,7 +1052,7 @@ fn write_stand_ins(sandbox: &Sandbox, files: &Path) {
              files={files}\n\
              printf '%s\\0' \"$#\" \"$@\" >>\"$files/{SYSTEMCTL_LOG}\"\n\
              if [ \"$#\" -ne 2 ] || [ \"$1\" != --user ] || [ \"$2\" != show-environment ]; then\n\
-               echo \"systemctl stand-in: not supported: $*\" >&2\n\
+               printf '%s\\n' \"systemctl stand-in: not supported: $*\" >&2\n\
                exit 1\n\
              fi\n\
              if [ -f \"$files/{SYSTEMCTL_FAILURE}.status\" ]; then\n\
@@ -1107,16 +1107,16 @@ fn write_stand_ins(sandbox: &Sandbox, files: &Path) {
                          previous=$word\n\
                        done\n\
                        if ! /bin/grep -qF \"\\\"name\\\":\\\"$output\\\"\" \"$files/outputs.json\"; then\n\
-                         echo \"error: unknown output: $output\" >&2; status=1\n\
+                         printf '%s\\n' \"error: unknown output: $output\" >&2; status=1\n\
                        fi ;;\n\
                      window-focus)\n\
                        if ! /bin/grep -qF \"\\\"id\\\":\\\"$3\\\"\" \"$files/windows.json\"; then\n\
-                         echo \"error: unknown window: $3\" >&2; status=1\n\
+                         printf '%s\\n' \"error: unknown window: $3\" >&2; status=1\n\
                        fi ;;\n\
                      spawn) ;;\n\
-                     *) echo \"error: unknown request: $2\" >&2; status=1 ;;\n\
+                     *) printf '%s\\n' \"error: unknown request: $2\" >&2; status=1 ;;\n\
                    esac ;;\n\
-                 *) echo \"error: unknown command: $1\" >&2; status=1 ;;\n\
+                 *) printf '%s\\n' \"error: unknown command: $1\" >&2; status=1 ;;\n\
                esac\n\
              fi\n\
              printf '%s\\0' \"$status\" \"$#\" \"$@\" >>\"$files/{UMBRIEL_LOG}\"\n\

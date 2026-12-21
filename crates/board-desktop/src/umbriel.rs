@@ -330,9 +330,9 @@ pub mod test_support {
                 &script,
                 "#!/bin/sh\n\
                  dir=$(dirname \"$0\")\n\
-                 echo \"$*\" >>\"$dir/calls\"\n\
+                 printf '%s\\n' \"$*\" >>\"$dir/calls\"\n\
                  for word in \"$@\"; do printf '[%s]' \"$word\"; done >>\"$dir/words\"\n\
-                 echo >>\"$dir/words\"\n\
+                 printf '\\n' >>\"$dir/words\"\n\
                  [ -f \"$dir/$1.fail\" ] && exit 3\n\
                  if [ -f \"$dir/$1.later\" ] && [ -f \"$dir/$1.asked\" ]; then\n\
                  cat \"$dir/$1.later\"\n\
