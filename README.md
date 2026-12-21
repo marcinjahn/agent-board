@@ -560,8 +560,11 @@ The instruction tells the session to:
 The command contacts nothing and never starts the board service. It prints nothing, and succeeds,
 for input that is empty, over 1 MiB, not JSON or without a valid `session_id`. With the binary
 missing, or an earlier binary that does not know `instruction`, the hook prints nothing and
-succeeds. Headless runs (`claude -p`) run the hook and get the instruction as well, because the hook
-cannot tell them apart from interactive sessions.
+succeeds. Headless runs (`claude -p`) are skipped: Claude Code sets `CLAUDE_CODE_ENTRYPOINT=sdk-cli`
+for them, and with that value the command prints nothing, so such a run is given no instruction and
+creates no tab. Any other value, or no value, gets the instruction. The variable is undocumented; if
+a later Claude Code drops or renames it, headless runs are given the instruction, and create a tab,
+again until the check in the `instruction` subcommand is updated. Nothing else breaks.
 
 You see nothing of it in the terminal: no hook text and no "hook success" line appear at a start, a
 `/clear` or a compaction. What you do see is the session's `sb session` call, like any tool call.

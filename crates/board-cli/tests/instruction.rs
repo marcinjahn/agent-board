@@ -1,5 +1,7 @@
-//! The `instruction` hook: it prints the board instruction for a valid session, and otherwise
-//! prints nothing, exits successfully and never starts the board server.
+//! The `instruction` hook: it prints the board instruction for a valid session that is not a
+//! headless run, and otherwise prints nothing, exits successfully and never starts the board
+//! server. The test board hands the binary no environment of the test run, so a
+//! `CLAUDE_CODE_ENTRYPOINT` of the run that runs the tests never reaches it.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -10,6 +12,7 @@ use serde_json::{Value, json};
 
 const SID: &str = "7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f";
 const CAGE: [(&str, &str); 2] = [("AGENT_CAGE", "1"), ("AGENT_CAGE_HOST_PID", "4242")];
+const HEADLESS: [(&str, &str); 1] = [("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")];
 
 /// The instruction with `{sid}` and `{sb}` in place of the session id and the launcher.
 const INSTRUCTION: &str = r#"Session board: the user keeps a board for every Claude Code session they run, a local web page showing what each session is doing and what the user owes it. This session's id is `{sid}`; the board helper is `{sb}` (`sb` below). The `board` skill is the full guide.
@@ -130,4 +133,61 @@ fn arguments_are_ignored() {
     assert_instructed(&board, &output);
     assert_eq!(board.systemctl_calls(), Vec::<String>::new());
     assert!(!board.answers());
+}
+
+#[test]
+fn a_headless_run_is_given_nothing() {
+    let board = Board::without_service();
+
+    for source in ["startup", "resume", "clear", "compact"] {
+        let output = instruction(&board, &input(source), &HEADLESS);
+
+        assert_eq!(output, Output::of(0, ""), "{source}");
+    }
+}
+
+#[test]
+fn an_interactive_run_is_given_the_instruction() {
+    let board = Board::without_service();
+
+    let output = instruction(
+        &board,
+        &input("startup"),
+        &[("CLAUDE_CODE_ENTRYPOINT", "cli")],
+    );
+
+    assert_instructed(&board, &output);
+}
+
+#[test]
+fn a_run_of_an_unknown_kind_is_given_the_instruction() {
+    let board = Board::without_service();
+
+    for entrypoint in ["", "SDK-CLI", "sdk-cli ", "sdk-ts", "mcp"] {
+        let output = instruction(
+            &board,
+            &input("startup"),
+            &[("CLAUDE_CODE_ENTRYPOINT", entrypoint)],
+        );
+
+        assert_instructed(&board, &output);
+    }
+}
+
+#[test]
+fn a_run_without_the_variable_is_given_the_instruction() {
+    let board = Board::without_service();
+
+    let output = instruction(&board, &input("startup"), &[]);
+
+    assert_instructed(&board, &output);
+}
+
+#[test]
+fn a_headless_run_in_a_cage_is_given_nothing() {
+    let board = Board::without_service();
+
+    let output = instruction(&board, &input("startup"), &[CAGE[0], CAGE[1], HEADLESS[0]]);
+
+    assert_eq!(output, Output::of(0, ""));
 }

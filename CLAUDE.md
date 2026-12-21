@@ -5,7 +5,9 @@ This file is for agents changing the board's code. To use the board, read `SKILL
 Every session is given the board instruction by `session-board instruction`, which the install step
 registers as a SessionStart hook. Its text is a string constant in that subcommand's Rust module
 and nowhere else, and `SKILL.md` must agree with it. Its tests never run real `claude` and use the
-test harness's temporary home, state and port.
+test harness's temporary home, state and port. Headless runs (`claude -p`) are skipped by the
+undocumented `CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or renames it, they get
+the instruction again until the check in that module is updated; nothing breaks.
 
 ## The live board
 

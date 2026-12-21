@@ -22,23 +22,31 @@ const INSTRUCTION: &str = r#"Session board: the user keeps a board for every Cla
 - Only this main session writes to the board. Subagents, forks included, never write to it.
 - The board has no authentication: never put secrets, tokens or passwords on it."#;
 
+/// The environment variable in which Claude Code names how it was started.
+const ENTRYPOINT_VAR: &str = "CLAUDE_CODE_ENTRYPOINT";
+
+/// The value of [`ENTRYPOINT_VAR`] under `claude -p`, which is a headless run.
+const HEADLESS_ENTRYPOINT: &str = "sdk-cli";
+
 /// Prints the board instruction for the session the hook input is about, in the form a
 /// `SessionStart` hook adds to the session's context.
 ///
 /// A hook must not disturb its session: this prints nothing, never contacts the board server or
 /// its service and exits successfully whatever goes wrong.
 pub fn run() -> ExitCode {
-    if let Some(output) = output() {
+    let entrypoint = std::env::var(ENTRYPOINT_VAR).ok();
+    if let Some(output) = output(entrypoint.as_deref()) {
         // A closed standard output leaves the session without the note, nothing more.
         let _ = io::stdout().lock().write_all(output.as_bytes());
     }
     ExitCode::SUCCESS
 }
 
-/// The steps of [`run`], each of which gives up silently by returning `None`.
-fn output() -> Option<String> {
+/// The steps of [`run`] for a run started as `entrypoint`, each of which gives up silently by
+/// returning `None`.
+fn output(entrypoint: Option<&str>) -> Option<String> {
     let sid = read_valid_session_id(io::stdin().lock())?;
-    if !gets_instruction() {
+    if !gets_instruction(entrypoint) {
         return None;
     }
     let launcher = Checkout::from_current_exe()
@@ -50,10 +58,13 @@ fn output() -> Option<String> {
     Some(hook_output(&filled(&sid, &launcher)))
 }
 
-/// Whether this run of Claude Code is given the instruction. Every run is: nothing documented
-/// tells a headless run from an interactive one.
-fn gets_instruction() -> bool {
-    true
+/// Whether a run of Claude Code started as `entrypoint` is given the instruction: every run is
+/// except a headless one (`claude -p`), which has no user to owe anything to.
+///
+/// The variable is not documented. Should a later Claude Code drop or rename it, headless runs
+/// are given the instruction again and nothing else breaks.
+fn gets_instruction(entrypoint: Option<&str>) -> bool {
+    entrypoint != Some(HEADLESS_ENTRYPOINT)
 }
 
 /// The instruction for session `sid`, which tells it to call `launcher`. The launcher is filled
@@ -80,8 +91,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_run_gets_the_instruction() {
-        assert!(gets_instruction());
+    fn a_headless_run_gets_no_instruction() {
+        assert!(!gets_instruction(Some("sdk-cli")));
+    }
+
+    #[test]
+    fn any_other_run_gets_the_instruction() {
+        assert!(gets_instruction(Some("cli")));
+        assert!(gets_instruction(Some("something-new")));
+        assert!(gets_instruction(Some("")));
+        assert!(gets_instruction(None));
     }
 
     #[test]
