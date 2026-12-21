@@ -94,7 +94,8 @@ running, and the SessionStart and SessionEnd hooks in `~/.claude/settings.json` 
 running also has a tab when the board was never turned on in it: `sb register` links it to the
 session host it runs under, which starts its lifeline. When `/clear` or resuming moves the link to a
 new session id, the old id stops being live; its board is deleted if it holds nothing but the link,
-otherwise it stays, with its title and items, as an ended session. A session not started with
+otherwise it stays, with its title and items, as an ended session. A page that has the old id open
+follows the session to the new one. A session not started with
 `session-board launch` is not linked and stays off the page until the board is turned on in it; a
 `claude` the session runs itself (for example `claude -p`) gets no tab unless the board is turned on
 in it. For a controllable session the user can switch the tab to the Control view (address

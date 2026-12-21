@@ -17,6 +17,8 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `page-layout.js`: the page's layout rules (the window width at which the Decisions view and the
   Control view sit side by side, what to show for a session, and the recognition of the Alt+`
   chord), served and loaded the same way.
+- `session-follow.js`: the page's rule for following a session to its new id after `/clear` or a
+  resume (when to go, where to, and when to wait), served and loaded the same way.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
 - `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
   `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
@@ -45,8 +47,8 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
   starts the board with `bin/session-board serve`. Every board test is in Rust, except the page's.
 - `tests/page/`: the Node tests of page logic that lives outside `board.html` (`terminal-queue.test.js`
-  runs against the vendored xterm.js itself; `terminal-size.test.js` and `page-layout.test.js` test
-  the two other scripts).
+  runs against the vendored xterm.js itself; `terminal-size.test.js`, `page-layout.test.js` and
+  `session-follow.test.js` test the three other scripts).
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -443,6 +445,35 @@ everything it holds, so no leftover "Untitled session" tab stays. Only the board
 session host's link is released; every other session is untouched. Every report that links comes from
 a session's own program, so the session id that loses the link is always released.
 
+A `sid` whose link was moved is `moved`: the link it held is now held by another `sid`, and the server
+remembers which. It keeps "old `sid` to new `sid`" in memory for an hour. Remembering a move to a `sid`
+drops what was remembered as moved away from it, so going back to an earlier id leaves no circle, and
+a restart of the server forgets every move. `GET /api/board` gives them as a top-level `moved`, an
+object from old `sid` to new `sid` (`{}` when there is none), beside `sessions` and `unreadable`. A
+move is not a link: the link is in the board file, and `moved` decides nothing but where a page looks.
+
+An open page follows the move. At every board poll, on load and when the address changes, a page
+whose wanted `sid` (the one in the address, or else the one on screen) is gone from the board goes to
+the `sid` that `moved` leads to. A page whose wanted board was kept without the link (shown as ended)
+follows only if its terminal was on screen (the Control view, or the terminal half of the
+side-by-side layout) or the address has the Control form (`#<sid>/control`); a page showing only the
+Decisions view of a kept board stays there, and that board stays reachable under its own address and
+among the ended sessions. The page follows a chain of moves and stops at a circle, at a `sid` that is
+not on the board and after 10 steps. It rewrites the address in the same form, carries the remembered
+view over to the new `sid` and leaves tabs that are not on screen alone. A page that was asleep for
+more than an hour, or was open across a restart of the server, finds no move and falls back as it
+always did: to the session on screen, then to the first live one, or it shows the kept board.
+
+Claude Code ends the old session before it starts the new one, so for a moment the old `sid` is not
+live and has no move yet. While the page's terminal connection for it is open and the server has not
+said over it that the session ended, the page holds the terminal for up to two polls (about 4
+seconds) instead of showing the session as ended. A session that really ended is shown as ended at
+once when its session host says so, otherwise after those two polls at the latest.
+
+A follow closes the old terminal connection without `release` and opens the new one, which takes the
+size within the session host's wait, so the program and the terminal at the desk see no change of the
+session size. Every other way of closing a terminal still sends `release`.
+
 A nested run is a `claude` started by a process of a running session, such as a `claude -p` run from
 the session's Bash tool. It never takes the link. On the host the server decides: a report whose
 nearest `claude` runs under the session host's program, not as that program, is answered as not
@@ -575,7 +606,9 @@ The address says which view is open: `#<sid>` is the Decisions view and `#<sid>/
 view, so a link to either can be shared or bookmarked. The page remembers the choice per session in
 the browser, so a tab you open (by clicking it, with `h` and `l`, or from a notification) comes up in
 the view you last used there; an address with a fragment always wins. The Decisions view is the
-default. In the side-by-side layout both addresses show both views.
+default. When a session's link moves to a new `sid` (after `/clear` or a resume), the page follows it
+and rewrites the address to the new `sid` in the same form, `#<new sid>/control` included (see [Linking
+to the board](#linking-to-the-board)). In the side-by-side layout both addresses show both views.
 
 - **A session that is not controllable** has no terminal. The Control view says so: only sessions
   started with `session-board launch` can be watched and typed into (see [Sessions you can leave and
@@ -664,7 +697,8 @@ a time with the switch, and the Decisions view keeps its 760 px column.
   side-by-side width, with no switch and no empty half. Below that width it keeps its Control view
   with the hint.
 - **The address** is not rewritten in the side-by-side layout, and neither is the remembered view:
-  `#<sid>` and `#<sid>/control` both show both views. When the window becomes narrow, the page shows
+  `#<sid>` and `#<sid>/control` both show both views. The one exception is following a session to its
+  new `sid` after `/clear` or a resume, which rewrites the address to the new `sid` in the same form. When the window becomes narrow, the page shows
   the view that the address (or, without one, the remembered view) names.
 - **Keys:** the page's shortcuts work while the focus is outside the terminal, and what you type
   reaches the session only while the terminal has the focus. In this layout `i` moves the focus into
@@ -757,15 +791,15 @@ with it. Go back to the previous Rust release instead.
 
 ```sh
 cargo nextest run --workspace
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js
 ```
 
 Every Rust test runs its own server on a free port with a temporary state directory and home, so none
 touches a running board. No test runs the real `systemctl`; they use a stand-in service named
 `board-test.service`.
 
-The Node tests run the page's terminal queue (against the vendored xterm.js), its terminal size rules
-and its layout rules, with no server and no browser; they need Node and nothing installed.
+The Node tests run the page's terminal queue (against the vendored xterm.js), its terminal size rules,
+its layout rules and its rule for following a moved session, with no server and no browser; they need Node and nothing installed.
 
 ## Security
 

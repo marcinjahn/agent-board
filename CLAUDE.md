@@ -25,7 +25,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js
 ```
 
 `cargo test --doc` is separate because nextest does not run doc tests. `cargo-nextest` and
@@ -60,6 +60,14 @@ package, no `npm install`); CI runs it in the `page` job.
   with `no-store` through `fixed_page`, like `terminal-size.js`. The side-by-side layout's CSS is
   keyed on the `side-by-side` class of `.wrap`. The terminal half is fixed, so `terminalRoom()`
   measures it from the window, not from the page's flow.
+- `session-follow.js` (global `SessionFollow`) holds the rule by which a page follows a session to
+  its new `sid` after `/clear` or a resume: which `sid` the page wants, where `moved` (the top-level
+  object of `GET /api/board`, old `sid` to new `sid`) leads, whether a kept board without its link is
+  followed, and when to hold the terminal during the gap between the old session's end and the new
+  one's start. The page loads it before its own script, and the server sends it at
+  `/session-follow.js` with `no-store` through `fixed_page`, like `page-layout.js`. The server only
+  remembers the moves; the link stays in the board file, and `moved` decides nothing but where a
+  page looks.
 - `vendor/xterm/` holds the unmodified third-party files of xterm.js, which the Control view uses.
   Never edit or reformat them (keep formatters away), and make sure their checksums, listed in
   `vendor/xterm/README.md`, still match after a commit. A new version follows the update rule in
