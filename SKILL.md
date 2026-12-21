@@ -1,6 +1,6 @@
 ---
 name: board
-description: Keeps a live board of what the user has to do, decide and merge in this session, as a local web page. Use when the user invokes /board, or when another skill (implement-initiative, handle-task) tells you to turn it on.
+description: Keeps this session's tab on the board, a local web page of what each session is doing and what the user has to do, decide and merge. Use when the user owes this session a decision, an action or a PR, when the session-start board note says to, or when the user invokes /board.
 user_invocable: true
 disable-model-invocation: false
 ---
@@ -11,10 +11,21 @@ The user is a participant in this session with their own queue: PRs to merge in 
 to make, things only they can do. Terminal output scrolls away and compaction loses it. The board
 is the one place that always shows their current queue, and why each entry is there.
 
-From activation until the session ends, the board is the source of truth for what the user owes
-this session. Keep working on the main task as usual; the board runs beside it.
+The board shows the user every session's work and their queue. Every Claude Code session the user
+runs keeps its own tab on it from its first task; invoking this skill is not what puts it there.
+Sessions normally get a session-start note with their session id and the helper, which tells them
+to create the tab at their first task and keep it current. This skill is the full guide for items,
+the watcher, hand-backs, PRs and deploys. It is loaded when the user comes to owe the session
+something, when the note says to, when another skill (implement-initiative, handle-task) tells you
+to use the board, or when the user invokes `/board`. A session that got no note (it started before
+the board was kept in every session, or before the note was installed) creates its tab as
+"When invoked" says.
 
-Session id: `${CLAUDE_SESSION_ID}` (use it as `<sid>` below).
+The board is the source of truth for what the user owes this session. Keep working on the main task
+as usual; the board runs beside it.
+
+Session id: `${CLAUDE_SESSION_ID}` (use it as `<sid>` below). If a session-start note in this
+session names a different id (after `/clear`), the note's id wins.
 Helper: `~/code-private/claude-code-board/bin/session-board` (called `sb` below).
 
 The board is a page served by a local server that holds the boards of all sessions. The server is
@@ -49,15 +60,23 @@ sb item <sid> merge-pr-412 <<'JSON'
 JSON
 ```
 
-## Activate
+## When invoked
 
-1. Create the session with `sb session <sid>`: `title`, `goal`, `state` and `now`. If the board
-   already exists (re-activation, or after compaction) this only updates those fields and keeps
-   the items. If it prints a warning, pass it on to the user.
-2. Add what the user already owes this session (open PRs, pending decisions) as items.
+Invoking the skill in a session that already keeps its board only updates its fields and is
+harmless.
+
+1. Bring the session's tab up to date with `sb session <sid>`. If the session got the session-start
+   note, it created its tab at its first task: do not start over, only bring `state` and `now` up
+   to date (and `title` and `goal` if they no longer fit). If it never got the note, or you are
+   not sure it has a tab, send `title`, `goal`, `state` and `now`, as the note says: this
+   creates the tab, and when the board already exists it only updates those fields and keeps the
+   items. If it prints a warning, pass it on to the user.
+2. Add what the user already owes this session (open PRs, pending decisions) as items, unless the
+   board already has them.
 3. Start the watcher (see "Watch for the user's input") if the board has open action or decision
    items.
-4. Tell the user in one line that the board is on. Don't list its contents in the terminal.
+4. Tell the user in one line that the board is on only when they invoked `/board`; otherwise say
+   nothing about it. Don't list its contents in the terminal.
 
 ## Data
 
@@ -91,14 +110,13 @@ crash) and returns when it is resumed; the user can still open an ended one from
 tracks this by itself: every `session`, `item` and `watch` command keeps the session marked as
 running, and the SessionStart and SessionEnd hooks in `~/.claude/settings.json` (`sb relink`,
 `sb register`, `sb ended`) cover resuming, linking and ending. A controllable session that is
-running also has a tab when the board was never turned on in it: `sb register` links it to the
+running also has a tab when it has not created one: `sb register` links it to the
 session host it runs under, which starts its lifeline. When `/clear` or resuming moves the link to a
 new session id, the old id stops being live; its board is deleted if it holds nothing but the link,
 otherwise it stays, with its title and items, as an ended session. A page that has the old id open
 follows the session to the new one. A session not started with
-`session-board launch` is not linked and stays off the page until the board is turned on in it; a
-`claude` the session runs itself (for example `claude -p`) gets no tab unless the board is turned on
-in it. For a controllable session the user can switch the tab to the Control view (address
+`session-board launch` is not linked and stays off the page until it creates its tab with `sb session`; a
+`claude` the session runs itself (for example `claude -p`) gets no tab unless it creates one. For a controllable session the user can switch the tab to the Control view (address
 `#<sid>/control`) to watch its terminal live and type into it from the board, on a phone too; the
 Decisions view stays the default. The Control view of a live session also has an End session control, which asks for a
 second tap and does what `sb kill` does.
@@ -136,7 +154,7 @@ Update the board at these moments, in the same step as the event itself:
   `status: "done"` yourself, so they have nothing to tick.
 - Before ending any turn in which the queue changed: check that the board matches reality.
 
-Only the main session writes to the board. Subagents report to you; you record. The one exception
+Only the main session writes to the board. Subagents, forks included, report to you; you record. The one exception
 is a skill that hands a subagent a single item of its own to keep current (deploy-hub does this
 for `deploy` items): that subagent updates only that item, and nothing else on the board.
 
@@ -247,5 +265,6 @@ compaction, so check the item before acting again.
 
 ## Finishing
 
-When the work is done and nothing is owed, set `state: "done"` and `now` to a one-line outcome.
-The session stays in the page's tabs until its Claude Code ends.
+When the work is done and nothing is owed, set `state: "done"` and `now` to a one-line outcome. A
+new task sets `state` back to `working`. The session stays in the page's tabs until its Claude
+Code ends.
