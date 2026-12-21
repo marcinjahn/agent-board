@@ -190,13 +190,20 @@
     z-index: 5;
     background: var(--bg);
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
     gap: 8px;
     padding-block: 12px;
     border-bottom: 1px solid var(--line);
   }
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
   .tab {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 120px;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -210,6 +217,7 @@
     cursor: pointer;
   }
   .tab span:first-child {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -224,6 +232,8 @@
     border-style: dashed;
   }
   .tab.more {
+    flex: none;
+    min-width: 0;
     border-color: transparent;
     font-size: 13px;
   }
@@ -260,6 +270,26 @@
   .tabs[hidden] + .note[hidden] + .head,
   .tabs[hidden] + .note + .head {
     padding-top: 24px;
+  }
+  /* The title and the view switch on one line. */
+  .head.line,
+  .tabs[hidden] + .note[hidden] + .head.line,
+  .tabs[hidden] + .note + .head.line {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding-top: 0;
+  }
+  .head.line h1 {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 18px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .head.line .views {
+    flex: none;
   }
   h1 {
     margin: 0;
@@ -997,7 +1027,7 @@
     flex: 1 1 auto;
     min-width: 0;
     box-sizing: border-box;
-    min-height: calc(2 * 1.4em + 18px);
+    min-height: calc(1.4em + 18px);
     max-height: calc(6 * 1.4em + 18px);
     padding: 8px 12px;
     font-family: var(--font);
@@ -1031,26 +1061,24 @@
       padding-right: 12px;
     }
   }
-  /* Keyed on the pointer, not the width: a narrow desktop window keeps wrapping tabs. */
+  /* Keyed on the pointer, not the width: a narrow desktop window gets the same strip. */
   @media (pointer: coarse) {
     .tabs {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      overscroll-behavior-x: contain;
-      scrollbar-width: none;
       margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
       padding-inline: var(--pad-left) var(--pad-right);
       scroll-padding-inline: var(--pad-left) var(--pad-right);
     }
-    .tabs::-webkit-scrollbar {
-      display: none;
-    }
     .tab {
+      flex: none;
+      min-width: 0;
       min-height: 44px;
       max-width: 75vw;
     }
     .tab.more {
       font-size: 14px;
+    }
+    .message-box textarea {
+      min-height: calc(2 * 1.4em + 18px);
     }
     .list > li {
       scroll-margin-top: calc(96px + env(safe-area-inset-top, 0px));
@@ -1237,7 +1265,8 @@
     var VIEWS_KEY = "session-board.views";
     var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
     var TERMINAL_SILENT_MS = 10000;
-    var TERMINAL_MIN_HEIGHT = 240;
+    var TERMINAL_MIN_ROWS = 5;
+    var CONTROL_BOTTOM_GAP = 8;
     var TERMINAL_FONT_SIZE = 13;
     var TERMINAL_TAP_SLOP = 10;
     var KEYS = [
@@ -1259,6 +1288,17 @@
       { label: "Ctrl-C", name: "Control-C", key: "c", code: "KeyC", keyCode: 67, ctrlKey: true },
     ];
     var SETTLE_MS = POLL_MS + 1000;
+    /* Touch screens keep the page as it is: tabs, a full header, the key row and a message box that
+       grows with its text. */
+    var UNCHANGED_PARTS = {
+      tabs: true,
+      header: "full",
+      bar: false,
+      keyRow: true,
+      messageBox: true,
+      messageGrows: "always",
+    };
+
     var S = {
       phase: "loading", // loading | ready
       offline: false,
@@ -1278,6 +1318,9 @@
       handOver: null, // the earlier sid whose terminal closes without giving the session size up
       sid: null,
       view: "decisions", // decisions | control
+      fine: false, // whether the last render saw a fine pointer
+      shown: { decisions: true, control: false, switcher: false }, // what render() chose to show
+      parts: UNCHANGED_PARTS, // which parts of the page surround the terminal
       controlSid: null,
       controlState: null,
       terminal: null,
@@ -1854,9 +1897,11 @@
         session && !session.unreadable
           ? PageLayout.views({ wide: S.wide, state: controlState(session), view: S.view })
           : { decisions: true, control: false, switcher: false };
+      S.shown = shown;
       head.replaceChildren();
       app.replaceChildren();
       head.hidden = !session;
+      applyControlParts();
       $("tools").hidden = !session || !shown.decisions;
       app.hidden = !shown.decisions;
       showSideBySide(shown.decisions && shown.control);
@@ -1900,7 +1945,7 @@
         append(head, renderUnreadable(session));
         return;
       }
-      append(head, renderHead(session, shown.switcher));
+      append(head, renderHead(session, shown.switcher, S.parts.header));
       if (shown.decisions) {
         app.append(h("div", { class: "stack" }, renderLists(session)));
         markCursor();
@@ -1908,12 +1953,16 @@
       restoreFocus(memo);
     }
 
+    function tabsWanted() {
+      return visibleSessions().length >= 2 || endedSessions().length > 0;
+    }
+
     function renderTabs() {
       var nav = $("tabs");
       var list = visibleSessions();
       var ended = endedSessions().length;
       var scrolled = nav.scrollLeft;
-      nav.hidden = list.length < 2 && !ended;
+      nav.hidden = !tabsWanted();
       nav.replaceChildren();
       list.forEach(function (s) {
         var n = needsYou(s).length;
@@ -2044,7 +2093,8 @@
       done: ["ok", "Finished"],
     };
 
-    function renderHead(session, switcher) {
+    /* `header` is "full" or "line", as PageLayout.controlParts gives it. */
+    function renderHead(session, switcher, header) {
       var state = isEnded(session)
         ? ["", "Session ended"]
         : SESSION_STATE[session.state] || ["", "Idle"];
@@ -2053,8 +2103,18 @@
         !isEnded(session) &&
         session.state === "working" &&
         minutesSince(session.updatedAt) > STALE_AFTER_MIN;
+      var title = h("h1", { text: displayedTitle(session) });
+      var views = switcher
+        ? h(
+            "div",
+            { class: "views", role: "group", "aria-label": "View" },
+            viewButton(session, "decisions", "Decisions", needsYou(session).length),
+            viewButton(session, "control", "Control", 0),
+          )
+        : null;
+      if (header === "line") return [title, views];
       return [
-        h("h1", { text: displayedTitle(session) }),
+        title,
         session.goal
           ? h("p", { class: "goal", text: str(session.goal) })
           : null,
@@ -2075,14 +2135,7 @@
             text: agoLabel(session.updatedAt, stale),
           }),
         ),
-        switcher
-          ? h(
-              "div",
-              { class: "views", role: "group", "aria-label": "View" },
-              viewButton(session, "decisions", "Decisions", needsYou(session).length),
-              viewButton(session, "control", "Control", 0),
-            )
-          : null,
+        views,
       ];
     }
 
@@ -2155,6 +2208,29 @@
       }
     }
 
+    /* ---------- parts around the terminal ---------- */
+
+    /* Shows and hides what surrounds the terminal as PageLayout.controlParts says, and keeps the
+       result in S.parts. The header's content is rendered by render() from S.parts.header. */
+    function applyControlParts() {
+      var shown = S.shown;
+      S.parts = finePointer.matches
+        ? PageLayout.controlParts({
+            finePointer: true,
+            wide: S.wide,
+            view: shown.control && !shown.decisions ? "control" : "decisions",
+            keyboardOpen: false,
+            messageFocused: document.activeElement === $("message-text"),
+          })
+        : UNCHANGED_PARTS;
+      var parts = S.parts;
+      $("tabs").hidden = !parts.tabs || !tabsWanted();
+      $("session").classList.toggle("line", parts.header === "line");
+      if (parts.header === "none") $("session").hidden = true;
+      $("message-box").hidden = !parts.messageBox;
+      $("key-row").hidden = !parts.keyRow;
+    }
+
     /* ---------- side-by-side layout ---------- */
 
     var finePointer = matchMedia("(pointer: fine)");
@@ -2182,8 +2258,9 @@
         needed: S.needed,
         finePointer: finePointer.matches,
       });
-      if (wide !== S.wide) {
+      if (wide !== S.wide || finePointer.matches !== S.fine) {
         S.wide = wide;
+        S.fine = finePointer.matches;
         render();
       } else if (placeTerminalHalf()) {
         rescaleTerminalSoon();
@@ -2626,12 +2703,25 @@
 
     /* ---------- message box and key row ---------- */
 
+    /* One line, unless S.parts lets it grow: while it has the focus or holds text, or with the
+       focus only. */
     function growMessageBox() {
       var field = $("message-text");
-      field.style.height = "auto";
-      var borders = field.offsetHeight - field.clientHeight;
-      field.style.height = field.scrollHeight + borders + "px";
+      var grows = S.parts.messageGrows;
+      var focused = document.activeElement === field;
+      if (grows === "always" || focused || (grows === "focus-or-text" && field.value !== "")) {
+        field.style.height = "auto";
+        var borders = field.offsetHeight - field.clientHeight;
+        field.style.height = field.scrollHeight + borders + "px";
+      } else {
+        field.style.height = "";
+      }
       rescaleTerminalSoon();
+    }
+
+    function messageFocusChanged() {
+      applyControlParts();
+      growMessageBox();
     }
 
     function sendMessage() {
@@ -2669,10 +2759,12 @@
       $("message-box").append(
         h("textarea", {
           id: "message-text",
-          rows: "2",
+          rows: "1",
           placeholder: "Message to the session",
           "aria-label": "Message to the session",
           oninput: growMessageBox,
+          onfocus: messageFocusChanged,
+          onblur: messageFocusChanged,
           onkeydown: function (e) {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
               e.preventDefault();
@@ -2795,38 +2887,38 @@
       });
     }
 
-    /* The width of the frame, and the height of the window below the frame's top less what sits
-       under the frame in the Control view, the frame's borders and its bottom padding. */
+    /* The room between the frame's top and the window's bottom, less what sits under the frame in
+       the Control view and a gap kept at the bottom. */
     function terminalRoom() {
       var frame = $("terminal-frame");
       var box = frame.getBoundingClientRect();
-      var below = $("control-live").getBoundingClientRect().bottom - box.bottom;
-      var borders = frame.offsetHeight - frame.clientHeight;
-      var padding = parseFloat(getComputedStyle(frame).paddingBottom);
-      var viewport = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-      /* The terminal half of the side-by-side layout is fixed to the window, so its place on
-         screen is its place; otherwise the frame's place in the page, however far it is scrolled. */
-      var top = S.sideBySide ? box.top : box.top + window.scrollY;
-      return {
+      var style = getComputedStyle(frame);
+      return TerminalSize.room({
         width: frame.clientWidth,
-        height: Math.max(
-          TERMINAL_MIN_HEIGHT,
-          Math.floor(viewport - top - below - borders - padding - 16),
-        ),
-      };
+        viewportTop: 0,
+        viewportHeight: window.visualViewport ? window.visualViewport.height : window.innerHeight,
+        /* The terminal half of the side-by-side layout is fixed to the window, so its place on
+           screen is its place; otherwise the frame's place in the page, however far it is
+           scrolled. */
+        frameTop: S.sideBySide ? box.top : box.top + window.scrollY,
+        below: $("control-live").getBoundingClientRect().bottom - box.bottom + CONTROL_BOTTOM_GAP,
+        frameBorders: frame.offsetHeight - frame.clientHeight,
+        framePadding: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+      });
     }
 
     /* The terminal keeps the session size and is scaled down to the room it has; the frame takes
-       the scaled height. offsetWidth and offsetHeight ignore the transform. */
+       the scaled height. offsetWidth and offsetHeight ignore the transform. A window with no room
+       below the frame still shows the fewest rows the page asks for, and the page scrolls. */
     function rescaleTerminal(t) {
       var rendered = t.term.element;
       var room = terminalRoom();
-      if (!rendered || !rendered.offsetWidth || !rendered.offsetHeight || !room.width) return;
-      var scale = Math.min(
-        room.width / rendered.offsetWidth,
-        room.height / rendered.offsetHeight,
-        1,
+      if (!room || !rendered || !rendered.offsetWidth || !rendered.offsetHeight) return;
+      var height = Math.max(
+        room.height,
+        (TERMINAL_MIN_ROWS * rendered.offsetHeight) / t.term.rows,
       );
+      var scale = Math.min(room.width / rendered.offsetWidth, height / rendered.offsetHeight, 1);
       t.scale = scale;
       t.scaled.style.transform = "scale(" + scale + ")";
       $("terminal-frame").style.height = Math.ceil(rendered.offsetHeight * scale) + "px";
@@ -4851,6 +4943,18 @@
       halfPlace.observe(el);
     });
     $("start-open").addEventListener("click", toggleStartPanel);
+    /* A mouse wheel turns the overflowing strip sideways; a sideways gesture is left alone. */
+    $("tabs").addEventListener(
+      "wheel",
+      function (e) {
+        var nav = e.currentTarget;
+        if (nav.scrollWidth <= nav.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        var unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? nav.clientWidth : 1;
+        nav.scrollLeft += e.deltaY * unit;
+        e.preventDefault();
+      },
+      { passive: false },
+    );
     window.addEventListener("resize", rescaleTerminalSoon);
     if (window.visualViewport) window.visualViewport.addEventListener("resize", rescaleTerminalSoon);
     if (document.fonts) document.fonts.ready.then(rescaleTerminalSoon);
