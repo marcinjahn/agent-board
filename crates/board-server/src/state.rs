@@ -15,6 +15,7 @@ use board_core::time::{epoch_seconds, format_seconds};
 use jiff::Timestamp;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::addresses::ListenStates;
 use crate::ending::Endings;
@@ -40,6 +41,9 @@ pub(crate) struct AppState {
     /// Taken by each start for its whole run, its event record included, so that one runs at a
     /// time; never the board-write lock.
     pub starts: tokio::sync::Mutex<()>,
+    /// The relays of the pages' terminals, each counted from its upgrade request until it has
+    /// closed its page.
+    pub page_relays: TaskTracker,
     events: EventLog,
     boards: Mutex<Boards>,
     listeners: Listeners,
@@ -76,6 +80,7 @@ impl AppState {
             launcher: None,
             start_timings: StartTimings::default(),
             starts: tokio::sync::Mutex::new(()),
+            page_relays: TaskTracker::new(),
             shutdown,
             config,
         }

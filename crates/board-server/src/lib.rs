@@ -167,6 +167,14 @@ impl App {
         &self.shutdown
     }
 
+    /// Finishes once the terminal relay of every page has ended, at once when no page is
+    /// connected. Once the shutdown handle is cancelled, each relay ends after closing its page as
+    /// going away.
+    pub async fn pages_closed(&self) {
+        self.state.page_relays.close();
+        self.state.page_relays.wait().await;
+    }
+
     /// Starts what the server does on its own, apart from answering requests: keeping the titles
     /// that Claude Code gives the sessions, reminding the user of input that nobody has picked
     /// up, unless the configuration turns that off, and checking that the local name is answered

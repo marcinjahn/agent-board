@@ -358,6 +358,21 @@ fn the_shutdown_request_ends_the_server_with_success_while_a_watcher_is_held() {
 }
 
 #[test]
+fn the_shutdown_request_with_no_page_open_ends_the_server_promptly() {
+    // Well below the two seconds a stop request gives the open pages to be closed.
+    const PROMPTLY: Duration = Duration::from_secs(1);
+    let mut server = Server::start();
+
+    let reply = server.request("POST", "/api/shutdown", "{}");
+    let asked = Instant::now();
+    let status = server.wait_for_exit(PROMPTLY);
+
+    assert_eq!(body(&reply), r#"{"stopping": true}"#);
+    assert!(status.success(), "{status}");
+    assert!(asked.elapsed() < PROMPTLY);
+}
+
+#[test]
 fn start_up_removes_unfinished_writes_and_old_boards_with_their_lifelines() {
     let state = tempfile::tempdir().expect("state directory");
     let boards = state.path().join("boards");

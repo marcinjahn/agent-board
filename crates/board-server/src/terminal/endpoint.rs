@@ -41,10 +41,16 @@ pub(crate) async fn open(
         .extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(address)| address.ip());
+    // Counted already now, not once the upgrade is done, so that a shutdown in between still
+    // waits for the relay.
+    let tracked = app.page_relays.token();
     let app = Arc::clone(app);
     Ok(upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| relay(app, socket, target(&session), host, remote)))
+        .on_upgrade(move |socket| async move {
+            relay(app, socket, target(&session), host, remote).await;
+            drop(tracked);
+        }))
 }
 
 /// A page on another site must not drive the terminal, and a browser sends the `Origin` of the
