@@ -8,8 +8,16 @@ const PageLayout = require(path.join(__dirname, "..", "..", "page-layout.js"));
 const TerminalSize = require(
   path.join(__dirname, "..", "..", "terminal-size.js"),
 );
-const { SIDE_BY_SIDE_COLUMNS, sideBySideWidth, wide, views, leavesTerminal } =
-  PageLayout;
+const {
+  SIDE_BY_SIDE_COLUMNS,
+  KEYBOARD_MIN_HEIGHT,
+  sideBySideWidth,
+  wide,
+  views,
+  keyboardOpen,
+  controlParts,
+  leavesTerminal,
+} = PageLayout;
 
 const DESKTOP = {
   padLeft: 16,
@@ -270,4 +278,223 @@ test("a plain backquote key and Escape do not leave the terminal", function () {
     false,
   );
   assert.strictEqual(leavesTerminal(chord({ code: "Escape" })), false);
+});
+
+function parts(changes) {
+  return controlParts(
+    Object.assign(
+      {
+        finePointer: true,
+        wide: false,
+        view: "control",
+        keyboardOpen: false,
+        messageFocused: false,
+      },
+      changes,
+    ),
+  );
+}
+
+const FINE_PARTS = {
+  tabs: true,
+  header: "full",
+  bar: false,
+  keyRow: false,
+  messageBox: true,
+  messageGrows: "focus-or-text",
+};
+
+test("with a fine pointer side by side, the header stays full and the message box shows in either view", function () {
+  for (const view of ["control", "decisions"]) {
+    for (const open of [false, true]) {
+      for (const messageFocused of [false, true]) {
+        assert.deepStrictEqual(
+          parts({
+            wide: true,
+            view: view,
+            keyboardOpen: open,
+            messageFocused: messageFocused,
+          }),
+          FINE_PARTS,
+          view + " " + open + " " + messageFocused,
+        );
+      }
+    }
+  }
+});
+
+test("with a fine pointer below the side-by-side width, the Control view has a one-line header and a message box", function () {
+  assert.deepStrictEqual(parts({ view: "control" }), {
+    tabs: true,
+    header: "line",
+    bar: false,
+    keyRow: false,
+    messageBox: true,
+    messageGrows: "focus-or-text",
+  });
+});
+
+test("with a fine pointer below the side-by-side width, the Decisions view has the full header and no message box", function () {
+  assert.deepStrictEqual(parts({ view: "decisions" }), {
+    tabs: true,
+    header: "full",
+    bar: false,
+    keyRow: false,
+    messageBox: false,
+    messageGrows: "focus-or-text",
+  });
+});
+
+test("with a fine pointer, an open keyboard and a focused message box change nothing", function () {
+  for (const view of ["control", "decisions"]) {
+    assert.deepStrictEqual(
+      parts({ view: view, keyboardOpen: true, messageFocused: true }),
+      parts({ view: view }),
+      view,
+    );
+  }
+});
+
+test("without a fine pointer, the Decisions view is unchanged whatever the window width", function () {
+  for (const wideWindow of [false, true]) {
+    assert.deepStrictEqual(
+      parts({ finePointer: false, wide: wideWindow, view: "decisions" }),
+      {
+        tabs: true,
+        header: "full",
+        bar: false,
+        keyRow: false,
+        messageBox: false,
+        messageGrows: "focus",
+      },
+      "wide " + wideWindow,
+    );
+  }
+});
+
+test("without a fine pointer, the Decisions view ignores the keyboard", function () {
+  assert.deepStrictEqual(
+    parts({
+      finePointer: false,
+      view: "decisions",
+      keyboardOpen: true,
+      messageFocused: true,
+    }),
+    parts({ finePointer: false, view: "decisions" }),
+  );
+});
+
+test("without a fine pointer, the Control view is compact with a bar, a key row and a message box", function () {
+  for (const wideWindow of [false, true]) {
+    assert.deepStrictEqual(
+      parts({ finePointer: false, wide: wideWindow, view: "control" }),
+      {
+        tabs: false,
+        header: "none",
+        bar: true,
+        keyRow: true,
+        messageBox: true,
+        messageGrows: "focus",
+      },
+      "wide " + wideWindow,
+    );
+  }
+});
+
+test("without a fine pointer, an open keyboard with the terminal focused drops the bar and the message box and keeps the key row", function () {
+  for (const wideWindow of [false, true]) {
+    assert.deepStrictEqual(
+      parts({
+        finePointer: false,
+        wide: wideWindow,
+        view: "control",
+        keyboardOpen: true,
+        messageFocused: false,
+      }),
+      {
+        tabs: false,
+        header: "none",
+        bar: false,
+        keyRow: true,
+        messageBox: false,
+        messageGrows: "focus",
+      },
+      "wide " + wideWindow,
+    );
+  }
+});
+
+test("without a fine pointer, an open keyboard with the message box focused drops the bar and keeps the message box and the key row", function () {
+  assert.deepStrictEqual(
+    parts({
+      finePointer: false,
+      view: "control",
+      keyboardOpen: true,
+      messageFocused: true,
+    }),
+    {
+      tabs: false,
+      header: "none",
+      bar: false,
+      keyRow: true,
+      messageBox: true,
+      messageGrows: "focus",
+    },
+  );
+});
+
+test("without a fine pointer, a focused message box changes nothing while the keyboard is closed", function () {
+  assert.deepStrictEqual(
+    parts({ finePointer: false, view: "control", messageFocused: true }),
+    parts({ finePointer: false, view: "control" }),
+  );
+});
+
+function keyboard(changes) {
+  return keyboardOpen(
+    Object.assign(
+      {
+        finePointer: false,
+        textFocused: true,
+        visibleHeight: 400,
+        tallestHeight: 800,
+      },
+      changes,
+    ),
+  );
+}
+
+test("the keyboard is open when a text field has the focus and the viewport is far below the tallest", function () {
+  assert.strictEqual(KEYBOARD_MIN_HEIGHT, 120);
+  assert.strictEqual(keyboard({}), true);
+});
+
+test("the keyboard is never open with a fine pointer", function () {
+  assert.strictEqual(keyboard({ finePointer: true }), false);
+});
+
+test("the keyboard is not open without a focused text field", function () {
+  assert.strictEqual(keyboard({ textFocused: false }), false);
+  assert.strictEqual(keyboard({ textFocused: undefined }), false);
+});
+
+test("the keyboard is open only when the viewport is more than 120 pixels below the tallest", function () {
+  assert.strictEqual(keyboard({ visibleHeight: 800 - 119 }), false);
+  assert.strictEqual(keyboard({ visibleHeight: 800 - 120 }), false);
+  assert.strictEqual(keyboard({ visibleHeight: 800 - 121 }), true);
+});
+
+test("the keyboard is not open when a height is not a finite number", function () {
+  for (const bad of [NaN, Infinity, -Infinity, undefined, null, "400"]) {
+    assert.strictEqual(
+      keyboard({ visibleHeight: bad }),
+      false,
+      "visible " + bad,
+    );
+    assert.strictEqual(
+      keyboard({ tallestHeight: bad }),
+      false,
+      "tallest " + bad,
+    );
+  }
 });

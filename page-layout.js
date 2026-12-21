@@ -1,6 +1,6 @@
 /* The page's layout logic: the window width at which a session's Decisions view and Control view
-   are shown next to each other (the side-by-side layout), what to show for a session, and which key
-   chord leaves the terminal. */
+   are shown next to each other (the side-by-side layout), what to show for a session, which parts of
+   the page surround the terminal, and which key chord leaves the terminal. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.PageLayout = factory();
@@ -9,6 +9,11 @@
 
   /* The smallest terminal the side-by-side layout gives room to. */
   var SIDE_BY_SIDE_COLUMNS = 80;
+
+  /* How far, in CSS pixels, the visible viewport must be below the tallest one seen at the current
+     window width for the on-screen keyboard to count as open: a keyboard is far taller, a browser's
+     collapsing address bar is not. */
+  var KEYBOARD_MIN_HEIGHT = 120;
 
   var MEASURES = [
     "padLeft",
@@ -20,8 +25,12 @@
     "scrollbar",
   ];
 
+  function finite(value) {
+    return typeof value === "number" && isFinite(value);
+  }
+
   function measure(value) {
-    return typeof value === "number" && isFinite(value) && value >= 0;
+    return finite(value) && value >= 0;
   }
 
   /* The smallest window width, in CSS pixels, at which the side-by-side layout is used: the Decisions
@@ -72,6 +81,58 @@
     return { decisions: !control, control: control, switcher: true };
   }
 
+  /* Whether the on-screen keyboard is open: only without a fine pointer, while a text field has the
+     focus, and when the visible viewport is more than KEYBOARD_MIN_HEIGHT below `tallestHeight`, the
+     tallest it has been at the current window width. */
+  function keyboardOpen(input) {
+    return (
+      input.finePointer !== true &&
+      input.textFocused === true &&
+      finite(input.visibleHeight) &&
+      finite(input.tallestHeight) &&
+      input.tallestHeight - input.visibleHeight > KEYBOARD_MIN_HEIGHT
+    );
+  }
+
+  /* Which parts of the page show with a session on screen. With a fine pointer the tab strip is
+     always there, there is no key row and the message box is one line that grows while focused or
+     holding text; side by side the header stays full, below that width the Control view has a
+     one-line header and the Decisions view the full one and no message box. Without a fine pointer
+     the Decisions view is unchanged, and the Control view drops the tab strip and the header for a
+     compact bar and a key row; while the on-screen keyboard is open the bar goes and the message
+     box stays only while it is the focused field. */
+  function controlParts(input) {
+    if (input.finePointer) {
+      var control = input.view === "control";
+      return {
+        tabs: true,
+        header: input.wide || !control ? "full" : "line",
+        bar: false,
+        keyRow: false,
+        messageBox: input.wide || control,
+        messageGrows: "focus-or-text",
+      };
+    }
+    if (input.view === "decisions") {
+      return {
+        tabs: true,
+        header: "full",
+        bar: false,
+        keyRow: false,
+        messageBox: false,
+        messageGrows: "focus",
+      };
+    }
+    return {
+      tabs: false,
+      header: "none",
+      bar: !input.keyboardOpen,
+      keyRow: true,
+      messageBox: !input.keyboardOpen || input.messageFocused,
+      messageGrows: "focus",
+    };
+  }
+
   /* The chord that moves the focus out of the terminal. It reads the physical key, so the keyboard
      layout does not matter. */
   function leavesTerminal(event) {
@@ -89,6 +150,9 @@
     sideBySideWidth: sideBySideWidth,
     wide: wide,
     views: views,
+    KEYBOARD_MIN_HEIGHT: KEYBOARD_MIN_HEIGHT,
+    keyboardOpen: keyboardOpen,
+    controlParts: controlParts,
     leavesTerminal: leavesTerminal,
   };
 });
