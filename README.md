@@ -496,6 +496,29 @@ controllable session starts a lifeline again, so a session released by mistake c
 The links are kept in the board files, so a server restart does not lose them. A session launched
 before the update that added the hook is linked at its next start event.
 
+Every report is recorded in `events.jsonl` as a `registration` event (see [Security](#security)), so
+you can see afterwards why a session was or was not linked.
+
+### Recording a session
+
+`session-board launch --record <DIR>` writes a recording of the session into `<DIR>`, which is
+created when missing and must not hold a recording already. The option is not shown in `--help`; it
+is for studying how a session behaves, and what it records is what the program printed, so keep a
+recording private. The recording is two files:
+
+- `output.bin` holds everything the program printed, as it came.
+- `events.jsonl` holds one event per line, each with a `time` and an `offset` into `output.bin`:
+  `start` (the size the session began with), `output` (a stretch of `output.bin`, with its
+  `length`), `size` (a new size), `owner` and `end` (with the `exit_code`).
+
+An `owner` event says who owns the session's size afterwards: the `viewer` number and its `kind`
+(left out when nobody owns it), and the `reason`: `typed`, `focus_report`, `page_asked`,
+`browser_input`, `desktop_joined`, `gave_up`, `owner_left` or `handed_over`. It comes beside the
+`size` event of the same change, written just before it, and also when the owner changes without the
+size changing. Viewers let go before the recording ends, so it usually has an `owner_left` event
+just before `end`. A session that is not recorded writes nothing of this. An older binary cannot read a recording that
+has `owner` events.
+
 ### Names
 
 A session's name is the one you give with `--name`, or else the name of its directory (characters
@@ -567,6 +590,8 @@ that terminal's size, as does clicking into its window while the program has foc
 it the size that fits the page by itself, and gives it back to a terminal when you look elsewhere
 (see [The Control view](#the-control-view)). A terminal smaller than the session shows a notice
 until you type or enlarge the window; a larger one shows the session in part of its window.
+`launch --record` writes down who owned the size and why (see [Recording a
+session](#recording-a-session)).
 
 ### Where it runs
 
@@ -637,7 +662,11 @@ move to another window (after a second), or close the page. The session then tak
 desktop terminal: the one that had it last, else the one it was launched in, else another attached
 one. When the page's connection is lost, or the board server restarts, the same happens after 5
 seconds, unless a page takes the size again within them; a reconnecting page does, so a server
-update does not resize the session twice. With no desktop terminal attached, the size stays as it
+update does not resize the session twice. A connection that dies without saying so, such as a phone
+that lost its network or a laptop that went to sleep, is noticed too: the board server pings the page
+every 2 seconds and ends a connection it has heard nothing from for 6 seconds, so the desktop
+terminal has the size back about 10 seconds after the connection died. The page does not have to do
+anything for this, and a page that is only slow is kept as long as it answers. With no desktop terminal attached, the size stays as it
 is when the page leaves. Typing a key in a desktop terminal takes the size back, as does clicking
 into its window while the program has focus reporting on.
 
@@ -669,9 +698,9 @@ Claude Code scrolls its conversation; with the classic renderer the page scrolls
 received since it connected, which is the last 5000 lines.
 
 The connection state shows above the terminal: "Connecting…", "Connected", "Reconnecting… (attempt
-N)" and "Ended". When the connection drops, or nothing arrives for a minute, the page reconnects by
-itself, after 1, 2, 4, 8 and then every 10 seconds, and at once when you come back to the page. Every
-reconnection shows the session's current screen again. While not connected, the buttons are off and
+N)" and "Ended". When the connection drops, or nothing arrives for a minute (the server sends
+something every 2 seconds), the page reconnects by itself, after 1, 2, 4, 8 and then every 10
+seconds, and at once when you come back to the page. Every reconnection shows the session's current screen again. While not connected, the buttons are off and
 the message box keeps its text. A page that is slow, or stops reading, never slows the session or
 the other viewers: the board server drops what it cannot deliver in time and sends the screen again.
 
@@ -859,10 +888,13 @@ pages out; like the other checks, it does not stop a program that sends any `Ori
 
 Messages and key input from the Control view are recorded in `events.jsonl` in the state directory
 (the log moves to `events.jsonl.1` when it grows past 4 MiB). A `message` event holds the
-session, the session host's name, the time, the remote address of the page and the message text; a
-`key_input` event holds the same without text, and is recorded when a page sends keys, at most once a
-minute for each page. Raw keystrokes are never recorded, so a password typed in the terminal is not
-in the log, but a password in a message is. The state directory is readable from every cage, so
+session, the session host's name, the time, the remote address of the page, the `connection` and the
+message text; a `key_input` event holds the same without text, and is recorded when a page types,
+at most once a minute for each page connection. Input that holds only focus reports and mouse
+reports is not typing and records nothing. The `connection` is a number the board server gives each
+connection of a page, from opening to end; a page that reconnects gets a new one, so the events of
+one connection can be told apart from another's. Raw keystrokes are never recorded, so a password
+typed in the terminal is not in the log, but a password in a message is. The state directory is readable from every cage, so
 anything in a message is readable there too; do not send secrets in messages.
 
 Every request to end a session that reached a session with a board is recorded too, as an
@@ -874,3 +906,11 @@ already gone), `failed` (with the reason in `error`) or `refused` (with the refu
 already under way has `joined` set to `true`, and is recorded when that ending finishes, with the
 same outcome. A request still being ended when the service restarts is not recorded. A failure is also
 logged to `server.log` in the state directory.
+
+Every registration report (see [Linking to the board](#linking-to-the-board)) is recorded as a
+`registration` event, written after the answer is decided; a failure to write it changes nothing.
+It holds the `session` that reported, the `pid` it reported and, when a session host matched, its
+`name`, `location` and `program_pid`. The `outcome` is `linked` (with `released`: each `session` that
+lost the link and what became of its `board`, `deleted` or `kept`), `nested_run` (the answer was
+"not controllable") or `no_session_host` (with `link_removed`: whether a link was removed). The
+working directory is never recorded.

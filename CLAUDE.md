@@ -111,6 +111,10 @@ package, no `npm install`); CI runs it in the `page` job.
 - The hand-over of the session size is tested in `crates/board-cli/tests/viewers.rs` (session hosts
   and their viewers) and `crates/board-cli/tests/control_view.rs` (a page through a real board
   server). The 5-second wait before a gone page's size is handed over is real time in those tests.
+- The relay's loop (keepalive pings, the silence limit, and not counting silence while the session
+  host does not read) is tested in `crates/board-server/src/terminal/relay.rs` with a stand-in page,
+  and short timings handed to the loop; there is no setting for the timings. The frozen-page tests in
+  `crates/board-cli/tests/control_view.rs` use the real 6-second limit and the real 5-second wait.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
 - `tests/page/` holds the Node tests of page logic that lives outside `board.html`, run in Node
   (`terminal-queue.js` against the vendored xterm.js itself). It is the page's only automated test. New page logic that can live
