@@ -4,8 +4,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use board_core::board::{Board, Fields, Link};
+use board_core::events::{PendingEvent, PendingEvents};
 use board_core::store::LoadError;
 use board_session_host::protocol::{SessionInfo, SessionLocation};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::error::Error;
@@ -38,41 +40,136 @@ impl Registration {
     }
 }
 
+const EVENT: &str = "registration";
+
+/// What a registration report came to.
+enum Outcome {
+    Linked { released: Vec<Released> },
+    NestedRun,
+    NoSessionHost { link_removed: bool },
+}
+
+/// A session id that lost the link to the one reported, and what became of its board.
+struct Released {
+    session: String,
+    board: BoardFate,
+}
+
+#[derive(Clone, Copy)]
+enum BoardFate {
+    Deleted,
+    Kept,
+}
+
+impl Outcome {
+    const fn name(&self) -> &'static str {
+        match self {
+            Self::Linked { .. } => "linked",
+            Self::NestedRun => "nested_run",
+            Self::NoSessionHost { .. } => "no_session_host",
+        }
+    }
+}
+
 /// Links the session to the session host whose program it runs under, or unlinks it when it runs
 /// under none. A nested run on the host is answered as not controllable and changes nothing. The
 /// session hosts are asked before the board lock is taken, as they may take a while to answer.
+/// Every report is entered in the event log once it is decided, without the working directory.
 pub(crate) async fn register(app: Arc<AppState>, sid: Id, body: &Fields) -> Result<Value, Error> {
     let registration = Registration::from_request(body)?;
     let session_host = session_hosts::find(&app.config, registration.host_pid).await?;
+    let mut reported = reported_fields(&sid, registration.host_pid, session_host.as_ref());
     if session_host
         .as_ref()
         .is_some_and(|info| is_nested_run(info, registration.host_pid))
     {
+        reported.push(("outcome", Outcome::NestedRun.name().into()));
+        record_outside_lock(&app, reported).await;
         return Ok(json!({"controllable": false}));
     }
     let controllable = session_host.is_some();
-    app.with_lock(move |locked| match session_host {
-        Some(info) => {
-            let lost = link(
-                locked,
-                &sid,
-                &Link {
-                    name: info.name,
-                    program_pid: info.program_pid,
-                    location: info.location.to_string(),
-                    cwd: registration.cwd,
-                },
-            )?;
-            // Under the board lock, so a poll never sees the old board gone without the move.
-            for from in &lost {
-                locked.moves().record(from, sid.as_str(), Instant::now());
+    app.with_lock(move |locked| {
+        let outcome = match session_host {
+            Some(info) => {
+                let released = link(
+                    locked,
+                    &sid,
+                    &Link {
+                        name: info.name,
+                        program_pid: info.program_pid,
+                        location: info.location.to_string(),
+                        cwd: registration.cwd,
+                    },
+                )?;
+                // Under the board lock, so a poll never sees the old board gone without the move.
+                for from in &released {
+                    locked
+                        .moves()
+                        .record(&from.session, sid.as_str(), Instant::now());
+                }
+                Outcome::Linked { released }
             }
-            Ok(())
-        }
-        None => unlink(locked, &sid),
+            None => Outcome::NoSessionHost {
+                link_removed: unlink(locked, &sid)?,
+            },
+        };
+        locked.record(PendingEvents::from(registration_event(reported, &outcome)));
+        Ok(())
     })
     .await?;
     Ok(json!({"controllable": controllable}))
+}
+
+/// The fields of the entry that are known before the outcome is: who reported and, when there is
+/// one, the session host it runs under.
+fn reported_fields(
+    sid: &Id,
+    host_pid: u32,
+    session_host: Option<&SessionInfo>,
+) -> Vec<(&'static str, Value)> {
+    let mut fields = vec![("session", sid.as_str().into()), ("pid", host_pid.into())];
+    if let Some(info) = session_host {
+        fields.extend([
+            ("name", info.name.as_str().into()),
+            ("location", info.location.to_string().into()),
+            ("program_pid", info.program_pid.into()),
+        ]);
+    }
+    fields
+}
+
+fn registration_event(mut fields: Vec<(&'static str, Value)>, outcome: &Outcome) -> PendingEvent {
+    fields.push(("outcome", outcome.name().into()));
+    match outcome {
+        Outcome::Linked { released } if !released.is_empty() => {
+            let released = released.iter().map(|released| {
+                let board = match released.board {
+                    BoardFate::Deleted => "deleted",
+                    BoardFate::Kept => "kept",
+                };
+                json!({"session": released.session, "board": board})
+            });
+            fields.push(("released", released.collect()));
+        }
+        Outcome::NoSessionHost { link_removed } => {
+            fields.push(("link_removed", (*link_removed).into()));
+        }
+        Outcome::Linked { .. } | Outcome::NestedRun => {}
+    }
+    PendingEvent::new(EVENT, fields)
+}
+
+/// Enters a report that changed nothing, off the async workers. The log only measures, so a
+/// failure to write it is passed over.
+async fn record_outside_lock(app: &Arc<AppState>, fields: Vec<(&'static str, Value)>) {
+    let app = Arc::clone(app);
+    let written = tokio::task::spawn_blocking(move || {
+        app.events().record(Timestamp::now(), EVENT, fields);
+    })
+    .await;
+    if let Err(error) = written {
+        tracing::warn!("cannot record a registration report: {error}");
+    }
 }
 
 /// Whether a report comes from a `claude` the session started itself, such as `claude -p` from its
@@ -84,14 +181,14 @@ fn is_nested_run(session_host: &SessionInfo, host_pid: u32) -> bool {
 
 /// Links the session's board, created if there is none, and takes the link from every other
 /// board, since a session host runs one session at a time. The boards that lose the link are
-/// released. Returns the session ids that lost the link.
-fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<String>, Error> {
+/// released, and returned in the order they were.
+fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>, Error> {
     let mut board = match locked.load(sid) {
         Ok(board) => board,
         Err(LoadError::NoBoard { .. }) => new_board(),
         Err(error) => return Err(error.into()),
     };
-    let mut lost = Vec::new();
+    let mut released = Vec::new();
     for (other, listed) in locked.all_boards()? {
         let Ok(mut other_board) = listed else {
             continue;
@@ -103,8 +200,11 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<String>, E
             other_board.remove_link();
             locked.store().touch(&mut other_board)?;
             locked.save(&other, &other_board)?;
-            release(locked, &other, &other_board);
-            lost.push(other);
+            let board = release(locked, &other, &other_board);
+            released.push(Released {
+                session: other,
+                board,
+            });
         }
     }
     if board.link().as_ref() != Some(link) {
@@ -112,35 +212,43 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<String>, E
         locked.store().touch(&mut board)?;
         locked.save(sid.as_str(), &board)?;
     }
-    Ok(lost)
+    Ok(released)
 }
 
 /// Releases a session id whose board has just lost the link: a bare board is deleted with its
 /// lifeline, any other is kept and has its lifeline ended. A failure is logged and does not
-/// stop the link from moving.
-fn release(locked: &Locked<'_>, sid: &str, board: &Board) {
-    let released = if board.is_bare() {
+/// stop the link from moving; a bare board that could not be deleted is still there.
+fn release(locked: &Locked<'_>, sid: &str, board: &Board) -> BoardFate {
+    let deleting = board.is_bare();
+    let released = if deleting {
         locked.delete(sid)
     } else {
         locked.store().end_lifeline(sid)
     };
-    if let Err(error) = released {
-        tracing::warn!("cannot release session {sid}: {error}");
+    match released {
+        Ok(()) if deleting => BoardFate::Deleted,
+        Ok(()) => BoardFate::Kept,
+        Err(error) => {
+            tracing::warn!("cannot release session {sid}: {error}");
+            BoardFate::Kept
+        }
     }
 }
 
-/// Takes the link from the session's board, which no longer runs under its session host.
-fn unlink(locked: &mut Locked<'_>, sid: &Id) -> Result<(), Error> {
+/// Takes the link from the session's board, which no longer runs under its session host, and
+/// tells whether there was one to take.
+fn unlink(locked: &mut Locked<'_>, sid: &Id) -> Result<bool, Error> {
     let mut board = match locked.load(sid) {
         Ok(board) => board,
-        Err(LoadError::NoBoard { .. }) => return Ok(()),
+        Err(LoadError::NoBoard { .. }) => return Ok(false),
         Err(error) => return Err(error.into()),
     };
-    if board.remove_link() {
+    let removed = board.remove_link();
+    if removed {
         locked.store().touch(&mut board)?;
         locked.save(sid.as_str(), &board)?;
     }
-    Ok(())
+    Ok(removed)
 }
 
 #[cfg(test)]

@@ -112,6 +112,23 @@ impl World {
         assert_eq!(output, Output::of(0, ""));
     }
 
+    /// The `registration` entries of the event log, oldest first, without their times.
+    fn registrations(&self) -> Vec<Value> {
+        self.linked
+            .board
+            .events(Some("registration"))
+            .into_iter()
+            .map(|mut entry| {
+                let fields = entry.as_object_mut().expect("an event object");
+                assert!(fields["at"].is_string(), "{fields:?}");
+                let keys: Vec<_> = fields.keys().take(2).collect();
+                assert_eq!(keys, ["at", "event"]);
+                fields.shift_remove("at");
+                entry
+            })
+            .collect()
+    }
+
     /// The board file of the session, which the server wrote.
     fn board_file(&self, sid: &str) -> Value {
         let text = fs::read_to_string(self.linked.board.board_file(sid)).expect("the board file");
@@ -426,6 +443,52 @@ fn a_new_session_id_for_the_same_session_host_moves_the_link_and_releases_the_ol
     let linked = world.board_text(SECOND);
     world.register(SECOND, &host_pid);
     assert_eq!(world.board_text(SECOND), linked);
+    let reported = |session: &str| {
+        json!({
+            "event": "registration",
+            "session": session,
+            "pid": program_pid,
+            "name": "api",
+            "location": "host",
+            "program_pid": program_pid,
+            "outcome": "linked",
+        })
+    };
+    let mut moved = reported(SECOND);
+    moved["released"] = json!([{"session": FIRST, "board": "deleted"}]);
+    assert_eq!(
+        world.registrations(),
+        [reported(FIRST), moved, reported(SECOND)]
+    );
+    session.end();
+}
+
+#[test]
+fn a_report_enters_the_event_log_with_its_fields_in_order() {
+    let world = world();
+    let session = world.start("api", Location::Cage);
+    let program_pid = session.program_pid();
+
+    world.register(FIRST, &session.descendant_pid().to_string());
+
+    let [entry] = world.registrations().try_into().expect("one entry");
+    let fields: Vec<_> = entry.as_object().expect("an object").keys().collect();
+    assert_eq!(
+        fields,
+        [
+            "event",
+            "session",
+            "pid",
+            "name",
+            "location",
+            "program_pid",
+            "outcome"
+        ]
+    );
+    assert_eq!(entry["session"], FIRST);
+    assert_eq!(entry["pid"], session.descendant_pid());
+    assert_eq!(entry["location"], "cage");
+    assert_eq!(entry["program_pid"], program_pid);
     session.end();
 }
 
@@ -441,6 +504,11 @@ fn assert_an_old_session_id_with_content_is_kept_as_ended(give_content: impl Fn(
 
     world.register(SECOND, &host_pid);
 
+    let entries = world.registrations();
+    assert_eq!(
+        entries.last().expect("an entry")["released"],
+        json!([{"session": FIRST, "board": "kept"}])
+    );
     world.assert_only_link_and_seq_changed(FIRST, &before);
     world.assert_not_linked(FIRST);
     world.assert_lifeline_ended(FIRST, &mut lifeline);
@@ -539,6 +607,19 @@ fn a_nested_run_on_the_host_changes_nothing() {
     );
     assert_eq!(reply, json!({"controllable": false}));
     world.register(SECOND, &descendant_pid.to_string());
+
+    let nested = json!({
+        "event": "registration",
+        "session": SECOND,
+        "pid": descendant_pid,
+        "name": "api",
+        "location": "host",
+        "program_pid": program_pid,
+        "outcome": "nested_run",
+    });
+    let registrations = world.registrations();
+    assert_eq!(registrations.len(), 3, "{registrations:?}");
+    assert_eq!(registrations[1..], [nested.clone(), nested]);
 
     assert_eq!(world.board_text(FIRST), first_before);
     world.assert_linked(FIRST, "api", program_pid, Location::Host, REPORTED_CWD);
@@ -658,6 +739,16 @@ fn a_report_from_outside_every_session_host_changes_nothing_visible() {
 
     world.register(THIRD, &std::process::id().to_string());
 
+    assert_eq!(
+        world.registrations().last().expect("an entry"),
+        &json!({
+            "event": "registration",
+            "session": THIRD,
+            "pid": std::process::id(),
+            "outcome": "no_session_host",
+            "link_removed": false,
+        })
+    );
     assert!(!world.linked.board.board_file(THIRD).exists());
     assert!(!world.registry_file(THIRD).exists());
     assert_eq!(
@@ -688,6 +779,64 @@ fn a_session_that_stops_running_under_its_session_host_is_unlinked() {
 
     world.assert_not_linked(FIRST);
     world.assert_live(FIRST, &mut lifeline);
+    assert_eq!(
+        world.registrations().last().expect("an entry"),
+        &json!({
+            "event": "registration",
+            "session": FIRST,
+            "pid": std::process::id(),
+            "outcome": "no_session_host",
+            "link_removed": true,
+        })
+    );
+    session.end();
+}
+
+#[test]
+fn no_entry_holds_the_working_directory() {
+    let world = world();
+    let api = world.start("api", Location::Host);
+    let web = world.start("web", Location::Host);
+    let api_pid = api.program_pid().to_string();
+    world.register(FIRST, &api_pid);
+    world.register(SECOND, &api_pid);
+    world.register(THIRD, &api.descendant_pid().to_string());
+    world.register(FOURTH, &web.program_pid().to_string());
+    world.register(FOURTH, &std::process::id().to_string());
+
+    let entries = world.linked.board.events(Some("registration"));
+    assert_eq!(entries.len(), 5);
+    for entry in entries {
+        let text = entry.to_string();
+        assert!(entry.get("cwd").is_none(), "{text}");
+        assert!(!text.contains(REPORTED_CWD), "{text}");
+        assert!(!text.contains("cwd"), "{text}");
+    }
+    api.end();
+    web.end();
+}
+
+#[test]
+fn an_unwritable_event_log_does_not_change_what_a_report_does() {
+    let world = world();
+    fs::create_dir(world.linked.board.state_file("events.jsonl")).expect("a directory for the log");
+    let session = world.start("api", Location::Host);
+    let program_pid = session.program_pid();
+    let host_pid = program_pid.to_string();
+
+    let reply = world.linked.board.api(
+        "POST",
+        &format!("sessions/{FIRST}/registration"),
+        Some(&json!({"hostPid": program_pid, "cwd": REPORTED_CWD})),
+    );
+    assert_eq!(reply, json!({"controllable": true}));
+    world.assert_linked(FIRST, "api", program_pid, Location::Host, REPORTED_CWD);
+    let mut lifeline = world.hold_lifeline(FIRST);
+    world.register(SECOND, &host_pid);
+
+    world.assert_linked(SECOND, "api", program_pid, Location::Host, REPORTED_CWD);
+    world.assert_released(FIRST, &mut lifeline);
+    assert!(world.linked.board.server_log().contains("cannot write"));
     session.end();
 }
 
