@@ -7,6 +7,7 @@ mod common;
 mod pty;
 
 use std::path::Path;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -203,8 +204,23 @@ fn a_page_that_stops_reading_delays_no_other_and_is_resynchronised_when_it_reads
     let mut reading = open(&world, &session);
     let mut stalled = open(&world, &session);
     stalled.stop_reading();
+    // A page that sends nothing for longer than the server's silence limit is dropped; a browser
+    // whose script hangs still answers pings by itself.
+    let (stop_heartbeat, heartbeat_stopped) = mpsc::channel::<()>();
+    let heartbeat = thread::spawn(move || {
+        while let Err(RecvTimeoutError::Timeout) =
+            heartbeat_stopped.recv_timeout(Duration::from_secs(1))
+        {
+            stalled.send_pong();
+        }
+        stalled
+    });
 
     let two_views = time_to_done(&mut reading);
+    drop(stop_heartbeat);
+    let mut stalled = heartbeat
+        .join()
+        .expect("the heartbeat thread does not panic");
 
     assert!(
         two_views < one_view * 4 + Duration::from_secs(3),

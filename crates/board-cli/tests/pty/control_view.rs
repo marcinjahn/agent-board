@@ -273,6 +273,11 @@ impl ControlView {
         self.send_json(&json!({"type": "release"}));
     }
 
+    /// Sends an unsolicited Pong, which the server counts as a sign of life.
+    pub fn send_pong(&mut self) {
+        self.send(Message::Pong(Vec::new().into()));
+    }
+
     /// Closes the WebSocket in an orderly way, as a page that is closed does, and waits for the
     /// server to answer. Dropping the client instead ends the connection abruptly.
     pub fn close(&mut self) {
