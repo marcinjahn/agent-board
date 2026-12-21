@@ -118,6 +118,9 @@
     this.firstRequestPending = false;
     this.blurTimer = null;
     this.holdTimer = null;
+    /* Pending for focusHoldMs after the page's tab is shown again; a focus arriving meanwhile is
+       the user choosing the page. */
+    this.shownTimer = null;
     this.settleTimer = null;
     this.closed = false;
   }
@@ -167,20 +170,33 @@
 
   Follower.prototype.visible = function (isVisible) {
     if (this.closed) return;
+    var wasShown = isVisible && !this.isVisible;
     var wasActive = this.active();
     this.isVisible = isVisible;
+    if (wasShown) this.startShown();
+    else if (!isVisible) this.cancelShown();
     this.changed(wasActive);
   };
 
   /* A loss of focus is waited out for blurMs: a short one (a menu, a dialog, a click into another
      window and back) should not hand the size to another viewer and take it back. A focus that
      comes back after a counted loss takes the size only once held for focusHoldMs, so a window
-     passed through on the way to another does not take the size from another viewer. */
+     passed through on the way to another does not take the size from another viewer. A focus
+     arriving right after the page's tab is shown again is the user choosing the page, and takes the
+     size at once. */
   Follower.prototype.focused = function (hasFocus) {
     if (this.closed) return;
     var self = this;
     if (hasFocus) {
       this.cancelBlur();
+      if (!this.hasFocus && this.shownTimer !== null) {
+        this.cancelShown();
+        this.cancelHold();
+        var wasActive = this.active();
+        this.hasFocus = true;
+        this.changed(wasActive);
+        return;
+      }
       if (this.hasFocus || this.holdTimer !== null) return;
       this.holdTimer = this.setTimer(function () {
         self.holdTimer = null;
@@ -191,6 +207,7 @@
       return;
     }
     this.cancelHold();
+    this.cancelShown();
     if (!this.hasFocus || this.blurTimer !== null) return;
     this.blurTimer = this.setTimer(function () {
       self.blurTimer = null;
@@ -218,6 +235,7 @@
     this.giveUp();
     this.cancelBlur();
     this.cancelHold();
+    this.cancelShown();
     this.cancelSettle();
     this.firstRequestPending = false;
     this.closed = true;
@@ -274,6 +292,20 @@
     if (this.holdTimer === null) return;
     this.clearTimer(this.holdTimer);
     this.holdTimer = null;
+  };
+
+  Follower.prototype.startShown = function () {
+    var self = this;
+    this.cancelShown();
+    this.shownTimer = this.setTimer(function () {
+      self.shownTimer = null;
+    }, this.focusHoldMs);
+  };
+
+  Follower.prototype.cancelShown = function () {
+    if (this.shownTimer === null) return;
+    this.clearTimer(this.shownTimer);
+    this.shownTimer = null;
   };
 
   Follower.prototype.cancelSettle = function () {

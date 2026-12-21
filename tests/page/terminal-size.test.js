@@ -113,6 +113,18 @@ function lostFocus() {
   return t;
 }
 
+/* A page that owned the size, whose tab was hidden and whose window lost the focus for longer than
+   the blur time. */
+function hiddenAndLostFocus() {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  t.follower.visible(false);
+  t.follower.focused(false);
+  t.clock.advance(BLUR_MS + 1);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+  return t;
+}
+
 function fitFrame(size) {
   return { type: "fit", cols: size.cols, rows: size.rows };
 }
@@ -374,6 +386,62 @@ test("a focus back after a counted loss sends one fit once held for the focus ho
   assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
   t.clock.advance(10 * BLUR_MS);
   assert.strictEqual(t.sent.length, 2);
+});
+
+test("a focus right after the tab is shown again sends one fit at once", function () {
+  const t = hiddenAndLostFocus();
+  t.follower.visible(true);
+  t.clock.advance(5);
+  t.follower.focused(true);
+  assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
+  assert.strictEqual(t.clock.pending(), 0);
+});
+
+test("a focus later than the focus hold time after the tab is shown again is held for the focus hold time", function () {
+  const t = hiddenAndLostFocus();
+  t.follower.visible(true);
+  t.clock.advance(FOCUS_HOLD_MS + 1);
+  t.follower.focused(true);
+  t.clock.advance(FOCUS_HOLD_MS - 1);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+  t.clock.advance(1);
+  assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.strictEqual(t.sent.length, 2);
+});
+
+test("a tab shown again with no focus sends nothing and leaves no timer", function () {
+  const t = hiddenAndLostFocus();
+  t.follower.visible(true);
+  assert.strictEqual(t.follower.active(), false);
+  t.clock.advance(FOCUS_HOLD_MS);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+  assert.strictEqual(t.clock.pending(), 0);
+});
+
+test("a tab hidden again within the focus hold time takes nothing from a focus after it", function () {
+  const t = hiddenAndLostFocus();
+  t.follower.visible(true);
+  t.follower.visible(false);
+  t.follower.focused(true);
+  t.clock.advance(10 * BLUR_MS);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+  assert.strictEqual(t.follower.active(), false);
+});
+
+test("a tab shown again within the settle after a catch-up sends its one fit when the settle runs out", function () {
+  const t = setup({ visible: false, focused: false });
+  endCatchUp(t, false);
+  t.follower.visible(true);
+  t.follower.focused(true);
+  assert.deepStrictEqual(t.sent, []);
+  assert.strictEqual(t.follower.active(), true);
+  t.clock.advance(SETTLE_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.strictEqual(t.sent.length, 1);
 });
 
 test("a focus back after a counted loss and lost again within the focus hold time sends nothing", function () {
