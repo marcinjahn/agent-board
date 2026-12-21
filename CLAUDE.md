@@ -121,6 +121,9 @@ package, no `npm install`); CI runs it in the `page` job.
   use the fake desktop in `crates/board-cli/tests/pty/desktop.rs` (stand-ins for those four, and a
   window manager in the test) on a `PATH` of stand-ins only, with no display variables
   (`WAYLAND_DISPLAY`, `DISPLAY`, `UMBRIEL_SOCKET`) in the environment.
+  What umbriel 1.1.0 answered with every monitor powered off is recorded in
+  `crates/board-desktop/fixtures/powered-off/` (exported through `test_support::powered_off`), and
+  that fake desktop can play it: `Desktop::powered_off_as_recorded`.
 - The start tests are `crates/board-cli/tests/start.rs` (end to end), `start_command.rs` (the
   terminal command and the requests that place the window), `start_failures.rs` (every failure and
   the desktop returned after it) and `start_endpoints.rs` (the start signal, the directories,

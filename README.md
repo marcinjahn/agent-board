@@ -935,6 +935,14 @@ Control view. That can take a while, because a cage may need tens of seconds to 
 the page waits without a time limit; if the session ends before it registered, the page says so. When
 the session's link names another directory than the one asked for, the page tells where it runs.
 
+While the monitors are powered off, the form shows a note: "the monitors are powered
+off, so the session's window will get no workspace of its own; it will appear on the workspace a
+monitor shows when the monitors come on" (see [While the monitors are powered
+off](#while-the-monitors-are-powered-off)). It is the `startNotice` of the start information the page
+asks for when the form opens (`GET /api/start`), and it is `null` otherwise. The start does not rely
+on it: it looks at the monitors afresh when Start is pressed, so a note that was shown or missing a
+minute earlier does not decide anything.
+
 - **A cage outside the work roots** gets `--mount-cwd`, so the directory is mounted into the cage. A
   directory at or under a work root needs none (see `SESSION_BOARD_CAGE_WORK_ROOTS`). The home
   directory itself is never mounted: agent-cage runs that session in its own scratch directory
@@ -947,7 +955,9 @@ the session's link names another directory than the one asked for, the page tell
 ### Where the window opens
 
 With the `umbriel` integration, the window opens on a new last workspace of one monitor (see
-`SESSION_BOARD_SESSION_OUTPUT`), and the desktop is then returned to how it was:
+`SESSION_BOARD_SESSION_OUTPUT`), and the desktop is then returned to how it was. This is what a start
+does while the monitors are on; [While the monitors are powered
+off](#while-the-monitors-are-powered-off) says what it does otherwise.
 
 1. The monitor's last workspace must be empty (umbriel keeps an empty one at the end of every
    monitor); the board switches the monitor to it, unless it already shows it and has the focus.
@@ -971,6 +981,39 @@ With the `plain` integration the terminal is started with `systemd-run --user`, 
 the window wherever it wants: the board changes nothing on the desktop and reports no placement. Use
 it on any desktop but umbriel's.
 
+### While the monitors are powered off
+
+A monitor that umbriel lists as enabled but not powered (`umbriel outputs --json` says `"powered":
+false`) is powered off, as after the desktop went idle. When some monitor is enabled and none of the
+enabled monitors is powered, umbriel refuses every request to show a workspace, so the placement above
+cannot work. The board then does the least it can: one request to the window manager to spawn the
+terminal, and the wait for the session's window. It sends no workspace request, no focus request and
+no power request, and it does not return the desktop, because it changed nothing. Nothing lights up:
+the monitors stay off, and waking them is not something the board does.
+
+The window the terminal opens has no workspace of its own. When the monitors come on it appears on the
+workspace a monitor shows then, next to whatever is there; several such starts leave several such
+windows. The session runs from the start, and the page opens its Control view once it registers, with
+this warning in the note above the Control view (`<name>` is the session's name):
+
+> the session `<name>` runs, but the monitors are powered off, so its window has no workspace of its
+> own; it will appear on the workspace a monitor shows when the monitors come on
+
+The board never moves the window afterwards, neither when the monitors come on nor later. If umbriel
+did put the window on a workspace after all, the warning is the one of a window on another workspace
+(see [Where the window opens](#where-the-window-opens)).
+
+This is how umbriel 1.1.0 behaved in a recorded check on the user's host with both monitors powered
+off by idle: every request to show a workspace was refused; the spawn request was accepted, and within
+a moment the window was listed with its process id and on no workspace and no monitor, without the
+keyboard; when the monitors came on, the window landed on the workspace the session output was showing,
+still without the keyboard. Two things were not seen: whether a waiting window takes the keyboard when
+it lands beside a window that has the focus (the workspace in the check was empty and nothing had the
+keyboard), and what a start does with one monitor off and one on. In that case the start is an
+ordinary one: it uses a monitor that is powered, and a `SESSION_BOARD_SESSION_OUTPUT` that names the
+monitor that is off falls back to a powered one (see [Settings of starting a
+session](#settings-of-starting-a-session)).
+
 ### When a session cannot be started
 
 The start fails with a message that says why. What a failed start leaves behind depends on how far
@@ -984,12 +1027,33 @@ Nothing is left running when:
   or every session name for the directory is taken;
 - no desktop session is reachable: `systemctl` is not on the board server's `PATH`, the user manager
   does not answer, or its environment has neither `WAYLAND_DISPLAY` nor `DISPLAY`;
-- the window manager does not answer, or `umbriel` is not on the desktop's `PATH` (or `systemd-run`
-  not on the board server's, for `plain`);
+- the window manager does not answer, cannot be reached or refuses a request (see below), or
+  `umbriel` is not on the desktop's `PATH` (or `systemd-run` not on the board server's, for `plain`);
 - the terminal's program is not on the desktop's `PATH`;
 - the window manager reports no monitor that has the focus, the monitor has no empty workspace at its
   end, or it did not move the focus to the new workspace;
 - the terminal could not be started.
+
+A failed request to the window manager is worded by what kind of failure it was:
+
+- "the window manager does not answer: <detail>" only when nothing answered: `umbriel` could not be
+  run, did not finish in time, or printed something that is not readable, such as "umbriel's outputs
+  are not a list". The detail is the umbriel client's own message.
+- "the window manager cannot be reached: <words>" when there is no window manager to ask. The words
+  are umbriel's own, such as "error: cannot find umbriel socket (is the compositor running?)", or the
+  board's reason, found before any request was sent: "UMBRIEL_SOCKET is not set in the user manager's
+  environment" and "umbriel is not on the desktop's PATH".
+- "the window manager refused `<request>`: <words>" when umbriel was reached and answered with an
+  error. The request is the command line as the `umbriel` client was run, and the words are umbriel's
+  own message, or its exit status ("exit status: 1") when it gave none.
+
+When the request that failed is the one that starts the terminal, the message says that first, with
+the kind after it: "the terminal could not be started: the window manager refused `<request>`:
+<words>", and likewise for the other two. A terminal that `systemd-run` could not start, for the
+`plain` integration, is "the terminal could not be started: <detail>", as before. The start
+information (`GET /api/start`) asks the window manager too: when that fails, it says `available:
+false` with the message of the failure as its `reason`, which the page shows above the form, whose
+Start button is then disabled.
 
 No session is left either when the launcher failed, or the session ended at once (within 2 seconds
 of coming up); the message then shows what it printed. The terminal window closes together with the
@@ -1018,12 +1082,12 @@ at a time; the board keeps answering meanwhile. A failed start is logged to `ser
 They go into the environment file `~/.config/session-board/session-board.env`; then run `systemctl
 --user restart session-board.service`. An empty value counts as unset.
 
-| Setting                         | Default                                                       | Meaning                                                                                                                                                                                       |
-| ------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SESSION_BOARD_TERMINAL`        | `alacritty -e`                                                | The terminal command: the launcher's words are appended to it, each quoted for the shell. Its first word is the terminal's program, which must be on the desktop's `PATH`.                    |
-| `SESSION_BOARD_WINDOW_MANAGER`  | unset: `umbriel` when the desktop has `UMBRIEL_SOCKET`, else `plain` | `umbriel` or `plain`. Any other value stops the board server from starting.                                                                                                              |
-| `SESSION_BOARD_SESSION_OUTPUT`  | unset: the monitor that has the focus                         | The monitor the window opens on, by its connector name, such as `DP-3`, or by its identity, the `config_name` of `umbriel outputs --json`, either without regard to case. When no connected, enabled monitor matches at the moment of a start, the focused one is used and the start warns. |
-| `SESSION_BOARD_CAGE_WORK_ROOTS` | `~/code`, `~/code-private`, `~/triage-issues`, `~/tmp`        | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                         |
+| Setting                         | Default                                                              | Meaning                                                                                                                                                                                                                                                                                     |
+| ------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SESSION_BOARD_TERMINAL`        | `alacritty -e`                                                       | The terminal command: the launcher's words are appended to it, each quoted for the shell. Its first word is the terminal's program, which must be on the desktop's `PATH`.                                                                                                                  |
+| `SESSION_BOARD_WINDOW_MANAGER`  | unset: `umbriel` when the desktop has `UMBRIEL_SOCKET`, else `plain` | `umbriel` or `plain`. Any other value stops the board server from starting.                                                                                                                                                                                                                 |
+| `SESSION_BOARD_SESSION_OUTPUT`  | unset: the monitor that has the focus                                | The monitor the window opens on, by its connector name, such as `DP-3`, or by its identity, the `config_name` of `umbriel outputs --json`, either without regard to case. When no connected, enabled monitor matches at the moment of a start, or the one that matches is powered off, a powered monitor is used (the focused one, among the powered ones) and the start warns. |
+| `SESSION_BOARD_CAGE_WORK_ROOTS` | `~/code`, `~/code-private`, `~/triage-issues`, `~/tmp`               | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                                                                                                                        |
 
 To choose the monitor, add `SESSION_BOARD_SESSION_OUTPUT=DP-3`, with the monitor's connector name
 from `umbriel outputs`, to the environment file and restart the service. The monitor's identity
@@ -1033,7 +1097,12 @@ works too, and survives a replug that gives the monitor another connector name: 
 Either is matched without regard to case, and an identity wins over another monitor's connector
 name. The setting is checked at every start, so a monitor that is unplugged does not stop starts:
 the focused monitor is used, and the start's reply warns that the session output is not connected
-and names the monitor used, which the page shows.
+and names the monitor used, which the page shows. A monitor that is connected but powered off, while
+another one is powered, is handled the same way, and the warning says: "the session output <monitor>
+is powered off, so the window opened on <monitor used>", with the monitor's identity in parentheses
+after the monitor used when it has one. When every monitor is powered off, the session output plays no
+part (see [While the monitors are powered
+off](#while-the-monitors-are-powered-off)).
 
 The board reads the user manager's environment (`systemctl --user show-environment`) at every
 start, never its own, because the board service has no display variables of its own. `WAYLAND_DISPLAY`
