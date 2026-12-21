@@ -116,7 +116,8 @@ are available; if they are not, it stops there. Then it does the following:
    and changes nothing.
 5. Adds a second `SessionStart` hook, with no matcher, right after the `register` hook, that runs
    the checkout's `bin/session-board instruction 2>/dev/null || true` with a timeout of 5 seconds.
-   It gives every session the board instruction (see "The board in every session"). The hook is
+   It gives every session started with `session-board launch` the board instruction (see "The board
+   in every launched session"). The hook is
    added once; when it is already there, `install` says so and writes nothing, and the rest of
    `~/.claude/settings.json` is left as it was.
 6. Updates the board's command path in `~/.claude/skills/deploy-hub/SKILL.md`.
@@ -406,9 +407,10 @@ renames and nothing else changes. Reminders name the session by the same title.
 
 `session-board launch` starts Claude Code in the terminal you are in, as a session you can leave and
 rejoin. The program is `claude-cage` by default, or `claude` with `--host`. It runs exactly as
-without the launcher: nothing is reserved or drawn around it, and the environment is the same. What
-the launcher adds is control: the session survives the terminal closing, and you can list it, join
-it from another terminal and let go of it.
+without the launcher: nothing is reserved or drawn around it, and the environment is the same but
+for `CLAUDE_SESSION_BOARD_PROGRAM_PID`, the program's process id, which tells the session it was
+launched (see "The board in every launched session"). What the launcher adds is control: the session
+survives the terminal closing, and you can list it, join it from another terminal and let go of it.
 
 ```text
 session-board launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
@@ -450,8 +452,9 @@ this: at every session start it reports the session's id, directory and the proc
 `claude` above it to the board server, which looks for the session host in the control-socket
 directory and links the session only when that process is the host's program. The report prints
 nothing, never starts the board server and never fails the session, so it does nothing while the
-server is not running. A session started in a terminal without the launcher is not linked and stays
-off the board until it creates its tab with `sb session`, which the session-start note tells it to do at its first task. `/clear` and resuming give the session a new id in
+server is not running. A session started in a terminal without the launcher is not linked, gets no
+session-start note and stays off the board until it creates its tab with `sb session`, as it does
+when you invoke `/board` in it. `/clear` and resuming give the session a new id in
 the same session host, and the report moves the link to it. The old session id is then released: its
 lifeline is ended, so it stops being live at once, and its board is deleted when it holds nothing but
 the link (no title, no items, nothing else), otherwise kept, unlinked, as an ended session with
@@ -533,17 +536,20 @@ size changing. Viewers let go before the recording ends, so it usually has an `o
 just before `end`. A session that is not recorded writes nothing of this. An older binary cannot read a recording that
 has `owner` events.
 
-### The board in every session
+### The board in every launched session
 
-Every interactive session keeps its board, on the host and in cages, without anyone turning it on.
+Every interactive session started with `session-board launch` keeps its board, on the host and in
+cages, without anyone turning it on. A session started with a plain `claude` (or `claude-cage`) gets
+nothing and stays off the board; `/board` still puts it there, as before.
+
 The `instruction` hook that `install` adds does this: at every session start it runs
-`session-board instruction`, which reads the hook's input and prints the board instruction for that
-session, with its session id and the path of the checkout's `bin/session-board` filled in, as the
-hook's `additionalContext`. Claude Code adds it to the session's context. It runs at every start,
-resume, `/clear` and compaction (the hook has no matcher), which is what brings the instruction back
-after the context was cleared or summarised, and the text is the same for every start reason. The
-instruction is a string in the `instruction` subcommand's Rust module; the `board` skill
-(`SKILL.md`) keeps the full text of the rules.
+`session-board instruction`, which reads the hook's input and, for a launched session, prints the
+board instruction for that session, with its session id and the path of the checkout's
+`bin/session-board` filled in, as the hook's `additionalContext`. Claude Code adds it to the session's context. It runs at every
+start, resume, `/clear` and compaction (the hook has no matcher), which is what brings the
+instruction back after the context was cleared or summarised, and the text is the same for every
+start reason. The instruction is a string in the `instruction` subcommand's Rust module; the `board`
+skill (`SKILL.md`) keeps the full text of the rules.
 
 The instruction tells the session to:
 
@@ -562,14 +568,27 @@ text in the terminal, never with Claude Code's question dialog (`AskUserQuestion
 holds the session, so an answer given on the board could not reach it until you answered the dialog
 at the desk.
 
+`launch` gives its program the environment variable `CLAUDE_SESSION_BOARD_PROGRAM_PID`, set to the
+program's process id, and the command prints the instruction only when that is the process id of the
+session it runs for, as `register` finds it: on the host the nearest process named `claude` above the
+hook, in a cage the wrapper's process id that agent-cage gives the cage (`claude-cage` is the program
+there). The name starts with `CLAUDE_` because agent-cage passes every `CLAUDE_` variable of the host
+into the cage. Everything the session runs inherits the variable, so a `claude` the session starts
+itself (a nested run) has it too, and is given nothing: on the host its own process is the nearest
+`claude`, and in a cage `register`'s rule for a nested run applies (a second process named `claude`
+above the nearest one). A cage started from inside a launched session has the wrong wrapper's process
+id, and is given nothing either.
+
 The command contacts nothing and never starts the board service. It prints nothing, and succeeds,
 for input that is empty, over 1 MiB, not JSON or without a valid `session_id`. With the binary
 missing, or an earlier binary that does not know `instruction`, the hook prints nothing and
 succeeds. Headless runs (`claude -p`) are skipped: Claude Code sets `CLAUDE_CODE_ENTRYPOINT=sdk-cli`
 for them, and with that value the command prints nothing, so such a run is given no instruction and
-creates no tab. Any other value, or no value, gets the instruction. The variable is undocumented; if
-a later Claude Code drops or renames it, headless runs are given the instruction, and create a tab,
-again until the check in the `instruction` subcommand is updated. Nothing else breaks.
+creates no tab, even in a launched session. Any other value, or no value, gets the instruction. The
+variable is undocumented; if a later Claude Code drops or renames it, a headless run that is a
+launcher's own program is given the instruction, and creates a tab, until the check in the
+`instruction` subcommand is updated; a `claude -p` that a session runs itself is a nested run and
+still gets nothing. Nothing else breaks.
 
 You see nothing of it in the terminal: no hook text and no "hook success" line appear at a start, a
 `/clear` or a compaction. What you do see is the session's `sb session` call, like any tool call.
@@ -579,10 +598,11 @@ request cache serves it after the first request), so a session with two or three
 600 to 1,800 tokens. A session that comes to owe you something also loads the `board` skill once,
 for about 6,800 to 7,100 tokens. Those figures were measured on Claude Code 2.1.353.
 
-A session that is running at the update gets the instruction at its next start event (`/clear`,
-resuming or compacting). The server, the page and the stored files are unchanged. The skills of your
-own that tell a session to use the board (`implement-initiative`, `handle-task`) keep working as they are;
-shortening their text, now that sessions get the instruction anyway, is optional.
+A session that is running at the update does not have the variable, which only a new
+`session-board launch` gives, so it gets no instruction, at its next start event either, until it
+is started again with the launcher. The server, the page and the stored files are unchanged. The skills of your own
+that tell a session to use the board (`implement-initiative`, `handle-task`) keep working as they
+are; shortening their text, now that launched sessions get the instruction anyway, is optional.
 
 ### Names
 

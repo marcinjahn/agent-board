@@ -8,7 +8,11 @@ use board_core::lifeline::is_live;
 use board_core::procfs;
 use board_core::store::Store;
 
+use crate::cage;
 use crate::context::Context;
+
+/// The variable agent-cage sets to the pid, on the host, of the wrapper that started the cage.
+const CAGE_HOST_PID: &str = "AGENT_CAGE_HOST_PID";
 
 /// The Claude Code process this process runs under, as a tool command or as a hook: the nearest
 /// ancestor named `claude`. Without one, the value of `CLAUDE_PID`, which is passed on as it is.
@@ -29,6 +33,34 @@ pub fn claude_pid() -> Option<String> {
 #[must_use]
 pub fn is_nested_run() -> bool {
     is_nested_run_from(std::process::id(), procfs::command_name, procfs::parent)
+}
+
+/// The process id on the host of the session this process runs in: in a cage the one agent-cage
+/// reports, which is the wrapper's, or `None` for a nested run, which cannot be told apart from
+/// the session by that; else the one of the nearest Claude Code process.
+#[must_use]
+pub fn session_pid_on_host() -> Option<u32> {
+    session_pid_on_host_from(
+        cage::in_this_cage(),
+        env::var(CAGE_HOST_PID).ok(),
+        is_nested_run,
+        claude_pid,
+    )
+}
+
+/// [`session_pid_on_host`] from its sources. Only a positive number fitting `u32` is a pid.
+fn session_pid_on_host_from(
+    in_cage: bool,
+    cage_host_pid: Option<String>,
+    is_nested_run: impl FnOnce() -> bool,
+    claude_pid: impl FnOnce() -> Option<String>,
+) -> Option<u32> {
+    let pid = if in_cage {
+        cage_host_pid.filter(|_| !is_nested_run())
+    } else {
+        claude_pid()
+    };
+    pid?.parse().ok().filter(|&pid| pid > 0)
 }
 
 /// Walks up from `start` until a process named `claude`, the init process, or one that cannot be
@@ -141,6 +173,54 @@ mod tests {
                 |pid| self.0.get(&pid).map(|&(_, parent)| parent),
             )
         }
+    }
+
+    fn pid(in_cage: bool, cage: Option<&str>, nested: bool, claude: Option<&str>) -> Option<u32> {
+        session_pid_on_host_from(
+            in_cage,
+            cage.map(str::to_owned),
+            || nested,
+            || claude.map(str::to_owned),
+        )
+    }
+
+    #[test]
+    fn in_a_cage_the_pid_is_the_one_agent_cage_reports() {
+        assert_eq!(pid(true, Some("48230"), false, Some("7")), Some(48230));
+        assert_eq!(pid(true, None, false, Some("7")), None);
+    }
+
+    #[test]
+    fn on_the_host_the_pid_is_the_one_of_claude() {
+        assert_eq!(pid(false, Some("48230"), false, Some("7")), Some(7));
+        assert_eq!(pid(false, Some("48230"), false, None), None);
+    }
+
+    #[test]
+    fn in_a_cage_a_nested_run_is_not_reported() {
+        assert_eq!(pid(true, Some("48230"), true, Some("7")), None);
+    }
+
+    #[test]
+    fn on_the_host_the_process_tree_is_not_consulted() {
+        let pid = session_pid_on_host_from(
+            false,
+            Some("48230".to_owned()),
+            || panic!("the host does not look for a nested run"),
+            || Some("7".to_owned()),
+        );
+
+        assert_eq!(pid, Some(7));
+    }
+
+    #[test]
+    fn a_pid_must_be_a_positive_number_that_fits_u32() {
+        for text in ["", "0", "-5", "12x", "x", " 7", "4.2", "4294967296"] {
+            assert_eq!(pid(true, Some(text), false, None), None, "{text:?}");
+            assert_eq!(pid(false, None, false, Some(text)), None, "{text:?}");
+        }
+        assert_eq!(pid(true, Some("4294967295"), false, None), Some(u32::MAX));
+        assert_eq!(pid(false, None, false, Some("1")), Some(1));
     }
 
     #[test]

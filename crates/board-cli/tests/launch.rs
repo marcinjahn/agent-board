@@ -48,7 +48,8 @@ fn after<'a>(haystack: &'a [u8], marker: &[u8]) -> &'a [u8] {
 }
 
 #[test]
-fn the_program_gets_a_controlling_terminal_the_terminal_size_and_the_launchers_environment() {
+fn the_program_gets_a_controlling_terminal_the_terminal_size_and_the_launchers_environment_with_its_process_id()
+ {
     let sandbox = Sandbox::new();
     sandbox.stand_in(
         "claude",
@@ -102,6 +103,7 @@ fn the_program_gets_a_controlling_terminal_the_terminal_size_and_the_launchers_e
         .env()
         .iter()
         .map(|(name, value)| [name.as_bytes(), b"=", value.as_bytes()].concat())
+        .chain([format!("CLAUDE_SESSION_BOARD_PROGRAM_PID={pid}").into_bytes()])
         .collect();
     let expected: BTreeSet<&[u8]> = given.iter().map(Vec::as_slice).collect();
     assert_eq!(environment, expected);
@@ -497,6 +499,80 @@ fn launch_gives_the_program_the_arguments_from_the_first_word_that_is_not_its_op
         launched(&["foo", "--", "bar"]),
         ["claude-cage", "foo", "--", "bar"]
     );
+}
+
+/// For the program of each location: its process id, and the program pid it was given, or `unset`.
+fn program_pids() -> Vec<(String, String, String)> {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let mut pids = Vec::new();
+    for (program, option) in [("claude", "--host"), ("claude-cage", "--cage")] {
+        let report = reports.path().join(program);
+        sandbox.stand_in(
+            program,
+            &format!(
+                "#!/bin/sh\nprintf '%s %s' $$ \"${{CLAUDE_SESSION_BOARD_PROGRAM_PID-unset}}\" >'{}'\n",
+                report.display()
+            ),
+        );
+        let terminal = Terminal::new(SIZE);
+
+        let status = sandbox
+            .start(&terminal, ["launch", "--name", "marked", option])
+            .wait();
+
+        assert_eq!(status.code(), Some(0));
+        let report = read(&report);
+        let (own, given) = report.split_once(' ').expect("two words");
+        pids.push((program.to_owned(), own.to_owned(), given.to_owned()));
+    }
+    pids
+}
+
+#[test]
+fn launch_gives_the_program_its_process_id_on_the_host_and_in_a_cage() {
+    let pids = program_pids();
+
+    assert_eq!(pids.len(), 2);
+    for (program, own, given) in pids {
+        assert_eq!(given, own, "{program}");
+    }
+}
+
+#[test]
+fn a_launched_claude_is_given_the_board_instruction_and_a_claude_it_starts_is_not() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let nested_dir = reports.path().join("started-by-the-program");
+    fs::create_dir(&nested_dir).expect("a directory for the nested claude");
+    let hook = |report: &str| {
+        format!(
+            "printf '%s' '{{\"session_id\": \"s1\"}}' | '{}' instruction >'{}'\n",
+            env!("CARGO_BIN_EXE_session-board"),
+            reports.path().join(report).display()
+        )
+    };
+    let nested = nested_dir.join("claude");
+    fs::write(&nested, format!("#!/bin/sh\n{}", hook("nested"))).expect("the nested claude");
+    fs::set_permissions(&nested, fs::Permissions::from_mode(0o755)).expect("it is runnable");
+    sandbox.stand_in(
+        "claude",
+        &format!("#!/bin/sh\n{}'{}'\n", hook("main"), nested.display()),
+    );
+    let terminal = Terminal::new(SIZE);
+
+    let status = sandbox
+        .start(&terminal, ["launch", "--name", "instructed", "--host"])
+        .wait();
+
+    assert_eq!(status.code(), Some(0));
+    let main = read(&reports.path().join("main"));
+    assert!(
+        main.contains(r#""additionalContext":"Session board:"#),
+        "{main}"
+    );
+    assert!(main.contains("This session's id is `s1`"), "{main}");
+    assert_eq!(read(&reports.path().join("nested")), "");
 }
 
 #[test]

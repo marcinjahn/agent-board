@@ -18,6 +18,13 @@ use crate::terminal;
 /// The hidden subcommand of the binary that runs [`run_trampoline`].
 pub const TRAMPOLINE_COMMAND: &str = "pty-trampoline";
 
+/// The variable that gives the program, and everything it runs, the program's process id, which
+/// tells the program a session host started from a process it runs.
+///
+/// Its name starts with `CLAUDE_` because agent-cage passes every such variable into the cage, so
+/// `claude` inside a cage the session host started has it as well.
+pub const PROGRAM_PID_VARIABLE: &str = "CLAUDE_SESSION_BOARD_PROGRAM_PID";
+
 /// The master side of a session's pseudo-terminal, and the path of its slave side.
 ///
 /// The session host never opens the slave itself. Once every process that holds it has closed it,
@@ -109,13 +116,17 @@ impl Pty {
 }
 
 /// Runs in the trampoline process: makes `slave` the controlling terminal and the standard streams
-/// of a new session, then replaces the process with `program`, resolved on `PATH`.
+/// of a new session, then replaces the process with `program`, resolved on `PATH`, given
+/// [`PROGRAM_PID_VARIABLE`]. The process keeps its id, so that is the program's.
 ///
 /// Returns only on failure.
 #[must_use]
 pub fn run_trampoline(slave: &Path, program: &OsStr, args: &[OsString]) -> io::Error {
     match attach_slave(slave) {
-        Ok(()) => Command::new(program).args(args).exec(),
+        Ok(()) => Command::new(program)
+            .args(args)
+            .env(PROGRAM_PID_VARIABLE, std::process::id().to_string())
+            .exec(),
         Err(error) => error,
     }
 }

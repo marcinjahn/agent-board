@@ -2,12 +2,20 @@
 
 This file is for agents changing the board's code. To use the board, read `SKILL.md`.
 
-Every session is given the board instruction by `session-board instruction`, which the install step
-registers as a SessionStart hook. Its text is a string constant in that subcommand's Rust module
-and nowhere else, and `SKILL.md` must agree with it. Its tests never run real `claude` and use the
-test harness's temporary home, state and port. Headless runs (`claude -p`) are skipped by the
-undocumented `CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or renames it, they get
-the instruction again until the check in that module is updated; nothing breaks.
+Every session started with `session-board launch` is given the board instruction by `session-board
+instruction`, which the install step registers as a SessionStart hook; a plain `claude` gets
+nothing. The session host's trampoline gives the program its own process id as
+`CLAUDE_SESSION_BOARD_PROGRAM_PID` (`board_session_host::pty`), and the hook compares it with the
+session's process id on the host as `register` finds it (`liveness::session_pid_on_host`), which
+also leaves out nested runs. The `CLAUDE_` prefix is what lets agent-cage pass it into a cage, so do
+not rename it to another prefix. The instruction's text is a string constant in that subcommand's
+Rust module and nowhere else, and `SKILL.md` must agree with it. Its tests never run real `claude`,
+use the test harness's temporary home, state and port, and run the command detached
+(`Board::sb_detached_under`, below stand-in `claude` processes), since it looks at the processes
+above it. Headless runs (`claude -p`) are skipped by the undocumented
+`CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or renames it, a headless run that is
+a launcher's own program gets the instruction until the check in that module is updated; nothing
+breaks.
 
 ## The live board
 
@@ -163,10 +171,11 @@ package, no `npm install`); CI runs it in the `page` job.
   real `$XDG_RUNTIME_DIR`. The linking tests are in `crates/board-cli/tests/linking.rs`; they also
   cover releasing the session id that loses a link, each holding a real lifeline: the `lifeline`
   subcommand following a `sleep` the test started.
-- No test may depend on a `claude` or `CLAUDE_PID` above the test run, because `register` looks at the
-  processes above it. End-to-end tests that run the real `register` use `Board::sb_detached`
-  (`crates/board-cli/tests/common/mod.rs`), which starts it through `setsid -f` so its ancestors are
-  not the test run's. Before every push run the full suite detached and without `CLAUDE_PID`:
+- No test may depend on a `claude` or `CLAUDE_PID` above the test run, because `register` and
+  `instruction` look at the processes above them. End-to-end tests that run the real `register` use
+  `Board::sb_detached` (`crates/board-cli/tests/common/mod.rs`), which starts it through `setsid -f`
+  so its ancestors are not the test run's. Before every push run the full suite detached and without
+  `CLAUDE_PID`:
   `setsid -f env -u CLAUDE_PID sh -c 'cargo nextest run --locked --workspace > <log> 2>&1; echo "exit $?" >> <log>'`
 - Tests never read the real `~/.claude`, including `~/.claude/projects`. The projects directory
   (`SESSION_BOARD_PROJECTS_DIR`) in a test is a temporary one: `Harness` and the `Config` literals set

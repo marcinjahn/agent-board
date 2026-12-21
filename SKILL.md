@@ -11,15 +11,16 @@ The user is a participant in this session with their own queue: PRs to merge in 
 to make, things only they can do. Terminal output scrolls away and compaction loses it. The board
 is the one place that always shows their current queue, and why each entry is there.
 
-The board shows the user every session's work and their queue. Every Claude Code session the user
-runs keeps its own tab on it from its first task; invoking this skill is not what puts it there.
-Sessions normally get a session-start note with their session id and the helper, which tells them
-to create the tab at their first task and keep it current. This skill is the full guide for items,
-the watcher, hand-backs, PRs and deploys. It is loaded when the user comes to owe the session
-something, when the note says to, when another skill (implement-initiative, handle-task) tells you
-to use the board, or when the user invokes `/board`. A session that got no note (it started before
-the board was kept in every session, or before the note was installed) creates its tab as
-"When invoked" says.
+The board shows the user every session's work and their queue. Every session the user starts with
+the board's launcher (`session-board launch`) keeps its own tab on it from its first task; invoking
+this skill is not what puts it there. Such a session gets a session-start note with its session id
+and the helper, which tells it to create the tab at its first task and keep it current. A session
+started otherwise (a plain `claude`) gets no note and has no tab until this skill is loaded, as when
+the user invokes `/board`. This skill is the full guide for items, the watcher, hand-backs, PRs and
+deploys. It is loaded when the user comes to owe the session something, when the note says to, when
+another skill (implement-initiative, handle-task) tells you to use the board, or when the user
+invokes `/board`. A session that got no note (a plain `claude`, or a launched session started before
+the board was updated to give it one) creates its tab as "When invoked" says.
 
 The board is the source of truth for what the user owes this session. Keep working on the main task
 as usual; the board runs beside it.

@@ -1,18 +1,38 @@
-//! The `instruction` hook: it prints the board instruction for a valid session that is not a
-//! headless run, and otherwise prints nothing, exits successfully and never starts the board
-//! server. The test board hands the binary no environment of the test run, so a
-//! `CLAUDE_CODE_ENTRYPOINT` of the run that runs the tests never reaches it.
+//! The `instruction` hook: it prints the board instruction for a valid session whose run is the
+//! program a session host started (`session-board launch`) and not a headless run, and otherwise
+//! prints nothing, exits successfully and never starts the board server. The test board hands the
+//! binary no environment of the test run, so a `CLAUDE_CODE_ENTRYPOINT` or a program pid of the
+//! run that runs the tests never reaches it, and each run is detached from the test run's
+//! processes, so a `claude` running the tests is not above it.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 mod common;
 
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
 use common::*;
 use serde_json::{Value, json};
+use tempfile::TempDir;
 
 const SID: &str = "7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f";
-const CAGE: [(&str, &str); 2] = [("AGENT_CAGE", "1"), ("AGENT_CAGE_HOST_PID", "4242")];
-const HEADLESS: [(&str, &str); 1] = [("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")];
+const PROGRAM_PID: &str = "CLAUDE_SESSION_BOARD_PROGRAM_PID";
+/// What a cage that `session-board launch` started gives the session: the wrapper's process id on
+/// the host, which is also the program's.
+const IN_A_CAGE: [(&str, &str); 3] = [
+    ("AGENT_CAGE", "1"),
+    ("AGENT_CAGE_HOST_PID", "4242"),
+    (PROGRAM_PID, "4242"),
+];
+const HEADLESS: (&str, &str) = ("CLAUDE_CODE_ENTRYPOINT", "sdk-cli");
+const START_REASONS: [&str; 4] = ["startup", "resume", "clear", "compact"];
+/// A `claude` a session host started: it runs the rest of its arguments with its own process id as
+/// the program's, and exits with their status.
+const LAUNCHED_CLAUDE: &str = "#!/bin/sh\nCLAUDE_SESSION_BOARD_PROGRAM_PID=$$ \"$@\"\nexit $?\n";
+/// Any other `claude`: it runs the rest of its arguments and exits with their status.
+const PLAIN_CLAUDE: &str = "#!/bin/sh\n\"$@\"\nexit $?\n";
 
 /// The instruction with `{sid}` and `{sb}` in place of the session id and the launcher.
 const INSTRUCTION: &str = r#"Session board: the user keeps a board for every Claude Code session they run, a local web page showing what each session is doing and what the user owes it. This session's id is `{sid}`; the board helper is `{sb}` (`sb` below). The `board` skill is the full guide.
@@ -38,12 +58,66 @@ fn expected_context(board: &Board) -> String {
         .replace("{sb}", &board.entry().display().to_string())
 }
 
-/// Runs `instruction` and checks what no run starts: the board server or its service.
-fn instruction(board: &Board, stdin: &str, env: &[(&str, &str)]) -> Output {
-    let output = board.sb_with(&["instruction"], stdin, env);
+/// Two programs named `claude`, each of which runs the rest of its arguments as a process below its
+/// own: one as a session host starts it, and one started any other way.
+struct Claudes {
+    _dir: TempDir,
+    launched: PathBuf,
+    plain: PathBuf,
+}
+
+impl Claudes {
+    fn new() -> Self {
+        let dir = TempDir::new().expect("a temporary directory");
+        let write = |name: &str, script: &str| {
+            let path = dir.path().join(name).join("claude");
+            fs::create_dir(dir.path().join(name)).expect("a directory of its own");
+            fs::write(&path, script).expect("the stand-in is written");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                .expect("it is executable");
+            path
+        };
+        let launched = write("launched", LAUNCHED_CLAUDE);
+        let plain = write("plain", PLAIN_CLAUDE);
+        Self {
+            _dir: dir,
+            launched,
+            plain,
+        }
+    }
+}
+
+/// Runs `instruction` under `claudes`, outermost first, and checks what no run starts: the board
+/// server or its service.
+fn instruction_under(
+    board: &Board,
+    claudes: &[&Path],
+    stdin: &str,
+    env: &[(&str, &str)],
+) -> Output {
+    let output = board.sb_detached_under(claudes, &["instruction"], stdin, env);
     assert_eq!(board.systemctl_calls(), Vec::<String>::new());
     assert!(!board.answers());
     output
+}
+
+/// Runs `instruction` as a hook of the session's own program: on the host the `claude` a session
+/// host started, in a cage (`env` holds [`IN_A_CAGE`]) the cage's `claude`.
+fn launched(board: &Board, claudes: &Claudes, stdin: &str, env: &[(&str, &str)]) -> Output {
+    let program = if env.contains(&("AGENT_CAGE", "1")) {
+        &claudes.plain
+    } else {
+        &claudes.launched
+    };
+    instruction_under(board, &[program], stdin, env)
+}
+
+/// `env` with `more` added.
+fn with(
+    env: &[(&'static str, &'static str)],
+    more: (&'static str, &'static str),
+) -> Vec<(&'static str, &'static str)> {
+    env.iter().copied().chain([more]).collect()
 }
 
 fn assert_instructed(board: &Board, output: &Output) {
@@ -61,32 +135,115 @@ fn assert_instructed(board: &Board, output: &Output) {
 }
 
 #[test]
-fn a_session_is_given_the_instruction_whatever_the_start_reason() {
+fn the_program_of_a_session_host_is_given_the_instruction_whatever_the_start_reason() {
     let board = Board::without_service();
+    let claudes = Claudes::new();
 
-    for source in ["startup", "resume", "clear", "compact"] {
-        let output = instruction(&board, &input(source), &[]);
+    for source in START_REASONS {
+        let output = launched(&board, &claudes, &input(source), &[]);
 
         assert_instructed(&board, &output);
     }
 }
 
 #[test]
-fn the_instruction_is_the_same_in_a_cage() {
+fn the_instruction_is_the_same_in_a_launched_cage() {
     let board = Board::without_service();
+    let claudes = Claudes::new();
 
-    let on_the_host = instruction(&board, &input("startup"), &[]);
-    let in_a_cage = instruction(&board, &input("startup"), &CAGE);
+    let on_the_host = launched(&board, &claudes, &input("startup"), &[]);
+    let in_a_cage = launched(&board, &claudes, &input("startup"), &IN_A_CAGE);
 
     assert_instructed(&board, &in_a_cage);
     assert_eq!(in_a_cage, on_the_host);
 }
 
 #[test]
+fn a_session_not_started_by_a_session_host_is_given_nothing() {
+    let board = Board::without_service();
+    let claudes = Claudes::new();
+    let cage_without_it = &IN_A_CAGE[..2];
+
+    for source in START_REASONS {
+        for output in [
+            instruction_under(&board, &[&claudes.plain], &input(source), &[]),
+            instruction_under(
+                &board,
+                &[&claudes.plain],
+                &input(source),
+                &[("CLAUDE_CODE_ENTRYPOINT", "cli")],
+            ),
+            instruction_under(&board, &[&claudes.plain], &input(source), cage_without_it),
+        ] {
+            assert_eq!(output, Output::of(0, ""), "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_program_pid_that_is_not_of_the_session_gives_nothing() {
+    let board = Board::without_service();
+    let claudes = Claudes::new();
+    let another_cage = [IN_A_CAGE[0], IN_A_CAGE[1], (PROGRAM_PID, "5151")];
+
+    for output in [
+        instruction_under(
+            &board,
+            &[&claudes.plain],
+            &input("startup"),
+            &[(PROGRAM_PID, "4242")],
+        ),
+        instruction_under(
+            &board,
+            &[&claudes.plain],
+            &input("startup"),
+            &[(PROGRAM_PID, "")],
+        ),
+        instruction_under(
+            &board,
+            &[&claudes.plain],
+            &input("startup"),
+            &[(PROGRAM_PID, "x")],
+        ),
+        instruction_under(&board, &[&claudes.plain], &input("startup"), &another_cage),
+    ] {
+        assert_eq!(output, Output::of(0, ""));
+    }
+}
+
+#[test]
+fn a_nested_run_in_a_launched_session_is_given_nothing() {
+    let board = Board::without_service();
+    let claudes = Claudes::new();
+
+    let on_the_host = instruction_under(
+        &board,
+        &[&claudes.launched, &claudes.plain],
+        &input("startup"),
+        &[],
+    );
+    let in_a_cage = instruction_under(
+        &board,
+        &[&claudes.plain, &claudes.plain],
+        &input("startup"),
+        &IN_A_CAGE,
+    );
+
+    assert_eq!(on_the_host, Output::of(0, ""));
+    assert_eq!(in_a_cage, Output::of(0, ""));
+}
+
+#[test]
 fn a_hook_input_without_a_start_reason_or_directory_is_enough() {
     let board = Board::without_service();
+    let claudes = Claudes::new();
 
-    let output = instruction(&board, &json!({"session_id": SID}).to_string(), &[]);
+    let output = launched(
+        &board,
+        &claudes,
+        &json!({"session_id": SID}).to_string(),
+        &[],
+    );
 
     assert_instructed(&board, &output);
 }
@@ -94,6 +251,7 @@ fn a_hook_input_without_a_start_reason_or_directory_is_enough() {
 #[test]
 fn bad_input_prints_nothing() {
     let board = Board::without_service();
+    let claudes = Claudes::new();
     let too_long = json!({"session_id": SID, "pad": "x".repeat(1 << 20)}).to_string();
     let invalid_ids = ["a/b", "a b", ".hidden", "../etc", ""]
         .map(|sid| json!({"session_id": sid, "source": "startup"}).to_string());
@@ -116,8 +274,8 @@ fn bad_input_prints_nothing() {
     .chain(invalid_ids.iter().map(String::as_str))
     .chain(not_text.iter().map(String::as_str))
     {
-        for env in [&[][..], &CAGE] {
-            let output = instruction(&board, stdin, env);
+        for env in [&[][..], &IN_A_CAGE] {
+            let output = launched(&board, &claudes, stdin, env);
 
             assert_eq!(output, Output::of(0, ""), "{stdin:.60}");
         }
@@ -127,8 +285,14 @@ fn bad_input_prints_nothing() {
 #[test]
 fn arguments_are_ignored() {
     let board = Board::without_service();
+    let claudes = Claudes::new();
 
-    let output = board.sb_with(&["instruction", "--help", "x"], &input("startup"), &[]);
+    let output = board.sb_detached_under(
+        &[&claudes.launched],
+        &["instruction", "--help", "x"],
+        &input("startup"),
+        &[],
+    );
 
     assert_instructed(&board, &output);
     assert_eq!(board.systemctl_calls(), Vec::<String>::new());
@@ -136,38 +300,30 @@ fn arguments_are_ignored() {
 }
 
 #[test]
-fn a_headless_run_is_given_nothing() {
+fn a_headless_run_in_a_launched_session_is_given_nothing() {
     let board = Board::without_service();
+    let claudes = Claudes::new();
 
-    for source in ["startup", "resume", "clear", "compact"] {
-        let output = instruction(&board, &input(source), &HEADLESS);
+    for env in [&[][..], &IN_A_CAGE] {
+        for source in START_REASONS {
+            let output = launched(&board, &claudes, &input(source), &with(env, HEADLESS));
 
-        assert_eq!(output, Output::of(0, ""), "{source}");
+            assert_eq!(output, Output::of(0, ""), "{env:?} {source}");
+        }
     }
 }
 
 #[test]
-fn an_interactive_run_is_given_the_instruction() {
+fn an_interactive_run_in_a_launched_session_is_given_the_instruction() {
     let board = Board::without_service();
+    let claudes = Claudes::new();
 
-    let output = instruction(
-        &board,
-        &input("startup"),
-        &[("CLAUDE_CODE_ENTRYPOINT", "cli")],
-    );
-
-    assert_instructed(&board, &output);
-}
-
-#[test]
-fn a_run_of_an_unknown_kind_is_given_the_instruction() {
-    let board = Board::without_service();
-
-    for entrypoint in ["", "SDK-CLI", "sdk-cli ", "sdk-ts", "mcp"] {
-        let output = instruction(
+    for env in [&[][..], &IN_A_CAGE] {
+        let output = launched(
             &board,
+            &claudes,
             &input("startup"),
-            &[("CLAUDE_CODE_ENTRYPOINT", entrypoint)],
+            &with(env, ("CLAUDE_CODE_ENTRYPOINT", "cli")),
         );
 
         assert_instructed(&board, &output);
@@ -175,19 +331,18 @@ fn a_run_of_an_unknown_kind_is_given_the_instruction() {
 }
 
 #[test]
-fn a_run_without_the_variable_is_given_the_instruction() {
+fn a_run_of_an_unknown_kind_in_a_launched_session_is_given_the_instruction() {
     let board = Board::without_service();
+    let claudes = Claudes::new();
 
-    let output = instruction(&board, &input("startup"), &[]);
+    for entrypoint in ["", "SDK-CLI", "sdk-cli ", "sdk-ts", "mcp"] {
+        let output = launched(
+            &board,
+            &claudes,
+            &input("startup"),
+            &[("CLAUDE_CODE_ENTRYPOINT", entrypoint)],
+        );
 
-    assert_instructed(&board, &output);
-}
-
-#[test]
-fn a_headless_run_in_a_cage_is_given_nothing() {
-    let board = Board::without_service();
-
-    let output = instruction(&board, &input("startup"), &[CAGE[0], CAGE[1], HEADLESS[0]]);
-
-    assert_eq!(output, Output::of(0, ""));
+        assert_instructed(&board, &output);
+    }
 }

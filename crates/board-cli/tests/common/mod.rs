@@ -243,6 +243,19 @@ impl Board {
     /// process that adopts it and the ones above that. For a command that looks at the processes
     /// above it, which must not see the test run's own (a `claude` running the tests).
     pub fn sb_detached(&self, args: &[&str], stdin: &str, extra_env: &[(&str, &str)]) -> Output {
+        self.sb_detached_under(&[], args, stdin, extra_env)
+    }
+
+    /// Runs the binary like [`Board::sb_detached`], as the command line `wrappers`, outermost
+    /// first, end with: each wrapper is a program that runs the rest of its arguments, so it is a
+    /// process above the binary.
+    pub fn sb_detached_under(
+        &self,
+        wrappers: &[&Path],
+        args: &[&str],
+        stdin: &str,
+        extra_env: &[(&str, &str)],
+    ) -> Output {
         const SCRIPT: &str = r#"dir=$1; shift; "$@" <"$dir/stdin" >"$dir/stdout" 2>"$dir/stderr"; echo "$?" >"$dir/status.part"; mv "$dir/status.part" "$dir/status""#;
         let dir = temp_dir();
         fs::write(dir.path().join("stdin"), stdin).expect("the standard input is written");
@@ -257,6 +270,7 @@ impl Board {
             )
             .args(["-f", "sh", "-c", SCRIPT, "sh"])
             .arg(dir.path())
+            .args(wrappers)
             .arg(command.get_program())
             .args(command.get_args())
             .stdin(Stdio::null())
