@@ -1077,9 +1077,6 @@
     .tab.more {
       font-size: 14px;
     }
-    .message-box textarea {
-      min-height: calc(2 * 1.4em + 18px);
-    }
     .list > li {
       scroll-margin-top: calc(96px + env(safe-area-inset-top, 0px));
     }
@@ -1140,6 +1137,96 @@
       background: var(--bg);
       box-shadow: 0 -1px 0 var(--line);
     }
+  }
+  /* The compact Control view, without a fine pointer: the view fills the visible viewport, with a
+     one-line bar at the top, the message box and the key row at the bottom, and the terminal in
+     the height between. */
+  html.compact {
+    overflow: hidden;
+  }
+  .wrap.compact > .control {
+    position: fixed;
+    top: var(--visible-top, 0px);
+    left: 0;
+    right: 0;
+    z-index: 6;
+    width: auto;
+    height: var(--visible-height, 100%);
+    padding: env(safe-area-inset-top, 0px) var(--pad-right) 0 var(--pad-left);
+    background: var(--bg);
+  }
+  .wrap.compact .control-live {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 0;
+  }
+  .wrap.compact .terminal-frame {
+    flex: none;
+  }
+  .wrap.compact .control-input {
+    position: static;
+    gap: 6px;
+    margin-top: auto;
+    padding-block: 6px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .compact-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .compact-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .compact-bar .views {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+  .compact-bar .btn.view {
+    padding-inline: 10px;
+  }
+  .compact-bar > .btn.quiet {
+    min-width: var(--control);
+    padding: 0;
+    font-size: 20px;
+    line-height: 1;
+  }
+  /* The session menu: the Control bar as a panel below the compact bar, over the terminal. */
+  .wrap.compact .control-bar {
+    position: absolute;
+    top: calc(var(--control) + 4px);
+    right: 0;
+    left: 0;
+    z-index: 1;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 25%);
+  }
+  .wrap.compact .control-bar:not(.open) {
+    display: none;
+  }
+  .wrap.compact .key-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
+    padding-inline: var(--pad-left) var(--pad-right);
+  }
+  .wrap.compact .key-row::-webkit-scrollbar {
+    display: none;
+  }
+  .wrap.compact .key-row .btn {
+    flex: none;
+    min-height: var(--control);
   }
   @media (max-width: 480px) and (pointer: coarse) {
     .answer input {
@@ -1225,7 +1312,21 @@
   <section class="control" id="control" aria-label="Control view" hidden>
     <p class="goal" id="control-hint" role="status" hidden></p>
     <div class="control-live" id="control-live" hidden>
-      <div class="control-bar">
+      <div class="compact-bar" id="compact-bar" hidden>
+        <span class="compact-title" id="compact-title"></span>
+        <div class="views" id="compact-views" role="group" aria-label="View"></div>
+        <button
+          type="button"
+          class="btn quiet"
+          id="control-menu"
+          aria-label="Session menu"
+          aria-expanded="false"
+          aria-controls="control-bar"
+        >
+          ⋯
+        </button>
+      </div>
+      <div class="control-bar" id="control-bar">
         <span class="control-state" id="control-state" role="status"></span>
         <span class="control-keys" id="control-keys" hidden></span>
         <div class="control-actions" id="control-actions"></div>
@@ -1288,16 +1389,6 @@
       { label: "Ctrl-C", name: "Control-C", key: "c", code: "KeyC", keyCode: 67, ctrlKey: true },
     ];
     var SETTLE_MS = POLL_MS + 1000;
-    /* Touch screens keep the page as it is: tabs, a full header, the key row and a message box that
-       grows with its text. */
-    var UNCHANGED_PARTS = {
-      tabs: true,
-      header: "full",
-      bar: false,
-      keyRow: true,
-      messageBox: true,
-      messageGrows: "always",
-    };
 
     var S = {
       phase: "loading", // loading | ready
@@ -1320,7 +1411,13 @@
       view: "decisions", // decisions | control
       fine: false, // whether the last render saw a fine pointer
       shown: { decisions: true, control: false, switcher: false }, // what render() chose to show
-      parts: UNCHANGED_PARTS, // which parts of the page surround the terminal
+      parts: null, // which parts of the page surround the terminal, set by render()
+      compact: false, // whether the Control view is the compact one
+      compactShown: "", // what the compact bar's view switch shows now
+      menuOpen: false, // whether the compact bar's session menu is open
+      keyboardOpen: false, // whether the on-screen keyboard is open
+      tallestVisible: 0, // the tallest visible viewport height seen at tallestWidth
+      tallestWidth: 0, // the window width tallestVisible was seen at
       controlSid: null,
       controlState: null,
       terminal: null,
@@ -1907,6 +2004,7 @@
       showSideBySide(shown.decisions && shown.control);
       showControl(shown.control ? session : null);
       renderEndControl(shown.control ? session : null);
+      renderCompactBar(session);
       if (S.phase === "loading") {
         app.append(
           blank(h("p", { class: "empty", text: "Loading sessions…" })),
@@ -1945,7 +2043,8 @@
         append(head, renderUnreadable(session));
         return;
       }
-      append(head, renderHead(session, shown.switcher, S.parts.header));
+      if (S.parts.header !== "none")
+        append(head, renderHead(session, shown.switcher, S.parts.header));
       if (shown.decisions) {
         app.append(h("div", { class: "stack" }, renderLists(session)));
         markCursor();
@@ -2191,6 +2290,7 @@
       var sid = session ? session.id : null;
       var state = session ? controlState(session) : null;
       if (sid === S.controlSid && state === S.controlState) return;
+      showControlMenu(false);
       var keepSize = state === "live" && S.handOver !== null && S.handOver === S.controlSid;
       S.handOver = null;
       S.controlSid = sid;
@@ -2211,24 +2311,80 @@
     /* ---------- parts around the terminal ---------- */
 
     /* Shows and hides what surrounds the terminal as PageLayout.controlParts says, and keeps the
-       result in S.parts. The header's content is rendered by render() from S.parts.header. */
+       result in S.parts. The header's content is rendered by render() from S.parts.header. Without
+       a fine pointer the Control view of a live session is the compact one; a Control view holding
+       only a hint keeps the tabs and the header of the Decisions view, so the switch stays in
+       reach. */
     function applyControlParts() {
-      var shown = S.shown;
-      S.parts = finePointer.matches
-        ? PageLayout.controlParts({
-            finePointer: true,
-            wide: S.wide,
-            view: shown.control && !shown.decisions ? "control" : "decisions",
-            keyboardOpen: false,
-            messageFocused: document.activeElement === $("message-text"),
-          })
-        : UNCHANGED_PARTS;
+      var fine = finePointer.matches;
+      var view = S.shown.control && !S.shown.decisions ? "control" : "decisions";
+      if (!fine && view === "control" && !controlLive()) view = "decisions";
+      var compact = !fine && view === "control";
+      S.parts = PageLayout.controlParts({
+        finePointer: fine,
+        wide: S.wide,
+        view: view,
+        keyboardOpen: compact && S.keyboardOpen,
+        messageFocused: document.activeElement === $("message-text"),
+      });
+      showCompact(compact);
       var parts = S.parts;
       $("tabs").hidden = !parts.tabs || !tabsWanted();
       $("session").classList.toggle("line", parts.header === "line");
       if (parts.header === "none") $("session").hidden = true;
+      $("compact-bar").hidden = !parts.bar;
       $("message-box").hidden = !parts.messageBox;
       $("key-row").hidden = !parts.keyRow;
+    }
+
+    function controlLive() {
+      var session = S.phase === "ready" ? currentSession() : null;
+      return !!session && !session.unreadable && controlState(session) === "live";
+    }
+
+    function showCompact(on) {
+      if (on === S.compact) return;
+      S.compact = on;
+      wrap().classList.toggle("compact", on);
+      document.documentElement.classList.toggle("compact", on);
+      if (!on) showControlMenu(false);
+      rescaleTerminalSoon();
+    }
+
+    /* The compact bar's view switch is rebuilt only when what it shows changes, so a refresh never
+       replaces a button under a finger. */
+    function renderCompactBar(session) {
+      var count = S.compact ? needsYou(session).length : 0;
+      var key = S.compact ? JSON.stringify([session.id, S.view, count]) : "";
+      if (key !== S.compactShown) {
+        S.compactShown = key;
+        var views = $("compact-views");
+        views.replaceChildren();
+        if (S.compact)
+          views.append(
+            viewButton(session, "decisions", "Decisions", count),
+            viewButton(session, "control", "Control", 0),
+          );
+      }
+      showCompactTitle();
+    }
+
+    /* The session's title, or the terminal's state while it is not connected. */
+    function showCompactTitle() {
+      var session = S.compact ? controlSession() : null;
+      var state = $("control-state").textContent;
+      $("compact-title").textContent = !session
+        ? ""
+        : state === "Connected"
+          ? displayedTitle(session)
+          : state;
+    }
+
+    /* The session menu holds the Control bar: the terminal's state and the End session control. */
+    function showControlMenu(open) {
+      S.menuOpen = open;
+      $("control-bar").classList.toggle("open", open);
+      $("control-menu").setAttribute("aria-expanded", open ? "true" : "false");
     }
 
     /* ---------- side-by-side layout ---------- */
@@ -2688,6 +2844,7 @@
 
     function showTerminalState(t, text) {
       $("control-state").textContent = text;
+      showCompactTitle();
       enableControlInputs(t.connected);
     }
 
@@ -2709,7 +2866,7 @@
       var field = $("message-text");
       var grows = S.parts.messageGrows;
       var focused = document.activeElement === field;
-      if (grows === "always" || focused || (grows === "focus-or-text" && field.value !== "")) {
+      if (focused || (grows === "focus-or-text" && field.value !== "")) {
         field.style.height = "auto";
         var borders = field.offsetHeight - field.clientHeight;
         field.style.height = field.scrollHeight + borders + "px";
@@ -2888,20 +3045,25 @@
     }
 
     /* The room between the frame's top and the window's bottom, less what sits under the frame in
-       the Control view and a gap kept at the bottom. */
+       the Control view and a gap kept at the bottom. The compact view is the visible viewport, and
+       the message box and the key row at its bottom are all that sits under the frame. */
     function terminalRoom() {
       var frame = $("terminal-frame");
       var box = frame.getBoundingClientRect();
       var style = getComputedStyle(frame);
+      var viewport = window.visualViewport;
+      var below = S.compact
+        ? document.querySelector(".control-input").getBoundingClientRect().height
+        : $("control-live").getBoundingClientRect().bottom - box.bottom + CONTROL_BOTTOM_GAP;
       return TerminalSize.room({
         width: frame.clientWidth,
-        viewportTop: 0,
-        viewportHeight: window.visualViewport ? window.visualViewport.height : window.innerHeight,
-        /* The terminal half of the side-by-side layout is fixed to the window, so its place on
-           screen is its place; otherwise the frame's place in the page, however far it is
-           scrolled. */
-        frameTop: S.sideBySide ? box.top : box.top + window.scrollY,
-        below: $("control-live").getBoundingClientRect().bottom - box.bottom + CONTROL_BOTTOM_GAP,
+        viewportTop: S.compact && viewport ? viewport.offsetTop : 0,
+        viewportHeight: viewport ? viewport.height : window.innerHeight,
+        /* The compact view and the terminal half of the side-by-side layout are fixed to the
+           window, so their place on screen is their place; otherwise the frame's place in the
+           page, however far it is scrolled. */
+        frameTop: S.compact || S.sideBySide ? box.top : box.top + window.scrollY,
+        below: below,
         frameBorders: frame.offsetHeight - frame.clientHeight,
         framePadding: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
       });
@@ -3795,7 +3957,8 @@
        terminal it talks to. */
     function keepFieldInView() {
       var field = document.activeElement;
-      if (!isTextEntry(field) || !matchMedia("(pointer: coarse)").matches)
+      /* The compact view is the visible viewport already. */
+      if (S.compact || !isTextEntry(field) || !matchMedia("(pointer: coarse)").matches)
         return;
       if (field === $("message-text"))
         $("terminal-frame").scrollIntoView({ block: "start" });
@@ -3813,12 +3976,82 @@
       document.documentElement.style.setProperty("--keyboard-inset", covered + "px");
     }
 
+    /* The compact Control view is fixed to the visible viewport. */
+    function followVisibleViewport() {
+      var viewport = window.visualViewport;
+      var root = document.documentElement.style;
+      root.setProperty("--visible-top", (viewport ? viewport.offsetTop : 0) + "px");
+      root.setProperty(
+        "--visible-height",
+        (viewport ? viewport.height : window.innerHeight) + "px",
+      );
+    }
+
+    /* Works out again whether the on-screen keyboard is open. When that changes, the compact view
+       takes the parts it shows with or without the keyboard, and the session is resized to the
+       room left once that has settled. */
+    function updateKeyboard() {
+      var height = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      if (window.innerWidth !== S.tallestWidth) {
+        S.tallestWidth = window.innerWidth;
+        S.tallestVisible = height;
+      } else {
+        S.tallestVisible = Math.max(S.tallestVisible, height);
+      }
+      var field = document.activeElement;
+      var open = PageLayout.keyboardOpen({
+        finePointer: finePointer.matches,
+        textFocused:
+          !!field &&
+          (field === $("message-text") || (!!S.terminal && field === S.terminal.term.textarea)),
+        visibleHeight: height,
+        tallestHeight: S.tallestVisible,
+      });
+      if (open === S.keyboardOpen) return;
+      S.keyboardOpen = open;
+      showControlMenu(false);
+      applyControlParts();
+      rescaleTerminalSoon();
+    }
+
     document.addEventListener("focusin", keepFieldInView);
+    document.addEventListener("focusin", updateKeyboard);
+    /* During focusout the focus has not reached the next field yet. */
+    document.addEventListener("focusout", function () {
+      setTimeout(updateKeyboard, 0);
+    });
+    window.addEventListener("resize", followVisibleViewport);
+    window.addEventListener("resize", updateKeyboard);
     if (window.visualViewport) {
       window.visualViewport.addEventListener("resize", followKeyboard);
       window.visualViewport.addEventListener("resize", keepFieldInView);
       window.visualViewport.addEventListener("scroll", followKeyboard);
+      window.visualViewport.addEventListener("resize", followVisibleViewport);
+      window.visualViewport.addEventListener("resize", updateKeyboard);
+      window.visualViewport.addEventListener("scroll", followVisibleViewport);
     }
+    followVisibleViewport();
+    updateKeyboard();
+
+    $("control-menu").addEventListener("click", function () {
+      showControlMenu(!S.menuOpen);
+    });
+    /* A tap anywhere but on the menu or its button closes it. */
+    document.addEventListener(
+      "pointerdown",
+      function (e) {
+        if (!S.menuOpen) return;
+        if ($("control-bar").contains(e.target) || $("control-menu").contains(e.target)) return;
+        showControlMenu(false);
+      },
+      true,
+    );
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !S.menuOpen || e.defaultPrevented) return;
+      e.preventDefault();
+      showControlMenu(false);
+      $("control-menu").focus();
+    });
 
     document.addEventListener("keydown", function (e) {
       if ($("control").contains(e.target)) return;
