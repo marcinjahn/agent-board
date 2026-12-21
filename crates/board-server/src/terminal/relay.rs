@@ -32,10 +32,13 @@ use super::queue::{Outgoing, PAGE_QUEUE_BYTES, PageQueue, Pushed};
 use crate::pipeline::remote_text;
 use crate::state::AppState;
 
-/// How often the page is sent a WebSocket Ping and an `alive` frame.
-const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
-/// How long the page may send nothing at all before its connection counts as dead.
-const PAGE_SILENCE_LIMIT: Duration = Duration::from_secs(60);
+/// How often the page is sent a WebSocket Ping and an `alive` frame. At most a third of how long
+/// the page waits for a silent server, so that losing one or two keepalives does not make the page
+/// give the connection up.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(2);
+/// How long the page may send nothing at all, while it is read, before its connection counts as
+/// dead.
+const PAGE_SILENCE_LIMIT: Duration = Duration::from_secs(6);
 /// How many times a session host whose connection was lost is looked for again.
 const LOOKUP_ATTEMPTS: u32 = 3;
 /// How long to wait between two looks for a lost session host.
@@ -143,8 +146,18 @@ impl Relay {
         let silence = tokio::time::sleep(self.settings.page_silence_limit);
         tokio::pin!(silence);
         let mut writer_ended = false;
+        let mut was_reading = true;
 
         loop {
+            // The page's silence counts only while it is read: frames it sent while it was not,
+            // its Pongs among them, wait unread.
+            let reading = host.takes_page_frames();
+            if reading && !was_reading {
+                silence
+                    .as_mut()
+                    .reset(Instant::now() + self.settings.page_silence_limit);
+            }
+            was_reading = reading;
             tokio::select! {
                 biased;
                 () = self.shutdown.cancelled() => break,
@@ -152,8 +165,8 @@ impl Relay {
                     writer_ended = true;
                     break;
                 }
-                () = &mut silence => break,
-                frame = page.next(), if host.takes_page_frames() => {
+                () = &mut silence, if reading => break,
+                frame = page.next(), if reading => {
                     let Some(Ok(frame)) = frame else { break };
                     silence
                         .as_mut()
@@ -166,7 +179,7 @@ impl Relay {
                     }
                 }
                 // Before `host.changed()`, which borrows `host` for as long as the select runs.
-                () = host.room(), if !host.takes_page_frames() => {}
+                () = host.room(), if !reading => {}
                 change = host.changed() => match change {
                     Change::Joined => {}
                     Change::Departed(Departure::Exited(exit_code)) => {
@@ -628,14 +641,16 @@ async fn write_page<P>(
         let messages = tokio::select! {
             biased;
             () = shutdown.cancelled() => break close_code::AWAY,
-            item = queue.next() => match item {
-                Some(item) => [Some(page_message(item)), None],
-                None => break close_code::NORMAL,
-            },
+            // Before the queue, which output that keeps arriving faster than the page takes it
+            // never leaves empty.
             _ = keepalive.tick() => [
                 Some(ws::Message::Ping(Bytes::new())),
                 Some(page_message(Outgoing::Frame(ServerFrame::Alive))),
             ],
+            item = queue.next() => match item {
+                Some(item) => [Some(page_message(item)), None],
+                None => break close_code::NORMAL,
+            },
         };
         for message in messages.into_iter().flatten() {
             tokio::select! {
@@ -1397,6 +1412,11 @@ mod tests {
             Some(frame)
         }
 
+        /// How many frames the page sent that the relay has not read yet.
+        fn unread(&self) -> usize {
+            self.frames.max_capacity() - self.frames.capacity()
+        }
+
         /// Takes frames until `wanted` comes, which it returns.
         async fn take_until(&mut self, wanted: &ws::Message) {
             while let Some(frame) = self.take().await {
@@ -1478,6 +1498,204 @@ mod tests {
 
         timeout(SOON, relay).await.unwrap().unwrap();
         assert_eq!(received(&mut host).await, None);
+    }
+
+    const KEEPALIVE: Duration = Duration::from_millis(100);
+    const LIMIT: Duration = Duration::from_millis(500);
+    /// How much later than due the loop may notice a timer on a loaded machine.
+    const MARGIN: Duration = Duration::from_secs(1);
+
+    fn short_timings() -> Settings {
+        Settings {
+            keepalive_interval: KEEPALIVE,
+            page_silence_limit: LIMIT,
+            ..Settings::default()
+        }
+    }
+
+    /// A relay running between a stand-in page and a session host it joined.
+    struct Running {
+        _state: tempfile::TempDir,
+        relay: JoinHandle<()>,
+        page: PageHandle,
+        host: UnixStream,
+    }
+
+    async fn start(settings: Settings, page_capacity: usize) -> Running {
+        let (state, app) = app();
+        let (page, page_handle) = StandInPage::new(page_capacity);
+        let (connection, mut host) = connection();
+        send(&mut host, session_info()).await;
+        let relay = spawn_relay(app, settings, page, connection);
+        assert_eq!(received(&mut host).await, Some(Message::Join));
+        Running {
+            _state: state,
+            relay,
+            page: page_handle,
+            host,
+        }
+    }
+
+    /// Makes the session host send output every millisecond, faster than a page that takes a
+    /// frame every few milliseconds, until the task is aborted.
+    fn keep_sending_output(mut host: UnixStream) -> JoinHandle<()> {
+        tokio::spawn(async move {
+            loop {
+                send(&mut host, Message::Output(vec![b'x'; 256])).await;
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+    }
+
+    /// Takes frames for `duration`, one every few milliseconds, and returns when each Ping came.
+    async fn take_slowly(page: &mut PageHandle, duration: Duration) -> Vec<Instant> {
+        let until = Instant::now() + duration;
+        let mut pings = Vec::new();
+        while Instant::now() < until {
+            let frame = page.take().await.expect("the relay closed the page");
+            if matches!(frame, ws::Message::Ping(_)) {
+                pings.push(Instant::now());
+            }
+            tokio::time::sleep(Duration::from_millis(4)).await;
+        }
+        pings
+    }
+
+    /// Input from the page that the outbox cannot hold while the session host does not read, with
+    /// some left over in the page's frames.
+    fn more_input_than_the_outbox_holds() -> Vec<Vec<u8>> {
+        (0..40u8).map(|n| vec![n; 64 * 1024]).collect()
+    }
+
+    async fn send_input(page: &PageHandle, input: &[Vec<u8>]) {
+        for chunk in input {
+            page.send(ws::Message::Binary(chunk.clone().into())).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_that_sends_nothing_is_dropped_once_the_limit_passed() {
+        let started = Instant::now();
+        let Running {
+            _state,
+            relay,
+            mut host,
+            page: _page,
+        } = start(short_timings(), 1).await;
+
+        timeout(LIMIT + MARGIN, relay).await.unwrap().unwrap();
+
+        assert!(
+            started.elapsed() >= LIMIT,
+            "dropped after {:?}",
+            started.elapsed()
+        );
+        assert_eq!(received(&mut host).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_slow_page_that_answers_pings_is_kept_while_output_keeps_coming() {
+        let Running {
+            _state,
+            relay,
+            page,
+            host,
+        } = start(short_timings(), 2).await;
+        let mut page = page.answering_pings();
+        let output = keep_sending_output(host);
+
+        let started = Instant::now();
+        let pings = take_slowly(&mut page, LIMIT * 5).await;
+        let ended = Instant::now();
+        output.abort();
+
+        assert!(!relay.is_finished());
+        let gaps: Vec<Duration> = std::iter::once(started)
+            .chain(pings.iter().copied())
+            .chain(std::iter::once(ended))
+            .collect::<Vec<_>>()
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .collect();
+        assert!(
+            gaps.iter().all(|gap| *gap < LIMIT),
+            "{} Pings, gaps {gaps:?}",
+            pings.len()
+        );
+    }
+
+    #[tokio::test]
+    async fn keepalives_go_out_while_output_waits_for_the_page() {
+        let settings = Settings {
+            page_silence_limit: Duration::from_secs(60),
+            ..short_timings()
+        };
+        let Running {
+            _state,
+            relay: _relay,
+            mut page,
+            host,
+        } = start(settings, 2).await;
+        let output = keep_sending_output(host);
+
+        let pings = take_slowly(&mut page, KEEPALIVE * 12).await;
+        output.abort();
+
+        assert!(pings.len() >= 6, "{} Pings", pings.len());
+    }
+
+    #[tokio::test]
+    async fn a_page_that_answers_pings_is_kept_while_the_session_host_does_not_read() {
+        let Running {
+            _state,
+            relay,
+            page,
+            mut host,
+        } = start(short_timings(), 64).await;
+        let mut page = page.answering_pings();
+        let input = more_input_than_the_outbox_holds();
+        send_input(&page, &input).await;
+
+        take_slowly(&mut page, LIMIT * 4).await;
+
+        assert!(page.unread() > 0, "the relay kept reading the page");
+        assert!(!relay.is_finished());
+        read_filler(&mut host, input).await;
+        page.send(ws::Message::Binary(Bytes::from_static(b"later")))
+            .await;
+        assert_eq!(
+            received(&mut host).await,
+            Some(Message::Input(b"later".to_vec()))
+        );
+        send(&mut host, Message::Output(b"after".to_vec())).await;
+        page.take_until(&ws::Message::Binary(Bytes::from_static(b"after")))
+            .await;
+        assert!(!relay.is_finished());
+    }
+
+    #[tokio::test]
+    async fn a_page_silent_after_a_pause_is_dropped_a_full_limit_after_reading_resumed() {
+        let Running {
+            _state,
+            relay,
+            page,
+            mut host,
+        } = start(short_timings(), 64).await;
+        let input = more_input_than_the_outbox_holds();
+        send_input(&page, &input).await;
+
+        tokio::time::sleep(LIMIT * 3).await;
+        assert!(page.unread() > 0, "the relay kept reading the page");
+        assert!(!relay.is_finished());
+        let resumed = Instant::now();
+        read_filler(&mut host, input).await;
+
+        timeout(LIMIT + MARGIN, relay).await.unwrap().unwrap();
+        assert!(
+            resumed.elapsed() >= LIMIT,
+            "dropped {:?} after reading resumed",
+            resumed.elapsed()
+        );
     }
 
     fn target() -> Target {
