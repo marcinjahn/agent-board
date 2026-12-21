@@ -287,6 +287,7 @@ function parts(changes) {
         finePointer: true,
         wide: false,
         view: "control",
+        terminal: false,
         keyboardOpen: false,
         messageFocused: false,
       },
@@ -313,6 +314,7 @@ test("with a fine pointer side by side, the header stays full and the message bo
           parts({
             wide: true,
             view: view,
+            terminal: true,
             keyboardOpen: open,
             messageFocused: messageFocused,
           }),
@@ -325,7 +327,7 @@ test("with a fine pointer side by side, the header stays full and the message bo
 });
 
 test("with a fine pointer below the side-by-side width, the Control view has a one-line header and a message box", function () {
-  assert.deepStrictEqual(parts({ view: "control" }), {
+  assert.deepStrictEqual(parts({ view: "control", terminal: true }), {
     tabs: true,
     header: "line",
     bar: false,
@@ -351,8 +353,13 @@ test("with a fine pointer below the side-by-side width, the Decisions view has t
 test("with a fine pointer, an open keyboard and a focused message box change nothing", function () {
   for (const view of ["control", "decisions"]) {
     assert.deepStrictEqual(
-      parts({ view: view, keyboardOpen: true, messageFocused: true }),
-      parts({ view: view }),
+      parts({
+        view: view,
+        terminal: view === "control",
+        keyboardOpen: true,
+        messageFocused: true,
+      }),
+      parts({ view: view, terminal: view === "control" }),
       view,
     );
   }
@@ -457,28 +464,32 @@ test("without a fine pointer, a focused message box changes nothing while the ke
   );
 });
 
-test("the start button is in the tab strip while a terminal is on screen at a desk, in the bar in the Decisions view, and absent from the compact Control view", function () {
+test("the start button is in the tab strip while a terminal is on screen at a desk, in the bar otherwise, and absent from the compact Control view", function () {
   const cases = [
-    [true, true, "control", "tabs"],
-    [true, true, "decisions", "tabs"],
-    [true, false, "control", "tabs"],
-    [true, false, "decisions", "bar"],
-    [false, false, "control", "none"],
-    [false, true, "control", "none"],
-    [false, false, "decisions", "bar"],
-    [false, true, "decisions", "bar"],
+    [true, true, "control", true, "tabs"],
+    [true, true, "decisions", true, "tabs"],
+    [true, true, "decisions", false, "bar"],
+    [true, true, "control", false, "bar"],
+    [true, false, "control", true, "tabs"],
+    [true, false, "control", false, "bar"],
+    [true, false, "decisions", false, "bar"],
+    [false, false, "control", false, "none"],
+    [false, true, "control", false, "none"],
+    [false, false, "decisions", false, "bar"],
+    [false, true, "decisions", false, "bar"],
   ];
-  for (const [finePointer, wideWindow, view, start] of cases) {
+  for (const [finePointer, wideWindow, view, terminal, start] of cases) {
     for (const keyboardOpen of [false, true]) {
       assert.strictEqual(
         parts({
           finePointer: finePointer,
           wide: wideWindow,
           view: view,
+          terminal: terminal,
           keyboardOpen: keyboardOpen,
         }).start,
         start,
-        [finePointer, wideWindow, view, keyboardOpen].join(" "),
+        [finePointer, wideWindow, view, terminal, keyboardOpen].join(" "),
       );
     }
   }

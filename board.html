@@ -2361,6 +2361,7 @@
         finePointer: fine,
         wide: S.wide,
         view: view,
+        terminal: S.shown.control && controlLive(),
         keyboardOpen: compact && S.keyboardOpen,
         messageFocused: document.activeElement === $("message-text"),
       });

@@ -103,9 +103,10 @@
      box stays only while it is the focused field.
      `start` says where the button that starts a new session goes: "bar", its own row above the
      tab strip; "tabs", the end of the tab strip, so that it costs the terminal no row; "none",
-     nowhere. With a fine pointer it is in the strip while a terminal is on screen (side by side or
-     the Control view) and in the bar otherwise; without one the Decisions view has the bar and the
-     compact Control view no button. */
+     nowhere. With a fine pointer it is in the strip while a terminal is on screen (`terminal`: side
+     by side with a live session, or the Control view of one) and in the bar otherwise, whatever the
+     window width; without one the Decisions view has the bar and the compact Control view no
+     button. */
   function controlParts(input) {
     if (input.finePointer) {
       var control = input.view === "control";
@@ -116,7 +117,7 @@
         keyRow: false,
         messageBox: input.wide || control,
         messageGrows: "focus-or-text",
-        start: input.wide || control ? "tabs" : "bar",
+        start: input.terminal ? "tabs" : "bar",
       };
     }
     if (input.view === "decisions") {

@@ -813,9 +813,10 @@ The Control view is arranged by the pointer. With a mouse or trackpad (a fine po
 
 - **The tab strip** is one row in every view. A tab narrows to 120 px, and then the row scrolls
   sideways: the mouse wheel scrolls it, and the selected tab stays in view.
-- **The "new session" button** is at the end of the tab strip while a terminal is on screen (the
-  Control view, or both views side by side), and stays in view at the strip's right end while the
-  tabs scroll under it. It is above the session tabs in the Decisions view (see
+- **The "new session" button** is at the end of the tab strip only while a terminal is on screen
+  (the Control view of a live session, or both views side by side), and stays in view at the
+  strip's right end while the tabs scroll under it. Otherwise it is above the session tabs, also on
+  a wide window: the Decisions view alone, as for an ended session (see
   [Starting a session from the page](#starting-a-session-from-the-page)). On a phone or tablet it
   is above the session tabs in the Decisions view, and the Control view has none.
 - **The message box** is one line, and grows while it has the focus or holds text. There is no key
@@ -907,10 +908,11 @@ stage already sent still takes effect; `session-board kill` remains available.
 ## Starting a session from the page
 
 The "new session" button opens a form that starts a session on the desktop of the machine the board
-runs on. In the Decisions view the button is above the session tabs. At a desk with a mouse or
-trackpad, while a terminal is on screen (the Control view, or both views side by side), it is at the
-end of the tab strip instead, so it takes no row from the terminal; it stays in view at the strip's
-right end however many tabs there are, and the tabs scroll under it. On a phone or tablet the
+runs on. The button is above the session tabs, also on a wide window when the Decisions view is
+alone, as for an ended session. At a desk with a mouse or trackpad, only while a terminal is on
+screen (the Control view of a live session, or both views side by side), it is at the end of the
+tab strip instead, so it takes no row from the terminal; it stays in view at the strip's right end
+however many tabs there are, and the tabs scroll under it. On a phone or tablet the
 Control view has no button; open the Decisions view. The form opens above the session tabs. It asks
 for:
 
