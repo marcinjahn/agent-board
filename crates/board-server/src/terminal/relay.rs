@@ -14,6 +14,7 @@ use axum::body::Bytes;
 use axum::extract::ws::{self, CloseFrame, WebSocket, close_code};
 use board_session_host::Size;
 use board_session_host::client::{self, ClientError, Connection};
+use board_session_host::host::takes_size;
 use board_session_host::protocol::{self, Message, ProtocolError, Role};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use futures_util::stream::SplitSink;
@@ -71,7 +72,8 @@ pub(crate) async fn relay(
     host: Connection,
     remote: Option<IpAddr>,
 ) {
-    Relay::new(app, target, remote, Settings::default())
+    let connection = app.next_page_connection();
+    Relay::new(app, target, remote, connection, Settings::default())
         .run(socket, host)
         .await;
 }
@@ -111,11 +113,23 @@ struct Relay {
 }
 
 impl Relay {
-    fn new(app: Arc<AppState>, target: Target, remote: Option<IpAddr>, settings: Settings) -> Self {
+    fn new(
+        app: Arc<AppState>,
+        target: Target,
+        remote: Option<IpAddr>,
+        connection: u64,
+        settings: Settings,
+    ) -> Self {
         let target = Arc::new(target);
         Self {
             shutdown: app.shutdown.clone(),
-            events: TerminalEvents::new(app, &target, remote, settings.key_input_event_interval),
+            events: TerminalEvents::new(
+                app,
+                &target,
+                remote,
+                connection,
+                settings.key_input_event_interval,
+            ),
             target,
             queue: PageQueue::new(PAGE_QUEUE_BYTES),
             settings,
@@ -218,9 +232,11 @@ impl Relay {
     fn forward(&mut self, request: PageRequest, host: &mut Host) {
         if matches!(host, Host::Joined(_)) {
             match &request {
-                PageRequest::Input(_) => self.events.key_input(Instant::now()),
+                PageRequest::Input(bytes) if takes_size(bytes) => {
+                    self.events.key_input(Instant::now());
+                }
                 PageRequest::Message(text) => self.events.message(text),
-                PageRequest::Fit(_) | PageRequest::Release => {}
+                PageRequest::Input(_) | PageRequest::Fit(_) | PageRequest::Release => {}
             }
         }
         host.pass_on(request);
@@ -690,11 +706,12 @@ impl TerminalEvents {
         app: Arc<AppState>,
         target: &Target,
         remote: Option<IpAddr>,
+        connection: u64,
         key_input_interval: Duration,
     ) -> Self {
         Self {
             app,
-            identity: identity_fields(target, remote),
+            identity: identity_fields(target, remote, connection),
             key_inputs: KeyInputThrottle::new(key_input_interval),
             writing: JoinSet::new(),
         }
@@ -727,8 +744,13 @@ impl TerminalEvents {
     }
 }
 
-/// The session's id, the session host's name and the page's address, when it is known.
-fn identity_fields(target: &Target, remote: Option<IpAddr>) -> Vec<(&'static str, Value)> {
+/// The session's id, the session host's name, the page's address, when it is known, and the
+/// number of the page connection.
+fn identity_fields(
+    target: &Target,
+    remote: Option<IpAddr>,
+    connection: u64,
+) -> Vec<(&'static str, Value)> {
     let mut fields = vec![
         ("session", target.session.as_str().into()),
         ("name", target.name.as_str().into()),
@@ -736,6 +758,7 @@ fn identity_fields(target: &Target, remote: Option<IpAddr>) -> Vec<(&'static str
     if let Some(remote) = remote {
         fields.push(("remote", remote_text(remote).into()));
     }
+    fields.push(("connection", connection.into()));
     fields
 }
 
@@ -1458,7 +1481,7 @@ mod tests {
         page: StandInPage,
         host: Connection,
     ) -> JoinHandle<()> {
-        tokio::spawn(Relay::new(app, target(), None, settings).run(page, host))
+        tokio::spawn(Relay::new(app, target(), None, 1, settings).run(page, host))
     }
 
     #[tokio::test]
@@ -1707,8 +1730,8 @@ mod tests {
     }
 
     #[test]
-    fn entries_name_the_session_the_session_host_and_the_address() {
-        let fields = identity_fields(&target(), Some(IpAddr::V6(Ipv6Addr::LOCALHOST)));
+    fn entries_name_the_session_the_session_host_the_address_and_the_page_connection() {
+        let fields = identity_fields(&target(), Some(IpAddr::V6(Ipv6Addr::LOCALHOST)), 7);
 
         assert_eq!(
             fields,
@@ -1716,19 +1739,21 @@ mod tests {
                 ("session", Value::from("a1b2")),
                 ("name", Value::from("work")),
                 ("remote", Value::from("::1")),
+                ("connection", Value::from(7)),
             ]
         );
     }
 
     #[test]
     fn entries_leave_out_an_unknown_address() {
-        let fields = identity_fields(&target(), None);
+        let fields = identity_fields(&target(), None, 7);
 
         assert_eq!(
             fields,
             [
                 ("session", Value::from("a1b2")),
-                ("name", Value::from("work"))
+                ("name", Value::from("work")),
+                ("connection", Value::from(7)),
             ]
         );
     }

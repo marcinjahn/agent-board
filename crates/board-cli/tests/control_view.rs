@@ -168,6 +168,20 @@ fn without_time(event: &Value) -> Value {
     event
 }
 
+/// The event with its time and its page connection left out, which is what differs from run to
+/// run, and the page connection's number, which must be a positive integer.
+fn without_connection(event: &Value) -> (u64, Value) {
+    let mut event = without_time(event);
+    let connection = event
+        .as_object_mut()
+        .expect("an event is an object")
+        .remove("connection")
+        .and_then(|connection| connection.as_u64())
+        .filter(|connection| *connection > 0)
+        .expect("the page connection is a positive integer");
+    (connection, event)
+}
+
 #[test]
 fn a_joining_page_is_sent_a_reset_the_size_the_snapshot_and_that_it_is_not_the_responder() {
     let world = LinkedWorld::new();
@@ -443,8 +457,9 @@ fn messages_and_the_first_input_are_logged_and_the_input_bytes_are_not() {
         .wait_for_events("message", 1, PATIENCE)
         .try_into()
         .expect("one message event");
+    let (message_connection, message) = without_connection(&message);
     assert_eq!(
-        without_time(&message),
+        message,
         json!({
             "event": "message",
             "session": session.sid,
@@ -458,8 +473,9 @@ fn messages_and_the_first_input_are_logged_and_the_input_bytes_are_not() {
         .wait_for_events("key_input", 1, PATIENCE)
         .try_into()
         .expect("one key_input event");
+    let (key_input_connection, key_input) = without_connection(&key_input);
     assert_eq!(
-        without_time(&key_input),
+        key_input,
         json!({
             "event": "key_input",
             "session": session.sid,
@@ -467,8 +483,130 @@ fn messages_and_the_first_input_are_logged_and_the_input_bytes_are_not() {
             "remote": "127.0.0.1",
         })
     );
+    assert_eq!(message_connection, key_input_connection);
     let log = fs::read_to_string(world.board.state_file("events.jsonl")).expect("the event log");
     for typed in ["zebra", "quartz", "marmalade", "7a6562", "quit"] {
         assert!(!log.contains(typed), "{typed} is in {log}");
     }
+}
+
+#[test]
+fn focus_and_mouse_reports_alone_are_not_logged_as_typing_and_do_not_use_up_the_allowance() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let report = reports.path().join("input");
+    let mut session = launch_screen(&world, "reports", &report);
+    let mut view = open(&world, &session);
+    let focus = b"\x1b[I\x1b[O";
+    let mouse = b"\x1b[<0;10;5M\x1b[<0;10;5m";
+
+    view.send_input(focus);
+    view.send_input(mouse);
+
+    wait_for_input_ending(&report, mouse);
+    thread::sleep(QUIET);
+    assert_eq!(world.board.events(Some("key_input")), Vec::<Value>::new());
+    assert_eq!(
+        fs::read(&report).expect("the program's input"),
+        [focus.as_slice(), mouse].concat()
+    );
+    // The reports did not use up the once-a-minute allowance.
+    view.send_input(b"k");
+    wait_for_input_ending(&report, b"k");
+    world.board.wait_for_events("key_input", 1, PATIENCE);
+    end_screen(&mut view, &mut session);
+    assert_eq!(world.board.events(Some("key_input")).len(), 1);
+}
+
+#[test]
+fn a_key_is_logged_as_typing_with_the_number_of_its_page_connection() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let report = reports.path().join("input");
+    let mut session = launch_screen(&world, "typed", &report);
+    let mut view = open(&world, &session);
+
+    view.send_input(b"k");
+
+    wait_for_input_ending(&report, b"k");
+    end_screen(&mut view, &mut session);
+    let [key_input] = world
+        .board
+        .wait_for_events("key_input", 1, PATIENCE)
+        .try_into()
+        .expect("one key_input event");
+    let (_, key_input) = without_connection(&key_input);
+    assert_eq!(
+        key_input,
+        json!({
+            "event": "key_input",
+            "session": session.sid,
+            "name": session.name,
+            "remote": "127.0.0.1",
+        })
+    );
+}
+
+#[test]
+fn reports_sent_in_one_frame_with_a_key_are_logged_as_typing() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let report = reports.path().join("input");
+    let mut session = launch_screen(&world, "mixed", &report);
+    let mut view = open(&world, &session);
+    let mixed = b"\x1b[I\x1b[<0;10;5Mk\x1b[<0;10;5m\x1b[O";
+
+    view.send_input(mixed);
+
+    wait_for_input_ending(&report, mixed);
+    world.board.wait_for_events("key_input", 1, PATIENCE);
+    thread::sleep(QUIET);
+    assert_eq!(world.board.events(Some("key_input")).len(), 1);
+    end_screen(&mut view, &mut session);
+}
+
+#[test]
+fn each_page_connection_of_the_same_address_has_a_number_of_its_own() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let report = reports.path().join("input");
+    let mut session = launch_screen(&world, "two", &report);
+    let mut first = open(&world, &session);
+    let mut second = open(&world, &session);
+
+    first.send_input(b"a");
+    wait_for_input_ending(&report, b"a");
+    second.send_input(b"b");
+    wait_for_input_ending(&report, b"ab");
+
+    let events = world.board.wait_for_events("key_input", 2, PATIENCE);
+    let numbers: Vec<u64> = events
+        .iter()
+        .map(|event| without_connection(event).0)
+        .collect();
+    assert_eq!(numbers.len(), 2, "{events:#?}");
+    assert_ne!(numbers[0], numbers[1]);
+    end_screen(&mut second, &mut session);
+    drop(first);
+}
+
+#[test]
+fn a_message_is_logged_with_the_number_of_its_page_connection() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let report = reports.path().join("input");
+    let mut session = launch_screen(&world, "said", &report);
+    let mut view = open(&world, &session);
+
+    view.send_message("hello");
+
+    wait_for_input_ending(&report, b"\r");
+    end_screen(&mut view, &mut session);
+    let [message] = world
+        .board
+        .wait_for_events("message", 1, PATIENCE)
+        .try_into()
+        .expect("one message event");
+    let (_, message) = without_connection(&message);
+    assert_eq!(message["text"], "hello");
 }

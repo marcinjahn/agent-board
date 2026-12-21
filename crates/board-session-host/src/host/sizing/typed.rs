@@ -1,10 +1,11 @@
 //! Telling typed input from the reports a terminal sends on its own when the pointer moves over
 //! it or it gains or loses focus.
 
-/// Whether input from a desktop viewer's terminal takes the session size: anything but focus
-/// reports (`ESC [ I`, `ESC [ O`) and mouse reports (SGR `ESC [ < b ; x ; y M` or `m`, and the
-/// legacy `ESC [ M` followed by three bytes) does.
-pub(in crate::host) fn takes_size(input: &[u8]) -> bool {
+/// Whether input from a viewer's terminal is typing: false for input that is only focus reports
+/// and mouse reports. Those are focus reports (`ESC [ I`, `ESC [ O`) and mouse reports (SGR
+/// `ESC [ < b ; x ; y M` or `m`, and the legacy `ESC [ M` followed by three bytes).
+#[must_use]
+pub fn takes_size(input: &[u8]) -> bool {
     let mut rest = input;
     while !rest.is_empty() {
         match report_length(rest) {

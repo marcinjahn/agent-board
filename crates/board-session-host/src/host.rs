@@ -37,7 +37,7 @@ use master::Master;
 use session::{Ending, Identity, Parts, Session, Signals};
 
 pub use guard::run_terminal_guard;
-pub use sizing::OwnerReason;
+pub use sizing::{OwnerReason, takes_size};
 
 /// Requests from connections waiting for the session's event loop.
 const QUEUED_REQUESTS: usize = 64;

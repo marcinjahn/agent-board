@@ -1,6 +1,7 @@
 //! What every request shares, and the lock that serialises the work on the boards.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -35,6 +36,7 @@ pub(crate) struct AppState {
     listeners: Listeners,
     endings: Endings,
     moves: Moves,
+    page_connections: AtomicU64,
 }
 
 /// What only the holder of the board-write lock may touch.
@@ -60,6 +62,7 @@ impl AppState {
             listen_states: ListenStates::new(config.listen.extra()),
             name_check: NameCheck::new(name_check),
             titles: Titles::default(),
+            page_connections: AtomicU64::new(0),
             shutdown,
             config,
         }
@@ -75,6 +78,11 @@ impl AppState {
 
     pub(crate) const fn endings(&self) -> &Endings {
         &self.endings
+    }
+
+    /// The number of a new page connection, which no other since the server started has.
+    pub fn next_page_connection(&self) -> u64 {
+        self.page_connections.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     /// Takes the board-write lock, which serialises every change to the boards.
