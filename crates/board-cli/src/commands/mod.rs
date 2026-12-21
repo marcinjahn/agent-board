@@ -7,6 +7,7 @@
 pub mod done;
 pub mod ended;
 mod help;
+pub mod instruction;
 pub mod item;
 pub mod lifeline;
 pub mod register;
@@ -194,6 +195,11 @@ pub enum Command {
     TerminalGuard,
     /// `SessionStart` hook: links a session started by `session-board launch` to its tab
     Register {
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// `SessionStart` hook: tells the session how to use the board
+    Instruction {
         #[arg(hide = true, allow_hyphen_values = true)]
         _extra: Vec<String>,
     },
@@ -496,7 +502,7 @@ See 'session-board <command> --help' for any of these five.
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
   done <sid> <id> [note]  watch <sid>               stats [sid]
-  start  stop  serve  toggle  relink  ended  register"
+  start  stop  serve  toggle  relink  ended  register  instruction"
         );
         assert!(USAGE.lines().all(|line| line.len() <= 80));
     }
@@ -557,6 +563,29 @@ The board:
                     Ok(Command::Register { .. })
                 ),
                 "register {flag}"
+            );
+        }
+    }
+
+    #[test]
+    fn instruction_is_a_command_of_its_own_that_ignores_its_arguments() {
+        assert_eq!(
+            parse_line(&["instruction"]).expect("a command"),
+            Command::Instruction { _extra: vec![] }
+        );
+        assert_eq!(
+            parse_line(&["instruction", "a", "--b", "-c"]).expect("a command"),
+            Command::Instruction {
+                _extra: extra(&["a", "--b", "-c"])
+            }
+        );
+        for flag in ["--help", "-h", "--version", "-V"] {
+            assert!(
+                matches!(
+                    parse_line(&["instruction", flag]),
+                    Ok(Command::Instruction { .. })
+                ),
+                "instruction {flag}"
             );
         }
     }

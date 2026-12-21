@@ -60,6 +60,7 @@ fn main() -> ExitCode {
         } => finish(session_host::run_pty_trampoline(&slave, program_and_args)),
         Command::TerminalGuard => session_host::run_terminal_guard(),
         Command::Register { .. } => commands::register::run(),
+        Command::Instruction { .. } => commands::instruction::run(),
         Command::Client(command) => run_client(command),
     }
 }
