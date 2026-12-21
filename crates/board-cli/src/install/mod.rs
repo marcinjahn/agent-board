@@ -231,11 +231,12 @@ pub fn run_reporting(
     mut report: impl FnMut(&Action),
 ) -> Result<(), InstallError> {
     refuse_in_cage(ctx.in_cage)?;
-    let steps: [Step; 8] = [
+    let steps: [Step; 9] = [
         prerequisites::check,
         skill_dir::install,
         settings::repoint_hooks,
         settings::add_register_hook,
+        settings::add_instruction_hook,
         deploy_hub::update,
         deploy_watch::repoint_test_support,
         service_files::install,
@@ -284,6 +285,10 @@ pub enum Action {
     RegisterHookAdded { path: PathBuf, command: String },
     /// The settings already held the hook that reports every session start to the board.
     RegisterHookAlreadyPresent { path: PathBuf, command: String },
+    /// The settings now hold the hook that gives every session its board instruction.
+    InstructionHookAdded { path: PathBuf, command: String },
+    /// The settings already held the hook that gives every session its board instruction.
+    InstructionHookAlreadyPresent { path: PathBuf, command: String },
     /// The `deploy-hub` skill now names this checkout's board command.
     DeployHubUpdated { path: PathBuf, command: String },
     /// The `deploy-hub` skill already names this checkout's board command.
@@ -385,6 +390,16 @@ impl fmt::Display for Action {
             Self::RegisterHookAlreadyPresent { path, command } => write!(
                 f,
                 "the register hook in {} already runs {command}",
+                path.display()
+            ),
+            Self::InstructionHookAdded { path, command } => write!(
+                f,
+                "added the board instruction hook to {}: {command}",
+                path.display()
+            ),
+            Self::InstructionHookAlreadyPresent { path, command } => write!(
+                f,
+                "the board instruction hook in {} already runs {command}",
                 path.display()
             ),
             Self::DeployHubUpdated { path, command } => {
@@ -736,6 +751,39 @@ mod tests {
         assert_eq!(fixture.deploy_watch(), deploy_watch);
     }
 
+    /// Takes the register and instruction hooks off the end of `SessionStart`, after checking them.
+    fn remove_added_session_start_hooks(installed: &mut serde_json::Value, command: &str) {
+        let session_start = installed
+            .pointer_mut("/hooks/SessionStart")
+            .and_then(serde_json::Value::as_array_mut)
+            .unwrap();
+        let instruction = session_start.pop().unwrap();
+        let registration = session_start.pop().unwrap();
+        assert_eq!(
+            registration["hooks"][0]["command"],
+            format!("{command} register >/dev/null 2>&1 || true")
+        );
+        assert_eq!(
+            instruction,
+            serde_json::json!({"hooks": [{
+                "type": "command",
+                "command": format!("{command} instruction 2>/dev/null || true"),
+                "timeout": 5,
+            }]})
+        );
+    }
+
+    fn session_start_commands_ending(settings: &str, suffix: &str) -> usize {
+        let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
+        settings["hooks"]["SessionStart"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["hooks"][0]["command"].as_str())
+            .filter(|command| command.ends_with(suffix))
+            .count()
+    }
+
     #[test]
     fn every_step_runs_in_order_and_a_second_run_changes_nothing() {
         let port = unused_port();
@@ -767,6 +815,10 @@ mod tests {
                 format!(
                     "added the register hook to {settings}: {command} register >/dev/null 2>&1 || true"
                 ),
+                format!(
+                    "added the board instruction hook to {settings}: \
+                     {command} instruction 2>/dev/null || true"
+                ),
                 format!("updated {deploy_hub} to name {command}"),
                 format!(
                     "updated {deploy_watch} to load the board's Python fixture {python_fixture}"
@@ -778,15 +830,7 @@ mod tests {
             ]
         );
         let mut installed: serde_json::Value = serde_json::from_str(&fixture.settings()).unwrap();
-        let registration = installed
-            .pointer_mut("/hooks/SessionStart")
-            .and_then(serde_json::Value::as_array_mut)
-            .and_then(Vec::pop)
-            .unwrap();
-        assert_eq!(
-            registration["hooks"][0]["command"],
-            format!("{command} register >/dev/null 2>&1 || true")
-        );
+        remove_added_session_start_hooks(&mut installed, &command);
         assert_eq!(
             installed,
             serde_json::from_str::<serde_json::Value>(&settings_text(&command)).unwrap()
@@ -809,6 +853,10 @@ mod tests {
                     "the register hook in {settings} already runs \
                      {command} register >/dev/null 2>&1 || true"
                 ),
+                format!(
+                    "the board instruction hook in {settings} already runs \
+                     {command} instruction 2>/dev/null || true"
+                ),
                 format!("{deploy_hub} already names {command}"),
                 format!("{deploy_watch} already loads the board's Python fixture {python_fixture}"),
                 format!("the board service unit {unit_file} is up to date"),
@@ -816,6 +864,15 @@ mod tests {
                 format!("{unit} is already enabled"),
                 format!("restarted {unit}; the board answers at http://127.0.0.1:{port}/"),
             ]
+        );
+        let settings_after = fixture.settings();
+        assert_eq!(
+            session_start_commands_ending(&settings_after, " register >/dev/null 2>&1 || true"),
+            1
+        );
+        assert_eq!(
+            session_start_commands_ending(&settings_after, " instruction 2>/dev/null || true"),
+            1
         );
     }
 

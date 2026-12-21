@@ -46,6 +46,9 @@ impl fmt::Display for Hook {
 /// How long Claude Code lets the registration hook run, in seconds.
 const REGISTER_HOOK_TIMEOUT: u64 = 10;
 
+/// How long Claude Code lets the instruction hook run, in seconds.
+const INSTRUCTION_HOOK_TIMEOUT: u64 = 5;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
     Repointed,
@@ -104,18 +107,54 @@ pub fn repoint_hooks(ctx: &InstallContext) -> Result<Vec<Action>, InstallError> 
 /// replaced.
 pub fn add_register_hook(ctx: &InstallContext) -> Result<Vec<Action>, InstallError> {
     let path = ctx.settings_path();
-    let (original, mut settings) = read_settings(&path)?;
     let command = format!("{} register >/dev/null 2>&1 || true", ctx.board_command());
+    let added = add_session_start_hook(&path, &command, REGISTER_HOOK_TIMEOUT)?;
+    Ok(vec![if added {
+        Action::RegisterHookAdded { path, command }
+    } else {
+        Action::RegisterHookAlreadyPresent { path, command }
+    }])
+}
 
-    let entries = session_start_entries(&mut settings, &path)?;
-    if runs_command(entries, &command) {
-        return Ok(vec![Action::RegisterHookAlreadyPresent { path, command }]);
+/// Adds the hook that gives every session its board instruction, unless some `SessionStart`
+/// hook already runs the same command. The file is rewritten only if the hook was added.
+///
+/// The instruction goes to the session on stdout, so only stderr is discarded. The hook ends
+/// quietly and successfully when the board has no binary yet or an older one that does not
+/// know the subcommand.
+///
+/// # Errors
+///
+/// As [`add_register_hook`].
+pub fn add_instruction_hook(ctx: &InstallContext) -> Result<Vec<Action>, InstallError> {
+    let path = ctx.settings_path();
+    let command = instruction_command(ctx);
+    let added = add_session_start_hook(&path, &command, INSTRUCTION_HOOK_TIMEOUT)?;
+    Ok(vec![if added {
+        Action::InstructionHookAdded { path, command }
+    } else {
+        Action::InstructionHookAlreadyPresent { path, command }
+    }])
+}
+
+fn instruction_command(ctx: &InstallContext) -> String {
+    format!("{} instruction 2>/dev/null || true", ctx.board_command())
+}
+
+/// Appends a `SessionStart` hook without a matcher that runs `command`, unless a hook under any
+/// matcher already runs exactly it. Returns whether the hook was added; the file is rewritten
+/// only then.
+fn add_session_start_hook(path: &Path, command: &str, timeout: u64) -> Result<bool, InstallError> {
+    let (original, mut settings) = read_settings(path)?;
+    let entries = session_start_entries(&mut settings, path)?;
+    if runs_command(entries, command) {
+        return Ok(false);
     }
     entries.push(json!({
-        "hooks": [{"type": "command", "command": command, "timeout": REGISTER_HOOK_TIMEOUT}]
+        "hooks": [{"type": "command", "command": command, "timeout": timeout}]
     }));
-    write_settings(&path, &original, &settings)?;
-    Ok(vec![Action::RegisterHookAdded { path, command }])
+    write_settings(path, &original, &settings)?;
+    Ok(true)
 }
 
 fn read_settings(path: &Path) -> Result<(String, Value), InstallError> {
@@ -671,6 +710,235 @@ mod tests {
         assert_eq!(
             written.pointer("/hooks/SessionStart/2"),
             Some(&register_entry(&register_command(&fixture)))
+        );
+    }
+
+    fn instruction_command_of(fixture: &Fixture) -> String {
+        format!(
+            "{} instruction 2>/dev/null || true",
+            fixture.ctx.board_command()
+        )
+    }
+
+    fn instruction_entry(command: &str) -> Value {
+        json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]})
+    }
+
+    #[test]
+    fn the_instruction_command_has_the_shape_the_hook_command_test_runs() {
+        let fixture = Fixture::prepared(unused_port());
+        let relative = fixture
+            .ctx
+            .repo_root
+            .strip_prefix(&fixture.ctx.home)
+            .unwrap()
+            .display();
+
+        assert_eq!(
+            instruction_command(&fixture.ctx),
+            format!("~/{relative}/bin/session-board instruction 2>/dev/null || true")
+        );
+    }
+
+    #[test]
+    fn the_instruction_hook_is_added_once_and_the_rest_of_the_file_is_unchanged() {
+        let fixture = Fixture::prepared(unused_port());
+        add_register_hook(&fixture.ctx).unwrap();
+        let before: Value = serde_json::from_str(&fixture.settings()).unwrap();
+        let command = instruction_command_of(&fixture);
+        let path = fixture.ctx.settings_path().display().to_string();
+
+        let actions = add_instruction_hook(&fixture.ctx).unwrap();
+
+        assert_eq!(
+            lines(&actions),
+            [format!(
+                "added the board instruction hook to {path}: {command}"
+            )]
+        );
+        let after: Value = serde_json::from_str(&fixture.settings()).unwrap();
+        let mut expected = before;
+        expected["hooks"]["SessionStart"]
+            .as_array_mut()
+            .unwrap()
+            .push(instruction_entry(&command));
+        assert_eq!(after, expected);
+        assert_eq!(after["hooks"]["SessionStart"].as_array().unwrap().len(), 4);
+        assert!(after["hooks"]["SessionStart"][3].get("matcher").is_none());
+        let keys = |value: &Value| {
+            value
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&after), keys(&expected));
+        assert_eq!(keys(&after["hooks"]), keys(&expected["hooks"]));
+    }
+
+    #[test]
+    fn a_second_run_reports_the_instruction_hook_and_writes_nothing() {
+        let fixture = Fixture::prepared(unused_port());
+        add_instruction_hook(&fixture.ctx).unwrap();
+        let written = fixture.settings();
+        let past = backdate(&fixture.ctx.settings_path());
+        let command = instruction_command_of(&fixture);
+        let path = fixture.ctx.settings_path().display().to_string();
+
+        let actions = add_instruction_hook(&fixture.ctx).unwrap();
+
+        assert_eq!(
+            lines(&actions),
+            [format!(
+                "the board instruction hook in {path} already runs {command}"
+            )]
+        );
+        assert_eq!(fixture.settings(), written);
+        assert_eq!(modified(&fixture.ctx.settings_path()), past);
+    }
+
+    #[test]
+    fn an_instruction_hook_under_a_matcher_counts_as_present() {
+        let fixture = Fixture::bare(unused_port());
+        let command = instruction_command_of(&fixture);
+        let text = settings_text(OLD_COMMAND).replace(&format!("{OLD_COMMAND} relink"), &command);
+        fixture.write_settings(&text);
+        let past = backdate(&fixture.ctx.settings_path());
+
+        let actions = add_instruction_hook(&fixture.ctx).unwrap();
+
+        assert_eq!(
+            lines(&actions),
+            [format!(
+                "the board instruction hook in {} already runs {command}",
+                fixture.ctx.settings_path().display()
+            )]
+        );
+        assert_eq!(fixture.settings(), text);
+        assert_eq!(modified(&fixture.ctx.settings_path()), past);
+    }
+
+    #[test]
+    fn another_board_checkouts_instruction_hook_does_not_count_as_present() {
+        let fixture = Fixture::bare(unused_port());
+        let other = "~/elsewhere/bin/session-board instruction 2>/dev/null || true";
+        fixture.write_settings(
+            &settings_text(OLD_COMMAND).replace(&format!("{OLD_COMMAND} relink"), other),
+        );
+
+        add_instruction_hook(&fixture.ctx).unwrap();
+
+        let after: Value = serde_json::from_str(&fixture.settings()).unwrap();
+        assert_eq!(after["hooks"]["SessionStart"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            after["hooks"]["SessionStart"][1]["hooks"][0]["command"],
+            other
+        );
+        assert_eq!(
+            after["hooks"]["SessionStart"][2],
+            instruction_entry(&instruction_command_of(&fixture))
+        );
+    }
+
+    #[test]
+    fn the_register_hook_does_not_count_as_the_instruction_hook() {
+        let fixture = Fixture::prepared(unused_port());
+        add_register_hook(&fixture.ctx).unwrap();
+
+        let actions = add_instruction_hook(&fixture.ctx).unwrap();
+
+        assert!(
+            matches!(actions[..], [Action::InstructionHookAdded { .. }]),
+            "{actions:?}"
+        );
+    }
+
+    #[test]
+    fn settings_without_hooks_get_the_instruction_hook_created() {
+        let fixture = Fixture::bare(unused_port());
+        fixture.write_settings("{\"model\":\"opus\"}\n");
+        let command = instruction_command_of(&fixture);
+
+        add_instruction_hook(&fixture.ctx).unwrap();
+
+        let after: Value = serde_json::from_str(&fixture.settings()).unwrap();
+        assert_eq!(
+            after,
+            json!({"model": "opus", "hooks": {"SessionStart": [instruction_entry(&command)]}})
+        );
+    }
+
+    #[test]
+    fn the_instruction_hook_step_refuses_what_it_cannot_edit_without_a_change() {
+        let fixture = Fixture::bare(unused_port());
+        let error = add_instruction_hook(&fixture.ctx).unwrap_err();
+        assert!(
+            matches!(error, InstallError::SettingsMissing { .. }),
+            "{error}"
+        );
+
+        let cases = [
+            ("{\"hooks\": ", false),
+            ("[]", true),
+            ("{\"hooks\": {\"SessionStart\": {}}}", true),
+        ];
+        for (text, is_shape_error) in cases {
+            fixture.write_settings(text);
+            let past = backdate(&fixture.ctx.settings_path());
+
+            let error = add_instruction_hook(&fixture.ctx).unwrap_err();
+
+            assert_eq!(
+                matches!(error, InstallError::SettingsUnexpectedShape { .. }),
+                is_shape_error,
+                "{error}"
+            );
+            assert_eq!(fixture.settings(), text);
+            assert_eq!(modified(&fixture.ctx.settings_path()), past);
+        }
+    }
+
+    #[test]
+    fn the_trailing_newline_of_the_instruction_hook_rewrite_is_kept_exactly_when_there_was_one() {
+        let with = Fixture::bare(unused_port());
+        with.write_settings(&settings_text(OLD_COMMAND));
+        add_instruction_hook(&with.ctx).unwrap();
+        assert!(with.settings().ends_with("}\n"));
+
+        let without = Fixture::bare(unused_port());
+        without.write_settings(settings_text(OLD_COMMAND).trim_end());
+        add_instruction_hook(&without.ctx).unwrap();
+        assert!(without.settings().ends_with('}'));
+    }
+
+    #[test]
+    fn permissions_are_kept_when_the_instruction_hook_is_added() {
+        let fixture = Fixture::prepared(unused_port());
+        let path = fixture.ctx.settings_path();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+        add_instruction_hook(&fixture.ctx).unwrap();
+
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+    }
+
+    #[test]
+    fn a_symlinked_settings_file_stays_a_link_when_the_instruction_hook_is_added() {
+        let fixture = Fixture::prepared(unused_port());
+        let link = fixture.ctx.settings_path();
+        let target = fixture.ctx.home.join("dotfiles-settings.json");
+        fs::rename(&link, &target).unwrap();
+        symlink(&target, &link).unwrap();
+
+        add_instruction_hook(&fixture.ctx).unwrap();
+
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        let written: Value = serde_json::from_str(&fs::read_to_string(&target).unwrap()).unwrap();
+        assert_eq!(
+            written.pointer("/hooks/SessionStart/2"),
+            Some(&instruction_entry(&instruction_command_of(&fixture)))
         );
     }
 }
