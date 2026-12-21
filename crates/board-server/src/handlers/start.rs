@@ -17,6 +17,7 @@ use crate::error::Error;
 use crate::pipeline::remote_text;
 use crate::start::command::{CageMode, StartLocation};
 use crate::start::{self, START_NOTICE, StartFailure, StartRequest, Started};
+use crate::starting::RememberedStart;
 use crate::state::{AppState, Locked};
 
 const EVENT: &str = "session_started";
@@ -42,30 +43,53 @@ pub(crate) async fn start(
     Ok(reply)
 }
 
-/// Runs the start under the start lock and records it, the lock held until the record is written.
+/// Runs the start under the start lock, remembers it when it succeeded and records it, the lock
+/// held until the record is written.
 async fn run_and_record(
     app: Arc<AppState>,
     request: StartRequest,
     remote: Option<IpAddr>,
 ) -> Result<Started, Error> {
     let _start = app.starts.lock().await;
-    let (worker, starting) = (Arc::clone(&app), request.clone());
+    let (worker, requested) = (Arc::clone(&app), request.clone());
     let started = tokio::task::spawn_blocking(move || {
         let prepared = start::prepare(&worker)?;
-        let started = start::run(&worker, &prepared, &starting)?;
-        remember(&worker.config.state_dir, &starting.directory);
+        let started = start::run(&worker, &prepared, &requested)?;
+        remember_recent(&worker.config.state_dir, &requested.directory);
         Ok::<_, StartFailure>(started)
     })
     .await?
     .inspect_err(|failure| {
         tracing::warn!("cannot start a session in {}: {failure}", request.directory);
     })?;
+    remember_start(&app, &started, &request);
     record(&app, event_fields(&started, &request, remote)).await;
     Ok(started)
 }
 
+/// Remembers the start with the identity of its session host. A start whose session host did not
+/// report its own process id has no identity and is not remembered.
+fn remember_start(app: &AppState, started: &Started, request: &StartRequest) {
+    let Some(identity) = started.identity else {
+        tracing::warn!(
+            "the session host of {} did not report its own process id, so the start is not \
+             remembered",
+            started.name
+        );
+        return;
+    };
+    app.starting.remember(
+        started.name.clone(),
+        RememberedStart {
+            identity,
+            location: request.location.session_location(),
+            directory: request.directory.clone(),
+        },
+    );
+}
+
 /// Adds the directory to the recent ones. A start that worked is not failed for it.
-fn remember(state_dir: &Path, directory: &str) {
+fn remember_recent(state_dir: &Path, directory: &str) {
     if let Err(error) = RecentDirectories::remember(state_dir, directory) {
         tracing::warn!("cannot remember {directory} as a recent directory: {error}");
     }
@@ -138,17 +162,7 @@ pub(crate) fn started_session(locked: &mut Locked<'_>, name: &str) -> Result<Val
     let name: SessionName = name
         .parse()
         .map_err(|error: InvalidSessionName| Error::bad_request(error.to_string()))?;
-    let mut linked = Vec::new();
-    for (sid, board) in locked.all_boards()? {
-        let Ok(board) = board else { continue };
-        let Some(link) = board.link().filter(|link| link.name == name.as_str()) else {
-            continue;
-        };
-        if locked.store().is_live(&sid)? {
-            linked.push((board.seq(), sid, link.cwd));
-        }
-    }
-    let session = linked.into_iter().max_by_key(|(seq, ..)| *seq);
+    let session = locked.linked_session(&name)?;
     let running = locked
         .app()
         .config
@@ -157,8 +171,8 @@ pub(crate) fn started_session(locked: &mut Locked<'_>, name: &str) -> Result<Val
         .map(SocketDirectory::new)
         .is_some_and(|sockets| sockets.socket_path(&name).exists());
     Ok(json!({
-        "sid": session.as_ref().map(|(_, sid, _)| sid),
-        "directory": session.as_ref().map(|(.., directory)| directory),
+        "sid": session.as_ref().map(|session| &session.sid),
+        "directory": session.as_ref().map(|session| &session.directory),
         "running": running,
     }))
 }
@@ -180,13 +194,12 @@ fn event_fields(
     request: &StartRequest,
     remote: Option<IpAddr>,
 ) -> Vec<(&'static str, Value)> {
-    let location = match request.location {
-        StartLocation::Host => "host",
-        StartLocation::Cage(_) => "cage",
-    };
     let mut fields = vec![
         ("name", started.name.as_str().into()),
-        ("location", location.into()),
+        (
+            "location",
+            request.location.session_location().to_string().into(),
+        ),
         ("directory", request.directory.as_str().into()),
     ];
     if let StartLocation::Cage(mode) = request.location {
@@ -215,6 +228,7 @@ mod tests {
             name: "app".parse().unwrap(),
             placed: Placed::Unplaced,
             fallback: None,
+            identity: None,
         }
     }
 

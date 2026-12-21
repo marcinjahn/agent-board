@@ -12,6 +12,7 @@ use board_core::deploy::{Deploys, HubPresence};
 use board_core::events::{EventLog, PendingEvents};
 use board_core::store::{ListedBoard, LoadError, Store, StoreError, UnreadableBoard};
 use board_core::time::{epoch_seconds, format_seconds};
+use board_session_host::socket_dir::SessionName;
 use jiff::Timestamp;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -26,6 +27,7 @@ use crate::name_check::schedule::NameCheck;
 use crate::presence::Listeners;
 use crate::routes::Id;
 use crate::start::StartTimings;
+use crate::starting::StartingSessions;
 use crate::titles::Titles;
 
 pub(crate) struct AppState {
@@ -44,6 +46,8 @@ pub(crate) struct AppState {
     /// The relays of the pages' terminals, each counted from its upgrade request until it has
     /// closed its page.
     pub page_relays: TaskTracker,
+    /// The starts that succeeded, from which the starting sessions are worked out.
+    pub starting: StartingSessions,
     events: EventLog,
     boards: Mutex<Boards>,
     listeners: Listeners,
@@ -81,6 +85,7 @@ impl AppState {
             start_timings: StartTimings::default(),
             starts: tokio::sync::Mutex::new(()),
             page_relays: TaskTracker::new(),
+            starting: StartingSessions::default(),
             shutdown,
             config,
         }
@@ -140,8 +145,8 @@ pub(crate) struct Locked<'a> {
     at: Timestamp,
 }
 
-impl Locked<'_> {
-    pub fn app(&self) -> &AppState {
+impl<'a> Locked<'a> {
+    pub fn app(&self) -> &'a AppState {
         self.app
     }
 
@@ -258,6 +263,34 @@ impl Locked<'_> {
         events.record(&self.app.events, self.at);
     }
 
+    /// The live session whose link names the session host `name`, the one written last when
+    /// several do. A session whose lifeline is not held is not live.
+    pub fn linked_session(
+        &mut self,
+        name: &SessionName,
+    ) -> Result<Option<LinkedSession>, StoreError> {
+        let mut linked = Vec::new();
+        for (sid, board) in self.all_boards()? {
+            let Ok(board) = board else { continue };
+            let Some(link) = board.link().filter(|link| link.name == name.as_str()) else {
+                continue;
+            };
+            if self.store().is_live(&sid)? {
+                linked.push((
+                    board.seq(),
+                    LinkedSession {
+                        sid,
+                        directory: link.cwd,
+                    },
+                ));
+            }
+        }
+        Ok(linked
+            .into_iter()
+            .max_by_key(|(seq, _)| *seq)
+            .map(|(_, session)| session))
+    }
+
     /// What is known of a session apart from its board.
     pub fn presence(&self, sid: &str) -> Result<Presence, StoreError> {
         Ok(Presence {
@@ -326,6 +359,14 @@ impl Locked<'_> {
             },
         )
     }
+}
+
+/// A live session linked to a session host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkedSession {
+    pub sid: String,
+    /// The working directory its registration report gave.
+    pub directory: String,
 }
 
 /// What a board is looked at for, which is logged apart: a board that is read well may still be

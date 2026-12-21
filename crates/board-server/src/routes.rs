@@ -58,13 +58,15 @@ pub(crate) enum Route {
     StartSignal,
     /// A listing of the directories in a directory, which the board lock does not guard.
     Directories,
+    /// Every session, which asks the session hosts of the remembered starts before it takes the
+    /// board lock.
+    Board,
     Locked(LockedRoute),
 }
 
 /// A route that runs under the board-write lock.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LockedRoute {
-    Board,
     Session(Id),
     ShowSession(Id),
     PatchSession(Id),
@@ -98,7 +100,7 @@ impl Route {
             ("POST", ["start"]) => return Some(Self::Start),
             ("GET", ["start"]) => return Some(Self::StartSignal),
             ("GET", ["directories"]) => return Some(Self::Directories),
-            ("GET", ["board"]) => LockedRoute::Board,
+            ("GET", ["board"]) => return Some(Self::Board),
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
             ("POST", ["sessions", sid, "shown"]) => LockedRoute::ShowSession(Id::parse(sid)?),
             ("PATCH", ["sessions", sid]) => LockedRoute::PatchSession(Id::parse(sid)?),
@@ -146,6 +148,7 @@ impl Route {
                 tokio::task::spawn_blocking(move || handlers::directories::get(&app, &input))
                     .await?
             }
+            Self::Board => handlers::board::get(app).await,
             Self::Locked(route) => app.with_lock(move |locked| route.run(locked, &input)).await,
         }
     }
@@ -154,7 +157,6 @@ impl Route {
 impl LockedRoute {
     fn run(self, locked: &mut Locked<'_>, input: &Fields) -> Result<Value, Error> {
         match self {
-            Self::Board => handlers::board::get(locked),
             Self::Session(sid) => handlers::sessions::get(locked, &sid),
             Self::ShowSession(sid) => handlers::sessions::show(locked, &sid),
             Self::PatchSession(sid) => handlers::sessions::patch(locked, &sid, input),
@@ -214,6 +216,7 @@ mod tests {
             Some(Route::Locked(LockedRoute::PatchItem(id("s"), id("i"))))
         );
         assert_eq!(parse(&Method::GET, "/api/stats"), Some(Route::Stats));
+        assert_eq!(parse(&Method::GET, "/api/board"), Some(Route::Board));
         assert_eq!(
             parse(&Method::GET, "/api/addresses"),
             Some(Route::Addresses)

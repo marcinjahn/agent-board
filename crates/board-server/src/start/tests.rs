@@ -435,6 +435,7 @@ fn a_fallback_to_an_output_without_an_identity_names_its_connector_only() {
             used: "eDP-1".to_owned(),
             used_identity: None,
         }),
+        identity: None,
     };
 
     assert_eq!(
@@ -460,6 +461,7 @@ fn a_fallback_and_a_window_elsewhere_are_one_warning_fallback_first() {
             used: "eDP-1".to_owned(),
             used_identity: None,
         }),
+        identity: None,
     };
 
     assert_eq!(

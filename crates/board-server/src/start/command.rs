@@ -5,6 +5,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use board_core::config::StartSettings;
+use board_session_host::protocol::SessionLocation;
 use board_session_host::socket_dir::SessionName;
 
 /// The permission modes of a session in a cage, named as agent-cage names them.
@@ -64,6 +65,16 @@ impl FromStr for CageMode {
 pub(crate) enum StartLocation {
     Host,
     Cage(CageMode),
+}
+
+impl StartLocation {
+    /// Where the session runs, whatever the mode of its cage.
+    pub const fn session_location(self) -> SessionLocation {
+        match self {
+            Self::Host => SessionLocation::Host,
+            Self::Cage(_) => SessionLocation::Cage,
+        }
+    }
 }
 
 /// Whether a cage has to be told to mount `directory`, because agent-cage does not already

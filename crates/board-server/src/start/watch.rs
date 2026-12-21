@@ -5,10 +5,12 @@ use std::time::Duration;
 use board_desktop::placement::{SessionWatch, Stopped};
 use board_session_host::client::{self, ClientError};
 use board_session_host::error_file;
-use board_session_host::protocol::{self, Message, Role, SessionInfo};
+use board_session_host::protocol::SessionInfo;
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 
 use super::failure::StartFailure;
+use crate::session_hosts::session_info;
+use crate::starting::HostIdentity;
 
 /// How long a session host that has its control socket has to send its session information.
 const ASK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -18,7 +20,8 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) struct LauncherWatch<'a> {
     directory: &'a SocketDirectory,
     name: &'a SessionName,
-    ancestry: Option<Vec<u32>>,
+    /// What the session host said first, once it answered.
+    answer: Option<SessionInfo>,
     failure: Option<StartFailure>,
 }
 
@@ -27,7 +30,7 @@ impl<'a> LauncherWatch<'a> {
         Self {
             directory,
             name,
-            ancestry: None,
+            answer: None,
             failure: None,
         }
     }
@@ -48,8 +51,14 @@ impl<'a> LauncherWatch<'a> {
         }
     }
 
-    /// The session host's ancestry, asked of it once its control socket exists.
-    fn ask(&self) -> Option<Vec<u32>> {
+    /// The identity of the session host that answered, `None` before it answered or when it did
+    /// not report its own process id.
+    pub fn identity(&self) -> Option<HostIdentity> {
+        self.answer.as_ref().and_then(HostIdentity::of)
+    }
+
+    /// The session host's session information, asked of it once its control socket exists.
+    fn ask(&self) -> Option<SessionInfo> {
         if !self.directory.socket_path(self.name).exists() {
             return None;
         }
@@ -59,7 +68,7 @@ impl<'a> LauncherWatch<'a> {
                 .unwrap_or(Err(ClientError::Timeout))
         });
         match asked {
-            Ok(info) => Some(info.session_host_pids),
+            Ok(info) => Some(info),
             Err(error) => {
                 tracing::debug!("session {} does not answer yet: {error}", self.name);
                 None
@@ -74,21 +83,13 @@ impl SessionWatch for LauncherWatch<'_> {
             self.failure = Some(failure);
             return Err(Stopped);
         }
-        if self.ancestry.is_none() {
-            self.ancestry = self.ask();
+        if self.answer.is_none() {
+            self.answer = self.ask();
         }
-        Ok(self.ancestry.clone())
-    }
-}
-
-async fn session_info(
-    directory: &SocketDirectory,
-    name: &SessionName,
-) -> Result<SessionInfo, ClientError> {
-    let mut connection = client::connect(directory, name, Role::Listing).await?;
-    match protocol::read_message(&mut connection.stream).await? {
-        Some(Message::SessionInfo(info)) => Ok(info),
-        _ => Err(ClientError::NotAnswering(name.clone())),
+        Ok(self
+            .answer
+            .as_ref()
+            .map(|info| info.session_host_pids.clone()))
     }
 }
 
@@ -99,7 +100,7 @@ mod tests {
 
     use board_session_host::Size;
     use board_session_host::error_file::ErrorReport;
-    use board_session_host::protocol::{Hello, SessionLocation};
+    use board_session_host::protocol::{self, Hello, Message, Role, SessionLocation};
     use tokio::net::UnixListener;
 
     use super::*;
@@ -190,6 +191,41 @@ mod tests {
         assert_eq!(first, Ok(Some(vec![4240, 4100, 1])));
         assert_eq!(second, first);
         assert_eq!(role, Role::Listing);
+    }
+
+    #[test]
+    fn the_identity_is_the_session_host_s_own_pid_with_its_program_s() {
+        let runtime = tempfile::tempdir().unwrap();
+        let directory = directory(&runtime);
+        let name = work();
+        let host = serve_once(&directory, &name, vec![4240, 4100, 1]);
+        let mut watch = LauncherWatch::new(&directory, &name);
+        assert_eq!(watch.identity(), None);
+
+        watch.session_host().unwrap();
+        host.join().unwrap();
+
+        assert_eq!(
+            watch.identity(),
+            Some(HostIdentity {
+                session_host_pid: 4240,
+                program_pid: 4242,
+            })
+        );
+    }
+
+    #[test]
+    fn a_session_host_without_its_own_pid_has_no_identity() {
+        let runtime = tempfile::tempdir().unwrap();
+        let directory = directory(&runtime);
+        let name = work();
+        let host = serve_once(&directory, &name, Vec::new());
+        let mut watch = LauncherWatch::new(&directory, &name);
+
+        assert_eq!(watch.session_host(), Ok(Some(Vec::new())));
+        host.join().unwrap();
+
+        assert_eq!(watch.identity(), None);
     }
 
     #[test]

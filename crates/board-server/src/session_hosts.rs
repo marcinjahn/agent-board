@@ -3,9 +3,10 @@
 
 use board_core::config::Config;
 use board_core::procfs;
+use board_session_host::client::{self, ClientError};
 use board_session_host::list::{self, ListedState};
-use board_session_host::protocol::SessionInfo;
-use board_session_host::socket_dir::SocketDirectory;
+use board_session_host::protocol::{self, Message, Role, SessionInfo};
+use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use tokio::task::JoinError;
 
 /// The session host whose program is `pid` or the nearest of its ancestors, if any. Every call
@@ -22,6 +23,19 @@ pub(crate) async fn find(config: &Config, pid: u32) -> Result<Option<SessionInfo
         tokio::task::spawn_blocking(move || procfs::self_and_ancestors(pid, procfs::parent))
             .await?;
     Ok(controlling(&sessions, &ancestry).cloned())
+}
+
+/// The session information the session host of `name` sends first, asked as a listing. The wait
+/// for it after the handshake is the caller's to bound.
+pub(crate) async fn session_info(
+    directory: &SocketDirectory,
+    name: &SessionName,
+) -> Result<SessionInfo, ClientError> {
+    let mut connection = client::connect(directory, name, Role::Listing).await?;
+    match protocol::read_message(&mut connection.stream).await? {
+        Some(Message::SessionInfo(info)) => Ok(info),
+        _ => Err(ClientError::NotAnswering(name.clone())),
+    }
 }
 
 async fn running(dir: &SocketDirectory) -> Vec<SessionInfo> {

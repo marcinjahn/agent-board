@@ -16,6 +16,7 @@ mod reminders;
 mod routes;
 mod session_hosts;
 mod start;
+mod starting;
 mod state;
 mod terminal;
 mod titles;

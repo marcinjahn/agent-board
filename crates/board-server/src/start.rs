@@ -29,6 +29,7 @@ use self::command::launcher_words;
 pub(crate) use self::failure::StartFailure;
 pub(crate) use self::request::StartRequest;
 use self::watch::LauncherWatch;
+use crate::starting::HostIdentity;
 use crate::state::AppState;
 
 const UMBRIEL_SOCKET: &str = "UMBRIEL_SOCKET";
@@ -87,6 +88,8 @@ pub(crate) struct Started {
     pub placed: Placed,
     /// The session output that could not be used, and the output used instead.
     pub fallback: Option<OutputFallback>,
+    /// The identity of its session host, `None` when that did not report its own process id.
+    pub identity: Option<HostIdentity>,
 }
 
 impl Started {
@@ -252,10 +255,12 @@ pub(crate) fn run(
                 .unwrap_or_else(|| StartFailure::of_placement(error, timings.placement.appear))
         })?;
     settle(&watch, timings)?;
+    let identity = watch.identity();
     Ok(Started {
         name,
         placed: opened.placed,
         fallback: opened.fallback,
+        identity,
     })
 }
 
