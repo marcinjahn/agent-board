@@ -8,7 +8,10 @@ use std::time::Instant;
 
 use crate::process::{self, RunError};
 
-use super::{Opened, Opening, Placed, Placement, PlacementError, SessionWatch, Stopped, Timings};
+use super::{
+    Opened, Opening, Placed, Placement, PlacementError, SessionWatch, SpawnFailure, Stopped,
+    Timings,
+};
 
 /// Starts the terminal command with `systemd-run`, which has the user manager run it with the
 /// environment the manager has now, and then waits for the session host.
@@ -34,7 +37,7 @@ impl PlainPlacement {
             .args(["--user", "--collect", "--quiet", "--", "/bin/sh", "-c"])
             .arg(command);
         let finished = process::run(systemd_run, self.timings.request).map_err(|error| {
-            PlacementError::Spawn(match error {
+            program_failure(match error {
                 RunError::TimedOut => format!(
                     "systemd-run did not answer within {} seconds",
                     self.timings.request.as_secs_f64()
@@ -47,12 +50,16 @@ impl PlainPlacement {
         }
         let stderr = String::from_utf8_lossy(&finished.stderr);
         let stderr = stderr.trim();
-        Err(PlacementError::Spawn(if stderr.is_empty() {
+        Err(program_failure(if stderr.is_empty() {
             format!("systemd-run failed: {}", finished.status)
         } else {
             stderr.to_owned()
         }))
     }
+}
+
+fn program_failure(detail: String) -> PlacementError {
+    PlacementError::Spawn(SpawnFailure::Program(detail))
 }
 
 impl Placement for PlainPlacement {
@@ -203,7 +210,7 @@ mod tests {
         let result = open(&stand_in, quick(), &mut watch);
 
         assert!(
-            matches!(&result, Err(PlacementError::Spawn(detail)) if detail == "Failed to connect to bus"),
+            matches!(&result, Err(PlacementError::Spawn(SpawnFailure::Program(detail))) if detail == "Failed to connect to bus"),
             "{result:?}"
         );
         assert_eq!(watch.asked, 0);
@@ -216,7 +223,7 @@ mod tests {
         let result = open(&stand_in, quick(), &mut Scripted::new([]));
 
         assert!(
-            matches!(&result, Err(PlacementError::Spawn(detail)) if detail.contains("exit status: 7")),
+            matches!(&result, Err(PlacementError::Spawn(SpawnFailure::Program(detail))) if detail.contains("exit status: 7")),
             "{result:?}"
         );
     }
@@ -236,7 +243,7 @@ mod tests {
         );
 
         assert!(
-            matches!(&result, Err(PlacementError::Spawn(detail)) if detail.starts_with("systemd-run cannot be started")),
+            matches!(&result, Err(PlacementError::Spawn(SpawnFailure::Program(detail))) if detail.starts_with("systemd-run cannot be started")),
             "{result:?}"
         );
     }
@@ -252,7 +259,7 @@ mod tests {
         let result = open(&stand_in, timings, &mut Scripted::new([]));
 
         assert!(
-            matches!(&result, Err(PlacementError::Spawn(detail)) if detail.starts_with("systemd-run did not answer")),
+            matches!(&result, Err(PlacementError::Spawn(SpawnFailure::Program(detail))) if detail.starts_with("systemd-run did not answer")),
             "{result:?}"
         );
     }

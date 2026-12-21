@@ -14,8 +14,8 @@ use crate::umbriel::Umbriel;
 
 use self::compositor::{Compositor, CompositorError, Output, Window, Workspace};
 use super::{
-    Opened, Opening, OutputFallback, Placed, Placement, PlacementError, SessionWatch, Stopped,
-    Timings,
+    Opened, Opening, OutputFallback, Placed, Placement, PlacementError, SessionWatch, SpawnFailure,
+    Stopped, Timings,
 };
 
 mod compositor;
@@ -187,7 +187,7 @@ impl<C: Compositor> Placing<'_, C> {
         }
         self.desktop
             .spawn(opening.command)
-            .map_err(|error| PlacementError::Spawn(error.0))?;
+            .map_err(|error| PlacementError::Spawn(SpawnFailure::WindowManager(error.0)))?;
         let window = self.session_window(watch)?;
         Ok(if window.workspace == workspace.id {
             Placed::OnNewWorkspace {

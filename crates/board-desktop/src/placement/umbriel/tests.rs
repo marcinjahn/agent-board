@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use crate::placement::WindowManagerFailure;
 use crate::umbriel::test_support::StubUmbriel;
 use crate::user_manager::UserEnvironment;
 
@@ -170,6 +171,14 @@ fn window(id: &str, pid: u32, workspace: &str, output: &str) -> Window {
     }
 }
 
+/// A request the fake window manager refuses with `words`.
+fn refused(words: String) -> CompositorError {
+    CompositorError(WindowManagerFailure::Refused {
+        request: "umbriel msg".to_owned(),
+        words,
+    })
+}
+
 /// An in-memory window manager that behaves as the facts of umbriel say, and records every
 /// request.
 struct Fake(RefCell<Desktop>);
@@ -211,7 +220,7 @@ impl Compositor for Fake {
             .iter()
             .find(|workspace| workspace.output == output && workspace.index == index)
             .map(|workspace| workspace.id.clone())
-            .ok_or_else(|| CompositorError(format!("error: unknown output: {output}")))?;
+            .ok_or_else(|| refused(format!("error: unknown output: {output}")))?;
         if desktop.switch_takes_focus {
             for each in &mut desktop.outputs {
                 each.focused = each.name == output;
@@ -255,7 +264,7 @@ impl Compositor for Fake {
         let mut desktop = self.0.borrow_mut();
         desktop.requests.push(focus(window));
         if desktop.refuses_focus {
-            return Err(CompositorError(format!("error: unknown window: {window}")));
+            return Err(refused(format!("error: unknown window: {window}")));
         }
         desktop.focused_window = Some(window.to_owned());
         Ok(())

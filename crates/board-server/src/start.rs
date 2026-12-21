@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 use board_core::config::WindowManager;
 use board_desktop::placement::plain::PlainPlacement;
 use board_desktop::placement::umbriel::UmbrielPlacement;
-use board_desktop::placement::{Opening, OutputFallback, Placed, Placement, Timings};
+use board_desktop::placement::{
+    Opening, OutputFallback, Placed, Placement, SpawnFailure, Timings, WindowManagerFailure,
+};
 use board_desktop::terminal::TerminalCommand;
 use board_desktop::user_manager::{UserEnvironment, UserManagerError, find_program_in};
 use board_session_host::error_file;
@@ -161,18 +163,24 @@ fn placement(
     let placement: Box<dyn Placement> = match window_manager {
         WindowManager::Umbriel => {
             if !has_umbriel_socket {
-                return Err(StartFailure::WindowManager(format!(
-                    "{UMBRIEL_SOCKET} is not set in the user manager's environment"
-                )));
+                return Err(StartFailure::WindowManager(
+                    WindowManagerFailure::Unreachable(format!(
+                        "{UMBRIEL_SOCKET} is not set in the user manager's environment"
+                    )),
+                ));
             }
             let umbriel = environment.find_program("umbriel").ok_or_else(|| {
-                StartFailure::WindowManager("umbriel is not on the desktop's PATH".to_owned())
+                StartFailure::WindowManager(WindowManagerFailure::Unreachable(
+                    "umbriel is not on the desktop's PATH".to_owned(),
+                ))
             })?;
             Box::new(UmbrielPlacement::new(umbriel, timings))
         }
         WindowManager::Plain => {
             let systemd_run = find_on_server_path(app, "systemd-run").ok_or_else(|| {
-                StartFailure::Spawn("systemd-run is not on the board server's PATH".to_owned())
+                StartFailure::Spawn(SpawnFailure::Program(
+                    "systemd-run is not on the board server's PATH".to_owned(),
+                ))
             })?;
             Box::new(PlainPlacement::new(systemd_run, timings))
         }

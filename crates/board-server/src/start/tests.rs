@@ -626,7 +626,7 @@ fn umbriel_needs_its_socket() {
         prepare_failure(&world, |config| {
             config.start.window_manager = Some(WindowManager::Umbriel);
         }),
-        "the window manager does not answer: UMBRIEL_SOCKET is not set in the user manager's \
+        "the window manager cannot be reached: UMBRIEL_SOCKET is not set in the user manager's \
          environment"
     );
 }
@@ -643,7 +643,7 @@ fn umbriel_is_chosen_by_its_socket_and_looked_up_on_the_desktop_s_path() {
 
     assert_eq!(
         prepare_failure(&world, |_| {}),
-        "the window manager does not answer: umbriel is not on the desktop's PATH"
+        "the window manager cannot be reached: umbriel is not on the desktop's PATH"
     );
 }
 

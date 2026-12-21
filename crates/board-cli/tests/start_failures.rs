@@ -182,7 +182,7 @@ fn no_desktop_session_is_reachable_without_a_display_in_the_user_environment() {
 }
 
 #[test]
-fn the_window_manager_does_not_answer_when_umbriel_is_not_on_the_desktops_path() {
+fn the_window_manager_cannot_be_reached_when_umbriel_is_not_on_the_desktops_path() {
     let starting = Starting::new(&[]);
     let desktop = &starting.desktop;
     fs::remove_file(desktop.stand_ins().join("umbriel")).expect("umbriel is removed");
@@ -194,7 +194,7 @@ fn the_window_manager_does_not_answer_when_umbriel_is_not_on_the_desktops_path()
         failure(&reply),
         (
             503,
-            "the window manager does not answer: umbriel is not on the desktop's PATH",
+            "the window manager cannot be reached: umbriel is not on the desktop's PATH",
             None
         )
     );
@@ -202,7 +202,7 @@ fn the_window_manager_does_not_answer_when_umbriel_is_not_on_the_desktops_path()
 }
 
 #[test]
-fn the_window_manager_does_not_answer_when_umbriel_fails() {
+fn a_request_the_window_manager_refuses_is_reported_with_umbriels_words() {
     let starting = Starting::new(&[]);
     let desktop = &starting.desktop;
     desktop.fail_umbriel("outputs", 3, "the compositor is gone");
@@ -216,8 +216,7 @@ fn the_window_manager_does_not_answer_when_umbriel_fails() {
         (
             503,
             format!(
-                "the window manager does not answer: `{umbriel} outputs --json` failed: exit \
-                 status: 3: the compositor is gone"
+                "the window manager refused `{umbriel} outputs --json`: the compositor is gone"
             )
             .as_str(),
             None
@@ -241,8 +240,8 @@ fn the_terminal_cannot_be_started_when_umbriel_refuses_the_spawn_and_the_desktop
     let (status, error, output) = failure(&reply);
     assert_eq!((status, output), (503, None));
     assert!(
-        error.starts_with("the terminal could not be started: ")
-            && error.ends_with("failed: exit status: 3: no room for a window"),
+        error.starts_with("the terminal could not be started: the window manager refused `")
+            && error.ends_with("`: no room for a window"),
         "{error}"
     );
     let (others, _) = separate_spawn(&desktop.umbriel_requests());

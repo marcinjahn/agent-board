@@ -5,16 +5,47 @@
 
 use serde_json::{Map, Value};
 
+use crate::placement::WindowManagerFailure;
 use crate::umbriel::{Umbriel, UmbrielError, jq_text};
+
+/// What umbriel 1.1.0 prints when it finds no compositor to talk to.
+const UNREACHABLE_TEXTS: [&str; 2] = [
+    "cannot connect to umbriel socket",
+    "cannot find umbriel socket",
+];
 
 /// Why the window manager could not answer or do what was asked.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
-pub(super) struct CompositorError(pub(super) String);
+pub(super) struct CompositorError(pub(super) WindowManagerFailure);
 
 impl From<UmbrielError> for CompositorError {
     fn from(error: UmbrielError) -> Self {
-        Self(error.to_string())
+        Self(match error {
+            UmbrielError::Failed {
+                command,
+                status,
+                detail,
+            } => {
+                if UNREACHABLE_TEXTS.iter().any(|text| detail.contains(text)) {
+                    WindowManagerFailure::Unreachable(detail)
+                } else {
+                    WindowManagerFailure::Refused {
+                        words: if detail.is_empty() {
+                            status.to_string()
+                        } else {
+                            detail
+                        },
+                        request: command,
+                    }
+                }
+            }
+            error @ (UmbrielError::Spawn { .. }
+            | UmbrielError::TimedOut { .. }
+            | UmbrielError::InvalidJson { .. }) => {
+                WindowManagerFailure::NotAnswering(error.to_string())
+            }
+        })
     }
 }
 
@@ -160,7 +191,11 @@ fn read_list<T>(
     let entries = match list {
         Value::Array(entries) => entries,
         Value::Object(entries) => entries.into_iter().map(|(_, entry)| entry).collect(),
-        _ => return Err(CompositorError(format!("umbriel's {what} are not a list"))),
+        _ => {
+            return Err(CompositorError(WindowManagerFailure::NotAnswering(
+                format!("umbriel's {what} are not a list"),
+            )));
+        }
     };
     Ok(entries
         .iter()
@@ -355,7 +390,9 @@ mod tests {
 
         assert_eq!(
             Compositor::outputs(&client(&stub)),
-            Err(CompositorError("umbriel's outputs are not a list".into()))
+            Err(CompositorError(WindowManagerFailure::NotAnswering(
+                "umbriel's outputs are not a list".into()
+            )))
         );
     }
 
@@ -377,19 +414,113 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_request_carries_umbriels_message() {
-        let (_dir, umbriel) = stand_in("echo 'error: unknown output: NO-SUCH-OUTPUT' >&2; exit 1");
+    fn a_compositor_that_cannot_be_reached_is_unreachable_in_umbriels_words() {
+        for words in [
+            "error: cannot connect to umbriel socket (is the compositor running?)",
+            "error: cannot find umbriel socket (is the compositor running?)",
+        ] {
+            let (_dir, umbriel) = stand_in(&format!("printf '%s\\n' '{words}' >&2; exit 1"));
 
-        let error = Compositor::switch(&umbriel, 64, "NO-SUCH-OUTPUT").expect_err("switch fails");
+            let error = Compositor::outputs(&umbriel).expect_err("outputs fail");
+
+            assert_eq!(error.0, WindowManagerFailure::Unreachable(words.to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_refused_request_carries_the_request_and_umbriels_words() {
+        let (dir, umbriel) = stand_in("printf '%s\\n' 'error: unknown output: DP-3' >&2; exit 1");
+
+        let error = Compositor::switch(&umbriel, 3, "DP-3").expect_err("switch fails");
+
+        assert_eq!(
+            error.0,
+            WindowManagerFailure::Refused {
+                request: format!(
+                    "{}/umbriel msg workspace-switch --index 3 --output DP-3",
+                    dir.path().display()
+                ),
+                words: "error: unknown output: DP-3".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_refusal_without_words_carries_the_exit_status() {
+        let (dir, umbriel) = stand_in("exit 1");
+
+        let error = Compositor::outputs(&umbriel).expect_err("outputs fail");
+
+        assert_eq!(
+            error.0,
+            WindowManagerFailure::Refused {
+                request: format!("{}/umbriel outputs --json", dir.path().display()),
+                words: "exit status: 1".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn an_err_reply_is_a_refusal() {
+        let (dir, umbriel) = stand_in("printf '%s' '{\"err\": \"unknown workspace: 3\"}'");
+
+        let error = Compositor::windows(&umbriel).expect_err("windows fail");
+
+        assert_eq!(
+            error.0,
+            WindowManagerFailure::Refused {
+                request: format!("{}/umbriel windows --json", dir.path().display()),
+                words: "unknown workspace: 3".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn an_umbriel_that_cannot_run_does_not_answer() {
+        let umbriel = Umbriel::in_environment("/nonexistent/umbriel", [], Duration::from_secs(10));
+
+        let error = Compositor::outputs(&umbriel).expect_err("outputs fail");
 
         assert!(
-            error.0.ends_with(": error: unknown output: NO-SUCH-OUTPUT"),
-            "{error}"
+            matches!(&error.0, WindowManagerFailure::NotAnswering(detail)
+                if detail.starts_with("cannot run `/nonexistent/umbriel outputs --json`")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_reply_that_is_not_json_does_not_answer() {
+        let (_dir, umbriel) = stand_in("printf '%s' 'not json'");
+
+        let error = Compositor::outputs(&umbriel).expect_err("outputs fail");
+
+        assert!(
+            matches!(&error.0, WindowManagerFailure::NotAnswering(detail)
+                if detail.contains("outputs --json` did not print JSON")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_request_past_its_deadline_does_not_answer() {
+        let (_dir, umbriel) = stand_in_within("sleep 5", Duration::from_millis(100));
+
+        let error = Compositor::outputs(&umbriel).expect_err("outputs fail");
+
+        assert!(
+            matches!(&error.0, WindowManagerFailure::NotAnswering(detail)
+                if detail.ends_with("outputs --json` did not answer in time")),
+            "{error:?}"
         );
     }
 
     /// A `umbriel` whose whole behaviour is `body`, a shell script.
     fn stand_in(body: &str) -> (tempfile::TempDir, Umbriel) {
+        stand_in_within(body, Duration::from_secs(10))
+    }
+
+    /// Like [`stand_in`], with requests given up on after `deadline`.
+    fn stand_in_within(body: &str, deadline: Duration) -> (tempfile::TempDir, Umbriel) {
         use std::fs;
         use std::os::unix::fs::PermissionsExt;
 
@@ -398,7 +529,7 @@ mod tests {
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("script is written");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
             .expect("script is made executable");
-        let umbriel = Umbriel::in_environment(path, [], Duration::from_secs(10));
+        let umbriel = Umbriel::in_environment(path, [], deadline);
         (dir, umbriel)
     }
 }

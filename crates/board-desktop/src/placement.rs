@@ -77,12 +77,45 @@ pub struct OutputFallback {
     pub used_identity: Option<String>,
 }
 
+/// What went wrong with a request to the window manager. The messages are the details only,
+/// for logs; whoever reports the failure puts them in a sentence.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WindowManagerFailure {
+    /// The window manager's client could not be run, did not finish in time, or printed nothing
+    /// readable; the client's own message.
+    #[error("{0}")]
+    NotAnswering(String),
+    /// The window manager cannot be reached: its client's own words, or the reason found before
+    /// any request was sent.
+    #[error("{0}")]
+    Unreachable(String),
+    /// The window manager answered the request with an error.
+    #[error("`{request}`: {words}")]
+    Refused {
+        /// The command line as the window manager's client describes it.
+        request: String,
+        /// The window manager's own message, or the client's exit status when it gave none.
+        words: String,
+    },
+}
+
+/// Why the terminal could not be started.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SpawnFailure {
+    /// The request to the window manager to start the terminal failed.
+    #[error("{0}")]
+    WindowManager(WindowManagerFailure),
+    /// The program that starts the terminal failed.
+    #[error("{0}")]
+    Program(String),
+}
+
 /// Why a window could not be opened. The messages are the details only; whoever reports the
 /// failure puts them in a sentence.
 #[derive(Debug, thiserror::Error)]
 pub enum PlacementError {
     #[error("{0}")]
-    WindowManager(String),
+    WindowManager(WindowManagerFailure),
     #[error("no output has focus")]
     NoOutput,
     #[error("output {output} has no empty workspace at its end")]
@@ -90,7 +123,7 @@ pub enum PlacementError {
     #[error("the focus did not move to the new workspace on {output}")]
     NoFocus { output: String },
     #[error("{0}")]
-    Spawn(String),
+    Spawn(SpawnFailure),
     #[error("the session's window did not appear")]
     WindowTimeout,
     #[error("the session host did not come up")]

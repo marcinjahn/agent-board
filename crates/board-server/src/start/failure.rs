@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use board_desktop::placement::PlacementError;
+use board_desktop::placement::{PlacementError, SpawnFailure, WindowManagerFailure};
 use board_session_host::error_file::{ErrorReport, Outcome};
 
 /// A start that failed after its request was found valid. Every one is answered with 503.
@@ -18,8 +18,8 @@ pub(crate) enum StartFailure {
     NoName,
     #[error("no desktop session is reachable: {0}")]
     NoDesktop(String),
-    #[error("the window manager does not answer: {0}")]
-    WindowManager(String),
+    #[error("{}", window_manager_words(.0))]
+    WindowManager(WindowManagerFailure),
     #[error("the terminal's program {0} is not on the desktop's PATH")]
     NoTerminal(String),
     #[error("the window manager reports no output that has focus")]
@@ -28,8 +28,8 @@ pub(crate) enum StartFailure {
     NoEmptyWorkspace(String),
     #[error("the window manager did not move the focus to the new workspace on {0}")]
     NoFocus(String),
-    #[error("the terminal could not be started: {0}")]
-    Spawn(String),
+    #[error("the terminal could not be started: {}", spawn_detail(.0))]
+    Spawn(SpawnFailure),
     #[error("the session's window did not appear within {} seconds", .0.as_secs_f64())]
     WindowTimeout(Duration),
     #[error("the session's control socket did not appear within {} seconds", .0.as_secs_f64())]
@@ -66,6 +66,28 @@ impl StartFailure {
     }
 }
 
+/// A failed request to the window manager, worded by what kind of failure it was.
+fn window_manager_words(failure: &WindowManagerFailure) -> String {
+    match failure {
+        WindowManagerFailure::NotAnswering(detail) => {
+            format!("the window manager does not answer: {detail}")
+        }
+        WindowManagerFailure::Unreachable(words) => {
+            format!("the window manager cannot be reached: {words}")
+        }
+        WindowManagerFailure::Refused { request, words } => {
+            format!("the window manager refused `{request}`: {words}")
+        }
+    }
+}
+
+fn spawn_detail(failure: &SpawnFailure) -> String {
+    match failure {
+        SpawnFailure::WindowManager(failure) => window_manager_words(failure),
+        SpawnFailure::Program(detail) => detail.clone(),
+    }
+}
+
 impl From<ErrorReport> for StartFailure {
     fn from(report: ErrorReport) -> Self {
         match report.outcome {
@@ -88,13 +110,94 @@ mod tests {
         StartFailure::of_placement(error, APPEAR).to_string()
     }
 
+    fn not_answering() -> WindowManagerFailure {
+        WindowManagerFailure::NotAnswering("umbriel's outputs are not a list".to_owned())
+    }
+
+    fn unreachable() -> WindowManagerFailure {
+        WindowManagerFailure::Unreachable(
+            "error: cannot connect to umbriel socket (is the compositor running?)".to_owned(),
+        )
+    }
+
+    fn refused() -> WindowManagerFailure {
+        WindowManagerFailure::Refused {
+            request: "umbriel msg workspace-switch --index 3 --output DP-3".to_owned(),
+            words: "error: unknown output: DP-3".to_owned(),
+        }
+    }
+
+    #[test]
+    fn every_kind_of_window_manager_failure_is_worded_as_its_kind() {
+        let not_answering_words =
+            "the window manager does not answer: umbriel's outputs are not a list";
+        let unreachable_words = "the window manager cannot be reached: \
+            error: cannot connect to umbriel socket (is the compositor running?)";
+        let refused_words = "the window manager refused \
+            `umbriel msg workspace-switch --index 3 --output DP-3`: error: unknown output: DP-3";
+        let table = [
+            (
+                StartFailure::WindowManager(not_answering()),
+                not_answering_words,
+            ),
+            (
+                StartFailure::WindowManager(unreachable()),
+                unreachable_words,
+            ),
+            (StartFailure::WindowManager(refused()), refused_words),
+            (
+                StartFailure::WindowManager(WindowManagerFailure::Unreachable(
+                    "UMBRIEL_SOCKET is not set in the user manager's environment".to_owned(),
+                )),
+                "the window manager cannot be reached: \
+                    UMBRIEL_SOCKET is not set in the user manager's environment",
+            ),
+            (
+                StartFailure::WindowManager(WindowManagerFailure::Unreachable(
+                    "umbriel is not on the desktop's PATH".to_owned(),
+                )),
+                "the window manager cannot be reached: umbriel is not on the desktop's PATH",
+            ),
+            (
+                StartFailure::Spawn(SpawnFailure::WindowManager(not_answering())),
+                "the terminal could not be started: \
+                    the window manager does not answer: umbriel's outputs are not a list",
+            ),
+            (
+                StartFailure::Spawn(SpawnFailure::WindowManager(unreachable())),
+                "the terminal could not be started: the window manager cannot be reached: \
+                    error: cannot connect to umbriel socket (is the compositor running?)",
+            ),
+            (
+                StartFailure::Spawn(SpawnFailure::WindowManager(refused())),
+                "the terminal could not be started: the window manager refused \
+                    `umbriel msg workspace-switch --index 3 --output DP-3`: \
+                    error: unknown output: DP-3",
+            ),
+            (
+                StartFailure::Spawn(SpawnFailure::Program("systemd-run failed".to_owned())),
+                "the terminal could not be started: systemd-run failed",
+            ),
+        ];
+
+        for (failure, words) in table {
+            assert_eq!(failure.to_string(), words);
+            let not_answering = matches!(
+                failure,
+                StartFailure::WindowManager(WindowManagerFailure::NotAnswering(_))
+                    | StartFailure::Spawn(SpawnFailure::WindowManager(
+                        WindowManagerFailure::NotAnswering(_)
+                    ))
+            );
+            assert_eq!(words.contains("does not answer"), not_answering, "{words}");
+        }
+    }
+
     #[test]
     fn every_placement_error_has_its_message() {
         assert_eq!(
-            message(PlacementError::WindowManager(
-                "umbriel msg spawn failed: no".to_owned()
-            )),
-            "the window manager does not answer: umbriel msg spawn failed: no"
+            message(PlacementError::WindowManager(not_answering())),
+            "the window manager does not answer: umbriel's outputs are not a list"
         );
         assert_eq!(
             message(PlacementError::NoOutput),
@@ -113,7 +216,16 @@ mod tests {
             "the window manager did not move the focus to the new workspace on eDP-1"
         );
         assert_eq!(
-            message(PlacementError::Spawn("systemd-run failed".to_owned())),
+            message(PlacementError::Spawn(
+                SpawnFailure::WindowManager(refused())
+            )),
+            "the terminal could not be started: the window manager refused \
+                `umbriel msg workspace-switch --index 3 --output DP-3`: error: unknown output: DP-3"
+        );
+        assert_eq!(
+            message(PlacementError::Spawn(SpawnFailure::Program(
+                "systemd-run failed".to_owned()
+            ))),
             "the terminal could not be started: systemd-run failed"
         );
         assert_eq!(

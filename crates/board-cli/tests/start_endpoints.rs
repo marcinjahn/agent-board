@@ -153,7 +153,7 @@ mod start_signal {
         starting.desktop.remove_variable("UMBRIEL_SOCKET");
         assert_unavailable(
             &starting,
-            "the window manager does not answer: UMBRIEL_SOCKET is not set in the user manager's \
+            "the window manager cannot be reached: UMBRIEL_SOCKET is not set in the user manager's \
              environment",
         );
 
@@ -162,7 +162,7 @@ mod start_signal {
 
         assert_unavailable(
             &starting,
-            "the window manager does not answer: umbriel is not on the desktop's PATH",
+            "the window manager cannot be reached: umbriel is not on the desktop's PATH",
         );
     }
 
