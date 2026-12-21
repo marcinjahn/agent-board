@@ -154,6 +154,10 @@ Update the board at these moments, in the same step as the event itself:
   `status: "done"` yourself, so they have nothing to tick.
 - Before ending any turn in which the queue changed: check that the board matches reality.
 
+When you need a decision from the user, ask it in the terminal as plain text, not with the question
+dialog (`AskUserQuestion`). An open dialog holds the session, so an answer given on the board cannot
+reach it until the dialog is answered in the terminal.
+
 Only the main session writes to the board. Subagents, forks included, report to you; you record. The one exception
 is a skill that hands a subagent a single item of its own to keep current (deploy-hub does this
 for `deploy` items): that subagent updates only that item, and nothing else on the board.

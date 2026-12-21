@@ -444,14 +444,14 @@ session-board launch --name api --cwd ~/code/api
 ### Linking to the board
 
 A session started with `session-board launch` is linked to its board session, so it has a tab on the
-board while it runs, also when the board was never turned on in it, and the board's session carries
+board while it runs, also before the session has created one itself, and the board's session carries
 `controllable`, `location` and `cwd` (see `SKILL.md`). The `register` hook that `install` adds does
 this: at every session start it reports the session's id, directory and the process id of the nearest
 `claude` above it to the board server, which looks for the session host in the control-socket
 directory and links the session only when that process is the host's program. The report prints
 nothing, never starts the board server and never fails the session, so it does nothing while the
 server is not running. A session started in a terminal without the launcher is not linked and stays
-off the board until the board is turned on in it. `/clear` and resuming give the session a new id in
+off the board until it creates its tab with `sb session`, which the session-start note tells it to do at its first task. `/clear` and resuming give the session a new id in
 the same session host, and the report moves the link to it. The old session id is then released: its
 lifeline is ended, so it stops being live at once, and its board is deleted when it holds nothing but
 the link (no title, no items, nothing else), otherwise kept, unlinked, as an ended session with
@@ -496,7 +496,7 @@ keeps its tab and its Control view. In a cage every report carries the wrapper's
 hook decides there: `register` looks at the processes above it and, when a second process named
 `claude` is above the nearest one, sends no report. The cage's process tree ends at the cage's first
 process, so nothing outside the cage counts; on the host the hook does not apply this rule. A nested
-run that turns the board on itself (`sb session`, `/board`) gets a board like any session that is
+run that creates a tab itself (`sb session`, `/board`) gets a board like any session that is
 not controllable.
 
 When the server starts, besides removing the boards older than the 30 days it keeps, it removes every
@@ -557,6 +557,11 @@ The instruction tells the session to:
 - never let a subagent write to the board: only the main session does, forks included;
 - never put secrets on the board, which has no authentication.
 
+The `board` skill adds one more rule: a session that keeps a board asks you its decisions as plain
+text in the terminal, never with Claude Code's question dialog (`AskUserQuestion`). An open dialog
+holds the session, so an answer given on the board could not reach it until you answered the dialog
+at the desk.
+
 The command contacts nothing and never starts the board service. It prints nothing, and succeeds,
 for input that is empty, over 1 MiB, not JSON or without a valid `session_id`. With the binary
 missing, or an earlier binary that does not know `instruction`, the hook prints nothing and
@@ -576,7 +581,7 @@ for about 6,800 to 7,100 tokens. Those figures were measured on Claude Code 2.1.
 
 A session that is running at the update gets the instruction at its next start event (`/clear`,
 resuming or compacting). The server, the page and the stored files are unchanged. The skills of your
-own that "turn the board on" (`implement-initiative`, `handle-task`) keep working as they are;
+own that tell a session to use the board (`implement-initiative`, `handle-task`) keep working as they are;
 shortening their text, now that sessions get the instruction anyway, is optional.
 
 ### Names
