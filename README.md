@@ -834,7 +834,10 @@ it on any desktop but umbriel's.
 
 ### When a session cannot be started
 
-The start fails with a message that says why, and nothing is left running, when:
+The start fails with a message that says why. What a failed start leaves behind depends on how far
+it got.
+
+Nothing is left running when:
 
 - the request is wrong: no directory at the path, a path that is not absolute, a location that is not
   `cage` or `host`, or a mode that is unknown or given for a host session;
@@ -847,13 +850,29 @@ The start fails with a message that says why, and nothing is left running, when:
 - the terminal's program is not on the desktop's `PATH`;
 - the window manager reports no monitor that has the focus, the monitor has no empty workspace at its
   end, or it did not move the focus to the new workspace;
-- the terminal could not be started;
-- the session's window or its control socket did not appear within 15 seconds;
-- the launcher failed, or the session ended at once (within 2 seconds of coming up), when the message
-  shows what it printed.
+- the terminal could not be started.
 
-Only one session is started at a time; the board keeps answering meanwhile. When a start fails after
-the desktop was touched, the desktop is returned to how it was.
+No session is left either when the launcher failed, or the session ended at once (within 2 seconds
+of coming up); the message then shows what it printed. The terminal window closes together with the
+launcher, as `alacritty -e` does when its program ends; a terminal setting that keeps the window
+open keeps it.
+
+Something may be left running when the start gave up waiting. The board does not end what it
+started, so the message "the session's window did not appear within 15 seconds" or "the session's
+control socket did not appear within 15 seconds" does not mean that nothing runs:
+
+- a terminal window may be open on the desktop, because it opened late, or because its program is
+  not running the launcher;
+- if the session came up but the board could not match its window to it (a window that publishes no
+  process id, for instance), the session runs and registers on the board later like any other.
+
+To clean up after such a timeout, run `session-board list`: a session that runs shows there under
+the name the start used, which comes from the directory. End it with `session-board kill <name>`;
+closing its window does not end it. Close a stray terminal window by hand.
+
+When a start fails after the desktop was touched, the desktop is returned to how it was, in every
+case above: the workspaces shown, and the window that had the keyboard. Only one session is started
+at a time; the board keeps answering meanwhile. A failed start is logged to `server.log`.
 
 ### Settings of starting a session
 
