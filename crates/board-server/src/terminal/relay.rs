@@ -17,7 +17,7 @@ use board_session_host::client::{self, ClientError, Connection};
 use board_session_host::protocol::{self, Message, ProtocolError, Role};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use futures_util::stream::SplitSink;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use jiff::Timestamp;
 use serde_json::Value;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -119,7 +119,14 @@ impl Relay {
         }
     }
 
-    async fn run(mut self, socket: WebSocket, host: Connection) {
+    async fn run<P>(mut self, socket: P, host: Connection)
+    where
+        P: Stream<Item = Result<ws::Message, axum::Error>>
+            + Sink<ws::Message, Error = axum::Error>
+            + Send
+            + Unpin
+            + 'static,
+    {
         let (sink, mut page) = socket.split();
         let mut writer = tokio::spawn(write_page(
             sink,
@@ -604,12 +611,14 @@ fn page_request(frame: ws::Message) -> Option<PageRequest> {
 /// Writes the page's queue and the keepalives to the WebSocket until the queue is closed and
 /// drained, the server shuts down or the page cannot be written to, then closes the WebSocket
 /// with the code that says which.
-async fn write_page(
-    mut sink: SplitSink<WebSocket, ws::Message>,
+async fn write_page<P>(
+    mut sink: SplitSink<P, ws::Message>,
     queue: PageQueue,
     shutdown: CancellationToken,
     settings: Settings,
-) {
+) where
+    P: Sink<ws::Message, Error = axum::Error> + Send + Unpin,
+{
     let mut keepalive = tokio::time::interval_at(
         Instant::now() + settings.keepalive_interval,
         settings.keepalive_interval,
@@ -744,13 +753,20 @@ impl KeyInputThrottle {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::net::Ipv6Addr;
+    use std::task::{Context, Poll};
 
+    use board_core::config::Config;
+    use board_core::listen::ListenAddresses;
     use board_session_host::protocol::{SessionInfo, SessionLocation};
     use tokio::net::UnixStream;
+    use tokio::sync::mpsc;
     use tokio::time::timeout;
+    use tokio_util::sync::PollSender;
 
     use super::*;
+    use crate::name_check::NameCheckSettings;
 
     #[test]
     fn output_and_snapshots_are_shown_as_terminal_bytes() {
@@ -1287,6 +1303,181 @@ mod tests {
         .unwrap();
 
         assert!(joined.is_none());
+    }
+
+    /// The relay's end of a stand-in page: what the test sends arrives as the page's frames, and
+    /// what the relay sends waits in a channel of limited capacity until the test takes it.
+    struct StandInPage {
+        frames: mpsc::Receiver<Result<ws::Message, axum::Error>>,
+        sent: PollSender<ws::Message>,
+    }
+
+    /// The test's end of a stand-in page.
+    struct PageHandle {
+        frames: mpsc::Sender<Result<ws::Message, axum::Error>>,
+        sent: mpsc::Receiver<ws::Message>,
+        answers_pings: bool,
+    }
+
+    impl StandInPage {
+        fn new(capacity: usize) -> (Self, PageHandle) {
+            let (frames_in, frames) = mpsc::channel(capacity);
+            let (sent_in, sent) = mpsc::channel(capacity);
+            let page = Self {
+                frames,
+                sent: PollSender::new(sent_in),
+            };
+            let handle = PageHandle {
+                frames: frames_in,
+                sent,
+                answers_pings: false,
+            };
+            (page, handle)
+        }
+    }
+
+    impl Stream for StandInPage {
+        type Item = Result<ws::Message, axum::Error>;
+
+        fn poll_next(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+        ) -> Poll<Option<Self::Item>> {
+            self.frames.poll_recv(context)
+        }
+    }
+
+    impl Sink<ws::Message> for StandInPage {
+        type Error = axum::Error;
+
+        fn poll_ready(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            self.sent.poll_reserve(context).map_err(axum::Error::new)
+        }
+
+        fn start_send(mut self: Pin<&mut Self>, message: ws::Message) -> Result<(), Self::Error> {
+            self.sent.send_item(message).map_err(axum::Error::new)
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            self.sent.close();
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl PageHandle {
+        /// Makes the page answer every Ping it takes with a Pong, as a browser does.
+        fn answering_pings(mut self) -> Self {
+            self.answers_pings = true;
+            self
+        }
+
+        async fn send(&self, frame: ws::Message) {
+            timeout(SOON, self.frames.send(Ok(frame)))
+                .await
+                .unwrap()
+                .unwrap();
+        }
+
+        /// Takes the next frame the relay sent, or `None` once the relay closed the page.
+        async fn take(&mut self) -> Option<ws::Message> {
+            let frame = timeout(SOON, self.sent.recv()).await.unwrap()?;
+            if self.answers_pings && matches!(frame, ws::Message::Ping(_)) {
+                self.send(ws::Message::Pong(Bytes::new())).await;
+            }
+            Some(frame)
+        }
+
+        /// Takes frames until `wanted` comes, which it returns.
+        async fn take_until(&mut self, wanted: &ws::Message) {
+            while let Some(frame) = self.take().await {
+                if frame == *wanted {
+                    return;
+                }
+            }
+            panic!("the page was closed before it was sent {wanted:?}");
+        }
+    }
+
+    /// An `AppState` writing under a temporary state directory, which lives as long as the guard.
+    fn app() -> (tempfile::TempDir, Arc<AppState>) {
+        let state = tempfile::tempdir().unwrap();
+        let config = Config {
+            state_dir: state.path().to_owned(),
+            port: 7433,
+            projects_dir: state.path().join("projects"),
+            deploy_owners: BTreeSet::new(),
+            redeliver_after: Duration::from_secs(300),
+            unwatched_after: Duration::from_secs(60),
+            remind_after: None,
+            listen: ListenAddresses::default(),
+            control_sockets: None,
+            search_path: None,
+        };
+        let app = Arc::new(AppState::new(
+            config,
+            CancellationToken::new(),
+            NameCheckSettings::default(),
+        ));
+        (state, app)
+    }
+
+    /// Runs a relay between `page` and `host` on its own task, which ends with the relay.
+    fn spawn_relay(
+        app: Arc<AppState>,
+        settings: Settings,
+        page: StandInPage,
+        host: Connection,
+    ) -> JoinHandle<()> {
+        tokio::spawn(Relay::new(app, target(), None, settings).run(page, host))
+    }
+
+    #[tokio::test]
+    async fn the_loop_relays_input_and_output_until_the_page_closes() {
+        let (_state, app) = app();
+        let settings = Settings {
+            keepalive_interval: Duration::from_millis(100),
+            page_silence_limit: Duration::from_secs(2),
+            ..Settings::default()
+        };
+        let (page, page_handle) = StandInPage::new(4);
+        let mut page_handle = page_handle.answering_pings();
+        let (connection, mut host) = connection();
+        send(&mut host, session_info()).await;
+
+        let relay = spawn_relay(app, settings, page, connection);
+
+        assert_eq!(received(&mut host).await, Some(Message::Join));
+        page_handle
+            .send(ws::Message::Binary(Bytes::from_static(b"ls\r")))
+            .await;
+        assert_eq!(
+            received(&mut host).await,
+            Some(Message::Input(b"ls\r".to_vec()))
+        );
+        send(&mut host, Message::Output(b"output".to_vec())).await;
+        page_handle
+            .take_until(&ws::Message::Binary(Bytes::from_static(b"output")))
+            .await;
+        // The keepalive's Ping is answered, so the page is not silent for longer than the limit.
+        page_handle
+            .take_until(&ws::Message::Ping(Bytes::new()))
+            .await;
+        assert!(!relay.is_finished());
+
+        page_handle.send(ws::Message::Close(None)).await;
+
+        timeout(SOON, relay).await.unwrap().unwrap();
+        assert_eq!(received(&mut host).await, None);
     }
 
     fn target() -> Target {
