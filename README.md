@@ -114,16 +114,21 @@ are available; if they are not, it stops there. Then it does the following:
    each session to the board so that a session started with `session-board launch` is linked to its
    tab (see "Sessions you can leave and rejoin"). When the hook is already there, `install` says so
    and changes nothing.
-5. Updates the board's command path in `~/.claude/skills/deploy-hub/SKILL.md`.
-6. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
+5. Adds a second `SessionStart` hook, with no matcher, right after the `register` hook, that runs
+   the checkout's `bin/session-board instruction 2>/dev/null || true` with a timeout of 5 seconds.
+   It gives every session the board instruction (see "The board in every session"). The hook is
+   added once; when it is already there, `install` says so and writes nothing, and the rest of
+   `~/.claude/settings.json` is left as it was.
+6. Updates the board's command path in `~/.claude/skills/deploy-hub/SKILL.md`.
+7. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
    at the checkout's `tests/support.py`, the Python fixture, by its absolute path.
-7. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
+8. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
    is set) and creates the environment file `~/.config/session-board/session-board.env` when there
    is none, with every setting commented out (see "Opening the board on a phone"). An existing
    environment file is never overwritten.
-8. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
+9. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
    until it no longer answers and its state directory is free.
-9. Restarts the unit and waits until the board answers.
+10. Restarts the unit and waits until the board answers.
 
 It is safe to run again, and every later run restarts the unit, which is how a new build goes live.
 The board then runs as `session-board.service` on the same port (7433) and with the same state
@@ -528,6 +533,49 @@ size changing. Viewers let go before the recording ends, so it usually has an `o
 just before `end`. A session that is not recorded writes nothing of this. An older binary cannot read a recording that
 has `owner` events.
 
+### The board in every session
+
+Every interactive session keeps its board, on the host and in cages, without anyone turning it on.
+The `instruction` hook that `install` adds does this: at every session start it runs
+`session-board instruction`, which reads the hook's input and prints the board instruction for that
+session, with its session id and the path of the checkout's `bin/session-board` filled in, as the
+hook's `additionalContext`. Claude Code adds it to the session's context. It runs at every start,
+resume, `/clear` and compaction (the hook has no matcher), which is what brings the instruction back
+after the context was cleared or summarised, and the text is the same for every start reason. The
+instruction is a string in the `instruction` subcommand's Rust module; the `board` skill
+(`SKILL.md`) keeps the full text of the rules.
+
+The instruction tells the session to:
+
+- create its tab at its first task, before other work, with `sb session` (title, goal, state
+  `working` and what it is doing now), without mentioning it to you;
+- keep `now` current, set the state to `waiting_for_you` while it is blocked on you and to `done`
+  with a one-line outcome when the work is finished;
+- load the `board` skill when you come to owe it something (a decision, an action only you can do, a
+  pull request to merge), which adds the item and keeps a watcher for your answer on the page, so the
+  watcher runs only while the board has open action or decision items;
+- never let a subagent write to the board: only the main session does, forks included;
+- never put secrets on the board, which has no authentication.
+
+The command contacts nothing and never starts the board service. It prints nothing, and succeeds,
+for input that is empty, over 1 MiB, not JSON or without a valid `session_id`. With the binary
+missing, or an earlier binary that does not know `instruction`, the hook prints nothing and
+succeeds. Headless runs (`claude -p`) run the hook and get the instruction as well, because the hook
+cannot tell them apart from interactive sessions.
+
+You see nothing of it in the terminal: no hook text and no "hook success" line appear at a start, a
+`/clear` or a compaction. What you do see is the session's `sb session` call, like any tool call.
+
+The instruction costs about 590 input tokens at every start, `/clear`, compaction and resume (the
+request cache serves it after the first request), so a session with two or three starts pays about
+600 to 1,800 tokens. A session that comes to owe you something also loads the `board` skill once,
+for about 6,800 to 7,100 tokens. Those figures were measured on Claude Code 2.1.353.
+
+A session that is running at the update gets the instruction at its next start event (`/clear`,
+resuming or compacting). The server, the page and the stored files are unchanged. The skills of your
+own that "turn the board on" (`implement-initiative`, `handle-task`) keep working as they are;
+shortening their text, now that sessions get the instruction anyway, is optional.
+
 ### Names
 
 A session's name is the one you give with `--name`, or else the name of its directory (characters
@@ -919,7 +967,9 @@ jj workspace forget board-build
 rm -rf ~/code-private/claude-code-board-build
 ```
 
-`install` restarts the service, which runs the new build; watchers reconnect by themselves.
+`install` restarts the service, which runs the new build; watchers reconnect by themselves. Running
+`install` again after an update that adds the board instruction hook adds it to
+`~/.claude/settings.json`.
 
 ## First adoption from the Python board
 
@@ -949,6 +999,11 @@ field is optional and the previous release ignores it. The `register` hook that 
 in `~/.claude/settings.json` and does no harm there: a binary that does not know `register` makes the
 hook fail silently. To remove the hook, delete its entry (the `SessionStart` entry whose command
 ends in `session-board register >/dev/null 2>&1 || true`) from `~/.claude/settings.json`.
+
+The board instruction hook stays too and does no harm: an earlier binary does not know
+`instruction` and answers the hook with silence. To remove it, delete its entry (the `SessionStart`
+entry whose command ends in `session-board instruction 2>/dev/null || true`) from
+`~/.claude/settings.json`.
 
 ### To the Python board
 

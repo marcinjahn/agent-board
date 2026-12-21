@@ -2,6 +2,11 @@
 
 This file is for agents changing the board's code. To use the board, read `SKILL.md`.
 
+Every session is given the board instruction by `session-board instruction`, which the install step
+registers as a SessionStart hook. Its text is a string constant in that subcommand's Rust module
+and nowhere else, and `SKILL.md` must agree with it. Its tests never run real `claude` and use the
+test harness's temporary home, state and port.
+
 ## The live board
 
 The repository's default checkout is the board running on the user's machine: the `board` skill
