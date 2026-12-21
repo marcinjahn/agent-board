@@ -40,7 +40,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js
 ```
 
 `cargo test --doc` is separate because nextest does not run doc tests. `cargo-nextest` and
@@ -87,6 +87,13 @@ package, no `npm install`); CI runs it in the `page` job.
   `/session-follow.js` with `no-store` through `fixed_page`, like `page-layout.js`. The server only
   remembers the moves; the link stays in the board file, and `moved` decides nothing but where a
   page looks.
+- `session-starting.js` (global `SessionStarting`) holds the rule for a starting session on screen,
+  a session host the board server started through `POST /api/start` to which no live session is
+  linked yet: what the page does after a start (`afterStart()`) and, on each poll, whether it stays
+  on the terminal, asks `GET /api/start/<name>`, follows the session to its `sid`, or reports that
+  it ended or that the board server forgot it (`decide()`). The page loads it before its own script,
+  and the server sends it at `/session-starting.js` with `no-store` through `fixed_page`, like
+  `session-follow.js`.
 - `vendor/xterm/` holds the unmodified third-party files of xterm.js, which the Control view uses.
   Never edit or reformat them (keep formatters away), and make sure their checksums, listed in
   `vendor/xterm/README.md`, still match after a commit. A new version follows the update rule in

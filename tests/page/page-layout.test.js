@@ -227,6 +227,20 @@ test("a narrow window shows the Decisions view with the switch when the Decision
   }
 });
 
+test("a starting session has the Control view alone, with no switcher, at every width", function () {
+  for (const wideWindow of [false, true]) {
+    for (const view of ["decisions", "control"]) {
+      for (const state of ["live", "ended", "not controllable"]) {
+        assert.deepStrictEqual(
+          views({ wide: wideWindow, state: state, view: view, starting: true }),
+          { decisions: false, control: true, switcher: false },
+          [wideWindow, view, state].join(" "),
+        );
+      }
+    }
+  }
+});
+
 function chord(changes) {
   return Object.assign(
     {
@@ -493,6 +507,84 @@ test("the start button is in the tab strip while a terminal is on screen at a de
       );
     }
   }
+});
+
+test("a starting session has the parts of the Control view at that width and pointer, without the message box", function () {
+  const cases = [
+    { finePointer: true, wide: true },
+    { finePointer: true, wide: false },
+    { finePointer: false, wide: false },
+    { finePointer: false, wide: true },
+  ];
+  for (const pointer of cases) {
+    for (const terminal of [false, true]) {
+      for (const keyboardOpen of [false, true]) {
+        for (const messageFocused of [false, true]) {
+          for (const view of ["control", "decisions"]) {
+            const settings = Object.assign({}, pointer, {
+              terminal: terminal,
+              keyboardOpen: keyboardOpen,
+              messageFocused: messageFocused,
+            });
+            const control = parts(Object.assign({ view: "control" }, settings));
+            const starting = parts(
+              Object.assign({ view: view, starting: true }, settings),
+            );
+            assert.deepStrictEqual(
+              starting,
+              Object.assign({}, control, { messageBox: false }),
+              JSON.stringify([settings, view]),
+            );
+          }
+        }
+      }
+    }
+  }
+});
+
+test("a starting session at a desk has the tab strip, the full header side by side and a one-line header below, no key row, and no message box", function () {
+  assert.deepStrictEqual(parts({ wide: true, terminal: true, starting: true }), {
+    tabs: true,
+    header: "full",
+    bar: false,
+    keyRow: false,
+    messageBox: false,
+    messageGrows: "focus-or-text",
+    start: "tabs",
+  });
+  assert.deepStrictEqual(parts({ terminal: true, starting: true }), {
+    tabs: true,
+    header: "line",
+    bar: false,
+    keyRow: false,
+    messageBox: false,
+    messageGrows: "focus-or-text",
+    start: "tabs",
+  });
+});
+
+test("a starting session on a phone has the bar and the key row, no tab strip, no start button and no message box", function () {
+  assert.deepStrictEqual(parts({ finePointer: false, starting: true }), {
+    tabs: false,
+    header: "none",
+    bar: true,
+    keyRow: true,
+    messageBox: false,
+    messageGrows: "focus",
+    start: "none",
+  });
+  assert.deepStrictEqual(
+    parts({ finePointer: false, keyboardOpen: true, starting: true }),
+    {
+      tabs: false,
+      header: "none",
+      bar: false,
+      keyRow: true,
+      messageBox: false,
+      messageGrows: "focus",
+      start: "none",
+    },
+  );
 });
 
 function keyboard(changes) {

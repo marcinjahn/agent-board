@@ -68,8 +68,12 @@
   /* What to show for the selected, readable session. `state` is the session's control state
      ("live", "ended" or "not controllable") and `view` the view the address or the remembered view
      names. Side by side, only a live session gets the terminal half; any other session gets the
-     Decisions view alone, with no empty half. */
+     Decisions view alone, with no empty half. A starting session (`starting`) has only the Control
+     view, with no switcher, at every width. */
   function views(input) {
+    if (input.starting) {
+      return { decisions: false, control: true, switcher: false };
+    }
     if (input.wide) {
       return {
         decisions: true,
@@ -106,8 +110,17 @@
      nowhere. With a fine pointer it is in the strip while a terminal is on screen (`terminal`: side
      by side with a live session, or the Control view of one) and in the bar otherwise, whatever the
      window width; without one the Decisions view has the bar and the compact Control view no
-     button. */
+     button.
+     A starting session (`starting`) has the parts of the Control view at that width and pointer,
+     without the message box. */
   function controlParts(input) {
+    if (input.starting) {
+      var parts = controlParts(
+        Object.assign({}, input, { starting: false, view: "control" }),
+      );
+      parts.messageBox = false;
+      return parts;
+    }
     if (input.finePointer) {
       var control = input.view === "control";
       return {
