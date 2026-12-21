@@ -2077,11 +2077,14 @@
       var ended = endedSessions().length;
       var scrolled = nav.scrollLeft;
       nav.hidden = !tabsWanted();
-      nav.replaceChildren();
+      var end = startButton.parentNode === nav ? startButton : null;
+      [].slice.call(nav.children).forEach(function (child) {
+        if (child !== end) child.remove();
+      });
       list.forEach(function (s) {
         var n = needsYou(s).length;
         var flag = deliveryTrouble(s);
-        nav.append(
+        nav.insertBefore(
           h(
             "button",
             {
@@ -2109,10 +2112,11 @@
                 })
               : null,
           ),
+          end,
         );
       });
       if (ended)
-        nav.append(
+        nav.insertBefore(
           h("button", {
             class: "tab more",
             type: "button",
@@ -2125,6 +2129,7 @@
               render();
             },
           }),
+          end,
         );
       nav.scrollLeft = scrolled;
       if (!nav.hidden && S.stripSid !== S.sid) revealCurrentTab(nav);
@@ -2354,14 +2359,14 @@
       $("key-row").hidden = !parts.keyRow;
     }
 
-    /* Held rather than looked up by its id: renderTabs() takes it out of the document for a
-       moment while it is in the tab strip. */
+    /* Held rather than looked up by its id: it moves between the strip and its own bar, and
+       renderTabs() leaves it in the strip while rebuilding the tabs before it. */
     var startButton = $("start-open");
 
     /* Puts the start button where `place` says: its own bar above the tab strip, the end of the
        strip when the strip is shown, or nowhere, which also closes an open start panel. The one
-       element moves, so its listener and its state go with it. renderTabs() empties the strip, so
-       this runs after it. */
+       element moves, so its listener and its state go with it. renderTabs() rebuilds only the tabs, so
+       the button keeps its place in the strip and the strip its scroll across renders. */
     function placeStartButton(place) {
       var bar = $("start-bar");
       var tabs = $("tabs");
