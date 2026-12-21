@@ -196,6 +196,7 @@
     scrollbar-width: none;
     gap: 8px;
     padding-block: 12px;
+    scroll-padding-right: var(--start-reserve, 0px);
     border-bottom: 1px solid var(--line);
   }
   .tabs::-webkit-scrollbar {
@@ -237,8 +238,15 @@
     border-color: transparent;
     font-size: 13px;
   }
+  /* The new session button is pinned at the strip's right end and the tabs scroll under it. The
+     shadow keeps a tab from touching it; --start-reserve, set from its width, keeps the selected
+     tab and a focused one out from under it. */
   .tabs > .btn {
     flex: none;
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    box-shadow: 0 0 0 8px var(--bg);
   }
   .dot {
     flex: none;
@@ -1997,7 +2005,19 @@
       );
     }
 
+    /* The strip keeps its scroll across a render. renderPage() empties the page and fills it again
+       with layout reads in between, and that layout has no page scrollbar, so the strip is wider and
+       its scroll is clamped to the shorter range. The scroll is put back once the page is whole, and
+       the strip moves only to show the tab of a newly selected session. */
     function render() {
+      var strip = $("tabs");
+      var scrolled = strip.scrollLeft;
+      renderPage();
+      strip.scrollLeft = scrolled;
+      if (!strip.hidden && S.stripSid !== S.sid) revealCurrentTab(strip);
+    }
+
+    function renderPage() {
       S.renderDeferred = false;
       var memo = rememberFocus();
       S.shownTabs = tabIds();
@@ -2075,7 +2095,6 @@
       var nav = $("tabs");
       var list = visibleSessions();
       var ended = endedSessions().length;
-      var scrolled = nav.scrollLeft;
       nav.hidden = !tabsWanted();
       var end = startButton.parentNode === nav ? startButton : null;
       [].slice.call(nav.children).forEach(function (child) {
@@ -2131,8 +2150,6 @@
           }),
           end,
         );
-      nav.scrollLeft = scrolled;
-      if (!nav.hidden && S.stripSid !== S.sid) revealCurrentTab(nav);
     }
 
     /* Moves the strip itself, never the page, and only when the selected session changed:
@@ -2366,14 +2383,23 @@
     /* Puts the start button where `place` says: its own bar above the tab strip, the end of the
        strip when the strip is shown, or nowhere, which also closes an open start panel. The one
        element moves, so its listener and its state go with it. renderTabs() rebuilds only the tabs, so
-       the button keeps its place in the strip and the strip its scroll across renders. */
+       the button keeps its place in the strip. */
     function placeStartButton(place) {
       var bar = $("start-bar");
       var tabs = $("tabs");
       var ready = S.phase === "ready";
       var inStrip = ready && place === "tabs" && !tabs.hidden;
       var home = inStrip ? tabs : bar;
+      var entered = inStrip && startButton.parentNode !== tabs;
       if (home.lastElementChild !== startButton) home.append(startButton);
+      if (inStrip)
+        tabs.style.setProperty(
+          "--start-reserve",
+          startButton.offsetWidth + parseFloat(getComputedStyle(tabs).columnGap) + "px",
+        );
+      else tabs.style.removeProperty("--start-reserve");
+      /* A button that arrives covers the end of the strip: the next render shows the tab again. */
+      if (entered) S.stripSid = null;
       bar.hidden = !ready || inStrip || place === "none";
       if (place === "none" && S.start.open) dismissStartPanel();
     }
