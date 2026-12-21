@@ -303,6 +303,7 @@ async fn the_start_signal_says_what_the_page_may_offer() {
             "available": true,
             "reason": null,
             "windowManager": "plain",
+            "startNotice": null,
             "sessionOutput": null,
             "cageModes": CAGE_MODES,
             "defaultCageMode": "auto",
@@ -326,6 +327,7 @@ async fn the_start_signal_gives_the_reason_a_start_is_not_available() {
         json!("the board server does not know where its launcher is")
     );
     assert_eq!(signal["windowManager"], Value::Null);
+    assert_eq!(signal["startNotice"], Value::Null);
     assert_eq!(signal["cageModes"], json!(CAGE_MODES));
 }
 

@@ -86,6 +86,7 @@ mod start_signal {
         assert_eq!(signal["available"], false, "{signal}");
         assert_eq!(signal["reason"], reason, "{signal}");
         assert_eq!(signal["windowManager"], Value::Null, "{signal}");
+        assert_eq!(signal["startNotice"], Value::Null, "{signal}");
     }
 
     #[test]
@@ -99,6 +100,7 @@ mod start_signal {
                 "available": true,
                 "reason": null,
                 "windowManager": "umbriel",
+                "startNotice": null,
                 "sessionOutput": SECOND_OUTPUT,
                 "cageModes": CAGE_MODES,
                 "defaultCageMode": "auto",

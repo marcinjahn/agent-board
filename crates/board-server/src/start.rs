@@ -17,7 +17,7 @@ use board_core::config::WindowManager;
 use board_desktop::placement::plain::PlainPlacement;
 use board_desktop::placement::umbriel::UmbrielPlacement;
 use board_desktop::placement::{
-    FallbackReason, Opening, OutputFallback, Placed, Placement, SpawnFailure, Timings,
+    FallbackReason, Opening, OutputFallback, Placed, Placement, SpawnFailure, StartKind, Timings,
     WindowManagerFailure,
 };
 use board_desktop::terminal::TerminalCommand;
@@ -32,6 +32,11 @@ use self::watch::LauncherWatch;
 use crate::state::AppState;
 
 const UMBRIEL_SOCKET: &str = "UMBRIEL_SOCKET";
+
+/// What the start information tells the user about a screens-off start.
+pub(crate) const START_NOTICE: &str = "the monitors are powered off, so the session's window will \
+    get no workspace of its own; it will appear on the workspace a monitor shows when the \
+    monitors come on";
 
 /// The waits of a start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +70,13 @@ impl Prepared {
     /// The window-manager integration that opens the session's window.
     pub const fn window_manager(&self) -> WindowManager {
         self.window_manager
+    }
+
+    /// What a start made now would be, as the placement answers it. Only queries are sent.
+    pub fn start_kind(&self) -> Result<StartKind, StartFailure> {
+        self.placement
+            .start_kind(&self.environment)
+            .map_err(StartFailure::WindowManager)
     }
 }
 

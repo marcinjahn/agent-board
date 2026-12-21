@@ -6,7 +6,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use board_core::board::Fields;
+use board_core::config::WindowManager;
 use board_core::recent::RecentDirectories;
+use board_desktop::placement::StartKind;
 use board_session_host::socket_dir::{InvalidSessionName, SessionName, SocketDirectory};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -14,7 +16,7 @@ use serde_json::{Value, json};
 use crate::error::Error;
 use crate::pipeline::remote_text;
 use crate::start::command::{CageMode, StartLocation};
-use crate::start::{self, StartFailure, StartRequest, Started};
+use crate::start::{self, START_NOTICE, StartFailure, StartRequest, Started};
 use crate::state::{AppState, Locked};
 
 const EVENT: &str = "session_started";
@@ -77,20 +79,57 @@ pub(crate) async fn signal(app: Arc<AppState>) -> Result<Value, Error> {
 
 fn signal_of(app: &AppState) -> Value {
     let settings = &app.config.start;
-    let (reason, window_manager) = match start::prepare(app) {
-        Ok(prepared) => (None, Some(prepared.window_manager().as_str())),
-        Err(failure) => (Some(failure.to_string()), None),
+    let outlook = match start::prepare(app) {
+        Ok(prepared) => Outlook::of(prepared.window_manager(), prepared.start_kind()),
+        Err(failure) => Outlook::unavailable(&failure),
     };
     json!({
-        "available": reason.is_none(),
-        "reason": reason,
-        "windowManager": window_manager,
+        "available": outlook.reason.is_none(),
+        "reason": outlook.reason,
+        "windowManager": outlook.window_manager.map(WindowManager::as_str),
+        "startNotice": outlook.notice,
         "sessionOutput": settings.session_output,
         "cageModes": CageMode::ALL.map(CageMode::as_str),
         "defaultCageMode": CageMode::default().as_str(),
         "recentDirectories": RecentDirectories::read(&app.config.state_dir),
         "home": settings.home.as_deref().and_then(Path::to_str),
     })
+}
+
+/// What the start information says about starting now.
+#[derive(Debug, PartialEq, Eq)]
+struct Outlook {
+    /// Why a start is not available, `None` when it is.
+    reason: Option<String>,
+    /// The integration that opens the window, `None` when it was not found.
+    window_manager: Option<WindowManager>,
+    /// What the user should know before starting, `None` for an ordinary start.
+    notice: Option<&'static str>,
+}
+
+impl Outlook {
+    /// The outlook once the integration was found and the placement said what a start would be.
+    fn of(window_manager: WindowManager, kind: Result<StartKind, StartFailure>) -> Self {
+        let (reason, notice) = match kind {
+            Ok(StartKind::Ordinary) => (None, None),
+            Ok(StartKind::ScreensOff) => (None, Some(START_NOTICE)),
+            Err(failure) => (Some(failure.to_string()), None),
+        };
+        Self {
+            reason,
+            window_manager: Some(window_manager),
+            notice,
+        }
+    }
+
+    /// The outlook of a start that cannot be prepared.
+    fn unavailable(failure: &StartFailure) -> Self {
+        Self {
+            reason: Some(failure.to_string()),
+            window_manager: None,
+            notice: None,
+        }
+    }
 }
 
 /// The live session whose link names the session host `name`, the one written last when several
@@ -166,7 +205,7 @@ fn event_fields(
 mod tests {
     use std::net::Ipv6Addr;
 
-    use board_desktop::placement::Placed;
+    use board_desktop::placement::{Placed, WindowManagerFailure};
 
     use super::*;
     use crate::start::command::CageMode;
@@ -218,6 +257,89 @@ mod tests {
                 ("prompt", json!("go")),
                 ("remote", json!("::1")),
             ]
+        );
+    }
+
+    #[test]
+    fn an_ordinary_start_has_no_notice() {
+        let outlook = Outlook::of(WindowManager::Umbriel, Ok(StartKind::Ordinary));
+
+        assert_eq!(
+            outlook,
+            Outlook {
+                reason: None,
+                window_manager: Some(WindowManager::Umbriel),
+                notice: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_screens_off_start_is_available_with_the_notice() {
+        let outlook = Outlook::of(WindowManager::Umbriel, Ok(StartKind::ScreensOff));
+
+        assert_eq!(
+            outlook,
+            Outlook {
+                reason: None,
+                window_manager: Some(WindowManager::Umbriel),
+                notice: Some(
+                    "the monitors are powered off, so the session's window will get no workspace \
+                     of its own; it will appear on the workspace a monitor shows when the \
+                     monitors come on"
+                ),
+            }
+        );
+    }
+
+    #[test]
+    fn a_window_manager_that_cannot_say_what_a_start_would_be_makes_it_unavailable() {
+        let failures = [
+            (
+                WindowManagerFailure::NotAnswering("umbriel's outputs are not a list".to_owned()),
+                "the window manager does not answer: umbriel's outputs are not a list",
+            ),
+            (
+                WindowManagerFailure::Unreachable("error: cannot find umbriel socket".to_owned()),
+                "the window manager cannot be reached: error: cannot find umbriel socket",
+            ),
+            (
+                WindowManagerFailure::Refused {
+                    request: "umbriel outputs --json".to_owned(),
+                    words: "error: no".to_owned(),
+                },
+                "the window manager refused `umbriel outputs --json`: error: no",
+            ),
+        ];
+
+        for (failure, reason) in failures {
+            let outlook = Outlook::of(
+                WindowManager::Umbriel,
+                Err(StartFailure::WindowManager(failure)),
+            );
+
+            assert_eq!(
+                outlook,
+                Outlook {
+                    reason: Some(reason.to_owned()),
+                    window_manager: Some(WindowManager::Umbriel),
+                    notice: None,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_start_that_cannot_be_prepared_names_no_integration_and_has_no_notice() {
+        let outlook = Outlook::unavailable(&StartFailure::NoLauncher);
+
+        assert_eq!(
+            outlook,
+            Outlook {
+                reason: Some("the board server does not know where its launcher is".to_owned()),
+                window_manager: None,
+                notice: None,
+            }
         );
     }
 }

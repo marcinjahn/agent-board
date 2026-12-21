@@ -185,6 +185,16 @@ impl World {
         &self,
         open: impl Fn(&mut dyn SessionWatch) -> Result<Opened, PlacementError> + Send + Sync + 'static,
     ) -> (Prepared, Arc<Mutex<Vec<Asked>>>) {
+        self.prepared_answering(Ok(StartKind::Ordinary), open)
+    }
+
+    /// Like [`Self::prepared`], with the placement answering `start_kind` to the question of what
+    /// a start would be.
+    fn prepared_answering(
+        &self,
+        start_kind: Result<StartKind, WindowManagerFailure>,
+        open: impl Fn(&mut dyn SessionWatch) -> Result<Opened, PlacementError> + Send + Sync + 'static,
+    ) -> (Prepared, Arc<Mutex<Vec<Asked>>>) {
         let sockets = self.sockets();
         sockets.ensure().unwrap();
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -192,7 +202,7 @@ impl World {
             error_file: sockets.error_path(&self.name()),
             asked: Arc::clone(&asked),
             open: Box::new(open),
-            start_kind: Ok(StartKind::Ordinary),
+            start_kind,
         };
         let prepared = Prepared {
             window_manager: WindowManager::Plain,
@@ -568,6 +578,32 @@ fn a_session_that_ends_at_once_fails_the_start() {
             exit_code: 0,
             output: "bye".to_owned()
         }
+    );
+}
+
+// start kind
+
+#[test]
+fn the_start_kind_is_the_placements_answer() {
+    let world = World::new();
+    for kind in [StartKind::Ordinary, StartKind::ScreensOff] {
+        let (prepared, asked) = world.prepared_answering(Ok(kind), |_| Ok(Placed::Unplaced.into()));
+
+        assert_eq!(prepared.start_kind(), Ok(kind));
+        assert!(asked.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_start_kind_the_window_manager_could_not_give_is_a_window_manager_failure() {
+    let world = World::new();
+    let failure = WindowManagerFailure::Unreachable("no socket".to_owned());
+    let (prepared, _) =
+        world.prepared_answering(Err(failure.clone()), |_| Ok(Placed::Unplaced.into()));
+
+    assert_eq!(
+        prepared.start_kind(),
+        Err(StartFailure::WindowManager(failure))
     );
 }
 
