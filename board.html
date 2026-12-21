@@ -4797,6 +4797,7 @@
     function renderStartForm(panel, info) {
       var available = info.available === true;
       var reason = str(info.reason);
+      var notice = str(info.startNotice);
       var form = h(
         "form",
         {
@@ -4808,7 +4809,9 @@
           },
         },
         available
-          ? null
+          ? notice
+            ? h("p", { class: "note", id: "start-notice", text: notice })
+            : null
           : h("p", {
               class: "note",
               text: "Sessions cannot be started right now" + (reason ? ": " + reason : ""),
@@ -5106,7 +5109,16 @@
           .then(function (found) {
             if (generation !== S.start.generation) return true;
             var sid = str(found.sid);
-            if (sid) return openStartedSession(sid, name, asked, str(found.directory), generation);
+            if (sid) {
+              return openStartedSession(
+                sid,
+                name,
+                asked,
+                str(found.directory),
+                warning,
+                generation,
+              );
+            }
             if (found.running !== false) return false;
             showStartStatus(startHint(name + " ended before it registered"));
             setStartBusy(false);
@@ -5124,7 +5136,7 @@
 
     /* Resolves to whether the wait is over: the board may not list the session yet, and the
        panel may have been closed while it was asked. */
-    function openStartedSession(sid, name, asked, directory, generation) {
+    function openStartedSession(sid, name, asked, directory, warning, generation) {
       function listed() {
         return S.sessions.some(function (s) {
           return s.id === sid;
@@ -5135,7 +5147,10 @@
         if (!listed()) return false;
         closeStartPanel();
         openSession(sid, "control");
-        if (directory && directory !== asked) setNote(name + " runs in " + directory);
+        var notes = [];
+        if (warning) notes.push(warning);
+        if (directory && directory !== asked) notes.push(name + " runs in " + directory);
+        if (notes.length) setNote(notes.join("; "));
         return true;
       });
     }
