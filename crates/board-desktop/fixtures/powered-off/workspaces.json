@@ -1,0 +1,57 @@
+[
+  {
+    "id": "ws-1",
+    "name": "1",
+    "named": false,
+    "index": 1,
+    "output": "eDP-1",
+    "active": true,
+    "focused": false,
+    "window_count": 0,
+    "focused_window": ""
+  },
+  {
+    "id": "ws-4",
+    "name": "1",
+    "named": false,
+    "index": 1,
+    "output": "DP-3",
+    "active": false,
+    "focused": false,
+    "window_count": 1,
+    "focused_window": "eb6cfc89d5e588a8474e67366373f503"
+  },
+  {
+    "id": "ws-2",
+    "name": "2",
+    "named": false,
+    "index": 2,
+    "output": "DP-3",
+    "active": false,
+    "focused": false,
+    "window_count": 1,
+    "focused_window": "3ea488c36e798a3f1d086d60afeba408"
+  },
+  {
+    "id": "ws-15",
+    "name": "3",
+    "named": false,
+    "index": 3,
+    "output": "DP-3",
+    "active": true,
+    "focused": false,
+    "window_count": 0,
+    "focused_window": ""
+  },
+  {
+    "id": "ws-16",
+    "name": "4",
+    "named": false,
+    "index": 4,
+    "output": "DP-3",
+    "active": false,
+    "focused": false,
+    "window_count": 0,
+    "focused_window": ""
+  }
+]

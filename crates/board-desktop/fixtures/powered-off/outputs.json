@@ -1,0 +1,90 @@
+[
+  {
+    "active_workspace": "ws-1",
+    "adaptive_sync": null,
+    "config_name": "Lenovo Group Limited 0x40A9 Unknown",
+    "description": "Lenovo Group Limited 0x40A9 (eDP-1)",
+    "direct_scanout": null,
+    "enabled": true,
+    "focused": false,
+    "hdr_active": false,
+    "logical_size": {
+      "height": 720,
+      "width": 1280
+    },
+    "make": "Lenovo Group Limited",
+    "model": "0x40A9",
+    "modes": [
+      {
+        "current": true,
+        "height": 1080,
+        "preferred": true,
+        "refresh_mhz": 60001,
+        "width": 1920
+      }
+    ],
+    "name": "eDP-1",
+    "physical_size": {
+      "height_mm": 170,
+      "width_mm": 310
+    },
+    "position": {
+      "x": 0,
+      "y": 700
+    },
+    "powered": false,
+    "scale": 1.5,
+    "serial": "",
+    "transform": "normal",
+    "usable_area": {
+      "height": 686,
+      "width": 1280,
+      "x": 0,
+      "y": 734
+    }
+  },
+  {
+    "active_workspace": "ws-15",
+    "adaptive_sync": null,
+    "config_name": "LG Electronics LG ULTRAGEAR 000000000000",
+    "description": "LG Electronics LG ULTRAGEAR 000000000000 (DP-3)",
+    "direct_scanout": null,
+    "enabled": true,
+    "focused": false,
+    "hdr_active": false,
+    "logical_size": {
+      "height": 1440,
+      "width": 2560
+    },
+    "make": "LG Electronics",
+    "model": "LG ULTRAGEAR",
+    "modes": [
+      {
+        "current": true,
+        "height": 1440,
+        "preferred": false,
+        "refresh_mhz": 143933,
+        "width": 2560
+      }
+    ],
+    "name": "DP-3",
+    "physical_size": {
+      "height_mm": 390,
+      "width_mm": 700
+    },
+    "position": {
+      "x": 1280,
+      "y": 0
+    },
+    "powered": false,
+    "scale": 1.0,
+    "serial": "000000000000",
+    "transform": "normal",
+    "usable_area": {
+      "height": 1406,
+      "width": 2560,
+      "x": 1280,
+      "y": 34
+    }
+  }
+]

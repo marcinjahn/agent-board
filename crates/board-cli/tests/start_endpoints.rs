@@ -11,8 +11,12 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
+use board_desktop::umbriel::test_support::powered_off;
 use common::Board;
-use pty::{PATIENCE, SECOND_OUTPUT, Starting, canonical, path_arg, wait_until};
+use pty::{
+    Desktop, PATIENCE, SECOND_OUTPUT, Spawning, Starting, WindowOpening, canonical, path_arg,
+    wait_until,
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -538,5 +542,277 @@ mod event_log {
             starting.board.events(Some("session_started")),
             Vec::<Value>::new()
         );
+    }
+}
+
+/// The stand-in desktop answering as umbriel does when the monitors are powered off.
+mod stand_in {
+    use std::process::Command;
+
+    use super::*;
+
+    /// What one call of the `umbriel` stand-in did.
+    struct Reply {
+        status: i32,
+        stdout: String,
+        stderr: String,
+    }
+
+    fn umbriel(desktop: &Desktop, words: &[&str]) -> Reply {
+        let output = Command::new(desktop.stand_ins().join("umbriel"))
+            .args(words)
+            .env_clear()
+            .output()
+            .expect("the umbriel stand-in runs");
+        Reply {
+            status: output.status.code().expect("the stand-in exits"),
+            stdout: String::from_utf8(output.stdout).expect("UTF-8"),
+            stderr: String::from_utf8(output.stderr).expect("UTF-8"),
+        }
+    }
+
+    fn json_of(reply: &Reply) -> Value {
+        serde_json::from_str(&reply.stdout).expect("JSON on standard output")
+    }
+
+    #[test]
+    fn the_powered_off_desktop_lists_its_outputs_as_recorded() {
+        let desktop = Desktop::powered_off_as_recorded();
+
+        let reply = umbriel(&desktop, &["outputs", "--json"]);
+
+        assert_eq!(reply.status, 0);
+        assert_eq!(
+            json_of(&reply),
+            serde_json::from_str::<Value>(powered_off::OUTPUTS).expect("the recording")
+        );
+    }
+
+    #[test]
+    fn the_powered_off_desktop_lists_the_recorded_workspaces_and_the_users_windows() {
+        let desktop = Desktop::powered_off_as_recorded();
+
+        let workspaces = json_of(&umbriel(&desktop, &["workspaces", "--json"]));
+        let windows = json_of(&umbriel(&desktop, &["windows", "--json"]));
+
+        let recorded = |text: &str| serde_json::from_str::<Vec<Value>>(text).expect("a recording");
+        let fields = |entries: &[Value], names: &[&str]| -> Vec<Value> {
+            entries
+                .iter()
+                .map(|entry| json!(names.iter().map(|name| &entry[*name]).collect::<Vec<_>>()))
+                .collect()
+        };
+        let workspace_fields = [
+            "id",
+            "index",
+            "output",
+            "active",
+            "window_count",
+            "focused_window",
+        ];
+        let window_fields = ["id", "app_id", "pid", "output", "workspace", "focused"];
+        assert_eq!(
+            fields(workspaces.as_array().expect("a list"), &workspace_fields),
+            fields(&recorded(powered_off::WORKSPACES), &workspace_fields)
+        );
+        assert_eq!(
+            fields(windows.as_array().expect("a list"), &window_fields),
+            fields(&recorded(powered_off::WINDOWS), &window_fields)
+        );
+    }
+
+    #[test]
+    fn a_switch_is_refused_as_recorded_and_changes_nothing() {
+        let desktop = Desktop::powered_off_as_recorded();
+        let outputs = desktop.outputs();
+
+        let named = umbriel(
+            &desktop,
+            &[
+                "msg",
+                "workspace-switch",
+                "--index",
+                "2",
+                "--output",
+                "DP-3",
+            ],
+        );
+        let unnamed = umbriel(&desktop, &["msg", "workspace-switch", "--index", "2"]);
+
+        assert_eq!(
+            (named.status, named.stdout.as_str(), named.stderr.trim_end()),
+            (1, "", powered_off::unknown_output("DP-3").as_str())
+        );
+        assert_eq!(
+            (
+                unnamed.status,
+                unnamed.stdout.as_str(),
+                unnamed.stderr.trim_end()
+            ),
+            (1, "", "error: unknown workspace position: 2")
+        );
+        assert_eq!(desktop.outputs(), outputs);
+    }
+
+    #[test]
+    fn a_window_is_accepted_for_focus_with_no_effect() {
+        let desktop = Desktop::powered_off_as_recorded();
+        let window = desktop.windows()[0].id.clone();
+        let outputs = desktop.outputs();
+
+        let reply = umbriel(&desktop, &["msg", "window-focus", &window]);
+
+        assert_eq!(
+            (reply.status, reply.stdout.as_str(), reply.stderr.as_str()),
+            (0, "", "")
+        );
+        assert_eq!(desktop.outputs(), outputs);
+        assert_eq!(desktop.focused_window(), None);
+        let focused = umbriel(&desktop, &["focused-window", "--json"]);
+        assert_eq!(
+            (
+                focused.status,
+                focused.stdout.as_str(),
+                focused.stderr.trim_end()
+            ),
+            (1, "", "error: no focused window")
+        );
+    }
+
+    #[test]
+    fn a_spawned_window_opens_on_no_workspace_and_no_output() {
+        let desktop = Desktop::powered_off_as_recorded();
+        let before = desktop.windows();
+
+        let reply = umbriel(&desktop, &["msg", "spawn", "/bin/true"]);
+        let spawned = desktop.wait_for_spawns(1);
+
+        assert_eq!(reply.status, 0);
+        let windows = desktop.windows();
+        assert_eq!(windows[..before.len()], before);
+        let [window] = &windows[before.len()..] else {
+            panic!("one window opened: {windows:?}");
+        };
+        assert_eq!(window.pid, spawned[0].pid);
+        assert_eq!(
+            (window.workspace.as_str(), window.output.as_str()),
+            ("", "")
+        );
+        let listed = json_of(&umbriel(&desktop, &["windows", "--json"]));
+        let listed = listed.as_array().expect("a list").last().expect("a window");
+        assert_eq!(
+            (&listed["workspace"], &listed["output"], &listed["focused"]),
+            (&json!(""), &json!(""), &json!(false))
+        );
+    }
+
+    #[test]
+    fn a_spawn_planned_for_a_workspace_opens_there_while_the_monitors_are_off() {
+        let desktop = Desktop::powered_off_as_recorded();
+        desktop.next_spawn(Spawning {
+            window: WindowOpening::On("ws-2".to_owned()),
+            ..Spawning::default()
+        });
+
+        umbriel(&desktop, &["msg", "spawn", "/bin/true"]);
+        desktop.wait_for_spawns(1);
+
+        let windows = desktop.windows();
+        let window = windows.last().expect("a window opened");
+        assert_eq!(
+            (window.workspace.as_str(), window.output.as_str()),
+            ("ws-2", "DP-3")
+        );
+    }
+
+    #[test]
+    fn a_switch_naming_a_dark_output_is_refused_while_another_output_is_lit() {
+        let desktop = Desktop::new();
+        desktop.add_output(SECOND_OUTPUT);
+        desktop.set_output_powered(SECOND_OUTPUT, Some(false));
+
+        let dark = umbriel(
+            &desktop,
+            &[
+                "msg",
+                "workspace-switch",
+                "--index",
+                "1",
+                "--output",
+                SECOND_OUTPUT,
+            ],
+        );
+        let lit = umbriel(
+            &desktop,
+            &[
+                "msg",
+                "workspace-switch",
+                "--index",
+                "1",
+                "--output",
+                "DP-1",
+            ],
+        );
+
+        assert_eq!(
+            (dark.status, dark.stderr.trim_end()),
+            (1, powered_off::unknown_output(SECOND_OUTPUT).as_str())
+        );
+        assert_eq!((lit.status, lit.stderr.as_str()), (0, ""));
+    }
+
+    #[test]
+    fn power_off_powers_every_output_off_and_leaves_none_focused() {
+        let desktop = Desktop::new();
+        desktop.add_output(SECOND_OUTPUT);
+
+        desktop.power_off();
+
+        let outputs = json_of(&umbriel(&desktop, &["outputs", "--json"]));
+        for output in outputs.as_array().expect("a list") {
+            assert_eq!(
+                (&output["powered"], &output["focused"]),
+                (&json!(false), &json!(false))
+            );
+        }
+        let reply = umbriel(&desktop, &["msg", "workspace-switch", "--index", "1"]);
+        assert_eq!(
+            reply.stderr.trim_end(),
+            "error: unknown workspace position: 1"
+        );
+    }
+
+    #[test]
+    fn an_output_whose_power_is_not_reported_has_no_powered_key() {
+        let desktop = Desktop::new();
+        desktop.add_output(SECOND_OUTPUT);
+        desktop.set_output_powered(SECOND_OUTPUT, None);
+
+        let outputs = json_of(&umbriel(&desktop, &["outputs", "--json"]));
+
+        let outputs = outputs.as_array().expect("a list");
+        assert_eq!(outputs[0]["powered"], json!(true));
+        assert!(
+            outputs[1]
+                .as_object()
+                .expect("an object")
+                .get("powered")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_garbled_query_prints_what_cannot_be_read_until_it_stops() {
+        let desktop = Desktop::new();
+        desktop.garble_umbriel("outputs");
+
+        let garbled = umbriel(&desktop, &["outputs", "--json"]);
+        let other = umbriel(&desktop, &["workspaces", "--json"]);
+        desktop.stop_failing_umbriel("outputs");
+        let restored = umbriel(&desktop, &["outputs", "--json"]);
+
+        assert_eq!((garbled.status, garbled.stdout.as_str()), (0, "not json\n"));
+        assert!(serde_json::from_str::<Value>(&other.stdout).is_ok());
+        assert!(serde_json::from_str::<Value>(&restored.stdout).is_ok());
     }
 }

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "3ea488c36e798a3f1d086d60afeba408",
+    "app_id": "Alacritty",
+    "pid": 4494,
+    "output": "DP-3",
+    "workspace": "ws-2",
+    "focused": true,
+    "visible": false,
+    "floating": false
+  },
+  {
+    "id": "eb6cfc89d5e588a8474e67366373f503",
+    "app_id": "app.zen_browser.zen",
+    "pid": 6559,
+    "output": "DP-3",
+    "workspace": "ws-4",
+    "focused": true,
+    "visible": false,
+    "floating": false
+  }
+]

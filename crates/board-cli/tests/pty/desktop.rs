@@ -15,6 +15,11 @@
 //! a line `error: ...` on standard error. Workspace ids (`ws-N`) are never reused, the workspaces
 //! are listed newest first, so not sorted by index, and `windows[].workspace` is a workspace id.
 //!
+//! A desktop whose monitors are powered off answers as umbriel 1.1.0 does then
+//! ([`Desktop::powered_off_as_recorded`]): a request to show a workspace is refused, as the
+//! output or the position it names is unknown; a window is accepted for focus with no effect; and
+//! a spawned command runs, its window on no workspace and no output.
+//!
 //! This module uses `common`, so a test file that has `mod pty;` has `mod common;` too.
 
 use std::collections::VecDeque;
@@ -29,8 +34,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use board_desktop::umbriel::test_support::powered_off;
 use rustix::process::{Pid, Signal, kill_process_group};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
 use super::{LAUNCH_SIZE, PATIENCE, POLL, Sandbox, Terminal, path_arg, shell_quote, temp_dir};
@@ -60,6 +66,10 @@ const UMBRIEL_LOG: &str = "umbriel.log";
 const UMBRIEL_FAILURES: &str = "umbriel-fail";
 const TERMINAL_RECORDS: &str = "terminal";
 const FOCUSED_WINDOW: &str = "focused-window";
+/// The outputs that are powered off, one name a line.
+const DARK_OUTPUTS: &str = "dark-outputs";
+/// Not empty while every enabled output is powered off.
+const SCREENS_OFF: &str = "screens-off";
 
 /// What `workspace-switch` does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -131,6 +141,44 @@ pub struct DesktopOutput {
     pub focused: bool,
     /// The id of the workspace it shows.
     pub active_workspace: String,
+    /// Whether the monitor is powered on; left out of the listing when `None`, as an umbriel
+    /// that does not report it does.
+    pub powered: Option<bool>,
+    /// What else a recorded output reported, listed unchanged.
+    details: Map<String, Value>,
+}
+
+impl DesktopOutput {
+    /// Whether the output is enabled and its monitor is powered off.
+    fn dark(&self) -> bool {
+        self.enabled && self.powered == Some(false)
+    }
+
+    fn recorded(entry: &Value) -> Self {
+        let mut details = entry.as_object().expect("a recorded output").clone();
+        let mut text = |key: &str| {
+            details
+                .remove(key)
+                .and_then(|value| value.as_str().map(str::to_owned))
+        };
+        let name = text("name").expect("a recorded output has a name");
+        let config_name = text("config_name");
+        let active_workspace =
+            text("active_workspace").expect("a recorded output shows a workspace");
+        let mut flag = |key: &str| details.remove(key).and_then(|value| value.as_bool());
+        let enabled = flag("enabled").expect("a recorded output says whether it is enabled");
+        let focused = flag("focused").expect("a recorded output says whether it is focused");
+        let powered = flag("powered");
+        Self {
+            name,
+            config_name,
+            enabled,
+            focused,
+            active_workspace,
+            powered,
+            details,
+        }
+    }
 }
 
 /// A workspace of the desktop.
@@ -149,6 +197,7 @@ pub struct DesktopWorkspace {
 pub struct DesktopWindow {
     pub id: String,
     pub pid: u32,
+    pub app_id: String,
     /// The id of its workspace.
     pub workspace: String,
     pub output: String,
@@ -175,6 +224,24 @@ impl Desktop {
     /// `SESSION_BOARD_RUNTIME_DIR` of the sandbox, and the sandbox's `SESSION_BOARD_STATE` and
     /// unused `SESSION_BOARD_PORT`, so nothing a started session runs reaches a board in use.
     pub fn new() -> Self {
+        let mut model = Model::default();
+        model.add_output(FIRST_OUTPUT);
+        Self::with_model(model)
+    }
+
+    /// The desktop as umbriel 1.1.0 reported it with both monitors powered off by idle: `eDP-1` and
+    /// `DP-3`, neither focused, showing `ws-1` and `ws-15`, and the user's two windows, which
+    /// run no process of the test. As in [`Desktop::new`], nothing is held and nothing fails, and
+    /// the user manager's environment is the same.
+    pub fn powered_off_as_recorded() -> Self {
+        Self::with_model(Model::recorded(
+            powered_off::OUTPUTS,
+            powered_off::WORKSPACES,
+            powered_off::WINDOWS,
+        ))
+    }
+
+    fn with_model(model: Model) -> Self {
         let sandbox = Sandbox::new();
         let files = temp_dir();
         for directory in [UMBRIEL_FAILURES, TERMINAL_RECORDS] {
@@ -182,8 +249,6 @@ impl Desktop {
         }
         write_stand_ins(&sandbox, files.path());
         let environment = default_environment(&sandbox, files.path());
-        let mut model = Model::default();
-        model.add_output(FIRST_OUTPUT);
         let world = World {
             files: files.path().to_owned(),
             trampoline: sandbox.binary.clone(),
@@ -304,10 +369,20 @@ impl Desktop {
         write_failure(&self.umbriel_failure(command), status, stderr);
     }
 
-    /// Lets the `umbriel` subcommand `command` answer again.
+    /// Makes every later call of the `umbriel` query `command` print `not json` and succeed: a
+    /// reply that cannot be read.
+    pub fn garble_umbriel(&self, command: &str) {
+        write_atomically(
+            &self.umbriel_failure(command).with_extension("garbled"),
+            b"",
+        );
+    }
+
+    /// Lets the `umbriel` subcommand `command` answer again, as it does when it neither fails nor
+    /// prints garbage.
     pub fn stop_failing_umbriel(&self, command: &str) {
         let base = self.umbriel_failure(command);
-        for extension in ["status", "stderr"] {
+        for extension in ["status", "stderr", "garbled"] {
             let _ = fs::remove_file(base.with_extension(extension));
         }
     }
@@ -338,6 +413,21 @@ impl Desktop {
 
     pub fn set_output_enabled(&self, name: &str, enabled: bool) {
         self.change(|model| model.output_mut(name).enabled = enabled);
+    }
+
+    /// Says whether the monitor of `name` is powered on, or, with `None`, nothing about it.
+    pub fn set_output_powered(&self, name: &str, powered: Option<bool>) {
+        self.change(|model| model.output_mut(name).powered = powered);
+    }
+
+    /// Powers every output off, as idle does, which leaves none with the focus.
+    pub fn power_off(&self) {
+        self.change(|model| {
+            for output in &mut model.outputs {
+                output.powered = Some(false);
+                output.focused = false;
+            }
+        });
     }
 
     /// Gives `name` the focus, which takes it from every other output.
@@ -581,14 +671,22 @@ struct World {
 struct Queued {
     command: Vec<String>,
     spawning: Spawning,
-    /// The workspace its window opens on, decided when it was asked for.
-    workspace: Option<String>,
+    /// Where its window opens, decided when it was asked for; `None` when none does.
+    placement: Option<Placement>,
+}
+
+/// Where the window of a spawned command opens.
+enum Placement {
+    /// On no workspace and no output, as when no monitor is on.
+    Unplaced,
+    /// On the workspace with this id.
+    On(String),
 }
 
 /// The window of a running command, due at a time.
 struct PendingWindow {
     pid: u32,
-    workspace: String,
+    placement: Placement,
     due: Instant,
 }
 
@@ -621,12 +719,18 @@ impl World {
             .partition(|window| window.due <= now);
         self.pending = waiting;
         for window in due {
-            let workspace = if self.model.has_workspace(&window.workspace) {
-                window.workspace
-            } else {
-                self.model.focused_workspace()
-            };
-            self.model.add_window(&workspace, window.pid);
+            match window.placement {
+                Placement::On(workspace) if self.model.has_workspace(&workspace) => {
+                    self.model.add_window(&workspace, window.pid);
+                }
+                Placement::On(_) => {
+                    let workspace = self.model.focused_workspace();
+                    self.model.add_window(&workspace, window.pid);
+                }
+                Placement::Unplaced => {
+                    self.model.add_unplaced_window(window.pid);
+                }
+            }
             changed = true;
         }
         if changed {
@@ -660,7 +764,9 @@ impl World {
                         Switching::Ignored => false,
                     };
                 }
-                ["msg", "window-focus", window] => changed |= self.model.focus_window(window),
+                ["msg", "window-focus", window] if !self.model.screens_off() => {
+                    changed |= self.model.focus_window(window);
+                }
                 ["msg", "spawn", line] => {
                     self.queue(vec![
                         "/bin/sh".to_owned(),
@@ -690,15 +796,16 @@ impl World {
 
     fn queue(&mut self, command: Vec<String>) {
         let spawning = self.plans.pop_front().unwrap_or_default();
-        let workspace = match &spawning.window {
-            WindowOpening::Focused => Some(self.model.focused_workspace()),
-            WindowOpening::On(workspace) => Some(workspace.clone()),
+        let placement = match &spawning.window {
+            WindowOpening::Focused if self.model.screens_off() => Some(Placement::Unplaced),
+            WindowOpening::Focused => Some(Placement::On(self.model.focused_workspace())),
+            WindowOpening::On(workspace) => Some(Placement::On(workspace.clone())),
             WindowOpening::Never => None,
         };
         self.queued.push_back(Queued {
             command,
             spawning,
-            workspace,
+            placement,
         });
     }
 
@@ -731,10 +838,10 @@ impl World {
             .envs(self.environment.iter().map(|(name, value)| (name, value)));
         let child = command.spawn().expect("a spawned command starts");
         let pid = child.id();
-        if let Some(workspace) = queued.workspace {
+        if let Some(placement) = queued.placement {
             self.pending.push(PendingWindow {
                 pid,
-                workspace,
+                placement,
                 due: Instant::now() + queued.spawning.delay,
             });
         }
@@ -767,6 +874,17 @@ impl World {
                 value.to_string().as_bytes(),
             );
         }
+        let dark: String = model
+            .outputs
+            .iter()
+            .filter(|output| output.dark())
+            .flat_map(|output| [output.name.as_str(), "\n"])
+            .collect();
+        write_atomically(&self.files.join(DARK_OUTPUTS), dark.as_bytes());
+        write_atomically(
+            &self.files.join(SCREENS_OFF),
+            if model.screens_off() { b"1" } else { b"" },
+        );
         let focused = model
             .keyboard_focus()
             .map_or_else(String::new, |window| model.window_json(window).to_string());
@@ -797,6 +915,62 @@ struct Model {
 }
 
 impl Model {
+    /// The desktop of the recorded replies of `outputs`, `workspaces` and `windows`, each with the
+    /// entries umbriel listed.
+    fn recorded(outputs: &str, workspaces: &str, windows: &str) -> Self {
+        let entries =
+            |text: &str| -> Vec<Value> { serde_json::from_str(text).expect("recorded entries") };
+        let text = |entry: &Value, key: &str| -> String {
+            entry[key]
+                .as_str()
+                .unwrap_or_else(|| panic!("a recorded entry has a text {key}"))
+                .to_owned()
+        };
+        let outputs: Vec<DesktopOutput> = entries(outputs)
+            .iter()
+            .map(DesktopOutput::recorded)
+            .collect();
+        // Listed newest first, which the model lists again.
+        let workspaces: Vec<DesktopWorkspace> = entries(workspaces)
+            .iter()
+            .rev()
+            .map(|entry| DesktopWorkspace {
+                id: text(entry, "id"),
+                index: entry["index"]
+                    .as_u64()
+                    .and_then(|index| u32::try_from(index).ok())
+                    .expect("a recorded workspace has an index"),
+                output: text(entry, "output"),
+                focused_window: Some(text(entry, "focused_window")).filter(|id| !id.is_empty()),
+            })
+            .collect();
+        let windows = entries(windows)
+            .iter()
+            .map(|entry| DesktopWindow {
+                id: text(entry, "id"),
+                pid: entry["pid"]
+                    .as_u64()
+                    .and_then(|pid| u32::try_from(pid).ok())
+                    .expect("a recorded window has a pid"),
+                app_id: text(entry, "app_id"),
+                workspace: text(entry, "workspace"),
+                output: text(entry, "output"),
+            })
+            .collect();
+        let workspaces_made = workspaces
+            .iter()
+            .filter_map(|workspace| workspace.id.strip_prefix("ws-")?.parse().ok())
+            .max()
+            .unwrap_or_default();
+        Self {
+            outputs,
+            workspaces,
+            windows,
+            workspaces_made,
+            windows_made: 0,
+        }
+    }
+
     fn add_output(&mut self, name: &str) {
         assert!(
             self.outputs.iter().all(|output| output.name != name),
@@ -811,6 +985,8 @@ impl Model {
             enabled: true,
             focused,
             active_workspace: workspace,
+            powered: Some(true),
+            details: Map::new(),
         });
     }
 
@@ -829,11 +1005,7 @@ impl Model {
     /// Opens a window on `workspace`; a window on the last workspace of its output appends a new
     /// empty one.
     fn add_window(&mut self, workspace: &str, pid: u32) -> String {
-        self.windows_made += 1;
-        let id = format!(
-            "{:032x}",
-            0x00c0_ffee_0000_u64 + u64::from(self.windows_made)
-        );
+        let id = self.next_window_id();
         let (output, index) = {
             let workspace = self.workspace_mut(workspace);
             workspace.focused_window = Some(id.clone());
@@ -842,6 +1014,7 @@ impl Model {
         self.windows.push(DesktopWindow {
             id: id.clone(),
             pid,
+            app_id: APP_ID.to_owned(),
             workspace: workspace.to_owned(),
             output: output.clone(),
         });
@@ -856,6 +1029,27 @@ impl Model {
             self.add_workspace(&output, last + 1);
         }
         id
+    }
+
+    /// Opens a window on no workspace and no output, and returns its id.
+    fn add_unplaced_window(&mut self, pid: u32) -> String {
+        let id = self.next_window_id();
+        self.windows.push(DesktopWindow {
+            id: id.clone(),
+            pid,
+            app_id: APP_ID.to_owned(),
+            workspace: String::new(),
+            output: String::new(),
+        });
+        id
+    }
+
+    fn next_window_id(&mut self) -> String {
+        self.windows_made += 1;
+        format!(
+            "{:032x}",
+            0x00c0_ffee_0000_u64 + u64::from(self.windows_made)
+        )
     }
 
     /// Shows the workspace `index` on `output`, and gives `output` the focus when `focus`;
@@ -896,6 +1090,16 @@ impl Model {
         for output in &mut self.outputs {
             output.focused = output.name == name;
         }
+    }
+
+    /// Whether an output is enabled and every enabled output is powered off.
+    fn screens_off(&self) -> bool {
+        let mut enabled = self
+            .outputs
+            .iter()
+            .filter(|output| output.enabled)
+            .peekable();
+        enabled.peek().is_some() && enabled.all(DesktopOutput::dark)
     }
 
     /// The workspace the focused output shows.
@@ -946,14 +1150,16 @@ impl Model {
         self.outputs
             .iter()
             .map(|output| {
-                let mut entry = json!({
-                    "name": output.name,
-                    "enabled": output.enabled,
-                    "focused": output.focused,
-                    "active_workspace": output.active_workspace,
-                });
+                let mut entry = Value::Object(output.details.clone());
+                entry["name"] = json!(output.name);
+                entry["enabled"] = json!(output.enabled);
+                entry["focused"] = json!(output.focused);
+                entry["active_workspace"] = json!(output.active_workspace);
                 if let Some(config_name) = &output.config_name {
                     entry["config_name"] = json!(config_name);
+                }
+                if let Some(powered) = output.powered {
+                    entry["powered"] = json!(powered);
                 }
                 entry
             })
@@ -1006,7 +1212,7 @@ impl Model {
         json!({
             "id": window.id,
             "pid": window.pid,
-            "app_id": APP_ID,
+            "app_id": window.app_id,
             "workspace": window.workspace,
             "output": window.output,
             "focused": focused,
@@ -1077,52 +1283,7 @@ fn write_stand_ins(sandbox: &Sandbox, files: &Path) {
              exit \"$status\"\n"
         ),
     );
-    sandbox.stand_in(
-        "umbriel",
-        &format!(
-            "#!/bin/sh\n\
-             files={files}\n\
-             case $1 in msg) key=msg-$2 ;; *) key=$1 ;; esac\n\
-             fail=\"$files/{UMBRIEL_FAILURES}/$key\"\n\
-             status=0\n\
-             if [ -f \"$fail.status\" ]; then\n\
-               read -r status <\"$fail.status\"\n\
-               /bin/cat \"$fail.stderr\" >&2\n\
-             else\n\
-               case $1 in\n\
-                 outputs|workspaces|windows) /bin/cat \"$files/$1.json\" ;;\n\
-                 {FOCUSED_WINDOW})\n\
-                   if [ -s \"$files/{FOCUSED_WINDOW}.json\" ]; then\n\
-                     /bin/cat \"$files/{FOCUSED_WINDOW}.json\"\n\
-                   else\n\
-                     echo 'error: no focused window' >&2; status=1\n\
-                   fi ;;\n\
-                 msg)\n\
-                   case $2 in\n\
-                     workspace-switch)\n\
-                       output=\n\
-                       previous=\n\
-                       for word in \"$@\"; do\n\
-                         [ \"$previous\" = --output ] && output=$word\n\
-                         previous=$word\n\
-                       done\n\
-                       if ! /bin/grep -qF \"\\\"name\\\":\\\"$output\\\"\" \"$files/outputs.json\"; then\n\
-                         printf '%s\\n' \"error: unknown output: $output\" >&2; status=1\n\
-                       fi ;;\n\
-                     window-focus)\n\
-                       if ! /bin/grep -qF \"\\\"id\\\":\\\"$3\\\"\" \"$files/windows.json\"; then\n\
-                         printf '%s\\n' \"error: unknown window: $3\" >&2; status=1\n\
-                       fi ;;\n\
-                     spawn) ;;\n\
-                     *) printf '%s\\n' \"error: unknown request: $2\" >&2; status=1 ;;\n\
-                   esac ;;\n\
-                 *) printf '%s\\n' \"error: unknown command: $1\" >&2; status=1 ;;\n\
-               esac\n\
-             fi\n\
-             printf '%s\\0' \"$status\" \"$#\" \"$@\" >>\"$files/{UMBRIEL_LOG}\"\n\
-             exit \"$status\"\n"
-        ),
-    );
+    write_umbriel_stand_in(sandbox, &files);
     sandbox.stand_in(
         "alacritty",
         &format!(
@@ -1142,6 +1303,65 @@ fn write_stand_ins(sandbox: &Sandbox, files: &Path) {
             .unwrap_or_else(|| panic!("the system has no {tool}"));
         symlink(found, sandbox.stand_ins.path().join(tool)).expect("a link to a tool");
     }
+}
+
+/// The `umbriel` stand-in, which answers as umbriel does when the monitors are on and when they
+/// are all powered off, from the files the window manager keeps in `files`, a quoted path.
+fn write_umbriel_stand_in(sandbox: &Sandbox, files: &str) {
+    sandbox.stand_in(
+        "umbriel",
+        &format!(
+            "#!/bin/sh\n\
+             files={files}\n\
+             case $1 in msg) key=msg-$2 ;; *) key=$1 ;; esac\n\
+             fail=\"$files/{UMBRIEL_FAILURES}/$key\"\n\
+             status=0\n\
+             if [ -f \"$fail.status\" ]; then\n\
+               read -r status <\"$fail.status\"\n\
+               /bin/cat \"$fail.stderr\" >&2\n\
+             elif [ -f \"$fail.garbled\" ]; then\n\
+               printf '%s\\n' 'not json'\n\
+             else\n\
+               case $1 in\n\
+                 outputs|workspaces|windows) /bin/cat \"$files/$1.json\" ;;\n\
+                 {FOCUSED_WINDOW})\n\
+                   if [ -s \"$files/{FOCUSED_WINDOW}.json\" ]; then\n\
+                     /bin/cat \"$files/{FOCUSED_WINDOW}.json\"\n\
+                   else\n\
+                     printf '%s\\n' 'error: no focused window' >&2; status=1\n\
+                   fi ;;\n\
+                 msg)\n\
+                   case $2 in\n\
+                     workspace-switch)\n\
+                       output=\n\
+                       index=\n\
+                       previous=\n\
+                       for word in \"$@\"; do\n\
+                         [ \"$previous\" = --output ] && output=$word\n\
+                         [ \"$previous\" = --index ] && index=$word\n\
+                         previous=$word\n\
+                       done\n\
+                       if [ -z \"$output\" ] && [ -s \"$files/{SCREENS_OFF}\" ]; then\n\
+                         printf '%s\\n' \"error: unknown workspace position: $index\" >&2; status=1\n\
+                       elif /bin/grep -qxF \"$output\" \"$files/{DARK_OUTPUTS}\" ||\n\
+                         ! /bin/grep -qF \"\\\"name\\\":\\\"$output\\\"\" \"$files/outputs.json\"; then\n\
+                         printf '%s\\n' \"error: unknown output: $output\" >&2; status=1\n\
+                       fi ;;\n\
+                     window-focus)\n\
+                       if [ ! -s \"$files/{SCREENS_OFF}\" ] &&\n\
+                         ! /bin/grep -qF \"\\\"id\\\":\\\"$3\\\"\" \"$files/windows.json\"; then\n\
+                         printf '%s\\n' \"error: unknown window: $3\" >&2; status=1\n\
+                       fi ;;\n\
+                     spawn) ;;\n\
+                     *) printf '%s\\n' \"error: unknown request: $2\" >&2; status=1 ;;\n\
+                   esac ;;\n\
+                 *) printf '%s\\n' \"error: unknown command: $1\" >&2; status=1 ;;\n\
+               esac\n\
+             fi\n\
+             printf '%s\\0' \"$status\" \"$#\" \"$@\" >>\"$files/{UMBRIEL_LOG}\"\n\
+             exit \"$status\"\n"
+        ),
+    );
 }
 
 fn write_failure(base: &Path, status: i32, stderr: &str) {

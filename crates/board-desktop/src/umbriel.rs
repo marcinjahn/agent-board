@@ -310,6 +310,30 @@ pub mod test_support {
 
     use super::Umbriel;
 
+    /// What umbriel 1.1.0 answered, recorded with both monitors powered off by idle: a laptop
+    /// panel and an external display, the user's two windows, and the window a `spawn` then
+    /// opened, which is on no workspace and no output. No entry holds a window title.
+    pub mod powered_off {
+        /// The whole reply of `umbriel outputs --json`.
+        pub const OUTPUTS: &str = include_str!("../fixtures/powered-off/outputs.json");
+        /// The `workspaces` of `umbriel workspaces --json`, before anything was sent.
+        pub const WORKSPACES: &str = include_str!("../fixtures/powered-off/workspaces.json");
+        /// The `windows` of `umbriel windows --json`, before anything was sent: the user's two.
+        pub const WINDOWS: &str = include_str!("../fixtures/powered-off/windows.json");
+        /// The `windows` of `umbriel windows --json` after a `spawn`: the user's two and the
+        /// spawned program's, which [`WAITING_PID`] runs as.
+        pub const WINDOWS_WITH_WAITING: &str =
+            include_str!("../fixtures/powered-off/windows-with-waiting.json");
+        /// The pid of the spawned program's window in [`WINDOWS_WITH_WAITING`].
+        pub const WAITING_PID: u32 = 2_605_615;
+
+        /// What umbriel prints on standard error when a request names an output that is powered
+        /// off.
+        pub fn unknown_output(output: &str) -> String {
+            format!("error: unknown output: {output}")
+        }
+    }
+
     /// A `umbriel` stand-in: a shell script that prints the canned reply of its subcommand, or
     /// fails when told to, and records every call.
     pub struct StubUmbriel {
@@ -847,5 +871,53 @@ mod tests {
             not_json.client().focused_window(),
             Err(UmbrielError::InvalidJson { .. })
         ));
+    }
+
+    mod powered_off_recording {
+        use serde_json::Value;
+
+        use super::super::test_support::powered_off::{
+            OUTPUTS, WAITING_PID, WINDOWS, WINDOWS_WITH_WAITING, WORKSPACES, unknown_output,
+        };
+
+        fn entries(text: &str) -> Vec<Value> {
+            serde_json::from_str(text).expect("a recorded array")
+        }
+
+        #[test]
+        fn no_recorded_entry_holds_a_title() {
+            for text in [OUTPUTS, WORKSPACES, WINDOWS, WINDOWS_WITH_WAITING] {
+                assert!(!text.contains("\"title\""), "{text}");
+            }
+        }
+
+        #[test]
+        fn both_monitors_are_recorded_as_powered_off() {
+            let outputs = entries(OUTPUTS);
+
+            assert_eq!(outputs.len(), 2);
+            assert!(outputs.iter().all(|output| output["powered"] == false));
+        }
+
+        #[test]
+        fn the_spawned_window_waits_on_no_workspace_and_no_output() {
+            let waiting: Vec<Value> = entries(WINDOWS_WITH_WAITING)
+                .into_iter()
+                .filter(|window| window["pid"] == WAITING_PID)
+                .collect();
+
+            assert_eq!(waiting.len(), 1);
+            assert_eq!(waiting[0]["workspace"], "");
+            assert_eq!(waiting[0]["output"], "");
+            assert_eq!(
+                entries(WINDOWS).len() + 1,
+                entries(WINDOWS_WITH_WAITING).len()
+            );
+        }
+
+        #[test]
+        fn a_refusal_names_the_output() {
+            assert_eq!(unknown_output("DP-3"), "error: unknown output: DP-3");
+        }
     }
 }
