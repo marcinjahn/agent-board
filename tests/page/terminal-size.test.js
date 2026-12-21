@@ -11,6 +11,7 @@ const { MIN_COLUMNS, room, fit, Follower } = TerminalSize;
 
 const SETTLE_MS = 250;
 const BLUR_MS = 1000;
+const FOCUS_HOLD_MS = 300;
 
 const SIZE = { cols: 100, rows: 30 };
 const OTHER_SIZE = { cols: 120, rows: 40 };
@@ -90,10 +91,26 @@ function setup(options) {
 }
 
 /* A connection whose first catch-up has ended with `isResponder`. */
-function catchUp(t, isResponder) {
+function endCatchUp(t, isResponder) {
   t.follower.connected();
   t.follower.resetApplied();
   t.follower.responderApplied(isResponder);
+}
+
+/* A connection whose first catch-up has ended with `isResponder` and whose settle has run out. */
+function catchUp(t, isResponder) {
+  endCatchUp(t, isResponder);
+  t.clock.advance(SETTLE_MS);
+}
+
+/* A page that owned the size and whose window lost the focus for longer than the blur time. */
+function lostFocus() {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  t.follower.focused(false);
+  t.clock.advance(BLUR_MS);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+  return t;
 }
 
 function fitFrame(size) {
@@ -266,7 +283,7 @@ test("room is null for a measure that is not finite, not positive where it must 
   assert.deepStrictEqual(room({ ...BAND, below: 0, frameBorders: 0, framePadding: 0 }), { width: 800, height: 500 });
 });
 
-test("nothing is sent before the first catch-up ends, and one fit when it ends on an active page", function () {
+test("nothing is sent before the first catch-up ends, and one fit the settle time after it ends on an active page", function () {
   const t = setup();
   t.follower.connected();
   t.follower.used();
@@ -282,7 +299,113 @@ test("nothing is sent before the first catch-up ends, and one fit when it ends o
   assert.deepStrictEqual(t.sent, []);
 
   t.follower.responderApplied(false);
+  t.clock.advance(SETTLE_MS - 1);
+  assert.deepStrictEqual(t.sent, []);
+  t.clock.advance(1);
   assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.strictEqual(t.sent.length, 1);
+});
+
+test("a room change within the settle after a catch-up sends the one fit the settle time after the change, at the new size", function () {
+  const t = setup();
+  endCatchUp(t, false);
+  t.clock.advance(200);
+  t.state.measure = OTHER_SIZE;
+  t.follower.roomChanged();
+  t.clock.advance(SETTLE_MS - 1);
+  assert.deepStrictEqual(t.sent, []);
+  t.clock.advance(1);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.strictEqual(t.sent.length, 1);
+});
+
+test("the settle after a catch-up sends a fit on a page that is the responder at another size", function () {
+  const t = setup({ current: OTHER_SIZE });
+  endCatchUp(t, true);
+  assert.deepStrictEqual(t.sent, []);
+  t.clock.advance(SETTLE_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
+
+test("a page that becomes active within the settle after a catch-up sends its one fit when the settle runs out", function () {
+  const t = setup({ visible: false });
+  endCatchUp(t, false);
+  t.follower.visible(true);
+  assert.deepStrictEqual(t.sent, []);
+  t.clock.advance(SETTLE_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
+
+test("use within the settle after a catch-up sends a fit at once and nothing when the settle runs out", function () {
+  const t = setup();
+  endCatchUp(t, false);
+  t.follower.used();
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+  t.clock.advance(SETTLE_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
+
+test("a disconnect within the settle after a catch-up sends nothing", function () {
+  const t = setup();
+  endCatchUp(t, false);
+  t.follower.disconnected();
+  t.clock.advance(10 * SETTLE_MS);
+  assert.deepStrictEqual(t.sent, []);
+  assert.strictEqual(t.clock.pending(), 0);
+});
+
+test("a page opened with the focus sends one fit the settle time after its first catch-up, with no focus hold", function () {
+  const t = setup({ focused: true });
+  endCatchUp(t, false);
+  assert.strictEqual(t.clock.pending(), 1);
+  t.clock.advance(SETTLE_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+  assert.strictEqual(t.clock.pending(), 0);
+});
+
+test("a focus back after a counted loss sends one fit once held for the focus hold time", function () {
+  const t = lostFocus();
+  t.follower.focused(true);
+  t.clock.advance(FOCUS_HOLD_MS - 1);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+  t.clock.advance(1);
+  assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.strictEqual(t.sent.length, 2);
+});
+
+test("a focus back after a counted loss and lost again within the focus hold time sends nothing", function () {
+  const t = lostFocus();
+  t.follower.focused(true);
+  t.clock.advance(100);
+  t.follower.focused(false);
+  t.clock.advance(10 * BLUR_MS);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+  assert.strictEqual(t.follower.active(), false);
+});
+
+test("use within the focus hold time sends one fit at once and nothing when the hold would end", function () {
+  const t = lostFocus();
+  t.follower.focused(true);
+  t.clock.advance(100);
+  t.follower.used();
+  assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
+});
+
+test("a focus back after a loss shorter than the blur time starts no hold and sends nothing", function () {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  t.follower.focused(false);
+  t.clock.advance(BLUR_MS - 1);
+  t.follower.focused(true);
+  assert.strictEqual(t.clock.pending(), 0);
+  assert.strictEqual(t.follower.active(), true);
+  t.clock.advance(10 * BLUR_MS);
+  assert.deepStrictEqual(t.sent, []);
 });
 
 test("a catch-up that ends on an inactive page sends nothing, and becoming active then sends one fit", function () {
@@ -300,6 +423,7 @@ test("a catch-up that ends while the window has no focus sends nothing until the
   assert.deepStrictEqual(t.sent, []);
 
   t.follower.focused(true);
+  t.clock.advance(FOCUS_HOLD_MS);
   assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
 });
 
@@ -322,6 +446,7 @@ test("a page that is the responder at the measured size sends nothing on activat
   t.follower.used();
   t.follower.resetApplied();
   t.follower.responderApplied(true);
+  t.clock.advance(SETTLE_MS);
   assert.deepStrictEqual(t.sent, []);
 });
 
@@ -466,6 +591,7 @@ test("a loss of focus longer than the blur time releases the size, and the focus
 
   // The page's terminal still has the size it measures, but it is not the responder any more.
   t.follower.focused(true);
+  t.clock.advance(FOCUS_HOLD_MS);
   assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
 });
 
@@ -569,5 +695,7 @@ test("disconnecting resets the page: nothing is sent until the next catch-up end
   assert.deepStrictEqual(t.sent, []);
 
   t.follower.responderApplied(false);
+  assert.deepStrictEqual(t.sent, []);
+  t.clock.advance(SETTLE_MS);
   assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
 });

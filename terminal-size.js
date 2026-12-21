@@ -86,12 +86,15 @@
   }
 
   /* `page.measure()` is the size the page's room holds, or null; `page.current()` the size the
-     terminal has now; `page.send(frame)` sends a frame and says whether it was sent. */
+     terminal has now; `page.send(frame)` sends a frame and says whether it was sent. The first
+     request after a catch-up waits until the room has not changed for settleMs, so a page whose
+     layout is still moving asks for the size once. */
   function Follower(page, options) {
     options = options || {};
     this.page = page;
     this.settleMs = options.settleMs === undefined ? 250 : options.settleMs;
     this.blurMs = options.blurMs === undefined ? 1000 : options.blurMs;
+    this.focusHoldMs = options.focusHoldMs === undefined ? 300 : options.focusHoldMs;
     this.setTimer =
       options.setTimeout ||
       function (callback, ms) {
@@ -111,7 +114,10 @@
     this.isResponder = false;
     /* The size this page has asked for and not been answered about yet, or null. */
     this.asked = null;
+    /* Set from the end of a catch-up until the settle that follows it makes the first request. */
+    this.firstRequestPending = false;
     this.blurTimer = null;
+    this.holdTimer = null;
     this.settleTimer = null;
     this.closed = false;
   }
@@ -136,6 +142,7 @@
     this.catchingUp = false;
     this.isResponder = false;
     this.asked = null;
+    this.firstRequestPending = false;
     this.cancelSettle();
   };
 
@@ -154,7 +161,8 @@
     if (!this.catchingUp) return;
     this.catchingUp = false;
     this.caughtUp = true;
-    if (this.active()) this.take();
+    this.firstRequestPending = true;
+    this.startSettle();
   };
 
   Follower.prototype.visible = function (isVisible) {
@@ -165,18 +173,25 @@
   };
 
   /* A loss of focus is waited out for blurMs: a short one (a menu, a dialog, a click into another
-     window and back) should not hand the size to another viewer and take it back. */
+     window and back) should not hand the size to another viewer and take it back. A focus that
+     comes back after a counted loss takes the size only once held for focusHoldMs, so a window
+     passed through on the way to another does not take the size from another viewer. */
   Follower.prototype.focused = function (hasFocus) {
     if (this.closed) return;
+    var self = this;
     if (hasFocus) {
       this.cancelBlur();
-      var wasActive = this.active();
-      this.hasFocus = true;
-      this.changed(wasActive);
+      if (this.hasFocus || this.holdTimer !== null) return;
+      this.holdTimer = this.setTimer(function () {
+        self.holdTimer = null;
+        var wasActive = self.active();
+        self.hasFocus = true;
+        self.changed(wasActive);
+      }, this.focusHoldMs);
       return;
     }
+    this.cancelHold();
     if (!this.hasFocus || this.blurTimer !== null) return;
-    var self = this;
     this.blurTimer = this.setTimer(function () {
       self.blurTimer = null;
       var wasActive = self.active();
@@ -187,15 +202,14 @@
 
   Follower.prototype.roomChanged = function () {
     if (this.closed) return;
-    this.cancelSettle();
-    var self = this;
-    this.settleTimer = this.setTimer(function () {
-      self.settleTimer = null;
-      if (self.active() && self.isResponder) self.take();
-    }, this.settleMs);
+    this.startSettle();
   };
 
+  /* A click or a key proves the window has the focus, so it takes the size at once. */
   Follower.prototype.used = function () {
+    if (this.closed) return;
+    this.cancelHold();
+    this.hasFocus = true;
     if (this.active()) this.take();
   };
 
@@ -203,15 +217,30 @@
     if (this.closed) return;
     this.giveUp();
     this.cancelBlur();
+    this.cancelHold();
     this.cancelSettle();
+    this.firstRequestPending = false;
     this.closed = true;
     this.page = null;
   };
 
   Follower.prototype.changed = function (wasActive) {
     var isActive = this.active();
-    if (isActive && !wasActive) this.take();
+    if (isActive && !wasActive && !this.firstRequestPending) this.take();
     else if (!isActive && wasActive) this.giveUp();
+  };
+
+  /* Outside the first request, a settled room is asked for only by the responder: another page
+     holding the size keeps it until this page is used or becomes active. */
+  Follower.prototype.startSettle = function () {
+    this.cancelSettle();
+    var self = this;
+    this.settleTimer = this.setTimer(function () {
+      self.settleTimer = null;
+      var first = self.firstRequestPending;
+      self.firstRequestPending = false;
+      if (self.active() && (first || self.isResponder)) self.take();
+    }, this.settleMs);
   };
 
   Follower.prototype.take = function () {
@@ -239,6 +268,12 @@
     if (this.blurTimer === null) return;
     this.clearTimer(this.blurTimer);
     this.blurTimer = null;
+  };
+
+  Follower.prototype.cancelHold = function () {
+    if (this.holdTimer === null) return;
+    this.clearTimer(this.holdTimer);
+    this.holdTimer = null;
   };
 
   Follower.prototype.cancelSettle = function () {
