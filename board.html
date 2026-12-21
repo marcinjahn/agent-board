@@ -1231,6 +1231,18 @@
     flex: none;
     min-height: var(--control);
   }
+  /* In the desk Control view the page ends with the terminal's input, so the window holds it
+     without scrolling. The notification control and the address panels stay in the Decisions
+     view. */
+  .wrap.desk-control {
+    padding-bottom: 0;
+  }
+  .wrap.desk-control > .notify,
+  .wrap.desk-control > .reach,
+  .wrap.desk-control > .phone-panel,
+  .wrap.desk-control > .reach-warnings {
+    display: none;
+  }
   @media (max-width: 480px) and (pointer: coarse) {
     .answer input {
       flex-basis: 100%;
@@ -2331,6 +2343,7 @@
         messageFocused: document.activeElement === $("message-text"),
       });
       showCompact(compact);
+      showDeskControl(fine && !S.wide && view === "control" && controlLive());
       var parts = S.parts;
       $("tabs").hidden = !parts.tabs || !tabsWanted();
       placeStartButton(parts.start);
@@ -2372,6 +2385,11 @@
       document.documentElement.classList.toggle("compact", on);
       if (!on) showControlMenu(false);
       rescaleTerminalSoon();
+    }
+
+    /* Marks the desk Control view, the one that has to fit the window without scrolling. */
+    function showDeskControl(on) {
+      wrap().classList.toggle("desk-control", on);
     }
 
     /* The compact bar's view switch is rebuilt only when what it shows changes, so a refresh never
