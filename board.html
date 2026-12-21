@@ -1039,6 +1039,7 @@
 <script src="terminal-queue.js"></script>
 <script src="terminal-size.js"></script>
 <script src="page-layout.js"></script>
+<script src="session-follow.js"></script>
 <script>
   (function () {
     "use strict";
@@ -1092,6 +1093,9 @@
       notifyAsking: false,
       polling: false,
       sessions: [],
+      moved: {}, // an earlier sid to the sid its session went on under
+      held: null, // {sid, polls}: the terminal held while its session changes sid
+      handOver: null, // the earlier sid whose terminal closes without giving the session size up
       sid: null,
       view: "decisions", // decisions | control
       controlSid: null,
@@ -1376,6 +1380,44 @@
       S.cursor = null;
       S.doneOpen = false;
       S.confirmArchive = false;
+    }
+
+    /* Takes the session on screen to its new sid after /clear or a resume, or holds its terminal
+       while the session is between the old sid's end and the new one's start. */
+    function followSession(fromPoll) {
+      var address = hashTarget();
+      var sid = address.sid || S.sid;
+      if (!sid) return;
+      var view = address.sid ? address.view : S.view;
+      var terminal = S.terminal && S.terminal.sid === sid ? S.terminal : null;
+      var heldPolls = S.held && S.held.sid === sid ? S.held.polls : 0;
+      var decision = SessionFollow.decide({
+        sid: sid,
+        view: view,
+        sessions: S.sessions,
+        moved: S.moved,
+        terminalShown:
+          (!!terminal && S.controlSid === sid && S.controlState === "live") ||
+          (address.sid === sid && address.view === "control"),
+        connectionOpen: !!terminal && terminal.connected,
+        endedByConnection: S.terminalEnded === sid,
+        heldPolls: heldPolls,
+      });
+      if (decision.action === "hold") {
+        if (fromPoll) S.held = { sid: sid, polls: heldPolls + 1 };
+        return;
+      }
+      S.held = null;
+      if (decision.action !== "follow") return;
+      var views = rememberedViews();
+      if (Object.prototype.hasOwnProperty.call(views, sid)) {
+        views[decision.sid] = views[sid];
+        delete views[sid];
+        storeViews(views);
+      }
+      if (address.sid === sid) showFragment(decision.sid, address.view);
+      if (terminal) S.handOver = sid;
+      selectSession(decision.sid, decision.view);
     }
 
     /* Without a view the one remembered for the session applies. */
@@ -1884,6 +1926,7 @@
 
     /* not controllable | ended | live */
     function controlState(session) {
+      if (S.held && S.held.sid === session.id && S.terminalEnded !== session.id) return "live";
       if (!session.controllable) return "not controllable";
       var ending = session.ending && session.ending.state;
       return isEnded(session) || S.terminalEnded === session.id || ending === "ended"
@@ -1909,6 +1952,8 @@
       var sid = session ? session.id : null;
       var state = session ? controlState(session) : null;
       if (sid === S.controlSid && state === S.controlState) return;
+      var keepSize = state === "live" && S.handOver !== null && S.handOver === S.controlSid;
+      S.handOver = null;
       S.controlSid = sid;
       S.controlState = state;
       var hint = $("control-hint");
@@ -1917,7 +1962,7 @@
       append(hint, text);
       hint.hidden = !text;
       $("control-live").hidden = state !== "live";
-      closeTerminal();
+      closeTerminal(keepSize);
       if (state === "live") {
         S.terminal = openTerminal(sid);
         showTerminalKeys();
@@ -2254,15 +2299,18 @@
       return t;
     }
 
-    function closeTerminal() {
+    function closeTerminal(keepSize) {
       var t = S.terminal;
       if (!t) return;
       S.terminal = null;
+      /* The same session host is behind the new sid, and its new connection takes the size within
+         the host's wait for a new owner: dropped first, the socket gives nothing back. */
+      if (keepSize) dropTerminalSocket(t);
       /* While the socket is still open, so the session size goes back before the connection closes. */
       t.size.close();
       t.queue.close();
       clearTimeout(t.retryTimer);
-      dropTerminalSocket(t);
+      if (!keepSize) dropTerminalSocket(t);
       t.term.dispose();
       S.terminalFocused = false;
       $("terminal-frame").replaceChildren();
@@ -3803,6 +3851,7 @@
 
     window.addEventListener("hashchange", function () {
       if (S.phase !== "ready") return;
+      followSession(false);
       chooseSession();
       render();
     });
@@ -3831,6 +3880,11 @@
         })
         .concat((board.unreadable || []).map(unreadableSession));
       S.phase = "ready";
+      S.moved =
+        board.moved && typeof board.moved === "object" && !Array.isArray(board.moved)
+          ? board.moved
+          : {};
+      followSession(true);
       forgetViewsOfOtherSessions();
       forgetTerminalEnd();
       chooseSession();
@@ -3862,7 +3916,7 @@
             S.offline = false;
             setNote("");
           }
-          if (text !== S.shownBoard) {
+          if (text !== S.shownBoard || S.held) {
             S.shownBoard = text;
             applyBoard(JSON.parse(text));
           }
