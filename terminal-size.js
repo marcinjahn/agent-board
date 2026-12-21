@@ -15,6 +15,41 @@
     return typeof value === "number" && isFinite(value) && value > 0;
   }
 
+  function finite(value) {
+    return typeof value === "number" && isFinite(value);
+  }
+
+  function nonNegative(value) {
+    return finite(value) && value >= 0;
+  }
+
+  /* The room the page has for the terminal, from `measures` in CSS pixels, all in one coordinate
+     system: `width` is the frame's inner width; `viewportTop` and `viewportHeight` the visible
+     viewport's top and height (the visible viewport is the browser window less the on-screen
+     keyboard); `frameTop` the top of the frame's border box; `below` everything held under the
+     frame down to the visible viewport's bottom edge, gaps included; `frameBorders` the frame's top
+     plus bottom border and `framePadding` its vertical padding. A frame below the visible viewport
+     has no room, which is 0 and not a minimum height. */
+  function room(measures) {
+    if (!measures) return null;
+    var m = measures;
+    if (
+      !finite(m.viewportTop) ||
+      !finite(m.frameTop) ||
+      !positive(m.width) ||
+      !positive(m.viewportHeight) ||
+      !nonNegative(m.below) ||
+      !nonNegative(m.frameBorders) ||
+      !nonNegative(m.framePadding)
+    ) {
+      return null;
+    }
+    var height = Math.floor(
+      m.viewportTop + m.viewportHeight - m.frameTop - m.below - m.frameBorders - m.framePadding,
+    );
+    return { width: m.width, height: Math.max(0, height) };
+  }
+
   /* The largest column count whose drawn width, Math.round(cols * width), fits in `room`. */
   function columnsWithin(room, width) {
     var cols = Math.floor(room / width);
@@ -31,7 +66,7 @@
      scaled down from the width that is really drawn, so the rows are counted at that scale. */
   function fit(room, cell) {
     if (!room || !cell) return null;
-    if (!positive(room.width) || !positive(room.height)) return null;
+    if (!positive(room.width) || !nonNegative(room.height)) return null;
     if (!positive(cell.width) || !positive(cell.height)) return null;
     var cols = columnsWithin(room.width, cell.width);
     var scale = 1;
@@ -212,5 +247,5 @@
     this.settleTimer = null;
   };
 
-  return { MIN_COLUMNS: MIN_COLUMNS, fit: fit, Follower: Follower };
+  return { MIN_COLUMNS: MIN_COLUMNS, room: room, fit: fit, Follower: Follower };
 });

@@ -7,7 +7,7 @@ const path = require("node:path");
 const TerminalSize = require(
   path.join(__dirname, "..", "..", "terminal-size.js"),
 );
-const { MIN_COLUMNS, fit, Follower } = TerminalSize;
+const { MIN_COLUMNS, room, fit, Follower } = TerminalSize;
 
 const SETTLE_MS = 250;
 const BLUR_MS = 1000;
@@ -171,7 +171,6 @@ test("fit is null for a measure that is zero, negative, not finite or missing", 
   const room = { width: 1000, height: 500 };
   const cell = { width: 10, height: 20 };
   assert.strictEqual(fit({ width: 0, height: 500 }, cell), null);
-  assert.strictEqual(fit({ width: 1000, height: 0 }, cell), null);
   assert.strictEqual(fit({ width: -1, height: 500 }, cell), null);
   assert.strictEqual(fit({ width: 1000, height: -500 }, cell), null);
   assert.strictEqual(fit(room, { width: 0, height: 20 }), null);
@@ -186,6 +185,85 @@ test("fit is null for a measure that is zero, negative, not finite or missing", 
   assert.strictEqual(fit(room, { height: 20 }), null);
   assert.strictEqual(fit(undefined, cell), null);
   assert.strictEqual(fit(room, null), null);
+});
+
+test("fit gives the minimum rows to a room of no height and still refuses a negative one", function () {
+  const cell = { width: 10, height: 20 };
+  assert.deepStrictEqual(fit({ width: 1000, height: 0 }, cell), { cols: 100, rows: 5 });
+  assert.strictEqual(fit({ width: 1000, height: -1 }, cell), null);
+  assert.strictEqual(fit({ width: 0, height: 0 }, cell), null);
+});
+
+const BAND = {
+  width: 800,
+  viewportTop: 0,
+  viewportHeight: 600,
+  frameTop: 100,
+  below: 50,
+  frameBorders: 2,
+  framePadding: 8,
+};
+
+test("room is the visible band below the frame less what is held below it, the borders and the padding", function () {
+  assert.deepStrictEqual(room(BAND), { width: 800, height: 440 });
+});
+
+test("room has no floor in pixels", function () {
+  const small = room({ ...BAND, viewportHeight: 190 });
+  assert.deepStrictEqual(small, { width: 800, height: 30 });
+  assert.strictEqual(fit(small, { width: 10, height: 20 }).rows, 5);
+
+  const hidden = room({ ...BAND, frameTop: 700 });
+  assert.deepStrictEqual(hidden, { width: 800, height: 0 });
+  assert.strictEqual(fit(hidden, { width: 10, height: 20 }).rows, 5);
+});
+
+test("room counts the visible band from where the visible viewport is scrolled to", function () {
+  assert.strictEqual(room({ ...BAND, viewportTop: 120, frameTop: 220 }).height, 440);
+});
+
+test("room rounds the height down to whole pixels", function () {
+  assert.strictEqual(room({ ...BAND, viewportHeight: 600.9 }).height, 440);
+});
+
+test("room keeps the last row of the terminal above the key row as the keyboard opens", function () {
+  const cell = { width: 7.8, height: 18 };
+  const scale = 375 / 468;
+  const phone = { width: 375, viewportTop: 0, frameTop: 44, below: 60, frameBorders: 2, framePadding: 4 };
+  const rowsWith = function (viewportHeight, viewportTop, frameTop) {
+    const measures = { ...phone, viewportTop, viewportHeight, frameTop };
+    const { rows } = fit(room(measures), cell);
+    const lastRowBottom = frameTop + measures.frameBorders + measures.framePadding + rows * cell.height * scale;
+    assert.ok(
+      lastRowBottom <= viewportTop + viewportHeight - measures.below,
+      `${rows} rows end at ${lastRowBottom} in a viewport of ${viewportHeight} at ${viewportTop}`,
+    );
+    return rows;
+  };
+
+  const closed = rowsWith(548, 0, 44);
+  const open = rowsWith(288, 0, 44);
+  assert.ok(closed > open, `${closed} rows with the keyboard closed, ${open} open`);
+  assert.strictEqual(rowsWith(548, 120, 164), closed);
+  assert.strictEqual(rowsWith(288, 120, 164), open);
+});
+
+test("room is null for a measure that is not finite, not positive where it must be, negative or missing", function () {
+  assert.strictEqual(room(undefined), null);
+  assert.strictEqual(room(null), null);
+  for (const key of Object.keys(BAND)) {
+    assert.strictEqual(room({ ...BAND, [key]: NaN }), null, `${key} NaN`);
+    assert.strictEqual(room({ ...BAND, [key]: Infinity }), null, `${key} Infinity`);
+    assert.strictEqual(room({ ...BAND, [key]: undefined }), null, `${key} missing`);
+  }
+  assert.strictEqual(room({ ...BAND, width: 0 }), null);
+  assert.strictEqual(room({ ...BAND, width: -1 }), null);
+  assert.strictEqual(room({ ...BAND, viewportHeight: 0 }), null);
+  assert.strictEqual(room({ ...BAND, viewportHeight: -5 }), null);
+  assert.strictEqual(room({ ...BAND, below: -1 }), null);
+  assert.strictEqual(room({ ...BAND, frameBorders: -1 }), null);
+  assert.strictEqual(room({ ...BAND, framePadding: -1 }), null);
+  assert.deepStrictEqual(room({ ...BAND, below: 0, frameBorders: 0, framePadding: 0 }), { width: 800, height: 500 });
 });
 
 test("nothing is sent before the first catch-up ends, and one fit when it ends on an active page", function () {
