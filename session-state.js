@@ -36,9 +36,9 @@
   function match(session, derived, needsYou) {
     if (derived.state === "blocked")
       return view("blocked", "Blocked in the terminal");
-    if (needsYou > 0) return view("waiting", "Waiting for you");
     if (derived.state === "working")
       return view("working", "Claude is working");
+    if (needsYou > 0) return view("waiting", "Waiting for you");
     if (session.state === "done" && writtenInTurn(session, derived))
       return view("finished", "Finished");
     if (derived.reason === "error") {
@@ -65,7 +65,7 @@
   /* What the page shows of `session`, or null when it has no derived state the page knows or has
      ended. `ended`: the page takes the session for ended. `needsYou`: how many decision and action
      items the user still owes it.
-     The answer is `{kind, text, since, error, now}`: `kind` is one of blocked, waiting, working,
+     The answer is `{kind, text, since, error, now}`: `kind` is one of blocked, working, waiting,
      finished and your_turn; `since` is when the derived state began; `now` is the "now" line, empty
      when there is none. `now` may come from the session's tool calls, so it is inserted as text,
      never as HTML. */

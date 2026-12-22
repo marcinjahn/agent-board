@@ -65,8 +65,9 @@ test("blocked comes before the items the user owes", () => {
   assert.strictEqual(kind(session("blocked"), { needsYou: 1 }), "blocked");
 });
 
-test("the items the user owes come before working and finished", () => {
-  assert.strictEqual(kind(session("working"), { needsYou: 1 }), "waiting");
+test("the items the user owes come after working and before finished", () => {
+  assert.strictEqual(kind(session("working"), { needsYou: 1 }), "working");
+  assert.strictEqual(kind(session("your_turn"), { needsYou: 1 }), "waiting");
   const done = session("your_turn", { state: "done" });
   assert.strictEqual(kind(done, { needsYou: 1 }), "waiting");
 });
@@ -135,6 +136,7 @@ function nowOf(value, overrides) {
 
 test("while working the derived now wins when it is later than the write", () => {
   assert.strictEqual(nowOf(working()), "Derived line");
+  assert.strictEqual(nowOf(working(), { needsYou: 1 }), "Derived line");
   const sameSecond = working({
     derivedNow: { text: "Derived line", at: "2026-03-01T10:02:00.001Z" },
   });
@@ -185,7 +187,6 @@ test("in every other kind the session's own now is shown", () => {
   const own = { now: "Own line", derivedNow };
   assert.strictEqual(nowOf(session("blocked", own)), "Own line");
   assert.strictEqual(nowOf(session("your_turn", own)), "Own line");
-  assert.strictEqual(nowOf(working(), { needsYou: 1 }), "Own line");
   assert.strictEqual(nowOf(session("your_turn", { derivedNow })), "");
 });
 

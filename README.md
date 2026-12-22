@@ -685,8 +685,8 @@ tab. The first line that applies wins:
 | State                                        | Meaning                                                                                                                            |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | Blocked in the terminal                      | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents. |
-| Waiting for you                              | The session has open decisions or actions on the board that you have not handed back.                                              |
 | Claude is working                            | A turn is running, or it ended while a background task still runs.                                                                 |
+| Waiting for you                              | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                     |
 | Finished                                     | It is your turn, the session's own `state` is `done`, and the session wrote to its board during the turn that ended.               |
 | Your turn                                    | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                 |
 | Your turn: the last turn stopped on an error | The turn ended on an error.                                                                                                        |
