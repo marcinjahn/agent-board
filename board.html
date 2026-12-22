@@ -1575,6 +1575,7 @@
       query: "",
       cursor: null,
       doneOpen: false,
+      finishedPrsOpen: false,
       confirmArchive: false,
       endConfirm: null, // the sid whose End session control asks to be confirmed
       endConfirmTimer: 0,
@@ -1678,13 +1679,6 @@
     function minutesSince(iso) {
       var t = Date.parse(iso);
       return isNaN(t) ? 0 : (Date.now() - t) / 60000;
-    }
-
-    function byOrder(a, b) {
-      return (
-        (Number(a.order) || 0) - (Number(b.order) || 0) ||
-        str(a.id).localeCompare(str(b.id))
-      );
     }
 
     function user(item) {
@@ -1926,6 +1920,7 @@
       S.items = S.itemsBy[sid] || [];
       S.cursor = null;
       S.doneOpen = false;
+      S.finishedPrsOpen = false;
       S.confirmArchive = false;
     }
 
@@ -2214,17 +2209,6 @@
       return Array.isArray(item.runs) ? item.runs : [];
     }
 
-    /* Numbers each entry by its place in the full list, so searching never renumbers. */
-    function numbered(items) {
-      return items
-        .map(function (item, index) {
-          return { item: item, n: index + 1 };
-        })
-        .filter(function (entry) {
-          return matches(entry.item);
-        });
-    }
-
     function setQuery(text) {
       S.query = text;
       $("q").value = text;
@@ -2479,7 +2463,7 @@
         .filter(function (i) {
           return (i.kind === "action" || i.kind === "decision") && isOpen(i);
         })
-        .sort(byOrder);
+        .sort(ItemRules.byOrder);
     }
 
     /* What needs the user: open actions and decisions not yet handed back. */
@@ -3704,32 +3688,48 @@
       );
     }
 
+    /* A list that is closed until the user opens it, which is remembered under `openKey` of the
+       state. A search opens it without that being remembered. */
+    function collapsed(toggleId, label, count, openKey, list) {
+      return h(
+        "details",
+        {
+          open: S[openKey] || !!S.query.trim(),
+          ontoggle: function (e) {
+            if (!S.query.trim()) S[openKey] = e.target.open;
+            markCursor();
+          },
+        },
+        h(
+          "summary",
+          { id: toggleId },
+          h("h2", null, label, h("span", { class: "n", text: count })),
+        ),
+        list,
+      );
+    }
+
     function renderLists(session) {
       var allQueue = openActionsAndDecisions();
-      var queue = numbered(allQueue);
-      var prs = numbered(
-        S.items
-          .filter(function (i) {
-            return i.kind === "pr" && i.status !== "dropped";
-          })
-          .sort(byOrder),
-      );
+      var queue = ItemRules.numbered(allQueue, matches);
+      var prs = ItemRules.pullRequests(S.items, matches);
       var allDeploys = S.items.filter(function (i) {
         return i.kind === "deploy" && i.status !== "dropped";
       });
-      var deploys = numbered(
+      var deploys = ItemRules.numbered(
         allDeploys
           .filter(function (i) {
             return !isDeployed(i);
           })
-          .sort(byOrder),
+          .sort(ItemRules.byOrder),
+        matches,
       );
       var deployed = allDeploys
         .filter(function (i) {
           return isDeployed(i) && matches(i);
         })
         .sort(function (a, b) {
-          return finishedAt(b).localeCompare(finishedAt(a));
+          return ItemRules.finishedAt(b).localeCompare(ItemRules.finishedAt(a));
         })
         .map(function (item) {
           return { item: item, n: "✓" };
@@ -3738,7 +3738,7 @@
         .filter(function (i) {
           return i.kind === "waiting" && isOpen(i) && matches(i);
         })
-        .sort(byOrder);
+        .sort(ItemRules.byOrder);
       var done = S.items
         .filter(function (i) {
           return (
@@ -3751,7 +3751,8 @@
       var searching = !!S.query.trim();
       var found =
         queue.length +
-        prs.length +
+        prs.toMerge.length +
+        prs.finished.length +
         deploys.length +
         deployed.length +
         waiting.length +
@@ -3784,12 +3785,22 @@
               )
             : null,
 
-        prs.length
+        prs.toMerge.length
           ? section(
               "h-prs",
               "Pull requests, in merge order",
-              prs.length,
-              h("ol", { class: "list track" }, prs.map(renderPr)),
+              prs.toMerge.length,
+              h("ol", { class: "list track" }, prs.toMerge.map(renderPr)),
+            )
+          : null,
+
+        prs.finished.length
+          ? collapsed(
+              "finished-prs-toggle",
+              "Merged and closed",
+              prs.finished.length,
+              "finishedPrsOpen",
+              h("ul", { class: "list track" }, prs.finished.map(renderPr)),
             )
           : null,
 
@@ -3821,24 +3832,11 @@
           : null,
 
         done.length
-          ? h(
-              "details",
-              {
-                open: S.doneOpen || searching,
-                ontoggle: function (e) {
-                  if (!S.query.trim()) S.doneOpen = e.target.open;
-                },
-              },
-              h(
-                "summary",
-                { id: "done-toggle" },
-                h(
-                  "h2",
-                  null,
-                  "Done",
-                  h("span", { class: "n", text: done.length }),
-                ),
-              ),
+          ? collapsed(
+              "done-toggle",
+              "Done",
+              done.length,
+              "doneOpen",
               h("ul", { class: "list track" }, done.map(renderDone)),
             )
           : null,
@@ -4250,11 +4248,11 @@
       ];
       var checks = CHECKS[item.checks];
       var ref = pullRef(item);
-      var gone = item.prState === "merged" || item.prState === "closed";
+      var finished = ItemRules.isFinishedPr(item);
       return row(
         item,
         entry.n,
-        gone ? "gone" : null,
+        finished ? "gone" : null,
         h(
           "div",
           { class: "body" },
@@ -4263,7 +4261,7 @@
             { class: "row" },
             h("span", { class: "ref" }, link(item.url, ref) || ref),
             h("span", { class: "chip " + state[0], text: state[1] }),
-            checks && !gone
+            checks && !finished
               ? h("span", { class: "chip " + checks[0], text: checks[1] })
               : null,
           ),
@@ -4298,10 +4296,6 @@
 
     function isDeployed(item) {
       return item.deployState === "succeeded" || item.status === "done";
-    }
-
-    function finishedAt(item) {
-      return str(item.resolvedAt) || str(item.updatedAt);
     }
 
     function renderDeploy(entry) {
@@ -4406,7 +4400,9 @@
       return [].filter.call(
         $("app").querySelectorAll("[data-item]"),
         function (el) {
-          return el.offsetParent !== null;
+          /* A browser may give a row inside a closed <details> an offsetParent all the same. */
+          var details = el.closest("details");
+          return el.offsetParent !== null && (!details || details.open);
         },
       );
     }
