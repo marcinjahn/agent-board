@@ -19,6 +19,19 @@ pub const TERMINAL: &str = "alacritty -e ";
 /// How long a start may take when the server waits for a timeout of its own, which is 15 seconds
 /// for the window and for the session host, before it answers.
 const SLOW_START: Duration = Duration::from_secs(40);
+/// What the stand-in of [`Starting::ask_before_registering`] asks.
+pub const QUESTION: &str = "QUESTION: trust? y/n";
+
+/// The line of a stand-in's script that reports the session `session_id` to the board as Claude
+/// Code's hook does, with `binary`. The hook finds `setsid`, which starts the session's lifeline, on
+/// the system's directories, which the desktop's own `PATH` does not hold.
+pub fn report_to_board(session_id: &str, binary: &Path) -> String {
+    format!(
+        "printf '{{\"session_id\": \"{session_id}\", \"cwd\": \"%s\"}}' \"$(pwd -P)\" |\n\
+           PATH=\"$PATH:/usr/bin:/bin\" '{binary}' register >/dev/null 2>&1\n",
+        binary = binary.display(),
+    )
+}
 
 /// What a recording stand-in saw when the session host ran it.
 #[derive(Debug, PartialEq, Eq)]
@@ -90,6 +103,52 @@ impl Starting {
                 record = record.display()
             ),
         );
+    }
+
+    /// Replaces `claude` with a stand-in that asks [`QUESTION`] before it reports the session, as
+    /// Claude Code does before it runs any hook, and records every key and every change of size it
+    /// gets, one to a line. On `y` it reports the session `session_id`, prints `REGISTERED` and
+    /// goes on; on `n` it exits with status 3; any other key it prints as `heard:` and the key in
+    /// hex. It ends by itself once its records are removed.
+    pub fn ask_before_registering(&self, session_id: &str) {
+        let report = report_to_board(session_id, &self.board.entry());
+        self.desktop.sandbox.stand_in(
+            "claude",
+            &format!(
+                "#!/bin/sh\n\
+                 keys='{keys}'\n\
+                 sizes='{sizes}'\n\
+                 trap 'resized=1' WINCH\n\
+                 /bin/stty raw -echo min 0 time 1\n\
+                 : >\"$keys\"\n\
+                 printf '{QUESTION}'\n\
+                 while [ -e \"$keys\" ]; do\n\
+                   if [ -n \"$resized\" ]; then resized=; /bin/stty size >>\"$sizes\"; fi\n\
+                   key=$(/bin/dd bs=1 count=1 2>/dev/null | /usr/bin/od -An -tx1 | /usr/bin/tr -d ' \\n')\n\
+                   [ -n \"$key\" ] || continue\n\
+                   printf '%s\\n' \"$key\" >>\"$keys\"\n\
+                   case $key in\n\
+                     79)\n\
+                       {report}\
+                       printf REGISTERED ;;\n\
+                     6e) exit 3 ;;\n\
+                     *) printf 'heard:%s' \"$key\" ;;\n\
+                   esac\n\
+                 done\n",
+                keys = self.keys_record().display(),
+                sizes = self.sizes_record().display(),
+            ),
+        );
+    }
+
+    /// The record of the keys the stand-in of [`Starting::ask_before_registering`] got.
+    pub fn keys_record(&self) -> PathBuf {
+        self.reports.path().join("keys")
+    }
+
+    /// The record of the sizes the stand-in of [`Starting::ask_before_registering`] was told.
+    pub fn sizes_record(&self) -> PathBuf {
+        self.reports.path().join("sizes")
     }
 
     /// Posts a start and returns the reply. Whatever the start asked of the window manager, it

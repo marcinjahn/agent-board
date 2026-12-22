@@ -15,7 +15,7 @@ use board_desktop::umbriel::test_support::powered_off;
 use common::Board;
 use pty::{
     Desktop, FIRST_OUTPUT, PATIENCE, SECOND_OUTPUT, Spawning, Starting, WindowOpening, canonical,
-    path_arg, wait_until,
+    path_arg, report_to_board, wait_until,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -33,18 +33,15 @@ const START_NOTICE: &str = "the monitors are powered off, so the session's windo
 const SESSION_ID: &str = "00000001-5c3e-4f71-a8d2-6e4b0c9f1a35";
 
 /// What `claude` does in a started session: it waits for the test to open the gate, then reports
-/// itself to the board as Claude Code's hook does, and stays running. The hook finds `setsid`,
-/// which starts the session's lifeline, on the system's directories, which the desktop's own
-/// `PATH` does not hold.
+/// itself to the board as Claude Code's hook does, and stays running.
 fn reporting_claude(gate: &Path, binary: &Path) -> String {
     format!(
         "#!/bin/sh\n\
          while [ ! -e '{gate}' ]; do /bin/sleep 0.05; done\n\
-         printf '{{\"session_id\": \"{SESSION_ID}\", \"cwd\": \"%s\"}}' \"$(pwd -P)\" |\n\
-           PATH=\"$PATH:/usr/bin:/bin\" '{binary}' register >/dev/null 2>&1\n\
+         {report}\
          exec /bin/sleep 600\n",
         gate = gate.display(),
-        binary = binary.display(),
+        report = report_to_board(SESSION_ID, binary),
     )
 }
 

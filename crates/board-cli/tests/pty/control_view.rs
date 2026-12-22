@@ -124,7 +124,22 @@ impl ControlView {
         host: &str,
         origin: Option<&str>,
     ) -> Result<Self, Refused> {
-        let mut request = format!("ws://127.0.0.1:{port}/api/sessions/{sid}/terminal")
+        Self::try_connect_at(port, &format!("/api/sessions/{sid}/terminal"), host, origin)
+    }
+
+    /// Tries to open the terminal at `path` as [`connect`](Self::connect) opens a session's.
+    pub fn try_connect_path(port: u16, path: &str) -> Result<Self, Refused> {
+        let host = format!("127.0.0.1:{port}");
+        Self::try_connect_at(port, path, &host, Some(&format!("http://{host}")))
+    }
+
+    fn try_connect_at(
+        port: u16,
+        path: &str,
+        host: &str,
+        origin: Option<&str>,
+    ) -> Result<Self, Refused> {
+        let mut request = format!("ws://127.0.0.1:{port}{path}")
             .into_client_request()
             .expect("a WebSocket request");
         let headers = request.headers_mut();

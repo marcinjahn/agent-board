@@ -72,8 +72,9 @@ pub use podman::{Lookup, REMOVAL_FAILURE, Removal, call, lookup_and_removal, pod
     reason = "each test file uses its own part of the support"
 )]
 pub use starting::{
-    Recorded, SECOND_OUTPUT, Starting, TERMINAL, assert_only_known_requests, assert_requests,
-    canonical, focus, post_start, post_start_unanswered, separate_spawn, switch, words,
+    QUESTION, Recorded, SECOND_OUTPUT, Starting, TERMINAL, assert_only_known_requests,
+    assert_requests, canonical, focus, post_start, post_start_unanswered, report_to_board,
+    separate_spawn, switch, words,
 };
 #[allow(
     unused_imports,
