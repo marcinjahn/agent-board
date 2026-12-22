@@ -18,8 +18,10 @@ const {
   handedOver,
   destination,
   imageType,
+  fits,
   sendForm,
   drawnSize,
+  ImageIntake,
   PendingImages,
   PasteKey,
   ImageLine,
@@ -270,6 +272,12 @@ test("an image of another type is made smaller", function () {
   assert.strictEqual(sendForm(bytesOf(HEADS["image/gif"]), onlyPng), "smaller");
 });
 
+test("an image of just the limit fits, one byte more does not", function () {
+  const limits = { maxBytes: 5242880, types: [] };
+  assert.strictEqual(fits(5242880, limits), true);
+  assert.strictEqual(fits(5242881, limits), false);
+});
+
 test("the longest edge is drawn at most 2000 long", function () {
   assert.deepStrictEqual(drawnSize(4000, 3000), { width: 2000, height: 1500 });
   assert.deepStrictEqual(drawnSize(1000, 8000), { width: 250, height: 2000 });
@@ -282,6 +290,70 @@ test("an image is never drawn larger than it is", function () {
 test("an image is drawn at least 1 by 1", function () {
   assert.deepStrictEqual(drawnSize(100000, 1), { width: 2000, height: 1 });
   assert.deepStrictEqual(drawnSize(0, 0), { width: 1, height: 1 });
+});
+
+/* An intake whose images are made ready by hand: `finish(refusal)` ends the one under way. */
+function newIntake() {
+  const world = { prepared: [], delivered: [], done: null };
+  world.intake = new ImageIntake(function (image, done) {
+    world.prepared.push(image);
+    world.done = done;
+  });
+  world.give = function (images) {
+    world.intake.give(images, function (ready, refusals) {
+      world.delivered.push([ready, refusals, world.intake.isBusy()]);
+    });
+  };
+  world.finish = function (refusal) {
+    const image = world.prepared[world.prepared.length - 1];
+    world.done(refusal || null, refusal ? undefined : image + "!");
+  };
+  return world;
+}
+
+test("the images of a gesture are made ready one at a time and handed on together", function () {
+  const world = newIntake();
+  world.give(["a", "b"]);
+  assert.deepStrictEqual(world.prepared, ["a"]);
+  world.finish();
+  assert.deepStrictEqual(world.prepared, ["a", "b"]);
+  assert.deepStrictEqual(world.delivered, []);
+  world.finish();
+  assert.deepStrictEqual(world.delivered, [[["a!", "b!"], [], false]]);
+});
+
+test("a later gesture waits for an earlier one", function () {
+  const world = newIntake();
+  world.give(["a"]);
+  world.give(["b"]);
+  assert.deepStrictEqual(world.prepared, ["a"]);
+  world.finish();
+  assert.deepStrictEqual(world.delivered, [[["a!"], [], true]]);
+  world.finish();
+  assert.deepStrictEqual(world.delivered[1], [["b!"], [], false]);
+});
+
+test("a refused image leaves the others of its gesture in their order", function () {
+  const world = newIntake();
+  world.give(["a", "b", "c"]);
+  world.finish();
+  world.finish("no");
+  world.finish();
+  assert.deepStrictEqual(world.delivered, [[["a!", "c!"], ["no"], false]]);
+});
+
+test("what was given before a drop is never delivered, what is given after it is", function () {
+  const world = newIntake();
+  world.give(["a", "b"]);
+  world.give(["c"]);
+  const late = world.done;
+  world.intake.drop();
+  assert.strictEqual(world.intake.isBusy(), false);
+  world.give(["d"]);
+  late(null, "a!");
+  assert.deepStrictEqual(world.prepared, ["a", "d"]);
+  world.finish();
+  assert.deepStrictEqual(world.delivered, [[["d!"], [], false]]);
 });
 
 function images(pending) {
@@ -599,6 +671,77 @@ test("cancelling a wait gives nothing back", function () {
   assert.deepStrictEqual(keys, []);
   assert.strictEqual(key.pasted("nothing"), "leave");
 });
+
+function keyEvent(type, changes) {
+  return {
+    type: type,
+    keyCode: 86,
+    ctrlKey: true,
+    shiftKey: false,
+    altKey: false,
+    metaKey: false,
+    ...changes,
+  };
+}
+
+test("the emulator sees no part of a Ctrl+V, also when Ctrl is released first", function () {
+  const { key } = pasteKey();
+  assert.strictEqual(key.withholds(keyEvent("keydown")), true);
+  assert.strictEqual(key.withholds(keyEvent("keypress", { keyCode: 118 })), true);
+  assert.strictEqual(key.withholds(keyEvent("keyup", { keyCode: 17, ctrlKey: false })), false);
+  assert.strictEqual(key.withholds(keyEvent("keyup", { ctrlKey: false })), true);
+  assert.strictEqual(key.withholds(keyEvent("keyup", { ctrlKey: false })), false);
+});
+
+for (const modifier of ["shiftKey", "altKey", "metaKey"]) {
+  test("Ctrl+V with " + modifier + " is the emulator's", function () {
+    const { clock, keys, key } = pasteKey();
+    assert.strictEqual(key.withholds(keyEvent("keydown", { [modifier]: true })), false);
+    assert.strictEqual(key.withholds(keyEvent("keyup", { [modifier]: true })), false);
+    clock.advance(1000);
+    assert.deepStrictEqual(keys, []);
+  });
+}
+
+test("a V typed after a Ctrl+V whose release was lost is the emulator's as a whole", function () {
+  const { key } = pasteKey();
+  key.withholds(keyEvent("keydown"));
+  assert.strictEqual(key.withholds(keyEvent("keydown", { ctrlKey: false })), false);
+  assert.strictEqual(key.withholds(keyEvent("keypress", { ctrlKey: false })), false);
+  assert.strictEqual(key.withholds(keyEvent("keyup", { ctrlKey: false })), false);
+});
+
+test("a key pressed during the wait passes behind the Ctrl+V given back", function () {
+  const { keys, key } = pasteKey();
+  key.withholds(keyEvent("keydown"));
+  assert.strictEqual(key.withholds(keyEvent("keydown", { keyCode: 65, ctrlKey: false })), false);
+  assert.deepStrictEqual(keys, ["given back"]);
+});
+
+test("each repeat of a held Ctrl+V is a press of its own", function () {
+  const { clock, keys, key } = pasteKey();
+  key.withholds(keyEvent("keydown"));
+  key.withholds(keyEvent("keydown", { repeat: true }));
+  assert.strictEqual(keys.length, 1);
+  clock.advance(250);
+  assert.strictEqual(keys.length, 2);
+});
+
+for (const way of ["a timeout", "an empty paste"]) {
+  test("the key given back after " + way + " passes", function () {
+    const clock = newClock();
+    const passed = [];
+    const key = new PasteKey(function () {
+      passed.push(!key.withholds(keyEvent("keydown")));
+    }, clock);
+    key.withholds(keyEvent("keydown"));
+    if (way === "a timeout") clock.advance(250);
+    else key.pasted("nothing");
+    clock.advance(5000);
+    assert.deepStrictEqual(passed, [true]);
+    assert.strictEqual(key.withholds(keyEvent("keydown")), true);
+  });
+}
 
 test("a key handled while it is given back gives nothing more back", function () {
   const clock = newClock();

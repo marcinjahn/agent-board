@@ -1197,6 +1197,10 @@
   .wrap.side-by-side .terminal-frame:focus-within {
     border-color: var(--accent);
   }
+  .drop-target {
+    outline: 3px dashed var(--accent);
+    outline-offset: 1px;
+  }
   .terminal-scaled {
     width: max-content;
     transform-origin: 0 0;
@@ -1730,6 +1734,7 @@
     var ENTER = KEYS.find(function (spec) {
       return spec.key === "Enter";
     });
+    var CTRL_V = { key: "v", code: "KeyV", keyCode: 86, ctrlKey: true };
     var SETTLE_MS = POLL_MS + 1000;
 
     var S = {
@@ -1744,12 +1749,14 @@
       phoneOpen: false,
       phoneSelected: "",
       images: null, // the board's {maxBytes, types} for images, if it takes any
+      intake: new ImageAttach.ImageIntake(prepareImage), // the shown session's, too
       pending: new ImageAttach.PendingImages(), // the shown session's, like the message box's text
       sending: false, // a Send is putting images into the prompt
       pendingHeld: false, // the room the row of pending images takes must not change
       pendingPlacement: null, // what PageLayout.pendingRow() returned last
       pickerStale: false, // the open file chooser belongs to a session no longer shown
       statusUnderWay: false, // the image status is about work that still goes on
+      imageRefusals: [], // sentences the image status shows whenever no such work goes on
       shownCount: 0,
       shownNotify: "",
       notifyAsking: false,
@@ -3753,18 +3760,22 @@
         queue: null,
         size: null,
         line: null, // the ImageAttach.ImageLine of a session that takes images
+        pasteKey: null, // the ImageAttach.PasteKey of such a session
         pastingPath: false, // the line's own paste is on its way through the emulator
       };
       t.term.open(scaled);
       /* The chord that leaves the terminal reaches xterm.js for every event type of the key; none of
          them may send anything to the program. */
       t.term.attachCustomKeyEventHandler(function (e) {
-        if (!S.sideBySide || !PageLayout.leavesTerminal(e)) return true;
-        if (e.type === "keydown") {
-          e.preventDefault();
-          leaveTerminal(t);
+        if (S.sideBySide && PageLayout.leavesTerminal(e)) {
+          if (e.type === "keydown") {
+            e.preventDefault();
+            leaveTerminal(t);
+          }
+          return false;
         }
-        return false;
+        /* The browser pastes on a Ctrl+V that xterm.js does not see. */
+        return !t.pasteKey || !t.pasteKey.withholds(e);
       });
       t.size = new TerminalSize.Follower(
         {
@@ -3807,7 +3818,12 @@
         },
       });
       var session = sessionOf(sid);
-      if (S.images && session && session.images === true) t.line = openImageLine(t);
+      if (S.images && session && session.images === true) {
+        t.line = openImageLine(t);
+        t.pasteKey = new ImageAttach.PasteKey(function () {
+          pressKey(t, CTRL_V);
+        });
+      }
       answerQueriesOnlyAsResponder(t);
       t.term.onRender(function () {
         if (t.cut) placeTerminal(t);
@@ -3838,6 +3854,7 @@
       var t = S.terminal;
       if (!t) return;
       S.terminal = null;
+      if (t.pasteKey) t.pasteKey.cancel();
       closeImageLine(t);
       /* The same session host is behind the new sid, and its new connection takes the size within
          the host's wait for a new owner: dropped first, the socket gives nothing back. */
@@ -3999,7 +4016,7 @@
       var sends = connected && !S.endingShown;
       $("message-text").disabled = S.endingShown;
       $("message-text").readOnly = S.sending;
-      $("message-send").disabled = !sends || S.sending;
+      $("message-send").disabled = !sends || S.sending || S.intake.isBusy();
       $("key-row").querySelectorAll("button").forEach(function (button) {
         button.disabled = !sends;
       });
@@ -4064,7 +4081,7 @@
     function sendMessage() {
       var t = S.terminal;
       var field = $("message-text");
-      if (!t || !t.connected || S.sending) return;
+      if (!t || !t.connected || S.sending || S.intake.isBusy()) return;
       var images = t.line ? S.pending.list() : [];
       if (field.value === "" && !images.length) return;
       clearFinishedStatus();
@@ -4174,7 +4191,7 @@
         multiple: true,
         hidden: true,
         onchange: function () {
-          if (!S.pickerStale) giveImages(Array.from(field.files));
+          if (!S.pickerStale) giveImages("button", Array.from(field.files));
           field.value = "";
         },
       });
@@ -4204,9 +4221,7 @@
           hidden: true,
           text: "\u00d7",
           onpointerdown: keepFocus,
-          onclick: function () {
-            showImageStatus(null);
-          },
+          onclick: clearFinishedStatus,
         }),
       );
     }
@@ -4320,15 +4335,167 @@
       reader.readAsDataURL(image);
     }
 
-    function giveImages(files) {
+    /* Whether an image given to the terminal `t` gets an answer: it goes into the session, or, from a
+       session that has not registered yet, a refusal. Otherwise pastes and drops are the browser's. */
+    function answersImages(t) {
+      return !!t && (!!t.line || (!!S.images && startingName(t.sid) !== null));
+    }
+
+    /* `transfer` is a paste's or a drop's DataTransfer. */
+    function handedOver(transfer, dropped) {
+      return ImageAttach.handedOver(
+        { text: transfer.getData("text/plain"), files: Array.from(transfer.files) },
+        dropped,
+      );
+    }
+
+    function stopEvent(e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+
+    function pasteIntoTerminal(e) {
+      var t = S.terminal;
+      if (!answersImages(t) || !e.clipboardData) return;
+      var handed = handedOver(e.clipboardData, false);
+      var action = t.pasteKey ? t.pasteKey.pasted(handed.kind) : handed.kind;
+      if (action !== "images" && action !== "ignore") return;
+      stopEvent(e);
+      if (action === "images") giveImages("terminal", handed.images);
+    }
+
+    function pasteIntoMessageBox(e) {
+      if (!answersImages(S.terminal) || !e.clipboardData) return;
+      var handed = handedOver(e.clipboardData, false);
+      if (handed.kind !== "images") return;
+      stopEvent(e);
+      giveImages("message-box", handed.images);
+    }
+
+    /* Takes files dragged onto `zone`, never dragged text. A drop without images is taken too, or the
+       browser would leave the page to open the file. */
+    function takeDrops(zone, from) {
+      function takes(e) {
+        return (
+          answersImages(S.terminal) && Array.from(e.dataTransfer.types).indexOf("Files") >= 0
+        );
+      }
+      zone.addEventListener("dragover", function (e) {
+        if (!takes(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        zone.classList.toggle("drop-target", !!S.terminal.line);
+      });
+      zone.addEventListener("dragleave", function (e) {
+        if (!zone.contains(e.relatedTarget)) zone.classList.remove("drop-target");
+      });
+      zone.addEventListener("drop", function (e) {
+        zone.classList.remove("drop-target");
+        if (!takes(e)) return;
+        stopEvent(e);
+        var images = handedOver(e.dataTransfer, true).images;
+        if (images.length) giveImages(from, images);
+      });
+    }
+
+    /* The one way in for images, whether pasted, dropped or chosen. `from` is as
+       ImageAttach.destination() takes it, and is judged now, not when the images are ready. */
+    function giveImages(from, files) {
+      var t = S.terminal;
       clearFinishedStatus();
-      if (S.pending.add(files).length) showImageStatus(ImageAttach.SENTENCES.tooMany);
-      renderPendingImages();
+      if (t && !t.line) {
+        refuseImages([ImageAttach.SENTENCES.notRegistered]);
+        return;
+      }
+      var field = $("message-text");
+      var destination = ImageAttach.destination({
+        from: from,
+        messageFocused: document.activeElement === field,
+        messageText: field.value,
+        pending: S.pending.list().length,
+      });
+      S.intake.give(files, function (images, refusals) {
+        /* A session followed to its new id has a new terminal and line; as with images already in
+           the line, those not yet in the prompt then wait at the message box. */
+        if (destination === "prompt" && t && t === S.terminal) pasteImages(t, images);
+        else if (S.pending.add(images).length)
+          refusals = refusals.concat(ImageAttach.SENTENCES.tooMany);
+        renderPendingImages();
+        if (refusals.length) refuseImages(refusals);
+      });
+      enableControlInputs(!!t && t.connected);
+    }
+
+    function pasteImages(t, images) {
+      if (!images.length) return;
+      holdPendingImages(true);
+      t.line.pasteImages(
+        images.map(function (image) {
+          return S.pending.enter(image);
+        }),
+      );
+    }
+
+    /* Calls `done(refusal)` or `done(null, image)` with the image in the form the server takes. */
+    function prepareImage(file, done) {
+      var limits = S.images;
+      file
+        .arrayBuffer()
+        .then(function (data) {
+          var form = ImageAttach.sendForm(new Uint8Array(data), limits);
+          return form === "asIs" ? file : madeSmaller(file);
+        })
+        .then(
+          function (image) {
+            if (ImageAttach.fits(image.size, limits)) done(null, image);
+            else done(ImageAttach.SENTENCES.tooLarge);
+          },
+          function () {
+            done(ImageAttach.SENTENCES.unreadable);
+          },
+        );
+    }
+
+    function madeSmaller(file) {
+      return createImageBitmap(file).then(function (bitmap) {
+        var size = ImageAttach.drawnSize(bitmap.width, bitmap.height);
+        var canvas = document.createElement("canvas");
+        canvas.width = size.width;
+        canvas.height = size.height;
+        var context = canvas.getContext("2d");
+        /* A JPEG has no transparency, and without this it would turn black. */
+        context.fillStyle = "#fff";
+        context.fillRect(0, 0, size.width, size.height);
+        context.imageSmoothingQuality = "high";
+        context.drawImage(bitmap, 0, 0, size.width, size.height);
+        bitmap.close();
+        return new Promise(function (resolve, reject) {
+          canvas.toBlob(
+            function (blob) {
+              /* Frees the pixels now rather than at the next garbage collection. */
+              canvas.width = canvas.height = 0;
+              if (blob) resolve(blob);
+              else reject(new Error("the canvas gave no JPEG"));
+            },
+            "image/jpeg",
+            0.9,
+          );
+        });
+      });
+    }
+
+    /* A refusal must outlast the sentences about images under way, also those that start after it. */
+    function refuseImages(sentences) {
+      S.imageRefusals = Array.from(new Set(S.imageRefusals.concat(sentences)));
+      if (!S.statusUnderWay) showImageStatus(null);
     }
 
     /* Null clears the status line. A sentence about work still under way cannot be closed. */
     function showImageStatus(sentence, underWay) {
       var line = $("image-status");
+      if (!underWay) {
+        sentence = (sentence ? [sentence] : []).concat(S.imageRefusals).join(" · ");
+      }
       S.statusUnderWay = !!sentence && !!underWay;
       line.classList.toggle("shown", !!sentence);
       line.querySelector("span").textContent = sentence || "";
@@ -4336,7 +4503,9 @@
     }
 
     function clearFinishedStatus() {
-      if (!S.statusUnderWay) showImageStatus(null);
+      if (S.statusUnderWay) return;
+      S.imageRefusals = [];
+      showImageStatus(null);
     }
 
     /* Updated in place by the entries' ids, so that nothing under a finger or the focus is
@@ -4401,6 +4570,8 @@
 
     function dropPendingImages() {
       S.pickerStale = true;
+      S.intake.drop();
+      S.imageRefusals = [];
       S.pendingHeld = false;
       S.pendingPlacement = null;
       S.pending.clear();
@@ -7050,8 +7221,14 @@
     });
     $("terminal-frame").addEventListener("focusout", function () {
       S.terminalFocused = false;
+      if (S.terminal && S.terminal.pasteKey) S.terminal.pasteKey.cancel();
       showTerminalKeys();
     });
+    /* Ahead of xterm.js, which pastes text and stops the event. */
+    $("terminal-frame").addEventListener("paste", pasteIntoTerminal, { capture: true });
+    $("message-box").addEventListener("paste", pasteIntoMessageBox);
+    takeDrops($("terminal-frame"), "terminal");
+    takeDrops($("message-box"), "message-box");
     $("terminal-frame").addEventListener("touchstart", startTerminalTouch, { passive: true });
     $("terminal-frame").addEventListener("touchmove", moveTerminalTouch, { passive: false });
     $("terminal-frame").addEventListener("touchend", endTerminalTouch);

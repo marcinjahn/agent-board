@@ -1,6 +1,6 @@
 /* The page's rules for an image given to a session: what a paste or a drop holds, where an image
-   goes, in what form, which images wait at the message box, what becomes of a Ctrl+V, and the line
-   in which images and a Send go into the prompt.
+   goes, in what form, in what order images are made ready, which wait at the message box, what
+   becomes of a Ctrl+V, and the line in which images and a Send go into the prompt.
 
    Claude Code attaches an image whose path is pasted into its prompt and shows an image label,
    `[Image #N]`, for it. Whether it did can only be read from the terminal emulator's screen, and
@@ -22,6 +22,8 @@
   var PASTE_KEY_WAIT_MS = 250;
   /* How long after that a paste still counts as the given-back key's own. */
   var LATE_PASTE_MS = 1000;
+  /* The keyCode of V, which is the same with Caps Lock and in a layout of another script. */
+  var V_KEY = 86;
   /* How long a pasted path waits for its label, and how long the line waits for a terminal that can
      be read. */
   var LABEL_WAIT_MS = 10000;
@@ -121,10 +123,15 @@
     return null;
   }
 
+  /* Whether the server takes an image of `size` bytes. `limits` is `{maxBytes, types}`. */
+  function fits(size, limits) {
+    return size <= limits.maxBytes;
+  }
+
   /* Whether the image of these bytes is sent "asIs" or has to be made "smaller", which also turns
-     a type the server does not take into one it does. `limits` is `{maxBytes, types}`. */
+     a type the server does not take into one it does. */
   function sendForm(bytes, limits) {
-    var taken = limits.types.indexOf(imageType(bytes)) >= 0 && bytes.length <= limits.maxBytes;
+    var taken = limits.types.indexOf(imageType(bytes)) >= 0 && fits(bytes.length, limits);
     return taken ? "asIs" : "smaller";
   }
 
@@ -136,6 +143,49 @@
       height: Math.max(1, Math.round(height * scale)),
     };
   }
+
+  /* The images given to the page that are not ready yet. They are made ready one at a time, because
+     a decoded image is large, and handed on gesture by gesture in the order given, however long one
+     takes. `prepare(image, done)` calls `done(refusal, ready)` with one of the two. */
+  function ImageIntake(prepare) {
+    this.prepare = prepare;
+    this.gestures = [];
+  }
+
+  /* Takes the images of one paste, drop or choice of files, and calls `deliver(ready, refusals)`
+     once each of them is ready or refused. */
+  ImageIntake.prototype.give = function (images, deliver) {
+    this.gestures.push({ images: images.slice(), ready: [], refusals: [], deliver: deliver });
+    if (this.gestures.length === 1) this.prepareNext();
+  };
+
+  /* Whether images are being made ready. A message sent now would overtake them. */
+  ImageIntake.prototype.isBusy = function () {
+    return this.gestures.length > 0;
+  };
+
+  /* Another session is shown: nothing given so far is delivered. */
+  ImageIntake.prototype.drop = function () {
+    this.gestures = [];
+  };
+
+  ImageIntake.prototype.prepareNext = function () {
+    var self = this;
+    var gesture = this.gestures[0];
+    if (!gesture) return;
+    if (!gesture.images.length) {
+      this.gestures.shift();
+      gesture.deliver(gesture.ready, gesture.refusals);
+      this.prepareNext();
+      return;
+    }
+    this.prepare(gesture.images.shift(), function (refusal, ready) {
+      if (self.gestures[0] !== gesture) return;
+      if (refusal) gesture.refusals.push(refusal);
+      else gesture.ready.push(ready);
+      self.prepareNext();
+    });
+  };
 
   /* The pending images of one session, in the order they were given to the page. Each is an entry
      `{id, image, state, reason}`: `image` is the page's own value, `state` "waiting", "sending" or
@@ -231,7 +281,32 @@
     this.waitTimer = null;
     /* Pending while the paste of a key already given back may still arrive. */
     this.lateTimer = null;
+    this.givingBack = false;
+    /* Whether the emulator was kept from a press whose release is still to come. */
+    this.withheld = false;
   }
+
+  /* Takes every key event of the terminal and answers whether the emulator must not see it: a Ctrl+V
+     as a whole, or the program could get a release without its press. The key given back passes. */
+  PasteKey.prototype.withholds = function (event) {
+    if (this.givingBack) return false;
+    if (event.type === "keydown") {
+      var pastes =
+        event.keyCode === V_KEY &&
+        event.ctrlKey &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.metaKey;
+      if (pastes) this.press();
+      else this.otherKey();
+      if (event.keyCode === V_KEY) this.withheld = pastes;
+      return pastes;
+    }
+    if (event.type === "keypress") return this.withheld && event.ctrlKey;
+    if (!this.withheld || event.keyCode !== V_KEY) return false;
+    this.withheld = false;
+    return true;
+  };
 
   PasteKey.prototype.press = function () {
     this.otherKey();
@@ -255,7 +330,7 @@
     if (this.waitTimer !== null) {
       this.cancel();
       if (kind !== "nothing") return kind;
-      this.giveBack();
+      this.returnKey();
       return "ignore";
     }
     if (this.lateTimer !== null) {
@@ -278,7 +353,16 @@
     this.lateTimer = this.setTimer(function () {
       self.lateTimer = null;
     }, LATE_PASTE_MS);
-    this.giveBack();
+    this.returnKey();
+  };
+
+  PasteKey.prototype.returnKey = function () {
+    this.givingBack = true;
+    try {
+      this.giveBack();
+    } finally {
+      this.givingBack = false;
+    }
   };
 
   PasteKey.prototype.forgetLatePaste = function () {
@@ -781,8 +865,10 @@
     handedOver: handedOver,
     destination: destination,
     imageType: imageType,
+    fits: fits,
     sendForm: sendForm,
     drawnSize: drawnSize,
+    ImageIntake: ImageIntake,
     PendingImages: PendingImages,
     PasteKey: PasteKey,
     ImageLine: ImageLine,
