@@ -527,6 +527,7 @@
     max-width: 68ch;
     color: var(--muted);
     overflow-wrap: anywhere;
+    white-space: pre-wrap;
   }
   .why b {
     font-weight: 500;
@@ -576,6 +577,7 @@
   .opt .det {
     color: var(--muted);
     font-size: 14px;
+    white-space: pre-wrap;
   }
   .opt .rec {
     color: var(--ok);
@@ -586,8 +588,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    /* Keeps the bottom margin the browser's default form style gave. */
-    margin: 0 0 1em;
+    margin: 0;
   }
   .answer input {
     flex: 1 1 200px;
@@ -619,6 +620,61 @@
     font-size: 13px;
     font-weight: 400;
     color: var(--muted);
+  }
+  .idc {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 32px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    font-size: 12px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .idc:hover {
+    color: var(--ink);
+  }
+  .body > .idc {
+    align-self: flex-start;
+  }
+  .idc-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
+  }
+  /* Two overlapping sheets: the front one whole, the back one only where it shows. */
+  .copy-glyph {
+    position: relative;
+    flex: none;
+    width: 12px;
+    height: 12px;
+  }
+  .copy-glyph::before,
+  .copy-glyph::after {
+    content: "";
+    position: absolute;
+    box-sizing: border-box;
+    width: 8px;
+    height: 8px;
+    border: 1px solid currentColor;
+  }
+  .copy-glyph::before {
+    top: 0;
+    left: 0;
+    border-width: 1px 0 0 1px;
+    border-top-left-radius: 2px;
+  }
+  .copy-glyph::after {
+    right: 0;
+    bottom: 0;
+    border-radius: 2px;
   }
   .btn.danger {
     border-color: var(--bad);
@@ -1115,7 +1171,8 @@
     .opt {
       min-height: var(--control);
     }
-    .btn.quiet {
+    .btn.quiet,
+    .idc {
       min-height: var(--control);
     }
     .control-actions {
@@ -2035,21 +2092,6 @@
         });
     }
 
-    /* The task as a prompt for any agent, whether or not it knows this board: the last lines
-       tell it how to hand the item back once it has done the task. */
-    function agentPrompt(item) {
-      var lines = [str(item.title)];
-      if (item.why) lines.push("", str(item.why));
-      if (item.unblocks) lines.push("Unblocks: " + str(item.unblocks));
-      if (safeUrl(item.url)) lines.push(item.url);
-      lines.push(
-        "",
-        "This task is an item on a session board. Once you have done it and checked that it worked, mark it done there, with one line on what you did:",
-        SESSION_BOARD + " done " + S.sid + " " + item.id + " '<what you did>'",
-      );
-      return lines.join("\n");
-    }
-
     /* `navigator.clipboard` exists only on secure origins, and the board is also opened over
        plain HTTP on a local network; selecting text in a hidden field and copying it works
        there. */
@@ -2085,20 +2127,21 @@
       });
     }
 
-    function copyForAgent(item) {
-      copyText(agentPrompt(item))
+    /* Copies what one copy control stands for; only the control copied last reads "Copied". */
+    function copyControl(control, failure) {
+      copyText(control.text)
         .then(function () {
           setNote("");
-          S.copied = item.id;
+          S.copied = control.key;
           requestRender();
           setTimeout(function () {
-            if (S.copied !== item.id) return;
+            if (S.copied !== control.key) return;
             S.copied = null;
             requestRender();
           }, COPIED_MS);
         })
         .catch(function () {
-          setNote("The task could not be copied to the clipboard.");
+          setNote(failure);
         });
     }
 
@@ -2119,23 +2162,14 @@
     function matches(item) {
       var terms = S.query.toLowerCase().split(/\s+/).filter(Boolean);
       if (!terms.length) return true;
-      var text = [
-        item.title,
-        item.why,
-        item.unblocks,
-        pullRef(item),
-        item.note,
-        item.linkLabel,
-        user(item).answer,
-      ]
-        .concat(
+      var text = ItemRules.searchText(
+        item,
+        [pullRef(item)].concat(
           runsOf(item).map(function (run) {
             return str(run.label) + " " + str(run.stage);
           }),
-        )
-        .map(str)
-        .join(" ")
-        .toLowerCase();
+        ),
+      );
       return terms.every(function (t) {
         return text.indexOf(t) >= 0;
       });
@@ -3859,36 +3893,68 @@
       );
     }
 
+    /* A paragraph of free text, its line breaks kept, behind an optional prefix on its first line;
+       null when there is no text. */
+    function freeParagraph(value, prefix) {
+      var text = ItemRules.freeText(value);
+      return text
+        ? h("p", { class: "why" }, prefix ? h("b", { text: prefix }) : null, text)
+        : null;
+    }
+
     function context(item) {
       return [
-        item.why ? h("p", { class: "why", text: str(item.why) }) : null,
-        item.unblocks
-          ? h(
-              "p",
-              { class: "why" },
-              h("b", { text: "Unblocks: " }),
-              str(item.unblocks),
-            )
-          : null,
+        freeParagraph(item.why),
+        freeParagraph(item.unblocks, "Unblocks: "),
         link(item.url, linkName(item)),
       ];
     }
 
     function claudeNote(item) {
-      return item.note
-        ? h(
-            "p",
-            { class: "why" },
-            h("b", { text: "Claude: " }),
-            str(item.note),
-          )
-        : null;
+      return freeParagraph(item.note, "Claude: ");
     }
 
     function agentNote(u) {
-      return u.by === "agent" && u.note
-        ? h("p", { class: "why" }, h("b", { text: "Agent: " }), str(u.note))
-        : null;
+      return u.by === "agent" ? freeParagraph(u.note, "Agent: ") : null;
+    }
+
+    function idButton(item) {
+      var control = ItemRules.idControl(item);
+      var copied = ItemRules.isCopied(S.copied, control);
+      var hint = "Copy this item's id, to name it to its session";
+      return h(
+        "button",
+        {
+          class: "idc",
+          type: "button",
+          id: control.key,
+          title: hint,
+          "aria-label": copied ? "Copied" : hint,
+          onclick: function () {
+            copyControl(control, "The id could not be copied to the clipboard.");
+          },
+        },
+        h("span", { class: "idc-text", text: copied ? "Copied" : control.text }),
+        h("span", { class: "copy-glyph", "aria-hidden": "true" }),
+      );
+    }
+
+    function agentButton(item) {
+      var control = ItemRules.agentControl(item, {
+        link: safeUrl(item.url),
+        doneCommand:
+          SESSION_BOARD + " done " + S.sid + " " + item.id + " '<what you did>'",
+      });
+      return h("button", {
+        class: "btn quiet",
+        type: "button",
+        id: control.key,
+        title: "Copy this task as a prompt for an agent, which then marks it done here",
+        text: ItemRules.isCopied(S.copied, control) ? "Copied" : "Copy for agent",
+        onclick: function () {
+          copyControl(control, "The task could not be copied to the clipboard.");
+        },
+      });
     }
 
     /* What becomes of input the user handed back on an open item, from how far the server got
@@ -3963,25 +4029,14 @@
           claudeNote(item),
           agentNote(u),
           u.done
-            ? deliveryHint(
-                item,
-                u.by === "agent" ? "Marked done by an agent." : "Marked done.",
-              )
-            : h(
-                "div",
-                { class: "row" },
-                h("button", {
-                  class: "btn quiet",
-                  type: "button",
-                  id: "copy-" + item.id,
-                  title:
-                    "Copy this task as a prompt for an agent, which then marks it done here",
-                  text: S.copied === item.id ? "Copied" : "Copy for agent",
-                  onclick: function () {
-                    copyForAgent(item);
-                  },
-                }),
-              ),
+            ? [
+                deliveryHint(
+                  item,
+                  u.by === "agent" ? "Marked done by an agent." : "Marked done.",
+                ),
+                idButton(item),
+              ]
+            : h("div", { class: "row" }, agentButton(item), idButton(item)),
         ),
       );
     }
@@ -4016,12 +4071,14 @@
               class: "btn quiet",
               type: "button",
               id: "chg-" + item.id,
+              "data-choice": true,
               text: "Change",
               onclick: function () {
                 S.editing[item.id] = true;
                 render();
               },
             }),
+            idButton(item),
           ),
         ]);
         return body;
@@ -4039,21 +4096,21 @@
               { class: "options" },
               options.map(function (o, index) {
                 var label = str(o && o.label);
+                var detail = ItemRules.freeText(o && o.detail);
                 return h(
                   "button",
                   {
                     class: "opt",
                     type: "button",
                     id: "opt-" + item.id + "-" + index,
+                    "data-choice": true,
                     disabled: busy,
                     onclick: function () {
                       answer(label);
                     },
                   },
                   h("span", { class: "lab", text: label }),
-                  o && o.detail
-                    ? h("span", { class: "det", text: str(o.detail) })
-                    : null,
+                  detail ? h("span", { class: "det", text: detail }) : null,
                   label && label === str(item.recommended)
                     ? h("span", {
                         class: "rec",
@@ -4080,6 +4137,7 @@
           h("input", {
             type: "text",
             id: "ans-" + item.id,
+            "data-choice": true,
             placeholder: options.length
               ? "Or type a different answer"
               : "Type your answer",
@@ -4098,6 +4156,7 @@
             text: "Save answer",
           }),
         ),
+        idButton(item),
       ]);
       return body;
     }
@@ -4144,7 +4203,8 @@
           item.title
             ? h("span", { class: "title", text: str(item.title) })
             : null,
-          item.note ? h("p", { class: "why", text: str(item.note) }) : null,
+          freeParagraph(item.note),
+          idButton(item),
         ),
       );
     }
@@ -4226,7 +4286,8 @@
                 }),
               )
             : null,
-          item.note ? h("p", { class: "why", text: str(item.note) }) : null,
+          freeParagraph(item.note),
+          idButton(item),
         ),
       );
     }
@@ -4241,6 +4302,7 @@
           { class: "body" },
           h("span", { class: "title", text: str(item.title) }),
           context(item),
+          idButton(item),
         ),
       );
     }
@@ -4255,14 +4317,7 @@
           "div",
           { class: "body" },
           h("span", { class: "title", text: str(item.title) }),
-          item.kind === "decision" && str(u.answer)
-            ? h(
-                "p",
-                { class: "why" },
-                h("b", { text: "Decided: " }),
-                str(u.answer),
-              )
-            : null,
+          item.kind === "decision" ? freeParagraph(u.answer, "Decided: ") : null,
           item.resolvedAt
             ? h("span", {
                 class: "hint",
@@ -4270,6 +4325,7 @@
                 text: ago(item.resolvedAt),
               })
             : null,
+          idButton(item),
         ),
       );
     }
@@ -4328,9 +4384,7 @@
         return true;
       }
       if (item.kind === "decision") {
-        var first = rowEl.querySelector(
-          "button:not(:disabled), input:not(:disabled)",
-        );
+        var first = rowEl.querySelector("[data-choice]:not(:disabled)");
         if (first) first.focus();
         return true;
       }
