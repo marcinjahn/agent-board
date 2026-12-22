@@ -21,6 +21,7 @@ const {
   drawnSize,
   PendingImages,
   PasteKey,
+  ImageLine,
 } = require(path.join(__dirname, "..", "..", "image-attach.js"));
 const screens = require(
   path.join(__dirname, "fixtures", "prompt-screens.json"),
@@ -383,12 +384,25 @@ function pasteKey() {
   return { clock: clock, keys: keys, key: key };
 }
 
-/* A clock the test moves by hand; a timer runs when the clock reaches its due time. */
+/* A clock the test moves by hand. `advance` runs each timer at its due time, `sleep` runs them all
+   late, at the end, as in a page that was asleep. */
 function newClock() {
   let now = 0;
   let lastId = 0;
   const timers = new Map();
+  function runNext(until) {
+    const due = [...timers].filter(([, timer]) => timer.due <= until);
+    if (!due.length) return false;
+    const [id, timer] = due.reduce((a, b) => (b[1].due < a[1].due ? b : a));
+    timers.delete(id);
+    now = Math.max(now, timer.due);
+    timer.callback();
+    return true;
+  }
   return {
+    now: function () {
+      return now;
+    },
     setTimeout: function (callback, ms) {
       timers.set(++lastId, { callback: callback, due: now + ms });
       return lastId;
@@ -400,12 +414,13 @@ function newClock() {
       return timers.size;
     },
     advance: function (ms) {
+      const until = now + ms;
+      while (runNext(until));
+      now = until;
+    },
+    sleep: function (ms) {
       now += ms;
-      for (const [id, timer] of [...timers]) {
-        if (timer.due > now) continue;
-        timers.delete(id);
-        timer.callback();
-      }
+      while (runNext(now));
     },
   };
 }
@@ -554,4 +569,1158 @@ test("a Send stopped after some images says how many are in the prompt", functio
     stoppedSendSentence(1, "the session does not answer"),
     "The message was not sent. 1 image is already in the session's prompt; the others are kept here. the session does not answer",
   );
+});
+
+/* A prompt that holds `text` in a terminal wide enough for it. */
+function promptScreen(text) {
+  return { cols: 200, cursor: [2 + text.length, 1], rows: ["────────", "❯ " + text], shaded: [] };
+}
+
+function labelCase(name) {
+  return screens.label.find((screen) => screen.name === name);
+}
+
+const NO_PROMPT = labelCase("a picker covers the prompt").before;
+const [A, B, C, D] = ["a", "b", "c", "d"].map((image, index) => ({ id: index + 1, image: image }));
+
+/* An image line on a fake page, clock and session. The session shows a label 40 ms after a paste,
+   or after `labelAfter` ms, or never when that is null. `calls` holds all that the line did, except
+   that `reads` only counts the readings. */
+function newWorld() {
+  const clock = newClock();
+  const world = {
+    clock: clock,
+    calls: [],
+    readiness: "ready",
+    screen: promptScreen(""),
+    prompt: "",
+    labels: 0,
+    labelAfter: 40,
+    reads: 0,
+    refusals: {},
+    /* The callbacks of uploads left unanswered, when it is a list. */
+    uploads: null,
+    writes: [],
+    atMessageBox: new Set(),
+    inSend: [],
+  };
+
+  function record(call) {
+    world.calls.push(call);
+  }
+  function write(kind, image) {
+    world.writes.push({ kind: kind, image: image, at: clock.now() });
+  }
+
+  const page = {
+    readiness: () => world.readiness,
+    read: function () {
+      assert.notStrictEqual(world.readiness, "wait", "read while the screen cannot be read");
+      world.reads += 1;
+      return read(world.screen);
+    },
+    upload: function (image, done) {
+      record("upload " + image.image);
+      const answer = function () {
+        const refusal = world.refusals[image.image];
+        if (refusal) done(refusal);
+        else done(null, image.image);
+      };
+      if (world.uploads) world.uploads.push(answer);
+      else answer();
+    },
+    paste: function (path) {
+      record("paste " + path);
+      write("paste", path);
+      if (world.labelAfter !== null) clock.setTimeout(world.showLabel, world.labelAfter);
+    },
+    sendMessage: function (text) {
+      record("message " + text);
+      write("message");
+      world.type("", "");
+    },
+    pressEnter: function () {
+      record("enter");
+      write("message");
+      world.type("", "");
+    },
+    taken: function (image) {
+      record("taken " + image.image);
+      write("taken", image.image);
+      return world.atMessageBox.delete(image.id);
+    },
+    kept: function (images, reason) {
+      record("kept " + images.map((image) => image.image).join(" ") + ": " + reason);
+      images.forEach((image) => world.atMessageBox.add(image.id));
+    },
+    status: (sentence) => record("status: " + sentence),
+    ended: (sent) => record(sent ? "sent" : "not sent"),
+    idle: () => record("idle"),
+  };
+  const line = new ImageLine(page, clock);
+  world.line = line;
+
+  world.show = function (screen) {
+    world.screen = screen;
+    line.changed();
+  };
+  /* The prompt now holds `text`, or what it held and `more`. */
+  world.type = function (more, text) {
+    world.prompt = (text === undefined ? world.prompt : text) + more;
+    world.show(promptScreen(world.prompt));
+  };
+  world.showLabel = function () {
+    world.labels += 1;
+    world.type("[Image #" + world.labels + "]");
+  };
+  /* Images from the message box, as new values each time, like the list of pending images. */
+  world.send = function (sent, text) {
+    sent.forEach((image) => world.atMessageBox.add(image.id));
+    world.inSend = sent.map((image) => image.image);
+    line.send(
+      sent.map((image) => ({ ...image })),
+      text,
+    );
+  };
+  world.ready = function (readiness) {
+    world.readiness = readiness;
+    line.changed();
+  };
+  world.take = function () {
+    return world.calls.splice(0);
+  };
+  return world;
+}
+
+/* What holds in every case: a message or Enter only with all labels of its Send there and at least
+   500 ms after the last one, and no paste while another image waits for its label. */
+function checkWrites(world) {
+  let waiting = null;
+  let lastLabel = -Infinity;
+  const taken = new Set();
+  for (const write of world.writes) {
+    if (write.kind === "taken") {
+      taken.add(write.image);
+      lastLabel = write.at;
+      waiting = null;
+    } else if (write.kind === "paste") {
+      assert.ok(!waiting || write.at >= waiting.at + 10000, "a paste while an image waits");
+      waiting = write;
+    } else {
+      assert.ok(write.at >= lastLabel + 500, "a message too soon after a label");
+      assert.ok(!waiting || write.at >= waiting.at + 10000, "a message while an image waits");
+      assert.ok(
+        world.inSend.every((image) => taken.has(image)),
+        "a message without its images",
+      );
+    }
+  }
+}
+
+function lineTest(name, run) {
+  test("line: " + name, function () {
+    const world = newWorld();
+    run(world, world.line, world.clock);
+    checkWrites(world);
+  });
+}
+
+const status = (sentence) => "status: " + sentence;
+const SENDING = status(SENTENCES.sending);
+const DONE = [status(null), "idle"];
+/* From the start of a paste to its path in the prompt: two pairs of readings. */
+const TO_PASTE = 200;
+
+function stopped(images, reason, sentence) {
+  return ["kept " + images + ": " + reason, status(sentence || reason)];
+}
+
+lineTest("a label at once", function (world, line, clock) {
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE + 40);
+  assert.deepStrictEqual(world.take(), [SENDING, "upload a", "paste a", "taken a"]);
+  clock.advance(499);
+  assert.deepStrictEqual(world.take(), []);
+  assert.strictEqual(line.isBusy(), true);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), DONE);
+  assert.strictEqual(line.isBusy(), false);
+  assert.strictEqual(clock.pending(), 0);
+});
+
+lineTest("a label late but in time", function (world, line, clock) {
+  world.labelAfter = 9999;
+  world.send([A], "look");
+  clock.advance(TO_PASTE + 9999 + 500);
+  assert.deepStrictEqual(world.take(), [
+    status("Sending image 1 of 1…"),
+    "upload a",
+    "paste a",
+    "taken a",
+    "message look",
+    "sent",
+    ...DONE,
+  ]);
+});
+
+lineTest("no label for a pasted image", function (world, line, clock) {
+  world.labelAfter = null;
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE + 9999);
+  assert.deepStrictEqual(world.take(), [SENDING, "upload a", "paste a"]);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), [...stopped("a", SENTENCES.noLabel), "idle"]);
+  assert.strictEqual(line.isBusy(), false);
+});
+
+lineTest("no label in a Send", function (world, line, clock) {
+  world.labelAfter = null;
+  world.send([A, B], "look");
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    status("Sending image 1 of 2…"),
+    "upload a",
+    "paste a",
+    ...stopped("a b", SENTENCES.noLabel, SENTENCES.noLabelInSend),
+    "not sent",
+    "idle",
+  ]);
+  assert.strictEqual(line.isSending(), false);
+});
+
+function missOne(world) {
+  world.labelAfter = null;
+  world.line.pasteImages([A]);
+  world.clock.advance(TO_PASTE + 10000);
+  world.take();
+}
+
+lineTest("a label after the wait has ended, nothing written since", function (world, line, clock) {
+  missOne(world);
+  clock.advance(5000);
+  world.showLabel();
+  assert.deepStrictEqual(world.take(), ["taken a", status(SENTENCES.lateLabel)]);
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), ["idle"]);
+});
+
+lineTest("a label after the wait has ended, something written since", function (world, line, clock) {
+  missOne(world);
+  line.wrote();
+  world.showLabel();
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), []);
+});
+
+lineTest("a label after the wait has ended and a text was sent", function (world, line, clock) {
+  missOne(world);
+  world.atMessageBox.clear();
+  world.send([], "look");
+  world.showLabel();
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), ["message look", "sent", "idle"]);
+});
+
+lineTest("a label after the wait has ended, something written during it", function (world, line, clock) {
+  world.labelAfter = null;
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE + 5000);
+  line.wrote();
+  clock.advance(5000);
+  world.take();
+  world.showLabel();
+  assert.deepStrictEqual(world.take(), []);
+});
+
+lineTest("a label after the wait has ended, the image removed since", function (world, line, clock) {
+  missOne(world);
+  world.atMessageBox.delete(A.id);
+  world.showLabel();
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), ["taken a", "idle"]);
+});
+
+lineTest("a text right after a late label waits its 500 ms", function (world, line, clock) {
+  missOne(world);
+  world.showLabel();
+  world.take();
+  world.send([], "look");
+  clock.advance(499);
+  assert.deepStrictEqual(world.take(), []);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), ["message look", "sent", "idle"]);
+});
+
+lineTest("the late label of an image that is being sent again", function (world, line, clock) {
+  missOne(world);
+  world.uploads = [];
+  world.send([A, B], "look");
+  clock.advance(100);
+  world.showLabel();
+  assert.deepStrictEqual(world.take(), [
+    status("Sending image 1 of 2…"),
+    "upload a",
+    "taken a",
+    status(SENTENCES.lateLabel),
+  ]);
+  world.uploads.shift()();
+  world.uploads = null;
+  world.labelAfter = 40;
+  clock.advance(500 + TO_PASTE + 40 + 500);
+  assert.deepStrictEqual(world.take(), [
+    status("Sending image 2 of 2…"),
+    "upload b",
+    "paste b",
+    "taken b",
+    "message look",
+    "sent",
+    ...DONE,
+  ]);
+});
+
+for (const name of [
+  "a label broken at its own space, behind three labels",
+  "a label that ends at the last usable column",
+  "a label in an empty prompt, older labels printed above",
+  "a prompt of several lines",
+]) {
+  lineTest(name, function (world, line, clock) {
+    const { before, after } = labelCase(name);
+    world.labelAfter = null;
+    world.screen = before;
+    line.pasteImages([A]);
+    clock.advance(TO_PASTE);
+    world.show(after);
+    clock.advance(500);
+    assert.deepStrictEqual(world.take(), [SENDING, "upload a", "paste a", "taken a", ...DONE]);
+  });
+}
+
+lineTest("labels and text before the new label", function (world, line, clock) {
+  world.type("[Image #3] compare with ");
+  world.send([A], "please");
+  clock.advance(5000);
+  assert.deepStrictEqual(world.take().slice(2), [
+    "paste a",
+    "taken a",
+    "message please",
+    "sent",
+    ...DONE,
+  ]);
+});
+
+for (const name of [
+  "nothing changed",
+  "a label printed above the prompt",
+  "the cursor passes the echo of a sent prompt in mid-redraw",
+  "the cursor passes the line under the echo in mid-redraw",
+  "the path stays in the prompt as text",
+]) {
+  lineTest("no new label: " + name, function (world, line, clock) {
+    const { before, after } = labelCase(name);
+    world.labelAfter = null;
+    world.screen = before;
+    world.send([A], "look");
+    clock.advance(TO_PASTE);
+    world.show(after);
+    clock.advance(10000);
+    assert.deepStrictEqual(world.take().slice(2), [
+      "paste a",
+      ...stopped("a", SENTENCES.noLabel, SENTENCES.noLabelInSend),
+      "not sent",
+      "idle",
+    ]);
+  });
+}
+
+for (const name of [
+  "an old label comes back into sight when a picker closes",
+  "a permission question is open, the label shows in a prompt below it",
+  "an empty last line of a prompt of several lines",
+]) {
+  lineTest("no prompt at the first reading: " + name, function (world, line, clock) {
+    const { before, after } = labelCase(name);
+    world.screen = before;
+    world.send([A], "look");
+    clock.advance(100);
+    world.show(after);
+    clock.advance(60000);
+    assert.deepStrictEqual(world.take(), [
+      status("Sending image 1 of 1…"),
+      ...stopped("a", SENTENCES.noPrompt),
+      "not sent",
+      "idle",
+    ]);
+  });
+}
+
+lineTest("no prompt at the second reading", function (world, line, clock) {
+  world.uploads = [];
+  line.pasteImages([A, B]);
+  clock.advance(100);
+  world.show(NO_PROMPT);
+  world.uploads.shift()();
+  clock.advance(100);
+  assert.deepStrictEqual(world.take(), [
+    SENDING,
+    "upload a",
+    ...stopped("a b", SENTENCES.noPrompt),
+    "idle",
+  ]);
+});
+
+lineTest("the reading compared with is the one right before the paste", function (world, line, clock) {
+  world.uploads = [];
+  world.type("old");
+  line.pasteImages([A]);
+  clock.advance(100);
+  world.type("", "new ");
+  world.uploads.shift()();
+  clock.advance(100 + 40);
+  assert.deepStrictEqual(world.take(), [SENDING, "upload a", "paste a", "taken a"]);
+});
+
+lineTest("readings that never agree", function (world, line, clock) {
+  line.pasteImages([A]);
+  for (let i = 0; i < 10; i++) {
+    assert.deepStrictEqual(world.take(), i ? [] : [SENDING]);
+    world.type("x");
+    clock.advance(100);
+  }
+  assert.deepStrictEqual(world.take(), [...stopped("a", SENTENCES.noPrompt), "idle"]);
+});
+
+lineTest("readings that agree after a redraw", function (world, line, clock) {
+  world.screen = NO_PROMPT;
+  line.pasteImages([A]);
+  clock.advance(50);
+  world.type("", "");
+  clock.advance(149);
+  assert.deepStrictEqual(world.take(), [SENDING]);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), ["upload a"]);
+});
+
+lineTest("typed on behind the label within the 500 ms", function (world, line, clock) {
+  world.send([A], "look");
+  clock.advance(TO_PASTE + 40);
+  line.wrote();
+  world.type(" and");
+  world.take();
+  clock.advance(500);
+  assert.deepStrictEqual(world.take(), ["message look", "sent", ...DONE]);
+});
+
+lineTest("the prompt submitted within the 500 ms, a message still to write", function (world, line, clock) {
+  world.send([A], "look");
+  clock.advance(TO_PASTE + 40);
+  world.type("", "");
+  world.take();
+  clock.advance(599);
+  assert.deepStrictEqual(world.take(), []);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), [status(SENTENCES.promptChanged), "not sent", "idle"]);
+});
+
+lineTest("the prompt submitted within the 500 ms, an image still to paste", function (world, line, clock) {
+  line.pasteImages([A, B]);
+  clock.advance(TO_PASTE + 40);
+  world.type("", "");
+  world.take();
+  clock.advance(600);
+  assert.deepStrictEqual(world.take(), [...stopped("b", SENTENCES.promptChanged), "idle"]);
+});
+
+lineTest("the prompt submitted within the 500 ms, nothing still to write", function (world, line, clock) {
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE + 40);
+  world.type("", "");
+  world.take();
+  clock.advance(500);
+  assert.deepStrictEqual(world.take(), DONE);
+});
+
+lineTest("a second look that fails once and holds 100 ms later", function (world, line, clock) {
+  world.send([A], "look");
+  clock.advance(TO_PASTE + 40 + 499);
+  world.take();
+  const whole = world.screen;
+  world.show({ ...whole, cursor: [0, 1] });
+  clock.advance(1);
+  world.show(whole);
+  clock.advance(99);
+  assert.deepStrictEqual(world.take(), []);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), ["message look", "sent", ...DONE]);
+});
+
+lineTest("a second look waits for a screen that can be read", function (world, line, clock) {
+  world.send([A], "look");
+  clock.advance(TO_PASTE + 40);
+  world.ready("wait");
+  world.take();
+  clock.advance(3000);
+  assert.deepStrictEqual(world.take(), []);
+  world.ready("ready");
+  assert.deepStrictEqual(world.take(), ["message look", "sent", ...DONE]);
+});
+
+/* Everything that arrives as an interruption, as the page and the session go through it. */
+const INTERRUPTIONS = {
+  "a disconnect and reconnect": function (world) {
+    world.readiness = "wait";
+    world.line.interrupted();
+    world.ready("ready");
+  },
+  "the screen sent anew": function (world) {
+    const screen = world.screen;
+    world.screen = { cols: 200, cursor: [0, 0], rows: [], shaded: [] };
+    world.line.interrupted();
+    world.show(screen);
+  },
+  "a resize": function (world) {
+    world.screen = { ...world.screen, cols: 120 };
+    world.line.interrupted();
+    world.line.changed();
+  },
+};
+
+for (const [name, interrupt] of Object.entries(INTERRUPTIONS)) {
+  for (const [rest, text, call] of [
+    ["a message", "look", "message look"],
+    ["Enter", "", "enter"],
+  ]) {
+    lineTest(name + " within the 500 ms, " + rest + " still to write", function (world, line, clock) {
+      world.send([A], text);
+      clock.advance(TO_PASTE + 40 + 100);
+      world.take();
+      interrupt(world);
+      assert.deepStrictEqual(world.take(), [status(SENTENCES.promptChanged), "not sent", "idle"]);
+      clock.advance(60000);
+      assert.deepStrictEqual(world.take(), []);
+
+      world.send([B], text);
+      clock.advance(60000);
+      assert.deepStrictEqual(world.take().slice(1), [
+        "upload b",
+        "paste b",
+        "taken b",
+        call,
+        "sent",
+        ...DONE,
+      ]);
+    });
+  }
+
+  lineTest(name + " within the 500 ms, an image still to paste", function (world, line, clock) {
+    world.send([A, B, C], "look");
+    clock.advance(TO_PASTE + 40 + 100);
+    world.take();
+    interrupt(world);
+    clock.advance(60000);
+    assert.deepStrictEqual(world.take(), [
+      ...stopped("b c", SENTENCES.promptChanged),
+      "not sent",
+      "idle",
+    ]);
+  });
+
+  lineTest(name + " within the 500 ms, nothing still to write", function (world, line, clock) {
+    line.pasteImages([A]);
+    clock.advance(TO_PASTE + 40 + 100);
+    world.take();
+    interrupt(world);
+    clock.advance(60000);
+    assert.deepStrictEqual(world.take(), DONE);
+  });
+
+  lineTest(name + " while reading for the second image", function (world, line, clock) {
+    world.send([A, B], "look");
+    clock.advance(TO_PASTE + 40 + 500 + 50);
+    world.take();
+    interrupt(world);
+    clock.advance(60000);
+    assert.deepStrictEqual(world.take(), [
+      ...stopped("b", SENTENCES.noLabel, stoppedSendSentence(1)),
+      "not sent",
+      "idle",
+    ]);
+  });
+
+  lineTest(name + " while reading for the first image", function (world, line, clock) {
+    line.pasteImages([A]);
+    clock.advance(50);
+    interrupt(world);
+    clock.advance(99);
+    assert.deepStrictEqual(world.take(), [SENDING]);
+    clock.advance(60000);
+    assert.deepStrictEqual(world.take(), ["upload a", "paste a", "taken a", ...DONE]);
+  });
+}
+
+lineTest("an interruption while the second look is repeated", function (world, line, clock) {
+  world.send([A], "look");
+  clock.advance(TO_PASTE + 40);
+  world.type("", "");
+  clock.advance(550);
+  world.take();
+  line.interrupted();
+  assert.deepStrictEqual(world.take(), [status(SENTENCES.promptChanged), "not sent", "idle"]);
+});
+
+lineTest("an image right after a stop within the 500 ms begins with new readings", function (world, line, clock) {
+  world.send([A, B], "look");
+  clock.advance(TO_PASTE + 40 + 100);
+  line.interrupted();
+  world.take();
+  const reads = world.reads;
+  world.send([B], "look");
+  assert.strictEqual(line.isBusy(), true);
+  clock.advance(399);
+  assert.strictEqual(world.reads, reads);
+  clock.advance(1 + 99);
+  assert.deepStrictEqual(world.take(), [status("Sending image 1 of 1…")]);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), ["upload b"]);
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    "paste b",
+    "taken b",
+    "message look",
+    "sent",
+    ...DONE,
+  ]);
+});
+
+lineTest("a text right after an interruption within the 500 ms waits them out", function (world, line, clock) {
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE + 40 + 100);
+  line.interrupted();
+  world.take();
+  assert.strictEqual(line.isBusy(), true);
+  world.send([], "look");
+  clock.advance(399);
+  assert.deepStrictEqual(world.take(), [SENDING]);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), ["message look", "sent", ...DONE]);
+});
+
+lineTest("a second look at a screen that is never readable again", function (world, line, clock) {
+  world.send([A], "look");
+  clock.advance(TO_PASTE + 40);
+  world.ready("wait");
+  world.take();
+  clock.advance(500 + 10000);
+  assert.deepStrictEqual(world.take(), [status(SENTENCES.promptChanged), "not sent", "idle"]);
+});
+
+lineTest("a wait ended early and a second Send right after it", function (world, line, clock) {
+  world.labelAfter = null;
+  world.send([A], "look");
+  clock.advance(TO_PASTE + 1000);
+  line.interrupted();
+  assert.deepStrictEqual(world.take().slice(3), [
+    ...stopped("a", SENTENCES.noLabel, SENTENCES.noLabelInSend),
+    "not sent",
+    "idle",
+  ]);
+  assert.strictEqual(line.isBusy(), true);
+  world.labelAfter = 40;
+  world.send([A], "look");
+  assert.strictEqual(line.isSending(), true);
+  clock.advance(8999);
+  assert.deepStrictEqual(world.take(), [status("Sending image 1 of 1…")]);
+  clock.advance(1 + TO_PASTE + 40 + 500);
+  assert.deepStrictEqual(world.take(), [
+    "upload a",
+    "paste a",
+    "taken a",
+    "message look",
+    "sent",
+    ...DONE,
+  ]);
+});
+
+lineTest("the label shows while a second Send waits after an early end", function (world, line, clock) {
+  world.labelAfter = null;
+  world.send([A], "look");
+  clock.advance(TO_PASTE + 1000);
+  line.interrupted();
+  world.send([A], "look");
+  world.take();
+  world.showLabel();
+  clock.advance(500);
+  assert.deepStrictEqual(world.take(), [
+    "taken a",
+    status(SENTENCES.lateLabel),
+    "message look",
+    "sent",
+    "idle",
+  ]);
+});
+
+lineTest("a text alone waits after an early end too", function (world, line, clock) {
+  world.labelAfter = null;
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE + 1000);
+  line.interrupted();
+  world.atMessageBox.delete(A.id);
+  world.take();
+  world.send([], "look");
+  clock.advance(8999);
+  assert.deepStrictEqual(world.take(), [SENDING]);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), ["message look", "sent", ...DONE]);
+});
+
+lineTest("a text that waited is not written into a terminal that is gone", function (world, line, clock) {
+  world.labelAfter = null;
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE);
+  world.ready("wait");
+  line.interrupted();
+  world.send([], "look");
+  world.take();
+  clock.advance(10000 + 9999);
+  assert.deepStrictEqual(world.take(), []);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), [status(SENTENCES.noPrompt), "not sent", "idle"]);
+});
+
+lineTest("not ready at first, ready later", function (world, line, clock) {
+  world.readiness = "wait";
+  world.send([A], "look");
+  clock.advance(9000);
+  assert.strictEqual(world.reads, 0);
+  assert.deepStrictEqual(world.take(), [status("Sending image 1 of 1…")]);
+  world.ready("ready");
+  clock.advance(TO_PASTE + 40 + 500);
+  assert.deepStrictEqual(world.take(), [
+    "upload a",
+    "paste a",
+    "taken a",
+    "message look",
+    "sent",
+    ...DONE,
+  ]);
+});
+
+lineTest("never ready", function (world, line, clock) {
+  world.readiness = "wait";
+  world.send([A], "look");
+  clock.advance(9999);
+  world.take();
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), [
+    ...stopped("a", SENTENCES.noPrompt),
+    "not sent",
+    "idle",
+  ]);
+});
+
+lineTest("a first reading before the snapshot", function (world, line, clock) {
+  world.readiness = "wait";
+  world.screen = { cols: 80, cursor: [0, 0], rows: [], shaded: [] };
+  line.pasteImages([A]);
+  clock.advance(300);
+  line.interrupted();
+  world.screen = promptScreen("");
+  world.ready("ready");
+  clock.advance(TO_PASTE);
+  assert.deepStrictEqual(world.take(), [SENDING, "upload a", "paste a"]);
+});
+
+lineTest("a reading from before an interruption counts for nothing", function (world, line, clock) {
+  line.pasteImages([A]);
+  clock.advance(50);
+  line.interrupted();
+  clock.advance(50);
+  assert.deepStrictEqual(world.take(), [SENDING]);
+  clock.advance(100);
+  assert.deepStrictEqual(world.take(), ["upload a"]);
+});
+
+lineTest("the snapshot sent again with the label in it", function (world, line, clock) {
+  world.labelAfter = null;
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE + 20);
+  line.interrupted();
+  assert.deepStrictEqual(world.take().slice(3), [...stopped("a", SENTENCES.noLabel), "idle"]);
+  world.showLabel();
+  assert.deepStrictEqual(world.take(), ["taken a", status(SENTENCES.lateLabel)]);
+});
+
+lineTest("a resize during the wait for the second image's label", function (world, line, clock) {
+  world.send([A, B, C], "look");
+  clock.advance(TO_PASTE + 40 + 500);
+  world.labelAfter = null;
+  clock.advance(TO_PASTE);
+  world.take();
+  line.interrupted();
+  assert.deepStrictEqual(world.take(), [
+    ...stopped("b c", SENTENCES.noLabel, stoppedSendSentence(1)),
+    "not sent",
+    "idle",
+  ]);
+});
+
+lineTest("a disconnect during the upload", function (world, line, clock) {
+  world.uploads = [];
+  world.send([A], "look");
+  clock.advance(100);
+  world.readiness = "wait";
+  line.interrupted();
+  assert.deepStrictEqual(world.take(), [
+    status("Sending image 1 of 1…"),
+    "upload a",
+    ...stopped("a", SENTENCES.noLabel, SENTENCES.noLabelInSend),
+    "not sent",
+    "idle",
+  ]);
+  assert.strictEqual(line.isBusy(), false);
+  world.uploads.shift()();
+  world.ready("ready");
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), []);
+});
+
+lineTest("a disconnect between the upload and the paste", function (world, line, clock) {
+  line.pasteImages([A]);
+  clock.advance(150);
+  world.readiness = "wait";
+  line.interrupted();
+  world.ready("ready");
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    SENDING,
+    "upload a",
+    ...stopped("a", SENTENCES.noLabel),
+    "idle",
+  ]);
+});
+
+lineTest("a disconnect and reconnect during the wait for a label", function (world, line, clock) {
+  world.labelAfter = null;
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE + 100);
+  world.ready("wait");
+  line.interrupted();
+  line.pasteImages([B]);
+  world.take();
+  clock.advance(1000);
+  world.ready("ready");
+  world.labelAfter = 40;
+  clock.advance(8899);
+  assert.deepStrictEqual(world.take(), []);
+  clock.advance(1 + TO_PASTE + 40 + 500);
+  assert.deepStrictEqual(world.take(), ["upload b", "paste b", "taken b", ...DONE]);
+});
+
+for (const [name, reach] of [
+  ["waiting for the terminal", (world) => world.ready("wait")],
+  ["reading", (world) => world.clock.advance(50)],
+  ["uploading", (world) => world.clock.advance(100)],
+  [
+    "about to paste",
+    function (world) {
+      world.clock.advance(100);
+      world.uploads.shift()();
+      world.clock.advance(50);
+    },
+  ],
+  [
+    "waiting for the label",
+    function (world) {
+      world.clock.advance(100);
+      world.uploads.shift()();
+      world.clock.advance(100);
+    },
+  ],
+]) {
+  lineTest("dropped while " + name, function (world, line, clock) {
+    world.uploads = [];
+    world.send([A, B], "look");
+    reach(world);
+    world.take();
+    assert.deepStrictEqual(
+      line.drop().map((image) => image.image),
+      ["a", "b"],
+    );
+    assert.strictEqual(line.isBusy(), false);
+    assert.strictEqual(line.isSending(), false);
+    world.uploads.forEach((answer) => answer());
+    world.ready("ready");
+    clock.advance(60000);
+    assert.deepStrictEqual(world.take(), []);
+  });
+}
+
+lineTest("dropped after the label", function (world, line, clock) {
+  world.send([A, B], "look");
+  clock.advance(TO_PASTE + 40);
+  world.take();
+  assert.deepStrictEqual(
+    line.drop().map((image) => image.image),
+    ["b"],
+  );
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), []);
+});
+
+lineTest("dropped after an early end, with a Send waiting", function (world, line, clock) {
+  world.labelAfter = null;
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE + 100);
+  line.interrupted();
+  world.send([A], "look");
+  world.take();
+  line.drop();
+  world.showLabel();
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), []);
+});
+
+lineTest("an image given after a drop is announced again", function (world, line) {
+  line.pasteImages([A]);
+  line.drop();
+  world.take();
+  line.pasteImages([B]);
+  assert.deepStrictEqual(world.take(), [SENDING]);
+});
+
+lineTest("dropped when idle", function (world, line) {
+  assert.deepStrictEqual(line.drop(), []);
+  assert.deepStrictEqual(world.take(), []);
+});
+
+const REFUSAL = "the session does not answer";
+
+for (const [refused, kept, sentence] of [
+  ["a", "a b c", REFUSAL],
+  ["b", "b c", stoppedSendSentence(1, REFUSAL)],
+  ["c", "c", stoppedSendSentence(2, REFUSAL)],
+]) {
+  lineTest("a refusal of image " + refused + " of a Send", function (world, line, clock) {
+    world.refusals[refused] = REFUSAL;
+    world.send([A, B, C], "look");
+    clock.advance(60000);
+    const calls = world.take();
+    assert.deepStrictEqual(calls.slice(calls.indexOf("upload " + refused)), [
+      "upload " + refused,
+      ...stopped(kept, REFUSAL, sentence),
+      "not sent",
+      "idle",
+    ]);
+  });
+}
+
+lineTest("a refusal of a pasted image", function (world, line, clock) {
+  world.refusals.a = REFUSAL;
+  line.pasteImages([A, B]);
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    SENDING,
+    "upload a",
+    ...stopped("a b", REFUSAL),
+    "idle",
+  ]);
+});
+
+lineTest("bracketed paste off", function (world, line, clock) {
+  world.readiness = "noPaste";
+  world.send([A], "look");
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    status("Sending image 1 of 1…"),
+    ...stopped("a", SENTENCES.noPaste),
+    "not sent",
+    "idle",
+  ]);
+});
+
+lineTest("bracketed paste switched off during the upload", function (world, line, clock) {
+  world.uploads = [];
+  line.pasteImages([A]);
+  clock.advance(100);
+  world.readiness = "noPaste";
+  world.uploads.shift()();
+  assert.deepStrictEqual(world.take(), [
+    SENDING,
+    "upload a",
+    ...stopped("a", SENTENCES.noPaste),
+    "idle",
+  ]);
+});
+
+lineTest("a Send of three images", function (world, line, clock) {
+  world.send([A, B, C], "look");
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    status("Sending image 1 of 3…"),
+    "upload a",
+    "paste a",
+    "taken a",
+    status("Sending image 2 of 3…"),
+    "upload b",
+    "paste b",
+    "taken b",
+    status("Sending image 3 of 3…"),
+    "upload c",
+    "paste c",
+    "taken c",
+    "message look",
+    "sent",
+    ...DONE,
+  ]);
+});
+
+lineTest("a Send without text ends with Enter", function (world, line, clock) {
+  world.send([A], "");
+  clock.advance(TO_PASTE + 40 + 499);
+  assert.deepStrictEqual(world.take().slice(3), ["taken a"]);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), ["enter", "sent", ...DONE]);
+});
+
+lineTest("a Send with nothing in it", function (world, line, clock) {
+  world.send([], "");
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), []);
+});
+
+lineTest("a Send with text only and an idle line", function (world) {
+  world.send([], "look");
+  assert.deepStrictEqual(world.take(), ["message look", "sent", "idle"]);
+  assert.strictEqual(world.reads, 0);
+});
+
+lineTest("a Send with text only while an image is on its way", function (world, line, clock) {
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE);
+  world.send([], "look");
+  assert.strictEqual(line.isSending(), true);
+  clock.advance(40 + 499);
+  assert.deepStrictEqual(world.take(), [SENDING, "upload a", "paste a", "taken a"]);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), ["message look", "sent", ...DONE]);
+});
+
+lineTest("a Send with text only behind an image that gets no label", function (world, line, clock) {
+  world.labelAfter = null;
+  line.pasteImages([A]);
+  world.send([], "look");
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    SENDING,
+    "upload a",
+    "paste a",
+    ...stopped("a", SENTENCES.noLabel, SENTENCES.noLabelInSend),
+    "not sent",
+    "idle",
+  ]);
+});
+
+lineTest("two pasted images of which the first gets no label", function (world, line, clock) {
+  world.labelAfter = null;
+  line.pasteImages([A, B]);
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    SENDING,
+    "upload a",
+    "paste a",
+    ...stopped("a b", SENTENCES.noLabel),
+    "idle",
+  ]);
+});
+
+lineTest("images pasted during a Send", function (world, line, clock) {
+  world.send([A], "look");
+  clock.advance(TO_PASTE);
+  line.pasteImages([B, C]);
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    status("Sending image 1 of 1…"),
+    "upload a",
+    "paste a",
+    "taken a",
+    "message look",
+    "sent",
+    SENDING,
+    "upload b",
+    "paste b",
+    "taken b",
+    "upload c",
+    "paste c",
+    "taken c",
+    ...DONE,
+  ]);
+});
+
+lineTest("images pasted during a Send that stops", function (world, line, clock) {
+  world.refusals.b = REFUSAL;
+  world.send([A, B, C], "look");
+  line.pasteImages([D]);
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take().slice(-4), [
+    ...stopped("b c d", REFUSAL, stoppedSendSentence(1, REFUSAL)),
+    "not sent",
+    "idle",
+  ]);
+});
+
+lineTest("a second Send while one is in the line does nothing", function (world, line, clock) {
+  world.send([A], "look");
+  line.send([B], "again");
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take().slice(1), [
+    "upload a",
+    "paste a",
+    "taken a",
+    "message look",
+    "sent",
+    ...DONE,
+  ]);
+});
+
+lineTest("a second Send after one that stopped", function (world, line, clock) {
+  world.refusals.b = REFUSAL;
+  world.send([A, B], "look");
+  clock.advance(60000);
+  world.take();
+  world.refusals = {};
+  world.send([B], "look");
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    status("Sending image 1 of 1…"),
+    "upload b",
+    "paste b",
+    "taken b",
+    "message look",
+    "sent",
+    ...DONE,
+  ]);
+});
+
+lineTest("a timer that fires ten minutes late with the label there", function (world, line, clock) {
+  world.labelAfter = null;
+  world.send([A], "look");
+  clock.advance(TO_PASTE);
+  world.take();
+  world.screen = promptScreen("[Image #1]");
+  clock.sleep(600000);
+  assert.deepStrictEqual(world.take(), ["taken a"]);
+  clock.advance(500);
+  assert.deepStrictEqual(world.take(), ["message look", "sent", ...DONE]);
+});
+
+lineTest("the page drops the line when the Send has ended", function (world, line, clock) {
+  const ended = line.page.ended;
+  line.page.ended = function (sent) {
+    ended(sent);
+    line.drop();
+  };
+  world.send([A], "look");
+  line.pasteImages([B]);
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take().slice(-2), ["message look", "sent"]);
 });

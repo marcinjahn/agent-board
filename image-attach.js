@@ -1,5 +1,6 @@
 /* The page's rules for an image given to a session: what a paste or a drop holds, where an image
-   goes, in what form, which images wait at the message box and what becomes of a Ctrl+V.
+   goes, in what form, which images wait at the message box, what becomes of a Ctrl+V, and the line
+   in which images and a Send go into the prompt.
 
    Claude Code attaches an image whose path is pasted into its prompt and shows an image label,
    `[Image #N]`, for it. Whether it did can only be read from the terminal emulator's screen, and
@@ -21,6 +22,17 @@
   var PASTE_KEY_WAIT_MS = 250;
   /* How long after that a paste still counts as the given-back key's own. */
   var LATE_PASTE_MS = 1000;
+  /* How long a pasted path waits for its label, and how long the line waits for a terminal that can
+     be read. */
+  var LABEL_WAIT_MS = 10000;
+  var READY_WAIT_MS = 10000;
+  /* From a label to the page's next write. A message or Enter sooner after it may lose the image. */
+  var AFTER_LABEL_MS = 500;
+  /* Between two readings of the prompt that must agree, and before a failed second look is repeated:
+     a redraw passes through half-drawn moments. */
+  var READING_GAP_MS = 100;
+  /* How long two readings may take to agree. */
+  var AGREE_WAIT_MS = 1000;
 
   var SENTENCES = {
     sending: "Sending image\u2026",
@@ -326,6 +338,414 @@
     return now.text.startsWith(shown.text);
   }
 
+  function sameReading(a, b) {
+    return (
+      a.text === b.text &&
+      a.blank === b.blank &&
+      a.plain === b.plain &&
+      a.underEcho === b.underEcho
+    );
+  }
+
+  /* The line in which everything the page itself writes into one terminal's prompt goes: images, each
+     only after the label of the one before, and a Send behind its images. When an image is not taken
+     the whole line stops, so a message never goes without its images.
+
+     An image is the page's own value with an `id`. `clock` is `{now, setTimeout, clearTimeout}`.
+     `page` has:
+     - `readiness()`: "ready", "wait" while the screen cannot be read (not connected, output not
+       parsed, a size under way), or "noPaste" when bracketed paste is off;
+     - `read()`: the reading of readPrompt(); not called while the page says "wait";
+     - `upload(image, done)`, which calls `done(refusal, path)` with one of the two;
+     - `paste(path)`, `sendMessage(text)` and `pressEnter()`;
+     - `taken(image)`: its label has shown; answers whether the image was at the message box;
+     - `kept(images, reason)`: these are pending images now, the first failed with the reason;
+     - `status(sentence)`, or null when there is nothing more to say;
+     - `ended(sent)`: the Send is over;
+     - `idle()`: the line has ended. */
+  function ImageLine(page, clock) {
+    this.page = page;
+    this.clock = clock;
+    /* What is still to be done, in order: `{image, send}`, where `send` is null for an image pasted
+       straight into the prompt, and `{send}` for the message or Enter that ends a Send. */
+    this.steps = [];
+    /* What the line waits for, a new object at each change, or null when it is idle. At its `due`
+       time the line looks by itself. */
+    this.phase = null;
+    this.timer = null;
+    /* The sentence about work under way that the page shows, or null. */
+    this.progress = null;
+    /* Whether the line has pasted an image since it was last idle. */
+    this.pasted = false;
+    /* The last image whose wait ended without a label, until the page's next write:
+       `{image, before, searching}`. */
+    this.missed = null;
+    /* Until when the line writes nothing because an interruption cut short the wait for a label or
+       the pause after it. */
+    this.heldUntil = 0;
+  }
+
+  ImageLine.prototype.pasteImages = function (images) {
+    this.append(
+      images.map(function (image) {
+        return { image: image, send: null };
+      }),
+    );
+  };
+
+  /* Without text the images are sent with Enter. Does nothing while another Send is in the line. */
+  ImageLine.prototype.send = function (images, text) {
+    if (this.isSending() || (!images.length && !text)) return;
+    var send = { text: text, total: images.length, taken: 0 };
+    var steps = images.map(function (image) {
+      return { image: image, send: send };
+    });
+    this.append(steps.concat({ send: send }));
+  };
+
+  /* Something that may let the line go on: output was parsed, a size applied, the terminal ready. */
+  ImageLine.prototype.changed = function () {
+    this.look();
+  };
+
+  /* The terminal disconnected, is sent its screen anew or changed its size. What that does to a
+     prompt the line has pasted into is not known, so the line goes on only if it has not yet. */
+  ImageLine.prototype.interrupted = function () {
+    var phase = this.phase;
+    if (!phase) return;
+    if (phase.name === "label") {
+      this.endWait();
+    } else if (phase.name === "settling") {
+      this.heldUntil = phase.due;
+      if (this.steps.length) this.stop(SENTENCES.promptChanged);
+      else this.finish();
+    } else if (phase.name === "upload") {
+      this.stop(SENTENCES.noLabel);
+    } else if (phase.name === "prompt") {
+      if (phase.path || this.pasted) this.stop(SENTENCES.noLabel);
+      else phase.previous = null;
+    }
+  };
+
+  /* The page wrote something to the terminal that is not the line's own, typing included. */
+  ImageLine.prototype.wrote = function () {
+    if (this.phase && this.phase.name === "label") this.phase.wrote = true;
+    if (this.missed) this.missed.searching = false;
+  };
+
+  /* Another session is shown. Ends everything without a word to the page and gives back the images
+     that are not in the prompt. */
+  ImageLine.prototype.drop = function () {
+    this.missed = null;
+    this.heldUntil = 0;
+    this.progress = null;
+    return imagesOf(this.halt());
+  };
+
+  /* Whether something the page writes now could come too soon for an image. That is so for a while
+     after the line has ended, too, when it was interrupted. */
+  ImageLine.prototype.isBusy = function () {
+    return this.phase !== null || this.isHeld();
+  };
+
+  ImageLine.prototype.isSending = function () {
+    return this.steps.some(function (step) {
+      return !step.image;
+    });
+  };
+
+  function imagesOf(steps) {
+    return steps
+      .filter(function (step) {
+        return step.image;
+      })
+      .map(function (step) {
+        return step.image;
+      });
+  }
+
+  /* Whether the label of an image may still be on its way, and would be taken for the next image's,
+     or has only just shown. */
+  ImageLine.prototype.isHeld = function () {
+    return this.clock.now() < this.heldUntil;
+  };
+
+  ImageLine.prototype.append = function (steps) {
+    if (!steps.length) return;
+    this.steps = this.steps.concat(steps);
+    if (!this.phase) this.next(true);
+  };
+
+  /* Starts the first step. `clear`: a message may be written at once, because the page's last write
+     is known to have done its work. */
+  ImageLine.prototype.next = function (clear) {
+    var step = this.steps[0];
+    if (!step) {
+      this.finish();
+      return;
+    }
+    if (this.isHeld()) {
+      this.enter({ name: "held", due: this.heldUntil });
+      this.showProgress(step);
+    } else if (step.image) {
+      this.findPrompt(null);
+      this.showProgress(step);
+      this.look();
+    } else if (clear) {
+      this.write(step.send);
+    } else {
+      this.enter({ name: "ready", due: this.clock.now() + READY_WAIT_MS });
+      this.look();
+    }
+  };
+
+  ImageLine.prototype.enter = function (phase) {
+    this.phase = phase;
+    this.wakeAt(phase.due);
+  };
+
+  /* Sets the line's one timer; without `due` there is none. */
+  ImageLine.prototype.wakeAt = function (due) {
+    if (this.timer !== null) this.clock.clearTimeout(this.timer);
+    this.timer = null;
+    if (due === undefined) return;
+    var self = this;
+    this.timer = this.clock.setTimeout(
+      function () {
+        self.timer = null;
+        self.look();
+      },
+      Math.max(0, due - this.clock.now()),
+    );
+  };
+
+  ImageLine.prototype.showProgress = function (step) {
+    var send = step.send;
+    var sentence =
+      step.image && send ? sendingSentence(send.taken + 1, send.total) : SENTENCES.sending;
+    if (sentence === this.progress) return;
+    this.progress = sentence;
+    this.page.status(sentence);
+  };
+
+  /* Reads the screen, if it can be read, and only then judges the time: a timer of a page asleep in
+     the background fires late, with the label there. */
+  ImageLine.prototype.look = function () {
+    var readiness = this.page.readiness();
+    var readable = readiness !== "wait";
+    if (readable && this.findMissedLabel()) return;
+    var phase = this.phase;
+    if (!phase) return;
+    if (phase.name === "held") {
+      if (!this.isHeld()) this.next(false);
+    } else if (phase.name === "ready") {
+      if (readable) this.write(this.steps[0].send);
+      else if (this.clock.now() >= phase.due) this.stop(SENTENCES.noPrompt);
+    } else if (phase.name === "prompt") {
+      this.lookForPrompt(phase, readiness);
+    } else if (phase.name === "label") {
+      this.lookForLabel(phase, readable);
+    } else if (phase.name === "settling") {
+      this.lookAgain(phase, readable);
+    }
+  };
+
+  /* Looks for the prompt to upload the step's image for or, with its `path`, to paste that into. */
+  ImageLine.prototype.findPrompt = function (path) {
+    this.enter({
+      name: "prompt",
+      due: this.clock.now() + READY_WAIT_MS,
+      path: path,
+      previous: null,
+      readAt: null,
+      firstAt: null,
+    });
+  };
+
+  ImageLine.prototype.lookForPrompt = function (phase, readiness) {
+    var now = this.clock.now();
+    if (readiness === "noPaste") {
+      this.stop(SENTENCES.noPaste);
+      return;
+    }
+    if (readiness === "wait") {
+      if (now >= phase.due) this.stop(SENTENCES.noPrompt);
+      else this.wakeAt(phase.due);
+      return;
+    }
+    if (phase.previous && now < phase.readAt + READING_GAP_MS) {
+      this.wakeAt(phase.readAt + READING_GAP_MS);
+      return;
+    }
+    var reading = this.page.read();
+    if (phase.previous && sameReading(phase.previous, reading)) {
+      if (reading.blank) this.stop(SENTENCES.noPrompt);
+      else if (phase.path) this.paste(phase.path, reading);
+      else this.upload();
+      return;
+    }
+    if (phase.firstAt === null) phase.firstAt = now;
+    if (now >= phase.firstAt + AGREE_WAIT_MS) {
+      this.stop(SENTENCES.noPrompt);
+      return;
+    }
+    phase.previous = reading;
+    phase.readAt = now;
+    this.wakeAt(now + READING_GAP_MS);
+  };
+
+  ImageLine.prototype.upload = function () {
+    var self = this;
+    var phase = { name: "upload" };
+    this.enter(phase);
+    this.page.upload(this.steps[0].image, function (refusal, path) {
+      if (self.phase !== phase) return;
+      if (refusal) {
+        self.stop(refusal);
+        return;
+      }
+      self.findPrompt(path);
+      self.look();
+    });
+  };
+
+  ImageLine.prototype.paste = function (path, before) {
+    this.missed = null;
+    this.pasted = true;
+    this.enter({
+      name: "label",
+      due: this.clock.now() + LABEL_WAIT_MS,
+      before: before,
+      wrote: false,
+    });
+    this.page.paste(path);
+  };
+
+  ImageLine.prototype.lookForLabel = function (phase, readable) {
+    if (readable) {
+      var reading = this.page.read();
+      if (labelShown(phase.before, reading)) {
+        this.labelled(this.steps[0].image, reading);
+        return;
+      }
+    }
+    if (this.clock.now() >= phase.due) this.endWait();
+  };
+
+  ImageLine.prototype.endWait = function () {
+    this.missed = {
+      image: this.steps[0].image,
+      before: this.phase.before,
+      searching: !this.phase.wrote,
+    };
+    this.heldUntil = this.phase.due;
+    this.stop(SENTENCES.noLabel);
+  };
+
+  /* Whether the label of an image whose wait had ended shows after all. */
+  ImageLine.prototype.findMissedLabel = function () {
+    var missed = this.missed;
+    if (!missed || !missed.searching) return false;
+    var reading = this.page.read();
+    if (!labelShown(missed.before, reading)) return false;
+    this.missed = null;
+    this.heldUntil = 0;
+    if (this.labelled(missed.image, reading)) {
+      this.progress = null;
+      this.page.status(SENTENCES.lateLabel);
+    }
+    return true;
+  };
+
+  /* The image is in the prompt, so nothing has to send it any more. A step under way for another
+     image starts anew after the pause, since the prompt has changed. */
+  ImageLine.prototype.labelled = function (image, reading) {
+    this.steps = this.steps.filter(function (step) {
+      if (!step.image || step.image.id !== image.id) return true;
+      if (step.send) step.send.taken += 1;
+      return false;
+    });
+    this.enter({
+      name: "settling",
+      due: this.clock.now() + AFTER_LABEL_MS,
+      shown: reading,
+      repeated: false,
+    });
+    return this.page.taken(image);
+  };
+
+  /* The second look, which matters only to what the line itself writes next. */
+  ImageLine.prototype.lookAgain = function (phase, readable) {
+    var now = this.clock.now();
+    if (now < phase.due) return;
+    if (!this.steps.length) {
+      this.finish();
+    } else if (!readable) {
+      if (now >= phase.due + READY_WAIT_MS) this.stop(SENTENCES.promptChanged);
+      else this.wakeAt(phase.due + READY_WAIT_MS);
+    } else if (labelHolds(phase.shown, this.page.read())) {
+      this.next(true);
+    } else if (phase.repeated) {
+      this.stop(SENTENCES.promptChanged);
+    } else {
+      phase.repeated = true;
+      phase.due = now + READING_GAP_MS;
+      this.wakeAt(phase.due);
+    }
+  };
+
+  ImageLine.prototype.write = function (send) {
+    this.steps.shift();
+    this.missed = null;
+    var phase = { name: "writing" };
+    this.enter(phase);
+    if (send.text) this.page.sendMessage(send.text);
+    else this.page.pressEnter();
+    this.page.ended(true);
+    if (this.phase === phase) this.next(false);
+  };
+
+  /* Ends the line's work and returns the steps that were not done. */
+  ImageLine.prototype.halt = function () {
+    var steps = this.steps;
+    this.steps = [];
+    this.phase = null;
+    this.pasted = false;
+    this.wakeAt();
+    return steps;
+  };
+
+  ImageLine.prototype.finish = function () {
+    this.halt();
+    if (this.progress) {
+      this.progress = null;
+      this.page.status(null);
+    }
+    this.page.idle();
+  };
+
+  /* Stops the whole line: `reason` is one of the sentences or the server's refusal. */
+  ImageLine.prototype.stop = function (reason) {
+    var steps = this.halt();
+    var images = imagesOf(steps);
+    var last = steps.find(function (step) {
+      return !step.image;
+    });
+    this.progress = null;
+    if (images.length) this.page.kept(images, reason);
+    this.page.status(last ? stoppedSentence(last.send, reason) : reason);
+    if (last) this.page.ended(false);
+    this.page.idle();
+  };
+
+  /* What the status line says of a Send that stopped for `reason`. */
+  function stoppedSentence(send, reason) {
+    if (reason === SENTENCES.promptChanged) return reason;
+    var notTaken = reason === SENTENCES.noLabel || reason === SENTENCES.noPrompt;
+    if (send.taken) return stoppedSendSentence(send.taken, notTaken ? null : reason);
+    return reason === SENTENCES.noLabel ? SENTENCES.noLabelInSend : reason;
+  }
+
   return {
     readPrompt: readPrompt,
     labelShown: labelShown,
@@ -340,5 +760,6 @@
     drawnSize: drawnSize,
     PendingImages: PendingImages,
     PasteKey: PasteKey,
+    ImageLine: ImageLine,
   };
 });
