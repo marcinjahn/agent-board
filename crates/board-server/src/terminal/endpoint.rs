@@ -10,13 +10,16 @@ use axum::http::header::ORIGIN;
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
+use board_session_host::client::{self, ClientError, Connection};
 use board_session_host::protocol::Role;
+use board_session_host::socket_dir::SessionName;
 
 use super::relay::{Target, relay};
-use crate::controllable::{self, ControllableSession};
+use crate::controllable::{self, Refusal};
 use crate::error::Error;
-use crate::pipeline::check_host;
+use crate::pipeline::{check_host, unknown_path};
 use crate::routes::Id;
+use crate::starting::{self, Standing, StartingSession};
 use crate::state::AppState;
 
 /// The largest message the page may send.
@@ -30,13 +33,71 @@ pub(crate) async fn open(
     parts: &mut Parts,
     sid: &Id,
 ) -> Result<Response, Error> {
-    check_host(&parts.headers, &app.config)?;
-    check_origin(parts, app)?;
-    let upgrade = WebSocketUpgrade::from_request_parts(parts, &())
-        .await
-        .map_err(|_| Error::bad_request("expected a WebSocket upgrade"))?;
+    let upgrade = accept_upgrade(app, parts).await?;
     let session = controllable::resolve(app, sid).await?;
     let host = session.connect(Role::Server).await?;
+    let target = Target {
+        session: Some(session.sid().to_string()),
+        name: session.name().clone(),
+        directory: session.directory().clone(),
+        identity: None,
+    };
+    Ok(hand_over(app, parts, upgrade, target, host))
+}
+
+/// Answers `GET /api/start/<name>/terminal` as [`open`] answers for a session, with the checks in
+/// the same order, for a starting session. Any other name is answered as an unknown path, except
+/// that of a session that has registered, which is answered with its `sid`.
+pub(crate) async fn open_by_name(
+    app: &Arc<AppState>,
+    parts: &mut Parts,
+    name: &SessionName,
+) -> Result<Response, Error> {
+    let upgrade = accept_upgrade(app, parts).await?;
+    let StartingSession {
+        name,
+        identity,
+        directory,
+    } = match starting::resolve(app, name).await? {
+        Standing::Starting(session) => session,
+        Standing::Registered { sid } => return Err(Error::Registered { sid }),
+        Standing::Unknown => return Err(unknown_path(parts)),
+    };
+    let host = match client::connect(&directory, &name, Role::Server).await {
+        Ok(host) => host,
+        Err(ClientError::NoSuchSession(_)) => return Err(unknown_path(parts)),
+        Err(error) => {
+            tracing::warn!("cannot reach the session host of starting session {name}: {error}");
+            return Err(Refusal::NotAnswering.into());
+        }
+    };
+    let target = Target {
+        session: None,
+        name,
+        directory,
+        identity: Some(identity),
+    };
+    Ok(hand_over(app, parts, upgrade, target, host))
+}
+
+/// The checks of a request to open a terminal that come before the session is looked at.
+async fn accept_upgrade(app: &AppState, parts: &mut Parts) -> Result<WebSocketUpgrade, Error> {
+    check_host(&parts.headers, &app.config)?;
+    check_origin(parts, app)?;
+    WebSocketUpgrade::from_request_parts(parts, &())
+        .await
+        .map_err(|_| Error::bad_request("expected a WebSocket upgrade"))
+}
+
+/// Completes the upgrade and relays the page to `host`, the connection to the session host of
+/// `target`.
+fn hand_over(
+    app: &Arc<AppState>,
+    parts: &Parts,
+    upgrade: WebSocketUpgrade,
+    target: Target,
+    host: Connection,
+) -> Response {
     let remote = parts
         .extensions
         .get::<ConnectInfo<SocketAddr>>()
@@ -45,12 +106,12 @@ pub(crate) async fn open(
     // waits for the relay.
     let tracked = app.page_relays.token();
     let app = Arc::clone(app);
-    Ok(upgrade
+    upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
-            relay(app, socket, target(&session), host, remote).await;
+            relay(app, socket, target, host, remote).await;
             drop(tracked);
-        }))
+        })
 }
 
 /// A page on another site must not drive the terminal, and a browser sends the `Origin` of the
@@ -64,13 +125,5 @@ fn check_origin(parts: &Parts, app: &AppState) -> Result<(), Error> {
             StatusCode::FORBIDDEN,
             "this page may not open the terminal",
         ))
-    }
-}
-
-fn target(session: &ControllableSession) -> Target {
-    Target {
-        session: session.sid().to_string(),
-        name: session.name().clone(),
-        directory: session.directory().clone(),
     }
 }

@@ -21,7 +21,7 @@ use crate::assets;
 use crate::error::{Error, chain};
 use crate::handlers;
 use crate::python;
-use crate::routes::{Route, terminal_session};
+use crate::routes::{Route, starting_terminal, terminal_session};
 use crate::state::AppState;
 use crate::terminal;
 
@@ -82,11 +82,16 @@ impl IntoResponse for Reply {
 /// Answers every request of the board.
 pub(crate) async fn handle(State(app): State<Arc<AppState>>, request: Request) -> Response {
     let (mut parts, body) = request.into_parts();
-    if let Some(sid) = terminal_session(&parts.method, parts.uri.path()) {
-        return match terminal::open(&app, &mut parts, &sid).await {
-            Ok(upgraded) => upgraded,
-            Err(error) => failure(&parts, &error).into_response(),
-        };
+    let (method, path) = (&parts.method, parts.uri.path());
+    let opened = if let Some(sid) = terminal_session(method, path) {
+        Some(terminal::open(&app, &mut parts, &sid).await)
+    } else if let Some(name) = starting_terminal(method, path) {
+        Some(terminal::open_by_name(&app, &mut parts, &name).await)
+    } else {
+        None
+    };
+    if let Some(opened) = opened {
+        return opened.unwrap_or_else(|error| failure(&parts, &error).into_response());
     }
     let reply = match respond(&app, &parts, body).await {
         Ok(reply) => reply,
@@ -102,6 +107,9 @@ fn failure(parts: &Parts, error: &Error) -> Reply {
         let mut body = json!({"error": message});
         if let Some(output) = error.output() {
             body["output"] = output.into();
+        }
+        if let Some(sid) = error.sid() {
+            body["sid"] = sid.into();
         }
         return Reply::json(status, &body);
     }
@@ -158,15 +166,18 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             _ => {}
         }
     }
-    let route = Route::parse(method, path).ok_or_else(|| {
-        Error::rejected(StatusCode::NOT_FOUND, format!("nothing at {method} {path}"))
-    })?;
+    let route = Route::parse(method, path).ok_or_else(|| unknown_path(parts))?;
     let remote = parts
         .extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(address)| address.ip());
     let value = route.serve(Arc::clone(app), input, remote).await?;
     Ok(Reply::json(StatusCode::OK, &value))
+}
+
+/// The refusal of a request for a path that is nothing the board serves.
+pub(crate) fn unknown_path(parts: &Parts) -> Error {
+    Error::not_found(format!("nothing at {} {}", parts.method, parts.uri.path()))
 }
 
 /// The peer's address as the event log writes it: an IPv4 address mapped into IPv6 as IPv4.
@@ -353,6 +364,21 @@ mod tests {
         assert_eq!(
             reply.body,
             br#"{"error": "the session ended at once with exit status 0", "output": "bye\n"}"#
+        );
+    }
+
+    #[test]
+    fn a_registered_session_is_answered_with_its_sid() {
+        let error = Error::Registered {
+            sid: "s".to_owned(),
+        };
+
+        let reply = failure(&parts(), &error);
+
+        assert_eq!(reply.status, StatusCode::CONFLICT);
+        assert_eq!(
+            reply.body,
+            br#"{"error": "this session has registered", "sid": "s"}"#
         );
     }
 

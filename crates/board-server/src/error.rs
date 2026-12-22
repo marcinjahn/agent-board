@@ -16,6 +16,9 @@ pub(crate) enum Error {
     /// A request the board turns down, with the reply it is given.
     #[error("{message}")]
     Rejected { status: StatusCode, message: String },
+    /// A request by name for a starting session that has registered since, as the session `sid`.
+    #[error("this session has registered")]
+    Registered { sid: String },
     #[error(transparent)]
     Load(#[from] LoadError),
     #[error(transparent)]
@@ -71,6 +74,7 @@ impl Error {
     pub fn reply(&self) -> Option<(StatusCode, String)> {
         match self {
             Self::Rejected { status, message } => Some((*status, message.clone())),
+            Self::Registered { .. } => Some((StatusCode::CONFLICT, self.to_string())),
             Self::Load(LoadError::NoBoard { .. }) | Self::NoSuchItem(_) => {
                 Some((StatusCode::NOT_FOUND, self.to_string()))
             }
@@ -98,6 +102,14 @@ impl Error {
     pub fn output(&self) -> Option<&str> {
         match self {
             Self::Start(failure) => failure.output(),
+            _ => None,
+        }
+    }
+
+    /// The session to ask for instead, answered next to the message.
+    pub fn sid(&self) -> Option<&str> {
+        match self {
+            Self::Registered { sid } => Some(sid),
             _ => None,
         }
     }

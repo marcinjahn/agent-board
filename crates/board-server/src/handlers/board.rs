@@ -56,131 +56,12 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-    use std::fs::{self, File};
-    use std::time::Duration;
-
-    use board_core::board::Link;
-    use board_core::config::{Config, StartSettings};
-    use board_core::listen::ListenAddresses;
-    use board_session_host::Size;
-    use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
-    use board_session_host::socket_dir::SessionName;
-    use tokio::net::UnixListener;
-    use tokio::task::JoinHandle;
-    use tokio_util::sync::CancellationToken;
-
     use super::*;
-    use crate::handlers::new_board;
-    use crate::name_check::NameCheckSettings;
-    use crate::starting::{HostIdentity, RememberedStart};
-
-    const IDENTITY: HostIdentity = HostIdentity {
-        session_host_pid: 4240,
-        program_pid: 4242,
-    };
-
-    struct Fixture {
-        _state: tempfile::TempDir,
-        sockets: tempfile::TempDir,
-        app: Arc<AppState>,
-    }
-
-    fn fixture() -> Fixture {
-        let state = tempfile::tempdir().unwrap();
-        let sockets = tempfile::tempdir().unwrap();
-        let config = Config {
-            state_dir: state.path().to_owned(),
-            port: 7433,
-            projects_dir: state.path().join("projects"),
-            deploy_owners: BTreeSet::new(),
-            redeliver_after: Duration::from_secs(300),
-            unwatched_after: Duration::from_secs(60),
-            remind_after: None,
-            listen: ListenAddresses::default(),
-            control_sockets: Some(sockets.path().to_owned()),
-            search_path: None,
-            start: StartSettings::defaults(None),
-        };
-        let app = Arc::new(AppState::new(
-            config,
-            CancellationToken::new(),
-            NameCheckSettings::default(),
-        ));
-        Fixture {
-            _state: state,
-            sockets,
-            app,
-        }
-    }
-
-    fn app_name() -> SessionName {
-        "app".parse().unwrap()
-    }
-
-    impl Fixture {
-        fn remember_app(&self) {
-            self.app.starting.remember(
-                app_name(),
-                RememberedStart {
-                    identity: IDENTITY,
-                    location: SessionLocation::Cage,
-                    directory: "/work/app".to_owned(),
-                },
-            );
-        }
-
-        /// Stands in for the session host of `app` that was started, answering every listing.
-        fn serve_app(&self) -> JoinHandle<()> {
-            let directory = SocketDirectory::new(self.sockets.path().to_owned());
-            let listener = UnixListener::bind(directory.socket_path(&app_name())).unwrap();
-            tokio::spawn(async move {
-                loop {
-                    let (mut stream, _) = listener.accept().await.unwrap();
-                    protocol::accept(&mut stream, &Hello::new(Role::SessionHost))
-                        .await
-                        .unwrap();
-                    let info = SessionInfo {
-                        name: "app".to_owned(),
-                        location: SessionLocation::Cage,
-                        directory: "/work/app".to_owned(),
-                        program_pid: IDENTITY.program_pid,
-                        session_host_pids: vec![IDENTITY.session_host_pid, 1],
-                        size: Size { cols: 80, rows: 24 },
-                        viewers: Vec::new(),
-                        size_owner: None,
-                    };
-                    protocol::write_message(&mut stream, &Message::SessionInfo(info))
-                        .await
-                        .unwrap();
-                }
-            })
-        }
-
-        fn link_board_to_app(&self, sid: &str) {
-            let mut board = new_board();
-            board.set_link(&Link {
-                name: "app".to_owned(),
-                program_pid: IDENTITY.program_pid,
-                location: "cage".to_owned(),
-                cwd: "/work/app".to_owned(),
-            });
-            self.app.lock().store().save(sid, &board).unwrap();
-        }
-
-        /// Holds the lifeline of `sid` for as long as the returned file is kept.
-        fn hold_lifeline(&self, sid: &str) -> File {
-            let lifeline = self.app.lock().store().lifeline_file(sid);
-            fs::create_dir_all(lifeline.parent().unwrap()).unwrap();
-            let held = File::create(&lifeline).unwrap();
-            held.lock().unwrap();
-            held
-        }
-    }
+    use crate::starting_fixture::{Fixture, app_name};
 
     #[tokio::test]
     async fn with_no_start_remembered_nothing_is_starting() {
-        let fixture = fixture();
+        let fixture = Fixture::new();
 
         let board = get(Arc::clone(&fixture.app)).await.unwrap();
 
@@ -189,7 +70,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_starting_session_is_listed_with_its_name_location_and_directory() {
-        let fixture = fixture();
+        let fixture = Fixture::new();
         fixture.remember_app();
         let host = fixture.serve_app();
 
@@ -205,7 +86,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_start_a_live_session_is_linked_to_is_not_starting_and_stays_remembered() {
-        let fixture = fixture();
+        let fixture = Fixture::new();
         fixture.remember_app();
         let host = fixture.serve_app();
         fixture.link_board_to_app("s");
@@ -221,7 +102,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_linked_without_a_lifeline_leaves_the_start_starting() {
-        let fixture = fixture();
+        let fixture = Fixture::new();
         fixture.remember_app();
         let host = fixture.serve_app();
         fixture.link_board_to_app("s");
@@ -234,7 +115,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_start_whose_session_host_is_gone_is_forgotten() {
-        let fixture = fixture();
+        let fixture = Fixture::new();
         fixture.remember_app();
 
         let board = get(Arc::clone(&fixture.app)).await.unwrap();

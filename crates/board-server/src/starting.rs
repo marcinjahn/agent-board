@@ -6,7 +6,7 @@
 //! Nothing is written to the state directory: a restart forgets every start.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use board_session_host::client::ClientError;
@@ -15,7 +15,9 @@ use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use futures_util::future::join_all;
 use serde::Serialize;
 
+use crate::error::Error;
 use crate::session_hosts;
+use crate::state::AppState;
 
 /// How long a remembered start's session host has to send its session information.
 const ASK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -101,10 +103,24 @@ impl StartingSessions {
             .await
     }
 
-    /// Asks as [`Self::ask`] does, with `ask` for the question to one session host. A start whose
-    /// session host is gone, or answers with another identity, is forgotten; one whose session
-    /// host does not answer in time or answers what cannot be read is kept, and is not answering
-    /// this time.
+    /// Asks the session host of the start of `name` alone, as [`Self::ask`] asks all of them, and
+    /// returns the identity that answered. `None` when no start of that name is remembered or its
+    /// session host is not answering.
+    async fn ask_one(&self, sockets: &SocketDirectory, name: &SessionName) -> Option<HostIdentity> {
+        let identity = self.remembered().get(name)?.identity;
+        self.answers(name, identity, session_hosts::session_info(sockets, name))
+            .await
+            .then_some(identity)
+    }
+
+    /// Whether the start of `name` with this identity is still remembered.
+    fn remembers(&self, name: &SessionName, identity: HostIdentity) -> bool {
+        self.remembered()
+            .get(name)
+            .is_some_and(|start| start.identity == identity)
+    }
+
+    /// Asks as [`Self::ask`] does, with `ask` for the question to one session host.
     async fn ask_with<Asked>(&self, ask: impl Fn(SessionName) -> Asked) -> Answering
     where
         Asked: Future<Output = Result<SessionInfo, ClientError>>,
@@ -114,30 +130,40 @@ impl StartingSessions {
             .iter()
             .map(|(name, start)| (name.clone(), start.identity))
             .collect();
-        let replies = join_all(asked.into_iter().map(|(name, identity)| {
-            let reply = tokio::time::timeout(ASK_TIMEOUT, ask(name.clone()));
+        let answers = join_all(asked.into_iter().map(|(name, identity)| {
+            let reply = ask(name.clone());
             async move {
-                let reply = reply.await.unwrap_or(Err(ClientError::Timeout));
-                (name, identity, reply)
+                let answers = self.answers(&name, identity, reply).await;
+                answers.then_some((name, identity))
             }
         }))
         .await;
-        let mut answering = BTreeMap::new();
-        for (name, identity, reply) in replies {
-            match reply {
-                Ok(info) if HostIdentity::of(&info) == Some(identity) => {
-                    answering.insert(name, identity);
-                }
-                Ok(_) | Err(ClientError::NoSuchSession(_)) => {
-                    tracing::debug!("session {name} is no longer the one the board started");
-                    self.forget(&name, identity);
-                }
-                Err(error) => {
-                    tracing::debug!("the session host of started session {name}: {error}");
-                }
+        Answering(answers.into_iter().flatten().collect())
+    }
+
+    /// Whether `reply`, from the session host asked for the start of `name`, comes within
+    /// [`ASK_TIMEOUT`] and announces the remembered `identity`. A start whose session host is
+    /// gone, or answers with another identity, is forgotten; one whose session host does not
+    /// answer in time or answers what cannot be read is kept, and is not answering this time.
+    async fn answers(
+        &self,
+        name: &SessionName,
+        identity: HostIdentity,
+        reply: impl Future<Output = Result<SessionInfo, ClientError>>,
+    ) -> bool {
+        let reply = tokio::time::timeout(ASK_TIMEOUT, reply).await;
+        match reply.unwrap_or(Err(ClientError::Timeout)) {
+            Ok(info) if HostIdentity::of(&info) == Some(identity) => true,
+            Ok(_) | Err(ClientError::NoSuchSession(_)) => {
+                tracing::debug!("session {name} is no longer the one the board started");
+                self.forget(name, identity);
+                false
+            }
+            Err(error) => {
+                tracing::debug!("the session host of started session {name}: {error}");
+                false
             }
         }
-        Answering(answering)
     }
 
     /// The starting sessions among `answering`, sorted by name: those still remembered with the
@@ -182,6 +208,59 @@ impl StartingSessions {
     }
 }
 
+/// A starting session, as a request by its name reaches it.
+#[derive(Debug, Clone)]
+pub(crate) struct StartingSession {
+    pub name: SessionName,
+    pub identity: HostIdentity,
+    /// The control-socket directory the session host listens in.
+    pub directory: SocketDirectory,
+}
+
+/// What a request by a session host's name finds.
+#[derive(Debug)]
+pub(crate) enum Standing {
+    Starting(StartingSession),
+    /// The live session `sid` is linked to the session host of that name.
+    Registered {
+        sid: String,
+    },
+    /// Neither: nothing can be asked of this name.
+    Unknown,
+}
+
+/// Where the session host `name` stands. It is asked first, before the board-write lock is taken,
+/// which is released before this returns.
+///
+/// # Errors
+///
+/// Returns an error when the boards cannot be read.
+pub(crate) async fn resolve(app: &Arc<AppState>, name: &SessionName) -> Result<Standing, Error> {
+    let directory = app.config.control_sockets.clone().map(SocketDirectory::new);
+    let candidate = match directory {
+        Some(directory) => {
+            let identity = app.starting.ask_one(&directory, name).await;
+            identity.map(|identity| StartingSession {
+                name: name.clone(),
+                identity,
+                directory,
+            })
+        }
+        None => None,
+    };
+    let name = name.clone();
+    app.with_lock(move |locked| {
+        if let Some(session) = locked.linked_session(&name)? {
+            return Ok(Standing::Registered { sid: session.sid });
+        }
+        let starting = &locked.app().starting;
+        Ok(candidate
+            .filter(|session| starting.remembers(&session.name, session.identity))
+            .map_or(Standing::Unknown, Standing::Starting))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -192,6 +271,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::starting_fixture::{Fixture, IDENTITY};
 
     fn name(text: &str) -> SessionName {
         text.parse().unwrap()
@@ -451,5 +531,86 @@ mod tests {
             serde_json::to_value(listed(&starting, &answering)).unwrap(),
             json!([{"name": "app", "location": "cage", "directory": "/work/app"}])
         );
+    }
+
+    #[tokio::test]
+    async fn a_start_whose_session_host_answers_resolves_to_a_starting_session() {
+        let fixture = Fixture::new();
+        fixture.remember_app();
+        let host = fixture.serve_app();
+
+        let standing = resolve(&fixture.app, &name("app")).await.unwrap();
+
+        let Standing::Starting(session) = standing else {
+            panic!("{standing:?}");
+        };
+        assert_eq!(session.name, name("app"));
+        assert_eq!(session.identity, IDENTITY);
+        assert_eq!(session.directory.path(), fixture.sockets.path());
+        host.abort();
+    }
+
+    #[tokio::test]
+    async fn a_start_linked_without_a_lifeline_resolves_to_a_starting_session() {
+        let fixture = Fixture::new();
+        fixture.remember_app();
+        let host = fixture.serve_app();
+        fixture.link_board_to_app("s");
+
+        let standing = resolve(&fixture.app, &name("app")).await.unwrap();
+
+        assert!(matches!(standing, Standing::Starting(_)), "{standing:?}");
+        host.abort();
+    }
+
+    #[tokio::test]
+    async fn a_name_a_live_session_is_linked_to_resolves_to_its_sid() {
+        let fixture = Fixture::new();
+        fixture.remember_app();
+        let host = fixture.serve_app();
+        fixture.link_board_to_app("s");
+        let _lifeline = fixture.hold_lifeline("s");
+
+        let standing = resolve(&fixture.app, &name("app")).await.unwrap();
+
+        assert!(
+            matches!(&standing, Standing::Registered { sid } if sid == "s"),
+            "{standing:?}"
+        );
+        host.abort();
+    }
+
+    #[tokio::test]
+    async fn a_session_host_the_board_did_not_start_is_unknown() {
+        let fixture = Fixture::new();
+        let host = fixture.serve_app();
+
+        let standing = resolve(&fixture.app, &name("app")).await.unwrap();
+
+        assert!(matches!(standing, Standing::Unknown), "{standing:?}");
+        host.abort();
+    }
+
+    #[tokio::test]
+    async fn a_start_whose_name_another_session_host_took_is_unknown_and_forgotten() {
+        let fixture = Fixture::new();
+        let another = HostIdentity {
+            program_pid: IDENTITY.program_pid + 1,
+            ..IDENTITY
+        };
+        fixture.app.starting.remember(
+            name("app"),
+            RememberedStart {
+                identity: another,
+                ..started(SessionLocation::Cage, "/work/app")
+            },
+        );
+        let host = fixture.serve_app();
+
+        let standing = resolve(&fixture.app, &name("app")).await.unwrap();
+
+        assert!(matches!(standing, Standing::Unknown), "{standing:?}");
+        assert!(!is_remembered(&fixture.app.starting, "app"));
+        host.abort();
     }
 }

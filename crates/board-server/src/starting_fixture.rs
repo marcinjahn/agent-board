@@ -1,0 +1,126 @@
+//! What the unit tests of requests about starting sessions run against.
+
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::sync::Arc;
+use std::time::Duration;
+
+use board_core::board::Link;
+use board_core::config::{Config, StartSettings};
+use board_core::listen::ListenAddresses;
+use board_session_host::Size;
+use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::socket_dir::{SessionName, SocketDirectory};
+use tokio::net::UnixListener;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+use crate::handlers::new_board;
+use crate::name_check::NameCheckSettings;
+use crate::starting::{HostIdentity, RememberedStart};
+use crate::state::AppState;
+
+/// The identity of the session host of `app`.
+pub(crate) const IDENTITY: HostIdentity = HostIdentity {
+    session_host_pid: 4240,
+    program_pid: 4242,
+};
+
+/// A board server's state with directories of its own, and a session host named `app`.
+pub(crate) struct Fixture {
+    _state: tempfile::TempDir,
+    pub sockets: tempfile::TempDir,
+    pub app: Arc<AppState>,
+}
+
+pub(crate) fn app_name() -> SessionName {
+    "app".parse().unwrap()
+}
+
+impl Fixture {
+    pub fn new() -> Self {
+        let state = tempfile::tempdir().unwrap();
+        let sockets = tempfile::tempdir().unwrap();
+        let config = Config {
+            state_dir: state.path().to_owned(),
+            port: 7433,
+            projects_dir: state.path().join("projects"),
+            deploy_owners: BTreeSet::new(),
+            redeliver_after: Duration::from_secs(300),
+            unwatched_after: Duration::from_secs(60),
+            remind_after: None,
+            listen: ListenAddresses::default(),
+            control_sockets: Some(sockets.path().to_owned()),
+            search_path: None,
+            start: StartSettings::defaults(None),
+        };
+        let app = Arc::new(AppState::new(
+            config,
+            CancellationToken::new(),
+            NameCheckSettings::default(),
+        ));
+        Self {
+            _state: state,
+            sockets,
+            app,
+        }
+    }
+
+    pub fn remember_app(&self) {
+        self.app.starting.remember(
+            app_name(),
+            RememberedStart {
+                identity: IDENTITY,
+                location: SessionLocation::Cage,
+                directory: "/work/app".to_owned(),
+            },
+        );
+    }
+
+    /// Stands in for the session host of `app` that was started, answering every listing.
+    pub fn serve_app(&self) -> JoinHandle<()> {
+        let directory = SocketDirectory::new(self.sockets.path().to_owned());
+        let listener = UnixListener::bind(directory.socket_path(&app_name())).unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                protocol::accept(&mut stream, &Hello::new(Role::SessionHost))
+                    .await
+                    .unwrap();
+                let info = SessionInfo {
+                    name: "app".to_owned(),
+                    location: SessionLocation::Cage,
+                    directory: "/work/app".to_owned(),
+                    program_pid: IDENTITY.program_pid,
+                    session_host_pids: vec![IDENTITY.session_host_pid, 1],
+                    size: Size { cols: 80, rows: 24 },
+                    viewers: Vec::new(),
+                    size_owner: None,
+                };
+                protocol::write_message(&mut stream, &Message::SessionInfo(info))
+                    .await
+                    .unwrap();
+            }
+        })
+    }
+
+    pub fn link_board_to_app(&self, sid: &str) {
+        let mut board = new_board();
+        board.set_link(&Link {
+            name: "app".to_owned(),
+            program_pid: IDENTITY.program_pid,
+            location: "cage".to_owned(),
+            cwd: "/work/app".to_owned(),
+        });
+        self.app.lock().store().save(sid, &board).unwrap();
+    }
+
+    /// Holds the lifeline of `sid` for as long as the returned file is kept.
+    pub fn hold_lifeline(&self, sid: &str) -> File {
+        let lifeline = self.app.lock().store().lifeline_file(sid);
+        fs::create_dir_all(lifeline.parent().unwrap()).unwrap();
+        let held = File::create(&lifeline).unwrap();
+        held.lock().unwrap();
+        held
+    }
+}

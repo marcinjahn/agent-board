@@ -8,4 +8,4 @@ mod outbox;
 mod queue;
 mod relay;
 
-pub(crate) use endpoint::open;
+pub(crate) use endpoint::{open, open_by_name};

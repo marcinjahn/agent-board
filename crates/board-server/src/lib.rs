@@ -17,6 +17,8 @@ mod routes;
 mod session_hosts;
 mod start;
 mod starting;
+#[cfg(test)]
+mod starting_fixture;
 mod state;
 mod terminal;
 mod titles;

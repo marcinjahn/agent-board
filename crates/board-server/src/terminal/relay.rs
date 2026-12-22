@@ -31,6 +31,7 @@ use super::frames::{PageFrame, ServerFrame};
 use super::outbox::{Outbox, SizeRequest};
 use super::queue::{Outgoing, PAGE_QUEUE_BYTES, PageQueue, Pushed};
 use crate::pipeline::remote_text;
+use crate::starting::HostIdentity;
 use crate::state::AppState;
 
 /// How often the page is sent a WebSocket Ping and an `alive` frame. At most a third of how long
@@ -54,12 +55,16 @@ const HOST_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// The session a page's terminal shows.
 #[derive(Debug, Clone)]
 pub(crate) struct Target {
-    /// The session's id, as the event log names it.
-    pub session: String,
+    /// The session's id, as the event log names it; `None` when the page opened the terminal by
+    /// the session host's name.
+    pub session: Option<String>,
     /// The session host's name.
     pub name: SessionName,
     /// Where the session host is looked for again.
     pub directory: SocketDirectory,
+    /// The only session host to join, when it matters which one has the name: another one under
+    /// the same name is treated as if there were none.
+    pub identity: Option<HostIdentity>,
 }
 
 /// Relays `socket` to the session host `host` was opened to, whose handshake is done, until
@@ -521,25 +526,26 @@ async fn join_or_look_again(
     queue: PageQueue,
     settings: Settings,
 ) -> Option<Joined> {
-    match join(connection, queue.clone()).await {
-        Some(joined) => Some(joined),
-        None => look_again(target, queue, settings).await,
+    match join(connection, target.identity, queue.clone()).await {
+        Ok(joined) => Some(joined),
+        Err(NotJoined::AnotherSessionHost) => None,
+        Err(NotJoined::Failed) => look_again(target, queue, settings).await,
     }
 }
 
 /// Opens new connections to the session host and joins on the first that works, giving up once
-/// the session host is gone or after the attempts the settings allow.
+/// the session host is gone, another one has its name, or after the attempts the settings allow.
 async fn look_again(target: Arc<Target>, queue: PageQueue, settings: Settings) -> Option<Joined> {
     for attempt in 0..settings.lookup_attempts {
         if attempt > 0 {
             tokio::time::sleep(settings.lookup_interval).await;
         }
         match client::connect(&target.directory, &target.name, Role::Server).await {
-            Ok(connection) => {
-                if let Some(joined) = join(connection, queue.clone()).await {
-                    return Some(joined);
-                }
-            }
+            Ok(connection) => match join(connection, target.identity, queue.clone()).await {
+                Ok(joined) => return Some(joined),
+                Err(NotJoined::AnotherSessionHost) => return None,
+                Err(NotJoined::Failed) => {}
+            },
             Err(ClientError::NoSuchSession(_)) => return None,
             Err(error) => tracing::debug!("cannot reach session {}: {error}", target.name),
         }
@@ -547,21 +553,39 @@ async fn look_again(target: Arc<Target>, queue: PageQueue, settings: Settings) -
     None
 }
 
+/// Why a connection to a session host was not joined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotJoined {
+    /// The session host is not the expected one, so the expected one is gone.
+    AnotherSessionHost,
+    /// The session host did not describe the session or could not be written to, or the page
+    /// takes nothing more.
+    Failed,
+}
+
 /// Joins as a browser viewer on `connection`: the session host's first message describes the
 /// session, and once joined it sends the size, the snapshot and whether this viewer is the
-/// responder, so the page is told to reset before that.
-async fn join(connection: Connection, queue: PageQueue) -> Option<Joined> {
+/// responder, so the page is told to reset before that. With an `expected` identity, a session
+/// host that announces another one is left before the page is told or sends it anything.
+async fn join(
+    connection: Connection,
+    expected: Option<HostIdentity>,
+    queue: PageQueue,
+) -> Result<Joined, NotJoined> {
     let (mut reader, mut writer) = connection.stream.into_split();
-    let Ok(Some(Message::SessionInfo(_))) = protocol::read_message(&mut reader).await else {
-        return None;
+    let Ok(Some(Message::SessionInfo(info))) = protocol::read_message(&mut reader).await else {
+        return Err(NotJoined::Failed);
     };
+    if expected.is_some() && HostIdentity::of(&info) != expected {
+        return Err(NotJoined::AnotherSessionHost);
+    }
     if queue.push(Outgoing::Frame(ServerFrame::Reset)) != Pushed::Queued {
-        return None;
+        return Err(NotJoined::Failed);
     }
     protocol::write_message(&mut writer, &Message::Join)
         .await
-        .ok()?;
-    Some(Joined {
+        .map_err(|_| NotJoined::Failed)?;
+    Ok(Joined {
         writer: HostWriter::spawn(writer),
         reader: tokio::spawn(read_host(reader, queue)),
     })
@@ -744,17 +768,18 @@ impl TerminalEvents {
     }
 }
 
-/// The session's id, the session host's name, the page's address, when it is known, and the
-/// number of the page connection.
+/// The session's id, unless the page opened the terminal by name, the session host's name, the
+/// page's address, when it is known, and the number of the page connection.
 fn identity_fields(
     target: &Target,
     remote: Option<IpAddr>,
     connection: u64,
 ) -> Vec<(&'static str, Value)> {
-    let mut fields = vec![
-        ("session", target.session.as_str().into()),
-        ("name", target.name.as_str().into()),
-    ];
+    let mut fields = Vec::new();
+    if let Some(session) = &target.session {
+        fields.push(("session", session.as_str().into()));
+    }
+    fields.push(("name", target.name.as_str().into()));
     if let Some(remote) = remote {
         fields.push(("remote", remote_text(remote).into()));
     }
@@ -797,8 +822,9 @@ mod tests {
 
     use board_core::config::{Config, StartSettings};
     use board_core::listen::ListenAddresses;
-    use board_session_host::protocol::{SessionInfo, SessionLocation};
-    use tokio::net::UnixStream;
+    use board_session_host::protocol::{Hello, SessionInfo, SessionLocation};
+    use futures_util::FutureExt;
+    use tokio::net::{UnixListener, UnixStream};
     use tokio::sync::mpsc;
     use tokio::time::timeout;
     use tokio_util::sync::PollSender;
@@ -975,6 +1001,18 @@ mod tests {
         (connection, theirs)
     }
 
+    /// The identity `session_info` announces.
+    const IDENTITY: HostIdentity = HostIdentity {
+        session_host_pid: 4240,
+        program_pid: 4242,
+    };
+
+    /// The identity of a later session host under the same name.
+    const ANOTHER_IDENTITY: HostIdentity = HostIdentity {
+        session_host_pid: 5240,
+        program_pid: 5242,
+    };
+
     fn session_info() -> Message {
         Message::SessionInfo(SessionInfo {
             name: "work".to_owned(),
@@ -1006,7 +1044,7 @@ mod tests {
     async fn joined(queue: &PageQueue) -> (Joined, UnixStream) {
         let (connection, mut host) = connection();
         send(&mut host, session_info()).await;
-        let joined = timeout(SOON, join(connection, queue.clone()))
+        let joined = timeout(SOON, join(connection, None, queue.clone()))
             .await
             .unwrap()
             .unwrap();
@@ -1044,11 +1082,45 @@ mod tests {
         let (connection, mut host) = connection();
         send(&mut host, Message::Output(b"x".to_vec())).await;
 
-        let joined = timeout(SOON, join(connection, queue.clone()))
+        let joined = timeout(SOON, join(connection, None, queue.clone()))
             .await
             .unwrap();
 
-        assert!(joined.is_none());
+        assert_eq!(joined.err(), Some(NotJoined::Failed));
+    }
+
+    #[tokio::test]
+    async fn the_expected_session_host_is_joined() {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (connection, mut host) = connection();
+        send(&mut host, session_info()).await;
+
+        let joined = timeout(SOON, join(connection, Some(IDENTITY), queue.clone()))
+            .await
+            .unwrap();
+
+        assert!(joined.is_ok());
+        assert_eq!(received(&mut host).await, Some(Message::Join));
+        assert_eq!(queued(&queue).await, Outgoing::Frame(ServerFrame::Reset));
+    }
+
+    #[tokio::test]
+    async fn another_session_host_than_the_expected_one_is_left_without_joining() {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (connection, mut host) = connection();
+        send(&mut host, session_info()).await;
+
+        let joined = timeout(
+            SOON,
+            join(connection, Some(ANOTHER_IDENTITY), queue.clone()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(joined.err(), Some(NotJoined::AnotherSessionHost));
+        assert_eq!(received(&mut host).await, None);
+        queue.close();
+        assert_eq!(timeout(SOON, queue.next()).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -1266,7 +1338,7 @@ mod tests {
     async fn a_size_request_sent_while_joining_is_passed_on_after_the_join() {
         let queue = PageQueue::new(PAGE_QUEUE_BYTES);
         let (connection, mut session_host) = connection();
-        let mut host = Host::joining(join(connection, queue.clone()));
+        let mut host = Host::joining(join(connection, None, queue.clone()).map(Result::ok));
 
         host.pass_on(PageRequest::Fit(SIZE));
         host.pass_on(PageRequest::Input(b"dropped".to_vec()));
@@ -1305,7 +1377,7 @@ mod tests {
             Change::Departed(Departure::Lost)
         ));
         let (connection, mut session_host) = connection();
-        host.join_again(join(connection, queue.clone()));
+        host.join_again(join(connection, None, queue.clone()).map(Result::ok));
         send(&mut session_host, session_info()).await;
 
         assert!(matches!(
@@ -1478,11 +1550,12 @@ mod tests {
     /// Runs a relay between `page` and `host` on its own task, which ends with the relay.
     fn spawn_relay(
         app: Arc<AppState>,
+        target: Target,
         settings: Settings,
         page: StandInPage,
         host: Connection,
     ) -> JoinHandle<()> {
-        tokio::spawn(Relay::new(app, target(), None, 1, settings).run(page, host))
+        tokio::spawn(Relay::new(app, target, None, 1, settings).run(page, host))
     }
 
     #[tokio::test]
@@ -1498,7 +1571,7 @@ mod tests {
         let (connection, mut host) = connection();
         send(&mut host, session_info()).await;
 
-        let relay = spawn_relay(app, settings, page, connection);
+        let relay = spawn_relay(app, target(), settings, page, connection);
 
         assert_eq!(received(&mut host).await, Some(Message::Join));
         page_handle
@@ -1522,6 +1595,82 @@ mod tests {
 
         timeout(SOON, relay).await.unwrap().unwrap();
         assert_eq!(received(&mut host).await, None);
+    }
+
+    /// Settings under which a second look for a session host never comes within a test.
+    fn without_second_look() -> Settings {
+        Settings {
+            lookup_interval: Duration::from_secs(3600),
+            ..Settings::default()
+        }
+    }
+
+    /// Checks that the page is told the session ended, without an exit code, and is then closed
+    /// normally.
+    async fn assert_ended_without_exit_code(page: &mut PageHandle) {
+        page.take_until(&ws::Message::Text(r#"{"type":"ended"}"#.into()))
+            .await;
+        assert!(matches!(
+            page.take().await,
+            Some(ws::Message::Close(Some(CloseFrame {
+                code: close_code::NORMAL,
+                ..
+            })))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_page_by_name_that_meets_another_session_host_is_told_the_session_ended() {
+        let (_state, app) = app();
+        let (page, mut page_handle) = StandInPage::new(4);
+        let (connection, mut host) = connection();
+        send(&mut host, session_info()).await;
+        let target = Target {
+            identity: Some(ANOTHER_IDENTITY),
+            ..target_by_name()
+        };
+
+        let relay = spawn_relay(app, target, without_second_look(), page, connection);
+
+        assert_ended_without_exit_code(&mut page_handle).await;
+        assert_eq!(received(&mut host).await, None);
+        timeout(SOON, relay).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_page_by_name_does_not_move_to_a_later_session_host_of_the_same_name() {
+        let runtime_dir = tempfile::tempdir().unwrap();
+        let directory = SocketDirectory::new(runtime_dir.path().to_owned());
+        let (_state, app) = app();
+        let (page, mut page_handle) = StandInPage::new(4);
+        let (connection, mut host) = connection();
+        let target = Target {
+            directory: directory.clone(),
+            ..target_by_name()
+        };
+        let later = UnixListener::bind(directory.socket_path(&target.name)).unwrap();
+        send(&mut host, session_info()).await;
+        let relay = spawn_relay(app, target, without_second_look(), page, connection);
+        assert_eq!(received(&mut host).await, Some(Message::Join));
+
+        drop(host);
+        let (mut later_host, _) = timeout(SOON, later.accept()).await.unwrap().unwrap();
+        protocol::accept(&mut later_host, &Hello::new(Role::SessionHost))
+            .await
+            .unwrap();
+        let Message::SessionInfo(info) = session_info() else {
+            unreachable!("the session information is one");
+        };
+        let info = SessionInfo {
+            program_pid: ANOTHER_IDENTITY.program_pid,
+            session_host_pids: vec![ANOTHER_IDENTITY.session_host_pid, 1],
+            ..info
+        };
+        send(&mut later_host, Message::SessionInfo(info)).await;
+
+        assert_ended_without_exit_code(&mut page_handle).await;
+        assert_eq!(received(&mut later_host).await, None);
+        timeout(SOON, relay).await.unwrap().unwrap();
     }
 
     const KEEPALIVE: Duration = Duration::from_millis(100);
@@ -1550,7 +1699,7 @@ mod tests {
         let (page, page_handle) = StandInPage::new(page_capacity);
         let (connection, mut host) = connection();
         send(&mut host, session_info()).await;
-        let relay = spawn_relay(app, settings, page, connection);
+        let relay = spawn_relay(app, target(), settings, page, connection);
         assert_eq!(received(&mut host).await, Some(Message::Join));
         Running {
             _state: state,
@@ -1724,10 +1873,32 @@ mod tests {
 
     fn target() -> Target {
         Target {
-            session: "a1b2".into(),
+            session: Some("a1b2".into()),
             name: "work".parse().unwrap(),
             directory: SocketDirectory::new("/nonexistent".into()),
+            identity: None,
         }
+    }
+
+    fn target_by_name() -> Target {
+        Target {
+            session: None,
+            identity: Some(IDENTITY),
+            ..target()
+        }
+    }
+
+    #[test]
+    fn entries_of_a_page_by_name_hold_the_name_and_no_session() {
+        let fields = identity_fields(&target_by_name(), None, 7);
+
+        assert_eq!(
+            fields,
+            [
+                ("name", Value::from("work")),
+                ("connection", Value::from(7)),
+            ]
+        );
     }
 
     #[test]

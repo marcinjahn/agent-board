@@ -16,6 +16,7 @@ use crate::handlers;
 use crate::state::{AppState, Locked};
 use board_core::board::Fields;
 use board_core::id::is_valid_id;
+use board_session_host::socket_dir::SessionName;
 
 /// A session or item id, as [`is_valid_id`] defines it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +198,22 @@ pub(crate) fn terminal_session(method: &Method, path: &str) -> Option<Id> {
     }
 }
 
+/// The session host whose terminal `GET /api/start/<name>/terminal` opens, matched as
+/// [`terminal_session`] matches its path. `None` for any other request, and for an invalid name.
+pub(crate) fn starting_terminal(method: &Method, path: &str) -> Option<SessionName> {
+    if method != Method::GET {
+        return None;
+    }
+    match path
+        .strip_prefix("/api/start/")?
+        .split('/')
+        .collect::<Vec<_>>()[..]
+    {
+        [name, "terminal"] => name.parse().ok(),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,6 +288,32 @@ mod tests {
             (Method::GET, "/API/sessions/s/terminal"),
         ] {
             assert_eq!(terminal_session(&method, path), None, "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn the_terminal_of_a_starting_session_is_a_get_with_a_valid_name_and_no_route() {
+        assert_eq!(
+            starting_terminal(&Method::GET, "/api/start/app.1/terminal"),
+            Some("app.1".parse().unwrap())
+        );
+        assert_eq!(parse(&Method::GET, "/api/start/app.1/terminal"), None);
+        let too_long = format!("/api/start/{}/terminal", "a".repeat(65));
+        for (method, path) in [
+            (Method::POST, "/api/start/app/terminal"),
+            (Method::PATCH, "/api/start/app/terminal"),
+            (Method::GET, "/api/start/two%20words/terminal"),
+            (Method::GET, "/api/start/../terminal"),
+            (Method::GET, "/api/start//terminal"),
+            (Method::GET, too_long.as_str()),
+            (Method::GET, "/api/start/app/terminal/"),
+            (Method::GET, "/api/start/app/terminal/x"),
+            (Method::GET, "/api/start/app/extra"),
+            (Method::GET, "/api/start/app"),
+            (Method::GET, "/api/start/terminal"),
+            (Method::GET, "/api/sessions/app/terminal"),
+        ] {
+            assert_eq!(starting_terminal(&method, path), None, "{method} {path}");
         }
     }
 

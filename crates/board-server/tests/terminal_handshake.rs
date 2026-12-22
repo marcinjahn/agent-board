@@ -23,6 +23,7 @@ use tokio_tungstenite::tungstenite::Error as WebSocketError;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 const TERMINAL: &str = "/api/sessions/s/terminal";
+const TERMINAL_BY_NAME: &str = "/api/start/work/terminal";
 const OWN_HOST: &str = "127.0.0.1:47433";
 const OWN_ORIGIN: &str = "http://127.0.0.1:47433";
 const HOST_GUARD_REFUSAL: &str = "open the board at http://127.0.0.1";
@@ -103,6 +104,17 @@ impl Desk {
         host: &str,
         origin: Option<&str>,
     ) -> (StatusCode, String) {
+        let (status, body) = self.refusal_body_of(path, host, origin).await;
+        let error = body["error"].as_str().expect("an error reply").to_owned();
+        (status, error)
+    }
+
+    async fn refusal_body_of(
+        &self,
+        path: &str,
+        host: &str,
+        origin: Option<&str>,
+    ) -> (StatusCode, Value) {
         let address = self.served.address();
         let mut request = format!("ws://{address}{path}")
             .into_client_request()
@@ -119,11 +131,8 @@ impl Desk {
         match client_async(request, stream).await {
             Err(WebSocketError::Http(response)) => {
                 let body = response.body().as_deref().expect("a body");
-                let error = serde_json::from_slice::<Value>(body).expect("a JSON body")["error"]
-                    .as_str()
-                    .expect("an error reply")
-                    .to_owned();
-                (response.status(), error)
+                let body = serde_json::from_slice(body).expect("a JSON body");
+                (response.status(), body)
             }
             Err(error) => panic!("no reply to the upgrade request: {error}"),
             Ok(_) => panic!("the upgrade was accepted"),
@@ -321,6 +330,57 @@ async fn a_session_host_that_does_not_listen_does_not_answer() {
         desk.refusal(OWN_HOST, Some(OWN_ORIGIN)).await,
         (StatusCode::SERVICE_UNAVAILABLE, NO_ANSWER.to_owned())
     );
+}
+
+#[tokio::test]
+async fn the_terminal_of_a_name_that_is_no_starting_session_is_an_unknown_path() {
+    let desk = Desk::new().await;
+    for path in [
+        "/api/start/work/terminal",
+        "/api/start/two%20words/terminal",
+        "/api/start/.work/terminal",
+    ] {
+        assert_eq!(
+            desk.refusal_body_of(path, OWN_HOST, Some(OWN_ORIGIN)).await,
+            (
+                StatusCode::NOT_FOUND,
+                json!({"error": format!("nothing at GET {path}")})
+            ),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_terminal_of_a_name_a_live_session_is_linked_to_is_refused_with_its_sid() {
+    let desk = Desk::new().await;
+    desk.board.write_board("s", &board_with(Some("work")));
+    let _live = desk.live("s");
+    assert_eq!(
+        desk.refusal_body_of(TERMINAL_BY_NAME, OWN_HOST, Some(OWN_ORIGIN))
+            .await,
+        (
+            StatusCode::CONFLICT,
+            json!({"error": "this session has registered", "sid": "s"})
+        )
+    );
+}
+
+#[tokio::test]
+async fn the_terminal_by_name_has_the_host_and_origin_checks_of_the_terminal_by_session() {
+    let desk = Desk::new().await;
+    assert_eq!(
+        desk.refusal_of(TERMINAL_BY_NAME, "evil.example", Some(OWN_ORIGIN))
+            .await,
+        (StatusCode::FORBIDDEN, HOST_GUARD_REFUSAL.to_owned())
+    );
+    for origin in [None, Some("http://evil.example:47433")] {
+        assert_eq!(
+            desk.refusal_of(TERMINAL_BY_NAME, OWN_HOST, origin).await,
+            (StatusCode::FORBIDDEN, ORIGIN_REFUSAL.to_owned()),
+            "{origin:?}"
+        );
+    }
 }
 
 #[tokio::test]
