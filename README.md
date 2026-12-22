@@ -46,7 +46,8 @@ This repository is the `board` skill, and also the server and the tools that bui
   session's control socket to several viewers), `board-desktop` (the desktop the board opens session
   windows on: the umbriel client, running a program with a deadline, the user manager's environment,
   the terminal command and the placement of a window) and `board-cli` (the executable: it builds the
-  one `session-board` binary, with every `sb` subcommand as well as `serve` and `install`).
+  one `session-board` binary, with every `sb` subcommand as well as `serve`, `install` and
+  `cleanup`).
 - `vendor/vt100/`: a patched copy of the `vt100` crate 0.18.1, used through `[patch.crates-io]` in
   `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
   (DECSTBM homes it, and an invalid region is ignored). It is removed once upstream releases the fix
@@ -128,7 +129,8 @@ are available; if they are not, it stops there. Then it does the following:
 1. Checks that `~/.claude/skills/board` is still the unmodified copy of the first version of the
    skill. If it is not, it stops and lists the files that differ.
 2. Moves `~/.claude/skills/board` to `~/.claude/board-skill-backup-<UTC timestamp>`, printing that
-   path, and replaces it with a symlink to the checkout.
+   path, and replaces it with a symlink to the checkout. The backup stays until you delete it (see
+   [Cleaning up](#cleaning-up)).
 3. Points the `relink` and `ended` hooks in `~/.claude/settings.json` at the checkout's
    `bin/session-board`.
 4. Adds a `SessionStart` hook with no matcher to `~/.claude/settings.json` that runs the checkout's
@@ -160,7 +162,8 @@ directory (`~/.claude/session-board`).
 ### The board service
 
 - Status: `systemctl --user status session-board.service`.
-- Logs: `journalctl --user -u session-board.service`.
+- Logs: `journalctl --user -u session-board.service`. A server started by hand with `sb serve` logs
+  to its standard error.
 - Settings go into the environment file `~/.config/session-board/session-board.env`; then run
   `systemctl --user restart session-board.service`.
 - The service restarts by itself after a crash and after `POST /api/shutdown`.
@@ -633,16 +636,19 @@ process, so nothing outside the cage counts; on the host the hook does not apply
 run that creates a tab itself (`sb session`, `/board`) gets a board like any session that is
 not controllable.
 
-When the server starts, besides removing the boards older than the 30 days it keeps, it removes every
-board that is bare (it holds nothing but what a registration report creates), holds no link and is
-not live, together with its lifeline file. A bare board that holds a link is kept, so is a board that
-cannot be read and a board whose lifeline cannot be checked; a failed removal is logged and does not
-stop the start. Removed boards do not come back when an earlier binary is run. A session that was
-wrongly linked at the update gets its link back at its next start event (`/clear`, resuming or
-compacting). Every `session`, `item` and `watch` command and every registration report for a
-controllable session starts a lifeline again, so a session released by mistake comes back by itself.
-The links are kept in the board files, so a server restart does not lose them. A session launched
-before the update that added the hook is linked at its next start event.
+When the server starts, it removes the dead sessions whose board was not changed for 30 days, with
+their registration records and lifeline files (see [Cleaning up](#cleaning-up) for what a dead
+session is). A live session keeps its board however old it is, and so does an old file that cannot
+be read as a session board. The start also removes every board that is bare (it holds nothing but
+what a registration report creates), holds no link and is not live, together with its lifeline file.
+A bare board that holds a link is kept by this, as is a board that cannot be read and a board whose
+lifeline cannot be checked; a failed removal is logged and does not stop the start. Removed boards
+do not come back when an earlier binary is run. A session that was wrongly linked at the update gets
+its link back at its next start event (`/clear`, resuming or compacting). Every `session`, `item`
+and `watch` command and every registration report for a controllable session starts a lifeline
+again, so a session released by mistake comes back by itself. The links are kept in the board files,
+so a server restart does not lose them. A session launched before the update that added the hook is
+linked at its next start event.
 
 Every report is recorded in `events.jsonl` as a `registration` event (see [Security](#security)), so
 you can see afterwards why a session was or was not linked.
@@ -1520,7 +1526,8 @@ end it. Close a stray terminal window by hand.
 
 When a start fails after the desktop was touched, the desktop is returned to how it was, in every
 case above: the workspaces shown, and the window that had the keyboard. Only one session is started
-at a time; the board keeps answering meanwhile. A failed start is logged to `server.log`.
+at a time; the board keeps answering meanwhile. A failed start is written to the server's log (see
+[The board service](#the-board-service)).
 
 ### Settings of starting a session
 
@@ -1560,6 +1567,84 @@ or `DISPLAY` there means a desktop session is reachable.
 `UMBRIEL_SOCKET`, `umbriel`, the terminal's program and everything the window manager runs are looked
 up on that environment's `PATH`; `systemctl` and `systemd-run` are found on the board server's own.
 Every start is also recorded in the event log (see [Security](#security)).
+
+## Cleaning up
+
+`session-board cleanup` removes what the board keeps for sessions that are gone. It lists what it
+would remove, with sizes and a total, and asks before it removes exactly that. Run it on the host; it
+refuses inside a cage, which cannot tell which of the host's sessions are running.
+
+```sh
+session-board cleanup --dry-run          # list only, remove nothing
+session-board cleanup                    # list, ask, remove
+session-board cleanup --older-than 36h   # a lower age than the default of 7 days
+```
+
+`--yes` removes without asking. Without a terminal it is the only way to remove anything.
+
+**Dead sessions.** A session is dead when nobody holds its lifeline, its board's link names no session
+host that is there, and the board server remembers no start of it. A session that is not dead is never
+touched, however old it is. Where this cannot be told (a board or its link cannot be read, the
+lifeline cannot be probed, or there is no telling whether the session host is there), everything of
+the session stays, and the listing names it under "Staying".
+
+**Age.** `--older-than` takes days or hours (`7d`, the default, or `36h`). A session's age is measured
+from the last change of its board file, not from the moment the session ended:
+
+- a session that was not touched for ten days and ended yesterday goes at once;
+- archiving a session or ticking one of its items changes the board, so its age starts again.
+
+Whatever the age asked for, nothing changed within the last 60 seconds goes, as it may be being
+written.
+
+A dead session goes with its board, registration record and lifeline, so its ended tab disappears from
+the board. Leftovers of the same age go too: files and directories of the board that belong to nothing
+any more (the table below).
+
+**With and without the board server.** When the server is running, the command asks it to list and to
+remove (`POST /api/cleanup`). A server older than the command does not know that request: nothing is
+removed, and the command says to restart the service. When the server is not running, the command
+works on the state directory itself and never starts it; while the question is open it holds the state
+directory's lock, so the server cannot start before you answer. Either way it looks at every entry
+again right before removing it. One that came into use since it was listed is kept and reported.
+
+**Exit codes.** 0 when it listed (`--dry-run`), found nothing, was told no, or removed everything it
+could, entries kept because they came into use included. 1 when something could not be removed, when
+it needed `--yes`, or when it could not do its work at all (a cage, a server that is too old, say).
+
+### What the board writes
+
+`<state>` is the state directory (`~/.claude/session-board`), `<runtime>` is
+`$XDG_RUNTIME_DIR/session-board`.
+
+| What                  | Where                                                                               | What bounds it                                                                           | Removed by `cleanup`                                 |
+| --------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Boards                | `<state>/boards/<sid>.json`                                                         | The server's start removes bare ones and those of sessions dead for 30 days.             | Yes, of dead sessions.                               |
+| Registration records  | `<state>/sessions/<sid>.json`                                                       | Writing a new one removes those older than 30 days.                                      | Yes, with a dead session, or when there is no board. |
+| Lifeline files        | `<state>/lifelines/<sid>`                                                           | They go with a board the server removes.                                                 | Yes, with a dead session, or when there is no board. |
+| Watcher directories   | `<state>/watchers/<watcher>/`                                                       | A watcher removes its own when it ends, and a new one those unmarked for over an hour.   | Yes, when unmarked for over an hour.                 |
+| Window layout notes   | `<state>/layouts/<window>.json`                                                     | Closing the board removes its note; writing a note removes those older than 30 days.     | Yes.                                                 |
+| Unfinished writes     | `*.tmp` in `boards`, `sessions` and `layouts`, and `<state>/recent-directories.tmp` | The server's start removes those of boards.                                              | Yes.                                                 |
+| Session host files    | `<runtime>/<name>.sock`, `.lock`, `.error`                                          | A session host removes its own when it ends; the runtime directory is emptied at logout. | Yes, when nothing holds or answers to the name.      |
+| Event log             | `<state>/events.jsonl`, `events.jsonl.1`                                            | Rotated at 4 MiB, with one previous file.                                                | No.                                                  |
+| Recent directories    | `<state>/recent-directories.json`                                                   | The ten most recent.                                                                     | No.                                                  |
+| Server lock           | `<state>/server.lock`                                                               | One empty file.                                                                          | No.                                                  |
+| Settings and the unit | `~/.config/session-board/`, `~/.config/systemd/user/`                               | One file each.                                                                           | No.                                                  |
+| Browser profile       | `~/.local/share/session-board/profiles/`                                            | One profile.                                                                             | No.                                                  |
+| Recordings            | the directory given to `launch --record`                                            | Nothing.                                                                                 | No.                                                  |
+| Skill backups         | `~/.claude/board-skill-backup-<time>/`                                              | `install` makes one only when it replaces a copy of the skill.                           | No, only listed.                                     |
+
+The browser profile is elsewhere with the Zen flatpak (in the flatpak's data directory), with
+`XDG_DATA_HOME` or with `SESSION_BOARD_PROFILES`.
+
+`cleanup` also never removes what is not the board's own: Claude Code's files (its settings and
+transcripts, for example) and the files of other tools. The skill backups are listed with their sizes,
+and you can delete them by hand.
+
+**Running it regularly.** A `systemd` user timer, or a cron job, can call
+`~/code-private/claude-code-board/bin/session-board cleanup --yes`; the board installs nothing of the
+kind, and without a terminal `--yes` is needed. cron sets no `XDG_RUNTIME_DIR`, so a run from it while
+the server is stopped keeps every board that has a link.
 
 ## Updating
 
@@ -1659,6 +1744,11 @@ They can also end any controllable session, host sessions included, with `POST
 terminate and then killed, and for a cage session the container is removed, without anyone being
 asked anything and without any unsaved work being saved. Like every endpoint that writes, it takes
 only JSON and goes through the `Host` header check, which keep web pages out and nothing else.
+
+`POST /api/cleanup` (see [Cleaning up](#cleaning-up)) lists and removes what the board keeps for dead
+sessions and its leftovers, and nothing else. It answers only a caller whose address is the machine
+itself (loopback) and answers 403 to any other. This does not keep out a process in a cage, which
+reaches the board on such an address too, nor anything that a proxy on the machine passes on.
 
 They can also start sessions: `POST /api/start` opens a terminal window on the desktop of the machine
 the board runs on (see [Starting a session from the page](#starting-a-session-from-the-page)) and
@@ -1776,7 +1866,7 @@ already under way has `joined` set to `true`, and is recorded when that ending f
 same outcome. A request to end a starting session by its name is recorded the same way, with the
 session host's name and no session, a refused one included (`status` 409: it has registered); a name
 that is neither is not recorded. A request still being ended when the service restarts is not
-recorded. A failure is also logged to `server.log` in the state directory.
+recorded. A failure is also written to the server's log.
 
 Every registration report (see [Linking to the board](#linking-to-the-board)) is recorded as a
 `registration` event, written after the answer is decided; a failure to write it changes nothing.
@@ -1790,4 +1880,4 @@ Every session started from the page is recorded as a `session_started` event, on
 (a warning about the window included): the session host's `name`, the `location` (`host` or `cage`),
 the `directory`, the cage `mode` (cages only), the first `prompt` (only when one was given, and in
 full, so do not put secrets into a prompt) and the `remote` address of the requester when known. A
-start that failed is not recorded there; it is logged to `server.log`.
+start that failed is not recorded there; it is written to the server's log.

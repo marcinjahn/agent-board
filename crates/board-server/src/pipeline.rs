@@ -117,7 +117,7 @@ fn failure(parts: &Parts, error: &Error) -> Reply {
     tracing::error!("{method} {path} failed:\n{}", chain(error));
     Reply::error(
         StatusCode::INTERNAL_SERVER_ERROR,
-        &format!("the board server failed on {method} {path}; see its server.log"),
+        &format!("the board server failed on {method} {path}; see its log"),
     )
 }
 

@@ -75,6 +75,13 @@ user's own sessions live there.
 To run a server yourself, give it its own `SESSION_BOARD_STATE` and `SESSION_BOARD_PORT`, and stop
 only the processes you started.
 
+## Cleaning up
+
+What goes when a session is gone is decided in `board_server::cleanup` only, for the `cleanup`
+command, `POST /api/cleanup` and the server's start. A new file or directory in the state directory
+gets a decision there: a new directory has its constant in `board_core::state_directory` and a row
+(`OWNED`, `UNOWNED`) or a decision to keep it, and the README's "What the board writes" says so.
+
 ## Checks
 
 CI runs these on every push to `main` and on pull requests; run them all before you finish:
@@ -313,6 +320,11 @@ package, no `npm install`); CI runs it in the `page` job.
   `crates/board-cli/tests/control_view.rs` use the real 6-second limit and the real 5-second wait.
 - Tests keep images in a temporary state directory, never under the real `~/.claude`, and never
   read or write the clipboard.
+- `cleanup` and the server's start delete. Every test that starts the binary sets
+  `SESSION_BOARD_STATE`, `SESSION_BOARD_PORT`, `SESSION_BOARD_RUNTIME_DIR` and
+  `SESSION_BOARD_PROJECTS_DIR` below a temporary root, and `HOME` to a temporary directory, and checks
+  its directories with the assertions of `crates/board-cli/tests/common/temporary.rs`: a cleared
+  environment alone would leave the binary free to delete the user's data.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
 - `tests/page/` holds the Node tests of page logic that lives outside `board.html`, run in Node
   (`terminal-queue.js` against the vendored xterm.js itself). It is the page's only automated test. New page logic that can live

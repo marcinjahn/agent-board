@@ -164,6 +164,6 @@ async fn a_board_whose_hand_back_cannot_be_told_is_listed_apart_and_a_request_ab
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         reply.error(),
-        "the board server failed on GET /api/sessions/unknown-hand-back; see its server.log"
+        "the board server failed on GET /api/sessions/unknown-hand-back; see its log"
     );
 }

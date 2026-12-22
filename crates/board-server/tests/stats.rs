@@ -72,7 +72,7 @@ async fn an_event_with_a_time_that_is_none_makes_stats_fail_as_an_unexpected_err
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         reply.error(),
-        "the board server failed on GET /api/stats; see its server.log"
+        "the board server failed on GET /api/stats; see its log"
     );
     assert!(
         logged().contains("GET /api/stats failed:\n\"yesterday-ish\" is not an ISO 8601 timestamp"),
@@ -90,7 +90,7 @@ async fn an_event_log_that_cannot_be_read_makes_stats_fail_the_same_way() {
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         reply.error(),
-        "the board server failed on GET /api/stats; see its server.log"
+        "the board server failed on GET /api/stats; see its log"
     );
     let log = board.path("events.jsonl");
     assert!(

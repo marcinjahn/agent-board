@@ -287,7 +287,7 @@ mod a_board_that_cannot_be_shown {
         assert_eq!(status, 500);
         assert_eq!(
             reply,
-            json!({"error": "the board server failed on GET /api/sessions/odd; see its server.log"})
+            json!({"error": "the board server failed on GET /api/sessions/odd; see its log"})
         );
         let log = board.server_log();
         assert!(
