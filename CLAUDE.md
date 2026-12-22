@@ -104,7 +104,9 @@ package, no `npm install`); CI runs it in the `page` job.
 - `terminal-size.js` holds the page's side of the terminal size: the arithmetic that turns the
   room the terminal has into a size (`room()` from the page's measures, `fit()` from the room; the
   room has no minimum height in pixels, only the 5-row and 60-column floors of `fit()`), and the
-  rules of when the page takes the size and gives it up, with their timings.
+  rules of when the page takes the size and gives it up, with their timings. An adjustment of the
+  divider (one drag, one run of its key presses or one reset) asks for no size while it lasts and for
+  at most one at its end (`adjustmentStarted()`, `adjustmentEnded()`, `adjustmentCut()`).
   The page loads it before its own script, and the server sends it with `no-store` through
   `fixed_page`. It is a top-level file for the same reason as `terminal-queue.js`.
 - `page-layout.js` (global `PageLayout`) holds the page's layout rules: the window width at which the
@@ -118,6 +120,16 @@ package, no `npm install`); CI runs it in the `page` job.
   with `no-store` through `fixed_page`, like `terminal-size.js`. The side-by-side layout's CSS is
   keyed on the `side-by-side` class of `.wrap`. The terminal half is fixed, so `terminalRoom()`
   measures it from the window, not from the page's flow.
+  It also holds the rule of the split, the Decisions half's share of the width of the two halves,
+  which the divider sets (`halves()`, `readSplit()`, `splitText()`, `decisionsWidth()`): without one
+  the Decisions half has its default width, with one it is held between 400 px and what leaves the
+  terminal half 80 columns, and a limit never rewrites the stored split. It holds the divider's keys
+  too (`dividerKey()`: Left and Right move it by 16 px, with Shift by 80 px, Home and End go to the
+  limits, Enter resets; a double click resets as well). The page keeps the split in `localStorage`
+  under `session-board.split`. `--side-column` in `:root` is the default width and the only input of
+  `sideBySideWidth()`, so the layout's threshold never depends on the split; the width in use is
+  `--decisions-width` on `.wrap`. The content of the Decisions half must hold at 400 px in a wide
+  window, where the narrow-window CSS does not apply.
 - `session-follow.js` (global `SessionFollow`) holds the rule by which a page follows a session to
   its new `sid` after `/clear` or a resume: which `sid` the page wants, where `moved` (the top-level
   object of `GET /api/board`, old `sid` to new `sid`) leads, whether a kept board without its link is

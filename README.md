@@ -1013,6 +1013,27 @@ scrollbar that is about 1257 px, so a window as wide as half of a 2560 px screen
 Below that width, and on phones and tablets (coarse pointer) at any width, the page shows one view at
 a time with the switch, and the Decisions view keeps its 760 px column.
 
+In the side-by-side layout a divider stands between the Decisions half (the left one) and the terminal
+half, and dragging it changes the width of both together. The window width at which the layout begins
+does not depend on where the divider is, and phones, tablets and narrow windows have no divider.
+
+- **Limits:** the Decisions half is never narrower than 400 px, and the terminal half always has room
+  for 80 columns.
+- **With the keyboard:** the divider is a stop of the Tab key. While it has the focus, the left and
+  right arrows move it by 16 px, with Shift by 80 px, Home and End take it to the two limits, and
+  Enter resets it. A double click resets it too.
+- **The session** is not resized while you move the divider: the terminal is only scaled. Using the
+  divider counts as using the page, and the session takes the size at most once, when you let the
+  divider go (with the keys, a quarter of a second after you release the last one).
+- **The split,** the Decisions half's share of the width of the two halves, is one for every session.
+  A window of another width keeps the proportion, within the limits, and a limit does not change what
+  is kept. Until you first move the divider, and after a reset, the Decisions half is 560 px at every
+  window width.
+- **Where it is kept:** in the browser, for the address the page was opened at. `localhost`, the
+  `.local` name, a LAN address and a Tailscale name each have their own, and a split set at one is not
+  known at another or in another browser. Other open tabs at the same address follow. A browser that
+  refuses storage keeps the split until the page is closed.
+
 - **A session that is not controllable, or has ended,** shows its Decisions view alone in the
   side-by-side width, with no switch and no empty half. Below that width it keeps its Control view
   with the hint.
