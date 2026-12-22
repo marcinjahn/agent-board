@@ -13,6 +13,7 @@ pub mod listen;
 pub mod local_name;
 pub mod procfs;
 pub mod recent;
+pub mod session_event;
 pub mod stats;
 pub mod store;
 pub mod time;
