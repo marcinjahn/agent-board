@@ -169,14 +169,14 @@
   /* The side-by-side layout: the Decisions half is a narrower column at the left, and the terminal
      half is held in view beside it while the Decisions half scrolls. */
   .wrap.side-by-side > :not(.tabs):not(.control) {
-    max-width: var(--side-column);
+    max-width: var(--decisions-width, var(--side-column));
     margin-inline: 0;
     overflow-wrap: anywhere;
   }
   .wrap.side-by-side > .control {
     position: fixed;
     top: var(--half-top);
-    left: calc(var(--pad-left) + var(--side-column) + var(--half-gap));
+    left: calc(var(--pad-left) + var(--decisions-width, var(--side-column)) + var(--half-gap));
     right: var(--pad-right);
     width: auto;
     max-width: none;
@@ -1529,6 +1529,7 @@
     var NOTIFY_PREF_KEY = "session-board.browser-notifications";
     var NOTIFIED_KEY = "session-board.notified";
     var VIEWS_KEY = "session-board.views";
+    var SPLIT_KEY = "session-board.split";
     var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
     var TERMINAL_SILENT_MS = 10000;
     var TERMINAL_MIN_ROWS = 5;
@@ -1624,6 +1625,9 @@
       needed: null, // the window width the side-by-side layout needs
       wide: false, // the window is wide enough for the side-by-side layout
       sideBySide: false, // both views of the session are shown
+      measures: null, // the page's measures behind `needed`, see PageLayout.sideBySideWidth()
+      split: null, // the Decisions half's share of the two halves' width, or null for its default
+      decisionsWidth: null, // the Decisions half's width while the split sets it
       halfTop: null, // where the terminal half is held, from the window's top
       terminalFocused: false, // the focus is in the terminal
     };
@@ -2862,7 +2866,7 @@
     function updateLayout() {
       var padding = getComputedStyle(wrap());
       var frame = getComputedStyle($("terminal-frame"));
-      S.needed = PageLayout.sideBySideWidth({
+      S.measures = {
         padLeft: parseFloat(padding.paddingLeft),
         padRight: parseFloat(padding.paddingRight),
         column: parseFloat(cssValue("--side-column")),
@@ -2870,7 +2874,8 @@
         frameBorders: parseFloat(frame.borderLeftWidth) + parseFloat(frame.borderRightWidth),
         cellWidth: cellWidth(TERMINAL_FONT_SIZE, cssValue("--terminal-font")),
         scrollbar: scrollbarWidth(),
-      });
+      };
+      S.needed = PageLayout.sideBySideWidth(S.measures);
       var wide = PageLayout.wide({
         windowWidth: window.innerWidth,
         needed: S.needed,
@@ -2881,8 +2886,9 @@
         S.fine = finePointer.matches;
         render();
       } else {
+        var resized = sizeHalves();
         placeStartForm();
-        if (placeTerminalHalf()) rescaleTerminalSoon();
+        if (placeTerminalHalf() || resized) rescaleTerminalSoon();
       }
     }
 
@@ -2902,7 +2908,8 @@
       S.sideBySide = on;
       wrap().classList.toggle("side-by-side", on);
       if (changed) showTerminalKeys();
-      if (placeTerminalHalf() || changed) rescaleTerminalSoon();
+      var resized = sizeHalves();
+      if (placeTerminalHalf() || resized || changed) rescaleTerminalSoon();
     }
 
     /* Side by side, the keyboard goes to the terminal only after the `i` key or a click, and the
@@ -2962,6 +2969,25 @@
       S.halfTop = top;
       page.style.setProperty("--half-top", top + "px");
       return true;
+    }
+
+    /* Gives the halves the widths of the split; without one, or in one view, the style sheet's
+       widths hold. Says whether the width changed. */
+    function sizeHalves() {
+      var halves =
+        S.sideBySide && S.split !== null
+          ? PageLayout.halves(S.measures, window.innerWidth)
+          : null;
+      var width = halves ? PageLayout.decisionsWidth(S.split, halves) : null;
+      if (width === S.decisionsWidth) return false;
+      S.decisionsWidth = width;
+      if (width === null) wrap().style.removeProperty("--decisions-width");
+      else wrap().style.setProperty("--decisions-width", width + "px");
+      return true;
+    }
+
+    function readStoredSplit() {
+      S.split = PageLayout.readSplit(storedValue(SPLIT_KEY));
     }
 
     /* Holds the start form that is open over the page below the session tabs, or below the start
@@ -4857,6 +4883,10 @@
 
     window.addEventListener("storage", function (e) {
       if (e.key === NOTIFY_PREF_KEY || e.key === null) showNotificationControl();
+      if (e.key === SPLIT_KEY || e.key === null) {
+        readStoredSplit();
+        if (sizeHalves()) rescaleTerminalSoon();
+      }
     });
 
     function itemKey(sid, itemId) {
@@ -5916,6 +5946,7 @@
     }
     window.addEventListener("online", wakeTerminal);
 
+    readStoredSplit();
     render();
     updateLayout();
     showNotificationControl();
