@@ -29,6 +29,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 rqrr.workspace = true
+rustix = { workspace = true, features = ["fs"] }
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
 tower = { workspace = true, features = ["util"] }

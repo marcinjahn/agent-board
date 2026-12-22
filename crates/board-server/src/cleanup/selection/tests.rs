@@ -1,0 +1,683 @@
+use std::ffi::OsStr;
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+
+use serde_json::json;
+
+use super::*;
+use crate::cleanup::test_support::{
+    DAY, Fixture, OLD, assert_is_temporary, board, name, nothing_present, now, set_modified,
+};
+
+const WEEK: Duration = Duration::from_hours(24 * 7);
+
+fn a_second_less_than(duration: Duration) -> Duration {
+    duration.checked_sub(Duration::from_secs(1)).unwrap()
+}
+
+fn criteria(older_than: Duration) -> Criteria {
+    Criteria {
+        older_than,
+        now: now(),
+        extent: Extent::Everything,
+    }
+}
+
+/// Selects with the rule's own table, and asserts that this changed nothing.
+fn select_in(fixture: &Fixture, criteria: &Criteria, present: &Present) -> Selection {
+    select_from(fixture, OWNED, &fixture.directories(), criteria, present)
+}
+
+fn select_from(
+    fixture: &Fixture,
+    owned: &[Owned],
+    directories: &Directories,
+    criteria: &Criteria,
+    present: &Present,
+) -> Selection {
+    assert_is_temporary(directories.state());
+    if let Some(runtime) = directories
+        .runtime()
+        .filter(|runtime| runtime.path().exists())
+    {
+        assert_is_temporary(runtime.path());
+    }
+    let before = fixture.tree();
+    let selection = select_owning(owned, directories, criteria, present).unwrap();
+    assert_eq!(fixture.tree(), before);
+    selection
+}
+
+fn ids(selection: &Selection) -> Vec<String> {
+    selection.entries().iter().map(Entry::id).collect()
+}
+
+fn unclear(selection: &Selection) -> Vec<&str> {
+    let unclear = selection.unclear().iter();
+    unclear.map(|unclear| unclear.name.as_str()).collect()
+}
+
+/// What goes of everything a week old, with nothing present.
+fn ids_after_a_week(fixture: &Fixture) -> Vec<String> {
+    ids(&select_in(fixture, &criteria(WEEK), &nothing_present()))
+}
+
+#[test]
+fn a_dead_session_goes_with_its_record_and_lifeline() {
+    let fixture = Fixture::new();
+    fixture.session("s1", OLD);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), ["session/s1", "session-host/s1-host"]);
+
+    let entry = &selection.entries()[0];
+    assert_eq!(entry.kind(), Kind::SESSION);
+    assert_eq!(entry.name(), "s1");
+    assert_eq!(entry.title(), Some("Made up"));
+    assert_eq!(entry.last_changed(), now() - OLD);
+    let Target::Session {
+        owned, lifeline, ..
+    } = &entry.target
+    else {
+        panic!("not a session: {entry:?}");
+    };
+    assert_eq!(owned.len(), 1);
+    assert!(lifeline.is_some());
+    let board = fs::metadata(fixture.root().join("state/boards/s1.json")).unwrap();
+    assert_eq!(entry.bytes(), board.len() + 2);
+}
+
+#[test]
+fn a_dead_session_needs_neither_a_record_nor_a_lifeline_nor_a_link() {
+    let fixture = Fixture::new();
+    fixture.board("bare", None, OLD);
+    fixture.board("with-lifeline", None, OLD);
+    fixture.file("state/lifelines/with-lifeline", "", OLD);
+    fixture.board("with-record", None, OLD);
+    fixture.file("state/sessions/with-record.json", "{}", OLD);
+    assert_eq!(
+        ids_after_a_week(&fixture),
+        [
+            "session/bare",
+            "session/with-lifeline",
+            "session/with-record"
+        ]
+    );
+}
+
+#[test]
+fn an_archived_dead_session_goes_like_any_other() {
+    let fixture = Fixture::new();
+    let mut archived = board();
+    archived["session"]["archived"] = json!(true);
+    fixture.board_of("s1", &archived, OLD);
+    assert_eq!(ids_after_a_week(&fixture), ["session/s1"]);
+}
+
+#[test]
+fn nothing_of_a_live_session_goes() {
+    let fixture = Fixture::new();
+    fixture.session("s1", OLD);
+    let mut present = nothing_present();
+    present.live.insert("s1".to_owned());
+    assert_eq!(
+        ids(&select_in(&fixture, &criteria(WEEK), &present)),
+        [""; 0]
+    );
+}
+
+#[test]
+fn nothing_of_a_session_whose_host_is_there_goes() {
+    let fixture = Fixture::new();
+    fixture.session("s1", OLD);
+    let mut present = nothing_present();
+    present.session_hosts = SessionHosts::There([name("s1-host")].into());
+    let selection = select_in(&fixture, &criteria(WEEK), &present);
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(unclear(&selection), [""; 0]);
+}
+
+#[test]
+fn nothing_of_a_session_whose_start_is_remembered_goes_though_its_host_is_not_there() {
+    let fixture = Fixture::new();
+    fixture.session("s1", OLD);
+    let mut present = nothing_present();
+    present.starting.insert(name("s1-host"));
+    assert_eq!(
+        ids(&select_in(&fixture, &criteria(WEEK), &present)),
+        [""; 0]
+    );
+}
+
+#[test]
+fn a_linked_session_stays_unclear_when_there_is_no_telling_which_hosts_are_there() {
+    let fixture = Fixture::new();
+    fixture.session("s1", OLD);
+    fixture.board("unlinked", None, OLD);
+    let mut present = nothing_present();
+    present.session_hosts = SessionHosts::CannotTell("no answer".to_owned());
+    let selection = select_in(&fixture, &criteria(WEEK), &present);
+    assert_eq!(ids(&selection), ["session/unlinked"]);
+    assert_eq!(unclear(&selection), ["s1"]);
+    assert!(selection.unclear()[0].reason.contains("no answer"));
+}
+
+#[test]
+fn a_linked_session_stays_unclear_without_a_runtime_directory() {
+    let fixture = Fixture::new();
+    fixture.session("s1", OLD);
+    let directories = fixture.directories_at("state", None);
+    let selection = select_from(
+        &fixture,
+        OWNED,
+        &directories,
+        &criteria(WEEK),
+        &nothing_present(),
+    );
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(unclear(&selection), ["s1"]);
+}
+
+#[test]
+fn a_session_whose_lifeline_cannot_be_probed_stays_unclear() {
+    let fixture = Fixture::new();
+    fixture.session("s1", OLD);
+    let mut present = nothing_present();
+    present
+        .unprobed
+        .insert("s1".to_owned(), "permission denied".to_owned());
+    let selection = select_in(&fixture, &criteria(WEEK), &present);
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(unclear(&selection), ["s1"]);
+}
+
+#[test]
+fn a_session_goes_from_exactly_the_age_on() {
+    let fixture = Fixture::new();
+    fixture.session("at-the-age", WEEK);
+    fixture.session("a-second-less", a_second_less_than(WEEK));
+    fixture.session("young", DAY);
+    assert_eq!(
+        ids_after_a_week(&fixture),
+        ["session/at-the-age", "session-host/at-the-age-host"]
+    );
+}
+
+#[test]
+fn what_is_kept_for_a_board_that_stays_is_no_leftover_however_old() {
+    let fixture = Fixture::new();
+    fixture.session("s1", OLD);
+    fixture.set_age("state/boards/s1.json", DAY);
+    assert_eq!(ids_after_a_week(&fixture), [""; 0]);
+}
+
+#[test]
+fn a_session_with_a_file_changed_within_the_last_minute_stays_whatever_the_age() {
+    for file in ["boards/s1.json", "sessions/s1.json", "lifelines/s1"] {
+        let fixture = Fixture::new();
+        fixture.session("s1", OLD);
+        let file = format!("state/{file}");
+        fixture.set_age(&file, Duration::from_mins(1));
+        let selection = select_in(&fixture, &criteria(Duration::ZERO), &nothing_present());
+        assert_eq!(ids(&selection), [""; 0], "{file}");
+
+        fixture.set_age(&file, Duration::from_secs(61));
+        let selection = select_in(&fixture, &criteria(Duration::ZERO), &nothing_present());
+        assert_eq!(
+            ids(&selection),
+            ["session/s1", "session-host/s1-host"],
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn a_time_in_the_future_is_no_age() {
+    let fixture = Fixture::new();
+    fixture.session("s1", OLD);
+    fixture.file("state/layouts/7.json", "{}", OLD);
+    for file in ["state/boards/s1.json", "state/layouts/7.json"] {
+        set_modified(fixture.root().join(file).as_os_str(), now() + OLD);
+    }
+    let selection = select_in(&fixture, &criteria(Duration::ZERO), &nothing_present());
+    assert_eq!(ids(&selection), [""; 0]);
+}
+
+#[test]
+fn nothing_of_a_session_whose_board_cannot_be_read_goes() {
+    let fixture = Fixture::new();
+    fixture.session("s1", OLD);
+    fixture.file("state/boards/s1.json", "{\"session\": ", OLD);
+    fixture.session("young", DAY);
+    fixture.file("state/boards/young.json", "", DAY);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(unclear(&selection), ["s1"]);
+}
+
+#[test]
+fn a_session_whose_link_cannot_be_read_stays_unclear() {
+    let fixture = Fixture::new();
+    fixture.board("path", Some("../../x"), OLD);
+    let mut malformed = board();
+    malformed["link"] = json!("s1-host");
+    fixture.board_of("malformed", &malformed, OLD);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(unclear(&selection), ["malformed", "path"]);
+}
+
+#[test]
+fn a_board_belongs_to_the_session_its_file_is_named_after() {
+    let fixture = Fixture::new();
+    let mut other = board();
+    other["sid"] = json!("other");
+    other["session"]["id"] = json!("other");
+    fixture.board_of("s1", &other, OLD);
+    fixture.board("other", None, DAY);
+    fixture.file("state/sessions/other.json", "{}", OLD);
+    assert_eq!(ids_after_a_week(&fixture), ["session/s1"]);
+}
+
+#[test]
+fn dead_sessions_come_oldest_first_and_then_the_leftovers() {
+    let fixture = Fixture::new();
+    fixture.board("a", None, WEEK);
+    fixture.board("c", None, OLD);
+    fixture.board("b", None, OLD);
+    fixture.file("state/sessions/z.json", "{}", OLD);
+    fixture.file("state/sessions/y.json", "{}", OLD);
+    let everything = criteria(WEEK);
+    let selection = select_in(&fixture, &everything, &nothing_present());
+    assert_eq!(
+        ids(&selection),
+        [
+            "session/b",
+            "session/c",
+            "session/a",
+            "registration-record/y",
+            "registration-record/z",
+        ]
+    );
+    let dead_sessions = Criteria {
+        extent: Extent::DeadSessionsOnly,
+        ..everything
+    };
+    let selection = select_in(&fixture, &dead_sessions, &nothing_present());
+    assert_eq!(ids(&selection), ["session/b", "session/c", "session/a"]);
+}
+
+/// Every kind of leftover once.
+fn leftovers(age: Duration) -> Fixture {
+    let fixture = Fixture::new();
+    fixture.file("state/sessions/record.json", "{}", age);
+    fixture.file("state/lifelines/line", "", age);
+    fixture.file("state/watchers/watcher/mark", "", age);
+    fixture.set_age("state/watchers/watcher", age);
+    fixture.file("state/layouts/7.json", "{}", age);
+    fixture.file("state/boards/s1.tmp", "{", age);
+    fixture.file("state/sessions/s1.json.tmp", "{", age);
+    fixture.file("state/layouts/7.tmp", "{", age);
+    fixture.file("state/recent-directories.tmp", "{", age);
+    fixture.socket("run/host.sock", age);
+    fixture.file("run/host.lock", "", age);
+    fixture.file("run/host.error", "failed", age);
+    fixture.file("run/.host.error.12", "fai", age);
+    fixture
+}
+
+const LEFTOVERS: [&str; 9] = [
+    "registration-record/record",
+    "lifeline/line",
+    "watcher/watcher",
+    "layout/7",
+    "unfinished-write/boards/s1.tmp",
+    "unfinished-write/sessions/s1.json.tmp",
+    "unfinished-write/layouts/7.tmp",
+    "unfinished-write/recent-directories.tmp",
+    "session-host/host",
+];
+
+#[test]
+fn leftovers_go_from_exactly_the_age_on() {
+    assert_eq!(ids_after_a_week(&leftovers(WEEK)), LEFTOVERS);
+    assert_eq!(
+        ids_after_a_week(&leftovers(a_second_less_than(WEEK))),
+        [""; 0]
+    );
+}
+
+#[test]
+fn leftovers_changed_within_the_last_minute_stay_whatever_the_age() {
+    let of_age = |age| {
+        let fixture = leftovers(age);
+        ids(&select_in(
+            &fixture,
+            &criteria(Duration::ZERO),
+            &nothing_present(),
+        ))
+    };
+    assert_eq!(of_age(Duration::from_mins(1)), [""; 0]);
+    let without_the_watcher: Vec<_> = LEFTOVERS
+        .into_iter()
+        .filter(|id| *id != "watcher/watcher")
+        .collect();
+    assert_eq!(of_age(Duration::from_secs(61)), without_the_watcher);
+}
+
+#[test]
+fn a_watcher_directory_stays_for_an_hour_whatever_the_age() {
+    let fixture = Fixture::new();
+    fixture.directory("state/watchers/stale", WATCHER_STALE_AFTER);
+    fixture.directory(
+        "state/watchers/marked",
+        a_second_less_than(WATCHER_STALE_AFTER),
+    );
+    let selection = select_in(&fixture, &criteria(Duration::ZERO), &nothing_present());
+    assert_eq!(ids(&selection), ["watcher/stale"]);
+}
+
+#[test]
+fn a_record_or_lifeline_without_a_board_stays_while_its_key_is_in_use() {
+    let fixture = Fixture::new();
+    for key in ["live", "unprobed", "hosted", "starting", "linked", "free"] {
+        fixture.file(format!("state/sessions/{key}.json"), "{}", OLD);
+        fixture.file(format!("state/lifelines/{key}"), "", OLD);
+    }
+    fixture.board("young", Some("linked"), DAY);
+    let mut present = nothing_present();
+    present.live.insert("live".to_owned());
+    present
+        .unprobed
+        .insert("unprobed".to_owned(), "no".to_owned());
+    present.session_hosts = SessionHosts::There([name("hosted")].into());
+    present.starting.insert(name("starting"));
+    assert_eq!(
+        ids(&select_in(&fixture, &criteria(WEEK), &present)),
+        ["registration-record/free", "lifeline/free"]
+    );
+}
+
+#[test]
+fn runtime_files_stay_while_their_name_is_in_use() {
+    let fixture = Fixture::new();
+    for name in ["hosted", "starting", "linked", "free"] {
+        fixture.file(format!("run/{name}.lock"), "", OLD);
+    }
+    fixture.board("young", Some("linked"), DAY);
+    let mut present = nothing_present();
+    present.session_hosts = SessionHosts::There([name("hosted")].into());
+    present.starting.insert(name("starting"));
+    let selection = select_in(&fixture, &criteria(WEEK), &present);
+    assert_eq!(ids(&selection), ["session-host/free"]);
+
+    present.session_hosts = SessionHosts::CannotTell("no answer".to_owned());
+    let selection = select_in(&fixture, &criteria(WEEK), &present);
+    assert_eq!(ids(&selection), [""; 0]);
+}
+
+#[test]
+fn only_the_runtime_files_of_that_age_go() {
+    let fixture = Fixture::new();
+    fixture.file("run/host.error", "failed", OLD);
+    fixture.file("run/host.lock", "young", DAY);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), ["session-host/host"]);
+    assert_eq!(selection.bytes(), 6);
+    assert_eq!(selection.entries()[0].last_changed(), now() - OLD);
+}
+
+#[test]
+fn a_board_whose_link_is_unknown_holds_back_the_files_of_every_session_host() {
+    let fixture = Fixture::new();
+    fixture.file("run/host.lock", "", OLD);
+    fixture.file("state/boards/s1.json", "", DAY);
+    assert_eq!(ids_after_a_week(&fixture), [""; 0]);
+}
+
+#[test]
+fn what_the_rule_does_not_name_is_never_listed() {
+    let fixture = Fixture::new();
+    for file in [
+        "state/events.jsonl",
+        "state/events.jsonl.1",
+        "state/recent-directories.json",
+        "state/server.lock",
+        "state/unknown",
+        "state/unknown.tmp",
+        "state/unknown.d/file.json",
+        "state/boards/notes.txt",
+        "state/sessions/notes",
+        "state/lifelines/notes and more",
+        "state/watchers/file",
+        "state/watchers/file.tmp",
+        "state/layouts/7.txt",
+        "run/unknown",
+        "board-skill-backup-20231114T221320Z/SKILL.md",
+    ] {
+        fixture.file(file, "x", OLD);
+    }
+    assert_eq!(ids_after_a_week(&fixture), [""; 0]);
+}
+
+#[test]
+fn a_subdirectory_that_is_a_symlink_is_not_looked_into() {
+    let fixture = Fixture::new();
+    fixture.file("outside/s1.json", &board().to_string(), OLD);
+    fixture.file("outside/s1.tmp", "{", OLD);
+    fixture.directory("outside/watcher", OLD);
+    for directory in ["boards", "sessions", "watchers", "layouts", "lifelines"] {
+        fixture.symlink(format!("state/{directory}"), "outside", OLD);
+    }
+    assert_eq!(ids_after_a_week(&fixture), [""; 0]);
+}
+
+#[test]
+fn nothing_of_any_session_goes_when_the_boards_are_not_in_a_real_directory() {
+    let fixture = Fixture::new();
+    fixture.symlink("state/boards", "outside", OLD);
+    fixture.file("state/sessions/s1.json", "{}", OLD);
+    fixture.file("state/lifelines/s1", "", OLD);
+    fixture.file("run/host.lock", "", OLD);
+    fixture.file("state/layouts/7.json", "{}", OLD);
+    assert_eq!(ids_after_a_week(&fixture), ["layout/7"]);
+}
+
+#[test]
+fn a_session_stays_unclear_while_a_directory_it_has_files_in_is_a_symlink() {
+    for directory in ["sessions", "lifelines"] {
+        let fixture = Fixture::new();
+        fixture.board("s1", None, OLD);
+        fixture.symlink(format!("state/{directory}"), "outside", OLD);
+        let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+        assert_eq!(ids(&selection), [""; 0], "{directory}");
+        assert_eq!(unclear(&selection), ["s1"], "{directory}");
+    }
+}
+
+#[test]
+fn an_entry_that_is_a_symlink_stays() {
+    let fixture = Fixture::new();
+    fixture.file("outside/file", &board().to_string(), OLD);
+    fixture.file("outside/directory/file", "x", OLD);
+    fixture.set_age("outside/directory", OLD);
+    for to in ["file", "directory"] {
+        let target = format!("outside/{to}");
+        for path in [
+            format!("state/boards/{to}.json"),
+            format!("state/boards/{to}.tmp"),
+            format!("state/sessions/{to}-record.json"),
+            format!("state/lifelines/{to}-lifeline"),
+            format!("state/watchers/{to}"),
+            format!("state/layouts/{to}.json"),
+            format!("run/{to}.lock"),
+        ] {
+            fixture.symlink(path, &target, OLD);
+        }
+    }
+    fixture.symlink("state/recent-directories.tmp", "outside/file", OLD);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(unclear(&selection), ["directory", "file"]);
+}
+
+#[test]
+fn a_session_stays_unclear_while_its_record_or_lifeline_is_a_symlink() {
+    for file in ["sessions/s1.json", "lifelines/s1"] {
+        let fixture = Fixture::new();
+        fixture.board("s1", None, OLD);
+        fixture.file("outside/file", "x", OLD);
+        fixture.symlink(format!("state/{file}"), "outside/file", OLD);
+        let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+        assert_eq!(ids(&selection), [""; 0], "{file}");
+        assert_eq!(unclear(&selection), ["s1"], "{file}");
+    }
+}
+
+#[test]
+fn both_directories_may_be_reached_through_a_symlink() {
+    let fixture = leftovers(OLD);
+    fixture.symlink("state-link", "state", OLD);
+    fixture.symlink("run-link", "run", OLD);
+    let directories = fixture.directories_at("state-link", Some("run-link"));
+    let real = fs::canonicalize(fixture.root()).unwrap();
+    assert_eq!(directories.state(), real.join("state"));
+    assert_eq!(directories.runtime().unwrap().path(), real.join("run"));
+    let selection = select_from(
+        &fixture,
+        OWNED,
+        &directories,
+        &criteria(WEEK),
+        &nothing_present(),
+    );
+    assert_eq!(ids(&selection), LEFTOVERS);
+}
+
+#[test]
+fn directories_that_do_not_exist_hold_nothing_and_are_not_created() {
+    let fixture = Fixture::new();
+    let directories = fixture.directories_at("state/missing", Some("run/missing"));
+    let before = fixture.tree();
+    let selection = select(&directories, &criteria(WEEK), &nothing_present()).unwrap();
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(fixture.tree(), before);
+}
+
+#[test]
+fn names_the_board_never_gives_are_left_alone() {
+    let fixture = Fixture::new();
+    let names: [&[u8]; 5] = [b"..x", b".hidden", b"two words", b"two\nlines", b"\xff\xfe"];
+    for name in names {
+        let with = |suffix: &str| [name, suffix.as_bytes()].concat();
+        for (directory, file) in [
+            ("boards", with(".json")),
+            ("boards", with(".tmp")),
+            ("sessions", with(".json")),
+            ("lifelines", with("")),
+            ("layouts", with(".json")),
+        ] {
+            let path = Path::new("state")
+                .join(directory)
+                .join(OsStr::from_bytes(&file));
+            fixture.file(path, &board().to_string(), OLD);
+        }
+        fixture.directory(
+            Path::new("state/watchers").join(OsStr::from_bytes(name)),
+            OLD,
+        );
+        let lock = with(".lock");
+        fixture.file(Path::new("run").join(OsStr::from_bytes(&lock)), "", OLD);
+    }
+    assert_eq!(ids_after_a_week(&fixture), [""; 0]);
+}
+
+#[test]
+fn an_entry_of_another_type_than_the_board_makes_stays() {
+    let fixture = Fixture::new();
+    fixture.directory("state/boards/directory.json", OLD);
+    fixture.fifo("state/boards/fifo.json", OLD);
+    for (directory, suffix) in [
+        ("sessions", ".json"),
+        ("lifelines", ""),
+        ("layouts", ".json"),
+    ] {
+        fixture.directory(format!("state/{directory}/d{suffix}"), OLD);
+        fixture.fifo(format!("state/{directory}/f{suffix}"), OLD);
+    }
+    fixture.directory("state/boards/d.tmp", OLD);
+    fixture.fifo("state/watchers/f", OLD);
+    fixture.fifo("state/recent-directories.tmp", OLD);
+    fixture.file("run/file.sock", "", OLD);
+    fixture.fifo("run/fifo.lock", OLD);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(unclear(&selection), ["directory", "fifo"]);
+}
+
+#[test]
+fn a_size_is_that_of_the_regular_files_without_following_symlinks() {
+    let fixture = Fixture::new();
+    fixture.file("outside/large", &"x".repeat(5000), OLD);
+    fixture.file("state/watchers/w/one", "1", OLD);
+    fixture.file("state/watchers/w/nested/two", "22", OLD);
+    fixture.file("state/watchers/w/nested/deeper/three", "333", OLD);
+    fixture.symlink("state/watchers/w/file", "outside/large", OLD);
+    fixture.symlink("state/watchers/w/nested/directory", "outside", OLD);
+    fixture.set_age("state/watchers/w", OLD);
+    fixture.file("state/layouts/7.json", "4444", OLD);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    let sizes: Vec<_> = selection.entries().iter().map(Entry::bytes).collect();
+    assert_eq!(ids(&selection), ["watcher/w", "layout/7"]);
+    assert_eq!(sizes, [6, 4]);
+    assert_eq!(selection.bytes(), 10);
+}
+
+/// A table with one more row: a directory for each session, kept under the name in its link.
+const WITH_FILES: [Owned; 2] = [
+    OWNED[0],
+    Owned {
+        kind: Kind::for_test("files"),
+        directory: "files",
+        shape: Shape::Directory,
+        key: Key::LinkName,
+    },
+];
+
+fn select_with_files(fixture: &Fixture, present: &Present) -> Selection {
+    let directories = fixture.directories();
+    select_from(fixture, &WITH_FILES, &directories, &criteria(WEEK), present)
+}
+
+#[test]
+fn a_directory_kept_under_the_name_in_the_link_goes_with_its_dead_session() {
+    let fixture = Fixture::new();
+    fixture.board("s1", Some("host"), OLD);
+    fixture.board("s2", Some("host"), WEEK);
+    fixture.file("state/files/host/image", "12345", OLD);
+    fixture.set_age("state/files/host", OLD);
+    fixture.directory("state/files/left", OLD);
+    let selection = select_with_files(&fixture, &nothing_present());
+    assert_eq!(ids(&selection), ["session/s1", "session/s2", "files/left"]);
+    let [first, second, _] = selection.entries() else {
+        panic!("not three entries");
+    };
+    assert_eq!(first.bytes(), second.bytes() + 5);
+}
+
+#[test]
+fn a_directory_kept_under_a_name_in_use_stays() {
+    let fixture = Fixture::new();
+    for name in ["shared", "hosted", "starting"] {
+        fixture.directory(format!("state/files/{name}"), OLD);
+    }
+    fixture.board("dead", Some("shared"), OLD);
+    fixture.board("young", Some("shared"), DAY);
+    let mut present = nothing_present();
+    present.session_hosts = SessionHosts::There([name("hosted")].into());
+    present.starting.insert(name("starting"));
+    let selection = select_with_files(&fixture, &present);
+    assert_eq!(ids(&selection), ["session/dead"]);
+    let Target::Session { owned, .. } = &selection.entries()[0].target else {
+        panic!("not a session");
+    };
+    assert!(owned.is_empty());
+}

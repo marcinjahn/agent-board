@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::json::to_file_text;
+use crate::state_directory::RECENT_DIRECTORIES;
 use crate::store::write_durably;
 
-const FILE: &str = "recent-directories.json";
 const LIMIT: usize = 10;
 
 /// The recent directories, kept in a file of the state directory, most recent first.
@@ -53,7 +53,7 @@ impl RecentDirectories {
 }
 
 fn file(state_dir: &Path) -> PathBuf {
-    state_dir.join(FILE)
+    state_dir.join(RECENT_DIRECTORIES)
 }
 
 #[cfg(test)]
@@ -113,7 +113,7 @@ mod tests {
         let state = state();
         RecentDirectories::remember(state.path(), "/a").expect("remembered");
 
-        let text = fs::read_to_string(state.path().join(FILE)).expect("the file");
+        let text = fs::read_to_string(state.path().join(RECENT_DIRECTORIES)).expect("the file");
 
         assert_eq!(
             serde_json::from_str::<Value>(&text).expect("JSON"),
@@ -125,7 +125,7 @@ mod tests {
     fn a_malformed_file_counts_as_empty_and_is_replaced() {
         let state = state();
         for malformed in ["not json", "[\"/a\"]", "{\"directories\": \"/a\"}", ""] {
-            fs::write(state.path().join(FILE), malformed).expect("a file");
+            fs::write(state.path().join(RECENT_DIRECTORIES), malformed).expect("a file");
             assert_eq!(
                 RecentDirectories::read(state.path()),
                 Vec::<String>::new(),
@@ -142,7 +142,7 @@ mod tests {
     fn entries_that_are_no_strings_are_left_out() {
         let state = state();
         fs::write(
-            state.path().join(FILE),
+            state.path().join(RECENT_DIRECTORIES),
             r#"{"directories": ["/a", 3, null, "/b"]}"#,
         )
         .expect("a file");

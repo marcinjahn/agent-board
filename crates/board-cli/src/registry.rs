@@ -10,6 +10,7 @@ use std::process;
 use std::time::SystemTime;
 
 use board_core::procfs;
+use board_core::state_directory::{SESSIONS, UNFINISHED_EXTENSION};
 use board_core::time::format_seconds;
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
@@ -92,8 +93,9 @@ fn file(ctx: &Context, sid: &str) -> PathBuf {
     sessions_dir(ctx).join(format!("{sid}.json"))
 }
 
-fn sessions_dir(ctx: &Context) -> PathBuf {
-    ctx.endpoint.state_dir.join("sessions")
+/// The directory of the registry files.
+pub(crate) fn sessions_dir(ctx: &Context) -> PathBuf {
+    ctx.endpoint.state_dir.join(SESSIONS)
 }
 
 /// Whether session `sid` has a registry file.
@@ -148,7 +150,7 @@ pub fn relink(ctx: &Context, sid: &str) -> Result<(), Failure> {
 
     // A rename keeps toggle from reading a file that is half written.
     let mut unfinished = path.clone().into_os_string();
-    unfinished.push(".tmp");
+    unfinished.push(format!(".{UNFINISHED_EXTENSION}"));
     let unfinished = PathBuf::from(unfinished);
     fs::write(&unfinished, pretty(&Value::Object(session)))
         .and_then(|()| fs::rename(&unfinished, &path))

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
+use board_core::state_directory::LAYOUTS;
 use board_desktop::umbriel::{Umbriel, UmbrielError, jq_text};
 use serde_json::Value;
 
@@ -48,7 +49,7 @@ impl LayoutError {
 }
 
 fn layout_file(state_dir: &Path, id: &str) -> PathBuf {
-    state_dir.join("layouts").join(format!("{id}.json"))
+    state_dir.join(LAYOUTS).join(format!("{id}.json"))
 }
 
 /// Umbriel resizes only the focused window, so sizing a window focuses it first.
@@ -179,7 +180,7 @@ pub fn make_room_beside(
     if note.exists() {
         return Ok(());
     }
-    let dir = state_dir.join("layouts");
+    let dir = state_dir.join(LAYOUTS);
     fs::create_dir_all(&dir).map_err(LayoutError::io("cannot create", &dir))?;
     delete_old_notes(&dir)?;
     let content =

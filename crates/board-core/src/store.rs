@@ -15,14 +15,9 @@ use serde_json::Value;
 use crate::board::{Board, NoSessionBoard, UNNUMBERED};
 use crate::json::{python_repr, to_file_text};
 use crate::lifeline;
+use crate::state_directory::{BOARDS, LIFELINES, UNFINISHED_EXTENSION};
 
-const BOARDS: &str = "boards";
-const LIFELINES: &str = "lifelines";
-/// The directory in the state directory that holds the images the board took.
-pub const IMAGES: &str = "images";
 const BOARD_SUFFIX: &str = ".json";
-/// The extension of the file a board is written to before it replaces the board's file.
-const UNFINISHED_EXTENSION: &str = "tmp";
 
 /// The steps that bring a board from each format version to the next, the first from a board
 /// written before board files had a version. A change to the format adds its step at the end.

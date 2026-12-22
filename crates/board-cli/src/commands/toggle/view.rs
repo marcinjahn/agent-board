@@ -13,6 +13,7 @@ use board_desktop::umbriel::{Umbriel, UmbrielError, jq_text};
 use serde_json::{Map, Value};
 
 use crate::context::Context;
+use crate::registry::sessions_dir;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ViewError {
@@ -188,7 +189,7 @@ impl Candidate {
 ///
 /// Files that cannot be read or are not JSON objects are not sessions.
 fn candidates(ctx: &Context) -> Vec<Candidate> {
-    let dir = ctx.endpoint.state_dir.join("sessions");
+    let dir = sessions_dir(ctx);
     let Ok(entries) = fs::read_dir(&dir) else {
         return Vec::new();
     };

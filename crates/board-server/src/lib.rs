@@ -3,6 +3,7 @@
 mod activity;
 mod addresses;
 mod assets;
+pub mod cleanup;
 mod controllable;
 mod ending;
 mod error;

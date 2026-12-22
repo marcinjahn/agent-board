@@ -7,10 +7,9 @@
 use std::fs::{self, File, FileTimes};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
-const WATCHERS: &str = "watchers";
-const STALE_AFTER: Duration = Duration::from_hours(1);
+use board_core::state_directory::{WATCHER_STALE_AFTER, WATCHERS};
 
 #[derive(Debug, thiserror::Error)]
 #[error("cannot create {}: {source}", path.display())]
@@ -50,8 +49,8 @@ impl WatcherDir {
     }
 }
 
-/// Removes every directory in `watchers` that was last marked more than [`STALE_AFTER`] before
-/// `now`. What cannot be read or removed is left.
+/// Removes every directory in `watchers` that was last marked more than [`WATCHER_STALE_AFTER`]
+/// before `now`. What cannot be read or removed is left.
 fn remove_stale(watchers: &Path, now: SystemTime) {
     let Ok(entries) = fs::read_dir(watchers) else {
         return;
@@ -63,7 +62,7 @@ fn remove_stale(watchers: &Path, now: SystemTime) {
                 .and_then(|metadata| metadata.modified())
                 .is_ok_and(|modified| {
                     now.duration_since(modified)
-                        .is_ok_and(|age| age > STALE_AFTER)
+                        .is_ok_and(|age| age > WATCHER_STALE_AFTER)
                 });
         if is_stale {
             let _ = fs::remove_dir_all(entry.path());
@@ -73,6 +72,8 @@ fn remove_stale(watchers: &Path, now: SystemTime) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use tempfile::TempDir;
 
     use super::*;

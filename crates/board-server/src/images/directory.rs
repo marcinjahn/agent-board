@@ -10,7 +10,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use board_core::store::IMAGES;
+use board_core::state_directory::IMAGES;
 use board_session_host::socket_dir::SessionName;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
