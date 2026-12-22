@@ -1160,15 +1160,27 @@
   html.compact {
     overflow: hidden;
   }
-  .wrap.compact > .control {
+  /* The tab strip, where the compact view has one, takes the top edge, and the view what is left
+     below it. --strip-height is the strip's height, safe area included, and 0 without a strip. */
+  .wrap.compact > .tabs {
     position: fixed;
     top: var(--visible-top, 0px);
     left: 0;
     right: 0;
     z-index: 6;
+    margin-inline: 0;
+    padding: calc(env(safe-area-inset-top, 0px) + 6px) var(--pad-right) 6px var(--pad-left);
+  }
+  .wrap.compact > .control {
+    position: fixed;
+    top: calc(var(--visible-top, 0px) + var(--strip-height, 0px));
+    left: 0;
+    right: 0;
+    z-index: 6;
     width: auto;
-    height: var(--visible-height, 100%);
-    padding: env(safe-area-inset-top, 0px) var(--pad-right) 0 var(--pad-left);
+    height: calc(var(--visible-height, 100%) - var(--strip-height, 0px));
+    padding: max(0px, env(safe-area-inset-top, 0px) - var(--strip-height, 0px)) var(--pad-right) 0
+      var(--pad-left);
     background: var(--bg);
   }
   .wrap.compact .control-live {
@@ -1450,6 +1462,7 @@
       parts: null, // which parts of the page surround the terminal, set by render()
       compact: false, // whether the Control view is the compact one
       compactShown: "", // what the compact bar's view switch shows now
+      stateBrief: null, // what the compact bar says instead of the terminal's state, if anything
       menuOpen: false, // whether the compact bar's session menu is open
       keyboardOpen: false, // whether the on-screen keyboard is open
       tallestVisible: 0, // the tallest visible viewport height seen at tallestWidth
@@ -1648,13 +1661,14 @@
     }
 
     /* What the page keeps of a starting session from when it is selected until it is left.
-       `ended`: null, or `{exitCode}` once it ended. `over`: the line that says why its terminal is
-       not connected again, "" while it may be. `asking`: its name is being looked up. */
+       `ended`: null, or `{exitCode}` once it ended. `over`: null while its terminal may be connected
+       again, else the terminal state that says why not, see terminalState(). `asking`: its name is
+       being looked up. */
     function shownStarting(id) {
       return {
         session: sessionOf(id) || startingSession({ name: startingName(id) }),
         ended: null,
-        over: "",
+        over: null,
         asking: false,
       };
     }
@@ -1675,7 +1689,7 @@
 
     function startingOver(id) {
       var shown = S.startingShown;
-      return shown && shown.session.id === id ? shown.over : "";
+      return shown && shown.session.id === id ? shown.over : null;
     }
 
     /* The session or the starting session with this id. */
@@ -1899,25 +1913,26 @@
         );
       } else if (decision.action === "ended") {
         shown.ended = { exitCode: decision.exitCode };
-        showStartingOver(
-          shown,
-          name +
-            " ended before it registered" +
-            (decision.exitCode === null ? "" : " (exit status " + decision.exitCode + ")"),
-        );
+        var ended = "ended before it registered";
+        var known = decision.exitCode !== null;
+        showStartingOver(shown, {
+          line: name + " " + ended + (known ? " (exit status " + decision.exitCode + ")" : ""),
+          brief: ended + (known ? " (" + decision.exitCode + ")" : ""),
+        });
       } else if (decision.action === "forgotten") {
-        showStartingOver(
-          shown,
-          "the board server no longer knows " +
+        showStartingOver(shown, {
+          line:
+            "the board server no longer knows " +
             name +
             "; it may still run: session-board list shows it, session-board attach " +
             name +
             " joins it, session-board kill " +
             name +
             " ends it",
-        );
+          brief: "no longer known; see the menu",
+        });
       } else {
-        showStartingOver(shown, "");
+        showStartingOver(shown, null);
         resumeStartingTerminal(id);
       }
     }
@@ -1945,9 +1960,9 @@
         });
     }
 
-    function showStartingOver(shown, line) {
-      if (shown.over === line) return;
-      shown.over = line;
+    function showStartingOver(shown, over) {
+      if ((shown.over && shown.over.line) === (over && over.line)) return;
+      shown.over = over;
       var t = S.terminal;
       if (t && t.sid === shown.session.id) showTerminalState(t, terminalState(t));
       requestRender();
@@ -2199,7 +2214,7 @@
       var scrolled = strip.scrollLeft;
       renderPage();
       strip.scrollLeft = scrolled;
-      if (!strip.hidden && S.stripSid !== S.sid) revealCurrentTab(strip);
+      revealNewCurrentTab();
     }
 
     function renderPage() {
@@ -2283,11 +2298,16 @@
       );
     }
 
+    /* Whether the strip holds a tab besides the one of the session on screen, the "N ended" toggle
+       counted as one. */
+    function otherTabs() {
+      return tabbedSessions().length + (endedSessions().length ? 1 : 0) > 1;
+    }
+
     function renderTabs() {
       var nav = $("tabs");
       var list = visibleSessions();
       var ended = endedSessions().length;
-      nav.hidden = !tabsWanted();
       var end = startButton.parentNode === nav ? startButton : null;
       [].slice.call(nav.children).forEach(function (child) {
         if (child !== end) child.remove();
@@ -2362,6 +2382,11 @@
           }),
           end,
         );
+    }
+
+    function revealNewCurrentTab() {
+      var strip = $("tabs");
+      if (!strip.hidden && S.stripSid !== S.sid) revealCurrentTab(strip);
     }
 
     /* Moves the strip itself, never the page, and only when the selected session changed:
@@ -2584,8 +2609,13 @@
       showCompact(compact);
       showDeskControl(fine && view === "control" && controlLive());
       var parts = S.parts;
-      $("tabs").hidden = !parts.tabs || !tabsWanted();
+      var strip = $("tabs");
+      var arrives = strip.hidden;
+      strip.hidden = !parts.tabs || !(compact ? otherTabs() : tabsWanted());
+      /* A strip that arrives in the compact view may hold the current tab out of sight. */
+      if (compact && arrives && !strip.hidden) S.stripSid = null;
       placeStartButton(parts.start);
+      measureStrip();
       $("session").classList.toggle("line", parts.header === "line");
       if (parts.header === "none") $("session").hidden = true;
       $("compact-bar").hidden = !parts.bar;
@@ -2619,6 +2649,11 @@
       if (entered) S.stripSid = null;
       bar.hidden = !ready || inStrip || place === "none";
       if (place === "none" && S.start.open) dismissStartPanel();
+    }
+
+    /* The compact view begins below the tab strip, whose height is 0 while it is hidden. */
+    function measureStrip() {
+      wrap().style.setProperty("--strip-height", $("tabs").offsetHeight + "px");
     }
 
     function controlLive() {
@@ -2659,16 +2694,17 @@
       showCompactTitle();
     }
 
-    /* The session's title, or the terminal's state while it is not connected. For a starting session
-       it is always the state, which names it and says what to do. */
+    /* The session's title, or the terminal's state while it is not connected. A starting session's
+       tab names it, so where its state has a short form, that is shown, with the name only when there
+       is no other tab to set it apart from. */
     function showCompactTitle() {
       var session = S.compact ? controlSession() : null;
       var state = $("control-state").textContent;
-      $("compact-title").textContent = !session
-        ? ""
-        : state === "Connected"
-          ? displayedTitle(session)
-          : state;
+      var title = "";
+      if (session && S.stateBrief)
+        title = otherTabs() ? S.stateBrief : S.stateBrief + " · " + startingName(session.id);
+      else if (session) title = state === "Connected" ? displayedTitle(session) : state;
+      $("compact-title").textContent = title;
     }
 
     /* The session menu holds the Control bar: the terminal's state and the End session control. */
@@ -3126,11 +3162,13 @@
       };
     }
 
+    /* What is said of the terminal: `line` in the Control bar, and `brief`, where there is one, in
+       its place in the compact bar. */
     function terminalState(t) {
       var over = startingOver(t.sid);
       if (over) return over;
       if (t.connected) return connectedState(t.sid);
-      return t.retries ? "Reconnecting… (attempt " + t.retries + ")" : "Connecting…";
+      return { line: t.retries ? "Reconnecting… (attempt " + t.retries + ")" : "Connecting…" };
     }
 
     /* The terminal connection of the starting session `id`, as SessionStarting.decide takes it. The
@@ -3152,8 +3190,11 @@
     function connectedState(sid) {
       var name = startingName(sid);
       return name === null
-        ? "Connected"
-        : name + " has not registered yet; if it asks something, answer it here";
+        ? { line: "Connected" }
+        : {
+            line: name + " has not registered yet; if it asks something, answer it here",
+            brief: "not registered yet; answer it here",
+          };
     }
 
     function dropTerminalSocket(t) {
@@ -3195,8 +3236,9 @@
       if (t && !t.socket && !document.hidden) connectTerminal(t);
     }
 
-    function showTerminalState(t, text) {
-      $("control-state").textContent = text;
+    function showTerminalState(t, state) {
+      $("control-state").textContent = state.line;
+      S.stateBrief = state.brief || null;
       showCompactTitle();
       enableControlInputs(t.connected);
     }
@@ -3337,7 +3379,7 @@
           return;
         }
         S.terminalEnded = t.sid;
-        showTerminalState(t, "Ended");
+        showTerminalState(t, { line: "Ended" });
         render();
       }
     }
@@ -4373,6 +4415,7 @@
       S.keyboardOpen = open;
       showControlMenu(false);
       applyControlParts();
+      revealNewCurrentTab();
       rescaleTerminalSoon();
     }
 
@@ -5589,6 +5632,7 @@
     /* What sits above the terminal moves it: side by side the half is placed again, and in one
        view the frame's place in the page changes the room. */
     var aboveTerminal = new ResizeObserver(function () {
+      measureStrip();
       placeTerminalHalf();
       rescaleTerminalSoon();
     });

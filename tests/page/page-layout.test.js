@@ -509,7 +509,7 @@ test("the start button is in the tab strip while a terminal is on screen at a de
   }
 });
 
-test("a starting session has the parts of the Control view at that width and pointer, without the message box", function () {
+test("a starting session has the parts of the Control view at that width and pointer, without the message box and, on a phone, with the tab strip while the keyboard is closed", function () {
   const cases = [
     { finePointer: true, wide: true },
     { finePointer: true, wide: false },
@@ -530,9 +530,11 @@ test("a starting session has the parts of the Control view at that width and poi
             const starting = parts(
               Object.assign({ view: view, starting: true }, settings),
             );
+            const expected = Object.assign({}, control, { messageBox: false });
+            if (!pointer.finePointer) expected.tabs = !keyboardOpen;
             assert.deepStrictEqual(
               starting,
-              Object.assign({}, control, { messageBox: false }),
+              expected,
               JSON.stringify([settings, view]),
             );
           }
@@ -563,9 +565,9 @@ test("a starting session at a desk has the tab strip, the full header side by si
   });
 });
 
-test("a starting session on a phone has the bar and the key row, no tab strip, no start button and no message box", function () {
+test("a starting session on a phone has the tab strip, the bar and the key row while the keyboard is closed, and the key row alone while it is open", function () {
   assert.deepStrictEqual(parts({ finePointer: false, starting: true }), {
-    tabs: false,
+    tabs: true,
     header: "none",
     bar: true,
     keyRow: true,

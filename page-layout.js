@@ -112,13 +112,15 @@
      window width; without one the Decisions view has the bar and the compact Control view no
      button.
      A starting session (`starting`) has the parts of the Control view at that width and pointer,
-     without the message box. */
+     without the message box; without a fine pointer it keeps the tab strip while the on-screen
+     keyboard is closed, so that another session is in reach. */
   function controlParts(input) {
     if (input.starting) {
       var parts = controlParts(
         Object.assign({}, input, { starting: false, view: "control" }),
       );
       parts.messageBox = false;
+      if (!input.finePointer) parts.tabs = !input.keyboardOpen;
       return parts;
     }
     if (input.finePointer) {

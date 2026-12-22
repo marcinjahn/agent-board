@@ -995,9 +995,10 @@ its argument, not through the terminal.
 
 - **The tab.** Every open page shows a tab for each starting session, after the session tabs, with
   the name and the mark "starting". It has no dot and no count. Its address is `#starting:<name>`,
-  which survives a reload. On a phone or tablet the view of a starting session has neither the tab
-  strip nor the Decisions/Control switch, so until the session registers, the way back to the other
-  sessions is to open the board's address without the `#starting:` part.
+  which survives a reload. On a phone or tablet the view of a starting session has no
+  Decisions/Control switch. The tab strip is shown above the terminal while the on-screen keyboard
+  is closed, when there is another tab, and the line above the terminal is a shorter one, with the
+  whole line in the session menu.
 - **Ending it.** "End session", then "End `<name>`?", ends it as `session-board kill` does. If it is
   still running 20 seconds later, the control says "Could not end this session: it is still
   running".
