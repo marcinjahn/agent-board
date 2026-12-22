@@ -3,9 +3,9 @@
 use std::fmt;
 use std::time::SystemTime;
 
-use board_session_host::socket_dir::HostFile;
+use board_session_host::socket_dir::{HostFile, SessionName};
 
-use super::containment::Found;
+use super::containment::{Found, Place};
 
 /// What an entry is, by the name its id starts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -48,14 +48,20 @@ impl fmt::Display for Kind {
 #[derive(Debug, Clone)]
 pub(super) enum Target {
     Session {
-        /// What the session owns beside its board and lifeline, in the order it goes in.
-        owned: Vec<Found>,
-        board: Found,
-        lifeline: Option<Found>,
+        /// The name of its session host.
+        link: Option<SessionName>,
+        /// What the session owns beside its board and lifeline, in the order it goes in. A place
+        /// can be empty: something written there meanwhile tells that the session is in use.
+        owned: Vec<Place>,
+        board: Place,
+        lifeline: Place,
     },
-    Leftover(Found),
-    /// Files of one session host's name in the runtime directory.
-    HostFiles(Vec<HostFile>),
+    Leftover(Place),
+    /// Files in the runtime directory.
+    HostFiles {
+        host: SessionName,
+        files: Vec<HostFile>,
+    },
 }
 
 /// One thing that can go. It comes from a selection only, and what it would delete is not told.
@@ -75,7 +81,7 @@ impl Entry {
             name: name.into(),
             title: None,
             last_changed: found.modified(),
-            target: Target::Leftover(found.measured()),
+            target: Target::Leftover(Place::of(found.measured())),
         }
     }
 
@@ -116,14 +122,14 @@ impl Entry {
                 owned,
                 board,
                 lifeline,
+                ..
             } => owned
                 .iter()
-                .chain([board])
-                .chain(lifeline)
-                .map(Found::bytes)
+                .chain([board, lifeline])
+                .map(Place::bytes)
                 .sum(),
-            Target::Leftover(found) => found.bytes(),
-            Target::HostFiles(files) => files.iter().map(|file| file.bytes).sum(),
+            Target::Leftover(place) => place.bytes(),
+            Target::HostFiles { files, .. } => files.iter().map(|file| file.bytes).sum(),
         }
     }
 }

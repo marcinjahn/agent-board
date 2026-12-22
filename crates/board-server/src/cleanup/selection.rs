@@ -12,7 +12,7 @@ use board_core::state_directory::{
 use board_core::store::Store;
 use board_session_host::socket_dir::SessionName;
 
-use super::containment::{Contents, Directories, Found, Type, UnreadableDirectory};
+use super::containment::{Contents, Directories, Found, Place, Type, UnreadableDirectory};
 use super::entry::{Entry, Kind, Target};
 
 /// Nothing that changed this recently ever goes: it may be being written right now.
@@ -273,7 +273,7 @@ fn select_owning(
     let mut taken = Taken::default();
     let mut entries: Vec<_> = dead
         .into_iter()
-        .map(|session| selector.session_entry(session, &in_use, &mut taken))
+        .filter_map(|session| selector.session_entry(session, &in_use, &mut taken))
         .collect();
     if criteria.extent == Extent::Everything {
         entries.extend(selector.without_a_board(&in_use, &taken));
@@ -475,35 +475,40 @@ impl Selector<'_> {
 
     /// The entry of a dead session. What is kept under its link's name stays while something else
     /// uses that name, and goes with the first of several dead sessions that name it.
-    fn session_entry(&self, session: Session, in_use: &InUse, taken: &mut Taken) -> Entry {
-        let mut take = |owned: Owned, contents| {
+    fn session_entry(&self, session: Session, in_use: &InUse, taken: &mut Taken) -> Option<Entry> {
+        let mut take = |owned: Owned, contents: &Contents| {
             let key = owned.key.of(&session)?;
-            if matches!(owned.key, Key::LinkName) && in_use.holds(owned.key, key) {
+            // The link's name is content of a file, so it names no place unless something is there.
+            if matches!(owned.key, Key::LinkName)
+                && (in_use.holds(owned.key, key)
+                    || part(owned, contents, &session).ok().flatten().is_none())
+            {
                 return None;
             }
-            let found = part(owned, contents, &session).ok().flatten()?;
             taken
                 .0
                 .insert((owned.directory, key.to_owned()))
-                .then(|| found.clone().measured())
+                .then(|| contents.place(&owned.shape.name(key)))
+                .flatten()
         };
         let owned = self
             .owned
             .iter()
             .filter_map(|(owned, contents)| take(*owned, contents))
             .collect();
-        let lifeline = take(LIFELINE, &self.lifelines);
-        Entry {
+        let lifeline = take(LIFELINE, &self.lifelines)?;
+        Some(Entry {
             kind: Kind::SESSION,
             last_changed: session.board.modified(),
             name: session.sid,
             title: session.title,
             target: Target::Session {
+                link: session.link,
                 owned,
-                board: session.board,
+                board: Place::of(session.board),
                 lifeline,
             },
-        }
+        })
     }
 
     /// What is kept for sessions that have no board.
@@ -597,10 +602,10 @@ fn host_files(directories: &Directories, criteria: &Criteria, in_use: &InUse) ->
             files.retain(|file| criteria.is_due(file.modified));
             Some(Entry {
                 kind: Kind::SESSION_HOST,
-                name: name.into(),
+                name: name.to_string(),
                 title: None,
                 last_changed: files.iter().map(|file| file.modified).max()?,
-                target: Target::HostFiles(files),
+                target: Target::HostFiles { host: name, files },
             })
         })
         .collect()

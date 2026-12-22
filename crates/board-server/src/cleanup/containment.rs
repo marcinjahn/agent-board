@@ -1,5 +1,5 @@
-//! Reading the state directory and the runtime directory without ever leaving them: no symlink
-//! below the two is followed, and every path comes from a name read there.
+//! Reading the state directory and the runtime directory, and deleting from them, without ever
+//! leaving them: no symlink below the two is followed, and every path comes from a name read there.
 
 use std::collections::BTreeMap;
 use std::fs::{self, Metadata};
@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use board_core::lifeline::{self, ForRemoval, RemovalGuard};
 use board_core::store::Store;
 use board_session_host::socket_dir::{HostFile, SessionName, SocketDirectory};
 
@@ -71,9 +72,10 @@ impl Directories {
         let path = self.state.join(name);
         match list(&path) {
             Ok(contents) => contents,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                Contents::Listed(BTreeMap::new())
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Contents::Listed {
+                directory: path,
+                entries: BTreeMap::new(),
+            },
             Err(source) => Contents::Unreadable(UnreadableDirectory { path, source }),
         }
     }
@@ -97,6 +99,22 @@ impl Directories {
             BTreeMap::new()
         })
     }
+
+    /// Removes those of the `selected` files of the session host `name` that are still as they were,
+    /// and returns them. `None` when the name is claimed, which leaves everything as it is.
+    pub(super) fn remove_host_files(
+        &self,
+        name: &SessionName,
+        selected: &[HostFile],
+    ) -> io::Result<Option<Vec<HostFile>>> {
+        let Some(runtime) = &self.runtime else {
+            return Ok(Some(Vec::new()));
+        };
+        if !is_where_it_was(runtime.path())? {
+            return Ok(Some(Vec::new()));
+        }
+        runtime.remove_leftover_files(name, |file| selected.contains(file))
+    }
 }
 
 fn resolve(directory: &Path) -> io::Result<PathBuf> {
@@ -110,7 +128,10 @@ fn resolve(directory: &Path) -> io::Result<PathBuf> {
 #[derive(Debug)]
 pub(super) enum Contents {
     /// Its entries by name, none when it does not exist. Names that are not UTF-8 are left out.
-    Listed(BTreeMap<String, Found>),
+    Listed {
+        directory: PathBuf,
+        entries: BTreeMap<String, Found>,
+    },
     /// Something else than a real directory has its name, which is not looked into.
     NotADirectory,
     Unreadable(UnreadableDirectory),
@@ -120,9 +141,20 @@ impl Contents {
     /// Its entries, or why there is no telling what they are.
     pub(super) fn entries(&self) -> Result<&BTreeMap<String, Found>, String> {
         match self {
-            Self::Listed(entries) => Ok(entries),
+            Self::Listed { entries, .. } => Ok(entries),
             Self::NotADirectory => Err("it is no real directory".to_owned()),
             Self::Unreadable(error) => Err(error.to_string()),
+        }
+    }
+
+    /// The place of the entry `name`, whether or not there is one. `None` when there is no telling.
+    pub(super) fn place(&self, name: &str) -> Option<Place> {
+        match self {
+            Self::Listed { directory, entries } => Some(Place {
+                path: directory.join(name),
+                found: entries.get(name).cloned().map(Found::measured),
+            }),
+            Self::NotADirectory | Self::Unreadable(_) => None,
         }
     }
 }
@@ -150,7 +182,10 @@ fn list(directory: &Path) -> io::Result<Contents> {
             Err(error) => return Err(error),
         }
     }
-    Ok(Contents::Listed(entries))
+    Ok(Contents::Listed {
+        directory: directory.to_owned(),
+        entries,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,6 +241,137 @@ impl Found {
             self.bytes = bytes_within(&self.path);
         }
         self
+    }
+}
+
+/// How a [`Place`] is compared with what was found there before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Look {
+    /// Of the same type and last written at the same time.
+    Unchanged,
+    Changed,
+    Gone,
+}
+
+/// Where the board keeps one thing, and what was found there.
+#[derive(Debug, Clone)]
+pub(super) struct Place {
+    path: PathBuf,
+    /// `None` when nothing was there.
+    found: Option<Found>,
+}
+
+impl Place {
+    pub(super) fn of(found: Found) -> Self {
+        Self {
+            path: found.path.clone(),
+            found: Some(found),
+        }
+    }
+
+    /// The same place with nothing found there.
+    pub(super) fn emptied(self) -> Self {
+        Self {
+            found: None,
+            ..self
+        }
+    }
+
+    pub(super) const fn holds_something(&self) -> bool {
+        self.found.is_some()
+    }
+
+    pub(super) fn bytes(&self) -> u64 {
+        self.found.as_ref().map_or(0, Found::bytes)
+    }
+
+    pub(super) fn look_again(&self) -> io::Result<Look> {
+        let Some(now) = look_at(&self.path)? else {
+            return Ok(Look::Gone);
+        };
+        let is_unchanged = self.found.as_ref().is_some_and(|found| {
+            now.is(found.file_type) && now.modified == found.modified && !now.is(Type::Other)
+        });
+        Ok(if is_unchanged {
+            Look::Unchanged
+        } else {
+            Look::Changed
+        })
+    }
+
+    /// Deletes what was found here. Something that is gone already is no error, and something of
+    /// another type in its place is one.
+    pub(super) fn remove(&self) -> io::Result<()> {
+        let (Some(found), Some(now)) = (&self.found, look_at(&self.path)?) else {
+            return Ok(());
+        };
+        let removed = match found.file_type {
+            Type::File if now.is(Type::File) => fs::remove_file(&self.path),
+            Type::Directory if now.is(Type::Directory) => fs::remove_dir_all(&self.path),
+            _ => Err(io::Error::other(format!(
+                "{} is no longer what it was",
+                self.path.display()
+            ))),
+        };
+        match removed {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// Takes the lock of the lifeline file at this place.
+    pub(super) fn take_lifeline(&self) -> io::Result<ForRemoval> {
+        if !is_in_its_directory(&self.path)? {
+            return Ok(ForRemoval::Missing);
+        }
+        lifeline::take_for_removal(&self.path)
+    }
+
+    /// Deletes the lifeline file at this place, which `guard` holds.
+    pub(super) fn remove_lifeline(&self, guard: RemovalGuard) -> io::Result<()> {
+        if is_in_its_directory(&self.path)? {
+            guard.remove()?;
+        }
+        Ok(())
+    }
+}
+
+/// What is at `path` now, `None` when nothing is.
+fn look_at(path: &Path) -> io::Result<Option<Found>> {
+    if !is_in_its_directory(path)? {
+        return Ok(None);
+    }
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Found::new(path.to_owned(), &metadata).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether the directory that `path` was read from is still there.
+///
+/// # Errors
+///
+/// Returns an error when `path` now leads somewhere else.
+fn is_in_its_directory(path: &Path) -> io::Result<bool> {
+    path.parent().map_or(Ok(false), is_where_it_was)
+}
+
+/// Whether `directory`, a path that was free of symlinks when it was read, is still there.
+///
+/// # Errors
+///
+/// Returns an error when a symlink now leads from it to another place.
+fn is_where_it_was(directory: &Path) -> io::Result<bool> {
+    match fs::canonicalize(directory) {
+        Ok(canonical) if canonical == directory => Ok(true),
+        Ok(canonical) => Err(io::Error::other(format!(
+            "{} now leads to {}",
+            directory.display(),
+            canonical.display()
+        ))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 

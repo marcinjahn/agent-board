@@ -5,7 +5,7 @@
 //! Which remembered starts are starting sessions is worked out at each use and never stored.
 //! Nothing is written to the state directory: a restart forgets every start.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use board_session_host::client::ClientError;
@@ -88,6 +88,18 @@ impl StartingSessions {
         {
             remembered.remove(name);
         }
+    }
+
+    /// The names of all remembered starts, whether or not their session hosts answer.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "nothing in the server gathers what is present yet"
+        )
+    )]
+    pub fn names(&self) -> BTreeSet<SessionName> {
+        self.remembered().keys().cloned().collect()
     }
 
     /// Asks the session host of every remembered start in `sockets` for its session information,
@@ -333,6 +345,19 @@ mod tests {
             }]
         );
         assert!(is_remembered(&starting, "app"));
+    }
+
+    #[tokio::test]
+    async fn the_name_of_a_start_whose_session_host_does_not_answer_is_still_told() {
+        let starting = StartingSessions::default();
+        starting.remember(name("app"), started(SessionLocation::Host, "/work"));
+
+        let answering = starting
+            .ask_with(|_| std::future::ready(Err(ClientError::Timeout)))
+            .await;
+
+        assert_eq!(listed(&starting, &answering), []);
+        assert_eq!(starting.names(), [name("app")].into());
     }
 
     #[tokio::test]

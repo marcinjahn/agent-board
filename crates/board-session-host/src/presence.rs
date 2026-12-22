@@ -32,6 +32,25 @@ pub async fn session_hosts(dir: &SocketDirectory) -> io::Result<Vec<SessionName>
     Ok(there.into_iter().flatten().collect())
 }
 
+/// Which of the names that `asked` picks are claimed, without connecting to anything. A claim that
+/// cannot be probed counts as held. A missing directory holds none.
+///
+/// # Errors
+///
+/// Returns the I/O error when the directory cannot be read.
+pub fn claimed_names(
+    dir: &SocketDirectory,
+    asked: impl Fn(&SessionName) -> bool,
+) -> io::Result<BTreeSet<SessionName>> {
+    Ok(dir
+        .named_entries()?
+        .into_iter()
+        .filter(|(name, kind, _)| *kind == HostFileKind::Lock && asked(name))
+        .map(|(name, ..)| name)
+        .filter(|name| dir.is_claimed(name).unwrap_or(true))
+        .collect())
+}
+
 async fn is_there(dir: &SocketDirectory, name: &SessionName) -> bool {
     if dir.is_claimed(name).unwrap_or(true) {
         return true;
@@ -130,6 +149,20 @@ mod tests {
 
         assert_eq!(there, [linked]);
         assert!(!fixture.dir.path().join("nowhere").exists());
+    }
+
+    #[test]
+    fn the_claimed_names_are_those_asked_for_whose_lock_is_held_or_cannot_be_probed() {
+        let fixture = Fixture::new();
+        let _held = fixture.dir.claim(&name("held")).unwrap();
+        let _other = fixture.dir.claim(&name("other")).unwrap();
+        lock_file(&fixture, "free");
+        let _listener = fixture.bind(&name("listening"));
+        symlink("nowhere", fixture.dir.lock_path(&name("linked"))).unwrap();
+
+        let claimed = claimed_names(&fixture.dir, |name| name.as_str() != "other").unwrap();
+
+        assert_eq!(claimed, [name("held"), name("linked")].into());
     }
 
     #[tokio::test]

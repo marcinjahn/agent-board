@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File, Metadata};
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -143,12 +143,33 @@ impl Fixture {
         self.socket(format!("run/{host}.sock"), age);
     }
 
+    /// Holds the lifeline of `sid`, as a live session does, until the returned file is dropped.
+    pub(super) fn hold_lifeline(&self, sid: &str) -> File {
+        let lifeline = File::open(self.root().join("state/lifelines").join(sid)).unwrap();
+        lifeline.try_lock().unwrap();
+        lifeline
+    }
+
     pub(super) fn set_age(&self, path: &str, age: Duration) {
         set_age(&self.root().join(path), age);
     }
 
     /// Everything below the root: type, size, time of the last change and link target by path.
     pub(super) fn tree(&self) -> BTreeMap<PathBuf, String> {
+        self.describe(|metadata| format!("{} {:?}", metadata.len(), metadata.modified().unwrap()))
+    }
+
+    /// As [`Self::tree`], without what changes in a directory when something in it is removed.
+    pub(super) fn tree_of_files(&self) -> BTreeMap<PathBuf, String> {
+        self.describe(|metadata| {
+            if metadata.is_dir() {
+                return String::new();
+            }
+            format!("{} {:?}", metadata.len(), metadata.modified().unwrap())
+        })
+    }
+
+    fn describe(&self, measures: impl Fn(&Metadata) -> String) -> BTreeMap<PathBuf, String> {
         let mut tree = BTreeMap::new();
         let mut directories = vec![self.root().to_owned()];
         while let Some(directory) = directories.pop() {
@@ -156,10 +177,9 @@ impl Fixture {
                 let path = entry.unwrap().path();
                 let metadata = fs::symlink_metadata(&path).unwrap();
                 let description = format!(
-                    "{:?} {} {:?} {:?}",
+                    "{:?} {} {:?}",
                     metadata.file_type(),
-                    metadata.len(),
-                    metadata.modified().unwrap(),
+                    measures(&metadata),
                     fs::read_link(&path).ok()
                 );
                 if metadata.is_dir() {

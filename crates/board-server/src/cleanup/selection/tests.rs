@@ -81,7 +81,7 @@ fn a_dead_session_goes_with_its_record_and_lifeline() {
         panic!("not a session: {entry:?}");
     };
     assert_eq!(owned.len(), 1);
-    assert!(lifeline.is_some());
+    assert!(owned[0].holds_something() && lifeline.holds_something());
     let board = fs::metadata(fixture.root().join("state/boards/s1.json")).unwrap();
     assert_eq!(entry.bytes(), board.len() + 2);
 }
@@ -679,5 +679,5 @@ fn a_directory_kept_under_a_name_in_use_stays() {
     let Target::Session { owned, .. } = &selection.entries()[0].target else {
         panic!("not a session");
     };
-    assert!(owned.is_empty());
+    assert!(!owned.iter().any(Place::holds_something));
 }
