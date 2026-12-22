@@ -1,5 +1,5 @@
-/* The page's rules on items: which command blocks an item shows, what its copy controls copy, what
-   a search looks through, and how the pull requests divide into those still to merge and those
+/* The page's rules on items: which command blocks and answer options an item shows, what its copy
+   controls copy and are called, what a search looks through, and how the pull requests divide into those still to merge and those
    finished. An item is whatever a stored board holds, so no field is taken to be well formed. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
@@ -111,9 +111,30 @@
     return isClosed(it) || isFinishedPr(it) ? [] : commandBlocks(it);
   }
 
+  function options(item) {
+    var list = record(item).options;
+    if (!Array.isArray(list)) return [];
+    return list.map(function (option) {
+      return {
+        label: str(record(option).label),
+        detail: freeText(record(option).detail),
+      };
+    });
+  }
+
+  /* A copy control is its button id (`key`), what it copies (`text`), and what its button reads
+     and is named while it is not the one copied last (`idle`; a null name leaves the button to be
+     named by its text). */
   function idControl(item) {
     var id = str(record(item).id);
-    return { key: "id-" + id, text: id };
+    return {
+      key: "id-" + id,
+      text: id,
+      idle: {
+        text: id,
+        name: "Copy this item's id, to name it to its session",
+      },
+    };
   }
 
   function blockControls(item) {
@@ -123,6 +144,10 @@
         key: "cmd-" + id + "-" + index,
         label: block.label,
         text: block.text,
+        idle: {
+          text: "Copy",
+          name: block.label ? "Copy: " + block.label : "Copy command",
+        },
       };
     });
   }
@@ -147,11 +172,20 @@
       "This task is an item on a session board. Once you have done it and checked that it worked, mark it done there, with one line on what you did:",
       context.doneCommand,
     );
-    return { key: "copy-" + str(it.id), text: lines.join("\n") };
+    return {
+      key: "copy-" + str(it.id),
+      text: lines.join("\n"),
+      idle: { text: "Copy for agent", name: null },
+    };
   }
 
   function isCopied(copied, control) {
     return copied === control.key;
+  }
+
+  function copyLabel(copied, control) {
+    if (!isCopied(copied, control)) return control.idle;
+    return { text: "Copied", name: control.idle.name && "Copied" };
   }
 
   function searchText(item, extras) {
@@ -182,10 +216,12 @@
   return {
     commandBlocks: commandBlocks,
     shownBlocks: shownBlocks,
+    options: options,
     idControl: idControl,
     blockControls: blockControls,
     agentControl: agentControl,
     isCopied: isCopied,
+    copyLabel: copyLabel,
     searchText: searchText,
     freeText: freeText,
     isFinishedPr: isFinishedPr,

@@ -12,6 +12,8 @@ const {
   blockControls,
   agentControl,
   isCopied,
+  copyLabel,
+  options,
   searchText,
   freeText,
   isFinishedPr,
@@ -24,6 +26,8 @@ const {
 const SENTENCE =
   "This task is an item on a session board. Once you have done it and checked that it worked, mark it done there, with one line on what you did:";
 const DONE = "sb done s a '<what you did>'";
+
+const copied = ({ key, label, text }) => ({ key, label, text });
 
 const BLOCKS = [
   { label: "On the host", text: "cd ~/x\n\tjj new  " },
@@ -127,8 +131,9 @@ test("blocks are shown by status and kind", () => {
 
 test("each control has its own key and copies its own text", () => {
   const item = action({ commands: BLOCKS });
-  assert.deepStrictEqual(idControl(item), { key: "id-a", text: "a" });
-  assert.deepStrictEqual(blockControls(item), [
+  assert.strictEqual(idControl(item).key, "id-a");
+  assert.strictEqual(idControl(item).text, "a");
+  assert.deepStrictEqual(blockControls(item).map(copied), [
     { key: "cmd-a-0", label: "On the host", text: "cd ~/x\n\tjj new  " },
     { key: "cmd-a-1", label: "", text: "systemctl status" },
   ]);
@@ -141,7 +146,7 @@ test("each control has its own key and copies its own text", () => {
 
 test("a block's index is its place among the blocks drawn", () => {
   const item = action({ commands: [null, { text: "" }, { text: "ls" }] });
-  assert.deepStrictEqual(blockControls(item), [
+  assert.deepStrictEqual(blockControls(item).map(copied), [
     { key: "cmd-a-0", label: "", text: "ls" },
   ]);
 });
@@ -166,6 +171,58 @@ test("only the control that was copied reads Copied", () => {
     controls.filter((control) => isCopied(null, control)),
     [],
   );
+});
+
+test("a copy control reads Copied only while it is the one copied last", () => {
+  const item = action({ commands: BLOCKS });
+  const [named, unnamed] = blockControls(item);
+  const id = idControl(item);
+  const agent = agentControl(item, { link: null, doneCommand: DONE });
+  const idName = "Copy this item's id, to name it to its session";
+  for (const [control, idle, done] of [
+    [id, { text: "a", name: idName }, { text: "Copied", name: "Copied" }],
+    [
+      named,
+      { text: "Copy", name: "Copy: On the host" },
+      { text: "Copied", name: "Copied" },
+    ],
+    [
+      unnamed,
+      { text: "Copy", name: "Copy command" },
+      { text: "Copied", name: "Copied" },
+    ],
+    [
+      agent,
+      { text: "Copy for agent", name: null },
+      { text: "Copied", name: null },
+    ],
+  ]) {
+    assert.deepStrictEqual(copyLabel(null, control), idle);
+    assert.deepStrictEqual(copyLabel("other", control), idle);
+    assert.deepStrictEqual(copyLabel(control.key, control), done);
+  }
+});
+
+test("options keep their places, whatever is stored", () => {
+  assert.deepStrictEqual(
+    options({
+      options: [
+        { label: "Yes", detail: "  Now\n" },
+        null,
+        "no",
+        { label: { toString: null }, detail: 3 },
+      ],
+    }),
+    [
+      { label: "Yes", detail: "Now" },
+      { label: "", detail: "" },
+      { label: "", detail: "" },
+      { label: "", detail: "3" },
+    ],
+  );
+  for (const item of [{}, { options: "Yes" }, null]) {
+    assert.deepStrictEqual(options(item), []);
+  }
 });
 
 test("the agent prompt without blocks", () => {
@@ -295,6 +352,7 @@ test("nothing a stored board can hold makes a rule throw", () => {
     shownBlocks(value);
     idControl(value);
     blockControls(value);
+    options(value);
     agentControl(value, { link: null, doneCommand: DONE });
     searchText(value);
     freeText(value === item ? hostile : value);

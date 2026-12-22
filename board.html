@@ -2643,13 +2643,10 @@
     }
 
     function sinceLabel(iso) {
-      var text = ago(iso);
-      if (!text) return null;
-      return h("span", {
+      if (!ago(iso)) return null;
+      return timeLabel(iso, {
         class: "since",
-        "data-ts": iso,
         title: new Date(iso).toLocaleString(),
-        text: text,
       });
     }
 
@@ -2694,11 +2691,9 @@
             ? h("span", { class: "chip " + trouble[0], text: trouble[1] })
             : null,
           now ? h("span", { class: "now", text: now }) : null,
-          h("span", {
+          timeLabel(session.updatedAt, {
             class: "ago" + (stale ? " stale" : ""),
-            "data-ts": str(session.updatedAt),
             "data-stale": stale ? "1" : null,
-            text: agoLabel(session.updatedAt, stale),
           }),
         ),
       ];
@@ -4314,9 +4309,37 @@
       return "Updated " + text + (stale ? ", may be out of date" : "");
     }
 
+    function timeLabel(iso, props) {
+      var el = h("span", props);
+      el.setAttribute("data-ts", str(iso));
+      writeTimeLabel(el);
+      return el;
+    }
+
+    function writeTimeLabel(el) {
+      var iso = el.getAttribute("data-ts");
+      var text = el.classList.contains("ago")
+        ? agoLabel(iso, el.hasAttribute("data-stale"))
+        : ago(iso);
+      if (el.textContent !== text) el.textContent = text;
+    }
+
+    function writeNumber(rowEl, number) {
+      var el = rowEl.querySelector(".ord");
+      if (el.textContent !== String(number)) el.textContent = number;
+    }
+
+    function writeCopyLabel(button, control) {
+      var label = ItemRules.copyLabel(S.copied, control);
+      var text = button.querySelector(".idc-text") || button;
+      if (text.textContent !== label.text) text.textContent = label.text;
+      if (label.name && button.getAttribute("aria-label") !== label.name)
+        button.setAttribute("aria-label", label.name);
+    }
+
     /* One list entry. Rows are the stops of the keyboard cursor. */
-    function row(item, mark, cls, body) {
-      return h(
+    function row(item, number, cls, body) {
+      var el = h(
         "li",
         {
           id: "it-" + item.id,
@@ -4324,9 +4347,11 @@
           class: cls,
           tabindex: "-1",
         },
-        h("span", { class: "ord", "aria-hidden": "true", text: mark }),
+        h("span", { class: "ord", "aria-hidden": "true" }),
         body,
       );
+      writeNumber(el, number);
+      return el;
     }
 
     /* A paragraph of free text, its line breaks kept, behind an optional prefix on its first line;
@@ -4356,47 +4381,71 @@
 
     function idButton(item) {
       var control = ItemRules.idControl(item);
-      var copied = ItemRules.isCopied(S.copied, control);
-      var hint = "Copy this item's id, to name it to its session";
-      return h(
+      var button = h(
         "button",
         {
           class: "idc",
           type: "button",
           id: control.key,
-          title: hint,
-          "aria-label": copied ? "Copied" : hint,
-          onclick: function () {
-            copyControl(control, "The id could not be copied to the clipboard.");
+          title: control.idle.name,
+          onclick: function (e) {
+            var current = itemAt(e.currentTarget);
+            if (current)
+              copyControl(
+                ItemRules.idControl(current),
+                "The id could not be copied to the clipboard.",
+              );
           },
         },
-        h("span", { class: "idc-text", text: copied ? "Copied" : control.text }),
+        h("span", { class: "idc-text" }),
         h("span", { class: "copy-glyph", "aria-hidden": "true" }),
       );
+      writeCopyLabel(button, control);
+      return button;
     }
 
-    function agentButton(item) {
-      var control = ItemRules.agentControl(item, {
+    function agentControlOf(item) {
+      return ItemRules.agentControl(item, {
         link: safeUrl(item.url),
         doneCommand:
           SESSION_BOARD + " done " + S.sid + " " + item.id + " '<what you did>'",
       });
-      return h("button", {
+    }
+
+    function agentButton(item) {
+      var control = agentControlOf(item);
+      var button = h("button", {
         class: "btn quiet",
         type: "button",
         id: control.key,
         title: "Copy this task as a prompt for an agent, which then marks it done here",
-        text: ItemRules.isCopied(S.copied, control) ? "Copied" : "Copy for agent",
-        onclick: function () {
-          copyControl(control, "The task could not be copied to the clipboard.");
+        onclick: function (e) {
+          var current = itemAt(e.currentTarget);
+          if (current)
+            copyControl(
+              agentControlOf(current),
+              "The task could not be copied to the clipboard.",
+            );
         },
       });
+      writeCopyLabel(button, control);
+      return button;
     }
 
     function commandBlockElements(item) {
-      return ItemRules.blockControls(item).map(function (control) {
-        var copied = ItemRules.isCopied(S.copied, control);
-        var name = control.label ? "Copy: " + control.label : "Copy command";
+      return ItemRules.blockControls(item).map(function (control, index) {
+        var button = h("button", {
+          class: "btn quiet",
+          type: "button",
+          id: control.key,
+          onclick: function (e) {
+            var current = itemAt(e.currentTarget);
+            var block = current && ItemRules.blockControls(current)[index];
+            if (block)
+              copyControl(block, "The command could not be copied to the clipboard.");
+          },
+        });
+        writeCopyLabel(button, control);
         return h(
           "div",
           { class: "cmd" },
@@ -4406,16 +4455,7 @@
             control.label
               ? h("span", { class: "cmd-label", text: control.label })
               : null,
-            h("button", {
-              class: "btn quiet",
-              type: "button",
-              id: control.key,
-              "aria-label": copied ? "Copied" : name,
-              text: copied ? "Copied" : "Copy",
-              onclick: function () {
-                copyControl(control, "The command could not be copied to the clipboard.");
-              },
-            }),
+            button,
           ),
           /* The id keeps the focus on the block across a render. */
           h("pre", { id: control.key + "-text", tabindex: "0", text: control.text }),
@@ -4486,7 +4526,8 @@
               checked: !!u.done,
               disabled: busy,
               onchange: function (e) {
-                save(item, { done: e.target.checked });
+                var current = itemAt(e.currentTarget);
+                if (current) save(current, { done: e.currentTarget.checked });
               },
             }),
             h("span", { class: "title", text: str(item.title) }),
@@ -4541,8 +4582,10 @@
               id: "chg-" + item.id,
               "data-choice": true,
               text: "Change",
-              onclick: function () {
-                S.editing[item.id] = true;
+              onclick: function (e) {
+                var current = itemAt(e.currentTarget);
+                if (!current) return;
+                S.editing[current.id] = true;
                 render();
               },
             }),
@@ -4551,20 +4594,13 @@
         ]);
         return body;
       }
-      var options = Array.isArray(item.options) ? item.options : [];
-      function answer(text) {
-        delete S.editing[item.id];
-        delete S.drafts[item.id];
-        save(item, { answer: text });
-      }
+      var options = ItemRules.options(item);
       append(body, [
         options.length
           ? h(
               "div",
               { class: "options" },
-              options.map(function (o, index) {
-                var label = str(o && o.label);
-                var detail = ItemRules.freeText(o && o.detail);
+              options.map(function (option, index) {
                 return h(
                   "button",
                   {
@@ -4573,13 +4609,18 @@
                     id: "opt-" + item.id + "-" + index,
                     "data-choice": true,
                     disabled: busy,
-                    onclick: function () {
-                      answer(label);
+                    onclick: function (e) {
+                      var current = itemAt(e.currentTarget);
+                      var chosen =
+                        current && ItemRules.options(current)[index];
+                      if (chosen) saveAnswer(current, chosen.label);
                     },
                   },
-                  h("span", { class: "lab", text: label }),
-                  detail ? h("span", { class: "det", text: detail }) : null,
-                  label && label === str(item.recommended)
+                  h("span", { class: "lab", text: option.label }),
+                  option.detail
+                    ? h("span", { class: "det", text: option.detail })
+                    : null,
+                  option.label && option.label === str(item.recommended)
                     ? h("span", {
                         class: "rec",
                         text: "Claude recommends this",
@@ -4595,10 +4636,14 @@
             class: "answer",
             onsubmit: function (e) {
               e.preventDefault();
-              var text = str(S.drafts[item.id]).trim();
+              var current = itemAt(e.currentTarget);
+              if (!current) return;
+              var text = str(S.drafts[current.id]).trim();
               if (text) {
-                $("it-" + item.id).focus({ preventScroll: true });
-                answer(text);
+                e.currentTarget
+                  .closest("[data-item]")
+                  .focus({ preventScroll: true });
+                saveAnswer(current, text);
               }
             },
           },
@@ -4613,7 +4658,8 @@
             value: str(S.drafts[item.id]),
             disabled: busy,
             oninput: function (e) {
-              S.drafts[item.id] = e.target.value;
+              var current = itemAt(e.currentTarget);
+              if (current) S.drafts[current.id] = e.currentTarget.value;
             },
           }),
           h("button", {
@@ -4627,6 +4673,12 @@
         idButton(item),
       ]);
       return body;
+    }
+
+    function saveAnswer(item, text) {
+      delete S.editing[item.id];
+      delete S.drafts[item.id];
+      save(item, { answer: text });
     }
 
     var PR_STATE = {
@@ -4786,11 +4838,7 @@
           h("span", { class: "title", text: str(item.title) }),
           item.kind === "decision" ? freeParagraph(u.answer, "Decided: ") : null,
           item.resolvedAt
-            ? h("span", {
-                class: "hint",
-                "data-ts": str(item.resolvedAt),
-                text: ago(item.resolvedAt),
-              })
+            ? timeLabel(item.resolvedAt, { class: "hint" })
             : null,
           idButton(item),
         ),
@@ -4842,6 +4890,13 @@
       return S.items.filter(function (i) {
         return i.id === id;
       })[0];
+    }
+
+    /* The item of the row an element is in, as the board has it now. A row's handlers ask when
+       they are used, so none acts on the item its row was built from. */
+    function itemAt(el) {
+      var rowEl = el.closest("[data-item]");
+      return rowEl ? itemOf(rowEl) : undefined;
     }
 
     /* Space on a row: tick an action, or step into a decision's choices. */
@@ -5339,12 +5394,7 @@
 
     setInterval(function () {
       if (!document.hidden)
-        document.querySelectorAll("[data-ts]").forEach(function (el) {
-          var iso = el.getAttribute("data-ts");
-          el.textContent = el.classList.contains("ago")
-            ? agoLabel(iso, el.hasAttribute("data-stale"))
-            : ago(iso);
-        });
+        document.querySelectorAll("[data-ts]").forEach(writeTimeLabel);
       if (S.phase === "ready" && tabIds() !== S.shownTabs) requestRender();
       loadAddresses();
     }, 30000);
