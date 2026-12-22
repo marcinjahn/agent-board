@@ -5,6 +5,7 @@ pub mod commands;
 pub mod config;
 pub mod delivery;
 pub mod deploy;
+pub mod derived_state;
 pub mod events;
 pub mod id;
 pub mod json;

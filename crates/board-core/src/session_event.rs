@@ -7,6 +7,8 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::time;
+
 /// The longest [`Line`], in characters.
 pub const LINE_MAX_CHARS: usize = 200;
 
@@ -111,7 +113,7 @@ pub struct SessionEvent {
     /// Claude Code's `hook_event_name` as given; [`Self::kind`] says which event it is.
     pub event: String,
     /// When the hook's process started, to the millisecond on the wire.
-    #[serde(with = "millis")]
+    #[serde(with = "time::millis")]
     pub at: Timestamp,
     /// The subagent the event belongs to; `None` for the main session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,27 +193,6 @@ pub struct SessionEventReply {
 fn optional_line<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Line>, D::Error> {
     let text = Option::<String>::deserialize(deserializer)?;
     Ok(text.as_deref().and_then(Line::new))
-}
-
-/// A [`Timestamp`] in the board's millisecond form.
-mod millis {
-    use jiff::Timestamp;
-    use serde::{Deserialize, Deserializer, Serializer, de};
-
-    use crate::time;
-
-    pub(super) fn serialize<S: Serializer>(
-        at: &Timestamp,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&time::format_millis(*at))
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Timestamp, D::Error> {
-        time::parse(&String::deserialize(deserializer)?).map_err(de::Error::custom)
-    }
 }
 
 #[cfg(test)]
