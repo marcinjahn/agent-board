@@ -168,7 +168,7 @@
   }
   /* The side-by-side layout: the Decisions half is a narrower column at the left, and the terminal
      half is held in view beside it while the Decisions half scrolls. */
-  .wrap.side-by-side > :not(.tabs):not(.control) {
+  .wrap.side-by-side > :not(.tabs):not(.control):not(.divider) {
     max-width: var(--decisions-width, var(--side-column));
     margin-inline: 0;
     overflow-wrap: anywhere;
@@ -181,6 +181,42 @@
     width: auto;
     max-width: none;
     z-index: 4;
+  }
+  /* The divider fills the gap between the halves as it is on screen: the Decisions half starts at
+     the page's own left edge, which the fixed terminal half does not count. */
+  .divider {
+    display: none;
+  }
+  .wrap.side-by-side > .divider {
+    display: block;
+    position: fixed;
+    top: var(--half-top);
+    bottom: 0;
+    left: calc(
+      var(--page-left) + var(--pad-left) + var(--decisions-width, var(--side-column))
+    );
+    width: calc(var(--half-gap) - var(--page-left));
+    margin: 0;
+    z-index: 4;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .divider::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    border-left: 1px solid var(--line);
+  }
+  .divider:hover::before,
+  .divider:focus-visible::before,
+  .wrap.dragging-divider > .divider::before {
+    border-left: 3px solid var(--accent);
+  }
+  .wrap.dragging-divider {
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   /* Session tabs */
@@ -1467,6 +1503,7 @@
     </div>
   </div>
   <main id="app"></main>
+  <div id="divider" class="divider"></div>
   <section class="control" id="control" aria-label="Control view" hidden>
     <p class="goal" id="control-hint" role="status" hidden></p>
     <div class="control-live" id="control-live" hidden>
@@ -1627,7 +1664,8 @@
       sideBySide: false, // both views of the session are shown
       measures: null, // the page's measures behind `needed`, see PageLayout.sideBySideWidth()
       split: null, // the Decisions half's share of the two halves' width, or null for its default
-      decisionsWidth: null, // the Decisions half's width while the split sets it
+      decisionsWidth: null, // the Decisions half's width while the split or an adjustment sets it
+      adjustment: null, // the change of the halves' widths going on, see startAdjustment()
       halfTop: null, // where the terminal half is held, from the window's top
       terminalFocused: false, // the focus is in the terminal
     };
@@ -2905,6 +2943,7 @@
 
     function showSideBySide(on) {
       var changed = on !== S.sideBySide;
+      if (!on) endAdjustment(true);
       S.sideBySide = on;
       wrap().classList.toggle("side-by-side", on);
       if (changed) showTerminalKeys();
@@ -2955,6 +2994,8 @@
     function placeTerminalHalf() {
       if (!S.sideBySide) return false;
       var page = wrap();
+      var pageLeft = page.getBoundingClientRect().left + window.scrollX;
+      page.style.setProperty("--page-left", pageLeft + "px");
       var bar = $("start-bar");
       var tabs = $("tabs");
       var top =
@@ -2971,14 +3012,19 @@
       return true;
     }
 
-    /* Gives the halves the widths of the split; without one, or in one view, the style sheet's
-       widths hold. Says whether the width changed. */
+    /* Gives the halves the widths of the adjustment going on, or else of the split; without either,
+       or in one view, the style sheet's widths hold. Says whether the width changed. */
     function sizeHalves() {
       var halves =
-        S.sideBySide && S.split !== null
+        S.sideBySide && (S.adjustment || S.split !== null)
           ? PageLayout.halves(S.measures, window.innerWidth)
           : null;
-      var width = halves ? PageLayout.decisionsWidth(S.split, halves) : null;
+      var width = null;
+      if (halves) {
+        width = S.adjustment
+          ? PageLayout.clampDecisions(S.adjustment.width, halves)
+          : PageLayout.decisionsWidth(S.split, halves);
+      }
       if (width === S.decisionsWidth) return false;
       S.decisionsWidth = width;
       if (width === null) wrap().style.removeProperty("--decisions-width");
@@ -2988,6 +3034,100 @@
 
     function readStoredSplit() {
       S.split = PageLayout.readSplit(storedValue(SPLIT_KEY));
+    }
+
+    /* An adjustment is one change of the halves' widths by the user, from its first step to its
+       end. The split is stored and the session resized only at the end. */
+    function startAdjustment() {
+      endAdjustment();
+      var width = S.decisionsWidth === null ? S.measures.column : S.decisionsWidth;
+      S.adjustment = {
+        from: width,
+        width: width, // what the user's last step asked for
+        splitText: null, // the split of that width in the window it was chosen in, as it is stored
+        reset: false, // the last step went back to no split
+        storedMeanwhile: false, // another page stored a split
+        drag: null, // the pointer that moves the divider: its id, and where and how wide it began
+      };
+      if (!S.terminal) return;
+      /* In this order, so that the size asked for by this use of the page waits for the end. */
+      S.terminal.size.adjustmentStarted();
+      S.terminal.size.used();
+    }
+
+    function adjustWidth(width) {
+      var halves = PageLayout.halves(S.measures, window.innerWidth);
+      S.adjustment.width = PageLayout.clampDecisions(width, halves);
+      S.adjustment.splitText = PageLayout.splitText(S.adjustment.width, halves);
+      S.adjustment.reset = false;
+      if (sizeHalves()) rescaleTerminalSoon();
+    }
+
+    function resetWidth() {
+      S.adjustment.width = S.measures.column;
+      S.adjustment.splitText = null;
+      S.adjustment.reset = true;
+      if (sizeHalves()) rescaleTerminalSoon();
+    }
+
+    /* `cut` when the adjustment ends because the divider goes. */
+    function endAdjustment(cut) {
+      var ended = S.adjustment;
+      if (!ended) return;
+      S.adjustment = null;
+      if (ended.drag) releaseDivider(ended.drag.pointer);
+      var widthChanged = ended.width !== ended.from;
+      if (widthChanged || ended.reset) {
+        S.split = PageLayout.readSplit(ended.splitText);
+        storeValue(SPLIT_KEY, ended.splitText);
+      } else if (ended.storedMeanwhile) {
+        readStoredSplit();
+      }
+      if (sizeHalves()) rescaleTerminalSoon();
+      if (!S.terminal) return;
+      if (cut) S.terminal.size.adjustmentCut();
+      else S.terminal.size.adjustmentEnded(widthChanged);
+    }
+
+    function startDividerDrag(e) {
+      if (!e.isPrimary || e.button !== 0) return;
+      startAdjustment();
+      S.adjustment.drag = {
+        pointer: e.pointerId,
+        startX: e.clientX,
+        lastX: e.clientX,
+        startWidth: S.adjustment.width,
+      };
+      $("divider").setPointerCapture(e.pointerId);
+      wrap().classList.add("dragging-divider");
+    }
+
+    function dividerDrag(e) {
+      var drag = S.adjustment && S.adjustment.drag;
+      return drag && drag.pointer === e.pointerId ? drag : null;
+    }
+
+    function moveDivider(e) {
+      var drag = dividerDrag(e);
+      if (!drag || e.clientX === drag.lastX) return;
+      drag.lastX = e.clientX;
+      adjustWidth(drag.startWidth + e.clientX - drag.startX);
+    }
+
+    function endDividerDrag(e) {
+      if (dividerDrag(e)) endAdjustment();
+    }
+
+    function releaseDivider(pointer) {
+      var divider = $("divider");
+      wrap().classList.remove("dragging-divider");
+      if (divider.hasPointerCapture(pointer)) divider.releasePointerCapture(pointer);
+    }
+
+    function resetDivider() {
+      startAdjustment();
+      resetWidth();
+      endAdjustment();
     }
 
     /* Holds the start form that is open over the page below the session tabs, or below the start
@@ -3258,6 +3398,7 @@
     }
 
     function closeTerminal(keepSize) {
+      endAdjustment(true);
       var t = S.terminal;
       if (!t) return;
       S.terminal = null;
@@ -4884,6 +5025,10 @@
     window.addEventListener("storage", function (e) {
       if (e.key === NOTIFY_PREF_KEY || e.key === null) showNotificationControl();
       if (e.key === SPLIT_KEY || e.key === null) {
+        if (S.adjustment) {
+          S.adjustment.storedMeanwhile = true;
+          return;
+        }
         readStoredSplit();
         if (sizeHalves()) rescaleTerminalSoon();
       }
@@ -5911,6 +6056,17 @@
     });
     [$("tabs"), $("start-bar")].forEach(function (el) {
       aboveTerminal.observe(el);
+    });
+    $("divider").addEventListener("pointerdown", startDividerDrag);
+    $("divider").addEventListener("pointermove", moveDivider);
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (type) {
+      $("divider").addEventListener(type, endDividerDrag);
+    });
+    $("divider").addEventListener("dblclick", resetDivider);
+    /* Keeps the focus where it is and selects no text. Cancelling pointerdown would not do: the
+       browser would then send no mousedown at all. */
+    $("divider").addEventListener("mousedown", function (e) {
+      e.preventDefault();
     });
     startButton.addEventListener("click", toggleStartPanel);
     $("start-panel").addEventListener("wheel", keepWheelInStartPanel, { passive: false });
