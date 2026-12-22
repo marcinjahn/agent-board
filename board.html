@@ -217,7 +217,7 @@
     color: var(--muted);
     cursor: pointer;
   }
-  .tab span:first-child {
+  .tab span:first-of-type {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -264,6 +264,15 @@
   }
   .dot.bad {
     background: var(--bad);
+  }
+  .dot.accent {
+    background: var(--accent);
+  }
+  .dot.ok {
+    background: var(--ok);
+  }
+  .dot.neutral {
+    background: var(--muted);
   }
   .count {
     flex: none;
@@ -334,7 +343,8 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  .ago {
+  .ago,
+  .since {
     color: var(--muted);
     font-size: 13px;
     white-space: nowrap;
@@ -1499,6 +1509,7 @@
 <script src="session-follow.js"></script>
 <script src="session-starting.js"></script>
 <script src="item-rules.js"></script>
+<script src="session-state.js"></script>
 <script>
   (function () {
     "use strict";
@@ -2386,6 +2397,7 @@
       list.forEach(function (s) {
         var n = needsYou(s).length;
         var flag = deliveryTrouble(s);
+        var state = derivedShown(s);
         nav.insertBefore(
           h(
             "button",
@@ -2397,6 +2409,14 @@
                 openSession(s.id);
               },
             },
+            state
+              ? h("i", {
+                  class: "dot " + (stateTone(state) || "neutral"),
+                  role: "img",
+                  title: state.text,
+                  "aria-label": state.text,
+                })
+              : null,
             h("span", { text: displayedTitle(s) }),
             flag
               ? h("span", {
@@ -2537,18 +2557,54 @@
       done: ["ok", "Finished"],
     };
 
+    var DERIVED_TONE = {
+      blocked: "warn",
+      waiting: "warn",
+      working: "accent",
+      finished: "ok",
+      your_turn: "",
+    };
+
+    /* What the server derived of the session, or null when the page goes by what the session wrote. */
+    function derivedShown(session) {
+      return SessionState.shown(session, {
+        ended: isEnded(session),
+        needsYou: needsYou(session).length,
+      });
+    }
+
+    function stateTone(shown) {
+      return shown.error ? "warn" : DERIVED_TONE[shown.kind];
+    }
+
+    function sinceLabel(iso) {
+      var text = ago(iso);
+      if (!text) return null;
+      return h("span", {
+        class: "since",
+        "data-ts": iso,
+        title: new Date(iso).toLocaleString(),
+        text: text,
+      });
+    }
+
     /* `header` is "full" or "line", as PageLayout.controlParts gives it. A starting session has
        reported nothing yet, so its header is its name. */
     function renderHead(session, switcher, header) {
       if (session.starting) return h("h1", { text: displayedTitle(session) });
-      var state = isEnded(session)
-        ? ["", "Session ended"]
-        : SESSION_STATE[session.state] || ["", "Idle"];
+      var derived = derivedShown(session);
+      var state = derived
+        ? [stateTone(derived), derived.text]
+        : isEnded(session)
+          ? ["", "Session ended"]
+          : SESSION_STATE[session.state] || ["", "Idle"];
+      var now = derived ? derived.now : str(session.now);
+      var heard = derived ? SessionState.freshAt(session) : session.updatedAt;
       var trouble = deliveryTrouble(session);
       var stale =
         !isEnded(session) &&
         session.state === "working" &&
-        minutesSince(session.updatedAt) > STALE_AFTER_MIN;
+        minutesSince(heard) > STALE_AFTER_MIN;
       var title = h("h1", { text: displayedTitle(session) });
       var views = switcher
         ? h(
@@ -2569,12 +2625,11 @@
           "div",
           { class: "status" },
           h("span", { class: "chip " + state[0], text: state[1] }),
+          derived ? sinceLabel(derived.since) : null,
           trouble
             ? h("span", { class: "chip " + trouble[0], text: trouble[1] })
             : null,
-          session.now
-            ? h("span", { class: "now", text: str(session.now) })
-            : null,
+          now ? h("span", { class: "now", text: now }) : null,
           h("span", {
             class: "ago" + (stale ? " stale" : ""),
             "data-ts": str(session.updatedAt),
