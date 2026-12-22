@@ -2601,10 +2601,9 @@
       var now = derived ? derived.now : str(session.now);
       var heard = derived ? SessionState.freshAt(session) : session.updatedAt;
       var trouble = deliveryTrouble(session);
+      var working = derived ? derived.kind === "working" : session.state === "working";
       var stale =
-        !isEnded(session) &&
-        session.state === "working" &&
-        minutesSince(heard) > STALE_AFTER_MIN;
+        !isEnded(session) && working && minutesSince(heard) > STALE_AFTER_MIN;
       var title = h("h1", { text: displayedTitle(session) });
       var views = switcher
         ? h(
