@@ -232,6 +232,11 @@
   .tab.ended {
     border-style: dashed;
   }
+  .starting-mark {
+    flex: none;
+    font-size: 12px;
+    font-style: italic;
+  }
   .tab.more {
     flex: none;
     min-width: 0;
@@ -1382,6 +1387,10 @@
     var PLAIN_TITLE = "Session Board";
     var COPIED_MS = 2000;
     var END_CONFIRM_MS = 5000;
+    /* Longer than the board server's grace period and forced stage together. */
+    var STARTING_END_MS = 20000;
+    /* What the id of a starting session begins with; no sid holds a colon. */
+    var STARTING = "starting:";
     var SESSION_BOARD = "~/code-private/claude-code-board/bin/session-board";
     var UNSAFE_FOR_CLAUDE =
       /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
@@ -1428,6 +1437,7 @@
       notifyAsking: false,
       polling: false,
       sessions: [],
+      starting: [], // the starting sessions, in the shape startingSession() gives them
       moved: {}, // an earlier sid to the sid its session went on under
       held: null, // {sid, polls}: the terminal held while its session changes sid
       handOver: null, // the earlier sid whose terminal closes without giving the session size up
@@ -1460,7 +1470,7 @@
       confirmArchive: false,
       endConfirm: null, // the sid whose End session control asks to be confirmed
       endConfirmTimer: 0,
-      endRequests: {}, // the sids whose end request is on its way
+      endRequests: {}, // the ids whose end request is on its way, or accepted for a starting session
       endError: null, // the last end request that failed, with the sid it was for
       endShown: "", // what the End session control shows now
       endingShown: false, // whether the End session control shows "Ending…"
@@ -1590,9 +1600,14 @@
     /* ---------- data ---------- */
 
     /* #<sid> is the Decisions view and #<sid>/control the Control view; an encoded sid holds no
-       "/", and any other suffix means the Decisions view. */
+       "/", and any other suffix means the Decisions view. #starting:<name> is a starting session. */
     function hashTarget() {
       var raw = location.hash.replace(/^#/, "");
+      if (raw.indexOf(STARTING) === 0)
+        return {
+          sid: STARTING + decodeURIComponent(raw.slice(STARTING.length)),
+          view: "control",
+        };
       var slash = raw.indexOf("/");
       return {
         sid: decodeURIComponent(slash < 0 ? raw : raw.slice(0, slash)),
@@ -1601,16 +1616,51 @@
     }
 
     function showFragment(sid, view) {
+      var name = startingName(sid);
+      var fragment =
+        name === null
+          ? encodeURIComponent(sid) + (view === "control" ? "/control" : "")
+          : STARTING + encodeURIComponent(name);
       try {
-        history.replaceState(
-          null,
-          "",
-          "#" + encodeURIComponent(sid) + (view === "control" ? "/control" : ""),
-        );
+        history.replaceState(null, "", "#" + fragment);
       } catch (e) {}
     }
 
-    /* Maps a sid to "control"; a session without an entry opens in the Decisions view. */
+    /* The name of the starting session with this id, or null for the sid of a session. */
+    function startingName(id) {
+      return id.indexOf(STARTING) === 0 ? id.slice(STARTING.length) : null;
+    }
+
+    /* A starting session in the shape the Control view takes a session in. It has no board, so it
+       is kept out of S.sessions. */
+    function startingSession(entry) {
+      var name = str(entry.name);
+      return {
+        id: STARTING + name,
+        displayedTitle: name,
+        starting: true,
+        live: true,
+        controllable: true,
+      };
+    }
+
+    /* The session or the starting session with this id. */
+    function sessionOf(id) {
+      return S.sessions.concat(S.starting).filter(function (s) {
+        return s.id === id;
+      })[0];
+    }
+
+    /* Where the board server's API has the terminal and the ending of a session. */
+    function sessionPath(id) {
+      var name = startingName(id);
+      return name === null
+        ? "sessions/" + encodeURIComponent(id)
+        : "start/" + encodeURIComponent(name);
+    }
+
+    /* Maps a sid to "control"; a session without an entry opens in the Decisions view. A starting
+       session has only the Control view and gets no entry. */
     function rememberedViews() {
       try {
         var views = JSON.parse(storedValue(VIEWS_KEY));
@@ -1625,6 +1675,7 @@
     }
 
     function rememberedView(sid) {
+      if (startingName(sid) !== null) return "control";
       return rememberedViews()[sid] === "control" ? "control" : "decisions";
     }
 
@@ -1678,8 +1729,13 @@
       });
     }
 
+    /* Every session with a tab, in the order of the tabs. */
+    function tabbedSessions() {
+      return visibleSessions().concat(S.starting);
+    }
+
     function tabIds() {
-      return visibleSessions()
+      return tabbedSessions()
         .map(function (s) {
           return s.id;
         })
@@ -1687,27 +1743,21 @@
     }
 
     function currentSession() {
-      return S.sessions.filter(function (s) {
-        return s.id === S.sid;
-      })[0];
+      return sessionOf(S.sid);
     }
 
     /* The address wins and its view is remembered; without a session in it, the one on screen
        stays, else the first one opens in the view remembered for it. */
     function chooseSession() {
       var wanted = hashTarget();
-      var match = S.sessions.filter(function (s) {
-        return s.id === wanted.sid;
-      })[0];
+      var match = sessionOf(wanted.sid);
       if (match) {
         rememberView(match.id, wanted.view);
         selectSession(match.id, wanted.view);
         return;
       }
-      match = S.sessions.filter(function (s) {
-        return s.id === S.sid && !s.archived;
-      })[0];
-      if (match) {
+      match = currentSession();
+      if (match && !match.archived) {
         selectSession(match.id, S.view);
         return;
       }
@@ -1779,7 +1829,7 @@
     }
 
     function stepSession(delta) {
-      var list = visibleSessions();
+      var list = tabbedSessions();
       if (list.length < 2) return;
       var at = list
         .map(function (s) {
@@ -2028,7 +2078,12 @@
       var session = S.phase === "ready" ? currentSession() : null;
       var shown =
         session && !session.unreadable
-          ? PageLayout.views({ wide: S.wide, state: controlState(session), view: S.view })
+          ? PageLayout.views({
+              wide: S.wide,
+              state: controlState(session),
+              view: S.view,
+              starting: session.starting,
+            })
           : { decisions: true, control: false, switcher: false };
       S.shown = shown;
       head.replaceChildren();
@@ -2089,7 +2144,9 @@
     }
 
     function tabsWanted() {
-      return visibleSessions().length >= 2 || endedSessions().length > 0;
+      return (
+        visibleSessions().length >= 2 || S.starting.length > 0 || endedSessions().length > 0
+      );
     }
 
     function renderTabs() {
@@ -2131,6 +2188,24 @@
                   text: n,
                 })
               : null,
+          ),
+          end,
+        );
+      });
+      S.starting.forEach(function (s) {
+        nav.insertBefore(
+          h(
+            "button",
+            {
+              class: "tab starting",
+              type: "button",
+              "aria-current": s.id === S.sid ? "true" : null,
+              onclick: function () {
+                openSession(s.id);
+              },
+            },
+            h("span", { text: displayedTitle(s) }),
+            h("span", { class: "starting-mark", text: "starting" }),
           ),
           end,
         );
@@ -2230,8 +2305,10 @@
       done: ["ok", "Finished"],
     };
 
-    /* `header` is "full" or "line", as PageLayout.controlParts gives it. */
+    /* `header` is "full" or "line", as PageLayout.controlParts gives it. A starting session has
+       reported nothing yet, so its header is its name. */
     function renderHead(session, switcher, header) {
+      if (session.starting) return h("h1", { text: displayedTitle(session) });
       var state = isEnded(session)
         ? ["", "Session ended"]
         : SESSION_STATE[session.state] || ["", "Idle"];
@@ -2358,7 +2435,9 @@
       var view = S.shown.control && !S.shown.decisions ? "control" : "decisions";
       if (!fine && view === "control" && !controlLive()) view = "decisions";
       var compact = !fine && view === "control";
+      var session = view === "control" ? currentSession() : null;
       S.parts = PageLayout.controlParts({
+        starting: !!session && session.starting === true,
         finePointer: fine,
         wide: S.wide,
         view: view,
@@ -2367,7 +2446,7 @@
         messageFocused: document.activeElement === $("message-text"),
       });
       showCompact(compact);
-      showDeskControl(fine && !S.wide && view === "control" && controlLive());
+      showDeskControl(fine && view === "control" && controlLive());
       var parts = S.parts;
       $("tabs").hidden = !parts.tabs || !tabsWanted();
       placeStartButton(parts.start);
@@ -2428,13 +2507,14 @@
     /* The compact bar's view switch is rebuilt only when what it shows changes, so a refresh never
        replaces a button under a finger. */
     function renderCompactBar(session) {
-      var count = S.compact ? needsYou(session).length : 0;
-      var key = S.compact ? JSON.stringify([session.id, S.view, count]) : "";
+      var switcher = S.compact && S.shown.switcher;
+      var count = switcher ? needsYou(session).length : 0;
+      var key = switcher ? JSON.stringify([session.id, S.view, count]) : "";
       if (key !== S.compactShown) {
         S.compactShown = key;
         var views = $("compact-views");
         views.replaceChildren();
-        if (S.compact)
+        if (switcher)
           views.append(
             viewButton(session, "decisions", "Decisions", count),
             viewButton(session, "control", "Control", 0),
@@ -2443,7 +2523,8 @@
       showCompactTitle();
     }
 
-    /* The session's title, or the terminal's state while it is not connected. */
+    /* The session's title, or the terminal's state while it is not connected. For a starting session
+       it is always the state, which names it and says what to do. */
     function showCompactTitle() {
       var session = S.compact ? controlSession() : null;
       var state = $("control-state").textContent;
@@ -2590,11 +2671,7 @@
     }
 
     function controlSession() {
-      return S.controlSid
-        ? S.sessions.filter(function (s) {
-            return s.id === S.controlSid;
-          })[0]
-        : null;
+      return S.controlSid ? sessionOf(S.controlSid) : null;
     }
 
     /* The confirmation falls back by itself, so a tap meant for another moment cannot end a
@@ -2611,19 +2688,24 @@
     }
 
     function endSession(sid) {
+      var starting = startingName(sid) !== null;
+      var accepted = false;
       confirmEnd(null);
       S.endError = null;
-      S.endRequests[sid] = true;
+      S.endRequests[sid] = {};
       renderEndControl(controlSession());
-      sendForReply("sessions/" + encodeURIComponent(sid) + "/ending", {})
+      sendForReply(sessionPath(sid) + "/ending", {})
         .then(
           function (reply) {
+            accepted = reply.ok;
             var error = str(reply.body && reply.body.error);
             var refused = reply.status === 409 ? error : "";
             var ended = refused === "this session has ended";
             var uncontrollable = refused === "this session is not controllable";
+            /* No longer a starting session: the refreshed board shows what became of it. */
+            var gone = starting && reply.status === 404;
             if (ended) S.terminalEnded = sid;
-            else if (!reply.ok && !uncontrollable)
+            else if (!reply.ok && !uncontrollable && !gone)
               S.endError = {
                 sid: sid,
                 reason: "Could not end this session: " + (error || "HTTP " + reply.status),
@@ -2636,9 +2718,30 @@
           },
         )
         .then(function () {
-          delete S.endRequests[sid];
+          if (starting && accepted) awaitStartingEnd(sid);
+          else delete S.endRequests[sid];
           requestRender();
         });
+    }
+
+    /* The board says nothing about the ending of a starting session: the session leaves the board
+       once it has ended, and stays listed when the ending failed. */
+    function awaitStartingEnd(sid) {
+      var request = S.endRequests[sid];
+      if (!request) return;
+      setTimeout(function () {
+        if (S.endRequests[sid] !== request) return;
+        delete S.endRequests[sid];
+        if (S.controlSid === sid)
+          S.endError = { sid: sid, reason: "Could not end this session: it is still running" };
+        requestRender();
+      }, STARTING_END_MS);
+    }
+
+    function forgetStartingEnds() {
+      Object.keys(S.endRequests).forEach(function (sid) {
+        if (startingName(sid) !== null && !sessionOf(sid)) delete S.endRequests[sid];
+      });
     }
 
     function endControlParts(session, stage, reason) {
@@ -2841,8 +2944,8 @@
         "ws://" +
         location.host +
         location.pathname.replace(/[^/]*$/, "") +
-        "api/sessions/" +
-        encodeURIComponent(sid) +
+        "api/" +
+        sessionPath(sid) +
         "/terminal"
       );
     }
@@ -2850,9 +2953,7 @@
     function connectTerminal(t) {
       clearTimeout(t.retryTimer);
       t.retryTimer = 0;
-      var session = S.sessions.filter(function (s) {
-        return s.id === t.sid;
-      })[0];
+      var session = sessionOf(t.sid);
       if (!session || controlState(session) !== "live") {
         render();
         return;
@@ -2865,7 +2966,7 @@
         t.retries = 0;
         t.connected = true;
         t.size.connected();
-        showTerminalState(t, "Connected");
+        showTerminalState(t, connectedState(t.sid));
         watchTerminalSilence(t);
       };
       socket.onmessage = function (e) {
@@ -2876,6 +2977,13 @@
       socket.onclose = function () {
         retryTerminal(t);
       };
+    }
+
+    function connectedState(sid) {
+      var name = startingName(sid);
+      return name === null
+        ? "Connected"
+        : name + " has not registered yet; if it asks something, answer it here";
     }
 
     function dropTerminalSocket(t) {
@@ -3060,11 +3168,8 @@
     }
 
     function forgetTerminalEnd() {
-      var sid = S.terminalEnded;
-      var live = S.sessions.some(function (s) {
-        return s.id === sid && s.live;
-      });
-      if (!live) S.terminalEnded = null;
+      var session = sessionOf(S.terminalEnded);
+      if (!session || !session.live) S.terminalEnded = null;
     }
 
     /* The session host sends terminal queries only to the responder, yet a query already on its
@@ -4481,6 +4586,7 @@
           return str(b.updatedAt).localeCompare(str(a.updatedAt));
         })
         .concat((board.unreadable || []).map(unreadableSession));
+      S.starting = (board.starting || []).map(startingSession);
       S.phase = "ready";
       S.moved =
         board.moved && typeof board.moved === "object" && !Array.isArray(board.moved)
@@ -4489,6 +4595,7 @@
       followSession(true);
       forgetViewsOfOtherSessions();
       forgetTerminalEnd();
+      forgetStartingEnds();
       chooseSession();
       S.items = S.itemsBy[S.sid] || [];
       requestRender();
