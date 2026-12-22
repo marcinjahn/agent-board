@@ -1438,6 +1438,8 @@
       polling: false,
       sessions: [],
       starting: [], // the starting sessions, in the shape startingSession() gives them
+      startingShown: null, // what is known of the starting session on screen, see shownStarting()
+      startsMade: {}, // the starts this page made: the id to the directory asked for and the warning
       moved: {}, // an earlier sid to the sid its session went on under
       held: null, // {sid, polls}: the terminal held while its session changes sid
       handOver: null, // the earlier sid whose terminal closes without giving the session size up
@@ -1641,12 +1643,44 @@
         starting: true,
         live: true,
         controllable: true,
+        directory: str(entry.directory),
       };
+    }
+
+    /* What the page keeps of a starting session from when it is selected until it is left.
+       `ended`: null, or `{exitCode}` once it ended. `over`: the line that says why its terminal is
+       not connected again, "" while it may be. `asking`: its name is being looked up. */
+    function shownStarting(id) {
+      return {
+        session: sessionOf(id) || startingSession({ name: startingName(id) }),
+        ended: null,
+        over: "",
+        asking: false,
+      };
+    }
+
+    function startingListed(id) {
+      return S.starting.some(function (s) {
+        return s.id === id;
+      });
+    }
+
+    /* The starting sessions of the board, and the one on screen after it left the board. */
+    function startingSessions() {
+      var shown = S.startingShown;
+      return !shown || startingListed(shown.session.id)
+        ? S.starting
+        : S.starting.concat(shown.session);
+    }
+
+    function startingOver(id) {
+      var shown = S.startingShown;
+      return shown && shown.session.id === id ? shown.over : "";
     }
 
     /* The session or the starting session with this id. */
     function sessionOf(id) {
-      return S.sessions.concat(S.starting).filter(function (s) {
+      return S.sessions.concat(startingSessions()).filter(function (s) {
         return s.id === id;
       })[0];
     }
@@ -1731,7 +1765,7 @@
 
     /* Every session with a tab, in the order of the tabs. */
     function tabbedSessions() {
-      return visibleSessions().concat(S.starting);
+      return visibleSessions().concat(startingSessions());
     }
 
     function tabIds() {
@@ -1747,9 +1781,15 @@
     }
 
     /* The address wins and its view is remembered; without a session in it, the one on screen
-       stays, else the first one opens in the view remembered for it. */
+       stays, else the first one opens in the view remembered for it. A starting session in the
+       address is shown even when the board does not list it: followStarting() finds out what became
+       of it. */
     function chooseSession() {
       var wanted = hashTarget();
+      if (startingName(wanted.sid)) {
+        selectSession(wanted.sid, "control");
+        return;
+      }
       var match = sessionOf(wanted.sid);
       if (match) {
         rememberView(match.id, wanted.view);
@@ -1774,6 +1814,7 @@
     function selectSession(sid, view) {
       S.view = view;
       if (sid === S.sid) return;
+      S.startingShown = sid && startingName(sid) ? shownStarting(sid) : null;
       S.sid = sid;
       S.items = S.itemsBy[sid] || [];
       S.cursor = null;
@@ -1814,9 +1855,102 @@
         delete views[sid];
         storeViews(views);
       }
-      if (address.sid === sid) showFragment(decision.sid, address.view);
-      if (terminal) S.handOver = sid;
-      selectSession(decision.sid, decision.view);
+      handOverSession(sid, decision.sid, decision.view);
+    }
+
+    /* Puts `to` on screen in the place of `from`, the id the same session host had until now: the
+       address follows, and the terminal of `from` closes without giving the session size up. */
+    function handOverSession(from, to, view) {
+      if (hashTarget().sid === from) showFragment(to, view);
+      if (S.terminal && S.terminal.sid === from) S.handOver = from;
+      selectSession(to, view);
+    }
+
+    /* Decides what becomes of the starting session on screen. `lookup` is what the board server
+       just answered about its name, null when it was not asked. */
+    function followStarting(lookup) {
+      var shown = S.startingShown;
+      if (!shown) return;
+      var id = shown.session.id;
+      var name = startingName(id);
+      var decision = SessionStarting.decide({
+        listed: startingListed(id),
+        lookup: lookup && { sid: lookup.sid, running: lookup.running },
+        sidLive:
+          !!lookup &&
+          S.sessions.some(function (s) {
+            return s.id === lookup.sid && s.live;
+          }),
+        connection: startingConnection(id),
+        ended: shown.ended,
+      });
+      if (decision.action === "ask") {
+        lookUpStarting(shown);
+      } else if (decision.action === "follow") {
+        var made = S.startsMade[id];
+        rememberView(decision.sid, "control");
+        handOverSession(id, decision.sid, "control");
+        requestRender();
+        noteStarted(
+          name,
+          made ? made.asked : shown.session.directory,
+          lookup.directory,
+          made ? made.warning : "",
+        );
+      } else if (decision.action === "ended") {
+        shown.ended = { exitCode: decision.exitCode };
+        showStartingOver(
+          shown,
+          name +
+            " ended before it registered" +
+            (decision.exitCode === null ? "" : " (exit status " + decision.exitCode + ")"),
+        );
+      } else if (decision.action === "forgotten") {
+        showStartingOver(
+          shown,
+          "the board server no longer knows " +
+            name +
+            "; it may still run: session-board list shows it, session-board attach " +
+            name +
+            " joins it, session-board kill " +
+            name +
+            " ends it",
+        );
+      } else {
+        showStartingOver(shown, "");
+        resumeStartingTerminal(id);
+      }
+    }
+
+    /* A failed lookup decides nothing: the next poll asks again. */
+    function lookUpStarting(shown) {
+      if (shown.asking) return;
+      shown.asking = true;
+      getJson("api/start/" + encodeURIComponent(startingName(shown.session.id)))
+        .then(
+          function (found) {
+            return {
+              sid: str(found.sid) || null,
+              running: found.running !== false,
+              directory: str(found.directory),
+            };
+          },
+          function () {
+            return null;
+          },
+        )
+        .then(function (lookup) {
+          shown.asking = false;
+          if (lookup && S.startingShown === shown) followStarting(lookup);
+        });
+    }
+
+    function showStartingOver(shown, line) {
+      if (shown.over === line) return;
+      shown.over = line;
+      var t = S.terminal;
+      if (t && t.sid === shown.session.id) showTerminalState(t, terminalState(t));
+      requestRender();
     }
 
     /* Without a view the one remembered for the session applies. */
@@ -2145,7 +2279,7 @@
 
     function tabsWanted() {
       return (
-        visibleSessions().length >= 2 || S.starting.length > 0 || endedSessions().length > 0
+        visibleSessions().length >= 2 || startingSessions().length > 0 || endedSessions().length > 0
       );
     }
 
@@ -2192,7 +2326,7 @@
           end,
         );
       });
-      S.starting.forEach(function (s) {
+      startingSessions().forEach(function (s) {
         nav.insertBefore(
           h(
             "button",
@@ -2205,7 +2339,9 @@
               },
             },
             h("span", { text: displayedTitle(s) }),
-            h("span", { class: "starting-mark", text: "starting" }),
+            startingOver(s.id)
+              ? null
+              : h("span", { class: "starting-mark", text: "starting" }),
           ),
           end,
         );
@@ -2740,7 +2876,13 @@
 
     function forgetStartingEnds() {
       Object.keys(S.endRequests).forEach(function (sid) {
-        if (startingName(sid) !== null && !sessionOf(sid)) delete S.endRequests[sid];
+        if (startingName(sid) !== null && !startingListed(sid)) delete S.endRequests[sid];
+      });
+    }
+
+    function forgetStartsMade() {
+      Object.keys(S.startsMade).forEach(function (id) {
+        if (!sessionOf(id)) delete S.startsMade[id];
       });
     }
 
@@ -2792,7 +2934,8 @@
     /* Rebuilds the control only when what it shows changes, so the poll never replaces a
        button under a finger. It belongs to the Control view of a live session. */
     function renderEndControl(session) {
-      var shown = session && S.controlState === "live" ? session : null;
+      var live = session && S.controlState === "live" && !startingOver(session.id);
+      var shown = live ? session : null;
       var sid = shown ? shown.id : null;
       if (S.endConfirm !== sid) confirmEnd(null);
       if (S.endError && S.endError.sid !== sid) S.endError = null;
@@ -2958,15 +3101,19 @@
         render();
         return;
       }
+      if (session.starting && (startingOver(t.sid) || !startingListed(t.sid))) {
+        showTerminalState(t, terminalState(t));
+        return;
+      }
       var socket = new WebSocket(terminalUrl(t.sid));
       socket.binaryType = "arraybuffer";
       t.socket = socket;
-      showTerminalState(t, t.retries ? "Reconnecting… (attempt " + t.retries + ")" : "Connecting…");
+      showTerminalState(t, terminalState(t));
       socket.onopen = function () {
         t.retries = 0;
         t.connected = true;
         t.size.connected();
-        showTerminalState(t, connectedState(t.sid));
+        showTerminalState(t, terminalState(t));
         watchTerminalSilence(t);
       };
       socket.onmessage = function (e) {
@@ -2977,6 +3124,29 @@
       socket.onclose = function () {
         retryTerminal(t);
       };
+    }
+
+    function terminalState(t) {
+      var over = startingOver(t.sid);
+      if (over) return over;
+      if (t.connected) return connectedState(t.sid);
+      return t.retries ? "Reconnecting… (attempt " + t.retries + ")" : "Connecting…";
+    }
+
+    /* The terminal connection of the starting session `id`, as SessionStarting.decide takes it. The
+       page opens none while the board does not list the session, so one that is neither open nor
+       about to be opened is lost. */
+    function startingConnection(id) {
+      var t = S.terminal;
+      if (!t || t.sid !== id) return "lost";
+      if (t.connected) return "open";
+      return t.retries < 2 && (t.socket || t.retryTimer) ? "connecting" : "lost";
+    }
+
+    /* Connects the terminal again once the board lists its starting session again. */
+    function resumeStartingTerminal(id) {
+      var t = S.terminal;
+      if (t && t.sid === id && !t.socket && !t.retryTimer && startingListed(id)) connectTerminal(t);
     }
 
     function connectedState(sid) {
@@ -3002,7 +3172,8 @@
     function retryTerminal(t) {
       dropTerminalSocket(t);
       t.retries++;
-      showTerminalState(t, "Reconnecting… (attempt " + t.retries + ")");
+      showTerminalState(t, terminalState(t));
+      if (startingOver(t.sid)) return;
       var delay = TERMINAL_RETRY_S[Math.min(t.retries, TERMINAL_RETRY_S.length) - 1];
       t.retryTimer = setTimeout(function () {
         connectTerminal(t);
@@ -3160,11 +3331,23 @@
         t.queue.size(frame.cols, frame.rows);
       else if (frame.type === "responder") t.queue.responder(frame.responder === true);
       else if (frame.type === "ended") {
-        S.terminalEnded = t.sid;
         dropTerminalSocket(t);
+        if (startingName(t.sid) !== null) {
+          startingTerminalEnded(t, frame.exitCode);
+          return;
+        }
+        S.terminalEnded = t.sid;
         showTerminalState(t, "Ended");
         render();
       }
+    }
+
+    /* The terminal keeps its last screen, which may say why the program ended. */
+    function startingTerminalEnded(t, exitCode) {
+      var shown = S.startingShown;
+      if (!shown || shown.session.id !== t.sid) return;
+      shown.ended = { exitCode: typeof exitCode === "number" ? exitCode : null };
+      followStarting(null);
     }
 
     function forgetTerminalEnd() {
@@ -4561,6 +4744,7 @@
       followSession(false);
       chooseSession();
       render();
+      followStarting(null);
     });
 
     setInterval(function () {
@@ -4587,6 +4771,7 @@
         })
         .concat((board.unreadable || []).map(unreadableSession));
       S.starting = (board.starting || []).map(startingSession);
+      if (S.startingShown) S.startingShown.session = sessionOf(S.startingShown.session.id);
       S.phase = "ready";
       S.moved =
         board.moved && typeof board.moved === "object" && !Array.isArray(board.moved)
@@ -4596,6 +4781,7 @@
       forgetViewsOfOtherSessions();
       forgetTerminalEnd();
       forgetStartingEnds();
+      forgetStartsMade();
       chooseSession();
       S.items = S.itemsBy[S.sid] || [];
       requestRender();
@@ -4629,6 +4815,7 @@
             S.shownBoard = text;
             applyBoard(JSON.parse(text));
           }
+          followStarting(null);
           showNeedsYouCount(needsYouCount());
           noticeNeedsYou(startedAt);
         });
@@ -5187,7 +5374,11 @@
           var body = reply.body || {};
           var name = str(body.name);
           if (reply.ok && name) {
-            awaitStartedSession(name, request.directory, str(body.warning), generation);
+            var open =
+              SessionStarting.afterStart(body) === "starting"
+                ? openStartingSession
+                : awaitStartedSession;
+            open(name, request.directory, str(body.warning), generation);
           } else {
             startFailure(
               str(body.error) || "The board server could not start the session (HTTP " + reply.status + ")",
@@ -5199,6 +5390,27 @@
           if (generation === S.start.generation) startFailure("Could not reach the board server");
         },
       );
+    }
+
+    /* The session that has just started, on screen before it registers. The board is asked first, as
+       the terminal is connected only once the board lists the session. */
+    function openStartingSession(name, asked, warning, generation) {
+      var id = STARTING + name;
+      refresh()
+        .catch(function () {})
+        .then(function () {
+          if (generation !== S.start.generation) return;
+          closeStartPanel();
+          /* An ended session of the same name may still be on screen; its terminal is not this one's. */
+          if (S.sid === id) {
+            selectSession(null, "decisions");
+            render();
+          }
+          S.startsMade[id] = { asked: asked, warning: warning };
+          openSession(id);
+          if (warning) setNote(warning);
+          followStarting(null);
+        });
     }
 
     /* A late link is not a failure (a cage can take tens of seconds to start its agent), so the
@@ -5255,12 +5467,17 @@
         if (!listed()) return false;
         closeStartPanel();
         openSession(sid, "control");
-        var notes = [];
-        if (warning) notes.push(warning);
-        if (directory && directory !== asked) notes.push(name + " runs in " + directory);
-        if (notes.length) setNote(notes.join("; "));
+        noteStarted(name, asked, directory, warning);
         return true;
       });
+    }
+
+    /* What the user should know about a started session once it has registered. */
+    function noteStarted(name, asked, directory, warning) {
+      var notes = [];
+      if (warning) notes.push(warning);
+      if (directory && directory !== asked) notes.push(name + " runs in " + directory);
+      if (notes.length) setNote(notes.join("; "));
     }
 
     /* Why the code shows the address although the board has a local name, once the name check
