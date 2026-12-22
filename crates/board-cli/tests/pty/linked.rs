@@ -27,6 +27,16 @@ const REPORTING_CLAUDE: &str = "#!/bin/sh\n\
     printf '{\"session_id\": \"%s\", \"cwd\": \"%s\"}' \"$sid\" \"$(pwd)\" |\n\
       \"$binary\" register >/dev/null 2>&1\n\
     exec stand-in-program \"$@\"\n";
+/// What `claude-cage` does in a launched session: the same, as Claude Code's hook reports it inside
+/// a cage whose wrapper the stand-in is. The report runs in a process tree of its own, so no
+/// `claude` above the test run is taken for the session's.
+const REPORTING_CAGE: &str = "#!/bin/sh\n\
+    sid=$1\n\
+    binary=$2\n\
+    shift 2\n\
+    printf '{\\\"session_id\\\": \\\"%s\\\", \\\"cwd\\\": \\\"%s\\\"}' \"$sid\" \"$(pwd)\" |\n\
+      CLAUDE_PID=$$ AGENT_CAGE=1 AGENT_CAGE_HOST_PID=$$ setsid -f \"$binary\" register >/dev/null 2>&1\n\
+    exec stand-in-program \"$@\"\n";
 
 /// Where a session's program runs.
 #[derive(Clone, Copy)]
@@ -111,14 +121,32 @@ impl LinkedWorld {
     /// to the board under a session id of its own, and returns once the board shows the session
     /// controllable and live.
     pub fn launch(&self, name: &str, program: &str, args: &[&str]) -> LinkedSession {
-        self.sandbox.stand_in("claude", REPORTING_CLAUDE);
+        self.launch_at(Location::Host, name, program, args)
+    }
+
+    /// Like [`launch`](Self::launch), for a session in a cage.
+    pub fn launch_in_cage(&self, name: &str, program: &str, args: &[&str]) -> LinkedSession {
+        self.launch_at(Location::Cage, name, program, args)
+    }
+
+    fn launch_at(
+        &self,
+        location: Location,
+        name: &str,
+        program: &str,
+        args: &[&str],
+    ) -> LinkedSession {
+        match location {
+            Location::Host => self.sandbox.stand_in("claude", REPORTING_CLAUDE),
+            Location::Cage => self.sandbox.stand_in("claude-cage", REPORTING_CAGE),
+        }
         self.sandbox.stand_in(BEHAVIOUR, program);
         let sid = self.next_sid();
         let binary = self.board.entry();
         let mut program_args = vec![sid.as_str(), path_arg(&binary)];
         program_args.extend_from_slice(args);
         let (terminal, launcher) =
-            self.start(name, Location::Host, self.board.home(), &program_args, true);
+            self.start(name, location, self.board.home(), &program_args, true);
         wait_until(
             || self.is_controllable_and_live(&sid),
             PATIENCE,

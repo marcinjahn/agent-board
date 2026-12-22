@@ -41,6 +41,7 @@ use ureq::Agent;
 
 pub use fixtures::{pull_url, wait_until};
 pub use github::write_failing_gh;
+pub use http::agent;
 pub use service::TEST_SERVICE;
 pub use watcher::Watcher;
 
