@@ -24,7 +24,7 @@ pub(super) fn now() -> SystemTime {
 }
 
 /// Stops the test unless `directory` really lies below the directory for temporary files.
-pub(super) fn assert_is_temporary(directory: &Path) {
+pub(crate) fn assert_is_temporary(directory: &Path) {
     let temporary = fs::canonicalize(std::env::temp_dir()).unwrap();
     let directory = fs::canonicalize(directory).unwrap();
     assert!(

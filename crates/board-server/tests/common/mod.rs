@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket as StdUdpSocket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -233,6 +233,11 @@ impl Harness {
                 .extensions_mut()
                 .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 47434))));
         }
+        self.send_as_is(request).await
+    }
+
+    /// Sends the request with the peer address it has, also when it has none.
+    pub async fn send_as_is(&self, request: Request<Body>) -> Reply {
         let response = self
             .app
             .router()
@@ -285,6 +290,18 @@ impl Harness {
             .uri(path)
             .header(header::HOST, host)
     }
+}
+
+/// Stops the test unless `directory` really lies below the directory for temporary files.
+pub fn assert_is_temporary(directory: &Path) {
+    let temporary = fs::canonicalize(std::env::temp_dir()).expect("a temporary directory");
+    let directory = fs::canonicalize(directory).expect("a directory");
+    assert!(
+        directory.starts_with(&temporary) && directory != temporary,
+        "{} is not below {}",
+        directory.display(),
+        temporary.display()
+    );
 }
 
 /// Name-check settings that ask a loopback port on which nothing answers, so that no test sends

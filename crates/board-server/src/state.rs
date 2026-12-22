@@ -268,9 +268,15 @@ impl<'a> Locked<'a> {
     /// whoever waits for it to change.
     pub fn delete(&self, sid: &str) -> Result<(), StoreError> {
         self.boards.store.delete_board(sid)?;
+        self.session_deleted(sid);
+        Ok(())
+    }
+
+    /// Forgets what the events of a session told and wakes whoever waits for its board, which has
+    /// been deleted.
+    pub fn session_deleted(&self, sid: &str) {
         self.app.activities.forget(sid);
         self.app.listeners.wake(sid);
-        Ok(())
     }
 
     /// Wakes whoever waits on any board, after an operation that saved boards of its own.

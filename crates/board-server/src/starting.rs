@@ -91,13 +91,6 @@ impl StartingSessions {
     }
 
     /// The names of all remembered starts, whether or not their session hosts answer.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "nothing in the server gathers what is present yet"
-        )
-    )]
     pub fn names(&self) -> BTreeSet<SessionName> {
         self.remembered().keys().cloned().collect()
     }
@@ -210,7 +203,7 @@ impl StartingSessions {
         Ok(listed)
     }
 
-    #[cfg(test)]
+    /// Whether any start under `name` is remembered.
     pub fn is_remembered(&self, name: &SessionName) -> bool {
         self.remembered().contains_key(name)
     }

@@ -2,6 +2,7 @@
 
 pub(crate) mod addresses;
 pub(crate) mod board;
+pub(crate) mod cleanup;
 pub(crate) mod deploy;
 pub(crate) mod directories;
 pub(crate) mod ending;

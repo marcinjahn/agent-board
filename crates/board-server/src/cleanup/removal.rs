@@ -6,6 +6,7 @@ use std::io;
 use board_core::lifeline::ForRemoval;
 use board_session_host::presence;
 use board_session_host::socket_dir::{HostFile, SessionName};
+use serde::{Deserialize, Serialize};
 
 use super::containment::{Directories, Look, Place};
 use super::entry::{Entry, Kind, Target};
@@ -29,14 +30,14 @@ impl Outcome {
 }
 
 /// An entry that no longer was to go when it was looked at again.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
     pub id: String,
     pub reason: String,
 }
 
 /// An entry that could not be removed, or not all of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failed {
     pub id: String,
     pub error: String,

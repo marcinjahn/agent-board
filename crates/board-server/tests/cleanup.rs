@@ -1,0 +1,468 @@
+//! Listing and removing what is kept for gone sessions, over the board's API.
+
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::fs::{self, File, Permissions};
+use std::net::SocketAddr;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Method, StatusCode, header};
+use board_session_host::socket_dir::SocketDirectory;
+use common::{Harness, Reply, assert_is_temporary, capture_logs, logged};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const CLEANUP: &str = "/api/cleanup";
+/// 2023-11-14T22:13:20Z.
+const LONG_AGO: u64 = 1_700_000_000;
+const WEEK: u64 = 7 * 24 * 60 * 60;
+
+/// A board over temporary state and runtime directories.
+struct Desk {
+    board: Harness,
+    runtime: TempDir,
+}
+
+impl Desk {
+    fn new() -> Self {
+        let runtime = tempfile::tempdir().expect("a runtime directory");
+        let path = runtime.path().to_owned();
+        let board = Harness::with_config(|config| config.control_sockets = Some(path));
+        assert_is_temporary(board.dir.path());
+        assert_is_temporary(runtime.path());
+        Self { board, runtime }
+    }
+
+    fn state(&self) -> &Path {
+        self.board.dir.path()
+    }
+
+    fn file(&self, relative: &str, content: &str) {
+        let path = self.board.path(relative);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+        fs::write(&path, content).expect("a file");
+        age(&path);
+    }
+
+    fn board_of(&self, sid: &str, board: &Value) {
+        self.board.write_board(sid, board);
+        age(&self.board.path(&format!("boards/{sid}.json")));
+    }
+
+    /// A session nothing holds, last changed long ago.
+    fn dead(&self, sid: &str) {
+        self.board_of(sid, &board_titled(sid));
+        self.file(&format!("sessions/{sid}.json"), "{}");
+        self.file(&format!("lifelines/{sid}"), "");
+    }
+
+    /// As [`Desk::dead`], linked to the session host `name`.
+    fn dead_and_linked(&self, sid: &str, name: &str) {
+        self.dead(sid);
+        let mut board = board_titled(sid);
+        board["link"] = json!({"name": name, "programPid": 1, "location": "host", "cwd": "/made"});
+        self.board_of(sid, &board);
+    }
+
+    fn has_session(&self, sid: &str) -> bool {
+        self.board.path(&format!("boards/{sid}.json")).exists()
+    }
+
+    async fn list(&self) -> Value {
+        let reply = self.board.post(CLEANUP, &self.request(None)).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        reply.json()
+    }
+
+    async fn remove(&self, ids: &[&str]) -> Value {
+        let reply = self.board.post(CLEANUP, &self.request(Some(ids))).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        reply.json()
+    }
+
+    fn request(&self, remove: Option<&[&str]>) -> Value {
+        let mut request = json!({"stateDir": self.state(), "olderThanSeconds": WEEK});
+        if let Some(ids) = remove {
+            request["remove"] = json!(ids);
+        }
+        request
+    }
+
+    async fn send_from(&self, peer: Option<&str>, body: &str) -> Reply {
+        let mut request = self
+            .board
+            .request(Method::POST, CLEANUP)
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(peer) = peer {
+            let peer = SocketAddr::new(peer.parse().expect("an address"), 47434);
+            request = request.extension(ConnectInfo(peer));
+        }
+        let request = request.body(Body::from(body.to_owned())).expect("request");
+        self.board.send_as_is(request).await
+    }
+
+    /// Every file and directory of the state directory, with its content and time.
+    fn tree(&self) -> BTreeMap<PathBuf, (Option<Vec<u8>>, SystemTime)> {
+        let mut tree = BTreeMap::new();
+        let mut directories = vec![self.state().to_owned()];
+        while let Some(directory) = directories.pop() {
+            for entry in fs::read_dir(directory).expect("a directory") {
+                let path = entry.expect("an entry").path();
+                let metadata = fs::symlink_metadata(&path).expect("metadata");
+                let content = metadata.is_file().then(|| fs::read(&path).expect("a file"));
+                if metadata.is_dir() {
+                    directories.push(path.clone());
+                }
+                tree.insert(path, (content, metadata.modified().expect("a time")));
+            }
+        }
+        tree
+    }
+}
+
+fn age(path: &Path) {
+    File::open(path)
+        .expect("something to age")
+        .set_modified(UNIX_EPOCH + Duration::from_secs(LONG_AGO))
+        .expect("a time that can be set");
+}
+
+fn board_titled(title: &str) -> Value {
+    json!({"version": 1, "seq": 1, "session": {"title": title}, "items": {}, "deliveries": {}})
+}
+
+fn ids(entries: &Value) -> Vec<&str> {
+    entries
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| entry["id"].as_str().expect("an id"))
+        .collect()
+}
+
+fn size_of(value: &Value) -> u64 {
+    u64::try_from(value.to_string().len()).expect("a small file")
+}
+
+#[tokio::test]
+async fn a_listing_has_exactly_the_entries_their_size_and_the_unclear_boards() {
+    let desk = Desk::new();
+    desk.dead("s1");
+    desk.file("layouts/7.json", "abc");
+    desk.file("boards/broken.json", "not a board");
+    let board_bytes = fs::metadata(desk.board.path("boards/s1.json"))
+        .expect("a board")
+        .len();
+
+    let listing = desk.list().await;
+
+    let unclear = listing["unclear"][0]["reason"].clone();
+    assert!(unclear.as_str().is_some_and(|reason| !reason.is_empty()));
+    assert_eq!(
+        listing,
+        json!({
+            "entries": [
+                {
+                    "id": "session/s1",
+                    "kind": "session",
+                    "name": "s1",
+                    "title": "s1",
+                    "lastChanged": "2023-11-14T22:13:20Z",
+                    "bytes": board_bytes + size_of(&json!({})),
+                },
+                {
+                    "id": "layout/7",
+                    "kind": "layout",
+                    "name": "7",
+                    "lastChanged": "2023-11-14T22:13:20Z",
+                    "bytes": 3,
+                },
+            ],
+            "bytes": board_bytes + size_of(&json!({})) + 3,
+            "unclear": [{"name": "broken", "reason": unclear}],
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_listing_changes_nothing() {
+    let desk = Desk::new();
+    desk.dead_and_linked("s1", "gone");
+    desk.file("layouts/7.json", "abc");
+    let before = desk.tree();
+
+    let listing = desk.list().await;
+
+    assert_eq!(ids(&listing["entries"]), ["session/s1", "layout/7"]);
+    assert_eq!(desk.tree(), before);
+}
+
+#[tokio::test]
+async fn only_what_the_request_names_is_removed() {
+    capture_logs();
+    let desk = Desk::new();
+    desk.dead("named-session");
+    desk.dead("unlisted-session");
+
+    let report = desk
+        .remove(&["session/named-session", "session/no-such-session"])
+        .await;
+
+    assert_eq!(ids(&report["removed"]), ["session/named-session"]);
+    assert_eq!(report["bytes"], report["removed"][0]["bytes"]);
+    assert_eq!(report["kept"], json!([]));
+    assert_eq!(report["failed"], json!([]));
+    assert!(!desk.has_session("named-session"));
+    assert!(!desk.board.path("sessions/named-session.json").exists());
+    assert!(!desk.board.path("lifelines/named-session").exists());
+    assert!(desk.has_session("unlisted-session"));
+    let log = logged();
+    assert!(log.contains("cleaned up session named-session"), "{log}");
+    assert!(!log.contains("unlisted-session"), "{log}");
+}
+
+#[tokio::test]
+async fn what_cannot_be_removed_is_told_as_failed_and_logged() {
+    capture_logs();
+    let desk = Desk::new();
+    desk.dead("stuck-session");
+    let records = desk.board.path("sessions");
+    fs::set_permissions(&records, Permissions::from_mode(0o500)).expect("permissions");
+
+    let report = desk.remove(&["session/stuck-session"]).await;
+
+    fs::set_permissions(&records, Permissions::from_mode(0o700)).expect("permissions");
+    assert_eq!(report["removed"], json!([]));
+    assert_eq!(report["failed"][0]["id"], "session/stuck-session");
+    assert!(report["failed"][0]["error"].is_string());
+    assert!(desk.has_session("stuck-session"));
+    let log = logged();
+    assert!(
+        log.contains("cannot clean up session/stuck-session: "),
+        "{log}"
+    );
+}
+
+#[tokio::test]
+async fn only_a_caller_on_this_machine_is_answered() {
+    let desk = Desk::new();
+    desk.dead("s1");
+    let before = desk.tree();
+    let removal = desk.request(Some(&["session/s1"])).to_string();
+
+    for peer in [None, Some("192.168.1.5"), Some("::ffff:192.168.1.5")] {
+        for body in [removal.as_str(), "{}"] {
+            let reply = desk.send_from(peer, body).await;
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{peer:?} {body}");
+            assert_eq!(reply.error(), "cleanup is answered only on this machine");
+        }
+    }
+    assert_eq!(desk.tree(), before);
+
+    let reply = desk.send_from(Some("::ffff:127.0.0.1"), &removal).await;
+    assert_eq!(ids(&reply.json()["removed"]), ["session/s1"]);
+}
+
+#[tokio::test]
+async fn a_request_for_another_state_directory_is_refused() {
+    let desk = Desk::new();
+    desk.dead("s1");
+    let other = Desk::new();
+    let before = desk.tree();
+
+    for meant in [other.state().to_owned(), desk.state().join("missing")] {
+        let mut request = desk.request(Some(&["session/s1"]));
+        request["stateDir"] = json!(meant);
+        let reply = desk.board.post(CLEANUP, &request).await;
+        assert_eq!(reply.status, StatusCode::CONFLICT, "{}", meant.display());
+        assert!(
+            reply
+                .error()
+                .starts_with("the board server has another state directory: ")
+        );
+    }
+    assert_eq!(desk.tree(), before);
+
+    let link = other.state().join("link");
+    symlink(desk.state(), &link).expect("a symlink");
+    let mut request = desk.request(None);
+    request["stateDir"] = json!(link);
+    let reply = desk.board.post(CLEANUP, &request).await;
+    assert_eq!(ids(&reply.json()["entries"]), ["session/s1"]);
+}
+
+#[tokio::test]
+async fn a_body_that_is_not_exactly_a_cleanup_request_is_refused() {
+    let desk = Desk::new();
+    desk.dead("s1");
+    let before = desk.tree();
+    let state = json!(desk.state());
+
+    for body in [
+        "{}".to_owned(),
+        format!(r#"{{"stateDir": {state}}}"#),
+        r#"{"olderThanSeconds": 0}"#.to_owned(),
+        r#"{"stateDir": "relative", "olderThanSeconds": 0}"#.to_owned(),
+        r#"{"stateDir": 1, "olderThanSeconds": 0}"#.to_owned(),
+        format!(r#"{{"stateDir": {state}, "olderThanSeconds": -1}}"#),
+        format!(r#"{{"stateDir": {state}, "olderThanSeconds": 1.5}}"#),
+        format!(r#"{{"stateDir": {state}, "olderThanSeconds": "0"}}"#),
+        format!(r#"{{"stateDir": {state}, "olderThanSeconds": 18446744073709551616}}"#),
+        format!(r#"{{"stateDir": {state}, "olderThanSeconds": 0, "remove": "session/s1"}}"#),
+        format!(r#"{{"stateDir": {state}, "olderThanSeconds": 0, "remove": [1]}}"#),
+        format!(r#"{{"stateDir": {state}, "olderThanSeconds": 0, "remove": null}}"#),
+        format!(r#"{{"stateDir": {state}, "olderThanSeconds": 0, "dryRun": true}}"#),
+    ] {
+        let reply = desk.send_from(Some("127.0.0.1"), &body).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert_eq!(desk.tree(), before);
+}
+
+#[tokio::test]
+async fn other_methods_content_types_and_hosts_are_refused_as_elsewhere() {
+    let desk = Desk::new();
+    desk.dead("s1");
+    let body = desk.request(Some(&["session/s1"])).to_string();
+
+    let reply = desk.board.get(CLEANUP).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = desk.board.patch(CLEANUP, &json!({})).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    for method in [Method::PUT, Method::DELETE] {
+        let request = desk.board.request(method, CLEANUP).body(Body::empty());
+        let reply = desk.board.send(request.expect("request")).await;
+        assert_eq!(reply.status, StatusCode::NOT_IMPLEMENTED);
+    }
+    let request = desk
+        .board
+        .request(Method::POST, CLEANUP)
+        .header(header::CONTENT_TYPE, "text/plain")
+        .body(Body::from(body.clone()));
+    let reply = desk.board.send(request.expect("request")).await;
+    assert_eq!(reply.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let request = Harness::request_to("evil.example", Method::POST, CLEANUP)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body));
+    let reply = desk.board.send(request.expect("request")).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+
+    assert!(desk.has_session("s1"));
+}
+
+#[tokio::test]
+async fn a_session_that_comes_into_use_after_the_listing_stays() {
+    let desk = Desk::new();
+    desk.dead("revived");
+    desk.dead_and_linked("hosted", "work");
+    let listing = desk.list().await;
+    assert_eq!(listing["entries"].as_array().map(Vec::len), Some(2));
+
+    let lifeline = File::open(desk.board.path("lifelines/revived")).expect("a lifeline");
+    lifeline.try_lock().expect("nothing else locks it");
+    let claim = SocketDirectory::new(desk.runtime.path().to_owned())
+        .claim(&"work".parse().expect("a session name"))
+        .expect("the name is free");
+    let report = desk.remove(&["session/revived", "session/hosted"]).await;
+
+    assert_eq!(report["removed"], json!([]));
+    assert!(desk.has_session("revived"));
+    assert!(desk.has_session("hosted"));
+    drop(claim);
+}
+
+#[tokio::test]
+async fn a_removed_session_is_gone_from_the_board_with_what_its_events_told() {
+    let desk = Desk::new();
+    desk.dead_and_linked("s1", "gone");
+    let reply = desk
+        .board
+        .post(
+            "/api/sessions/s1/events",
+            &json!({
+                "name": "gone",
+                "event": "PreToolUse",
+                "tool": "Bash",
+                "description": "Run the made-up tests",
+                "at": "2023-11-14T22:13:20Z",
+            }),
+        )
+        .await;
+    assert_eq!(reply.json()["result"], "taken", "{}", reply.text());
+    let session = desk.board.get("/api/sessions/s1").await.json();
+    assert!(!session["derivedNow"].is_null(), "{session}");
+    age(&desk.board.path("boards/s1.json"));
+
+    let report = desk.remove(&["session/s1"]).await;
+
+    assert_eq!(ids(&report["removed"]), ["session/s1"]);
+    let board = desk.board.get("/api/board").await.json();
+    assert_eq!(board["sessions"], json!([]));
+    desk.board.write_board("s1", &board_titled("again"));
+    let session = desk.board.get("/api/sessions/s1").await.json();
+    assert!(session["derivedNow"].is_null(), "{session}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listener_of_a_removed_session_is_woken() {
+    let desk = Desk::new();
+    let mut board = board_titled("s1");
+    board["watcher"] = json!("w");
+    board["items"] = json!({"a": {"kind": "action", "status": "open"}});
+    desk.board_of("s1", &board);
+
+    let body = json!({"watcher": "w", "wait": 30});
+    let listener = desk.board.post("/api/sessions/s1/input", &body);
+    let removal = async {
+        while desk.board.get("/api/sessions/s1").await.json()["listening"] != true {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        age(&desk.board.path("boards/s1.json"));
+        desk.remove(&["session/s1"]).await
+    };
+    let (answer, report) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(listener, removal)
+    })
+    .await
+    .expect("the listener is answered long before its wait is over");
+
+    assert_eq!(ids(&report["removed"]), ["session/s1"]);
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.text());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_and_other_writes_of_boards_lose_nothing() {
+    let desk = Desk::new();
+    let dead: Vec<String> = (0..20).map(|number| format!("dead{number}")).collect();
+    for sid in &dead {
+        desk.dead(sid);
+    }
+    let dead_ids: Vec<String> = dead.iter().map(|sid| format!("session/{sid}")).collect();
+    let dead_ids: Vec<&str> = dead_ids.iter().map(String::as_str).collect();
+
+    let writes = async {
+        for number in 0..40 {
+            let path = format!("/api/sessions/new{}", number % 4);
+            let body = json!({ format!("field{number}"): number });
+            let reply = desk.board.patch(&path, &body).await;
+            assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        }
+    };
+    let ((), report) = tokio::join!(writes, desk.remove(&dead_ids));
+
+    assert_eq!(report["removed"].as_array().map(Vec::len), Some(20));
+    for sid in &dead {
+        assert!(!desk.has_session(sid));
+    }
+    for number in 0..40 {
+        let board = desk.board.read_board(&format!("new{}", number % 4));
+        assert_eq!(board["session"][format!("field{number}")], number);
+    }
+}

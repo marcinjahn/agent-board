@@ -11,6 +11,7 @@ use board_core::store::{LoadError, StoreError};
 use board_core::time::InvalidTimestamp;
 use tokio::task::JoinError;
 
+use crate::cleanup::UnreadableDirectory;
 use crate::start::StartFailure;
 
 #[derive(Debug, thiserror::Error)]
@@ -35,6 +36,8 @@ pub(crate) enum Error {
     Store(#[from] StoreError),
     #[error(transparent)]
     Events(#[from] ReadError),
+    #[error(transparent)]
+    UnreadableDirectory(#[from] UnreadableDirectory),
     #[error(transparent)]
     InvalidTimestamp(#[from] InvalidTimestamp),
     #[error(transparent)]
@@ -95,6 +98,7 @@ impl Error {
             | Self::Malformed(_)
             | Self::Store(_)
             | Self::Events(_)
+            | Self::UnreadableDirectory(_)
             | Self::InvalidTimestamp(_)
             | Self::Serialize(_)
             | Self::MissingAsset(_)

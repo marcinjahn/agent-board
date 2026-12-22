@@ -66,6 +66,9 @@ pub(crate) enum Route {
     /// Every session, which asks the session hosts of the remembered starts before it takes the
     /// board lock.
     Board,
+    /// A listing or removal of what is kept for gone sessions, which asks the session hosts before
+    /// it takes the board lock.
+    Cleanup,
     Locked(LockedRoute),
 }
 
@@ -113,6 +116,7 @@ impl Route {
             ("GET", ["start"]) => return Some(Self::StartSignal),
             ("GET", ["directories"]) => return Some(Self::Directories),
             ("GET", ["board"]) => return Some(Self::Board),
+            ("POST", ["cleanup"]) => return Some(Self::Cleanup),
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
             ("POST", ["sessions", sid, "shown"]) => LockedRoute::ShowSession(Id::parse(sid)?),
             ("PATCH", ["sessions", sid]) => LockedRoute::PatchSession(Id::parse(sid)?),
@@ -164,6 +168,7 @@ impl Route {
                     .await?
             }
             Self::Board => handlers::board::get(app).await,
+            Self::Cleanup => handlers::cleanup::post(app, input, remote).await,
             Self::Locked(route) => app.with_lock(move |locked| route.run(locked, &input)).await,
         }
     }
@@ -249,6 +254,7 @@ mod tests {
         );
         assert_eq!(parse(&Method::GET, "/api/stats"), Some(Route::Stats));
         assert_eq!(parse(&Method::GET, "/api/board"), Some(Route::Board));
+        assert_eq!(parse(&Method::POST, "/api/cleanup"), Some(Route::Cleanup));
         assert_eq!(
             parse(&Method::GET, "/api/addresses"),
             Some(Route::Addresses)
@@ -369,6 +375,8 @@ mod tests {
     #[test]
     fn a_known_path_with_another_method_is_no_route() {
         assert_eq!(parse(&Method::POST, "/api/board"), None);
+        assert_eq!(parse(&Method::GET, "/api/cleanup"), None);
+        assert_eq!(parse(&Method::PATCH, "/api/cleanup"), None);
         assert_eq!(parse(&Method::POST, "/api/addresses"), None);
         assert_eq!(parse(&Method::GET, "/api/shutdown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/shown"), None);

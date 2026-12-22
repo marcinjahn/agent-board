@@ -11,6 +11,7 @@ use board_core::state_directory::{
 };
 use board_core::store::Store;
 use board_session_host::socket_dir::SessionName;
+use serde::{Deserialize, Serialize};
 
 use super::containment::{Contents, Directories, Found, Place, Type, UnreadableDirectory};
 use super::entry::{Entry, Kind, Target};
@@ -181,7 +182,7 @@ pub struct Present {
 }
 
 /// A board that is old enough to go and stays because something could not be told.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unclear {
     /// The session's id.
     pub name: String,
