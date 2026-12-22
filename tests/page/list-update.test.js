@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const path = require("node:path");
 
-const { steps, rowMark } = require(
+const { steps, rowMark, lookedAt, correction, restAfter } = require(
   path.join(__dirname, "..", "..", "list-update.js"),
 );
 
@@ -280,4 +280,181 @@ test("an item that is not well formed has a mark", () => {
     rowMark({ item: JSON.parse('{"__proto__": 1}') }),
     rowMark({ item: {} }),
   );
+});
+
+const AREA = { top: 50, bottom: 450 };
+
+/* Rows of 100 px from `top` down, one for each key. */
+function placed(keys, top) {
+  return keys.split(" ").map((key, index) => ({
+    key,
+    top: top + index * 100,
+    bottom: top + (index + 1) * 100,
+  }));
+}
+
+function lookedAtAfter(rows, before, wanted) {
+  return lookedAt(rows, AREA, steps(list(before), list(wanted)));
+}
+
+test("the first row on screen is looked at when it is kept", () => {
+  assert.strictEqual(lookedAt(placed("a b c", 60), AREA, []), "a");
+  assert.strictEqual(
+    lookedAtAfter(placed("a b c", 60), "x a b c", "y a b:2 c"),
+    "a",
+  );
+});
+
+test("a kept row is looked at also when only its lower part is on screen", () => {
+  assert.strictEqual(lookedAt(placed("a b c", 0), AREA, []), "a");
+  assert.strictEqual(
+    lookedAtAfter(placed("a b c", 0), "a b c", "a b:2 c"),
+    "a",
+  );
+});
+
+test("a replaced row is looked at when its top is on screen", () => {
+  const change = ["a b c", "a:2 b c"];
+  assert.strictEqual(lookedAtAfter(placed("a b c", 60), ...change), "a");
+  assert.strictEqual(lookedAtAfter(placed("a b c", 50), ...change), "a");
+});
+
+test("a replaced row partly on screen is looked at only when no other row will do", () => {
+  const rows = placed("a b c", 0);
+  assert.strictEqual(lookedAtAfter(rows, "a b c", "a:2 b c"), "b");
+  assert.strictEqual(lookedAtAfter(rows, "a b c", "a:2 b:2 c"), "b");
+  assert.strictEqual(lookedAtAfter(rows, "a b c", "a:2"), "a");
+});
+
+test("a moved or removed row is not looked at", () => {
+  const rows = placed("a b c", 60);
+  assert.strictEqual(lookedAtAfter(rows, "a b c", "b c a"), "b");
+  assert.strictEqual(lookedAtAfter(rows, "a b c", "b c a:2"), "b");
+  assert.strictEqual(lookedAtAfter(rows, "a b c", "b c"), "b");
+});
+
+test("a row that went from one list to another is not looked at", () => {
+  const applied = [
+    ...steps(list("a b"), list("b")),
+    ...steps(list("c"), list("a c")),
+  ];
+  assert.strictEqual(lookedAt(placed("a b c", 60), AREA, applied), "b");
+});
+
+test("a row with no part inside the area is not looked at", () => {
+  assert.strictEqual(lookedAt(placed("a b c", -60), AREA, []), "b");
+  assert.strictEqual(lookedAt(placed("a b", -50), AREA, []), "b");
+  assert.strictEqual(lookedAt(placed("a", -50), AREA, []), null);
+  assert.strictEqual(lookedAt(placed("a", 450), AREA, []), null);
+});
+
+test("without a row left there is none to look at", () => {
+  assert.strictEqual(lookedAt([], AREA, []), null);
+  assert.strictEqual(lookedAtAfter(placed("a b", 60), "a b", "c"), null);
+});
+
+test("the correction is the distance the row went", () => {
+  const change = { before: 100, scroll: 2000, rest: 0 };
+  assert.deepStrictEqual(correction({ ...change, after: 228 }), {
+    distance: 128,
+    rest: 0,
+  });
+  assert.deepStrictEqual(correction({ ...change, after: -28 }), {
+    distance: -128,
+    rest: 0,
+  });
+  assert.deepStrictEqual(correction({ ...change, after: 100 }), {
+    distance: 0,
+    rest: 0,
+  });
+});
+
+test("nothing is corrected at the very top", () => {
+  for (const scroll of [0, -20])
+    assert.deepStrictEqual(
+      correction({ before: 100, after: 228, scroll, rest: 0.25 }),
+      { distance: 0, rest: 0 },
+    );
+});
+
+test("under half a pixel nothing is scrolled and the distance is carried", () => {
+  const first = correction({ before: 100, after: 99.75, scroll: 9, rest: 0 });
+  assert.deepStrictEqual(first, { distance: 0, rest: -0.25 });
+  assert.deepStrictEqual(
+    correction({ before: 99.75, after: 99.5, scroll: 9, rest: first.rest }),
+    { distance: -0.5, rest: 0 },
+  );
+});
+
+test("what rounding leaves of a correction is carried, a pixel or more is not", () => {
+  assert.strictEqual(restAfter(128, 128), 0);
+  assert.strictEqual(restAfter(128.25, 128), 0.25);
+  assert.strictEqual(restAfter(-0.75, -1), 0.25);
+  assert.strictEqual(restAfter(128, 127), 0);
+  assert.strictEqual(restAfter(-128, -40), 0);
+});
+
+/* A page that keeps its scroll position in whole pixels and within its ends, with one row looked
+   at. `anchored` stands for a browser that makes up for a change by itself. */
+function simulatedPage({ rowAt, scroll, end, anchored }) {
+  let rest = 0;
+  const top = () => rowAt - scroll;
+  const scrollBy = (distance) => {
+    const from = scroll;
+    scroll = Math.min(end, Math.max(0, Math.round(scroll + distance)));
+    return scroll - from;
+  };
+  return {
+    top,
+    scroll: () => scroll,
+    /* The content above the row grows by `height`. */
+    update(height) {
+      const before = top();
+      const start = scroll;
+      rowAt += height;
+      if (anchored) scrollBy(height);
+      const change = correction({ before, after: top(), scroll: start, rest });
+      rest = change.distance
+        ? restAfter(change.distance, scrollBy(change.distance))
+        : change.rest;
+    },
+  };
+}
+
+test("many updates with fractional heights leave the row within a pixel of its start", () => {
+  const rounds = [
+    () => 0.3,
+    () => -0.3,
+    () => 117.3,
+    (round) => (round % 2 ? 117.75 : -118.2),
+    (round) => 117.3 + (round % 3) * 0.45,
+  ];
+  for (const anchored of [false, true])
+    for (const height of rounds) {
+      const page = simulatedPage({
+        rowAt: 50300.4,
+        scroll: 50000,
+        end: 100000,
+        anchored,
+      });
+      const start = page.top();
+      for (let round = 0; round < 200; round++) {
+        page.update(height(round));
+        assert.ok(Math.abs(page.top() - start) < 1, `${height} ${round}`);
+      }
+    }
+});
+
+test("what the page's end or top cut off is not paid back by the next update", () => {
+  const atEnd = simulatedPage({ rowAt: 1200, scroll: 990, end: 1000 });
+  atEnd.update(100);
+  assert.strictEqual(atEnd.scroll(), 1000);
+  atEnd.update(-5);
+  assert.strictEqual(atEnd.scroll(), 995);
+
+  const atTop = simulatedPage({ rowAt: 300, scroll: 40, end: 1000 });
+  atTop.update(-100);
+  assert.strictEqual(atTop.scroll(), 0);
+  atTop.update(100);
+  assert.strictEqual(atTop.scroll(), 0);
 });

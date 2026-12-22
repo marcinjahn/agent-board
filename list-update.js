@@ -1,7 +1,8 @@
 /* How the page brings a list it shows up to date without building it again: the steps that turn one
-   keyed list into another, and the mark that says whether a row would still be drawn the same. A
-   row is `{ key, mark }`, its key unique in its list. An item is whatever a stored board holds, so
-   no field is taken to be well formed. */
+   keyed list into another, the mark that says whether a row would still be drawn the same, and the
+   correction, the one scroll after an update that keeps what is on screen where it was. A row is
+   `{ key, mark }`, its key unique in its list. An item is whatever a stored board holds, so no
+   field is taken to be well formed. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.ListUpdate = factory();
@@ -145,5 +146,51 @@
     return result;
   }
 
-  return { steps: steps, rowMark: rowMark };
+  /* The key of the row whose place on screen says how far an update shifted the page, or null.
+     `rows` are the rows before the update, from top to bottom, as `{ key, top, bottom }`; `area` is
+     the visible `{ top, bottom }`; `applied` are all the steps the update made. */
+  function lookedAt(rows, area, applied) {
+    var lost = Object.create(null);
+    var replaced = Object.create(null);
+    applied.forEach(function (step) {
+      if (step.type === "replace") replaced[step.key] = true;
+      else lost[step.key] = true;
+    });
+    var candidates = rows.filter(function (row) {
+      return row.top < area.bottom && row.bottom > area.top && !lost[row.key];
+    });
+    var steady = candidates.filter(function (row) {
+      return !replaced[row.key] || row.top >= area.top;
+    });
+    /* A replaced row may have another height. With its top out of sight, holding the top would
+       shift the part that is being read, so such a row serves only when there is no other. */
+    var chosen = steady[0] || candidates[0];
+    return chosen ? chosen.key : null;
+  }
+
+  /* `before` and `after` are the row's top edge around the update, `scroll` the scroll position
+     before it, and `rest` what the last correction left over. Gives the `distance` to scroll by, 0
+     for none, and the `rest` to carry when nothing is scrolled. */
+  function correction(change) {
+    if (change.scroll <= 0) return { distance: 0, rest: 0 };
+    var distance = change.after - change.before + change.rest;
+    if (Math.abs(distance) < 0.5) return { distance: 0, rest: distance };
+    return { distance: distance, rest: 0 };
+  }
+
+  /* What is left of `distance` once the page has moved by `moved`. Browsers may round a scroll
+     position to whole pixels, which leaves less than 1 px. More is left only where the page reached
+     its top or its end, and paying that back later would be a jump of its own. */
+  function restAfter(distance, moved) {
+    var rest = distance - moved;
+    return Math.abs(rest) < 1 ? rest : 0;
+  }
+
+  return {
+    steps: steps,
+    rowMark: rowMark,
+    lookedAt: lookedAt,
+    correction: correction,
+    restAfter: restAfter,
+  };
 });
