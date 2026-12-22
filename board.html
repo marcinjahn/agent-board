@@ -853,6 +853,20 @@
     border-radius: 8px;
     background: var(--surface);
   }
+  /* With a terminal on screen the start form opens over the page, so that the terminal keeps its
+     size. The widths are those of the page's columns, within the page's side paddings. */
+  .wrap > .start-panel.over {
+    position: fixed;
+    top: var(--form-top);
+    left: var(--pad-left);
+    right: var(--pad-right);
+    z-index: 5;
+    width: auto;
+    max-height: calc(100dvh - var(--form-top) - 12px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 25%);
+  }
   .start-form,
   .start-field,
   .start-browser {
@@ -1506,6 +1520,7 @@
     var TERMINAL_SILENT_MS = 10000;
     var TERMINAL_MIN_ROWS = 5;
     var CONTROL_BOTTOM_GAP = 8;
+    var START_FORM_GAP = 8;
     var TERMINAL_FONT_SIZE = 13;
     var TERMINAL_TAP_SLOP = 10;
     var KEYS = [
@@ -2669,6 +2684,8 @@
       /* A strip that arrives in the compact view may hold the current tab out of sight. */
       if (compact && arrives && !strip.hidden) S.stripSid = null;
       placeStartButton(parts.start);
+      $("start-panel").classList.toggle("over", parts.form === "over");
+      placeStartForm();
       measureStrip();
       $("session").classList.toggle("line", parts.header === "line");
       if (parts.header === "none") $("session").hidden = true;
@@ -2799,8 +2816,9 @@
         S.wide = wide;
         S.fine = finePointer.matches;
         render();
-      } else if (placeTerminalHalf()) {
-        rescaleTerminalSoon();
+      } else {
+        placeStartForm();
+        if (placeTerminalHalf()) rescaleTerminalSoon();
       }
     }
 
@@ -2849,12 +2867,14 @@
       else t.term.blur();
     }
 
-    /* What the start bar and the start panel take above the session tabs. */
-    function startRoom() {
-      var gap = parseFloat(getComputedStyle(wrap()).rowGap);
-      return [$("start-bar"), $("start-panel")].reduce(function (room, el) {
-        return el.hidden ? room : room + el.getBoundingClientRect().height + gap;
-      }, 0);
+    /* Where the page's content begins, from the window's top, while the page is not scrolled. */
+    function contentTop() {
+      var page = wrap();
+      return (
+        page.getBoundingClientRect().top +
+        window.scrollY +
+        parseFloat(getComputedStyle(page).paddingTop)
+      );
     }
 
     /* Holds the terminal half below the session tabs, or level with the session header without
@@ -2864,12 +2884,13 @@
     function placeTerminalHalf() {
       if (!S.sideBySide) return false;
       var page = wrap();
+      var bar = $("start-bar");
       var tabs = $("tabs");
       var top =
-        page.getBoundingClientRect().top +
-        window.scrollY +
-        parseFloat(getComputedStyle(page).paddingTop) +
-        startRoom() +
+        contentTop() +
+        (bar.hidden
+          ? 0
+          : bar.getBoundingClientRect().height + parseFloat(getComputedStyle(page).rowGap)) +
         (tabs.hidden
           ? parseFloat(getComputedStyle($("session")).paddingTop)
           : tabs.getBoundingClientRect().height + parseFloat(cssValue("--half-gap")));
@@ -2877,6 +2898,15 @@
       S.halfTop = top;
       page.style.setProperty("--half-top", top + "px");
       return true;
+    }
+
+    /* Holds the start form that is open over the page below the session tabs, or below the start
+       bar without them. */
+    function placeStartForm() {
+      if (!S.start.open || S.parts.form !== "over") return;
+      var above = $("tabs").hidden ? $("start-bar") : $("tabs");
+      var top = contentTop() + above.getBoundingClientRect().height + START_FORM_GAP;
+      wrap().style.setProperty("--form-top", top + "px");
     }
 
     /* ---------- End session control ---------- */
@@ -5217,6 +5247,7 @@
     function openStartPanel() {
       var panel = $("start-panel");
       showStartPanel(true);
+      placeStartForm();
       var generation = S.start.generation;
       panel.replaceChildren(h("p", { class: "hint", text: "Loading…" }));
       getJson("api/start").then(
@@ -5225,15 +5256,34 @@
         },
         function (error) {
           if (generation !== S.start.generation) return;
+          var close = startCloseButton();
           panel.replaceChildren(
             h("p", {
               class: "note",
               text: "Could not ask the board server whether a session can be started: " + error.message,
             }),
-            startCloseButton(),
+            close,
           );
+          focusInStartPanel(close);
         },
       );
+    }
+
+    /* With a coarse pointer the focus stays where it is: in a text field it would open the
+       on-screen keyboard. */
+    function focusInStartPanel(el) {
+      if (!matchMedia("(pointer: coarse)").matches) el.focus();
+    }
+
+    /* A wheel over the form that is open over the page never scrolls the page behind it. */
+    function keepWheelInStartPanel(e) {
+      if (S.parts.form !== "over" || e.ctrlKey || e.metaKey || !e.deltaY) return;
+      var panel = e.currentTarget;
+      var boxes = [];
+      for (var el = e.target; el; el = el === panel ? null : el.parentElement) {
+        if (/^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) boxes.push(el);
+      }
+      if (!PageLayout.scrollsWithin(boxes, e.deltaY)) e.preventDefault();
     }
 
     function closeStartPanel() {
@@ -5311,7 +5361,7 @@
         ),
       );
       panel.replaceChildren(form);
-      if (!matchMedia("(pointer: coarse)").matches) $("start-directory").focus();
+      focusInStartPanel($("start-directory"));
     }
 
     function startDirectoryField(info) {
@@ -5757,13 +5807,15 @@
        view the frame's place in the page changes the room. */
     var aboveTerminal = new ResizeObserver(function () {
       measureStrip();
+      placeStartForm();
       placeTerminalHalf();
       rescaleTerminalSoon();
     });
-    [$("tabs"), $("start-bar"), $("start-panel")].forEach(function (el) {
+    [$("tabs"), $("start-bar")].forEach(function (el) {
       aboveTerminal.observe(el);
     });
     startButton.addEventListener("click", toggleStartPanel);
+    $("start-panel").addEventListener("wheel", keepWheelInStartPanel, { passive: false });
     /* A mouse wheel turns the overflowing strip sideways; a sideways gesture is left alone. */
     $("tabs").addEventListener(
       "wheel",
