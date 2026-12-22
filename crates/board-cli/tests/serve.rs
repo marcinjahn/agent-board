@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
-use common::free_port;
+use common::{assert_temporary, assert_temporary_board, free_port};
 use rustix::fs::{FlockOperation, flock};
 use rustix::process::{Pid, Signal, kill_process};
 use tempfile::TempDir;
@@ -43,6 +43,8 @@ fn command(state: &Path, port: u16, home: &Path) -> Command {
         .env("SESSION_BOARD_RUNTIME_DIR", home.join("run"))
         .env("SESSION_BOARD_PROJECTS_DIR", home.join(".claude/projects"))
         .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0")
+        // No server here gets to run another program, the desktop's and `gh` among them.
+        .env("PATH", home.join("no-programs"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -74,6 +76,7 @@ struct Exit {
 }
 
 fn run_to_exit(mut command: Command) -> Exit {
+    assert_temporary_board(&command);
     let mut child = command.spawn().expect("the server starts");
     let status = wait_for_exit(&mut child, START_TIMEOUT);
     Exit {
@@ -140,10 +143,10 @@ impl Server {
 
     fn start_on_with(state: Rc<TempDir>, port: u16, env: &[(&str, &str)]) -> Self {
         let home = tempfile::tempdir().expect("home directory");
-        let mut child = command(state.path(), port, home.path())
-            .envs(env.iter().copied())
-            .spawn()
-            .expect("the server starts");
+        let mut serve = command(state.path(), port, home.path());
+        serve.envs(env.iter().copied());
+        assert_temporary_board(&serve);
+        let mut child = serve.spawn().expect("the server starts");
         let mut stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
         let mut banner = String::new();
         stdout.read_line(&mut banner).expect("the banner line");
@@ -240,6 +243,13 @@ impl Drop for Server {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// What the server wrote to stderr, once it has stopped at a shutdown request.
+fn stderr_after_shutdown(mut server: Server) -> String {
+    server.request("POST", "/api/shutdown", "{}");
+    assert!(server.wait_for_exit(STOP_TIMEOUT).success());
+    read_to_end(&mut server.child.stderr.take().expect("piped stderr"))
 }
 
 #[test]
@@ -376,6 +386,13 @@ fn the_shutdown_request_with_no_page_open_ends_the_server_promptly() {
     assert!(asked.elapsed() < PROMPTLY);
 }
 
+fn set_age_in_days(path: &Path, days: u64) {
+    File::open(path)
+        .expect("the file")
+        .set_modified(SystemTime::now() - Duration::from_hours(days * 24))
+        .expect("modification time");
+}
+
 #[test]
 fn start_up_removes_unfinished_writes_and_old_boards_with_their_lifelines() {
     let state = tempfile::tempdir().expect("state directory");
@@ -384,7 +401,7 @@ fn start_up_removes_unfinished_writes_and_old_boards_with_their_lifelines() {
     fs::create_dir_all(&boards).expect("boards directory");
     fs::create_dir_all(&lifelines).expect("lifelines directory");
     for (sid, board) in [
-        ("old", "{}"),
+        ("old", r#"{"session": {}, "items": {}}"#),
         ("recent", r#"{"session": {"title": "Recent"}}"#),
     ] {
         fs::write(boards.join(format!("{sid}.json")), board).expect("board file");
@@ -392,12 +409,8 @@ fn start_up_removes_unfinished_writes_and_old_boards_with_their_lifelines() {
     }
     fs::write(boards.join("recent.tmp"), "{").expect("unfinished write");
     fs::write(boards.join("other.tmp"), "{").expect("unfinished write");
-    File::options()
-        .write(true)
-        .open(boards.join("old.json"))
-        .expect("board file")
-        .set_modified(SystemTime::now() - Duration::from_hours(31 * 24))
-        .expect("modification time");
+    set_age_in_days(&boards.join("old.json"), 31);
+    set_age_in_days(&lifelines.join("old"), 31);
 
     let server = Server::start_on(Rc::new(state), free_port());
 
@@ -441,6 +454,181 @@ fn start_up_removes_bare_boards_that_are_not_linked_or_live() {
         .collect();
     assert_eq!(unreadable, ["newer"], "{document}");
     assert_eq!(document["sessions"], serde_json::json!([]), "{document}");
+}
+
+mod old_sessions {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+
+    use board_session_host::socket_dir::{SessionName, SocketDirectory};
+
+    use super::*;
+
+    const UNLINKED: &str = r#"{"version": 1, "session": {"title": "Old"}, "items": {}}"#;
+    const LINKED: &str = r#"{"version": 1, "session": {"title": "Old"}, "items": {},
+        "link": {"name": "work", "programPid": 1, "location": "host", "cwd": "/"}}"#;
+
+    /// A state directory and a runtime directory as a server finds them when it starts.
+    struct Left {
+        state: Rc<TempDir>,
+        runtime: TempDir,
+    }
+
+    impl Left {
+        fn new() -> Self {
+            let left = Self {
+                state: Rc::new(tempfile::tempdir().expect("state directory")),
+                runtime: tempfile::tempdir().expect("runtime directory"),
+            };
+            assert_temporary(left.state.path());
+            assert_temporary(left.runtime.path());
+            left
+        }
+
+        fn path(&self, relative: &str) -> PathBuf {
+            self.state.path().join(relative)
+        }
+
+        fn write(&self, relative: &str, content: &str, days: u64) {
+            let file = self.path(relative);
+            fs::create_dir_all(file.parent().expect("a directory")).expect("the directory");
+            fs::write(&file, content).expect("the file");
+            set_age_in_days(&file, days);
+        }
+
+        /// A session's board, registration record and lifeline file, last changed `days` ago.
+        fn session(&self, sid: &str, board: &str, days: u64) {
+            for (file, content) in session_files(sid).iter().zip([board, "{}", ""]) {
+                self.write(file, content, days);
+            }
+        }
+
+        fn has(&self, sid: &str) -> [bool; 3] {
+            session_files(sid).map(|file| self.path(&file).exists())
+        }
+
+        fn sockets(&self) -> SocketDirectory {
+            SocketDirectory::new(self.runtime.path().join("session-board"))
+        }
+
+        fn start(&self) -> Server {
+            let runtime = self.runtime.path().to_str().expect("a UTF-8 path");
+            Server::start_on_with(
+                Rc::clone(&self.state),
+                free_port(),
+                &[("SESSION_BOARD_RUNTIME_DIR", runtime)],
+            )
+        }
+    }
+
+    fn session_files(sid: &str) -> [String; 3] {
+        [
+            format!("boards/{sid}.json"),
+            format!("sessions/{sid}.json"),
+            format!("lifelines/{sid}"),
+        ]
+    }
+
+    const KEPT: [bool; 3] = [true; 3];
+    const REMOVED: [bool; 3] = [false; 3];
+
+    #[test]
+    fn a_live_session_keeps_its_old_board() {
+        let left = Left::new();
+        left.session("live", UNLINKED, 31);
+        let holder = File::open(left.path("lifelines/live")).expect("lifeline");
+        flock(&holder, FlockOperation::NonBlockingLockExclusive).expect("nobody holds it");
+
+        let _server = left.start();
+
+        assert_eq!(left.has("live"), KEPT);
+    }
+
+    #[test]
+    fn a_session_whose_session_host_is_there_keeps_its_old_board() {
+        let left = Left::new();
+        left.session("hosted", LINKED, 31);
+        let sockets = left.sockets();
+        sockets.ensure().expect("the socket directory");
+        let name: SessionName = "work".parse().expect("a session name");
+        let _claim = sockets.claim(&name).expect("the name is free");
+
+        let _server = left.start();
+
+        assert_eq!(left.has("hosted"), KEPT);
+    }
+
+    #[test]
+    fn a_dead_session_of_30_days_goes_and_a_younger_one_stays() {
+        let left = Left::new();
+        left.session("dead", LINKED, 31);
+        left.session("younger", UNLINKED, 29);
+
+        let server = left.start();
+
+        assert_eq!(left.has("dead"), REMOVED);
+        assert_eq!(left.has("younger"), KEPT);
+        let stderr = stderr_after_shutdown(server);
+        assert!(
+            stderr.contains(" board-server: removed the old session dead\n"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn what_belongs_to_no_session_stays_however_old() {
+        let left = Left::new();
+        let leftovers = [
+            "sessions/gone.json",
+            "sessions/gone.json.tmp",
+            "lifelines/gone",
+            "layouts/1.json",
+            "recent-directories.tmp",
+        ];
+        for leftover in leftovers {
+            left.write(leftover, "", 31);
+        }
+        let watcher = left.path("watchers/w1");
+        fs::create_dir_all(&watcher).expect("watcher directory");
+        set_age_in_days(&watcher, 31);
+        let sockets = left.sockets();
+        sockets.ensure().expect("the socket directory");
+        let lock = sockets.path().join("gone.lock");
+        fs::write(&lock, "").expect("lock file");
+        set_age_in_days(&lock, 31);
+
+        let _server = left.start();
+
+        for leftover in leftovers {
+            assert!(left.path(leftover).exists(), "{leftover}");
+        }
+        assert!(watcher.exists());
+        assert!(lock.exists());
+    }
+
+    #[test]
+    fn a_session_that_cannot_be_removed_is_a_warning_and_the_server_starts() {
+        let left = Left::new();
+        left.session("stuck", UNLINKED, 31);
+        let records = left.path("sessions");
+        fs::set_permissions(&records, Permissions::from_mode(0o500)).expect("read-only");
+        if File::create(records.join("probe")).is_ok() {
+            eprintln!("permissions do not keep this user from writing");
+            return;
+        }
+
+        let server = left.start();
+        let health = server.get("/health");
+        let stderr = stderr_after_shutdown(server);
+        fs::set_permissions(&records, Permissions::from_mode(0o700)).expect("writable again");
+
+        assert!(health.starts_with("HTTP/1.1 200"), "{health}");
+        assert_eq!(left.has("stuck"), KEPT);
+        assert!(
+            stderr.contains(" board-server: cannot remove session/stuck: "),
+            "{stderr}"
+        );
+    }
 }
 
 /// Whether `stamp` is written `YYYY-MM-DDTHH:MM:SS.mmmZ`.
@@ -542,13 +730,6 @@ mod listen_addresses {
             .into_iter()
             .find(|entry| entry["address"] == address)
             .unwrap_or_else(|| panic!("no entry for {address}"))
-    }
-
-    /// What the server wrote to stderr, once it has stopped at a shutdown request.
-    fn stderr_after_shutdown(mut server: Server) -> String {
-        server.request("POST", "/api/shutdown", "{}");
-        assert!(server.wait_for_exit(STOP_TIMEOUT).success());
-        read_to_end(&mut server.child.stderr.take().expect("piped stderr"))
     }
 
     fn assert_health(reply: &str) {

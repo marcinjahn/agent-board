@@ -20,6 +20,7 @@ mod fixtures;
 mod github;
 mod http;
 mod service;
+mod temporary;
 mod watcher;
 
 use std::cell::RefCell;
@@ -43,6 +44,7 @@ pub use fixtures::{pull_url, wait_until};
 pub use github::write_failing_gh;
 pub use http::agent;
 pub use service::TEST_SERVICE;
+pub use temporary::{assert_temporary, assert_temporary_board};
 pub use watcher::Watcher;
 
 use service::StandIn;
@@ -327,6 +329,7 @@ impl Board {
             command.env("SESSION_BOARD_SERVICE", TEST_SERVICE);
         }
         command.envs(self.extra_env.iter().map(|(name, value)| (name, value)));
+        assert_temporary_board(&command);
         command
     }
 

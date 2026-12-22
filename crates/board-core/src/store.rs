@@ -8,7 +8,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
@@ -315,30 +314,6 @@ impl Store {
         self.end_lifeline(sid)
     }
 
-    /// Removes every board that was last written more than `max_age` ago, with its lifeline file.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError`] when the boards directory cannot be listed or a file removed.
-    pub fn remove_boards_older_than(&self, max_age: Duration) -> Result<(), StoreError> {
-        for sid in self.board_sids()? {
-            let file = self.board_file(&sid);
-            let modified = match fs::metadata(&file).and_then(|metadata| metadata.modified()) {
-                Ok(modified) => modified,
-                // Deleted since the listing.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(StoreError::new("inspect", &file, error)),
-            };
-            let age = SystemTime::now()
-                .duration_since(modified)
-                .unwrap_or_default();
-            if age > max_age {
-                self.delete_board(&sid)?;
-            }
-        }
-        Ok(())
-    }
-
     /// Removes the boards that hold nothing, are not linked and are not live, with their
     /// lifeline files: leftovers no session will come back to. A board that cannot be read, or
     /// whose lifeline cannot be probed, is kept. A failure is logged and never stops the rest.
@@ -493,17 +468,6 @@ mod tests {
         names
     }
 
-    const DAY: Duration = Duration::from_hours(24);
-
-    fn age(file: &Path, by: Duration) {
-        File::options()
-            .write(true)
-            .open(file)
-            .expect("file")
-            .set_modified(SystemTime::now() - by)
-            .expect("modification time");
-    }
-
     #[test]
     fn unfinished_writes_are_removed_and_boards_are_not() {
         let (_directory, store) = store();
@@ -514,25 +478,6 @@ mod tests {
         store.remove_unfinished_writes().expect("removed");
 
         assert_eq!(leftovers(&store), ["kept.json"]);
-    }
-
-    #[test]
-    fn only_boards_older_than_the_age_are_removed_with_their_lifelines() {
-        let (directory, store) = store();
-        fs::create_dir(directory.path().join("lifelines")).expect("lifelines directory");
-        for sid in ["old", "recent"] {
-            put(&store, sid, "{}");
-            fs::write(store.lifeline_file(sid), "").expect("lifeline");
-        }
-        put(&store, "old.v2", "{}");
-        age(&store.board_file("old"), DAY * 31);
-        age(&store.board_file("recent"), DAY * 29);
-
-        store.remove_boards_older_than(DAY * 30).expect("removed");
-
-        assert_eq!(leftovers(&store), ["old.v2.json", "recent.json"]);
-        assert!(!store.lifeline_file("old").exists());
-        assert!(store.lifeline_file("recent").exists());
     }
 
     #[test]
@@ -603,9 +548,6 @@ mod tests {
         let store = Store::new(directory.path());
 
         store.remove_unfinished_writes().expect("nothing to remove");
-        store
-            .remove_boards_older_than(Duration::ZERO)
-            .expect("nothing to remove");
     }
 
     fn top_level_keys(board: &Board) -> Vec<String> {

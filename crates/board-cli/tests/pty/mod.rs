@@ -31,6 +31,8 @@ use rustix::process::{Pid, Signal, kill_process};
 use rustix::termios::Termios;
 use tempfile::TempDir;
 
+use crate::common::assert_temporary;
+
 mod asking;
 mod control_view;
 mod desktop;
@@ -469,6 +471,8 @@ impl Sandbox {
 
     /// Exactly the environment every process the sandbox starts gets.
     pub fn env(&self) -> Vec<(OsString, OsString)> {
+        assert_temporary(self.state.path());
+        assert_temporary(self.runtime.path());
         let mut path = self.stand_ins.path().as_os_str().to_owned();
         path.push(":");
         path.push(SYSTEM_PATH);

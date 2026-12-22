@@ -1,13 +1,18 @@
 //! The `serve` command: the board server, run in the foreground.
 
+use std::collections::BTreeSet;
 use std::future::IntoFuture;
 use std::io::{self, Write};
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use board_core::config::{Config, ConfigError};
 use board_core::store::{Store, StoreError};
 use board_server::App;
+use board_server::cleanup::{
+    Criteria, Directories, Entry, Extent, UnreadableDirectory, ask_session_hosts, gather, remove,
+    select,
+};
 use tokio::runtime::Builder;
 
 use crate::checkout::Checkout;
@@ -16,7 +21,7 @@ use crate::refusing_listener::{RefusingListener, with_peer_address};
 use crate::sockets;
 use crate::state_lock::{self, StateLockError};
 
-/// A board that was not written for this long is dropped at start-up.
+/// A dead session whose board was not written for this long is dropped at start-up.
 const BOARD_MAX_AGE: Duration = Duration::from_hours(30 * 24);
 
 /// How long a stop request lets the server finish what is in flight. Requests that a watcher
@@ -40,6 +45,8 @@ pub enum ServeError {
     },
     #[error(transparent)]
     CleanUp(#[from] StoreError),
+    #[error(transparent)]
+    OldSessions(#[from] UnreadableDirectory),
     #[error("cannot start the runtime: {0}")]
     Runtime(#[source] io::Error),
     #[error("cannot serve: {0}")]
@@ -97,7 +104,7 @@ async fn serve(config: Config) -> Result<(), ServeError> {
 
     let store = Store::new(&config.state_dir);
     store.remove_unfinished_writes()?;
-    store.remove_boards_older_than(BOARD_MAX_AGE)?;
+    remove_old_sessions(&config).await?;
     store.remove_bare_boards();
 
     let app = match Checkout::from_current_exe() {
@@ -143,6 +150,33 @@ async fn serve(config: Config) -> Result<(), ServeError> {
     if let Some(background) = background {
         // A background task that panicked has reported that already.
         let _ = background.await;
+    }
+    Ok(())
+}
+
+/// Removes what is kept for the sessions that are dead and older than [`BOARD_MAX_AGE`]. A
+/// session that cannot be removed is logged and does not keep the others.
+async fn remove_old_sessions(config: &Config) -> Result<(), UnreadableDirectory> {
+    let directories = Directories::open(&config.state_dir, config.control_sockets.as_deref())?;
+    let asked = ask_session_hosts(&directories).await;
+    // No request has been served yet, so no start is remembered.
+    let present = gather(&directories, asked, BTreeSet::new());
+    let criteria = Criteria {
+        older_than: BOARD_MAX_AGE,
+        now: SystemTime::now(),
+        extent: Extent::DeadSessionsOnly,
+    };
+    let selection = select(&directories, &criteria, &present)?;
+    let ids = selection.entries().iter().map(Entry::id).collect();
+    let outcome = remove(
+        &directories,
+        &selection,
+        &ids,
+        |_| false,
+        |sid| tracing::info!("removed the old session {sid}"),
+    );
+    for failed in outcome.failed {
+        tracing::warn!("cannot remove {}: {}", failed.id, failed.error);
     }
     Ok(())
 }
