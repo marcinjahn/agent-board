@@ -1,8 +1,8 @@
 /* The page's layout logic: the window width at which a session's Decisions view and Control view
    are shown next to each other (the side-by-side layout), the split between those two halves and what
    the divider's keys and values are, what to show for a session, which parts of the page surround the
-   terminal, where the wheel goes over the tab strip and the start form, and which key chord leaves
-   the terminal. */
+   terminal, how high the terminal's frame and the message box are, where the wheel goes over the tab
+   strip and the start form, and which key chord leaves the terminal. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.PageLayout = factory();
@@ -267,6 +267,30 @@
     };
   }
 
+  /* The terminal's frame and the part of the terminal it shows. All heights are in CSS pixels on
+     screen, after scaling: `room` is what the frame may take, `drawn` the height of the whole
+     terminal and `cursorBottom` the lower edge of the cursor's row, from the terminal's top. `shift`
+     is how far the terminal is moved up in a frame lower than itself, so that the cursor's row is
+     the last one shown, but never past either end of the terminal. */
+  function terminalFrame(input) {
+    var height = Math.min(Math.ceil(input.drawn), input.room);
+    var hidden = Math.max(0, input.drawn - height);
+    return {
+      height: height,
+      shift: Math.min(Math.max(0, input.cursorBottom - height), hidden),
+    };
+  }
+
+  /* The height of the message box's text field: `wanted`, what its text needs, as far as the
+     terminal keeps the height `rows`, and never less than `line`, one line. `room` is the terminal's
+     room and `taken` the height of the message box row. Both must be measured in the same state:
+     what one gains the other loses, so their sum, and with it the result, does not depend on the
+     height the field had when they were measured. */
+  function messageBoxHeight(input) {
+    var most = input.room + input.taken - input.rows;
+    return Math.max(input.line, Math.min(input.wanted, most));
+  }
+
   /* What a wheel over the tab strip does. "leave": the browser handles it, as zoom (Ctrl or Meta
      held) or as a sideways scroll. "turn": scroll the strip sideways and stop the default, at its end
      too. "stop": the strip does not overflow, so stop the default and do nothing. The page never
@@ -322,6 +346,8 @@
     KEYBOARD_MIN_HEIGHT: KEYBOARD_MIN_HEIGHT,
     keyboardOpen: keyboardOpen,
     controlParts: controlParts,
+    terminalFrame: terminalFrame,
+    messageBoxHeight: messageBoxHeight,
     stripWheel: stripWheel,
     scrollsWithin: scrollsWithin,
     leavesTerminal: leavesTerminal,

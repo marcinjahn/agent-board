@@ -7,7 +7,7 @@ const path = require("node:path");
 const TerminalSize = require(
   path.join(__dirname, "..", "..", "terminal-size.js"),
 );
-const { MIN_COLUMNS, room, fit, Follower } = TerminalSize;
+const { MIN_COLUMNS, room, fit, leastHeight, Follower } = TerminalSize;
 
 const SETTLE_MS = 250;
 const BLUR_MS = 1000;
@@ -221,6 +221,35 @@ test("fit gives the minimum rows to a room of no height and still refuses a nega
   assert.deepStrictEqual(fit({ width: 1000, height: 0 }, cell), { cols: 100, rows: 5 });
   assert.strictEqual(fit({ width: 1000, height: -1 }, cell), null);
   assert.strictEqual(fit({ width: 0, height: 0 }, cell), null);
+});
+
+test("the least height is five rows at the scale the terminal is shown at", function () {
+  const cell = { width: 10, height: 20 };
+  assert.strictEqual(leastHeight({ width: 1000, height: 500 }, cell), 100);
+  assert.strictEqual(leastHeight({ width: 600, height: 500 }, cell), 100);
+  // 60 columns are shown at half scale.
+  assert.strictEqual(leastHeight({ width: 300, height: 500 }, cell), 50);
+  assert.strictEqual(leastHeight({ width: 300, height: 0 }, cell), 50);
+});
+
+test("a room of the least height fits 5 rows, and one of twice that height 10", function () {
+  const cell = { width: 7.8, height: 18 };
+  for (const width of [320, 375, 390, 667, 844]) {
+    const least = leastHeight({ width, height: 500 }, cell);
+    assert.strictEqual(fit({ width, height: least }, cell).rows, 5, `${width} wide`);
+    assert.strictEqual(fit({ width, height: 2 * least }, cell).rows, 10, `${width} wide, twice`);
+  }
+});
+
+test("the least height is null for a room or a cell that fit refuses", function () {
+  const room = { width: 1000, height: 500 };
+  const cell = { width: 10, height: 20 };
+  assert.strictEqual(leastHeight(null, cell), null);
+  assert.strictEqual(leastHeight(room, null), null);
+  assert.strictEqual(leastHeight({ width: 0, height: 500 }, cell), null);
+  assert.strictEqual(leastHeight({ width: 1000, height: -1 }, cell), null);
+  assert.strictEqual(leastHeight(room, { width: 0, height: 20 }), null);
+  assert.strictEqual(leastHeight(room, { width: 10, height: NaN }), null);
 });
 
 const BAND = {

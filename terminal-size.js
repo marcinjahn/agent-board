@@ -58,13 +58,14 @@
     return cols;
   }
 
-  /* `room` is the room the page has for the terminal and `cell` one cell at scale 1, both
-     `{ width, height }` in CSS pixels. `cell.width` is the unrounded width of one character: the
-     terminal draws Math.round(cols * width) pixels, so the columns that fit depend on that rounding
-     and not on a width measured from a drawn terminal, which would differ with the column count. A
-     room narrower than MIN_COLUMNS cells still gets MIN_COLUMNS columns, which the page shows
-     scaled down from the width that is really drawn, so the rows are counted at that scale. */
-  function fit(room, cell) {
+  /* The columns `room` holds and the scale they are shown at, or null. `room` is the room the page
+     has for the terminal and `cell` one cell at scale 1, both `{ width, height }` in CSS pixels.
+     `cell.width` is the unrounded width of one character: the terminal draws
+     Math.round(cols * width) pixels, so the columns that fit depend on that rounding and not on a
+     width measured from a drawn terminal, which would differ with the column count. A room narrower
+     than MIN_COLUMNS cells still gets MIN_COLUMNS columns, which the page shows scaled down from
+     the width that is really drawn. */
+  function scaledColumns(room, cell) {
     if (!room || !cell) return null;
     if (!positive(room.width) || !nonNegative(room.height)) return null;
     if (!positive(cell.width) || !positive(cell.height)) return null;
@@ -74,11 +75,26 @@
       cols = MIN_COLUMNS;
       scale = room.width / Math.round(MIN_COLUMNS * cell.width);
     }
-    var rows = Math.floor(room.height / (cell.height * scale));
+    return { cols: Math.min(cols, MAX_CELLS), scale: scale };
+  }
+
+  /* The terminal size for `room`, both arguments as scaledColumns() takes them; the rows are
+     counted at the scale the terminal is shown at. */
+  function fit(room, cell) {
+    var columns = scaledColumns(room, cell);
+    if (!columns) return null;
+    var rows = Math.floor(room.height / (cell.height * columns.scale));
     return {
-      cols: Math.min(cols, MAX_CELLS),
+      cols: columns.cols,
       rows: Math.min(Math.max(rows, MIN_ROWS), MAX_CELLS),
     };
+  }
+
+  /* The height in CSS pixels on screen of the fewest rows fit() gives, at the scale it uses for
+     `room` and `cell`, or null for what fit() refuses. */
+  function leastHeight(room, cell) {
+    var columns = scaledColumns(room, cell);
+    return columns && MIN_ROWS * cell.height * columns.scale;
   }
 
   function sameSize(a, b) {
@@ -361,5 +377,11 @@
     this.settleTimer = null;
   };
 
-  return { MIN_COLUMNS: MIN_COLUMNS, room: room, fit: fit, Follower: Follower };
+  return {
+    MIN_COLUMNS: MIN_COLUMNS,
+    room: room,
+    fit: fit,
+    leastHeight: leastHeight,
+    Follower: Follower,
+  };
 });

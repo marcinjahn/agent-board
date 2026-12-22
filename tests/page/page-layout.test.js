@@ -23,6 +23,8 @@ const {
   views,
   keyboardOpen,
   controlParts,
+  terminalFrame,
+  messageBoxHeight,
   stripWheel,
   scrollsWithin,
   leavesTerminal,
@@ -977,5 +979,142 @@ test("the keyboard is not open when a height is not a finite number", function (
       false,
       "tallest " + bad,
     );
+  }
+});
+
+test("a frame with room for the whole terminal is as high as the terminal and does not move it", function () {
+  for (const cursorBottom of [18, 180, 360]) {
+    assert.deepStrictEqual(
+      terminalFrame({ room: 400, drawn: 360, cursorBottom }),
+      { height: 360, shift: 0 },
+    );
+  }
+  assert.deepStrictEqual(
+    terminalFrame({ room: 360, drawn: 360, cursorBottom: 360 }),
+    { height: 360, shift: 0 },
+  );
+  assert.deepStrictEqual(
+    terminalFrame({ room: 400, drawn: 359.2, cursorBottom: 359.2 }),
+    { height: 360, shift: 0 },
+  );
+});
+
+test("a frame lower than the terminal ends at the cursor's row, but not above the terminal's top", function () {
+  const frame = function (cursorBottom) {
+    return terminalFrame({ room: 100, drawn: 360, cursorBottom });
+  };
+  assert.deepStrictEqual(frame(360), { height: 100, shift: 260 });
+  assert.deepStrictEqual(frame(180), { height: 100, shift: 80 });
+  assert.deepStrictEqual(frame(18), { height: 100, shift: 0 });
+});
+
+test("a frame never moves the terminal's lower end above its own", function () {
+  assert.deepStrictEqual(
+    terminalFrame({ room: 100, drawn: 360, cursorBottom: 361 }),
+    { height: 100, shift: 260 },
+  );
+});
+
+test("a frame lower than one row shows the lower part of the cursor's row", function () {
+  assert.deepStrictEqual(
+    terminalFrame({ room: 8, drawn: 90, cursorBottom: 54 }),
+    { height: 8, shift: 46 },
+  );
+  assert.deepStrictEqual(
+    terminalFrame({ room: 8, drawn: 90, cursorBottom: 18 }),
+    { height: 8, shift: 10 },
+  );
+});
+
+test("a frame without room has no height", function () {
+  assert.deepStrictEqual(
+    terminalFrame({ room: 0, drawn: 90, cursorBottom: 90 }),
+    { height: 0, shift: 90 },
+  );
+});
+
+function messageBox(changes) {
+  return messageBoxHeight(
+    Object.assign(
+      { wanted: 40, line: 40, taken: 44, room: 300, rows: 90 },
+      changes,
+    ),
+  );
+}
+
+test("the message box is as high as its text while five terminal rows still fit", function () {
+  assert.strictEqual(messageBox({}), 40);
+  assert.strictEqual(messageBox({ wanted: 85 }), 85);
+  assert.strictEqual(messageBox({ wanted: 152 }), 152);
+});
+
+test("the message box stops growing where it would leave less than five terminal rows", function () {
+  assert.strictEqual(messageBox({ wanted: 152, room: 150 }), 104);
+  assert.strictEqual(messageBox({ wanted: 104, room: 150 }), 104);
+});
+
+test("the message box is one line where five terminal rows do not fit", function () {
+  assert.strictEqual(messageBox({ wanted: 152, room: 86 }), 40);
+  assert.strictEqual(messageBox({ wanted: 152, room: 8 }), 40);
+  assert.strictEqual(messageBox({ wanted: 152, room: 0 }), 40);
+});
+
+test("the message box gets the same height whatever height it had when it was measured", function () {
+  for (const wanted of [40, 85, 152]) {
+    const fromOneLine = messageBox({ wanted, taken: 44, room: 150 });
+    const fromGrown = messageBox({ wanted, taken: 104, room: 90 });
+    assert.strictEqual(fromGrown, fromOneLine, "wanted " + wanted);
+  }
+});
+
+/* The compact Control view's measures at scale 1, in CSS pixels. */
+const PHONE = {
+  cell: { width: 7.8, height: 18 },
+  width: 844,
+  bar: 48,
+  inputs: 106,
+  frameEdges: 6,
+};
+
+test("the terminal's frame and the inputs under it end inside the visible viewport of a phone", function () {
+  const views = [
+    { visible: 120, bar: false },
+    { visible: 170, bar: true },
+    { visible: 175, bar: false },
+    { visible: 180, bar: false },
+    { visible: 288, bar: false },
+    { visible: 390, bar: true },
+    { visible: 544, bar: false },
+    { visible: 844, bar: true },
+  ];
+  for (const inset of [
+    { top: 0, bottom: 0 },
+    { top: 47, bottom: 34 },
+  ]) {
+    for (const view of views) {
+      const viewportHeight = view.visible + inset.top + inset.bottom;
+      const frameTop = inset.top + (view.bar ? PHONE.bar : 0);
+      const below = PHONE.inputs + inset.bottom;
+      const room = TerminalSize.room({
+        width: PHONE.width,
+        viewportTop: 0,
+        viewportHeight,
+        frameTop,
+        below,
+        frameBorders: 2,
+        framePadding: PHONE.frameEdges - 2,
+      });
+      const drawn =
+        TerminalSize.fit(room, PHONE.cell).rows * PHONE.cell.height;
+      const frame = terminalFrame({
+        room: room.height,
+        drawn,
+        cursorBottom: drawn,
+      });
+      const end = frameTop + frame.height + PHONE.frameEdges + below;
+      const name = `${view.visible} visible, insets ${inset.top} and ${inset.bottom}`;
+      assert.ok(frame.height > 0, `${name}: no terminal shows`);
+      assert.ok(end <= viewportHeight, `${name}: the inputs end at ${end}`);
+    }
   }
 });
