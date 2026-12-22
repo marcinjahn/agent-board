@@ -2638,7 +2638,13 @@
       var state = session ? controlState(session) : null;
       if (sid === S.controlSid && state === S.controlState) return;
       showControlMenu(false);
-      var keepSize = state === "live" && S.handOver !== null && S.handOver === S.controlSid;
+      /* Read before the old terminal is removed, which takes the focus with it. */
+      var takeOver = SessionFollow.terminalSwitch({
+        state: state,
+        from: S.handOver,
+        shown: S.controlSid,
+        focusInTerminal: $("terminal-frame").contains(document.activeElement),
+      });
       S.handOver = null;
       S.controlSid = sid;
       S.controlState = state;
@@ -2648,10 +2654,11 @@
       append(hint, text);
       hint.hidden = !text;
       $("control-live").hidden = state !== "live";
-      closeTerminal(keepSize);
+      closeTerminal(takeOver.keepSize);
       if (state === "live") {
         S.terminal = openTerminal(sid);
         showTerminalKeys();
+        if (takeOver.focus) S.terminal.term.focus();
       }
     }
 
