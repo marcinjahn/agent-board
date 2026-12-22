@@ -101,11 +101,13 @@ pub(crate) async fn register(app: Arc<AppState>, sid: Id, body: &Fields) -> Resu
                         cwd: registration.cwd,
                     },
                 )?;
-                // Under the board lock, so a poll never sees the old board gone without the move.
+                // Under the board lock, so a poll never sees the old board gone without the move,
+                // or the linked id still moved away.
+                let moves = locked.moves();
+                // A resumed id may take the link without releasing any board.
+                moves.forget(sid.as_str());
                 for from in &released {
-                    locked
-                        .moves()
-                        .record(&from.session, sid.as_str(), Instant::now());
+                    moves.record(&from.session, sid.as_str(), Instant::now());
                 }
                 Outcome::Linked { released }
             }

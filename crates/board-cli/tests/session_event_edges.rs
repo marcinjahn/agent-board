@@ -410,6 +410,65 @@ fn the_end_of_a_session_and_a_subagents_event_never_register() {
     session.quit();
 }
 
+/// Launches another session as `name` that resumes `old`, the id a `/clear` left behind.
+fn resume<'a>(world: &'a LinkedWorld, name: &str, old: &str) -> HookedSession<'a> {
+    let mut resumed = HookedSession::launch(world, name, Location::Host);
+    old.clone_into(&mut resumed.sid);
+    resumed.fire_with_register(sample("SessionStart--resume"));
+    resumed
+}
+
+/// The old session ids the page is told to leave, each with the id to go to.
+fn moved(world: &LinkedWorld) -> Value {
+    world.board.api("GET", "board", None)["moved"].take()
+}
+
+/// Asserts that the events of a resumed id are taken and that the page is not sent away from it.
+fn assert_events_are_taken_again(world: &LinkedWorld, resumed: &HookedSession<'_>) {
+    resumed.fire(sample("UserPromptSubmit--plain"));
+
+    assert_state(world, &resumed.sid, "working", "prompt");
+    assert_eq!(moved(world).get(&resumed.sid), None);
+    assert_one_lifeline(world, &resumed.sid);
+    assert_linked_and_live(world, &resumed.sid);
+}
+
+#[test]
+fn an_id_left_by_a_clear_and_resumed_beside_it_is_heard_again() {
+    let world = hooked_world();
+    let mut session = HookedSession::launch(&world, "api", Location::Host);
+    session.start();
+    session.fire(sample("UserPromptSubmit--plain"));
+    let old = clear(&world, &mut session);
+    assert_eq!(moved(&world)[&old], CLEARED_SID);
+
+    let resumed = resume(&world, "api2", &old);
+
+    assert_events_are_taken_again(&world, &resumed);
+    assert_linked_and_live(&world, CLEARED_SID);
+    assert_nothing_private(&world);
+    resumed.quit();
+    session.quit();
+}
+
+#[test]
+fn an_id_left_by_a_clear_and_resumed_after_the_session_quit_is_heard_again() {
+    let world = hooked_world();
+    let mut session = HookedSession::launch(&world, "api", Location::Host);
+    session.start();
+    session.fire(sample("UserPromptSubmit--plain"));
+    let old = clear(&world, &mut session);
+    session.quit();
+    assert_lifeline_ends(&world, CLEARED_SID);
+    assert_eq!(moved(&world)[&old], CLEARED_SID);
+
+    let resumed = resume(&world, "api", &old);
+
+    assert_events_are_taken_again(&world, &resumed);
+    assert_nothing_private(&world);
+    resumed.quit();
+}
+
 /// Posts an event as the `event` command does, for one that no hook can be made to send.
 fn post_event(world: &LinkedWorld, sid: &str, name: &str, event: &str, at: Timestamp) -> Value {
     world.board.api(

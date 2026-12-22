@@ -1,5 +1,6 @@
 //! Which session id took over the link another one held, so that a page looking at the old one
-//! can find the new one and late events of the old one are told apart.
+//! can find the new one and late events of the old one are told apart. A move lasts until the old
+//! id is linked again or the time it is kept for has passed.
 //!
 //! This is not kept across restarts: a restart forgets every move. A move decides nothing but where
 //! a page looks and whose events are dropped; the link itself is in the board file.
@@ -26,11 +27,17 @@ impl Moves {
     }
 
     /// Notes that the link `from` held is now held by `to`. Whatever was remembered as moved away
-    /// from `to` is dropped, so that a session resumed under an earlier id leaves no circle.
+    /// from `to` is dropped, so that a move back to an earlier id leaves no circle.
     pub fn record(&self, from: &str, to: &str, now: Instant) {
         let mut moved = self.moved_map();
         moved.remove(to);
         moved.insert(from.to_owned(), (to.to_owned(), now));
+    }
+
+    /// Drops the move away from `sid`, which is linked again: it is a session in its own right, so
+    /// its events are not late ones.
+    pub fn forget(&self, sid: &str) {
+        self.moved_map().remove(sid);
     }
 
     /// Whether the link `sid` held is remembered as moved to another session id.
@@ -97,6 +104,20 @@ mod tests {
         assert!(!moves.is_moved("a", at + MOVE_KEPT_FOR + Duration::from_millis(1)));
         moves.record("b", "a", at);
         assert!(!moves.is_moved("a", at));
+    }
+
+    #[test]
+    fn forgetting_an_id_drops_only_the_move_away_from_it() {
+        let moves = Moves::default();
+        let at = Instant::now();
+        moves.record("a", "b", at);
+        moves.record("b", "c", at);
+        moves.forget("b");
+        assert!(!moves.is_moved("b", at));
+        assert_eq!(moves.moved(at), map(&[("a", "b")]));
+        // An id that nothing moved away from is left as it is.
+        moves.forget("c");
+        assert_eq!(moves.moved(at), map(&[("a", "b")]));
     }
 
     #[test]
