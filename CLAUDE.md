@@ -193,14 +193,16 @@ package, no `npm install`); CI runs it in the `page` job.
   (`WAYLAND_DISPLAY`, `DISPLAY`, `UMBRIEL_SOCKET`) in the environment.
   What umbriel 1.1.0 answered with every monitor powered off is recorded in
   `crates/board-desktop/fixtures/powered-off/` (exported through `test_support::powered_off`), and
-  that fake desktop can play it: `Desktop::powered_off_as_recorded`.
+  that fake desktop can play it: `Desktop::powered_off_as_recorded`. It can also keep a window
+  focused in the dark (`Desktop::keep_focus_in_the_dark`), which a spawned window then takes over.
 - The start tests are `crates/board-cli/tests/start.rs` (end to end), `start_command.rs` (the
   terminal command and the requests that place the window), `start_failures.rs` (every failure and
   the desktop returned after it), `start_endpoints.rs` (the start signal, the directories, the
   started session, recent directories and the event log, and the tests of the fake desktop itself,
   `mod stand_in`) and `start_screens_off.rs` (a start while the monitors are powered off: the
-  waiting window and its warning, a refused spawn, a window that never appears, a window put on a
-  workspace after all, the fallback for a powered-off session output). `start_starting.rs` covers a
+  waiting window and its warning, the keyboard given back to the window that had it, a refused
+  spawn, a window that never appears, a window put on a workspace after all, the fallback for a
+  powered-off session output). `start_starting.rs` covers a
   starting session end to end (listed, answered over its terminal by name and followed once it
   registers, ended by name or by its program before it registers, the size kept, invalid names), and
   `start_starting_edges.rs` its edges (live only once the lifeline is held, a desk launch under the

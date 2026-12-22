@@ -1195,10 +1195,20 @@ it on any desktop but umbriel's.
 A monitor that umbriel lists as enabled but not powered (`umbriel outputs --json` says `"powered":
 false`) is powered off, as after the desktop went idle. When some monitor is enabled and none of the
 enabled monitors is powered, umbriel refuses every request to show a workspace, so the placement above
-cannot work. The board then does the least it can: one request to the window manager to spawn the
-terminal, and the wait for the session's window. It sends no workspace request, no focus request and
-no power request, and it does not return the desktop, because it changed nothing. Nothing lights up:
-the monitors stay off, and waking them is not something the board does.
+cannot work. The board notes which window has the keyboard, has the window manager spawn the terminal,
+waits for the session's window, and then gives the keyboard back to that window, if there was one and
+it still exists. It sends no workspace request and no power request. Nothing lights up: the monitors
+stay off, and waking them is not something the board does.
+
+The keyboard is given back because umbriel gives the focus to the new window although no monitor
+shows it, so without this your next keys would go into the session. It has limits:
+
+- Between the spawn and the end of the wait, what you type can go into the new session, as in an
+  ordinary start.
+- If umbriel refuses the focus request, the start still succeeds, and the board's log says so.
+- If no window had the keyboard, nothing is given back.
+- If the start gives up before the window has appeared and the window opens later, the board does not
+  act on it, so it may take the keyboard.
 
 The window the terminal opens has no workspace of its own. When the monitors come on it appears on the
 workspace a monitor shows then, next to whatever is there; several such starts leave several such
@@ -1216,14 +1226,25 @@ did put the window on a workspace after all, the warning is the one of a window 
 
 This is how umbriel 1.1.0 behaved in a recorded check on the user's host with both monitors powered
 off by idle: every request to show a workspace was refused; the spawn request was accepted, and within
-a moment the window was listed with its process id and on no workspace and no monitor, without the
-keyboard; when the monitors came on, the window landed on the workspace the session output was showing,
-still without the keyboard. Two things were not seen: whether a waiting window takes the keyboard when
-it lands beside a window that has the focus (the workspace in the check was empty and nothing had the
-keyboard), and what a start does with one monitor off and one on. In that case the start is an
-ordinary one: it uses a monitor that is powered, and a `SESSION_BOARD_SESSION_OUTPUT` that names the
-monitor that is off falls back to a powered one (see [Settings of starting a
-session](#settings-of-starting-a-session)).
+a moment the window was listed with its process id and on no workspace and no monitor; when the
+monitors came on, the window landed on the workspace the session output was showing.
+
+A second check, on 2026-12-22 with umbriel 1.1.0, looked at the keyboard. It used small terminals that
+record the keys they get, one of which had the focus when the monitors were powered off, and a virtual
+keyboard pressed the keys; a real key may behave differently. The check sent the requests itself, not
+through a start of the board. In each of two runs one key was pressed in the dark and another after the
+monitors had come on:
+
+- With the spawn request alone, the new window had the focus in the dark, and both keys went into it.
+- With the focus then given back (the request was accepted about 50 ms after the new window was
+  listed), both keys went to the window that had the focus before. No monitor came on or changed
+  within 2 seconds of the request, and the new window, on no workspace in the dark, landed on the
+  workspace the monitor showed after the wake.
+
+Not seen were a lock screen, several waiting windows, and what a start does with one monitor off and
+one on. In that case the start is an ordinary one: it uses a monitor that is powered, and a
+`SESSION_BOARD_SESSION_OUTPUT` that names the monitor that is off falls back to a powered one (see
+[Settings of starting a session](#settings-of-starting-a-session)).
 
 ### When a session cannot be started
 
