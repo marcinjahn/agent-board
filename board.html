@@ -1645,9 +1645,9 @@
       compactShown: "", // what the compact bar's view switch shows now
       stateBrief: null, // what the compact bar says instead of the terminal's state, if anything
       menuOpen: false, // whether the compact bar's session menu is open
-      keyboardOpen: false, // whether the on-screen keyboard is open
-      tallestVisible: 0, // the tallest visible viewport height seen at tallestWidth
-      tallestWidth: 0, // the window width tallestVisible was seen at
+      keyboard: null, // what PageLayout.nextKeyboard() returned last, see updateKeyboard()
+      viewportSeen: null, // the {width, height} updateKeyboard() saw last
+      viewportSettling: null, // the timer pending while those are still changing
       controlSid: null,
       controlState: null,
       terminal: null,
@@ -2800,7 +2800,7 @@
         wide: S.wide,
         view: view,
         terminal: S.shown.control && controlLive(),
-        keyboardOpen: compact && S.keyboardOpen,
+        keyboardOpen: compact && S.keyboard.open,
       });
       showCompact(compact);
       showDeskControl(fine && view === "control" && controlLive());
@@ -4914,28 +4914,39 @@
       );
     }
 
+    /* Starts the settle time afresh when the window's width or the visible viewport's height is not
+       what it was. No event says that they have stopped changing, so the timer's end works out the
+       keyboard again. The first measures count as settled. */
+    function followViewportSize(width, height) {
+      var seen = S.viewportSeen;
+      S.viewportSeen = { width: width, height: height };
+      if (!seen || (seen.width === width && seen.height === height)) return;
+      clearTimeout(S.viewportSettling);
+      S.viewportSettling = setTimeout(function () {
+        S.viewportSettling = null;
+        updateKeyboard();
+      }, PageLayout.KEYBOARD_SETTLE_MS);
+    }
+
     /* Works out again whether the on-screen keyboard is open. When that changes, the compact view
        takes the parts it shows with or without the keyboard, and the session is resized to the
        room left once that has settled. */
     function updateKeyboard() {
+      var width = window.innerWidth;
       var height = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-      if (window.innerWidth !== S.tallestWidth) {
-        S.tallestWidth = window.innerWidth;
-        S.tallestVisible = height;
-      } else {
-        S.tallestVisible = Math.max(S.tallestVisible, height);
-      }
+      followViewportSize(width, height);
       var field = document.activeElement;
-      var open = PageLayout.keyboardOpen({
+      var wasOpen = !!S.keyboard && S.keyboard.open;
+      S.keyboard = PageLayout.nextKeyboard(S.keyboard, {
         finePointer: finePointer.matches,
         textFocused:
           !!field &&
           (field === $("message-text") || (!!S.terminal && field === S.terminal.term.textarea)),
+        width: width,
         visibleHeight: height,
-        tallestHeight: S.tallestVisible,
+        settled: S.viewportSettling === null,
       });
-      if (open === S.keyboardOpen) return;
-      S.keyboardOpen = open;
+      if (S.keyboard.open === wasOpen) return;
       showControlMenu(false);
       applyControlParts();
       revealNewCurrentTab();
@@ -4948,6 +4959,7 @@
     document.addEventListener("focusout", function () {
       setTimeout(updateKeyboard, 0);
     });
+    finePointer.addEventListener("change", updateKeyboard);
     window.addEventListener("resize", followVisibleViewport);
     window.addEventListener("resize", updateKeyboard);
     if (window.visualViewport) {
