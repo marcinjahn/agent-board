@@ -24,6 +24,8 @@ const POLL: Duration = Duration::from_secs(2);
 /// The server asks a lifeline's lock for an instant at a time; a new holder waits that out.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 const LOCK_RETRY: Duration = Duration::from_millis(100);
+/// How often a lifeline that is taken away while its lock is waited for is opened again.
+const ATTEMPTS: usize = 5;
 
 /// Holds the lifeline of session `sid` until process `pid` is gone or the lifeline file is removed
 /// or replaced, which is how `ended` takes a lifeline away.
@@ -51,14 +53,11 @@ pub fn run(ctx: &Context, sid: Option<String>, pid: Option<String>) -> Result<Ex
     {
         return Ok(ExitCode::SUCCESS);
     }
-    let lifeline = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(&path)
-        .map_err(|error| Failure::new(format!("{}: {error}", path.display())))?;
-    if !lock_exclusively(&lifeline) {
+    let Some(lifeline) =
+        hold(&path).map_err(|error| Failure::new(format!("{}: {error}", path.display())))?
+    else {
         return Ok(ExitCode::SUCCESS);
-    }
+    };
 
     while pid.is_some_and(procfs::can_signal) && names_open_file(&path, &lifeline) {
         sleep(POLL);
@@ -73,9 +72,32 @@ fn is_pid(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// Takes an exclusive lock on `file`, waiting for a holder to let go for a while.
-fn lock_exclusively(file: &File) -> bool {
+/// Opens the lifeline file at `path`, creating it when there is none, and locks it. Returns
+/// `None` when there is no lifeline to be had.
+///
+/// Whoever removes what a dead session left holds its lifeline while removing it, so the file
+/// that gets locked may no longer be the one at `path`; it then starts over.
+fn hold(path: &Path) -> io::Result<Option<File>> {
     let deadline = Instant::now() + LOCK_WAIT;
+    for _ in 0..ATTEMPTS {
+        let file = match OpenOptions::new().append(true).create(true).open(path) {
+            Ok(file) => file,
+            // The directory was removed meanwhile.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !lock_exclusively(&file, deadline) {
+            return Ok(None);
+        }
+        if names_open_file(path, &file) {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
+}
+
+/// Takes an exclusive lock on `file`, waiting until `deadline` for a holder to let go.
+fn lock_exclusively(file: &File, deadline: Instant) -> bool {
     loop {
         if flock(file, FlockOperation::NonBlockingLockExclusive).is_ok() {
             return true;

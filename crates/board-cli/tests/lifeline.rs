@@ -9,7 +9,7 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use board_core::lifeline::is_live;
+use board_core::lifeline::{ForRemoval, is_live, take_for_removal};
 use rustix::fs::{FlockOperation, flock};
 use tempfile::TempDir;
 
@@ -25,11 +25,19 @@ struct Env {
 
 impl Env {
     fn new() -> Self {
-        Self {
+        let env = Self {
             state: TempDir::new().expect("a state directory"),
             home: TempDir::new().expect("a home directory"),
             children: Vec::new(),
+        };
+        let temporary = std::env::temp_dir()
+            .canonicalize()
+            .expect("a temporary root");
+        for directory in [&env.state, &env.home] {
+            let directory = directory.path().canonicalize().expect("the directory");
+            assert!(directory.starts_with(&temporary), "{}", directory.display());
         }
+        env
     }
 
     fn lifeline_file(&self, sid: &str) -> PathBuf {
@@ -37,12 +45,19 @@ impl Env {
     }
 
     fn command(&self, state: &Path, args: &[&str]) -> Command {
+        assert!(state.starts_with(self.state.path()), "{}", state.display());
         let mut command = Command::new(assert_cmd::cargo::cargo_bin!("session-board"));
         command
             .args(args)
             .env_clear()
             .env("HOME", self.home.path())
             .env("SESSION_BOARD_STATE", state)
+            .env("SESSION_BOARD_PORT", "1")
+            .env("SESSION_BOARD_RUNTIME_DIR", self.home.path().join("run"))
+            .env(
+                "SESSION_BOARD_PROJECTS_DIR",
+                self.home.path().join("projects"),
+            )
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -124,6 +139,15 @@ fn wait_until(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
     }
 }
 
+fn has_open(pid: u32, path: &Path) -> bool {
+    let path = path.canonicalize().expect("the file");
+    fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|descriptors| {
+        descriptors
+            .flatten()
+            .any(|descriptor| fs::read_link(descriptor.path()).is_ok_and(|open| open == path))
+    })
+}
+
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
@@ -191,6 +215,39 @@ fn a_replaced_lifeline_ends_and_leaves_its_replacement() {
 
     assert!(status.is_some_and(|status| status.success()));
     assert_eq!(fs::read_to_string(&file).expect("the replacement"), "new");
+}
+
+#[test]
+fn a_lifeline_whose_file_is_removed_before_it_gets_the_lock_holds_a_new_one() {
+    let mut env = Env::new();
+    fs::create_dir(env.state.path().join("lifelines")).expect("the lifelines directory");
+    let file = env.lifeline_file("s1");
+    File::create(&file).expect("the lifeline of the session before");
+    let ForRemoval::Taken(remover) = take_for_removal(&file).expect("the lifeline is taken") else {
+        panic!("nothing holds the lifeline");
+    };
+    let claude = env.spawn_sleeper();
+    let lifeline = env.spawn_lifeline("s1", env.pid(claude));
+    assert!(wait_until(Duration::from_secs(2), || has_open(
+        env.pid(lifeline),
+        &file
+    )));
+
+    remover.remove().expect("the lifeline is removed");
+
+    assert!(
+        wait_until(Duration::from_secs(2), || lifeline_is_held(&file)),
+        "the lifeline at the path is held"
+    );
+    assert!(
+        env.wait_for_exit(lifeline, Duration::from_millis(300))
+            .is_none()
+    );
+
+    fs::remove_file(&file).expect("the lifeline is removed");
+    let status = env.wait_for_exit(lifeline, Duration::from_secs(4));
+    assert!(status.is_some_and(|status| status.success()));
+    assert!(!file.exists());
 }
 
 #[test]
