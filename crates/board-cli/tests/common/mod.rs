@@ -222,6 +222,18 @@ impl Board {
         self.home.path()
     }
 
+    /// The runtime directory of every run of the binary, the server included.
+    pub fn runtime(&self) -> PathBuf {
+        self.extra_env
+            .iter()
+            .rev()
+            .find(|(name, _)| name == "SESSION_BOARD_RUNTIME_DIR")
+            .map_or_else(
+                || self.runtime.path().to_owned(),
+                |(_, value)| PathBuf::from(value),
+            )
+    }
+
     /// The checkout's `bin/session-board`, which every run of the binary goes through.
     pub fn entry(&self) -> PathBuf {
         self.checkout().join("bin/session-board")
@@ -238,11 +250,11 @@ impl Board {
     /// Runs the binary with the given standard input and extra environment variables on top of
     /// the board's own. Nothing else of the test's environment but `PATH` reaches it.
     pub fn sb_with(&self, args: &[&str], stdin: &str, extra_env: &[(&str, &str)]) -> Output {
-        let mut command = Command::from_std(self.command(args));
-        command
-            .envs(extra_env.iter().copied())
-            .write_stdin(stdin)
-            .timeout(Duration::from_secs(60));
+        let mut command = self.command(args);
+        command.envs(extra_env.iter().copied());
+        assert_temporary_board(&command);
+        let mut command = Command::from_std(command);
+        command.write_stdin(stdin).timeout(Duration::from_secs(60));
         let output = command.output().expect("the binary runs");
         Output {
             code: output.status.code(),
@@ -274,6 +286,7 @@ impl Board {
         fs::write(dir.path().join("stdin"), stdin).expect("the standard input is written");
         let mut command = self.command(args);
         command.envs(extra_env.iter().copied());
+        assert_temporary_board(&command);
         let status = std::process::Command::new("setsid")
             .env_clear()
             .envs(
