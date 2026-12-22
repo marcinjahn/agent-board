@@ -1,0 +1,107 @@
+{
+  "session_id": "0000003e-0000-4000-8000-00000000003e",
+  "transcript_path": "/home/user/.claude/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-cage-run-willow/0000003e-0000-4000-8000-00000000003e.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/cage/run-willow",
+  "prompt_id": "0000002a-0000-4000-8000-00000000002a",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "high"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolBatch",
+  "tool_calls": [
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "true",
+        "description": "Run true (1 of 10)"
+      },
+      "tool_use_id": "toolu_01Uy1YNLLEPedoK5EszUuG8g",
+      "tool_response": "(Bash completed with no output)"
+    },
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "true",
+        "description": "Run true (2 of 10)"
+      },
+      "tool_use_id": "toolu_017bAZmv1LsvW7wAFYUkADzR",
+      "tool_response": "(Bash completed with no output)"
+    },
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "true",
+        "description": "Run true (3 of 10)"
+      },
+      "tool_use_id": "toolu_018kjw2DqSBGgC9gycrditNi",
+      "tool_response": "(Bash completed with no output)"
+    },
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "true",
+        "description": "Run true (4 of 10)"
+      },
+      "tool_use_id": "toolu_01Xovkt8k8qMYPjjr4GbUrGs",
+      "tool_response": "(Bash completed with no output)"
+    },
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "true",
+        "description": "Run true (5 of 10)"
+      },
+      "tool_use_id": "toolu_01THqaR6QGDvvg1SEN1ubs8v",
+      "tool_response": "(Bash completed with no output)"
+    },
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "true",
+        "description": "Run true (6 of 10)"
+      },
+      "tool_use_id": "toolu_01PomqgeVzuUE6wPeW77zRow",
+      "tool_response": "(Bash completed with no output)"
+    },
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "true",
+        "description": "Run true (7 of 10)"
+      },
+      "tool_use_id": "toolu_016i4CdW3YRQ954JSbT3aRy2",
+      "tool_response": "(Bash completed with no output)"
+    },
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "true",
+        "description": "Run true (8 of 10)"
+      },
+      "tool_use_id": "toolu_01EtUiE7EDv9yWedD5xhn9yn",
+      "tool_response": "(Bash completed with no output)"
+    },
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "true",
+        "description": "Run true (9 of 10)"
+      },
+      "tool_use_id": "toolu_011Tm51arZK8cHHm82pR7SLy",
+      "tool_response": "(Bash completed with no output)"
+    },
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "true",
+        "description": "Run true (10 of 10)"
+      },
+      "tool_use_id": "toolu_01WT5GAC9mRXbE5pQGYqDyRX",
+      "tool_response": "(Bash completed with no output)"
+    }
+  ]
+}

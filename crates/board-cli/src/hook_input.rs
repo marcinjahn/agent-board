@@ -64,9 +64,7 @@ pub(crate) fn read_session(
 ) -> Option<Session> {
     let mut fields = read_fields(stdin)?;
     let sid = valid_session_id(&mut fields)?;
-    let cwd = text(&mut fields, "cwd")
-        .filter(|cwd| !cwd.is_empty())
-        .or_else(current_dir)?;
+    let cwd = working_directory(&mut fields, current_dir)?;
     Some(Session { sid, cwd })
 }
 
@@ -76,7 +74,8 @@ pub(crate) fn read_valid_session_id(stdin: impl Read) -> Option<String> {
     valid_session_id(&mut read_fields(stdin)?)
 }
 
-fn read_fields(stdin: impl Read) -> Option<Map<String, Value>> {
+/// The fields of the hook input. `None` for input that is too long or is not a JSON object.
+pub(crate) fn read_fields(stdin: impl Read) -> Option<Map<String, Value>> {
     let mut input = Vec::new();
     let mut limited = stdin.take(INPUT_LIMIT + 1);
     limited.read_to_end(&mut input).ok()?;
@@ -89,8 +88,19 @@ fn read_fields(stdin: impl Read) -> Option<Map<String, Value>> {
     }
 }
 
-fn valid_session_id(fields: &mut Map<String, Value>) -> Option<String> {
+/// Takes the `session_id` out of `fields`, which must be a valid id.
+pub(crate) fn valid_session_id(fields: &mut Map<String, Value>) -> Option<String> {
     text(fields, "session_id").filter(|sid| is_valid_id(sid))
+}
+
+/// Takes the `cwd` out of `fields`, or else gives the directory `current_dir` gives.
+pub(crate) fn working_directory(
+    fields: &mut Map<String, Value>,
+    current_dir: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    text(fields, "cwd")
+        .filter(|cwd| !cwd.is_empty())
+        .or_else(current_dir)
 }
 
 fn text(fields: &mut Map<String, Value>, name: &str) -> Option<String> {

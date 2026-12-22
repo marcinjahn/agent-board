@@ -1,0 +1,62 @@
+{
+  "session_id": "0000004b-0000-4000-8000-00000000004b",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-pine/0000004b-0000-4000-8000-00000000004b.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-pine",
+  "prompt_id": "00000044-0000-4000-8000-000000000044",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "AskUserQuestion",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "Red or blue?",
+        "header": "Color",
+        "options": [
+          {
+            "label": "Red",
+            "description": "Choose red"
+          },
+          {
+            "label": "Blue",
+            "description": "Choose blue"
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "answers": {
+      "Red or blue?": "Blue"
+    }
+  },
+  "tool_response": {
+    "questions": [
+      {
+        "question": "Red or blue?",
+        "header": "Color",
+        "options": [
+          {
+            "label": "Red",
+            "description": "Choose red"
+          },
+          {
+            "label": "Blue",
+            "description": "Choose blue"
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "answers": {
+      "Red or blue?": "Blue"
+    }
+  },
+  "tool_use_id": "toolu_01Vfy33mH7Lb7wiHmPgZ1DiT",
+  "duration_ms": 1
+}

@@ -1,0 +1,8 @@
+{
+  "session_id": "0000003e-0000-4000-8000-00000000003e",
+  "transcript_path": "/home/user/.claude/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-cage-run-willow/0000003e-0000-4000-8000-00000000003e.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/cage/run-willow",
+  "prompt_id": "0000000b-0000-4000-8000-00000000000b",
+  "hook_event_name": "SessionEnd",
+  "reason": "prompt_input_exit"
+}

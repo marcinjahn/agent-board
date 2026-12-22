@@ -1,0 +1,34 @@
+{
+  "session_id": "00000007-0000-4000-8000-000000000007",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-fir/00000007-0000-4000-8000-000000000007.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-fir",
+  "prompt_id": "00000021-0000-4000-8000-000000000021",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+    "description": "Run true in Bash",
+    "prompt": "Use the Bash tool to run the command `true` exactly once. Then reply with a short report: the command you ran and its exit code. Do not run anything else and do not modify any files.",
+    "subagent_type": "general-purpose"
+  },
+  "tool_response": {
+    "isAsync": true,
+    "status": "async_launched",
+    "agentId": "a9ed25fbb53bda512",
+    "description": "Run true in Bash",
+    "resolvedModel": "claude-haiku-5-5",
+    "prompt": "Use the Bash tool to run the command `true` exactly once. Then reply with a short report: the command you ran and its exit code. Do not run anything else and do not modify any files.",
+    "outputFile": "/home/user/tmp/agent-board-recorded-inputs/set-0001/tmp/claude-1000/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-fir/00000007-0000-4000-8000-000000000007/tasks/a9ed25fbb53bda512.output",
+    "canReadOutputFile": true,
+    "canContinueAgent": false
+  },
+  "tool_use_id": "toolu_01VtbJyeSV8XCX6cNErJgdSH",
+  "duration_ms": 3
+}

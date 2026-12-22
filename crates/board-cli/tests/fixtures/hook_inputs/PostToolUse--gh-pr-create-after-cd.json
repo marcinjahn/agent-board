@@ -1,0 +1,36 @@
+{
+  "session_id": "00000040-0000-4000-8000-000000000040",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-oak/00000040-0000-4000-8000-000000000040.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-oak/sub",
+  "prompt_id": "0000000d-0000-4000-8000-00000000000d",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cd sub && gh pr create --draft --title \"p28 three\" --body \"x\"",
+    "description": "Create draft PR titled \"p28 three\" from sub directory"
+  },
+  "tool_response": {
+    "stdout": "https://github.com/example-owner/example-repo/pull/3",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false,
+    "gitOperation": {
+      "pr": {
+        "number": 3,
+        "url": "https://github.com/example-owner/example-repo/pull/3",
+        "action": "created"
+      }
+    }
+  },
+  "tool_use_id": "toolu_01Vvd1Vqzn35ZwBuQy843YXJ",
+  "duration_ms": 38
+}

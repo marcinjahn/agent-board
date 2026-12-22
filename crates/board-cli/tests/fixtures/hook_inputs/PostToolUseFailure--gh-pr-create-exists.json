@@ -1,0 +1,24 @@
+{
+  "session_id": "00000029-0000-4000-8000-000000000029",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-oak/00000029-0000-4000-8000-000000000029.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-oak",
+  "prompt_id": "00000018-0000-4000-8000-000000000018",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "gh pr create --draft --title \"p28 one\" --body \"x\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\"",
+    "description": "Create draft PR with title and body"
+  },
+  "tool_use_id": "toolu_01GLBRisPECUoe54SFPU3Bx3",
+  "error": "Exit code 1\na pull request for branch \"p28\" into branch \"main\" already exists:\nhttps://github.com/example-owner/example-repo/pull/7",
+  "is_interrupt": false,
+  "duration_ms": 38
+}

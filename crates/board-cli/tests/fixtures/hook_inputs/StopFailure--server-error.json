@@ -1,0 +1,16 @@
+{
+  "session_id": "0000001f-0000-4000-8000-00000000001f",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-cedar/0000001f-0000-4000-8000-00000000001f.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-cedar",
+  "prompt_id": "0000003a-0000-4000-8000-00000000003a",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "StopFailure",
+  "error": "server_error",
+  "last_assistant_message": "API Error: 500 stand-in API: always fails. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:7730)."
+}

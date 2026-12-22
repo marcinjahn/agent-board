@@ -1,0 +1,19 @@
+{
+  "session_id": "00000037-0000-4000-8000-000000000037",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-birch/00000037-0000-4000-8000-000000000037.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-birch",
+  "prompt_id": "00000035-0000-4000-8000-000000000035",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "No. None of those words appear in this conversation, so there is nothing to quote.\n\nThe `sleep 20` call from your last request was stopped before it ran to completion, and I haven't retried it. Let me know if you want it run again.",
+  "background_tasks": [],
+  "session_crons": []
+}

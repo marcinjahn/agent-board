@@ -1,0 +1,24 @@
+{
+  "session_id": "0000003f-0000-4000-8000-00000000003f",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-oak/0000003f-0000-4000-8000-00000000003f.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-oak",
+  "prompt_id": "0000002b-0000-4000-8000-00000000002b",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "gh pr create --draft --title \"p28 one\" --body \"$(printf 'x\\n\\n🤖 Generated with [Claude Code](https://claude.com/claude-code)')\"",
+    "description": "Create draft PR with title and body"
+  },
+  "tool_use_id": "toolu_01C9ReabHkb9skgUz6nQvnLr",
+  "error": "Exit code 1\nGraphQL: stand-in failure (createPullRequest)",
+  "is_interrupt": false,
+  "duration_ms": 41
+}

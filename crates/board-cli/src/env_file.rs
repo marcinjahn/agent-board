@@ -43,7 +43,7 @@ pub fn value(path: &Path, name: &str) -> io::Result<Option<String>> {
         .filter_map(assignment)
         .filter(|(key, _)| *key == name)
         .map(|(_, value)| unquoted(value).to_owned())
-        .last())
+        .next_back())
 }
 
 fn assignment(line: &str) -> Option<(&str, &str)> {

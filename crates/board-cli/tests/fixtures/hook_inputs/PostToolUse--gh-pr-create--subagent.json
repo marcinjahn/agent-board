@@ -1,0 +1,38 @@
+{
+  "session_id": "00000045-0000-4000-8000-000000000045",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-oak/00000045-0000-4000-8000-000000000045.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-oak",
+  "prompt_id": "0000002c-0000-4000-8000-00000000002c",
+  "permission_mode": "auto",
+  "agent_id": "ab1c007c381270076",
+  "agent_type": "general-purpose",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "gh pr create --draft --title \"p28 five\" --body \"x\"",
+    "description": "Create draft PR with title and body"
+  },
+  "tool_response": {
+    "stdout": "https://github.com/example-owner/example-repo/pull/5",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false,
+    "gitOperation": {
+      "pr": {
+        "number": 5,
+        "url": "https://github.com/example-owner/example-repo/pull/5",
+        "action": "created"
+      }
+    }
+  },
+  "tool_use_id": "toolu_014vde4fAVH4ztLmD3druPaR",
+  "duration_ms": 38
+}

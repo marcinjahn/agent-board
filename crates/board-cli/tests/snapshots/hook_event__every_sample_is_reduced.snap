@@ -1,0 +1,182 @@
+---
+source: crates/board-cli/tests/hook_event.rs
+expression: table
+---
+InstructionsLoaded--session-start--cage.json
+  {"name":"work","event":"InstructionsLoaded","at":"1970-01-01T00:00:00.000Z"}
+Interrupt--ask-user-question-dismissed.json
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+Interrupt--esc-during-bash.json
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+Interrupt--permission-denied.json
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+Interrupt--permission-dismissed-with-queued-message.json
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+Interrupt--permission-dismissed.json
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+Interrupt--plan-rejected-no-write.json
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+MessageDisplay--after-shell-mode-command.json
+  {"name":"work","event":"MessageDisplay","at":"1970-01-01T00:00:00.000Z"}
+MessageDisplay--plain--cage.json
+  {"name":"work","event":"MessageDisplay","at":"1970-01-01T00:00:00.000Z"}
+MessageDisplay--plain.json
+  {"name":"work","event":"MessageDisplay","at":"1970-01-01T00:00:00.000Z"}
+Notification--ask-user-question-after-hook-timeout.json
+  {"name":"work","event":"Notification","at":"1970-01-01T00:00:00.000Z"}
+Notification--ask-user-question.json
+  {"name":"work","event":"Notification","at":"1970-01-01T00:00:00.000Z"}
+Notification--permission-prompt-while-hook-waits.json
+  {"name":"work","event":"Notification","at":"1970-01-01T00:00:00.000Z"}
+Notification--plan-approval.json
+  {"name":"work","event":"Notification","at":"1970-01-01T00:00:00.000Z"}
+Notification--subagent-permission-prompt.json
+  {"name":"work","event":"Notification","at":"1970-01-01T00:00:00.000Z"}
+PermissionRequest--ask-user-question-after-hook-timeout.json
+  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+PermissionRequest--ask-user-question.json
+  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+PermissionRequest--bash--subagent.json
+  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","agentId":"a6c9037d3b4e2138e","tool":"Bash"}
+PermissionRequest--bash-answering-hook.json
+  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","tool":"Bash"}
+PermissionRequest--bash.json
+  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","tool":"Bash"}
+PermissionRequest--exit-plan-mode-no-write.json
+  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","tool":"ExitPlanMode"}
+PostCompact--manual.json
+  {"name":"work","event":"PostCompact","at":"1970-01-01T00:00:00.000Z"}
+PostModelSwitch--plan-exit.json
+  {"name":"work","event":"PostModelSwitch","at":"1970-01-01T00:00:00.000Z"}
+PostToolBatch--bash-background.json
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z"}
+PostToolBatch--parallel-10--cage.json
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z"}
+PostToolUse--agent-async-launched.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+PostToolUse--ask-user-question-answered-by-hook.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+PostToolUse--ask-user-question-answered.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+PostToolUse--askuserquestion-answered-by-message.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+PostToolUse--backgrounded-to-deliver-message.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+PostToolUse--bash--subagent.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","agentId":"a9ed25fbb53bda512"}
+PostToolUse--bash-allowed-by-permission-hook.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+PostToolUse--bash-background.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+PostToolUse--bash-true--cage.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+PostToolUse--exit-plan-mode-approved-no-write.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"ExitPlanMode"}
+PostToolUse--gh-pr-create--subagent.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","agentId":"ab1c007c381270076"}
+PostToolUse--gh-pr-create-after-cd.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+PostToolUse--gh-pr-create-heredoc.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+PostToolUse--gh-pr-create.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+PostToolUse--task-create.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+PostToolUse--task-update-completed.json
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+PostToolUseFailure--gh-pr-create-exists.json
+  {"name":"work","event":"PostToolUseFailure","at":"1970-01-01T00:00:00.000Z"}
+PostToolUseFailure--gh-pr-create-fail.json
+  {"name":"work","event":"PostToolUseFailure","at":"1970-01-01T00:00:00.000Z"}
+PreCompact--manual.json
+  {"name":"work","event":"PreCompact","at":"1970-01-01T00:00:00.000Z"}
+PreToolUse--agent-description.json
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Agent","description":"Run true in Bash"}
+PreToolUse--ask-user-question-answering-hook.json
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+PreToolUse--ask-user-question.json
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+PreToolUse--bash--subagent.json
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","agentId":"a9ed25fbb53bda512","tool":"Bash","description":"Run true command once"}
+PreToolUse--bash-background.json
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Sleep for 30 seconds in background"}
+PreToolUse--bash-description.json
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Print current date and time"}
+PreToolUse--bash-true--cage.json
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Run true"}
+PreToolUse--exit-plan-mode-no-write.json
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"ExitPlanMode"}
+PreToolUse--task-create.json
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"TaskCreate"}
+PreToolUse--task-update-completed.json
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"TaskUpdate"}
+SessionEnd--clear.json
+  {"name":"work","event":"SessionEnd","at":"1970-01-01T00:00:00.000Z"}
+SessionEnd--exit--cage.json
+  {"name":"work","event":"SessionEnd","at":"1970-01-01T00:00:00.000Z"}
+SessionEnd--exit.json
+  {"name":"work","event":"SessionEnd","at":"1970-01-01T00:00:00.000Z"}
+SessionEnd--print.json
+  {"name":"work","event":"SessionEnd","at":"1970-01-01T00:00:00.000Z"}
+SessionEnd--resume.json
+  {"name":"work","event":"SessionEnd","at":"1970-01-01T00:00:00.000Z"}
+SessionStart--clear.json
+  {"name":"work","event":"SessionStart","at":"1970-01-01T00:00:00.000Z","source":"clear"}
+SessionStart--compact.json
+  {"name":"work","event":"SessionStart","at":"1970-01-01T00:00:00.000Z","source":"compact"}
+SessionStart--nested-claude-p.json
+  {"name":"work","event":"SessionStart","at":"1970-01-01T00:00:00.000Z","source":"startup"}
+SessionStart--print.json
+  {"name":"work","event":"SessionStart","at":"1970-01-01T00:00:00.000Z","source":"startup"}
+SessionStart--resume.json
+  {"name":"work","event":"SessionStart","at":"1970-01-01T00:00:00.000Z","source":"resume"}
+SessionStart--startup--cage.json
+  {"name":"work","event":"SessionStart","at":"1970-01-01T00:00:00.000Z","source":"startup"}
+SessionStart--startup.json
+  {"name":"work","event":"SessionStart","at":"1970-01-01T00:00:00.000Z","source":"startup"}
+Stop--background-task.json
+  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":true}
+Stop--multi-paragraph.json
+  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false}
+Stop--plain--cage.json
+  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false}
+Stop--plain.json
+  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false}
+Stop--print.json
+  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false}
+StopFailure--server-error.json
+  {"name":"work","event":"StopFailure","at":"1970-01-01T00:00:00.000Z"}
+SubagentStart--general-purpose--subagent.json
+  {"name":"work","event":"SubagentStart","at":"1970-01-01T00:00:00.000Z","agentId":"a9ed25fbb53bda512"}
+SubagentStop--compact--subagent.json
+  {"name":"work","event":"SubagentStop","at":"1970-01-01T00:00:00.000Z","agentId":"ad6ff40630efa61bc"}
+SubagentStop--general-purpose--subagent.json
+  {"name":"work","event":"SubagentStop","at":"1970-01-01T00:00:00.000Z","agentId":"a9ed25fbb53bda512"}
+TaskCompleted--plain.json
+  {"name":"work","event":"TaskCompleted","at":"1970-01-01T00:00:00.000Z"}
+TaskCreated--plain.json
+  {"name":"work","event":"TaskCreated","at":"1970-01-01T00:00:00.000Z","subject":"alpha step"}
+UserPromptSubmit--background-task-report.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":true}
+UserPromptSubmit--merged-with-desk-draft.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":false}
+UserPromptSubmit--merged-with-history-recall.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":false}
+UserPromptSubmit--plain--cage.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":false}
+UserPromptSubmit--plain.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":false}
+UserPromptSubmit--print.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":false}
+UserPromptSubmit--queued-at-permission-prompt.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":false}
+UserPromptSubmit--queued-at-plan-approval.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":false}
+UserPromptSubmit--queued-during-tool.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":false}
+UserPromptSubmit--typed-ascii-mark.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":false}
+UserPromptSubmit--typed-two-line-mark.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":false}
+UserPromptSubmit--typed-unicode-mark.json
+  {"name":"work","event":"UserPromptSubmit","at":"1970-01-01T00:00:00.000Z","report":false}

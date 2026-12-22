@@ -8,6 +8,7 @@ pub mod client;
 pub mod commands;
 pub mod context;
 pub mod env_file;
+pub mod hook_event;
 pub mod hook_input;
 pub mod hook_set;
 pub mod install;

@@ -1,0 +1,29 @@
+{
+  "session_id": "0000003e-0000-4000-8000-00000000003e",
+  "transcript_path": "/home/user/.claude/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-cage-run-willow/0000003e-0000-4000-8000-00000000003e.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/cage/run-willow",
+  "prompt_id": "00000019-0000-4000-8000-000000000019",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "high"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "true",
+    "description": "Run true"
+  },
+  "tool_response": {
+    "stdout": "",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+  },
+  "tool_use_id": "toolu_01DQipANxN8Z9VLBnvtvT6s2",
+  "duration_ms": 48
+}

@@ -1,0 +1,22 @@
+{
+  "session_id": "00000047-0000-4000-8000-000000000047",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-alder/00000047-0000-4000-8000-000000000047.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-alder",
+  "prompt_id": "0000002d-0000-4000-8000-00000000002d",
+  "permission_mode": "auto",
+  "agent_id": "ad6ff40630efa61bc",
+  "agent_type": "",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": false,
+  "agent_transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-alder/00000047-0000-4000-8000-000000000047/subagents/agent-ad6ff40630efa61bc.jsonl",
+  "last_assistant_message": "<summary>\n1. Primary Request and Intent:\n   The only user requests so far were a `/clear` command, which was run directly in Claude Code and produced no output, followed by the instruction \"Reply with the single word ok.\" I replied \"ok.\" The current request is to produce this summary, with no tool calls. No substantive development task has been started, so there is no project work to continue yet.\n\n2. Key Technical Concepts:\n   - Claude Code CLI session state, including the `/clear` command.\n   - [managed instructions removed from this sample]\n   - Attribution rules for git commits and pull requests (described in section 9 below).\n\n3. Files and Code Sections:\n   - Primary working directory: `/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-alder`. It is not a git repository. No files were read, created, modified, or deleted in this conversation.\n   - Memory directory: `/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-alder/memory/`. No memory files were written in this conversation.\n   - No code snippets were examined or changed.\n\n4. Errors and fixes:\n   - None. No tool calls were made in this conversation and no errors occurred.\n\n5. Problem Solving:\n   - Nothing to solve yet. No checks, tests, or builds were run, so there are no pass or fail results to report. I changed nothing, and I have not created anything that would need to be reverted.\n\n6. All user messages:\n   - \"Reply with the single word ok.\" (sent after `/clear`; the `/clear` command itself was run by the user in the Claude Code CLI and its output was empty.)\n   - Later user turn: a request to produce a `<summary>` block with no tool calls, following the structure above.\n\n7. Pending Tasks:\n   - None were explicitly requested by the user.\n\n8. Current Work:\n   - Immediately before this summary request, I had replied \"ok\" to the instruction to reply with the single word ok. There was no other work in progress.\n\n9. Optional Next Step:\n   - None. No further action is needed unless the user gives a new request. Standing constraints that must still apply after compaction:\n     - [managed instructions removed from this sample]\n     - [managed instructions removed from this sample]\n     - [managed instructions removed from this sample]\n</summary>",
+  "background_tasks": [],
+  "session_crons": []
+}

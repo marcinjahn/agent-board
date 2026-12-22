@@ -1,0 +1,12 @@
+{
+  "session_id": "00000031-0000-4000-8000-000000000031",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-larch/00000031-0000-4000-8000-000000000031.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-larch",
+  "prompt_id": "0000001a-0000-4000-8000-00000000001a",
+  "hook_event_name": "MessageDisplay",
+  "turn_id": "00000049-0000-4000-8000-000000000049",
+  "message_id": "00000036-0000-4000-8000-000000000036",
+  "index": 0,
+  "final": false,
+  "delta": "ok\n\n"
+}

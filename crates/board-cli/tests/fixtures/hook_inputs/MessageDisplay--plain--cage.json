@@ -1,0 +1,12 @@
+{
+  "session_id": "0000003e-0000-4000-8000-00000000003e",
+  "transcript_path": "/home/user/.claude/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-cage-run-willow/0000003e-0000-4000-8000-00000000003e.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/cage/run-willow",
+  "prompt_id": "00000019-0000-4000-8000-000000000019",
+  "hook_event_name": "MessageDisplay",
+  "turn_id": "00000023-0000-4000-8000-000000000023",
+  "message_id": "00000022-0000-4000-8000-000000000022",
+  "index": 0,
+  "final": true,
+  "delta": "ok"
+}

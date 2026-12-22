@@ -1,0 +1,13 @@
+{
+  "session_id": "00000034-0000-4000-8000-000000000034",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-alder/00000034-0000-4000-8000-000000000034.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-alder",
+  "prompt_id": "00000025-0000-4000-8000-000000000025",
+  "hook_event_name": "SessionStart",
+  "source": "resume",
+  "model": "claude-haiku-5-5",
+  "seconds_since_last_response": 83,
+  "context_tokens": 6590,
+  "prompt_cache_likely_expired": false,
+  "estimated_cache_write_usd": 0.0008
+}

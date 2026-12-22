@@ -1,0 +1,36 @@
+{
+  "session_id": "0000001e-0000-4000-8000-00000000001e",
+  "transcript_path": "/home/user/tmp/agent-board-recorded-inputs/set-0001/config-host/projects/-home-user-tmp-agent-board-recorded-inputs-set-0001-proj-run-oak/0000001e-0000-4000-8000-00000000001e.jsonl",
+  "cwd": "/home/user/tmp/agent-board-recorded-inputs/set-0001/proj/run-oak",
+  "prompt_id": "00000026-0000-4000-8000-000000000026",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "gh pr create --draft --title \"p28 four\" --body \"$(cat <<'EOF'\nline one\nline two\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\nEOF\n)\"",
+    "description": "Create draft PR titled \"p28 four\""
+  },
+  "tool_response": {
+    "stdout": "https://github.com/example-owner/example-repo/pull/4",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false,
+    "gitOperation": {
+      "pr": {
+        "number": 4,
+        "url": "https://github.com/example-owner/example-repo/pull/4",
+        "action": "created"
+      }
+    }
+  },
+  "tool_use_id": "toolu_01CoarkBPsiC8jDszKCq6KVL",
+  "duration_ms": 2048
+}
