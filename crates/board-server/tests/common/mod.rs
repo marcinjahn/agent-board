@@ -19,7 +19,9 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use board_core::config::{Config, StartSettings};
 use board_core::json::to_file_text;
 use board_core::listen::ListenAddresses;
-use board_server::{App, NameCheckSettings, StartTimings};
+use board_server::{
+    App, GithubSettings, NameCheckSettings, PullRequestRefreshSettings, StartTimings,
+};
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::net::{TcpListener, UdpSocket};
@@ -126,6 +128,14 @@ impl Harness {
         Self::build(adjust, |config| App::with_name_check(config, settings))
     }
 
+    /// A board that refreshes its pull requests as `settings` say. Every other one is given a `gh`
+    /// that does not exist.
+    pub fn with_pull_request_refresh(settings: PullRequestRefreshSettings) -> Self {
+        let mut harness = Self::new();
+        harness.app = harness.app.refreshing_pull_requests(settings);
+        harness
+    }
+
     fn build(adjust: impl FnOnce(&mut Config), app: impl FnOnce(Config) -> App) -> Self {
         let dir = tempfile::tempdir().expect("a temporary state directory");
         let mut config = Config {
@@ -142,9 +152,16 @@ impl Harness {
             start: StartSettings::defaults(None),
         };
         adjust(&mut config);
+        let no_gh = PullRequestRefreshSettings {
+            github: GithubSettings {
+                program: dir.path().join("no-gh").into(),
+                ..GithubSettings::default()
+            },
+            ..PullRequestRefreshSettings::default()
+        };
         Self {
             dir,
-            app: app(config),
+            app: app(config).refreshing_pull_requests(no_gh),
             port: PORT,
         }
     }

@@ -17,7 +17,8 @@ use crate::routes::Id;
 use crate::state::Locked;
 
 const EVENT: &str = "session_event";
-const DERIVED_STATE: &str = "derivedState";
+/// The session's field with the state its hook set tells, which a session without one never has.
+pub(crate) const DERIVED_STATE: &str = "derivedState";
 
 /// Takes in an event of a linked session. Any other is refused in the reply and leaves no trace.
 pub(crate) fn take(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Result<Value, Error> {

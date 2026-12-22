@@ -394,8 +394,8 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
-    /// A sandbox whose `claude`, `claude-cage` and `podman` only record that they ran and exit 99:
-    /// `PATH` continues into the system directories, where a real `podman` may exist.
+    /// A sandbox whose `claude`, `claude-cage`, `podman` and `gh` only record that they ran and exit
+    /// 99: `PATH` continues into the system directories, where a real `podman` and `gh` may exist.
     pub fn new() -> Self {
         let sandbox = Self {
             binary: assert_cmd::cargo::cargo_bin!("session-board").to_owned(),
@@ -408,6 +408,7 @@ impl Sandbox {
         sandbox.stand_in("claude", NOT_REPLACED);
         sandbox.stand_in("claude-cage", NOT_REPLACED);
         sandbox.stand_in("podman", NOT_REPLACED);
+        sandbox.stand_in("gh", NOT_REPLACED);
         sandbox.choose_hook_set("none");
         sandbox
     }

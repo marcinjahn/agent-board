@@ -17,6 +17,7 @@
 
 mod cli;
 mod fixtures;
+mod github;
 mod http;
 mod service;
 mod watcher;
@@ -39,6 +40,7 @@ use tempfile::TempDir;
 use ureq::Agent;
 
 pub use fixtures::{pull_url, wait_until};
+pub use github::write_failing_gh;
 pub use service::TEST_SERVICE;
 pub use watcher::Watcher;
 
@@ -118,6 +120,8 @@ pub struct Board {
     state: TempDir,
     home: TempDir,
     stand_in: StandIn,
+    /// Holds the `gh` stand-in alone: `tools` is not on every board's `PATH`.
+    github: TempDir,
     pub port: u16,
     /// Set on top of the defaults of every run of the binary, the server included.
     extra_env: Vec<(String, String)>,
@@ -183,11 +187,14 @@ impl Board {
         copy_from_workspace("bin/session-board", &root.join("bin"));
         let state = temp_dir();
         let stand_in = StandIn::new(temp_dir(), root, state.path());
+        let github = temp_dir();
+        write_failing_gh(github.path());
         Self {
             checkout,
             state,
             home: temp_dir(),
             stand_in,
+            github,
             port: free_port(),
             extra_env: Vec::new(),
             runner,
@@ -301,7 +308,7 @@ impl Board {
         command
             .args(args)
             .env_clear()
-            .envs(self.path().map(|path| ("PATH", path)))
+            .env("PATH", self.path())
             .env("HOME", self.home())
             .env("SESSION_BOARD_STATE", self.state())
             .env("SESSION_BOARD_PORT", self.port.to_string())
@@ -314,15 +321,15 @@ impl Board {
         command
     }
 
-    /// The test's `PATH`, behind the stand-in's directory on a board whose server is the service.
-    fn path(&self) -> Option<OsString> {
-        let path = std::env::var_os("PATH");
-        if self.runner != Runner::Service {
-            return path;
-        }
-        let rest = path.unwrap_or_default();
-        let directories = iter::once(self.tools().to_owned()).chain(std::env::split_paths(&rest));
-        Some(std::env::join_paths(directories).expect("a PATH"))
+    /// The test's `PATH`, behind the `gh` stand-in's directory and, on a board whose server is the
+    /// service, the `systemctl` stand-in's.
+    fn path(&self) -> OsString {
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let tools = (self.runner == Runner::Service).then(|| self.tools().to_owned());
+        let directories = iter::once(self.github.path().to_owned())
+            .chain(tools)
+            .chain(std::env::split_paths(&inherited));
+        std::env::join_paths(directories).expect("a PATH")
     }
 
     /// The directory of the `systemctl` stand-in and of what it keeps.

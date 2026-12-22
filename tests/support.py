@@ -42,8 +42,12 @@ class BoardTestCase(unittest.TestCase):
         self.state = pathlib.Path(tempfile.mkdtemp(prefix="session-board-test-"))
         self.addCleanup(shutil.rmtree, self.state, ignore_errors=True)
         self.port = free_port()
+        self.programs = pathlib.Path(tempfile.mkdtemp(prefix="session-board-test-programs-"))
+        self.addCleanup(shutil.rmtree, self.programs, ignore_errors=True)
+        self._write_failing_gh()
         self.env = {
             **os.environ,
+            "PATH": os.pathsep.join([str(self.programs), os.environ.get("PATH", os.defpath)]),
             "SESSION_BOARD_STATE": str(self.state),
             "SESSION_BOARD_PORT": str(self.port),
             "SESSION_BOARD_DEPLOY_OWNERS": DEPLOY_OWNER,
@@ -58,6 +62,12 @@ class BoardTestCase(unittest.TestCase):
         self.server_log = self.state / "server.log"
         self.start_server()
         self.addCleanup(self._stop_server)
+
+    def _write_failing_gh(self):
+        """No test's server reads pull requests from GitHub."""
+        program = self.programs / "gh"
+        program.write_text("#!/bin/sh\nprintf 'this test has no GitHub\\n' >&2\nexit 1\n")
+        program.chmod(0o755)
 
     def start_server(self):
         with open(self.server_log, "ab") as log:

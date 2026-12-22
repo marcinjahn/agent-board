@@ -13,6 +13,7 @@ mod name_check;
 mod notify;
 mod pipeline;
 mod presence;
+mod pull_request_refresh;
 mod python;
 mod reminders;
 mod routes;
@@ -44,6 +45,7 @@ pub use crate::github::{
 };
 pub use crate::name_check::{NameCheckSettings, NameCheckSources};
 use crate::notify::Notifier;
+pub use crate::pull_request_refresh::PullRequestRefreshSettings;
 pub use crate::start::StartTimings;
 use crate::state::AppState;
 
@@ -75,6 +77,7 @@ pub struct App {
     router: Router,
     state: Arc<AppState>,
     notifier: Notifier,
+    pull_request_refresh: PullRequestRefreshSettings,
     shutdown: CancellationToken,
 }
 
@@ -153,8 +156,17 @@ impl App {
             router,
             state,
             notifier: Notifier::new(options.notify_program),
+            pull_request_refresh: PullRequestRefreshSettings::default(),
             shutdown,
         }
+    }
+
+    /// The application with its pull requests refreshed as `settings` say, in place of every
+    /// minute with the `gh` found on `PATH`.
+    #[must_use]
+    pub fn refreshing_pull_requests(mut self, settings: PullRequestRefreshSettings) -> Self {
+        self.pull_request_refresh = settings;
+        self
     }
 
     /// The service to serve, or to call in a test.
@@ -184,16 +196,21 @@ impl App {
     }
 
     /// Starts what the server does on its own, apart from answering requests: keeping the titles
-    /// that Claude Code gives the sessions, reminding the user of input that nobody has picked
-    /// up, unless the configuration turns that off, and checking that the local name is answered
-    /// with the board's addresses, when the machine has a local name. They run on the current
-    /// Tokio runtime until the shutdown handle is cancelled, and the handle returned finishes
-    /// once all of them have.
+    /// that Claude Code gives the sessions, keeping the state and checks of open pull requests,
+    /// reminding the user of input that nobody has picked up, unless the configuration turns that
+    /// off, and checking that the local name is answered with the board's addresses, when the
+    /// machine has a local name. They run on the current Tokio runtime until the shutdown handle
+    /// is cancelled, and the handle returned finishes once all of them have.
     #[must_use]
     pub fn spawn_background(&self) -> Option<JoinHandle<()>> {
         let mut tasks = JoinSet::new();
         tasks.spawn(titles::keep_forever(
             Arc::clone(&self.state),
+            self.shutdown.clone(),
+        ));
+        tasks.spawn(pull_request_refresh::refresh_forever(
+            Arc::clone(&self.state),
+            self.pull_request_refresh.clone(),
             self.shutdown.clone(),
         ));
         if let Some(remind_after) = self.state.config.remind_after {

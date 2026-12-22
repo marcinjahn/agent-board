@@ -45,6 +45,7 @@ impl Reminders {
         )
         .expect("a notify-send stand-in");
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("an executable");
+        common::write_failing_gh(stubs.path());
         let inherited = std::env::var("PATH").expect("a PATH");
         let path = format!("{}:{inherited}", stubs.path().display());
         let board = Board::serving_with(&[

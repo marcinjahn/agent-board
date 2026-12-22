@@ -29,13 +29,15 @@ const OPEN_DECISION_BOARD: &str = r#"{"version": 1, "seq": 10,
     "session": {"title": "S", "updatedAt": "2026-12-15T10:00:00Z"},
     "items": {"pick": {"kind": "decision", "status": "open"}}, "deliveries": {}}"#;
 
-/// `serve` with nothing in its environment but what the test gives it.
+/// `serve` with nothing in its environment but what the test gives it. Its `PATH` holds no program
+/// at all: without a `PATH` it would search the system's directories, where a real `gh` may be.
 fn command(state: &Path, port: u16, home: &Path) -> Command {
     let mut command = Command::new(assert_cmd::cargo::cargo_bin!("session-board"));
     command
         .arg("serve")
         .env_clear()
         .env("HOME", home)
+        .env("PATH", home.join("no-programs"))
         .env("SESSION_BOARD_STATE", state)
         .env("SESSION_BOARD_PORT", port.to_string())
         .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0")
