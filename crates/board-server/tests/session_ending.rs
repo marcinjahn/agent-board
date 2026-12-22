@@ -30,6 +30,7 @@ const NOT_CONTROLLABLE: &str = "this session is not controllable";
 const ENDED: &str = "this session has ended";
 const HOST_GUARD_REFUSAL: &str = "open the board at http://127.0.0.1";
 const ENDING: &str = "/api/sessions/s/ending";
+const ENDING_BY_NAME: &str = "/api/start/work/ending";
 
 /// A board with a control-socket directory of its own.
 struct Desk {
@@ -463,4 +464,50 @@ async fn the_board_poll_and_another_write_are_answered_while_ending() {
     assert_eq!(poll.status, StatusCode::OK, "{}", poll.text());
     assert_eq!(write.status, StatusCode::OK, "{}", write.text());
     assert_eq!(desk.shown("s").await, Some(json!({"state": "ending"})));
+}
+
+#[tokio::test]
+async fn ending_by_a_name_the_server_did_not_start_is_an_unknown_path() {
+    let desk = Desk::new();
+    let host = desk.stalled("work");
+
+    let reply = desk.board.post(ENDING_BY_NAME, &json!({})).await;
+
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.text());
+    assert_eq!(reply.error(), format!("nothing at POST {ENDING_BY_NAME}"));
+    assert_eq!(host.accepted(), 0);
+    assert_eq!(desk.board.events(), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn ending_by_the_name_of_a_registered_session_is_refused_with_its_sid() {
+    let desk = Desk::new();
+    desk.linked("s", "work");
+    let _lifeline = desk.live("s");
+
+    let reply = desk.board.post(ENDING_BY_NAME, &json!({})).await;
+
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.text());
+    assert_eq!(
+        reply.json(),
+        json!({"error": "this session has registered", "sid": "s"})
+    );
+    let mut events = desk.end_requests();
+    for event in &mut events {
+        event
+            .as_object_mut()
+            .expect("an event object")
+            .remove("remote");
+    }
+    assert_eq!(
+        events,
+        [json!({
+            "event": "end_requested",
+            "name": "work",
+            "outcome": "refused",
+            "error": "this session has registered",
+            "status": 409,
+        })]
+    );
+    assert_eq!(desk.shown("s").await, None);
 }

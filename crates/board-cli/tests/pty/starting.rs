@@ -121,9 +121,10 @@ impl Starting {
         assert_eq!(status, 200, "{reply}");
         assert_eq!(
             reply.as_object().map(serde_json::Map::len),
-            Some(1),
+            Some(2),
             "{reply}"
         );
+        assert_eq!(reply["startingTerminal"], true, "{reply}");
         reply["name"].as_str().expect("a name").to_owned()
     }
 

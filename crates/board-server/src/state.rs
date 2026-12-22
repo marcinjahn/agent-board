@@ -409,7 +409,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::ending::Outcome;
+    use crate::ending::{EndingKey, Outcome};
     use crate::handlers::new_board;
 
     fn app(state: &tempfile::TempDir) -> AppState {
@@ -443,12 +443,13 @@ mod tests {
         let view = app.lock().view("sid", &board).unwrap();
         assert!(!view.contains_key("ending"));
 
-        app.endings().begin("sid", None);
+        let key = EndingKey::Session("sid".to_owned());
+        app.endings().begin(&key, None);
         let view = app.lock().view("sid", &board).unwrap();
         assert_eq!(view["ending"], json!({ "state": "ending" }));
 
         // The session does not run, so an ending that is over is no longer shown.
-        app.endings().finish("sid", &Outcome::Ended, Instant::now());
+        app.endings().finish(&key, &Outcome::Ended, Instant::now());
         let view = app.lock().view("sid", &board).unwrap();
         assert!(!view.contains_key("ending"));
     }

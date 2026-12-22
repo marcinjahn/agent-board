@@ -53,6 +53,8 @@ pub(crate) enum Route {
     /// A request to end a controllable session, which is answered at once and ended without the
     /// board lock.
     EndSession(Id),
+    /// A request to end a starting session, answered and carried out as [`Route::EndSession`] is.
+    EndStarting(SessionName),
     /// A request to start a session, which runs one start at a time on a lock of its own.
     Start,
     /// A question whether sessions can be started, which takes no lock.
@@ -99,6 +101,9 @@ impl Route {
                 return Some(Self::EndSession(Id::parse(sid)?));
             }
             ("POST", ["start"]) => return Some(Self::Start),
+            ("POST", ["start", name, "ending"]) => {
+                return Some(Self::EndStarting(name.parse().ok()?));
+            }
             ("GET", ["start"]) => return Some(Self::StartSignal),
             ("GET", ["directories"]) => return Some(Self::Directories),
             ("GET", ["board"]) => return Some(Self::Board),
@@ -143,6 +148,7 @@ impl Route {
             Self::ClaimInput(sid) => handlers::watcher::claim_input(app, sid, &input).await,
             Self::Register(sid) => handlers::registration::register(app, sid, &input).await,
             Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
+            Self::EndStarting(name) => handlers::ending::end_starting(app, name, remote).await,
             Self::Start => handlers::start::start(app, input, remote).await,
             Self::StartSignal => handlers::start::signal(app).await,
             Self::Directories => {
@@ -251,6 +257,10 @@ mod tests {
             Some(Route::EndSession(id("s.1")))
         );
         assert_eq!(parse(&Method::POST, "/api/start"), Some(Route::Start));
+        assert_eq!(
+            parse(&Method::POST, "/api/start/app.1/ending"),
+            Some(Route::EndStarting("app.1".parse().unwrap()))
+        );
         assert_eq!(parse(&Method::GET, "/api/start"), Some(Route::StartSignal));
         assert_eq!(
             parse(&Method::GET, "/api/directories"),
@@ -332,6 +342,19 @@ mod tests {
         assert_eq!(parse(&Method::POST, "/api/sessions/s/ending/"), None);
         assert_eq!(parse(&Method::POST, "/api/start/"), None);
         assert_eq!(parse(&Method::POST, "/api/start/app"), None);
+        for method in [Method::GET, Method::PATCH, Method::PUT, Method::DELETE] {
+            assert_eq!(parse(&method, "/api/start/app/ending"), None, "{method}");
+        }
+        let too_long = format!("/api/start/{}/ending", "a".repeat(65));
+        for path in [
+            "/api/start/two%20words/ending",
+            "/api/start/../ending",
+            "/api/start//ending",
+            too_long.as_str(),
+            "/api/start/app/ending/",
+        ] {
+            assert_eq!(parse(&Method::POST, path), None, "{path}");
+        }
         assert_eq!(parse(&Method::PATCH, "/api/start"), None);
         assert_eq!(parse(&Method::POST, "/api/directories"), None);
         assert_eq!(parse(&Method::GET, "/api/start/app/extra"), None);

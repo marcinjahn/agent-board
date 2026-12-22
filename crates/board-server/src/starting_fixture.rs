@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use board_core::listen::ListenAddresses;
 use board_session_host::Size;
 use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
-use tokio::net::UnixListener;
+use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -25,6 +26,25 @@ pub(crate) const IDENTITY: HostIdentity = HostIdentity {
     session_host_pid: 4240,
     program_pid: 4242,
 };
+
+async fn answer_listing(mut stream: UnixStream) {
+    protocol::accept(&mut stream, &Hello::new(Role::SessionHost))
+        .await
+        .unwrap();
+    let info = SessionInfo {
+        name: "app".to_owned(),
+        location: SessionLocation::Cage,
+        directory: "/work/app".to_owned(),
+        program_pid: IDENTITY.program_pid,
+        session_host_pids: vec![IDENTITY.session_host_pid, 1],
+        size: Size { cols: 80, rows: 24 },
+        viewers: Vec::new(),
+        size_owner: None,
+    };
+    protocol::write_message(&mut stream, &Message::SessionInfo(info))
+        .await
+        .unwrap();
+}
 
 /// A board server's state with directories of its own, and a session host named `app`.
 pub(crate) struct Fixture {
@@ -79,29 +99,29 @@ impl Fixture {
 
     /// Stands in for the session host of `app` that was started, answering every listing.
     pub fn serve_app(&self) -> JoinHandle<()> {
-        let directory = SocketDirectory::new(self.sockets.path().to_owned());
-        let listener = UnixListener::bind(directory.socket_path(&app_name())).unwrap();
+        let listener = UnixListener::bind(self.app_socket()).unwrap();
         tokio::spawn(async move {
             loop {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                protocol::accept(&mut stream, &Hello::new(Role::SessionHost))
-                    .await
-                    .unwrap();
-                let info = SessionInfo {
-                    name: "app".to_owned(),
-                    location: SessionLocation::Cage,
-                    directory: "/work/app".to_owned(),
-                    program_pid: IDENTITY.program_pid,
-                    session_host_pids: vec![IDENTITY.session_host_pid, 1],
-                    size: Size { cols: 80, rows: 24 },
-                    viewers: Vec::new(),
-                    size_owner: None,
-                };
-                protocol::write_message(&mut stream, &Message::SessionInfo(info))
-                    .await
-                    .unwrap();
+                let (stream, _) = listener.accept().await.unwrap();
+                answer_listing(stream).await;
             }
         })
+    }
+
+    /// As [`Self::serve_app`], for a session host that is gone as soon as it has answered once:
+    /// its socket is removed before the answer is sent.
+    pub fn serve_app_once(&self) -> JoinHandle<()> {
+        let socket = self.app_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            fs::remove_file(socket).unwrap();
+            answer_listing(stream).await;
+        })
+    }
+
+    fn app_socket(&self) -> PathBuf {
+        SocketDirectory::new(self.sockets.path().to_owned()).socket_path(&app_name())
     }
 
     pub fn link_board_to_app(&self, sid: &str) {

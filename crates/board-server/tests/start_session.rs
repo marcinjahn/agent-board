@@ -165,7 +165,10 @@ async fn a_started_session_is_named_and_recorded() {
     host.abort();
 
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    assert_eq!(reply.json(), json!({"name": desk.name().as_str()}));
+    assert_eq!(
+        reply.json(),
+        json!({"name": desk.name().as_str(), "startingTerminal": true})
+    );
     let events = desk.board.events();
     assert_eq!(events.len(), 1, "{events:?}");
     let mut event = events[0].clone();
@@ -392,7 +395,10 @@ async fn a_start_is_not_failed_by_a_recent_directory_that_cannot_be_written() {
     host.abort();
 
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-    assert_eq!(reply.json(), json!({"name": desk.name().as_str()}));
+    assert_eq!(
+        reply.json(),
+        json!({"name": desk.name().as_str(), "startingTerminal": true})
+    );
     assert!(
         common::logged().contains(&format!(
             "cannot remember {} as a recent directory",

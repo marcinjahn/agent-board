@@ -177,7 +177,12 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
 
 /// The refusal of a request for a path that is nothing the board serves.
 pub(crate) fn unknown_path(parts: &Parts) -> Error {
-    Error::not_found(format!("nothing at {} {}", parts.method, parts.uri.path()))
+    nothing_at(&parts.method, parts.uri.path())
+}
+
+/// [`unknown_path`] for code that has the method and the path but not the request.
+pub(crate) fn nothing_at(method: &Method, path: &str) -> Error {
+    Error::not_found(format!("nothing at {method} {path}"))
 }
 
 /// The peer's address as the event log writes it: an IPv4 address mapped into IPv6 as IPv4.

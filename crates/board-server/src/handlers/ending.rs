@@ -1,20 +1,22 @@
-//! Ending a controllable session from the board: the request is answered at once, and the session
-//! is ended in the background, as `session-board kill` ends it.
+//! Ending a controllable session or a starting session from the board: the request is answered at
+//! once, and the session is ended in the background, as `session-board kill` ends it.
 
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
+use axum::http::Method;
 use board_session_host::end::{self, EndTimings, Podman};
-use board_session_host::socket_dir::SessionName;
+use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
-use crate::controllable::{self, ControllableSession, Refusal};
-use crate::ending::{Begun, Outcome};
+use crate::controllable::{self, Refusal};
+use crate::ending::{Begun, EndingKey, Outcome};
 use crate::error::Error;
-use crate::pipeline::remote_text;
+use crate::pipeline::{nothing_at, remote_text};
 use crate::routes::Id;
+use crate::starting::{self, Standing, StartingSession};
 use crate::state::AppState;
 
 const EVENT: &str = "end_requested";
@@ -29,53 +31,108 @@ pub(crate) async fn end(
     sid: Id,
     remote: Option<IpAddr>,
 ) -> Result<Value, Error> {
+    let key = EndingKey::Session(sid.as_str().to_owned());
     let session = match controllable::resolve(&app, &sid).await {
         Ok(session) => session,
         Err(Refusal::Board(error)) => return Err(error),
-        Err(refusal) => {
-            record(&app, vec![refused_fields(&sid, remote, &refusal)]).await;
-            return Err(refusal.into());
-        }
+        Err(refusal) => return Err(refuse(&app, &key, remote, refusal.into()).await),
     };
-    if app.endings().begin(sid.as_str(), remote) == Begun::Started {
-        tokio::spawn(Ending { app, session }.run());
-    }
-    Ok(json!({"ending": {"state": "ending"}}))
+    let ending = Ending {
+        app,
+        key,
+        name: session.name().clone(),
+        directory: session.directory().clone(),
+    };
+    Ok(ending.begin(remote))
 }
 
-/// The ending of one session, which runs without the board-write lock.
+/// Ends the starting session `name` as [`end`] ends a session. A name under which a session has
+/// registered is refused with its `sid`, and any other name is answered as an unknown path, which
+/// is not recorded.
+pub(crate) async fn end_starting(
+    app: Arc<AppState>,
+    name: SessionName,
+    remote: Option<IpAddr>,
+) -> Result<Value, Error> {
+    match starting::resolve(&app, &name).await? {
+        Standing::Starting(StartingSession {
+            name, directory, ..
+        }) => {
+            let ending = Ending {
+                app,
+                key: EndingKey::Starting(name.clone()),
+                name,
+                directory,
+            };
+            Ok(ending.begin(remote))
+        }
+        Standing::Registered { sid } => {
+            let key = EndingKey::Starting(name);
+            Err(refuse(&app, &key, remote, Error::Registered { sid }).await)
+        }
+        Standing::Unknown => Err(nothing_at(
+            &Method::POST,
+            &format!("/api/start/{name}/ending"),
+        )),
+    }
+}
+
+/// Records the refusal of a request to end what `key` names, and gives it back to be answered.
+async fn refuse(
+    app: &Arc<AppState>,
+    key: &EndingKey,
+    remote: Option<IpAddr>,
+    refusal: Error,
+) -> Error {
+    record(app, vec![refused_fields(key, remote, &refusal)]).await;
+    refusal
+}
+
+/// The ending of one session host, which runs without the board-write lock.
 struct Ending {
     app: Arc<AppState>,
-    session: ControllableSession,
+    key: EndingKey,
+    /// The session host's name.
+    name: SessionName,
+    /// The control-socket directory the session host listens in.
+    directory: SocketDirectory,
 }
 
 impl Ending {
+    /// Runs the ending in the background, unless one of the same key is under way, which the
+    /// request then joins. Returns the reply to the request.
+    fn begin(self, remote: Option<IpAddr>) -> Value {
+        if self.app.endings().begin(&self.key, remote) == Begun::Started {
+            tokio::spawn(self.run());
+        }
+        json!({"ending": {"state": "ending"}})
+    }
+
     async fn run(self) {
         let search_path = self.app.config.search_path.as_deref();
         // Looked up now rather than at startup, so that a `podman` installed since is found.
         let podman = Podman::find(search_path);
         let result = end::end_session(
-            self.session.directory(),
-            self.session.name(),
+            &self.directory,
+            &self.name,
             EndTimings::default(),
             podman.as_ref(),
         )
         .await;
-        let outcome = Outcome::of(result, podman.is_some(), self.session.name());
+        let outcome = Outcome::of(result, podman.is_some(), &self.name);
         if let Some(reason) = outcome.reason() {
             self.warn(reason, podman.is_some());
         }
-        let requests =
-            self.app
-                .endings()
-                .finish(self.session.sid().as_str(), &outcome, Instant::now());
+        let requests = self
+            .app
+            .endings()
+            .finish(&self.key, &outcome, Instant::now());
         let events = requests
             .into_iter()
             .enumerate()
             .map(|(index, remote)| {
                 let joined = index > 0;
-                let session = &self.session;
-                finished_fields(session.sid(), session.name(), remote, joined, &outcome)
+                finished_fields(&self.key, &self.name, remote, joined, &outcome)
             })
             .collect();
         record(&self.app, events).await;
@@ -87,18 +144,20 @@ impl Ending {
                   what in it is not text"
     )]
     fn warn(&self, reason: &str, podman_found: bool) {
-        let name = self.session.name();
-        let sid = self.session.sid();
+        let name = &self.name;
+        let ended = match &self.key {
+            EndingKey::Session(sid) => format!("session {name} ({sid})"),
+            EndingKey::Starting(_) => format!("starting session {name}"),
+        };
         if podman_found {
-            tracing::warn!("cannot end session {name} ({sid}): {reason}");
+            tracing::warn!("cannot end {ended}: {reason}");
         } else {
             let searched = match &self.app.config.search_path {
                 Some(path) => format!("PATH {path:?}"),
                 None => "no PATH".to_owned(),
             };
             tracing::warn!(
-                "cannot end session {name} ({sid}): {reason} (podman was not found, searched \
-                 {searched})"
+                "cannot end {ended}: {reason} (podman was not found, searched {searched})"
             );
         }
     }
@@ -122,24 +181,30 @@ async fn record(app: &Arc<AppState>, events: Vec<EventFields>) {
     }
 }
 
-fn refused_fields(sid: &Id, remote: Option<IpAddr>, refusal: &Refusal) -> EventFields {
-    let mut fields = request_fields(sid, None, remote);
-    fields.extend([
-        ("outcome", "refused".into()),
-        ("error", refusal.to_string().into()),
-        ("status", refusal.status().as_u16().into()),
-    ]);
+fn refused_fields(key: &EndingKey, remote: Option<IpAddr>, refusal: &Error) -> EventFields {
+    let name = match key {
+        EndingKey::Session(_) => None,
+        EndingKey::Starting(name) => Some(name),
+    };
+    let mut fields = request_fields(key, name, remote);
+    fields.push(("outcome", "refused".into()));
+    if let Some((status, message)) = refusal.reply() {
+        fields.extend([
+            ("error", message.into()),
+            ("status", status.as_u16().into()),
+        ]);
+    }
     fields
 }
 
 fn finished_fields(
-    sid: &Id,
+    key: &EndingKey,
     name: &SessionName,
     remote: Option<IpAddr>,
     joined: bool,
     outcome: &Outcome,
 ) -> EventFields {
-    let mut fields = request_fields(sid, Some(name), remote);
+    let mut fields = request_fields(key, Some(name), remote);
     fields.push(("outcome", outcome.as_str().into()));
     if let Some(reason) = outcome.reason() {
         fields.push(("error", reason.into()));
@@ -150,8 +215,17 @@ fn finished_fields(
     fields
 }
 
-fn request_fields(sid: &Id, name: Option<&SessionName>, remote: Option<IpAddr>) -> EventFields {
-    let mut fields = vec![("session", sid.as_str().into())];
+/// The fields that say what a request was for. A starting session has no `sid`, so its events
+/// have no `session`.
+fn request_fields(
+    key: &EndingKey,
+    name: Option<&SessionName>,
+    remote: Option<IpAddr>,
+) -> EventFields {
+    let mut fields = Vec::new();
+    if let EndingKey::Session(sid) = key {
+        fields.push(("session", sid.as_str().into()));
+    }
     if let Some(name) = name {
         fields.push(("name", name.as_str().into()));
     }
@@ -163,12 +237,31 @@ fn request_fields(sid: &Id, name: Option<&SessionName>, remote: Option<IpAddr>) 
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::net::Ipv6Addr;
+    use std::time::Duration;
+
+    use axum::http::StatusCode;
 
     use super::*;
+    use crate::starting_fixture::{Fixture, app_name};
 
-    fn id(text: &str) -> Id {
-        Id::parse(text).unwrap()
+    fn session() -> EndingKey {
+        EndingKey::Session("s".to_owned())
+    }
+
+    /// The `end_requested` events recorded so far, without their times.
+    fn events(fixture: &Fixture) -> Vec<Value> {
+        let log = fixture.app.config.state_dir.join("events.jsonl");
+        fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| {
+                let mut event: Value = serde_json::from_str(line).unwrap();
+                event.as_object_mut().unwrap().remove("at");
+                event
+            })
+            .collect()
     }
 
     fn object(fields: EventFields) -> Value {
@@ -188,7 +281,7 @@ mod tests {
     fn a_refusal_records_its_text_and_status_without_a_name() {
         let remote = Some(IpAddr::V6(Ipv6Addr::LOCALHOST));
         assert_eq!(
-            object(refused_fields(&id("s"), remote, &Refusal::Ended)),
+            object(refused_fields(&session(), remote, &Refusal::Ended.into())),
             json!({
                 "keys": ["session", "remote", "outcome", "error", "status"],
                 "fields": {
@@ -207,7 +300,13 @@ mod tests {
         let outcome = Outcome::Failed("no".to_owned());
         let remote = Some(IpAddr::V6("::ffff:192.168.1.20".parse().unwrap()));
         assert_eq!(
-            object(finished_fields(&id("s"), &work(), remote, false, &outcome)),
+            object(finished_fields(
+                &session(),
+                &work(),
+                remote,
+                false,
+                &outcome
+            )),
             json!({
                 "keys": ["session", "name", "remote", "outcome", "error"],
                 "fields": {
@@ -225,7 +324,7 @@ mod tests {
     fn a_joined_request_says_so_and_an_unknown_address_is_left_out() {
         assert_eq!(
             object(finished_fields(
-                &id("s"),
+                &session(),
                 &work(),
                 None,
                 true,
@@ -241,5 +340,81 @@ mod tests {
                 },
             })
         );
+    }
+
+    #[test]
+    fn the_events_of_a_starting_session_hold_its_name_and_no_session() {
+        let key = EndingKey::Starting(work());
+        let refusal = Error::Registered {
+            sid: "s".to_owned(),
+        };
+        assert_eq!(
+            object(refused_fields(&key, None, &refusal)),
+            json!({
+                "keys": ["name", "outcome", "error", "status"],
+                "fields": {
+                    "name": "work",
+                    "outcome": "refused",
+                    "error": "this session has registered",
+                    "status": 409,
+                },
+            })
+        );
+        assert_eq!(
+            object(finished_fields(&key, &work(), None, false, &Outcome::Ended)),
+            json!({
+                "keys": ["name", "outcome"],
+                "fields": {"name": "work", "outcome": "ended"},
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_starting_session_is_answered_at_once_ended_and_recorded() {
+        let fixture = Fixture::new();
+        fixture.remember_app();
+        let host = fixture.serve_app_once();
+
+        let reply = end_starting(Arc::clone(&fixture.app), app_name(), None)
+            .await
+            .unwrap();
+
+        assert_eq!(reply, json!({"ending": {"state": "ending"}}));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while events(&fixture).is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            events(&fixture),
+            [json!({"event": "end_requested", "name": "app", "outcome": "gone"})]
+        );
+        host.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_start_that_has_registered_is_refused_with_its_sid() {
+        let fixture = Fixture::new();
+        fixture.remember_app();
+        let host = fixture.serve_app();
+        fixture.link_board_to_app("s");
+        let _lifeline = fixture.hold_lifeline("s");
+
+        let error = end_starting(Arc::clone(&fixture.app), app_name(), None)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.sid(), Some("s"));
+        assert_eq!(
+            error.reply(),
+            Some((
+                StatusCode::CONFLICT,
+                "this session has registered".to_owned()
+            ))
+        );
+        assert_eq!(events(&fixture).len(), 1);
+        host.abort();
     }
 }

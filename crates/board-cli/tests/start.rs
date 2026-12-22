@@ -36,7 +36,13 @@ fn a_session_starts_in_a_window_on_a_new_workspace_and_the_desktop_returns() {
         Some(&json!({"directory": directory, "location": "host"})),
     );
 
-    assert_eq!(reply, Some((200, json!({"name": DIRECTORY_NAME}))));
+    assert_eq!(
+        reply,
+        Some((
+            200,
+            json!({"name": DIRECTORY_NAME, "startingTerminal": true})
+        ))
+    );
     let launcher = board.entry();
     let terminal_calls = desktop.terminal_calls();
     assert_eq!(

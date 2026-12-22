@@ -362,9 +362,10 @@ fn start_with_warning(starting: &Starting, request: &serde_json::Value) -> Strin
     assert!(reply["name"].is_string(), "{reply}");
     assert_eq!(
         reply.as_object().map(serde_json::Map::len),
-        Some(2),
+        Some(3),
         "{reply}"
     );
+    assert_eq!(reply["startingTerminal"], true, "{reply}");
     reply["warning"].as_str().expect("a warning").to_owned()
 }
 
