@@ -22,6 +22,8 @@ const SIZE: Size = Size { cols: 97, rows: 31 };
 const CAPABILITIES: &str = "CLAUDE_SESSION_BOARD_CAPABILITIES";
 /// How the line that says why there is no hook set starts.
 const NO_HOOK_SET: &str = "launch: no hook set for this session: ";
+/// How the line that says why the further commands are left out starts.
+const NO_PR_COMMANDS: &str = "launch: no further pull request commands for this session: ";
 /// What the recording program prints first.
 const STARTED: &str = "READY";
 /// The events the hook set has entries for, whichever setting gives one.
@@ -80,10 +82,16 @@ impl Started {
         assert_eq!(self.capabilities(), None);
     }
 
-    /// The reason in the one line shown before the program started.
+    /// The reason in the one line shown before the program started, which says there is no hook
+    /// set.
     fn reason(&self) -> &str {
+        self.reason_after(NO_HOOK_SET)
+    }
+
+    /// The reason in the one line shown before the program started, which starts with `start`.
+    fn reason_after(&self, start: &str) -> &str {
         self.shown_before
-            .strip_prefix(NO_HOOK_SET)
+            .strip_prefix(start)
             .and_then(|rest| rest.strip_suffix("\r\n"))
             .filter(|reason| !reason.contains('\n'))
             .unwrap_or_else(|| panic!("not the one line: {:?}", self.shown_before))
@@ -268,6 +276,95 @@ fn the_setting_chooses_the_entries_and_the_capability_names() {
             assert_eq!(started.capabilities(), Some("events"));
             assert_eq!(started.shown_before, "");
         }
+    }
+}
+
+/// The conditions of the `Bash` entries of `event`, each with the end of its command from the
+/// session's name on.
+fn bash_entries<'a>(settings: &'a Value, event: &str) -> Vec<(&'a str, &'a str)> {
+    settings["hooks"][event]
+        .as_array()
+        .expect("the entries of the event")
+        .iter()
+        .filter(|group| group["matcher"] == "Bash")
+        .map(|group| {
+            let hook = &group["hooks"][0];
+            let command = hook["command"].as_str().expect("a command");
+            let (_, from_name) = command.split_once(" event ").expect("the subcommand");
+            (hook["if"].as_str().expect("a condition"), from_name)
+        })
+        .collect()
+}
+
+#[test]
+fn further_commands_get_their_entries_and_the_session_the_capability() {
+    const GH: (&str, &str) = ("Bash(gh pr create *)", "'api' >/dev/null 2>&1 || true");
+    const PLAIN: (&str, &str) = (
+        "Bash(create-pr *)",
+        "'api' 'create-pr' >/dev/null 2>&1 || true",
+    );
+    const PATHED: (&str, &str) = (
+        "Bash(*/open pr *)",
+        "'api' 'open pr' >/dev/null 2>&1 || true",
+    );
+
+    for hook_set in ["whole", "without-calls"] {
+        for (location, settings_at) in [("--host", 0), ("--cage", 1)] {
+            let sandbox = Sandbox::new();
+            sandbox.write_env_file(&format!(
+                "SESSION_BOARD_HOOK_SET={hook_set}\n\
+                 SESSION_BOARD_PR_COMMANDS=Bash(create-pr *), Bash(*/open pr *),Bash(create-pr *)\n"
+            ));
+
+            let started = launch(&sandbox, &[location, "--name", "api"], unchanged);
+
+            let settings = started.settings_at(settings_at);
+            assert_eq!(events(&settings), EVENTS, "{hook_set} {location}");
+            for event in ["PostToolUse", "PostToolUseFailure"] {
+                assert_eq!(
+                    bash_entries(&settings, event),
+                    [GH, PLAIN, PATHED],
+                    "{hook_set} {location} {event}"
+                );
+            }
+            assert_eq!(started.capabilities(), Some("events,pr-commands"));
+            assert_eq!(started.shown_before, "");
+        }
+    }
+}
+
+#[test]
+fn further_commands_of_another_form_are_left_out_behind_one_line() {
+    for (location, settings_at) in [("--host", 0), ("--cage", 1)] {
+        let sandbox = Sandbox::new();
+        sandbox.write_env_file("SESSION_BOARD_PR_COMMANDS=Bash(create-pr *),hidden\n");
+
+        let started = launch(&sandbox, &[location, "--name", "api"], unchanged);
+
+        let settings = started.settings_at(settings_at);
+        assert_eq!(events(&settings), EVENTS, "{location}");
+        assert!(hook_command(&settings).contains("event 'api' "));
+        assert_eq!(bash_entries(&settings, "PostToolUse").len(), 1);
+        assert_eq!(started.capabilities(), Some("events"));
+        let reason = started.reason_after(NO_PR_COMMANDS);
+        assert!(reason.starts_with("SESSION_BOARD_PR_COMMANDS "), "{reason}");
+        assert!(reason.contains("Bash(<command> *)"), "{reason}");
+        assert!(!reason.contains("hidden"), "{reason}");
+    }
+}
+
+#[test]
+fn further_commands_do_nothing_without_a_hook_set() {
+    for value in ["Bash(create-pr *)", "hidden"] {
+        let sandbox = Sandbox::new();
+        sandbox.write_env_file(&format!(
+            "SESSION_BOARD_HOOK_SET=none\nSESSION_BOARD_PR_COMMANDS={value}\n"
+        ));
+
+        let started = launch(&sandbox, &["--host", "--", "hello"], unchanged);
+
+        started.assert_untouched(&["hello"]);
+        assert_eq!(started.shown_before, "", "{value}");
     }
 }
 

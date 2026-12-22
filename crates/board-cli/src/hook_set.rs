@@ -11,12 +11,15 @@ use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use serde_json::{Map, Value, json};
 
 use crate::env_file;
+use crate::pr_commands::PrCommands;
 
 /// The name of the setting that chooses the hook set.
 pub const SETTING_VARIABLE: &str = "SESSION_BOARD_HOOK_SET";
 
 /// The capability a session with a hook set has.
 pub(crate) const EVENTS_CAPABILITY: &str = "events";
+/// The capability a session has whose hook set reports further commands.
+pub(crate) const PR_COMMANDS_CAPABILITY: &str = "pr-commands";
 /// Claude Code waits for an `Interrupt` hook even when it is `async`, so it gets a short limit.
 const INTERRUPT_TIMEOUT_SECONDS: u32 = 3;
 
@@ -43,7 +46,7 @@ impl HookSetting {
         self.entries().map(|entry| entry.event)
     }
 
-    fn entries(self) -> impl Iterator<Item = &'static Entry> {
+    fn entries(self) -> impl Iterator<Item = &'static Entry<'static>> {
         ENTRIES.iter().filter(move |entry| match self {
             Self::Whole => true,
             Self::WithoutCalls => !entry.before_calls,
@@ -110,28 +113,55 @@ pub enum HookPlace<'a> {
     },
 }
 
-/// The shell command of every entry of a session's hook set: it posts a session event through
+/// The shell command of the entries of a session's hook set: it posts a session event through
 /// `session_board` and never fails or prints.
-#[must_use]
-pub fn hook_command(session_board: &Path, session: &SessionName, place: HookPlace<'_>) -> String {
-    let environment = match place {
-        HookPlace::Host => String::new(),
-        HookPlace::Cage { endpoint, sockets } => {
-            let sockets = sockets.path();
-            let runtime_dir = sockets.parent().unwrap_or(sockets);
-            format!(
-                "{PORT}={} {STATE}={} {RUNTIME_DIR_VARIABLE}={} ",
-                shell_quote(&endpoint.port.to_string()),
-                quote_path(&endpoint.state_dir),
-                quote_path(runtime_dir),
-            )
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookCommand {
+    /// The command up to the session's name.
+    call: String,
+}
+
+impl HookCommand {
+    #[must_use]
+    pub fn new(session_board: &Path, session: &SessionName, place: HookPlace<'_>) -> Self {
+        let environment = match place {
+            HookPlace::Host => String::new(),
+            HookPlace::Cage { endpoint, sockets } => {
+                let sockets = sockets.path();
+                let runtime_dir = sockets.parent().unwrap_or(sockets);
+                format!(
+                    "{PORT}={} {STATE}={} {RUNTIME_DIR_VARIABLE}={} ",
+                    shell_quote(&endpoint.port.to_string()),
+                    quote_path(&endpoint.state_dir),
+                    quote_path(runtime_dir),
+                )
+            }
+        };
+        Self {
+            call: format!(
+                "{environment}{} event {}",
+                quote_path(session_board),
+                shell_quote(session.as_str()),
+            ),
         }
-    };
-    format!(
-        "{environment}{} event {} >/dev/null 2>&1 || true",
-        quote_path(session_board),
-        shell_quote(session.as_str()),
-    )
+    }
+
+    /// The command of the entries every hook set has.
+    #[must_use]
+    pub fn plain(&self) -> String {
+        self.with_arguments("")
+    }
+
+    /// The command of the entries of a further command, which it names so that the event tells
+    /// a call of it from one the entry's condition let through by mistake.
+    #[must_use]
+    pub fn naming(&self, command: &str) -> String {
+        self.with_arguments(&format!(" {}", shell_quote(command)))
+    }
+
+    fn with_arguments(&self, arguments: &str) -> String {
+        format!("{}{arguments} >/dev/null 2>&1 || true", self.call)
+    }
 }
 
 fn quote_path(path: &Path) -> String {
@@ -139,17 +169,17 @@ fn quote_path(path: &Path) -> String {
 }
 
 /// One entry of the hook set.
-struct Entry {
+struct Entry<'a> {
     event: &'static str,
     matcher: Option<&'static str>,
     /// The permission rule a call has to match for the hook to run.
-    condition: Option<&'static str>,
+    condition: Option<&'a str>,
     timeout_seconds: Option<u32>,
     /// Whether the entry runs before every call of a tool that is used all the time.
     before_calls: bool,
 }
 
-impl Entry {
+impl<'a> Entry<'a> {
     const fn of(event: &'static str) -> Self {
         Self {
             event,
@@ -167,7 +197,7 @@ impl Entry {
         }
     }
 
-    const fn only_if(self, condition: &'static str) -> Self {
+    const fn only_if(self, condition: &'a str) -> Self {
         Self {
             condition: Some(condition),
             ..self
@@ -209,8 +239,10 @@ impl Entry {
 
 const CREATE_PULL_REQUEST: &str = "Bash(gh pr create *)";
 const WAITING_TOOLS: &str = "AskUserQuestion|ExitPlanMode";
+/// The events that follow a call, whether it succeeded or not.
+const AFTER_A_CALL: [&str; 2] = ["PostToolUse", "PostToolUseFailure"];
 
-const ENTRIES: [Entry; 16] = [
+const ENTRIES: [Entry<'static>; 16] = [
     Entry::of("SessionStart"),
     Entry::of("UserPromptSubmit"),
     Entry::of("Stop"),
@@ -239,26 +271,47 @@ const ENTRIES: [Entry; 16] = [
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookSet {
     events: Map<String, Value>,
+    reports_pr_commands: bool,
 }
 
 impl HookSet {
-    /// The hook set `setting` chooses, each entry running `command`, or `None` when the setting
-    /// gives no hook set.
+    /// The hook set `setting` chooses, with entries for each of `pr_commands` besides, each
+    /// entry running `command`, or `None` when the setting gives no hook set.
     #[must_use]
-    pub fn new(setting: HookSetting, command: &str) -> Option<Self> {
+    pub fn new(
+        setting: HookSetting,
+        command: &HookCommand,
+        pr_commands: &PrCommands,
+    ) -> Option<Self> {
         if setting == HookSetting::None {
             return None;
         }
-        let mut events = Map::new();
+        let mut hooks = Self {
+            events: Map::new(),
+            reports_pr_commands: !pr_commands.is_empty(),
+        };
+        let plain = command.plain();
         for entry in setting.entries() {
-            if let Value::Array(groups) = events
-                .entry(entry.event)
-                .or_insert_with(|| Value::Array(Vec::new()))
-            {
-                groups.push(entry.group(command));
+            hooks.add(entry, &plain);
+        }
+        for further in pr_commands.iter() {
+            let naming = command.naming(further.command());
+            for event in AFTER_A_CALL {
+                let entry = Entry::of(event).matching("Bash").only_if(further.pattern());
+                hooks.add(&entry, &naming);
             }
         }
-        Some(Self { events })
+        Some(hooks)
+    }
+
+    fn add(&mut self, entry: &Entry<'_>, command: &str) {
+        if let Value::Array(groups) = self
+            .events
+            .entry(entry.event)
+            .or_insert_with(|| Value::Array(Vec::new()))
+        {
+            groups.push(entry.group(command));
+        }
     }
 
     /// The entries of each event, as the `hooks` object of Claude Code's settings holds them.
@@ -276,7 +329,11 @@ impl HookSet {
     /// The names of what a session with this hook set can do.
     #[must_use]
     pub fn capability_names(&self) -> &'static [&'static str] {
-        &[EVENTS_CAPABILITY]
+        if self.reports_pr_commands {
+            &[EVENTS_CAPABILITY, PR_COMMANDS_CAPABILITY]
+        } else {
+            &[EVENTS_CAPABILITY]
+        }
     }
 }
 
@@ -303,12 +360,12 @@ mod tests {
         SocketDirectory::new("/run/user/1000/session-board".into())
     }
 
-    fn host_command() -> String {
-        hook_command(Path::new(SESSION_BOARD), &session(), HookPlace::Host)
+    fn host_command() -> HookCommand {
+        HookCommand::new(Path::new(SESSION_BOARD), &session(), HookPlace::Host)
     }
 
-    fn cage_command() -> String {
-        hook_command(
+    fn cage_command() -> HookCommand {
+        HookCommand::new(
             Path::new(SESSION_BOARD),
             &session(),
             HookPlace::Cage {
@@ -318,8 +375,12 @@ mod tests {
         )
     }
 
-    fn pretty(setting: HookSetting, command: &str) -> String {
-        let hooks = HookSet::new(setting, command).unwrap();
+    fn hook_set(setting: HookSetting) -> Option<HookSet> {
+        HookSet::new(setting, &host_command(), &PrCommands::default())
+    }
+
+    fn pretty(setting: HookSetting, command: &HookCommand) -> String {
+        let hooks = HookSet::new(setting, command, &PrCommands::default()).unwrap();
         serde_json::to_string_pretty(&hooks.to_json()).unwrap()
     }
 
@@ -350,14 +411,11 @@ mod tests {
 
     #[test]
     fn the_middle_value_leaves_out_only_the_entry_before_every_call() {
-        let command = host_command();
-        let mut expected = HookSet::new(HookSetting::Whole, &command)
-            .unwrap()
-            .to_json();
+        let mut expected = hook_set(HookSetting::Whole).unwrap().to_json();
         let before_tools = expected["hooks"]["PreToolUse"].as_array_mut().unwrap();
         assert_eq!(before_tools.remove(0)["matcher"], "Bash|Agent");
 
-        let without_calls = HookSet::new(HookSetting::WithoutCalls, &command).unwrap();
+        let without_calls = hook_set(HookSetting::WithoutCalls).unwrap();
 
         assert_eq!(without_calls.to_json().to_string(), expected.to_string());
     }
@@ -365,16 +423,81 @@ mod tests {
     #[test]
     fn a_hook_set_gives_the_events_capability_and_none_gives_no_hook_set() {
         for setting in [HookSetting::Whole, HookSetting::WithoutCalls] {
-            let hooks = HookSet::new(setting, "true").unwrap();
+            let hooks = hook_set(setting).unwrap();
 
             assert_eq!(hooks.capability_names(), ["events"], "{setting:?}");
         }
-        assert_eq!(HookSet::new(HookSetting::None, "true"), None);
+        assert_eq!(hook_set(HookSetting::None), None);
+    }
+
+    fn pr_commands(value: &str) -> PrCommands {
+        value.parse().unwrap()
+    }
+
+    /// The `Bash` entries of `event`, each as its condition and its command.
+    fn bash_entries<'a>(hooks: &'a HookSet, event: &str) -> Vec<(&'a str, &'a str)> {
+        hooks.events()[event]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|group| group["matcher"] == "Bash")
+            .map(|group| {
+                let hook = &group["hooks"][0];
+                (
+                    hook["if"].as_str().unwrap(),
+                    hook["command"].as_str().unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_further_command_has_an_entry_after_a_call_and_after_a_failed_one() {
+        let further =
+            pr_commands("Bash(*/create-pr *), Bash(hub pull-request *), Bash(*/create-pr *)");
+        for command in [host_command(), cage_command()] {
+            for setting in [HookSetting::Whole, HookSetting::WithoutCalls] {
+                let plain = command.plain();
+                let create_pr = command.naming("create-pr");
+                let hub = command.naming("hub pull-request");
+
+                let hooks = HookSet::new(setting, &command, &further).unwrap();
+
+                for event in AFTER_A_CALL {
+                    assert_eq!(
+                        bash_entries(&hooks, event),
+                        [
+                            (CREATE_PULL_REQUEST, plain.as_str()),
+                            ("Bash(*/create-pr *)", create_pr.as_str()),
+                            ("Bash(hub pull-request *)", hub.as_str()),
+                        ],
+                        "{setting:?} {event}"
+                    );
+                }
+                assert_eq!(hooks.capability_names(), ["events", "pr-commands"]);
+                assert_eq!(all_hooks(&hooks).len(), setting.events().count() + 4);
+            }
+            assert_eq!(HookSet::new(HookSetting::None, &command, &further), None);
+        }
+    }
+
+    #[test]
+    fn the_command_of_a_further_command_has_it_as_one_more_argument() {
+        for command in [host_command(), cage_command()] {
+            let plain = command.plain();
+            let (call, redirections) = plain.split_once(" >").unwrap();
+
+            assert!(call.ends_with(" event 'work-1'"), "{call}");
+            assert_eq!(
+                command.naming("create-pr"),
+                format!("{call} 'create-pr' >{redirections}")
+            );
+        }
     }
 
     #[test]
     fn only_interrupt_has_a_timeout() {
-        let hooks = HookSet::new(HookSetting::Whole, "true").unwrap();
+        let hooks = hook_set(HookSetting::Whole).unwrap();
 
         let timeouts: Vec<(&str, &Value)> = all_hooks(&hooks)
             .into_iter()
@@ -386,7 +509,7 @@ mod tests {
 
     #[test]
     fn every_hook_is_asynchronous_and_in_the_shell_form() {
-        let hooks = HookSet::new(HookSetting::Whole, "true").unwrap();
+        let hooks = hook_set(HookSetting::Whole).unwrap();
 
         for (event, hook) in all_hooks(&hooks) {
             assert_eq!(hook["type"], "command", "{event}");
@@ -405,14 +528,14 @@ mod tests {
         // The stand-in is `sh`, so it reads the script named after its first argument.
         std::fs::write(
             scratch.path().join("event"),
-            "printf '%s|%s' \"$1\" \"$SESSION_BOARD_STATE\" > ran\n",
+            "printf '%s|%s|%s|%s' \"$#\" \"$1\" \"$2\" \"$SESSION_BOARD_STATE\" > ran\n",
         )
         .unwrap();
         let endpoint = Endpoint {
             state_dir: scratch.path().join("state of 'mine'"),
             port: 7500,
         };
-        let command = hook_command(
+        let command = HookCommand::new(
             &launcher,
             &session(),
             HookPlace::Cage {
@@ -421,15 +544,25 @@ mod tests {
             },
         );
 
-        let status = Command::new("/bin/sh")
-            .args(["-c", &command])
-            .current_dir(scratch.path())
-            .status()
-            .unwrap();
+        let state = endpoint.state_dir.display();
+        let further = r#"/opt/my scripts/it's "a" $HOME; `b`"#;
+        for (command, expected) in [
+            (command.plain(), format!("1|work-1||{state}")),
+            (
+                command.naming(further),
+                format!("2|work-1|{further}|{state}"),
+            ),
+        ] {
+            let status = Command::new("/bin/sh")
+                .args(["-c", &command])
+                .current_dir(scratch.path())
+                .status()
+                .unwrap();
 
-        assert!(status.success());
-        let ran = std::fs::read_to_string(scratch.path().join("ran")).unwrap();
-        assert_eq!(ran, format!("work-1|{}", endpoint.state_dir.display()));
+            assert!(status.success());
+            let ran = std::fs::read_to_string(scratch.path().join("ran")).unwrap();
+            assert_eq!(ran, expected);
+        }
     }
 
     #[test]

@@ -199,12 +199,18 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::hook_set::HookSetting;
+    use crate::hook_set::{HookCommand, HookPlace, HookSetting};
+    use crate::pr_commands::PrCommands;
 
     const LOCATIONS: [SessionLocation; 2] = [SessionLocation::Host, SessionLocation::Cage];
 
     fn hooks() -> HookSet {
-        HookSet::new(HookSetting::Whole, "true").unwrap()
+        let command = HookCommand::new(
+            Path::new("/opt/board/bin/session-board"),
+            &"work-1".parse().unwrap(),
+            HookPlace::Host,
+        );
+        HookSet::new(HookSetting::Whole, &command, &PrCommands::default()).unwrap()
     }
 
     fn with_hook_set(

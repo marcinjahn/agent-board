@@ -3,6 +3,7 @@
 
 use std::env;
 use std::ffi::OsString;
+use std::fmt::Display;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -14,7 +15,8 @@ use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use crate::checkout::Checkout;
 use crate::claude_settings::{UnusableSettings, UserArguments};
 use crate::env_file;
-use crate::hook_set::{self, HookPlace, HookSet, HookSetting, HookSettingError};
+use crate::hook_set::{self, HookCommand, HookPlace, HookSet, HookSetting, HookSettingError};
+use crate::pr_commands::{self, PrCommands};
 
 /// Prepares the program of `location`, given `args` by the user, for a session in `directory` whose
 /// control socket is in `sockets`.
@@ -28,10 +30,7 @@ pub(super) fn prepare(
     sockets: &SocketDirectory,
 ) -> PrepareProgram {
     let hooked = Hooked::read(location, &args, directory, sockets).unwrap_or_else(|reason| {
-        let _ = writeln!(
-            io::stderr(),
-            "launch: no hook set for this session: {reason}"
-        );
+        report_left_out("hook set", &reason);
         None
     });
     Box::new(move |name| {
@@ -42,6 +41,11 @@ pub(super) fn prepare(
                 capabilities: Vec::new(),
             })
     })
+}
+
+/// Says on standard error what the session is not given although the user's settings ask for it.
+fn report_left_out(what: &str, reason: &dyn Display) {
+    let _ = writeln!(io::stderr(), "launch: no {what} for this session: {reason}");
 }
 
 /// Why a session gets no hook set although the setting does not say so.
@@ -60,6 +64,7 @@ enum NoHookSet {
 /// A program that is given a hook set, complete but for the session's name.
 struct Hooked {
     setting: HookSetting,
+    pr_commands: PrCommands,
     arguments: UserArguments,
     session_board: PathBuf,
     /// Where the hooks of a cage find the board; `None` on the host.
@@ -77,7 +82,10 @@ impl Hooked {
         let home = env::var_os("HOME")
             .filter(|home| !home.is_empty())
             .map(PathBuf::from);
-        let setting = read_setting(home.as_deref())?;
+        let env_file = env_file_of(home.as_deref());
+        let setting = env_file
+            .as_deref()
+            .map_or(Ok(HookSetting::default()), hook_set::read_setting)?;
         if setting == HookSetting::None {
             return Ok(None);
         }
@@ -89,12 +97,22 @@ impl Hooked {
                 Some((endpoint, sockets.clone()))
             }
         };
+        let session_board = Checkout::from_current_exe()
+            .map_err(NoHookSet::Executable)?
+            .session_board();
+        // Read last, so that a session without a hook set is told only that.
+        let pr_commands = env_file
+            .as_deref()
+            .map_or(Ok(PrCommands::default()), pr_commands::read_setting)
+            .unwrap_or_else(|reason| {
+                report_left_out("further pull request commands", &reason);
+                PrCommands::default()
+            });
         Ok(Some(Self {
             setting,
+            pr_commands,
             arguments,
-            session_board: Checkout::from_current_exe()
-                .map_err(NoHookSet::Executable)?
-                .session_board(),
+            session_board,
             cage,
         }))
     }
@@ -104,8 +122,8 @@ impl Hooked {
             None => HookPlace::Host,
             Some((endpoint, sockets)) => HookPlace::Cage { endpoint, sockets },
         };
-        let command = hook_set::hook_command(&self.session_board, name, place);
-        let hooks = HookSet::new(self.setting, &command)?;
+        let command = HookCommand::new(&self.session_board, name, place);
+        let hooks = HookSet::new(self.setting, &command, &self.pr_commands)?;
         Some(ProgramSetup {
             args: self.arguments.with_hook_set(&hooks),
             capabilities: hooks
@@ -117,11 +135,9 @@ impl Hooked {
     }
 }
 
-/// The setting in the board's environment file. Without a home directory there is no such file,
-/// unless `XDG_CONFIG_HOME` places it.
-fn read_setting(home: Option<&Path>) -> Result<HookSetting, HookSettingError> {
+/// The board's environment file. Without a home directory there is no such file, unless
+/// `XDG_CONFIG_HOME` places it.
+fn env_file_of(home: Option<&Path>) -> Option<PathBuf> {
     let xdg_config_home = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    env_file::config_home(xdg_config_home, home).map_or(Ok(HookSetting::default()), |config_home| {
-        hook_set::read_setting(&env_file::path(&config_home))
-    })
+    env_file::config_home(xdg_config_home, home).map(|config_home| env_file::path(&config_home))
 }
