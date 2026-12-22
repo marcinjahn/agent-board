@@ -11,6 +11,7 @@ const {
   readPrompt,
   labelShown,
   labelHolds,
+  isReport,
   SENTENCES,
   sendingSentence,
   stoppedSendSentence,
@@ -358,6 +359,78 @@ test("images not taken stay where they are, the first one failed with the reason
   );
 });
 
+/* What the emulator hands over for the session after the program wrote `output`. */
+function answers(output) {
+  return new Promise(function (resolve) {
+    const term = new Terminal({ allowProposedApi: true, windowOptions: { getWinSizeChars: true } });
+    const handed = [];
+    term.onData((data) => handed.push(data));
+    term.write(output, () => resolve(handed));
+  });
+}
+
+test("the emulator's answers to queries are reports", async function () {
+  const queries = {
+    "device attributes": "\x1b[c",
+    "secondary device attributes": "\x1b[>c",
+    status: "\x1b[5n",
+    "cursor position": "\x1b[6n",
+    "cursor position in the first row": "\x1b[1;9H\x1b[6n",
+    "private cursor position": "\x1b[?6n",
+    "private mode": "\x1b[?2004$p",
+    "ANSI mode": "\x1b[4$p",
+    "size in characters": "\x1b[18t",
+    "status string": "\x1bP$qm\x1b\\",
+  };
+  for (const [name, query] of Object.entries(queries)) {
+    const handed = await answers(query);
+    assert.strictEqual(handed.length, 1, name + " is not answered");
+    assert.strictEqual(isReport(handed[0]), true, name);
+  }
+  for (const report of ["\x1b[I", "\x1b[O", "\x1b[?997;1n", "\x1b]11;rgb:0000/0000/0000\x1b\\"]) {
+    assert.strictEqual(isReport(report), true, JSON.stringify(report));
+  }
+});
+
+test("keys, pastes and mouse reports are not the emulator's own reports", function () {
+  const inputs = [
+    "a",
+    "\r",
+    "\x1b",
+    "\x1b[A",
+    "\x1b[1;5C",
+    "\x1bOR",
+    "\x1b[1;2R",
+    "\x1b[1;5R",
+    "\x1b[Z",
+    "\x1b[3~",
+    "\x1b[97;5u",
+    "\x1b]",
+    "\x1bP",
+    "\x1bc",
+    "\x1b[200~/tmp/a.png\x1b[201~",
+    "\x1b[<0;5;5M",
+  ];
+  for (const input of inputs) {
+    assert.strictEqual(isReport(input), false, JSON.stringify(input));
+  }
+});
+
+test("images kept without a reason all wait", function () {
+  const pending = new PendingImages();
+  pending.add(["a", "b"]);
+  const sent = pending.list();
+  pending.sending(sent[0].id);
+  pending.keep(sent);
+  assert.deepStrictEqual(
+    pending.list().map((entry) => [entry.image, entry.state, entry.reason]),
+    [
+      ["a", "waiting", null],
+      ["b", "waiting", null],
+    ],
+  );
+});
+
 test("an image not taken is accepted as the eleventh", function () {
   const pending = new PendingImages();
   const straight = pending.enter("straight");
@@ -603,6 +676,8 @@ function newWorld() {
     writes: [],
     atMessageBox: new Set(),
     inSend: [],
+    /* Every sentence with whether it is about work that goes on. */
+    statuses: [],
   };
 
   function record(call) {
@@ -653,7 +728,10 @@ function newWorld() {
       record("kept " + images.map((image) => image.image).join(" ") + ": " + reason);
       images.forEach((image) => world.atMessageBox.add(image.id));
     },
-    status: (sentence) => record("status: " + sentence),
+    status: function (sentence, underWay) {
+      record("status: " + sentence);
+      world.statuses.push([sentence, !!underWay]);
+    },
     ended: (sent) => record(sent ? "sent" : "not sent"),
     idle: () => record("idle"),
   };
@@ -746,6 +824,33 @@ lineTest("a label at once", function (world, line, clock) {
   assert.deepStrictEqual(world.take(), DONE);
   assert.strictEqual(line.isBusy(), false);
   assert.strictEqual(clock.pending(), 0);
+});
+
+lineTest("a timer that wakes a fraction of a millisecond early holds nothing up", function (world, line, clock) {
+  const onTime = clock.setTimeout;
+  clock.setTimeout = (callback, ms) => onTime(callback, ms < 1 ? ms : ms - 0.4);
+  world.send([A], "");
+  clock.advance(5000);
+  assert.deepStrictEqual(world.take().slice(-4), ["enter", "sent", ...DONE]);
+});
+
+lineTest("only a sentence about work that goes on is told as such", function (world, line, clock) {
+  world.labelAfter = null;
+  line.pasteImages([A]);
+  clock.advance(60000);
+  assert.deepStrictEqual(world.statuses, [
+    [SENTENCES.sending, true],
+    [SENTENCES.noLabel, false],
+  ]);
+});
+
+lineTest("output with nothing in the line does not ask the page anything", function (world, line) {
+  world.screen = null;
+  Object.defineProperty(world, "readiness", {
+    get: () => assert.fail("asked for the readiness"),
+  });
+  line.changed();
+  assert.deepStrictEqual(world.take(), []);
 });
 
 lineTest("a label late but in time", function (world, line, clock) {
@@ -1157,6 +1262,42 @@ for (const [name, interrupt] of Object.entries(INTERRUPTIONS)) {
     assert.deepStrictEqual(world.take(), ["upload a", "paste a", "taken a", ...DONE]);
   });
 }
+
+lineTest("an interruption while reading for the first image gives the readings a new second", function (world, line, clock) {
+  line.pasteImages([A]);
+  world.ready("wait");
+  line.interrupted();
+  clock.advance(1500);
+  world.type("x");
+  world.ready("ready");
+  clock.advance(50);
+  world.type("y");
+  clock.advance(149);
+  assert.deepStrictEqual(world.take(), [SENDING]);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), ["upload a"]);
+});
+
+lineTest("an interruption while reading for the first image, and a screen never readable again", function (world, line, clock) {
+  line.pasteImages([A]);
+  clock.advance(50);
+  world.ready("wait");
+  line.interrupted();
+  clock.advance(9949);
+  assert.deepStrictEqual(world.take(), [SENDING]);
+  clock.advance(1);
+  assert.deepStrictEqual(world.take(), [...stopped("a", SENTENCES.noPrompt), "idle"]);
+});
+
+lineTest("interruptions that go on do not keep the line reading", function (world, line, clock) {
+  line.pasteImages([A]);
+  for (let i = 0; i < 160; i++) {
+    world.type("x");
+    if (i % 4 === 0) line.interrupted();
+    clock.advance(75);
+  }
+  assert.deepStrictEqual(world.take(), [SENDING, ...stopped("a", SENTENCES.noPrompt), "idle"]);
+});
 
 lineTest("an interruption while the second look is repeated", function (world, line, clock) {
   world.send([A], "look");

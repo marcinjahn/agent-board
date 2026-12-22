@@ -79,6 +79,7 @@ function setup(options) {
       return state.sendOk;
     },
   };
+  if (options.mayHaveSettled) page.mayHaveSettled = options.mayHaveSettled;
   const follower = new Follower(page, {
     visible: options.visible === undefined ? true : options.visible,
     focused: options.focused === undefined ? true : options.focused,
@@ -1143,6 +1144,94 @@ test("a page is not settled before its connection has caught up and its first re
   assert.strictEqual(t.follower.isSettled(), true);
 });
 
+test("a page is not settled while it catches up again on the same connection", function () {
+  const t = settled();
+  t.follower.resetApplied();
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.follower.responderApplied(true);
+  t.clock.advance(SETTLE_MS);
+  assert.strictEqual(t.follower.isSettled(), true);
+});
+
+/* A settled page and what isSettled() said, and how many frames were sent, at each call of
+   mayHaveSettled() since. */
+function settledAndTold() {
+  const told = [];
+  const t = setup({
+    current: SIZE,
+    mayHaveSettled: () => told.push([t.follower.isSettled(), t.sent.length]),
+  });
+  catchUp(t, true);
+  told.length = 0;
+  t.sent.length = 0;
+  t.told = told;
+  return t;
+}
+
+test("the page is told once a changed room has settled", function () {
+  const t = settledAndTold();
+  t.follower.roomChanged();
+  t.clock.advance(SETTLE_MS - 1);
+  assert.deepStrictEqual(t.told, []);
+  t.clock.advance(1);
+  assert.deepStrictEqual(t.told.pop(), [true, t.sent.length]);
+});
+
+test("the page is told once a lost focus has been waited out, after the size is given back", function () {
+  const t = settledAndTold();
+  t.follower.focused(false);
+  t.clock.advance(BLUR_MS);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+  assert.deepStrictEqual(t.told, [[true, 1]]);
+});
+
+test("the page is told when the focus comes back before the wait is over", function () {
+  const t = settledAndTold();
+  t.follower.focused(false);
+  t.follower.focused(true);
+  assert.deepStrictEqual(t.told.pop(), [true, 0]);
+});
+
+test("the page is told that a held focus has ended only after the request it leads to", function () {
+  const held = settledAndTold();
+  held.follower.focused(false);
+  held.clock.advance(BLUR_MS);
+  held.told.length = 0;
+  held.follower.focused(true);
+  held.clock.advance(FOCUS_HOLD_MS);
+  assert.deepStrictEqual(held.told, [[false, 2]]);
+
+  const used = settledAndTold();
+  used.follower.focused(false);
+  used.clock.advance(BLUR_MS);
+  used.told.length = 0;
+  used.follower.focused(true);
+  used.follower.used();
+  assert.deepStrictEqual(used.told, [[false, 2]]);
+});
+
+test("the page is told when a held focus is lost again", function () {
+  const t = settledAndTold();
+  t.follower.focused(false);
+  t.clock.advance(BLUR_MS);
+  t.follower.focused(true);
+  t.told.length = 0;
+  t.follower.focused(false);
+  assert.deepStrictEqual(t.told, [[true, 1]]);
+});
+
+test("the page is told when an adjustment ends or is cut", function () {
+  const ended = settledAndTold();
+  ended.follower.adjustmentStarted();
+  ended.follower.adjustmentEnded(false);
+  assert.deepStrictEqual(ended.told, [[true, 0]]);
+
+  const cut = settledAndTold();
+  cut.follower.adjustmentStarted();
+  cut.follower.adjustmentCut();
+  assert.deepStrictEqual(cut.told, [[true, 0]]);
+});
+
 test("a disconnected or closed page is not settled", function () {
   const lost = settled();
   lost.follower.disconnected();
@@ -1196,6 +1285,32 @@ test("a responder is settled only once the terminal has the size its room holds"
   t.state.current = OTHER_SIZE;
   assert.strictEqual(t.follower.isSettled(), true);
   t.state.measure = null;
+  assert.strictEqual(t.follower.isSettled(), true);
+});
+
+test("the size a responder asked for is the answer to its request", function () {
+  const t = settled();
+  t.state.measure = OTHER_SIZE;
+  t.follower.roomChanged();
+  t.clock.advance(SETTLE_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+  t.follower.sizeApplied();
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.state.current = OTHER_SIZE;
+  t.follower.sizeApplied();
+  assert.strictEqual(t.follower.isSettled(), true);
+});
+
+test("a size does not answer the request of a page that is not the responder", function () {
+  const t = settled();
+  t.follower.responderApplied(false);
+  t.state.current = OTHER_SIZE;
+  t.follower.used();
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+  t.state.current = SIZE;
+  t.follower.sizeApplied();
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.follower.responderApplied(true);
   assert.strictEqual(t.follower.isSettled(), true);
 });
 

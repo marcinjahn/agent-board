@@ -102,9 +102,11 @@
   }
 
   /* `page.measure()` is the size the page's room holds, or null; `page.current()` the size the
-     terminal has now; `page.send(frame)` sends a frame and says whether it was sent. The first
-     request after a catch-up waits until the room has not changed for settleMs, so a page whose
-     layout is still moving asks for the size once. */
+     terminal has now; `page.send(frame)` sends a frame and says whether it was sent.
+     `page.mayHaveSettled()`, which may be left out, is called after a timer, an adjustment or a wait
+     that kept isSettled() from being true has ended. The first request after a catch-up waits until
+     the room has not changed for settleMs, so a page whose layout is still moving asks for the size
+     once. */
   function Follower(page, options) {
     options = options || {};
     this.page = page;
@@ -152,16 +154,22 @@
 
   /* Whether the terminal has the size it is going to keep unless the user or another page does
      something: nothing is pending that may ask for a size or give it up, and no request is
-     unanswered. The answer to a request comes before the size itself, so a responder is settled only
-     once the terminal has the size its room holds. */
+     unanswered. The answer that makes a page the responder comes before the size itself, so a
+     responder is settled only once the terminal has the size its room holds. */
   Follower.prototype.isSettled = function () {
-    if (this.closed || !this.isConnected || !this.caughtUp) return false;
+    if (this.closed || !this.isConnected || !this.caughtUp || this.catchingUp) return false;
     if (this.settleTimer !== null || this.firstRequestPending) return false;
     if (this.holdTimer !== null || this.blurTimer !== null) return false;
     if (this.adjusting || this.asked) return false;
     if (!this.isResponder) return true;
     var size = this.page.measure();
     return !size || sameSize(size, this.page.current());
+  };
+
+  /* Called last in whatever ends something isSettled() waits for, once any request that follows
+     from it has been made. */
+  Follower.prototype.mayHaveSettled = function () {
+    if (this.page.mayHaveSettled) this.page.mayHaveSettled();
   };
 
   Follower.prototype.connected = function () {
@@ -205,6 +213,13 @@
     this.startSettle();
   };
 
+  /* The terminal has taken a size the session sent. A page that was the responder already when it
+     asked gets no other answer. */
+  Follower.prototype.sizeApplied = function () {
+    if (this.closed || !this.isResponder || !this.asked) return;
+    if (sameSize(this.asked, this.page.current())) this.asked = null;
+  };
+
   Follower.prototype.visible = function (isVisible) {
     if (this.closed) return;
     var wasShown = isVisible && !this.isVisible;
@@ -213,6 +228,7 @@
     if (wasShown) this.startShown();
     else if (!isVisible) this.cancelShown();
     this.changed(wasActive);
+    this.mayHaveSettled();
   };
 
   /* A loss of focus is waited out for blurMs: a short one (a menu, a dialog, a click into another
@@ -232,25 +248,30 @@
         var wasActive = this.active();
         this.hasFocus = true;
         this.changed(wasActive);
+        this.mayHaveSettled();
         return;
       }
+      if (this.hasFocus) this.mayHaveSettled();
       if (this.hasFocus || this.holdTimer !== null) return;
       this.holdTimer = this.setTimer(function () {
         self.holdTimer = null;
         var wasActive = self.active();
         self.hasFocus = true;
         self.changed(wasActive);
+        self.mayHaveSettled();
       }, this.focusHoldMs);
       return;
     }
     this.cancelHold();
     this.cancelShown();
+    if (!this.hasFocus) this.mayHaveSettled();
     if (!this.hasFocus || this.blurTimer !== null) return;
     this.blurTimer = this.setTimer(function () {
       self.blurTimer = null;
       var wasActive = self.active();
       self.hasFocus = false;
       self.changed(wasActive);
+      self.mayHaveSettled();
     }, this.blurMs);
   };
 
@@ -267,6 +288,7 @@
     this.cancelHold();
     this.hasFocus = true;
     if (this.active()) this.take();
+    this.mayHaveSettled();
   };
 
   /* An adjustment is one drag of the divider, one run of its key presses or one reset. No size is
@@ -282,6 +304,7 @@
     var due = widthChanged || this.requestHeldBack;
     this.stopAdjusting();
     if (due && this.active()) this.take();
+    this.mayHaveSettled();
   };
 
   /* The end of an adjustment because the divider goes. The room is about to be another one, so a
@@ -290,7 +313,10 @@
     if (!this.adjusting) return;
     var due = this.requestHeldBack;
     this.stopAdjusting();
-    if (!due) return;
+    if (!due) {
+      this.mayHaveSettled();
+      return;
+    }
     this.firstRequestPending = true;
     this.startSettle();
   };
@@ -329,6 +355,7 @@
       var first = self.firstRequestPending;
       self.firstRequestPending = false;
       if (self.active() && (first || self.isResponder)) self.take();
+      self.mayHaveSettled();
     }, this.settleMs);
   };
 

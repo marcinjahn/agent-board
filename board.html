@@ -1727,6 +1727,9 @@
       { label: "Enter", name: "Enter", key: "Enter", code: "Enter", keyCode: 13 },
       { label: "Ctrl-C", name: "Control-C", key: "c", code: "KeyC", keyCode: 67, ctrlKey: true },
     ];
+    var ENTER = KEYS.find(function (spec) {
+      return spec.key === "Enter";
+    });
     var SETTLE_MS = POLL_MS + 1000;
 
     var S = {
@@ -1746,6 +1749,7 @@
       pendingHeld: false, // the room the row of pending images takes must not change
       pendingPlacement: null, // what PageLayout.pendingRow() returned last
       pickerStale: false, // the open file chooser belongs to a session no longer shown
+      statusUnderWay: false, // the image status is about work that still goes on
       shownCount: 0,
       shownNotify: "",
       notifyAsking: false,
@@ -3748,6 +3752,8 @@
         silenceTimer: 0,
         queue: null,
         size: null,
+        line: null, // the ImageAttach.ImageLine of a session that takes images
+        pastingPath: false, // the line's own paste is on its way through the emulator
       };
       t.term.open(scaled);
       /* The chord that leaves the terminal reaches xterm.js for every event type of the key; none of
@@ -3773,32 +3779,49 @@
             sendTerminal(t, JSON.stringify(frame));
             return true;
           },
+          mayHaveSettled: function () {
+            if (t.line) t.line.changed();
+          },
         },
         { visible: !document.hidden, focused: document.hasFocus() },
       );
       /* A size change made by someone else only rescales the terminal: it is not the page's own
          room changing, so it never reaches the follower. */
       t.queue = new TerminalQueue(t.term, {
+        output: function () {
+          if (t.line) t.line.changed();
+        },
         size: function () {
+          t.size.sizeApplied();
           rescaleTerminal(t);
+          if (t.line) t.line.changed();
         },
         reset: function () {
           t.size.resetApplied();
+          if (t.line) t.line.interrupted();
         },
         responder: function (isResponder) {
           t.responder = isResponder;
           t.size.responderApplied(isResponder);
+          if (t.line) t.line.changed();
         },
       });
+      var session = sessionOf(sid);
+      if (S.images && session && session.images === true) t.line = openImageLine(t);
       answerQueriesOnlyAsResponder(t);
       t.term.onRender(function () {
         if (t.cut) placeTerminal(t);
       });
+      t.term.onResize(function () {
+        if (t.line) t.line.interrupted();
+      });
       t.term.onData(function (text) {
-        sendTerminal(t, new TextEncoder().encode(text));
+        var data = new TextEncoder().encode(text);
+        if (t.pastingPath || ImageAttach.isReport(text)) sendTerminal(t, data);
+        else sendInput(t, data);
       });
       t.term.onBinary(function (text) {
-        sendTerminal(
+        sendInput(
           t,
           Uint8Array.from(text, function (c) {
             return c.charCodeAt(0) & 0xff;
@@ -3815,6 +3838,7 @@
       var t = S.terminal;
       if (!t) return;
       S.terminal = null;
+      closeImageLine(t);
       /* The same session host is behind the new sid, and its new connection takes the size within
          the host's wait for a new owner: dropped first, the socket gives nothing back. */
       if (keepSize) dropTerminalSocket(t);
@@ -3931,6 +3955,7 @@
       t.responder = false;
       t.size.disconnected();
       t.queue.drop();
+      if (t.line) t.line.interrupted();
       if (!socket) return;
       socket.onopen = socket.onmessage = socket.onclose = null;
       socket.close();
@@ -3987,8 +4012,14 @@
     /* ---------- message box and key row ---------- */
 
     /* One line, unless S.parts lets it grow: while it has the focus or holds text, or with the
-       focus only. In the compact view it grows only as far as the terminal keeps its fewest rows. */
+       focus only. In the compact view it grows only as far as the terminal keeps its fewest rows.
+       While images go into the prompt it keeps its height, as the row of pending images does, unless
+       the viewport changes: a changed room resizes the session, which ends the wait for a label. */
     function sizeMessageBox() {
+      if (S.pendingHeld && placedInThisViewport()) {
+        placePendingImages();
+        return;
+      }
       var field = $("message-text");
       var grows = S.parts.messageGrows;
       var focused = document.activeElement === field;
@@ -4033,10 +4064,24 @@
     function sendMessage() {
       var t = S.terminal;
       var field = $("message-text");
-      if (!t || !t.connected || field.value === "") return;
-      sendTerminal(t, JSON.stringify({ type: "message", text: field.value }));
+      if (!t || !t.connected || S.sending) return;
+      var images = t.line ? S.pending.list() : [];
+      if (field.value === "" && !images.length) return;
+      clearFinishedStatus();
+      if (images.length || (t.line && t.line.isBusy())) {
+        S.sending = true;
+        holdPendingImages(true);
+        enableControlInputs(true);
+        t.line.send(images, field.value);
+        return;
+      }
+      sendText(t, field.value);
       field.value = "";
       growMessageBox();
+    }
+
+    function sendText(t, text) {
+      sendInput(t, JSON.stringify({ type: "message", text: text }));
     }
 
     /* xterm.js's legacy key encoder reads keyCode and which, which the KeyboardEvent constructor
@@ -4114,6 +4159,12 @@
       if (t.connected) t.socket.send(data);
     }
 
+    /* For everything that can change the session's prompt, except the path of an image. */
+    function sendInput(t, data) {
+      sendTerminal(t, data);
+      if (t.line) t.line.wrote();
+    }
+
     /* ---------- images ---------- */
 
     function buildImageControls() {
@@ -4171,7 +4222,106 @@
       $("image-field").accept = S.images ? S.images.types.join(",") : "";
     }
 
+    /* The line in which images and the message sent with them go into the prompt of `t`. */
+    function openImageLine(t) {
+      return new ImageAttach.ImageLine(
+        {
+          readiness: function () {
+            if (!t.connected || !t.queue.isIdle() || !t.size.isSettled()) return "wait";
+            return t.term.modes.bracketedPasteMode ? "ready" : "noPaste";
+          },
+          read: function () {
+            return ImageAttach.readPrompt(t.term.buffer.active);
+          },
+          upload: function (entry, done) {
+            S.pending.sending(entry.id);
+            renderPendingImages();
+            uploadImage(t.sid, entry.image, done);
+          },
+          paste: function (path) {
+            t.pastingPath = true;
+            try {
+              t.term.paste(path);
+            } finally {
+              t.pastingPath = false;
+            }
+          },
+          sendMessage: function (text) {
+            sendText(t, text);
+          },
+          pressEnter: function () {
+            pressKey(t, ENTER);
+          },
+          taken: function (entry) {
+            var removed = S.pending.remove(entry.id);
+            renderPendingImages();
+            return removed;
+          },
+          kept: function (entries, reason) {
+            S.pending.keep(entries, reason);
+            renderPendingImages();
+          },
+          status: showImageStatus,
+          ended: function (sent) {
+            S.sending = false;
+            enableControlInputs(t.connected);
+            /* Read-only since the Send began, so it holds just what was sent. */
+            if (sent) $("message-text").value = "";
+          },
+          idle: function () {
+            holdPendingImages(false);
+          },
+        },
+        {
+          now: function () {
+            return performance.now();
+          },
+          setTimeout: function (callback, ms) {
+            return setTimeout(callback, ms);
+          },
+          clearTimeout: function (timer) {
+            clearTimeout(timer);
+          },
+        },
+      );
+    }
+
+    /* The images on their way become pending ones; showControl() drops those if another session is
+       shown. */
+    function closeImageLine(t) {
+      if (!t.line) return;
+      S.pending.keep(t.line.drop());
+      t.line = null;
+      S.sending = false;
+      if (S.statusUnderWay) showImageStatus(null);
+      renderPendingImages();
+      holdPendingImages(false);
+    }
+
+    /* Calls `done(refusal)` or `done(null, path)`. */
+    function uploadImage(sid, image, done) {
+      var reader = new FileReader();
+      reader.onerror = function () {
+        done(ImageAttach.SENTENCES.unreadable);
+      };
+      reader.onload = function () {
+        var data = reader.result.slice(reader.result.indexOf(",") + 1);
+        sendForReply(sessionPath(sid) + "/images", { data: data }).then(
+          function (reply) {
+            var path = reply.ok && str(reply.body && reply.body.path);
+            if (path) done(null, path);
+            else done(str(reply.body && reply.body.error) || "HTTP " + reply.status);
+          },
+          function () {
+            done("Could not reach the board. Try again.");
+          },
+        );
+      };
+      reader.readAsDataURL(image);
+    }
+
     function giveImages(files) {
+      clearFinishedStatus();
       if (S.pending.add(files).length) showImageStatus(ImageAttach.SENTENCES.tooMany);
       renderPendingImages();
     }
@@ -4179,9 +4329,14 @@
     /* Null clears the status line. A sentence about work still under way cannot be closed. */
     function showImageStatus(sentence, underWay) {
       var line = $("image-status");
+      S.statusUnderWay = !!sentence && !!underWay;
       line.classList.toggle("shown", !!sentence);
       line.querySelector("span").textContent = sentence || "";
-      line.querySelector("button").hidden = !sentence || !!underWay;
+      line.querySelector("button").hidden = !sentence || S.statusUnderWay;
+    }
+
+    function clearFinishedStatus() {
+      if (!S.statusUnderWay) showImageStatus(null);
     }
 
     /* Updated in place by the entries' ids, so that nothing under a finger or the focus is
@@ -4255,10 +4410,21 @@
       placePendingImages();
     }
 
-    /* While held, the room the row takes stays as it is, even once it is empty. */
+    /* While held, the room the row and the message box take stays as it is, even once they are
+       empty. */
     function holdPendingImages(held) {
       S.pendingHeld = held;
-      if (!held) rescaleTerminalSoon();
+      if (!held) growMessageBox();
+    }
+
+    function visibleHeight() {
+      return window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    }
+
+    /* Whether the row was last placed in the viewport as it is now. */
+    function placedInThisViewport() {
+      var placed = S.pendingPlacement;
+      return !!placed && placed.width === window.innerWidth && placed.height === visibleHeight();
     }
 
     /* Shows the row where PageLayout.pendingRow() says. In the compact view the message box must
@@ -4276,7 +4442,7 @@
         held: S.pendingHeld,
         compact: S.compact,
         width: window.innerWidth,
-        height: viewport ? viewport.height : window.innerHeight,
+        height: visibleHeight(),
         above:
           frame.getBoundingClientRect().top -
           (viewport ? viewport.offsetTop : 0) +
@@ -7000,8 +7166,9 @@
     ["pointerdown", "keydown"].forEach(function (type) {
       $("control-live").addEventListener(
         type,
-        function () {
-          if (S.terminal) S.terminal.size.used();
+        function (e) {
+          /* A key the page presses itself says nothing about where the user is. */
+          if (S.terminal && e.isTrusted) S.terminal.size.used();
         },
         { capture: true, passive: true },
       );

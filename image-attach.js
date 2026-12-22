@@ -34,6 +34,12 @@
   /* How long two readings may take to agree. */
   var AGREE_WAIT_MS = 1000;
 
+  /* What the emulator sends by itself: its answers to the program's queries (CSI, and DCS and OSC
+     with their end) and its focus reports. With a modifier, F3 has the form of a cursor position in
+     the first row, and counts as the key. */
+  var REPORT =
+    /^\x1b(?:\[(?:[IO]|(?!1;[2-8]R)[?>=]?[\d;]*\$?[cnyRt]|\?\d+u)|[P\]][^]*(?:\x07|\x1b\\))$/;
+
   var SENTENCES = {
     sending: "Sending image\u2026",
     noPrompt:
@@ -156,7 +162,7 @@
   };
 
   /* Keeps the entries whose images the session did not take, however many are pending: the first
-     as failed with `reason`, the others as waiting. */
+     as failed with `reason`, if there is one, the others as waiting. */
   PendingImages.prototype.keep = function (kept, reason) {
     kept.forEach(function (entry, position) {
       var held = this.find(entry.id);
@@ -164,8 +170,9 @@
         held = { id: entry.id, image: entry.image };
         this.entries.push(held);
       }
-      held.state = position === 0 ? "failed" : "waiting";
-      held.reason = position === 0 ? reason : null;
+      var failed = position === 0 && !!reason;
+      held.state = failed ? "failed" : "waiting";
+      held.reason = failed ? reason : null;
     }, this);
     this.entries.sort(function (a, b) {
       return a.id - b.id;
@@ -347,6 +354,12 @@
     );
   }
 
+  /* Whether `data`, which the emulator hands over for the session, is its own report and not the
+     user's input. A report changes nothing in the prompt. */
+  function isReport(data) {
+    return REPORT.test(data);
+  }
+
   /* The line in which everything the page itself writes into one terminal's prompt goes: images, each
      only after the label of the one before, and a Send behind its images. When an image is not taken
      the whole line stops, so a message never goes without its images.
@@ -360,7 +373,8 @@
      - `paste(path)`, `sendMessage(text)` and `pressEnter()`;
      - `taken(image)`: its label has shown; answers whether the image was at the message box;
      - `kept(images, reason)`: these are pending images now, the first failed with the reason;
-     - `status(sentence)`, or null when there is nothing more to say;
+     - `status(sentence, underWay)`, or null when there is nothing more to say; `underWay` when the
+       sentence is about work that goes on;
      - `ended(sent)`: the Send is over;
      - `idle()`: the line has ended. */
   function ImageLine(page, clock) {
@@ -422,12 +436,18 @@
     } else if (phase.name === "upload") {
       this.stop(SENTENCES.noLabel);
     } else if (phase.name === "prompt") {
-      if (phase.path || this.pasted) this.stop(SENTENCES.noLabel);
-      else phase.previous = null;
+      if (phase.path || this.pasted) {
+        this.stop(SENTENCES.noLabel);
+        return;
+      }
+      phase.previous = null;
+      /* Not past the step's limit, or interruptions that go on would keep it reading for ever. */
+      if (this.clock.now() < phase.due) phase.firstAt = null;
     }
   };
 
-  /* The page wrote something to the terminal that is not the line's own, typing included. */
+  /* The page wrote something to the terminal that is not the line's own, typing included, but not
+     what isReport() tells. */
   ImageLine.prototype.wrote = function () {
     if (this.phase && this.phase.name === "label") this.phase.wrote = true;
     if (this.missed) this.missed.searching = false;
@@ -504,7 +524,8 @@
     this.wakeAt(phase.due);
   };
 
-  /* Sets the line's one timer; without `due` there is none. */
+  /* Sets the line's one timer; without `due` there is none. A browser counts whole milliseconds, so
+     its timer can be a fraction of one early, and nothing else may come to look again. */
   ImageLine.prototype.wakeAt = function (due) {
     if (this.timer !== null) this.clock.clearTimeout(this.timer);
     this.timer = null;
@@ -513,7 +534,8 @@
     this.timer = this.clock.setTimeout(
       function () {
         self.timer = null;
-        self.look();
+        if (self.clock.now() < due) self.wakeAt(due);
+        else self.look();
       },
       Math.max(0, due - this.clock.now()),
     );
@@ -525,12 +547,14 @@
       step.image && send ? sendingSentence(send.taken + 1, send.total) : SENTENCES.sending;
     if (sentence === this.progress) return;
     this.progress = sentence;
-    this.page.status(sentence);
+    this.page.status(sentence, true);
   };
 
   /* Reads the screen, if it can be read, and only then judges the time: a timer of a page asleep in
      the background fires late, with the label there. */
   ImageLine.prototype.look = function () {
+    /* The page asks at every output, and finding its readiness can mean measuring its layout. */
+    if (!this.phase && !(this.missed && this.missed.searching)) return;
     var readiness = this.page.readiness();
     var readable = readiness !== "wait";
     if (readable && this.findMissedLabel()) return;
@@ -750,6 +774,7 @@
     readPrompt: readPrompt,
     labelShown: labelShown,
     labelHolds: labelHolds,
+    isReport: isReport,
     SENTENCES: SENTENCES,
     sendingSentence: sendingSentence,
     stoppedSendSentence: stoppedSendSentence,
