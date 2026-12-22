@@ -1657,6 +1657,7 @@
       terminalEnded: null, // the sid whose terminal said it ended
       items: [],
       itemsBy: {},
+      lists: null, // the lists on the page as {sid, el, parts}, see updateLists(); null without any
       writing: {},
       drafts: {},
       editing: {},
@@ -2335,11 +2336,11 @@
       if (!a || !($("app").contains(a) || $("session").contains(a) || a === startButton))
         return null;
       var row = a.closest("[data-item]");
-      return { id: a.id, row: row ? row.id : "" };
+      return { el: a, id: a.id, row: row ? row.id : "" };
     }
 
     function restoreFocus(memo) {
-      if (!memo) return;
+      if (!memo || document.activeElement === memo.el) return;
       var el = memo.id ? $(memo.id) : null;
       if (!el || el.disabled) el = memo.row ? $(memo.row) : null;
       if (el) el.focus({ preventScroll: true });
@@ -2352,7 +2353,7 @@
       );
     }
 
-    /* The strip keeps its scroll across a render. renderPage() empties the page and fills it again
+    /* The strip keeps its scroll across a render. renderPage() may empty the page and fill it again
        with layout reads in between, and that layout has no page scrollbar, so the strip is wider and
        its scroll is clamped to the shorter range. The scroll is put back once the page is whole, and
        the strip moves only to show the tab of a newly selected session. */
@@ -2383,7 +2384,11 @@
           : { decisions: true, control: false, switcher: false };
       S.shown = shown;
       head.replaceChildren();
-      app.replaceChildren();
+      var listed = !!session && !session.unreadable && shown.decisions;
+      if (!listed || !S.lists || S.lists.sid !== session.id) {
+        app.replaceChildren();
+        S.lists = null;
+      }
       head.hidden = !session;
       applyControlParts();
       $("tools").hidden = !session || !shown.decisions;
@@ -2432,8 +2437,12 @@
       }
       if (S.parts.header !== "none")
         append(head, renderHead(session, shown.switcher, S.parts.header));
-      if (shown.decisions) {
-        app.append(h("div", { class: "stack" }, renderLists(session)));
+      if (listed) {
+        if (!S.lists) {
+          S.lists = { sid: session.id, el: h("div", { class: "stack" }), parts: [] };
+          app.append(S.lists.el);
+        }
+        updateLists();
         markCursor();
       }
       restoreFocus(memo);
@@ -2560,11 +2569,13 @@
       else if (box.right > right) nav.scrollLeft += box.right - right;
     }
 
+    function isOpenActionOrDecision(item) {
+      return (item.kind === "action" || item.kind === "decision") && isOpen(item);
+    }
+
     function openActionsAndDecisions(items) {
       return (items || S.items)
-        .filter(function (i) {
-          return (i.kind === "action" || i.kind === "decision") && isOpen(i);
-        })
+        .filter(isOpenActionOrDecision)
         .sort(ItemRules.byOrder);
     }
 
@@ -4077,22 +4088,23 @@
       ];
     }
 
-    function section(id, label, count, list) {
+    /* A section with an empty list. The list's rows, the count and whether a collapsed section is open
+       are written by updateLists(). */
+    function section(id, label, list) {
       return h(
         "section",
         { "aria-labelledby": id },
-        h("h2", { id: id }, label, h("span", { class: "n", text: count })),
+        h("h2", { id: id }, label, h("span", { class: "n" })),
         list,
       );
     }
 
-    /* A list that is closed until the user opens it, which is remembered under `openKey` of the
+    /* A section that is closed until the user opens it, which is remembered under `openKey` of the
        state. A search opens it without that being remembered. */
-    function collapsed(toggleId, label, count, openKey, list) {
+    function collapsed(toggleId, label, openKey, list) {
       return h(
         "details",
         {
-          open: S[openKey] || !!S.query.trim(),
           ontoggle: function (e) {
             if (!S.query.trim()) S[openKey] = e.target.open;
             markCursor();
@@ -4101,15 +4113,108 @@
         h(
           "summary",
           { id: toggleId },
-          h("h2", null, label, h("span", { class: "n", text: count })),
+          h("h2", null, label, h("span", { class: "n" })),
         ),
         list,
       );
     }
 
-    function renderLists(session) {
-      var allQueue = openActionsAndDecisions();
-      var queue = ItemRules.numbered(allQueue, matches);
+    function emptyQueue() {
+      return h(
+        "section",
+        { "aria-labelledby": "h-queue" },
+        h("h2", { id: "h-queue" }, "Needs you"),
+        h("p", { class: "empty", text: "Nothing needs you right now." }),
+      );
+    }
+
+    function noMatch() {
+      return h("p", {
+        class: "empty",
+        text: "No items match “" + S.query.trim() + "”.",
+      });
+    }
+
+    function renderFoot() {
+      return h(
+        "div",
+        { class: "foot" },
+        h(
+          "p",
+          { class: "keys", "aria-label": "Keyboard shortcuts" },
+          keyHint(["/"], "search"),
+          keyHint(["j", "k"], "move"),
+          keyHint(["h", "l"], "switch session"),
+          keyHint(["space"], "check or answer"),
+          keyHint(["enter"], "open link"),
+          S.sideBySide ? keyHint(["i"], "type in the terminal") : null,
+        ),
+        h(
+          "div",
+          { class: "acts" },
+          S.confirmArchive
+            ? [
+                h("button", {
+                  class: "btn quiet",
+                  type: "button",
+                  id: "archive-keep",
+                  text: "Keep",
+                  onclick: function () {
+                    S.confirmArchive = false;
+                    render();
+                  },
+                }),
+                h("button", {
+                  class: "btn quiet danger",
+                  type: "button",
+                  id: "archive-confirm",
+                  text: "Archive this session",
+                  onclick: function () {
+                    var session = currentSession();
+                    if (session) archive(session);
+                  },
+                }),
+              ]
+            : h("button", {
+                class: "btn quiet",
+                type: "button",
+                id: "archive",
+                text: "Archive session",
+                onclick: function () {
+                  S.confirmArchive = true;
+                  render();
+                },
+              }),
+        ),
+      );
+    }
+
+    /* The rows wanted for `entries`, each an item with its number. */
+    function wantedRows(entries, renderEntry) {
+      return entries.map(function (entry) {
+        var item = entry.item;
+        return {
+          key: S.sid + "/" + item.id,
+          mark: ListUpdate.rowMark({
+            item: item,
+            delivery: deliveryShown(item),
+            writing: S.writing[item.id],
+            editing: S.editing[item.id],
+          }),
+          number: entry.n,
+          item: item,
+          build: function () {
+            return renderEntry(entry);
+          },
+        };
+      });
+    }
+
+    /* The parts the Decisions view is to have, from top to bottom. A part is `{ key, mark, build }`
+       like a row; one with a list also has the `rows` wanted in it and, where it can be closed,
+       whether it is to be `open`. */
+    function wantedParts() {
+      var queue = ItemRules.numbered(openActionsAndDecisions(), matches);
       var prs = ItemRules.pullRequests(S.items, matches);
       var allDeploys = S.items.filter(function (i) {
         return i.kind === "deploy" && i.status !== "dropped";
@@ -4136,7 +4241,10 @@
         .filter(function (i) {
           return i.kind === "waiting" && isOpen(i) && matches(i);
         })
-        .sort(ItemRules.byOrder);
+        .sort(ItemRules.byOrder)
+        .map(function (item) {
+          return { item: item, n: "•" };
+        });
       var done = S.items
         .filter(function (i) {
           return (
@@ -4145,151 +4253,156 @@
         })
         .sort(function (a, b) {
           return str(b.resolvedAt).localeCompare(str(a.resolvedAt));
+        })
+        .map(function (item) {
+          return { item: item, n: item.status === "dropped" ? "×" : "✓" };
         });
       var searching = !!S.query.trim();
-      var found =
-        queue.length +
-        prs.toMerge.length +
-        prs.finished.length +
-        deploys.length +
-        deployed.length +
-        waiting.length +
-        done.length;
+      var parts = [];
 
-      return [
-        searching && !found
-          ? h("p", {
-              class: "empty",
-              text: "No items match “" + S.query.trim() + "”.",
-            })
-          : null,
+      function addList(key, entries, renderEntry, build, openKey) {
+        if (!entries.length) return;
+        var part = {
+          key: key,
+          mark: "",
+          rows: wantedRows(entries, renderEntry),
+          build: build,
+        };
+        if (openKey) part.open = S[openKey] || searching;
+        parts.push(part);
+      }
 
-        queue.length
-          ? section(
-              "h-queue",
-              "Needs you",
-              queue.length,
-              h("ol", { class: "list queue" }, queue.map(renderQueueItem)),
-            )
-          : !searching
-            ? h(
-                "section",
-                { "aria-labelledby": "h-queue" },
-                h("h2", { id: "h-queue" }, "Needs you"),
-                h("p", {
-                  class: "empty",
-                  text: "Nothing needs you right now.",
-                }),
-              )
-            : null,
+      addList("queue", queue, renderQueueItem, function () {
+        return section("h-queue", "Needs you", h("ol", { class: "list queue" }));
+      });
+      if (!queue.length && !searching)
+        parts.push({ key: "queue-empty", mark: "", build: emptyQueue });
+      addList("prs", prs.toMerge, renderPr, function () {
+        return section(
+          "h-prs",
+          "Pull requests, in merge order",
+          h("ol", { class: "list track" }),
+        );
+      });
+      addList(
+        "prs-finished",
+        prs.finished,
+        renderPr,
+        function () {
+          return collapsed(
+            "finished-prs-toggle",
+            "Merged and closed",
+            "finishedPrsOpen",
+            h("ul", { class: "list track" }),
+          );
+        },
+        "finishedPrsOpen",
+      );
+      addList("deploys", deploys, renderDeploy, function () {
+        return section("h-deploys", "Deployments", h("ol", { class: "list track" }));
+      });
+      addList("waiting", waiting, renderWaiting, function () {
+        return section("h-wait", "Waiting on others", h("ul", { class: "list track" }));
+      });
+      addList("deployed", deployed, renderDeploy, function () {
+        return section("h-deployed", "Deployed", h("ul", { class: "list track" }));
+      });
+      addList(
+        "done",
+        done,
+        renderDone,
+        function () {
+          return collapsed(
+            "done-toggle",
+            "Done",
+            "doneOpen",
+            h("ul", { class: "list track" }),
+          );
+        },
+        "doneOpen",
+      );
+      if (searching && !parts.length)
+        parts.push({ key: "no-match", mark: S.query.trim(), build: noMatch });
+      parts.push({
+        key: "foot",
+        mark: JSON.stringify([S.sideBySide, S.confirmArchive]),
+        build: renderFoot,
+      });
+      return parts;
+    }
 
-        prs.toMerge.length
-          ? section(
-              "h-prs",
-              "Pull requests, in merge order",
-              prs.toMerge.length,
-              h("ol", { class: "list track" }, prs.toMerge.map(renderPr)),
-            )
-          : null,
+    /* Turns the children of `parent`, recorded in `drawn`, into the `wanted` ones. A child that stays
+       as it is keeps its element and is not touched. Gives the new record and the steps taken. */
+    function updateChildren(parent, drawn, wanted) {
+      var children = Object.create(null);
+      var goal = Object.create(null);
+      drawn.forEach(function (child) {
+        children[child.key] = child;
+      });
+      wanted.forEach(function (child) {
+        goal[child.key] = child;
+      });
+      var steps = ListUpdate.steps(drawn, wanted);
+      steps.forEach(function (step) {
+        var old = children[step.key];
+        if (step.type === "remove") {
+          old.el.remove();
+          return;
+        }
+        if (step.type !== "move") {
+          var next = goal[step.key];
+          children[step.key] = {
+            key: next.key,
+            mark: next.mark,
+            item: next.item,
+            el: next.build(),
+            rows: [],
+          };
+        }
+        var el = children[step.key].el;
+        if (step.type === "replace") old.el.replaceWith(el);
+        else parent.insertBefore(el, step.before === null ? null : children[step.before].el);
+      });
+      return {
+        steps: steps,
+        drawn: wanted.map(function (child) {
+          return children[child.key];
+        }),
+      };
+    }
 
-        prs.finished.length
-          ? collapsed(
-              "finished-prs-toggle",
-              "Merged and closed",
-              prs.finished.length,
-              "finishedPrsOpen",
-              h("ul", { class: "list track" }, prs.finished.map(renderPr)),
-            )
-          : null,
+    /* Brings the lists on the page up to date; nothing else puts a part or a row there or takes one
+       off. Gives the steps it applied to rows. */
+    function updateLists() {
+      var before = S.lists.parts;
+      var wanted = wantedParts();
+      var parts = updateChildren(S.lists.el, before, wanted).drawn;
+      S.lists.parts = parts;
 
-        deploys.length
-          ? section(
-              "h-deploys",
-              "Deployments",
-              deploys.length,
-              h("ol", { class: "list track" }, deploys.map(renderDeploy)),
-            )
-          : null,
+      var steps = [];
+      before.forEach(function (part) {
+        if (parts.indexOf(part) < 0) steps = steps.concat(ListUpdate.steps(part.rows, []));
+      });
+      wanted.forEach(function (want, index) {
+        if (!want.rows) return;
+        var part = parts[index];
+        var update = updateChildren(part.el.querySelector(".list"), part.rows, want.rows);
+        part.rows = update.drawn;
+        steps = steps.concat(update.steps);
+      });
 
-        waiting.length
-          ? section(
-              "h-wait",
-              "Waiting on others",
-              waiting.length,
-              h("ul", { class: "list track" }, waiting.map(renderWaiting)),
-            )
-          : null,
-
-        deployed.length
-          ? section(
-              "h-deployed",
-              "Deployed",
-              deployed.length,
-              h("ul", { class: "list track" }, deployed.map(renderDeploy)),
-            )
-          : null,
-
-        done.length
-          ? collapsed(
-              "done-toggle",
-              "Done",
-              done.length,
-              "doneOpen",
-              h("ul", { class: "list track" }, done.map(renderDone)),
-            )
-          : null,
-
-        h(
-          "div",
-          { class: "foot" },
-          h(
-            "p",
-            { class: "keys", "aria-label": "Keyboard shortcuts" },
-            keyHint(["/"], "search"),
-            keyHint(["j", "k"], "move"),
-            keyHint(["h", "l"], "switch session"),
-            keyHint(["space"], "check or answer"),
-            keyHint(["enter"], "open link"),
-            S.sideBySide ? keyHint(["i"], "type in the terminal") : null,
-          ),
-          h(
-            "div",
-            { class: "acts" },
-            S.confirmArchive
-              ? [
-                  h("button", {
-                    class: "btn quiet",
-                    type: "button",
-                    id: "archive-keep",
-                    text: "Keep",
-                    onclick: function () {
-                      S.confirmArchive = false;
-                      render();
-                    },
-                  }),
-                  h("button", {
-                    class: "btn quiet danger",
-                    type: "button",
-                    id: "archive-confirm",
-                    text: "Archive this session",
-                    onclick: function () {
-                      archive(session);
-                    },
-                  }),
-                ]
-              : h("button", {
-                  class: "btn quiet",
-                  type: "button",
-                  id: "archive",
-                  text: "Archive session",
-                  onclick: function () {
-                    S.confirmArchive = true;
-                    render();
-                  },
-                }),
-          ),
-        ),
-      ];
+      wanted.forEach(function (want, index) {
+        if (!want.rows) return;
+        var part = parts[index];
+        writeText(part.el.querySelector(".n"), want.rows.length);
+        if ("open" in want && part.el.open !== want.open) part.el.open = want.open;
+        part.rows.forEach(function (row, at) {
+          writeNumber(row.el, want.rows[at].number);
+          writeCopyLabels(row.item);
+          row.el.querySelectorAll("[data-ts]").forEach(writeTimeLabel);
+        });
+      });
+      return steps;
     }
 
     function keyHint(keys, label) {
@@ -4321,20 +4434,32 @@
       var text = el.classList.contains("ago")
         ? agoLabel(iso, el.hasAttribute("data-stale"))
         : ago(iso);
-      if (el.textContent !== text) el.textContent = text;
+      writeText(el, text);
+    }
+
+    function writeText(el, text) {
+      if (el.textContent !== String(text)) el.textContent = text;
     }
 
     function writeNumber(rowEl, number) {
-      var el = rowEl.querySelector(".ord");
-      if (el.textContent !== String(number)) el.textContent = number;
+      writeText(rowEl.querySelector(".ord"), number);
     }
 
     function writeCopyLabel(button, control) {
       var label = ItemRules.copyLabel(S.copied, control);
-      var text = button.querySelector(".idc-text") || button;
-      if (text.textContent !== label.text) text.textContent = label.text;
+      writeText(button.querySelector(".idc-text") || button, label.text);
       if (label.name && button.getAttribute("aria-label") !== label.name)
         button.setAttribute("aria-label", label.name);
+    }
+
+    /* `item` is the one the row was built from, so that the labels fit what the row shows. */
+    function writeCopyLabels(item) {
+      [ItemRules.idControl(item), agentControlOf(item)]
+        .concat(ItemRules.blockControls(item))
+        .forEach(function (control) {
+          var button = $(control.key);
+          if (button) writeCopyLabel(button, control);
+        });
     }
 
     /* One list entry. Rows are the stops of the keyboard cursor. */
@@ -4463,16 +4588,22 @@
       });
     }
 
-    /* What becomes of input the user handed back on an open item, from how far the server got
-       in delivering it. */
-    function deliveryHint(item, given) {
-      var hint = deliveryState(item);
+    function deliveryHint(delivery, given) {
       return h("span", {
-        class: "hint " + hint[0],
-        text: given + " " + hint[1],
+        class: "hint " + delivery[0],
+        text: given + " " + delivery[1],
       });
     }
 
+    /* The delivery state the item's row shows, or null where it shows none. */
+    function deliveryShown(item) {
+      return isOpenActionOrDecision(item) && handedBack(item) && !S.editing[item.id]
+        ? deliveryState(item)
+        : null;
+    }
+
+    /* What becomes of input the user handed back on an open item, from how far the server got
+       in delivering it. */
     function deliveryState(item) {
       var session = currentSession();
       if (!item.pending) return ["", "Claude has seen it."];
@@ -4508,8 +4639,9 @@
       var item = entry.item;
       var busy = !!S.writing[item.id];
       var u = user(item);
+      var delivery = deliveryShown(item);
       if (item.kind === "decision")
-        return row(item, entry.n, null, renderDecision(item, u, busy));
+        return row(item, entry.n, null, renderDecision(item, delivery, busy));
       return row(
         item,
         entry.n,
@@ -4536,10 +4668,10 @@
           claudeNote(item),
           agentNote(u),
           commandBlockElements(item),
-          u.done
+          delivery
             ? [
                 deliveryHint(
-                  item,
+                  delivery,
                   u.by === "agent" ? "Marked done by an agent." : "Marked done.",
                 ),
                 idButton(item),
@@ -4549,8 +4681,7 @@
       );
     }
 
-    function renderDecision(item, u, busy) {
-      var answered = str(u.answer) && !S.editing[item.id];
+    function renderDecision(item, delivery, busy) {
       var body = h(
         "div",
         { class: "body" },
@@ -4564,18 +4695,18 @@
         claudeNote(item),
         commandBlockElements(item),
       );
-      if (answered) {
+      if (delivery) {
         append(body, [
           h(
             "div",
             { class: "picked" },
             h("b", { text: "Your answer: " }),
-            str(u.answer),
+            str(user(item).answer),
           ),
           h(
             "div",
             { class: "row" },
-            deliveryHint(item, "Saved."),
+            deliveryHint(delivery, "Saved."),
             h("button", {
               class: "btn quiet",
               type: "button",
@@ -4611,9 +4742,8 @@
                     disabled: busy,
                     onclick: function (e) {
                       var current = itemAt(e.currentTarget);
-                      var chosen =
-                        current && ItemRules.options(current)[index];
-                      if (chosen) saveAnswer(current, chosen.label);
+                      if (current && ItemRules.hasOption(current, index, option))
+                        saveAnswer(current, option.label);
                     },
                   },
                   h("span", { class: "lab", text: option.label }),
@@ -4810,10 +4940,11 @@
       );
     }
 
-    function renderWaiting(item) {
+    function renderWaiting(entry) {
+      var item = entry.item;
       return row(
         item,
-        "•",
+        entry.n,
         null,
         h(
           "div",
@@ -4826,11 +4957,12 @@
       );
     }
 
-    function renderDone(item) {
+    function renderDone(entry) {
+      var item = entry.item;
       var u = user(item);
       return row(
         item,
-        item.status === "dropped" ? "×" : "✓",
+        entry.n,
         "gone",
         h(
           "div",
@@ -4864,8 +4996,10 @@
       var current = list.filter(function (el) {
         return el.getAttribute("data-item") === S.cursor;
       })[0];
-      list.forEach(function (el) {
-        el.tabIndex = el === (current || list[0]) ? 0 : -1;
+      var stop = current || list[0];
+      $("app").querySelectorAll("[data-item]").forEach(function (el) {
+        var tabIndex = el === stop ? 0 : -1;
+        if (el.tabIndex !== tabIndex) el.tabIndex = tabIndex;
       });
     }
 

@@ -122,6 +122,12 @@
     });
   }
 
+  /* Whether the item still has this `option` at this place, as the user was shown it. */
+  function hasOption(item, index, option) {
+    var now = options(item)[index];
+    return !!now && now.label === option.label && now.detail === option.detail;
+  }
+
   /* A copy control is its button id (`key`), what it copies (`text`), and what its button reads
      and is named while it is not the one copied last (`idle`; a null name leaves the button to be
      named by its text). */
@@ -217,6 +223,7 @@
     commandBlocks: commandBlocks,
     shownBlocks: shownBlocks,
     options: options,
+    hasOption: hasOption,
     idControl: idControl,
     blockControls: blockControls,
     agentControl: agentControl,

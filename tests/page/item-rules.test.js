@@ -14,6 +14,7 @@ const {
   isCopied,
   copyLabel,
   options,
+  hasOption,
   searchText,
   freeText,
   isFinishedPr,
@@ -201,6 +202,17 @@ test("a copy control reads Copied only while it is the one copied last", () => {
     assert.deepStrictEqual(copyLabel("other", control), idle);
     assert.deepStrictEqual(copyLabel(control.key, control), done);
   }
+});
+
+test("an item has an option only at its place and as it was shown", () => {
+  const item = { options: [{ label: "Yes", detail: "Now" }, { label: "No" }] };
+  const [yes, no] = options(item);
+  assert.ok(hasOption(item, 0, yes));
+  assert.ok(hasOption(item, 1, no));
+  assert.ok(!hasOption(item, 1, yes));
+  assert.ok(!hasOption(item, 2, no));
+  assert.ok(!hasOption({ options: [{ label: "Yes", detail: "Later" }] }, 0, yes));
+  assert.ok(!hasOption({}, 0, yes));
 });
 
 test("options keep their places, whatever is stored", () => {
