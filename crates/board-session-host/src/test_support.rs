@@ -24,6 +24,14 @@ pub struct Fixture {
 impl Fixture {
     pub fn new() -> Self {
         let runtime_dir = tempfile::tempdir().unwrap();
+        // Tests remove files from this directory, so it must be a temporary one.
+        assert!(
+            runtime_dir
+                .path()
+                .canonicalize()
+                .unwrap()
+                .starts_with(std::env::temp_dir().canonicalize().unwrap())
+        );
         let root = runtime_dir.path().as_os_str().to_owned();
         let dir = SocketDirectory::from_lookup(|variable| {
             (variable == RUNTIME_DIR_VARIABLE).then(|| root.clone())

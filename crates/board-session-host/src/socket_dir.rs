@@ -12,15 +12,17 @@ use board_core::config::control_socket_directory;
 use tokio::net::UnixStream;
 
 mod claim;
+mod files;
 mod naming;
 
 pub use board_core::config::RUNTIME_DIR_VARIABLE;
 pub use claim::{ClaimError, NameClaim};
+pub use files::{HostFile, HostFileKind};
 pub use naming::SessionNaming;
 
 const SOCKET_EXTENSION: &str = "sock";
 const LOCK_EXTENSION: &str = "lock";
-const ERROR_EXTENSION: &str = "error";
+pub(crate) const ERROR_EXTENSION: &str = "error";
 const DIRECTORY_MODE: u32 = 0o700;
 
 /// The directory that holds the control sockets, private to the user.
@@ -104,21 +106,12 @@ impl SocketDirectory {
     ///
     /// Returns the I/O error when the directory cannot be read.
     pub fn sessions(&self) -> io::Result<Vec<SessionName>> {
-        let entries = match std::fs::read_dir(&self.path) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error),
-        };
-        let suffix = format!(".{SOCKET_EXTENSION}");
-        let mut sessions = Vec::new();
-        for entry in entries {
-            let file_name = entry?.file_name();
-            let session = file_name
-                .to_str()
-                .and_then(|file_name| file_name.strip_suffix(&suffix))
-                .and_then(|name| name.parse().ok());
-            sessions.extend(session);
-        }
+        let mut sessions: Vec<_> = self
+            .named_entries()?
+            .into_iter()
+            .filter(|(_, kind, _)| *kind == HostFileKind::Socket)
+            .map(|(name, ..)| name)
+            .collect();
         sessions.sort();
         Ok(sessions)
     }

@@ -8,6 +8,7 @@ pub mod error_file;
 pub mod host;
 pub mod ledger;
 pub mod list;
+pub mod presence;
 pub mod protocol;
 pub mod pty;
 pub mod recording;

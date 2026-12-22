@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use vte::{Parser, Perform};
 
-use crate::socket_dir::{SessionName, SocketDirectory};
+use crate::socket_dir::{ERROR_EXTENSION, SessionName, SocketDirectory};
 
 const FILE_MODE: u32 = 0o600;
 /// How much of the program's raw output a session host keeps for the report.
@@ -104,11 +104,9 @@ impl OutputTail {
 pub fn write(directory: &SocketDirectory, report: &ErrorReport) -> io::Result<()> {
     let mut content = serde_json::to_vec(report).map_err(io::Error::other)?;
     content.push(b'\n');
-    // A name that starts with '.' is never a valid session name, so the file is never taken for
-    // a session.
     let temporary = directory
         .path()
-        .join(format!(".{}.error.{}", report.name, std::process::id()));
+        .join(temporary_file_name(&report.name, std::process::id()));
     let written = OpenOptions::new()
         .write(true)
         .create(true)
@@ -121,6 +119,22 @@ pub fn write(directory: &SocketDirectory, report: &ErrorReport) -> io::Result<()
         let _ = fs::remove_file(&temporary);
     }
     written
+}
+
+/// `.<name>.error.<pid>`, what a report is written to before it takes its name. A name that starts
+/// with '.' is never a valid session name, so the file is never taken for a session.
+fn temporary_file_name(name: &SessionName, pid: u32) -> String {
+    format!(".{name}.{ERROR_EXTENSION}.{pid}")
+}
+
+/// The session whose unfinished report `file_name` is, if it is one.
+pub(crate) fn temporary_file_owner(file_name: &str) -> Option<SessionName> {
+    let (rest, pid) = file_name.strip_prefix('.')?.rsplit_once('.')?;
+    let (name, extension) = rest.rsplit_once('.')?;
+    let is_pid = !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit());
+    (is_pid && extension == ERROR_EXTENSION)
+        .then(|| name.parse().ok())
+        .flatten()
 }
 
 /// Removes the error file of `name`; one that is absent is fine.
