@@ -230,6 +230,14 @@ async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository(
     );
     assert_eq!(state.body, repository_file("session-state.js"));
 
+    let update = board.get("/list-update.js").await;
+    assert_eq!(update.status, StatusCode::OK);
+    assert_eq!(
+        update.headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(update.body, repository_file("list-update.js"));
+
     let script = board.get("/deploy-hub.user.js").await;
     assert_eq!(script.status, StatusCode::OK);
     assert_eq!(
@@ -441,6 +449,10 @@ async fn every_reply_says_not_to_cache_it() {
             .unwrap(),
         board
             .request(Method::GET, "/session-state.js")
+            .body(Body::empty())
+            .unwrap(),
+        board
+            .request(Method::GET, "/list-update.js")
             .body(Body::empty())
             .unwrap(),
         board

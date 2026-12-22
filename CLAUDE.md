@@ -85,7 +85,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/list-update.test.js
 ```
 
 `cargo test --doc` is separate because nextest does not run doc tests. `cargo-nextest` and
