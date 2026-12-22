@@ -75,7 +75,10 @@ package, no `npm install`); CI runs it in the `page` job.
   side-by-side layout applies, the choice of what to show for a session, which parts of the page
   surround the terminal (`controlParts()`: tab strip, header, compact bar, key row, message box, by
   pointer and view, and where the start button goes: its own bar, the end of the tab strip, or
-  nowhere), whether the on-screen keyboard is open, and the recognition of the Alt+` chord. The page loads it before its own script, and the server sends it at `/page-layout.js`
+  nowhere; its `form` field says whether the start form opens over the page, is a part of it or does
+  not show), what a wheel does over the tab strip (`stripWheel()`) and whether the start form's boxes
+  can still scroll under one (`scrollsWithin()`), whether the on-screen keyboard is open, and the
+  recognition of the Alt+` chord. The page loads it before its own script, and the server sends it at `/page-layout.js`
   with `no-store` through `fixed_page`, like `terminal-size.js`. The side-by-side layout's CSS is
   keyed on the `side-by-side` class of `.wrap`. The terminal half is fixed, so `terminalRoom()`
   measures it from the window, not from the page's flow.
@@ -83,7 +86,8 @@ package, no `npm install`); CI runs it in the `page` job.
   its new `sid` after `/clear` or a resume: which `sid` the page wants, where `moved` (the top-level
   object of `GET /api/board`, old `sid` to new `sid`) leads, whether a kept board without its link is
   followed, and when to hold the terminal during the gap between the old session's end and the new
-  one's start. The page loads it before its own script, and the server sends it at
+  one's start. `terminalSwitch()` says what a replacing terminal takes over from the one on screen:
+  the session size and, only if it was in that terminal, the focus. The page loads it before its own script, and the server sends it at
   `/session-follow.js` with `no-store` through `fixed_page`, like `page-layout.js`. The server only
   remembers the moves; the link stays in the board file, and `moved` decides nothing but where a
   page looks.

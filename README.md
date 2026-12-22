@@ -501,7 +501,8 @@ process id) the page waits on the form until the session registers. When a start
 registers, the page on its terminal opens the Control view of the new `sid` in its place, rewrites
 the address to `#<sid>/control` and hands the terminal over as it does when it follows a move, so
 the session size does not go back to the window's in between. It changes once, to fit the Control
-view, which has the message box and, in a wide window, the Decisions view beside it.
+view, which has the message box and, in a wide window, the Decisions view beside it. If the focus was
+in the terminal, it goes into the new one; a focus anywhere else is left where it is.
 
 An open page follows the move. At every board poll, on load and when the address changes, a page
 whose wanted `sid` (the one in the address, or else the one on screen) is gone from the board goes to
@@ -511,7 +512,9 @@ side-by-side layout) or the address has the Control form (`#<sid>/control`); a p
 Decisions view of a kept board stays there, and that board stays reachable under its own address and
 among the ended sessions. The page follows a chain of moves and stops at a circle, at a `sid` that is
 not on the board and after 10 steps. It rewrites the address in the same form, carries the remembered
-view over to the new `sid` and leaves tabs that are not on screen alone. A page that was asleep for
+view over to the new `sid` and leaves tabs that are not on screen alone. If the focus was in the
+terminal when the page replaced it with the new one, the focus goes into the new terminal; a focus
+anywhere else, such as the message box, is left where it is. A page that was asleep for
 more than an hour, or was open across a restart of the server, finds no move and falls back as it
 always did: to the session on screen, then to the first live one, or it shows the kept board.
 
@@ -738,8 +741,8 @@ only.
 ## The Control view
 
 The board page can show a controllable session's terminal, live, and type into it. Every session has
-two views, chosen with the "Decisions" and "Control" buttons in the session's header: the Decisions
-view is the board's items, as always, and the Control view is the terminal. The "Decisions" button
+two views, chosen with the "Decisions" and "Control" buttons at the top of the session's header: the
+Decisions view is the board's items, as always, and the Control view is the terminal. The "Decisions" button
 shows how many items need you, so the count stays in sight in the Control view, where the tab strip
 keeps its counts too (on a phone or tablet the Control view of a live session has no tab strip, and
 the switch in its bar keeps the count). The Control view has no search, and the page's keyboard shortcuts are off while
@@ -848,10 +851,12 @@ What the page sends and the session shows is recorded as described under [Securi
 The Control view is arranged by the pointer. With a mouse or trackpad (a fine pointer):
 
 - **The tab strip** is one row in every view. A tab narrows to 120 px, and then the row scrolls
-  sideways: the mouse wheel scrolls it, and the selected tab stays in view.
-- **The "new session" button** is at the end of the tab strip only while a terminal is on screen
-  (the Control view of a live session, or both views side by side), and stays in view at the
-  strip's right end while the tabs scroll under it. Otherwise it is above the session tabs, also on
+  sideways: the mouse wheel over it turns it, and the selected tab stays in view. The wheel over the
+  strip never scrolls the page, also when the strip is at its end or all tabs fit. With Ctrl or Meta
+  held it is left to the browser (Ctrl zooms), and a sideways gesture scrolls the strip only.
+- **The "new session" button** is in the tab strip only while a terminal is on screen (the Control
+  view of a live or starting session, or both views side by side), at the strip's right edge, where
+  it stays while the tabs scroll under it. Otherwise it is above the session tabs, also on
   a wide window: the Decisions view alone, as for an ended session (see
   [Starting a session from the page](#starting-a-session-from-the-page)). On a phone or tablet it
   is above the session tabs in the Decisions view, and the Control view has none.
@@ -909,7 +914,8 @@ a time with the switch, and the Decisions view keeps its 760 px column.
   the terminal (a click does too), and Alt+` moves it back to the Decisions view; the program does
   not receive Alt+` there. The terminal is not a stop of the Tab key. The half that has the focus is
   marked: an accent frame around the terminal, and a hint line in the control bar. The page opens
-  with the focus outside the terminal.
+  with the focus outside the terminal. When it follows a session to a new `sid`, the focus stays in
+  the terminal only if it was there.
 - **The End session control** stays in the control bar of the Control view, in the right half.
 - **The header** stays full, with the goal, the state and what the session is doing now, in
   the left half.
@@ -949,11 +955,17 @@ available.
 The "new session" button opens a form that starts a session on the desktop of the machine the board
 runs on. The button is above the session tabs, also on a wide window when the Decisions view is
 alone, as for an ended session. At a desk with a mouse or trackpad, only while a terminal is on
-screen (the Control view of a live session, or both views side by side), it is at the end of the
-tab strip instead, so it takes no row from the terminal; it stays in view at the strip's right end
-however many tabs there are, and the tabs scroll under it. On a phone or tablet the
-Control view has no button; open the Decisions view. The form opens above the session tabs. It asks
-for:
+screen (the Control view of a live or starting session, or both views side by side), it is in the
+tab strip instead, so it takes no row from the terminal; it sits at the strip's right edge however
+few or many tabs there are, and the tabs scroll under it. On a phone or tablet the
+Control view has no button; open the Decisions view.
+
+At a desk with a terminal on screen the form opens over the page, below the tab strip (or below the
+button's own row without one): nothing moves, the terminal keeps its size, and the session gets no
+size change from it. A form taller than the window scrolls inside itself, and the wheel over it
+never scrolls the page behind it. Everywhere else it opens as a part of the page, above the session
+tabs. Its Close button closes it, and so does Escape while the focus is outside the Control view (in
+the terminal, Escape goes to the session); a click beside it does not. It asks for:
 
 - **Directory.** Type an absolute path (`~` and `~/...` stand for the home directory), pick one of
   the recent directories (the ten most recent ones a session was started in, kept in
@@ -1023,7 +1035,8 @@ its argument, not through the terminal.
 - **It ends before it registers**, for instance because you answered No to the folder-trust question,
   which makes Claude Code exit: the page says "`<name>` ended before it registered", followed by
   "(exit status N)" when the status is known, and keeps the last screen until you leave the tab.
-- **It registers**: the page opens its Control view in the same place.
+- **It registers**: the page opens its Control view in the same place. The focus goes into the new
+  terminal only if it was in the starting session's terminal.
 - **The monitors are powered off**: the session's window shows on no monitor, so the page is where
   you can see and answer the question.
 - **The board server restarts**: it keeps starting sessions in memory only, so it forgets them,
