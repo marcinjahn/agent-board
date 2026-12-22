@@ -7,7 +7,8 @@ const path = require("node:path");
 const SessionFollow = require(
   path.join(__dirname, "..", "..", "session-follow.js"),
 );
-const { MAX_STEPS, WAIT_POLLS, target, decide } = SessionFollow;
+const { MAX_STEPS, WAIT_POLLS, target, decide, terminalSwitch } =
+  SessionFollow;
 
 const LIVE = { live: true, controllable: true };
 const ENDING = { live: false, controllable: true };
@@ -246,4 +247,52 @@ test("only own properties of moved are read", () => {
   assert.deepStrictEqual(decide(input({ sessions, moved })), {
     action: "stay",
   });
+});
+
+function switched(overrides) {
+  return terminalSwitch({
+    state: "live",
+    from: "A",
+    shown: "A",
+    focusInTerminal: true,
+    ...overrides,
+  });
+}
+
+test("following a moved session keeps the size, and the focus that was in the terminal", () => {
+  assert.deepStrictEqual(switched({}), { keepSize: true, focus: true });
+});
+
+test("a starting session that registered keeps the size, and the focus that was in the terminal", () => {
+  assert.deepStrictEqual(
+    switched({ from: "starting:board-1", shown: "starting:board-1" }),
+    { keepSize: true, focus: true },
+  );
+});
+
+test("a focus outside the terminal is left alone when the page follows a session", () => {
+  for (const sid of ["A", "starting:board-1"]) {
+    assert.deepStrictEqual(
+      switched({ from: sid, shown: sid, focusInTerminal: false }),
+      { keepSize: true, focus: false },
+    );
+  }
+});
+
+test("a switch that follows no session takes over neither size nor focus", () => {
+  const cases = [
+    { shown: "C" },
+    { from: null },
+    { from: null, shown: null },
+    { state: "ended" },
+    { state: "not controllable" },
+    { state: null },
+  ];
+  for (const overrides of cases) {
+    assert.deepStrictEqual(
+      switched(overrides),
+      { keepSize: false, focus: false },
+      JSON.stringify(overrides),
+    );
+  }
 });

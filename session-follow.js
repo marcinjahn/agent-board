@@ -1,5 +1,6 @@
 /* The rule by which the page follows a session to its new sid: Claude Code gives a session a new sid
-   after /clear or a resume, and the board reports the old sid's successor in `moved`. */
+   after /clear or a resume, and the board reports the old sid's successor in `moved`. Also what
+   happens to the terminal when the page replaces it. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.SessionFollow = factory();
@@ -82,10 +83,25 @@
     return { action: "stay" };
   }
 
+  /* What the terminal that replaces the one on screen takes over from it. `state` is the control
+     state of the session now shown, `from` the sid the page has just followed it from (null if it
+     followed none), `shown` the sid whose terminal is on screen, and `focusInTerminal` whether that
+     terminal has the focus. `keepSize`: the same session host is behind both, so the size is not
+     given back in between. `focus`: the focus goes into the new terminal; it is never taken from
+     anywhere else. */
+  function terminalSwitch(input) {
+    var keepSize =
+      input.state === "live" &&
+      input.from !== null &&
+      input.from === input.shown;
+    return { keepSize: keepSize, focus: keepSize && input.focusInTerminal };
+  }
+
   return {
     MAX_STEPS: MAX_STEPS,
     WAIT_POLLS: WAIT_POLLS,
     target: target,
     decide: decide,
+    terminalSwitch: terminalSwitch,
   };
 });

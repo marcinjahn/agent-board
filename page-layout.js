@@ -1,6 +1,7 @@
 /* The page's layout logic: the window width at which a session's Decisions view and Control view
    are shown next to each other (the side-by-side layout), what to show for a session, which parts of
-   the page surround the terminal, and which key chord leaves the terminal. */
+   the page surround the terminal, where the wheel goes over the tab strip and the start form, and
+   which key chord leaves the terminal. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.PageLayout = factory();
@@ -14,6 +15,9 @@
      window width for the on-screen keyboard to count as open: a keyboard is far taller, a browser's
      collapsing address bar is not. */
   var KEYBOARD_MIN_HEIGHT = 120;
+
+  /* Scroll positions are fractional, so a box this close to an end is at that end. */
+  var SCROLL_END_SLACK = 1;
 
   var MEASURES = [
     "padLeft",
@@ -111,6 +115,9 @@
      by side with a live session, or the Control view of one) and in the bar otherwise, whatever the
      window width; without one the Decisions view has the bar and the compact Control view no
      button.
+     `form` says how the start form opens: "over" the page, taking no room from anything, with a fine
+     pointer and a terminal on screen; "none" in the compact Control view, which has no button;
+     "block", a part of the page, otherwise.
      A starting session (`starting`) has the parts of the Control view at that width and pointer,
      without the message box; without a fine pointer it keeps the tab strip while the on-screen
      keyboard is closed, so that another session is in reach. */
@@ -133,6 +140,7 @@
         messageBox: input.wide || control,
         messageGrows: "focus-or-text",
         start: input.terminal ? "tabs" : "bar",
+        form: input.terminal ? "over" : "block",
       };
     }
     if (input.view === "decisions") {
@@ -144,6 +152,7 @@
         messageBox: false,
         messageGrows: "focus",
         start: "bar",
+        form: "block",
       };
     }
     return {
@@ -154,7 +163,36 @@
       messageBox: !input.keyboardOpen || input.messageFocused,
       messageGrows: "focus",
       start: "none",
+      form: "none",
     };
+  }
+
+  /* What a wheel over the tab strip does. "leave": the browser handles it, as zoom (Ctrl or Meta
+     held) or as a sideways scroll. "turn": scroll the strip sideways and stop the default, at its end
+     too. "stop": the strip does not overflow, so stop the default and do nothing. The page never
+     scrolls from a wheel over the strip. */
+  function stripWheel(input) {
+    if (
+      input.ctrlKey ||
+      input.metaKey ||
+      Math.abs(input.deltaY) <= Math.abs(input.deltaX)
+    ) {
+      return "leave";
+    }
+    return input.overflows ? "turn" : "stop";
+  }
+
+  /* Whether one of the scrollable boxes, each with its scrollTop, clientHeight and scrollHeight, can
+     still scroll the way `deltaY` points. */
+  function scrollsWithin(boxes, deltaY) {
+    if (!deltaY) return false;
+    return boxes.some(function (box) {
+      var remaining =
+        deltaY < 0
+          ? box.scrollTop
+          : box.scrollHeight - box.clientHeight - box.scrollTop;
+      return remaining > SCROLL_END_SLACK;
+    });
   }
 
   /* The chord that moves the focus out of the terminal. It reads the physical key, so the keyboard
@@ -177,6 +215,8 @@
     KEYBOARD_MIN_HEIGHT: KEYBOARD_MIN_HEIGHT,
     keyboardOpen: keyboardOpen,
     controlParts: controlParts,
+    stripWheel: stripWheel,
+    scrollsWithin: scrollsWithin,
     leavesTerminal: leavesTerminal,
   };
 });

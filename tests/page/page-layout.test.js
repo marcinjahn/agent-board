@@ -16,6 +16,8 @@ const {
   views,
   keyboardOpen,
   controlParts,
+  stripWheel,
+  scrollsWithin,
   leavesTerminal,
 } = PageLayout;
 
@@ -318,6 +320,7 @@ const FINE_PARTS = {
   messageBox: true,
   messageGrows: "focus-or-text",
   start: "tabs",
+  form: "over",
 };
 
 test("with a fine pointer side by side, the header stays full and the message box shows in either view", function () {
@@ -349,6 +352,7 @@ test("with a fine pointer below the side-by-side width, the Control view has a o
     messageBox: true,
     messageGrows: "focus-or-text",
     start: "tabs",
+    form: "over",
   });
 });
 
@@ -361,6 +365,7 @@ test("with a fine pointer below the side-by-side width, the Decisions view has t
     messageBox: false,
     messageGrows: "focus-or-text",
     start: "bar",
+    form: "block",
   });
 });
 
@@ -391,6 +396,7 @@ test("without a fine pointer, the Decisions view is unchanged whatever the windo
         messageBox: false,
         messageGrows: "focus",
         start: "bar",
+        form: "block",
       },
       "wide " + wideWindow,
     );
@@ -421,6 +427,7 @@ test("without a fine pointer, the Control view is compact with a bar, a key row 
         messageBox: true,
         messageGrows: "focus",
         start: "none",
+        form: "none",
       },
       "wide " + wideWindow,
     );
@@ -445,6 +452,7 @@ test("without a fine pointer, an open keyboard with the terminal focused drops t
         messageBox: false,
         messageGrows: "focus",
         start: "none",
+        form: "none",
       },
       "wide " + wideWindow,
     );
@@ -467,6 +475,7 @@ test("without a fine pointer, an open keyboard with the message box focused drop
       messageBox: true,
       messageGrows: "focus",
       start: "none",
+      form: "none",
     },
   );
 });
@@ -553,6 +562,7 @@ test("a starting session at a desk has the tab strip, the full header side by si
     messageBox: false,
     messageGrows: "focus-or-text",
     start: "tabs",
+    form: "over",
   });
   assert.deepStrictEqual(parts({ terminal: true, starting: true }), {
     tabs: true,
@@ -562,6 +572,7 @@ test("a starting session at a desk has the tab strip, the full header side by si
     messageBox: false,
     messageGrows: "focus-or-text",
     start: "tabs",
+    form: "over",
   });
 });
 
@@ -574,6 +585,7 @@ test("a starting session on a phone has the tab strip, the bar and the key row w
     messageBox: false,
     messageGrows: "focus",
     start: "none",
+    form: "none",
   });
   assert.deepStrictEqual(
     parts({ finePointer: false, keyboardOpen: true, starting: true }),
@@ -585,8 +597,143 @@ test("a starting session on a phone has the tab strip, the bar and the key row w
       messageBox: false,
       messageGrows: "focus",
       start: "none",
+      form: "none",
     },
   );
+});
+
+test("the start form opens over the page at every desk layout that shows a terminal, whether or not the tab strip is there to hold the button", function () {
+  const cases = [
+    { view: "control", terminal: true },
+    { wide: true, view: "control", terminal: true },
+    { wide: true, view: "decisions", terminal: true },
+    { view: "control", terminal: true, starting: true },
+    { wide: true, terminal: true, starting: true },
+  ];
+  for (const settings of cases) {
+    assert.strictEqual(parts(settings).form, "over", JSON.stringify(settings));
+  }
+});
+
+test("the start form is part of a page that shows no terminal", function () {
+  const cases = [
+    { view: "decisions" },
+    { view: "control" },
+    { view: "decisions", wide: true },
+    { finePointer: false, view: "decisions" },
+    { finePointer: false, view: "decisions", wide: true },
+  ];
+  for (const settings of cases) {
+    assert.strictEqual(
+      parts(settings).form,
+      "block",
+      JSON.stringify(settings),
+    );
+  }
+});
+
+test("there is no start form in the compact Control view", function () {
+  for (const starting of [false, true]) {
+    for (const keyboardOpen of [false, true]) {
+      assert.strictEqual(
+        parts({
+          finePointer: false,
+          terminal: true,
+          starting: starting,
+          keyboardOpen: keyboardOpen,
+        }).form,
+        "none",
+        [starting, keyboardOpen].join(" "),
+      );
+    }
+  }
+});
+
+function wheel(changes) {
+  return stripWheel(
+    Object.assign(
+      {
+        overflows: true,
+        deltaX: 0,
+        deltaY: 100,
+        ctrlKey: false,
+        metaKey: false,
+      },
+      changes,
+    ),
+  );
+}
+
+test("a vertical wheel turns an overflowing strip and is stopped over one that does not overflow", function () {
+  for (const deltaY of [100, -100]) {
+    assert.strictEqual(wheel({ deltaY: deltaY }), "turn", "deltaY " + deltaY);
+    assert.strictEqual(
+      wheel({ deltaY: deltaY, overflows: false }),
+      "stop",
+      "deltaY " + deltaY,
+    );
+  }
+});
+
+test("a sideways or equally diagonal wheel over the strip is left to the browser", function () {
+  for (const overflows of [false, true]) {
+    for (const [deltaX, deltaY] of [
+      [100, 0],
+      [-100, 20],
+      [100, 100],
+      [-100, 100],
+    ]) {
+      assert.strictEqual(
+        wheel({ overflows: overflows, deltaX: deltaX, deltaY: deltaY }),
+        "leave",
+        [overflows, deltaX, deltaY].join(" "),
+      );
+    }
+  }
+});
+
+test("a wheel over the strip with Ctrl or Meta held is left to the browser", function () {
+  for (const overflows of [false, true]) {
+    assert.strictEqual(wheel({ overflows: overflows, ctrlKey: true }), "leave");
+    assert.strictEqual(wheel({ overflows: overflows, metaKey: true }), "leave");
+  }
+});
+
+function box(scrollTop, scrollHeight) {
+  return {
+    scrollTop: scrollTop,
+    clientHeight: 100,
+    scrollHeight: scrollHeight === undefined ? 300 : scrollHeight,
+  };
+}
+
+test("nothing scrolls without a box, or with one that does not overflow", function () {
+  for (const deltaY of [100, -100]) {
+    assert.strictEqual(scrollsWithin([], deltaY), false);
+    assert.strictEqual(scrollsWithin([box(0, 100)], deltaY), false);
+  }
+});
+
+test("a box scrolls away from the end it is at, and both ways from the middle", function () {
+  assert.strictEqual(scrollsWithin([box(0)], -100), false);
+  assert.strictEqual(scrollsWithin([box(0)], 100), true);
+  assert.strictEqual(scrollsWithin([box(100)], -100), true);
+  assert.strictEqual(scrollsWithin([box(100)], 100), true);
+  assert.strictEqual(scrollsWithin([box(200)], -100), true);
+  assert.strictEqual(scrollsWithin([box(200)], 100), false);
+});
+
+test("a box within a pixel of an end is at that end", function () {
+  assert.strictEqual(scrollsWithin([box(1)], -100), false);
+  assert.strictEqual(scrollsWithin([box(199)], 100), false);
+  assert.strictEqual(scrollsWithin([box(1.5)], -100), true);
+  assert.strictEqual(scrollsWithin([box(198.5)], 100), true);
+});
+
+test("an outer box scrolls on when the inner one is at its end", function () {
+  assert.strictEqual(scrollsWithin([box(200), box(50)], 100), true);
+  assert.strictEqual(scrollsWithin([box(0), box(50)], -100), true);
+  assert.strictEqual(scrollsWithin([box(200), box(200)], 100), false);
 });
 
 function keyboard(changes) {
