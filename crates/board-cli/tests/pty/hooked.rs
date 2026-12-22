@@ -55,7 +55,12 @@ run_hooks_at_once() {\n\
 /// A board whose sessions are launched with the whole hook set, from a checkout the hook commands
 /// can name.
 pub fn hooked_world() -> LinkedWorld {
-    let mut world = LinkedWorld::new();
+    hooked_world_with(&[])
+}
+
+/// A [`hooked_world`] whose board server has `env`, as [`LinkedWorld::with_env`] gives it.
+pub fn hooked_world_with(env: &[(&str, &str)]) -> LinkedWorld {
+    let mut world = LinkedWorld::with_env(env);
     let binary = world.board.checkout().join(".bin/session-board");
     world.sandbox.run_binary(binary);
     world.sandbox.choose_hook_set("whole");
@@ -141,6 +146,11 @@ impl<'a> HookedSession<'a> {
             .filter(|(name, _)| name.starts_with("SESSION_BOARD_"))
             .map(|(name, _)| name.to_owned())
             .collect()
+    }
+
+    /// Whether any entry of the session's hook set hears `input`.
+    pub fn hears(&self, input: &Value) -> bool {
+        !self.commands_for(input).is_empty()
     }
 
     /// Runs the session's hooks for `input`, and returns once they have ended.
@@ -250,16 +260,35 @@ impl<'a> HookedSession<'a> {
             .flat_map(|group| group["hooks"].as_array().expect("the hooks of an entry"))
             .filter(|hook| match hook["if"].as_str() {
                 None => true,
-                Some(condition) => {
-                    assert_eq!(condition, "Bash(gh pr create *)", "an unknown condition");
-                    input["tool_input"]["command"]
-                        .as_str()
-                        .is_some_and(|command| command.starts_with("gh pr create"))
-                }
+                Some(condition) => input["tool_input"]["command"]
+                    .as_str()
+                    .is_some_and(|command| matches_condition(condition, command)),
             })
             .map(|hook| hook["command"].as_str().expect("a command"))
             .collect()
     }
+}
+
+/// Whether `command` matches the permission rule `condition`, of the form `Bash(<command> *)`.
+/// A leading `*/` lets the program be given by a path.
+fn matches_condition(condition: &str, command: &str) -> bool {
+    let pattern = condition
+        .strip_prefix("Bash(")
+        .and_then(|rest| rest.strip_suffix(" *)"))
+        .expect("a condition on a Bash command");
+    let (wanted, command) = match pattern.strip_prefix("*/") {
+        Some(wanted) => {
+            let program = command.split(' ').next().unwrap_or_default();
+            let Some(slash) = program.rfind('/') else {
+                return false;
+            };
+            (wanted, &command[slash + 1..])
+        }
+        None => (pattern, command),
+    };
+    command
+        .strip_prefix(wanted)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
 fn with_sid(mut input: Value, sid: &str) -> Value {

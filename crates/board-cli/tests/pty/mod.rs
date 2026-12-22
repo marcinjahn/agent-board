@@ -13,7 +13,7 @@ use std::fmt::{Debug, Write as _};
 use std::fs::{self, Permissions};
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,7 +65,7 @@ pub use desktop::{
     unused_imports,
     reason = "only the tests of session events need a program that runs hooks"
 )]
-pub use hooked::{HookedSession, by_agent, hook_sample, hooked_world};
+pub use hooked::{HookedSession, by_agent, hook_sample, hooked_world, hooked_world_with};
 #[allow(
     unused_imports,
     reason = "each test file uses its own part of the support"
@@ -107,6 +107,9 @@ const READ_CHUNK: usize = 4096;
 const LIVE_PORT: u16 = 7433;
 /// The only directories that follow the stand-ins on a test's `PATH`.
 const SYSTEM_PATH: &str = "/usr/bin:/bin";
+/// The programs `bin/session-board` needs.
+const LAUNCHER_TOOLS: [&str; 2] = ["dirname", "readlink"];
+const TOOL_DIRECTORIES: [&str; 2] = ["/usr/bin", "/bin"];
 /// The default stand-in, which shows that a test started a program it did not replace.
 /// It uses no other program, so it works on a `PATH` that holds nothing but stand-ins.
 const NOT_REPLACED: &str = "#!/bin/sh\n: >\"${0%/*}/not-replaced\"\nexit 99\n";
@@ -299,6 +302,19 @@ pub fn launch_args<'a>(name: &'a str, program_args: &[&'a str]) -> Vec<&'a str> 
 
 pub fn report_dir() -> TempDir {
     TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a report directory")
+}
+
+/// Links into `directory` what `bin/session-board` needs, for a `PATH` that holds no system
+/// directory.
+pub fn link_launcher_tools(directory: &Path) {
+    for tool in LAUNCHER_TOOLS {
+        let found = TOOL_DIRECTORIES
+            .iter()
+            .map(|system| Path::new(system).join(tool))
+            .find(|candidate| candidate.is_file())
+            .unwrap_or_else(|| panic!("the system has no {tool}"));
+        symlink(found, directory.join(tool)).expect("a link to a tool");
+    }
 }
 
 pub fn path_arg(path: &Path) -> &str {

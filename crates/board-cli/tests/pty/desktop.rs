@@ -27,7 +27,6 @@
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -41,7 +40,10 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
-use super::{LAUNCH_SIZE, PATIENCE, POLL, Sandbox, Terminal, path_arg, shell_quote, temp_dir};
+use super::{
+    LAUNCH_SIZE, PATIENCE, POLL, Sandbox, Terminal, link_launcher_tools, path_arg, shell_quote,
+    temp_dir,
+};
 use crate::common::Board;
 
 /// The output a new desktop has, which has the focus.
@@ -54,9 +56,6 @@ pub const WAYLAND_DISPLAY: &str = "wayland-test";
 const APP_ID: &str = "Alacritty";
 /// The `TERM` the terminal stand-in gives the command it runs, as a terminal emulator does.
 const TERMINAL_TERM: &str = "xterm-256color";
-/// The programs `bin/session-board` needs, linked into the stand-in directory.
-const LAUNCHER_TOOLS: [&str; 2] = ["dirname", "readlink"];
-const TOOL_DIRECTORIES: [&str; 2] = ["/usr/bin", "/bin"];
 
 /// Files of the fixture, in its own directory, which is on no `PATH`.
 const USER_ENVIRONMENT: &str = "user-environment";
@@ -1319,14 +1318,7 @@ fn write_stand_ins(sandbox: &Sandbox, files: &Path) {
              exec \"$@\"\n"
         ),
     );
-    for tool in LAUNCHER_TOOLS {
-        let found = TOOL_DIRECTORIES
-            .iter()
-            .map(|directory| Path::new(directory).join(tool))
-            .find(|candidate| candidate.is_file())
-            .unwrap_or_else(|| panic!("the system has no {tool}"));
-        symlink(found, sandbox.stand_ins.path().join(tool)).expect("a link to a tool");
-    }
+    link_launcher_tools(sandbox.stand_ins.path());
 }
 
 /// The `umbriel` stand-in, which answers as umbriel does when the monitors are on and when they
