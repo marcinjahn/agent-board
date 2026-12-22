@@ -1621,6 +1621,8 @@
       phase: "loading", // loading | ready
       offline: false,
       shownBoard: "",
+      reads: 0, // counts the reads of the board, in the order they were asked for
+      shownRead: 0, // the number of the read shownBoard came with
       shownAddresses: "",
       phoneEntries: [],
       phoneNameEntry: null,
@@ -2186,10 +2188,11 @@
       });
     }
 
-    function send(path, body) {
+    /* `settle` is handed to refresh(). */
+    function send(path, body, settle) {
       return postJson(path, body).then(function (response) {
         if (!response.ok) throw new Error("HTTP " + response.status);
-        return refresh();
+        return refresh(settle);
       });
     }
 
@@ -2211,17 +2214,28 @@
       if (S.writing[item.id]) return;
       S.writing[item.id] = true;
       requestRender();
-      send("sessions/" + S.sid + "/items/" + item.id + "/user", patch)
-        .then(function () {
-          setNote("");
-        })
-        .catch(function () {
-          setNote("That change was not saved. Try again.");
-        })
-        .then(function () {
+      send("sessions/" + S.sid + "/items/" + item.id + "/user", patch, function () {
+        delete S.writing[item.id];
+        setNote("");
+      }).catch(function () {
+        keepPlace(function () {
           delete S.writing[item.id];
+          setNote("That change was not saved. Try again.");
+          resetInputs(item.id);
           requestRender();
         });
+      });
+    }
+
+    /* The browser changes a checkbox or a field before anything is written. Where no draw replaced
+       the row since, a refused change would still show in them. */
+    function resetInputs(itemId) {
+      var checkbox = $("chk-" + itemId);
+      var item = checkbox && itemAt(checkbox);
+      if (item) checkbox.checked = !!user(item).done;
+      var answer = $("ans-" + itemId);
+      var draft = str(S.drafts[itemId]);
+      if (answer && answer.value !== draft) answer.value = draft;
     }
 
     /* `navigator.clipboard` exists only on secure origins, and the board is also opened over
@@ -2243,8 +2257,9 @@
       try {
         copied = document.execCommand("copy");
       } finally {
-        field.remove();
+        /* Before the field goes, so that the focus event says where the focus comes from. */
         if (focused && focused.focus) focused.focus({ preventScroll: true });
+        field.remove();
       }
       if (!copied) throw new Error("copy command refused");
     }
@@ -2259,17 +2274,29 @@
       });
     }
 
-    /* Copies what one copy control stands for; only the control copied last reads "Copied". */
+    /* Only the control copied last reads "Copied"; null for none. */
+    function showCopied(key) {
+      S.copied = key;
+      if (!S.lists) return;
+      keepPlace(function () {
+        S.lists.parts.forEach(function (part) {
+          part.rows.forEach(function (row) {
+            writeCopyLabels(row.item);
+          });
+        });
+      });
+    }
+
+    /* Copies what one copy control stands for. */
     function copyControl(control, failure) {
       copyText(control.text)
         .then(function () {
-          setNote("");
-          S.copied = control.key;
-          requestRender();
+          keepPlace(function () {
+            setNote("");
+            showCopied(control.key);
+          });
           setTimeout(function () {
-            if (S.copied !== control.key) return;
-            S.copied = null;
-            requestRender();
+            if (S.copied === control.key) showCopied(null);
           }, COPIED_MS);
         })
         .catch(function () {
@@ -5325,7 +5352,12 @@
       rescaleTerminalSoon();
     }
 
-    document.addEventListener("focusin", keepFieldInView);
+    document.addEventListener("focusin", function (e) {
+      /* The focus given back after a copy is no move of the user's. */
+      var from = e.relatedTarget;
+      if (from && from.classList.contains("clipboard-buffer")) return;
+      keepFieldInView();
+    });
     document.addEventListener("focusin", updateKeyboard);
     /* During focusout the focus has not reached the next field yet. */
     document.addEventListener("focusout", function () {
@@ -5717,6 +5749,7 @@
       loadAddresses();
     }, 30000);
 
+    /* Takes the board into the state; drawing it is up to the caller. */
     function applyBoard(board) {
       S.itemsBy = {};
       S.sessions = board.sessions
@@ -5742,7 +5775,6 @@
       forgetStartsMade();
       chooseSession();
       S.items = S.itemsBy[S.sid] || [];
-      requestRender();
     }
 
     /* A board the server could not read stays in view as a session of its own, which says so. */
@@ -5757,26 +5789,42 @@
       };
     }
 
-    function refresh() {
+    /* Reads the board and draws it if it changed. `settle`, if given, is a change of the page's own
+       that waits for this board: it is made once the board is read and drawn together with it. */
+    function refresh(settle) {
       var startedAt = Date.now();
+      var read = ++S.reads;
       return fetch("api/board")
         .then(function (response) {
           if (!response.ok) throw new Error("HTTP " + response.status);
           return response.text();
         })
         .then(function (text) {
-          if (S.offline) {
-            S.offline = false;
-            setNote("");
-          }
-          if (text !== S.shownBoard || S.held) {
-            S.shownBoard = text;
-            applyBoard(JSON.parse(text));
-          }
+          /* An answer overtaken by that of a later read is out of date. */
+          if (read < S.shownRead) text = S.shownBoard;
+          else S.shownRead = read;
+          showBoard(text, settle);
           followStarting(null);
           showNeedsYouCount(needsYouCount());
           noticeNeedsYou(startedAt);
         });
+    }
+
+    function showBoard(text, settle) {
+      var changed = text !== S.shownBoard || !!S.held;
+      if (!changed && !settle && !S.offline) return;
+      keepPlace(function () {
+        if (S.offline) {
+          S.offline = false;
+          setNote("");
+        }
+        if (changed) {
+          S.shownBoard = text;
+          applyBoard(JSON.parse(text));
+        }
+        if (settle) settle();
+        if (changed || settle) requestRender();
+      });
     }
 
     /* The footer line naming where the board can be opened from other devices, with the control
