@@ -11,9 +11,11 @@ use board_core::config::Config;
 use board_session_host::protocol::SessionLocation;
 use board_session_host::socket_dir::SocketDirectory;
 use jiff::Timestamp;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{Error, chain};
+use crate::images::image::{ImageType, MAX_IMAGE_BYTES};
 use crate::session_hosts;
 use crate::state::AppState;
 
@@ -55,6 +57,14 @@ impl From<ImageError> for Error {
         };
         Self::rejected(status, error.to_string())
     }
+}
+
+/// The images the board takes, as the page is told.
+pub(crate) fn accepted() -> Value {
+    json!({
+        "maxBytes": MAX_IMAGE_BYTES,
+        "types": ImageType::ALL.map(ImageType::media_type),
+    })
 }
 
 /// Whether a session running in `location` can read the images directory. A cage reaches only

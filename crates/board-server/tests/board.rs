@@ -39,7 +39,11 @@ async fn an_empty_state_directory_has_an_empty_board() {
     let reply = board.get("/api/board").await;
     assert_eq!(
         reply.text(),
-        r#"{"sessions": [], "unreadable": [], "moved": {}, "starting": []}"#
+        concat!(
+            r#"{"sessions": [], "unreadable": [], "moved": {}, "starting": [], "#,
+            r#""images": {"maxBytes": 5242880, "#,
+            r#""types": ["image/png", "image/jpeg", "image/gif", "image/webp"]}}"#,
+        )
     );
 }
 

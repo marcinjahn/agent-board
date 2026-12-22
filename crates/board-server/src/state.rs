@@ -23,6 +23,7 @@ use crate::activity::Activities;
 use crate::addresses::ListenStates;
 use crate::ending::Endings;
 use crate::error::{Error, chain};
+use crate::images;
 use crate::images::directory::ImagesDirectory;
 use crate::moves::Moves;
 use crate::name_check::NameCheckSettings;
@@ -331,7 +332,7 @@ impl<'a> Locked<'a> {
         if let Some(ending) = ending {
             view.insert("ending".to_owned(), ending);
         }
-        // Both derived here alone: a value stored in a board file is never shown.
+        // Derived here alone: a value stored in a board file is never shown.
         match self.displayed_title(sid, board) {
             Some(title) => view.insert("displayedTitle".to_owned(), Value::String(title)),
             None => view.remove("displayedTitle"),
@@ -340,7 +341,20 @@ impl<'a> Locked<'a> {
             Some(now) => view.insert("derivedNow".to_owned(), serde_json::to_value(now)?),
             None => view.remove("derivedNow"),
         };
+        if presence.live && self.can_read_images(board) {
+            view.insert("images".to_owned(), Value::Bool(true));
+        } else {
+            view.remove("images");
+        }
         Ok(view)
+    }
+
+    /// Whether the session is controllable and runs where the images directory can be read.
+    fn can_read_images(&self, board: &Board) -> bool {
+        board
+            .link()
+            .and_then(|link| link.location.parse().ok())
+            .is_some_and(|location| images::readable_from(&self.app.config, location))
     }
 
     /// The title the board shows for the session.

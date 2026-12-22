@@ -5,6 +5,7 @@ use board_session_host::socket_dir::SocketDirectory;
 use serde_json::{Value, json};
 
 use crate::error::Error;
+use crate::images;
 use crate::starting::Answering;
 use crate::state::{AppState, Locked};
 
@@ -21,7 +22,7 @@ pub(crate) async fn get(app: Arc<AppState>) -> Result<Value, Error> {
 
 /// Every session, and apart from them the boards that cannot be read or shown, so that one
 /// broken board hides neither the others nor itself, and the starting sessions among
-/// `answering`.
+/// `answering`, along with the images the board takes.
 fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Error> {
     let mut sessions = Vec::new();
     let mut unreadable = Vec::new();
@@ -51,6 +52,7 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
         "unreadable": unreadable,
         "moved": locked.moves().moved(Instant::now()),
         "starting": starting,
+        "images": images::accepted(),
     }))
 }
 

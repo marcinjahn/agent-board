@@ -1,4 +1,5 @@
-//! Giving the board an image for a controllable session, and the sweep of the images directory.
+//! Giving the board an image for a controllable session, what the board tells the page about
+//! images, and the sweep of the images directory.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -79,16 +80,21 @@ impl Desk {
 
     /// Writes the board of session `s`.
     fn write_board(&self, link: Option<&str>) {
+        self.write_board_in("host", link);
+    }
+
+    /// Writes the board of session `s`, whose link says it runs in `location`.
+    fn write_board_in(&self, location: &str, link: Option<&str>) {
         let mut board = json!({
             "version": 1,
             "seq": 3,
-            "session": {"title": "Work"},
+            "session": {"title": "Work", "images": "x"},
             "items": {},
             "deliveries": {},
         });
         if let Some(name) = link {
             board["link"] =
-                json!({"name": name, "programPid": 48211, "location": "host", "cwd": "/work"});
+                json!({"name": name, "programPid": 48211, "location": location, "cwd": "/work"});
         }
         let boards = self.state.join("boards");
         fs::create_dir_all(&boards).expect("boards directory");
@@ -144,6 +150,14 @@ impl Desk {
                 held.push(stream);
             }
         }))
+    }
+
+    /// The `images` field of session `s`, which the session route and the board agree on.
+    async fn shown_images(&self) -> Option<Value> {
+        let session = self.board.get("/api/sessions/s").await.json();
+        let board = self.board.get("/api/board").await.json();
+        assert_eq!(board["sessions"][0].get("images"), session.get("images"));
+        session.get("images").cloned()
     }
 
     async fn give(&self, image: &[u8]) -> Reply {
@@ -585,4 +599,52 @@ async fn the_images_directory_is_swept_when_the_server_starts() {
         .await
         .expect("the background tasks end with the server")
         .expect("no background task fails");
+}
+
+#[tokio::test]
+async fn a_live_session_on_the_host_takes_images_until_it_ends() {
+    let (desk, lifeline) = Desk::with_session(|_| {});
+    assert_eq!(desk.shown_images().await, Some(json!(true)));
+
+    drop(lifeline);
+
+    assert_eq!(desk.shown_images().await, None);
+}
+
+#[tokio::test]
+async fn a_session_that_is_not_controllable_takes_no_images() {
+    let desk = Desk::new();
+    desk.write_board(None);
+    let _lifeline = desk.live();
+
+    assert_eq!(desk.shown_images().await, None);
+}
+
+#[tokio::test]
+async fn a_session_in_a_cage_takes_images_only_where_it_can_read_them() {
+    let under_a_work_root = |config: &mut Config| {
+        config.start.cage_work_roots = vec![config.state_dir.clone()];
+        config.state_dir.push("board");
+    };
+    let elsewhere = |config: &mut Config| {
+        config.start.cage_work_roots = vec!["/home/tester/work".into()];
+    };
+    for (desk, shown) in [
+        (Desk::with_config(under_a_work_root), Some(json!(true))),
+        (Desk::with_config(elsewhere), None),
+    ] {
+        desk.write_board_in("cage", Some("work"));
+        let _lifeline = desk.live();
+
+        assert_eq!(desk.shown_images().await, shown);
+    }
+}
+
+#[tokio::test]
+async fn a_session_in_an_unknown_location_takes_no_images() {
+    let desk = Desk::new();
+    desk.write_board_in("elsewhere", Some("work"));
+    let _lifeline = desk.live();
+
+    assert_eq!(desk.shown_images().await, None);
 }

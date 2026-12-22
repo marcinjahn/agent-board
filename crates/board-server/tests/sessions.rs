@@ -85,6 +85,7 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
                 "location": "cage",
                 "cwd": "/elsewhere",
                 "displayedTitle": "Sent by the session",
+                "images": "sent by the session",
             }),
         )
         .await;
@@ -103,6 +104,7 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
     assert!(view.get("location").is_none());
     assert!(view.get("cwd").is_none());
     assert_eq!(view["displayedTitle"], "Work");
+    assert!(view.get("images").is_none());
     assert!(view["updatedAt"].as_str().unwrap().ends_with('Z'));
 
     let stored = board.read_board("s");
@@ -123,6 +125,7 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
         "location",
         "cwd",
         "displayedTitle",
+        "images",
     ] {
         assert!(stored["session"].get(derived).is_none(), "{derived}");
     }
