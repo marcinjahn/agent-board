@@ -33,6 +33,7 @@
     --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
     --terminal-font: var(--mono), "Symbols Nerd Font Mono";
     --control: 40px;
+    --pending-height: 60px;
     --reading-width: 760px;
     --side-column: 560px;
     --half-gap: 24px;
@@ -1139,6 +1140,9 @@
     font-family: var(--mono);
     font-size: 14px;
   }
+  .control-input {
+    position: relative;
+  }
   .control-bar {
     display: flex;
     flex-wrap: wrap;
@@ -1228,6 +1232,101 @@
     min-width: var(--control);
     padding: 0 10px;
     touch-action: manipulation;
+  }
+
+  /* The row of pending images has one height, whatever it holds. */
+  .pending-images {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    height: var(--pending-height);
+    min-width: 0;
+    overflow: auto hidden;
+    scrollbar-width: thin;
+  }
+  .pending-images[hidden] {
+    display: none;
+  }
+  /* Where the viewport holds no row beside the inputs, the row lies over the terminal. */
+  .pending-images.over {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    background: var(--bg);
+    box-shadow: 0 -1px 0 var(--line);
+  }
+  .pending-image {
+    flex: none;
+    display: flex;
+    align-items: center;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .pending-image img {
+    width: auto;
+    min-width: 32px;
+    max-width: 96px;
+    height: 48px;
+    object-fit: cover;
+  }
+  .pending-image[data-state="sending"] {
+    border-color: var(--accent);
+  }
+  .pending-image[data-state="sending"] img {
+    opacity: 0.5;
+  }
+  .pending-image[data-state="failed"] {
+    border-color: var(--bad);
+    box-shadow: inset 0 0 0 1px var(--bad);
+  }
+  .pending-image .pending-remove {
+    min-width: var(--control);
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 20px;
+    line-height: 1;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* Drawn upwards from the inputs, over the terminal, so that it takes no room. */
+  .image-status {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+  .image-status.shown {
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .image-status-text {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .image-status .btn {
+    pointer-events: auto;
+  }
+  .pending-images.over:not([hidden]) ~ .image-status {
+    bottom: calc(100% + var(--pending-height));
   }
 
   /* No keyboard to hint at on touch screens */
@@ -1360,7 +1459,8 @@
     overflow: clip;
   }
   .wrap.compact .control-input {
-    position: static;
+    position: relative;
+    bottom: auto;
     gap: 6px;
     margin-top: auto;
     padding-block: 6px calc(6px + env(safe-area-inset-bottom, 0px));
@@ -1398,7 +1498,7 @@
     top: calc(var(--control) + 4px);
     right: 0;
     left: 0;
-    z-index: 1;
+    z-index: 6;
     padding: 12px;
     border: 1px solid var(--line);
     border-radius: 8px;
@@ -1407,6 +1507,9 @@
   }
   .wrap.compact .control-bar:not(.open) {
     display: none;
+  }
+  .wrap.compact .pending-images.over {
+    padding-inline: var(--pad-left) var(--pad-right);
   }
   .wrap.compact .key-row {
     flex-wrap: nowrap;
@@ -1549,6 +1652,14 @@
       </div>
       <div class="terminal-frame" id="terminal-frame"></div>
       <div class="control-input">
+        <div
+          class="pending-images"
+          id="pending-images"
+          role="list"
+          aria-label="Pending images"
+          hidden
+        ></div>
+        <div class="image-status" id="image-status" role="status"></div>
         <div class="message-box" id="message-box"></div>
         <div class="key-row" id="key-row"></div>
       </div>
@@ -1629,6 +1740,12 @@
       phoneNameEntry: null,
       phoneOpen: false,
       phoneSelected: "",
+      images: null, // the board's {maxBytes, types} for images, if it takes any
+      pending: new ImageAttach.PendingImages(), // the shown session's, like the message box's text
+      sending: false, // a Send is putting images into the prompt
+      pendingHeld: false, // the room the row of pending images takes must not change
+      pendingPlacement: null, // what PageLayout.pendingRow() returned last
+      pickerStale: false, // the open file chooser belongs to a session no longer shown
       shownCount: 0,
       shownNotify: "",
       notifyAsking: false,
@@ -2510,6 +2627,7 @@
       var steps = updateApp(session, listed);
       if (placeByMeasures() || layoutChanged) rescaleTerminalSoon();
       showControl(shown.control ? session : null);
+      renderImageButton(shown.control ? session : null);
       renderEndControl(shown.control ? session : null);
       renderCompactBar(session);
       restoreFocus(memo);
@@ -2961,7 +3079,10 @@
       hint.hidden = !text;
       $("control-live").hidden = state !== "live";
       closeTerminal(takeOver.keepSize);
-      if (!takeOver.keepMessage) emptyMessageBox();
+      if (!takeOver.keepMessage) {
+        emptyMessageBox();
+        dropPendingImages();
+      }
       if (state === "live") {
         S.terminal = openTerminal(sid);
         showTerminalKeys();
@@ -3852,9 +3973,14 @@
     function enableControlInputs(connected) {
       var sends = connected && !S.endingShown;
       $("message-text").disabled = S.endingShown;
-      $("message-send").disabled = !sends;
+      $("message-text").readOnly = S.sending;
+      $("message-send").disabled = !sends || S.sending;
       $("key-row").querySelectorAll("button").forEach(function (button) {
         button.disabled = !sends;
+      });
+      $("image-add").disabled = !sends || S.sending;
+      $("pending-images").querySelectorAll("button").forEach(function (button) {
+        button.disabled = S.sending;
       });
     }
 
@@ -3866,13 +3992,14 @@
       var field = $("message-text");
       var grows = S.parts.messageGrows;
       var focused = document.activeElement === field;
+      /* One line, which is where the row of pending images is placed from. */
+      field.style.height = "";
+      placePendingImages();
       if (focused || (grows === "focus-or-text" && field.value !== "")) {
         field.style.height = "auto";
         var borders = field.offsetHeight - field.clientHeight;
         var wanted = field.scrollHeight + borders;
         field.style.height = (S.compact ? compactMessageHeight(wanted) : wanted) + "px";
-      } else {
-        field.style.height = "";
       }
     }
 
@@ -3985,6 +4112,182 @@
 
     function sendTerminal(t, data) {
       if (t.connected) t.socket.send(data);
+    }
+
+    /* ---------- images ---------- */
+
+    function buildImageControls() {
+      var field = h("input", {
+        type: "file",
+        id: "image-field",
+        multiple: true,
+        hidden: true,
+        onchange: function () {
+          if (!S.pickerStale) giveImages(Array.from(field.files));
+          field.value = "";
+        },
+      });
+      $("message-box").insertBefore(
+        h("button", {
+          type: "button",
+          class: "btn",
+          id: "image-add",
+          disabled: true,
+          hidden: true,
+          text: "Add images",
+          onpointerdown: keepFocus,
+          onclick: function () {
+            S.pickerStale = false;
+            field.click();
+          },
+        }),
+        $("message-send"),
+      );
+      $("control-live").append(field);
+      $("image-status").append(
+        h("span", { class: "image-status-text" }),
+        h("button", {
+          type: "button",
+          class: "btn quiet",
+          "aria-label": "Close",
+          hidden: true,
+          text: "\u00d7",
+          onpointerdown: keepFocus,
+          onclick: function () {
+            showImageStatus(null);
+          },
+        }),
+      );
+    }
+
+    /* The button stands beside Send with a fine pointer and leads the key row without one, and
+       is there only for a session that takes images. */
+    function renderImageButton(session) {
+      var button = $("image-add");
+      var home = $(finePointer.matches ? "message-box" : "key-row");
+      if (button.parentNode !== home)
+        home.insertBefore(button, finePointer.matches ? $("message-send") : home.firstChild);
+      button.hidden = !S.images || !session || session.images !== true;
+      $("image-field").accept = S.images ? S.images.types.join(",") : "";
+    }
+
+    function giveImages(files) {
+      if (S.pending.add(files).length) showImageStatus(ImageAttach.SENTENCES.tooMany);
+      renderPendingImages();
+    }
+
+    /* Null clears the status line. A sentence about work still under way cannot be closed. */
+    function showImageStatus(sentence, underWay) {
+      var line = $("image-status");
+      line.classList.toggle("shown", !!sentence);
+      line.querySelector("span").textContent = sentence || "";
+      line.querySelector("button").hidden = !sentence || !!underWay;
+    }
+
+    /* Updated in place by the entries' ids, so that nothing under a finger or the focus is
+       replaced. */
+    function renderPendingImages() {
+      var row = $("pending-images");
+      var entries = S.pending.list();
+      var had = row.children.length > 0;
+      var nodes = new Map();
+      Array.from(row.children).forEach(function (node) {
+        nodes.set(Number(node.dataset.id), node);
+      });
+      var shown = entries.map(function (entry) {
+        var node = nodes.get(entry.id) || pendingImageNode(entry);
+        nodes.delete(entry.id);
+        return node;
+      });
+      nodes.forEach(function (node) {
+        URL.revokeObjectURL(node.querySelector("img").src);
+        node.remove();
+      });
+      shown.forEach(function (node, at) {
+        describePendingImage(node, entries[at], at + 1);
+        if (row.children[at] !== node) row.insertBefore(node, row.children[at] || null);
+      });
+      enableControlInputs(!!S.terminal && S.terminal.connected);
+      if (had !== entries.length > 0) rescaleTerminalSoon();
+    }
+
+    function pendingImageNode(entry) {
+      return h(
+        "div",
+        { class: "pending-image", role: "listitem", "data-id": entry.id },
+        h("img", { src: URL.createObjectURL(entry.image), alt: "" }),
+        h("span", { class: "visually-hidden" }),
+        h("button", {
+          type: "button",
+          class: "btn quiet pending-remove",
+          text: "\u00d7",
+          onpointerdown: keepFocus,
+          onclick: function () {
+            S.pending.remove(entry.id);
+            renderPendingImages();
+          },
+        }),
+      );
+    }
+
+    function describePendingImage(node, entry, position) {
+      var state =
+        entry.state === "failed"
+          ? "failed: " + entry.reason
+          : entry.state === "sending"
+            ? "being sent"
+            : "waiting";
+      var described = "Image " + position + ", " + state;
+      node.dataset.state = entry.state;
+      node.title = described;
+      node.querySelector("span").textContent = described;
+      node.querySelector("button").setAttribute("aria-label", "Remove image " + position);
+    }
+
+    function dropPendingImages() {
+      S.pickerStale = true;
+      S.pendingHeld = false;
+      S.pendingPlacement = null;
+      S.pending.clear();
+      showImageStatus(null);
+      renderPendingImages();
+      /* At once, so that a terminal opened next is measured without the row. */
+      placePendingImages();
+    }
+
+    /* While held, the room the row takes stays as it is, even once it is empty. */
+    function holdPendingImages(held) {
+      S.pendingHeld = held;
+      if (!held) rescaleTerminalSoon();
+    }
+
+    /* Shows the row where PageLayout.pendingRow() says. In the compact view the message box must
+       be one line high here. */
+    function placePendingImages() {
+      var row = $("pending-images");
+      var inputs = row.parentNode;
+      var frame = $("terminal-frame");
+      var style = getComputedStyle(frame);
+      var viewport = window.visualViewport;
+      var gap = parseFloat(getComputedStyle(inputs).rowGap) || 0;
+      var inFlow = !row.hidden && !row.classList.contains("over");
+      S.pendingPlacement = PageLayout.pendingRow(S.pendingPlacement, {
+        images: S.pending.list().length,
+        held: S.pendingHeld,
+        compact: S.compact,
+        width: window.innerWidth,
+        height: viewport ? viewport.height : window.innerHeight,
+        above:
+          frame.getBoundingClientRect().top -
+          (viewport ? viewport.offsetTop : 0) +
+          (frame.offsetHeight - frame.clientHeight) +
+          parseFloat(style.paddingTop) +
+          parseFloat(style.paddingBottom),
+        inputs: inputs.getBoundingClientRect().height - (inFlow ? row.offsetHeight + gap : 0),
+        row: parseFloat(cssValue("--pending-height")) + gap,
+      });
+      row.hidden = S.pendingPlacement.place === "none";
+      row.classList.toggle("over", S.pendingPlacement.place === "over");
     }
 
     function terminalMessage(t, text) {
@@ -5765,6 +6068,7 @@
       S.starting = (board.starting || []).map(startingSession);
       if (S.startingShown) S.startingShown.session = sessionOf(S.startingShown.session.id);
       S.phase = "ready";
+      S.images = board.images || null;
       S.moved =
         board.moved && typeof board.moved === "object" && !Array.isArray(board.moved)
           ? board.moved
@@ -6570,6 +6874,7 @@
 
     buildMessageBox();
     buildKeyRow();
+    buildImageControls();
     $("terminal-frame").addEventListener("click", function () {
       if (S.terminal) S.terminal.term.focus();
     });
@@ -6603,6 +6908,7 @@
     function rescaleTerminalSoon() {
       requestAnimationFrame(function () {
         if (S.compact) sizeMessageBox();
+        else placePendingImages();
         if (S.terminal) {
           rescaleTerminal(S.terminal);
           S.terminal.size.roomChanged();

@@ -27,6 +27,7 @@ const {
   controlParts,
   terminalFrame,
   messageBoxHeight,
+  pendingRow,
   stripWheel,
   scrollsWithin,
   leavesTerminal,
@@ -1461,5 +1462,86 @@ test("the terminal's frame and the inputs under it end inside the visible viewpo
       assert.ok(frame.height > 0, `${name}: no terminal shows`);
       assert.ok(end <= viewportHeight, `${name}: the inputs end at ${end}`);
     }
+  }
+});
+
+function row(previous, changes) {
+  return pendingRow(
+    previous,
+    Object.assign(
+      {
+        images: 1,
+        held: false,
+        compact: true,
+        width: 390,
+        height: 844,
+        above: 54,
+        inputs: 106,
+        row: 66,
+      },
+      changes,
+    ),
+  );
+}
+
+test("no row of pending images is shown without one", function () {
+  assert.strictEqual(row(null, { images: 0 }).place, "none");
+  assert.strictEqual(row(row(null, {}), { images: 0 }).place, "none");
+});
+
+test("the row of pending images takes room while the compact view holds it", function () {
+  assert.strictEqual(row(null, {}).place, "room");
+  assert.strictEqual(row(null, { height: 226 }).place, "room");
+  assert.strictEqual(row(null, { height: 225 }).place, "over");
+});
+
+test("the row of pending images takes room outside the compact view, whatever the height", function () {
+  assert.strictEqual(row(null, { compact: false, height: 100 }).place, "room");
+});
+
+test("a held row keeps its room, empty too, until it is released", function () {
+  const shown = row(null, {});
+  const emptied = row(shown, { images: 0, held: true });
+  assert.strictEqual(emptied.place, "room");
+  assert.strictEqual(row(emptied, { held: true, inputs: 900 }).place, "room");
+  assert.strictEqual(row(emptied, { images: 0 }).place, "none");
+});
+
+test("a row that took no room takes none while held", function () {
+  const none = row(null, { images: 0 });
+  assert.strictEqual(row(none, { held: true }).place, "over");
+  const over = row(null, { height: 200 });
+  assert.strictEqual(row(over, { height: 200, held: true, above: 0 }).place, "over");
+  assert.strictEqual(row(over, { height: 200, above: 0 }).place, "room");
+});
+
+test("a held row is placed anew when the viewport changes", function () {
+  const shown = row(null, {});
+  assert.strictEqual(row(shown, { held: true, height: 200 }).place, "over");
+  assert.strictEqual(row(shown, { images: 0, held: true, height: 500 }).place, "room");
+  const over = row(null, { height: 200 });
+  assert.strictEqual(row(over, { held: true, width: 844 }).place, "room");
+});
+
+test("with images pending the inputs still end inside the visible viewport of a phone", function () {
+  const views = [
+    { width: 390, visible: 844, bar: true, place: "room" },
+    { width: 375, visible: 548, bar: true, place: "room" },
+    { width: 844, visible: 390, bar: true, place: "room" },
+    { width: 390, visible: 120, bar: false, place: "over" },
+    { width: 390, visible: 170, bar: true, place: "over" },
+  ];
+  for (const view of views) {
+    const above = (view.bar ? PHONE.bar : 0) + PHONE.frameEdges;
+    const placed = row(null, {
+      width: view.width,
+      height: view.visible,
+      above,
+      inputs: PHONE.inputs,
+    });
+    const name = `${view.width}x${view.visible}`;
+    assert.strictEqual(placed.place, view.place, name);
+    const taken = PHONE.inputs + (placed.place === "room" ? 66 : 0);
+    assert.ok(above + taken <= view.visible, `${name}: the inputs do not fit`);
   }
 });

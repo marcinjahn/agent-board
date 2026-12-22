@@ -409,6 +409,27 @@
     return Math.max(input.line, Math.min(input.wanted, most));
   }
 
+  /* Where the row of pending images goes. "none": no row is shown. "room": it stands above the
+     inputs and takes its height from the terminal. "over": it lies over the terminal's lower edge
+     and takes none, in a compact view whose visible viewport holds no row besides what is there.
+     `previous` is what this returned last, or null; `input` is {images, held, compact, width,
+     height, above, inputs, row}: the count of images, the visible viewport's size, and the heights
+     of what stands above the inputs (a terminal without any rows included), of the inputs without
+     the row, and of the row with its gap. While `held`, the room the row takes changes only with the
+     viewport: a row that took some stays, though empty, and one that took none goes over. */
+  function pendingRow(previous, input) {
+    var holding = input.held && !!previous;
+    var keeps = holding && previous.place === "room";
+    var sameViewport =
+      holding && previous.width === input.width && previous.height === input.height;
+    var place;
+    if (!input.images && !keeps) place = "none";
+    else if (sameViewport) place = keeps ? "room" : "over";
+    else if (input.compact && input.above + input.inputs + input.row > input.height) place = "over";
+    else place = "room";
+    return { place: place, width: input.width, height: input.height };
+  }
+
   /* What a wheel over the tab strip does. "leave": the browser handles it, as zoom (Ctrl or Meta
      held) or as a sideways scroll. "turn": scroll the strip sideways and stop the default, at its end
      too. "stop": the strip does not overflow, so stop the default and do nothing. The page never
@@ -468,6 +489,7 @@
     controlParts: controlParts,
     terminalFrame: terminalFrame,
     messageBoxHeight: messageBoxHeight,
+    pendingRow: pendingRow,
     stripWheel: stripWheel,
     scrollsWithin: scrollsWithin,
     leavesTerminal: leavesTerminal,
