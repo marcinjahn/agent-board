@@ -6,7 +6,9 @@
 
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
+use crate::pull_request::PullRequest;
 use crate::time;
 
 /// The longest [`Line`], in characters.
@@ -144,6 +146,13 @@ pub struct SessionEvent {
         skip_serializing_if = "Option::is_none"
     )]
     pub subject: Option<Line>,
+    /// The pull request a command of the call opened or found open.
+    #[serde(
+        default,
+        deserialize_with = "optional_pull_request",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pull_request: Option<PullRequest>,
 }
 
 impl SessionEvent {
@@ -161,6 +170,7 @@ impl SessionEvent {
             source: None,
             description: None,
             subject: None,
+            pull_request: None,
         }
     }
 
@@ -195,6 +205,18 @@ fn optional_line<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Li
     Ok(text.as_deref().and_then(Line::new))
 }
 
+/// Reads the address from `url` alone. A value of any other shape is no address, rather than a
+/// reason to refuse the event.
+fn optional_pull_request<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<PullRequest>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(value
+        .get("url")
+        .and_then(Value::as_str)
+        .and_then(PullRequest::from_url))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -206,7 +228,9 @@ mod tests {
     const FULL: &str = concat!(
         r#"{"name":"work","event":"PreToolUse","at":"2025-12-15T07:05:45.123Z","#,
         r#""agentId":"a1","tool":"Bash","report":true,"backgroundRunning":false,"#,
-        r#""source":"resume","description":"Run the tests","subject":"Write the parser"}"#
+        r#""source":"resume","description":"Run the tests","subject":"Write the parser","#,
+        r#""pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/42","#,
+        r#""repo":"example-owner/example-repo","number":42}}"#
     );
 
     fn instant() -> Timestamp {
@@ -222,6 +246,9 @@ mod tests {
             source: Some("resume".to_owned()),
             description: Line::new("Run the tests"),
             subject: Line::new("Write the parser"),
+            pull_request: PullRequest::from_url(
+                "https://github.com/example-owner/example-repo/pull/42",
+            ),
             ..SessionEvent::new("work", "PreToolUse", instant())
         }
     }
@@ -327,6 +354,48 @@ mod tests {
 
         assert_eq!(event.description, None);
         assert_eq!(event.subject, Line::new("Write the parser"));
+    }
+
+    #[test]
+    fn a_pull_request_is_read_from_its_url_alone_or_not_at_all() {
+        let address =
+            PullRequest::from_url("https://github.com/example-owner/example-repo/pull/42");
+        let url = "https://github.com/example-owner/example-repo/pull/42/files";
+        let cases = [
+            (json!({"url": url}), address.clone()),
+            (
+                json!({"url": url, "repo": "other/repo", "number": "seven"}),
+                address,
+            ),
+            (json!(null), None),
+            (json!(42), None),
+            (json!(url), None),
+            (json!([url]), None),
+            (json!({}), None),
+            (
+                json!({"repo": "example-owner/example-repo", "number": 42}),
+                None,
+            ),
+            (json!({"url": 42}), None),
+            (json!({"url": null}), None),
+            (
+                json!({"url": "https://github.com/example-owner/example-repo/pull/new/x"}),
+                None,
+            ),
+        ];
+
+        for (pull_request, read) in cases {
+            let body = json!({
+                "name": "work",
+                "event": "PostToolUse",
+                "at": "2025-12-15T07:05:45.123Z",
+                "pullRequest": pull_request,
+            });
+
+            let event = parse(&body).expect("parses");
+
+            assert_eq!(event.pull_request, read, "{pull_request}");
+        }
     }
 
     #[test]

@@ -14,16 +14,15 @@
 //! time: nothing here reads a clock.
 
 use std::collections::BTreeSet;
-use std::sync::LazyLock;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::board::{Board, Fields, InputKind, Item, MalformedItem};
 use crate::events::{EventLog, PendingEvent, PendingEvents};
+use crate::pull_request::PullRequest;
 use crate::store::{Store, StoreError};
 use crate::time::format_seconds;
 
@@ -33,13 +32,6 @@ pub const HUB_GRACE: Duration = Duration::from_secs(300);
 
 /// The deploy states that end a request.
 const DEPLOY_OVER: [&str; 3] = ["succeeded", "failed", "cancelled"];
-
-static PULL_URL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"\Ahttps://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?:[/?#].*)?\z",
-    )
-    .unwrap_or_else(|error| unreachable!("the pattern is valid: {error}"))
-});
 
 /// A request the board turns down, with the HTTP status it is answered with.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -228,22 +220,20 @@ impl<'a, P: Fn(&str) -> HubPresence> Deploys<'a, P> {
     }
 
     fn parse_pull(&self, url: Option<&str>) -> Result<Pull, Refusal> {
-        // A number that does not fit 64 bits is no pull request of any repository.
-        let (owner, repo, number) = url
-            .and_then(|url| PULL_URL.captures(url))
-            .and_then(|captures| {
-                let number = captures[3].parse::<u64>().ok()?;
-                Some((captures[1].to_owned(), captures[2].to_owned(), number))
-            })
+        let address = url
+            .and_then(PullRequest::from_url)
             .ok_or(Refusal::NotAPullRequest)?;
+        let owner = address.owner();
         if !self.owners.contains(&owner.to_ascii_lowercase()) {
-            return Err(Refusal::ForeignOwner { owner });
+            return Err(Refusal::ForeignOwner {
+                owner: owner.to_owned(),
+            });
         }
         Ok(Pull {
-            item_id: format!("deploy-{repo}-{number}"),
-            url: format!("https://github.com/{owner}/{repo}/pull/{number}"),
-            repo,
-            number,
+            item_id: format!("deploy-{}-{}", address.repository(), address.number()),
+            repo: address.repository().to_owned(),
+            number: address.number(),
+            url: address.url(),
         })
     }
 
