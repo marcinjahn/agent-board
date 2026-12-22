@@ -1,0 +1,427 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert");
+const path = require("node:path");
+
+const ItemRules = require(path.join(__dirname, "..", "..", "item-rules.js"));
+const {
+  commandBlocks,
+  shownBlocks,
+  idControl,
+  blockControls,
+  agentControl,
+  isCopied,
+  searchText,
+  freeText,
+  isFinishedPr,
+  pullRequests,
+  byOrder,
+  finishedAt,
+  numbered,
+} = ItemRules;
+
+const SENTENCE =
+  "This task is an item on a session board. Once you have done it and checked that it worked, mark it done there, with one line on what you did:";
+const DONE = "sb done s a '<what you did>'";
+
+const BLOCKS = [
+  { label: "On the host", text: "cd ~/x\n\tjj new  " },
+  { text: "systemctl status" },
+];
+
+function action(overrides) {
+  return {
+    id: "a",
+    kind: "action",
+    title: "Update",
+    status: "open",
+    ...overrides,
+  };
+}
+
+function pr(id, overrides) {
+  return { id, kind: "pr", status: "open", prState: "open", ...overrides };
+}
+
+function all() {
+  return true;
+}
+
+function ids(entries) {
+  return entries.map((entry) => [entry.item.id, entry.n]);
+}
+
+test("well-formed blocks are read with their text unchanged", () => {
+  assert.deepStrictEqual(commandBlocks(action({ commands: BLOCKS })), [
+    { label: "On the host", text: "cd ~/x\n\tjj new  " },
+    { label: "", text: "systemctl status" },
+  ]);
+});
+
+test("a commands value that is no list gives no blocks", () => {
+  for (const commands of [undefined, null, [], "ls", 3, { text: "ls" }]) {
+    assert.deepStrictEqual(
+      commandBlocks(action({ commands })),
+      [],
+      JSON.stringify(commands),
+    );
+  }
+  for (const item of [null, undefined, "item", 1]) {
+    assert.deepStrictEqual(commandBlocks(item), []);
+  }
+});
+
+test("malformed entries are left out and a malformed label counts as none", () => {
+  const commands = [
+    null,
+    "ls",
+    7,
+    [],
+    {},
+    { text: "" },
+    { text: 4 },
+    { text: null, label: "x" },
+    { text: "one", label: 5 },
+    { text: "two", label: null },
+    { text: "three", label: "" },
+    { text: "four", label: ["x"], other: true },
+  ];
+  assert.deepStrictEqual(
+    commandBlocks(action({ commands })),
+    ["one", "two", "three", "four"].map((text) => ({ label: "", text })),
+  );
+});
+
+test("blocks are shown by status and kind", () => {
+  for (const kind of ["action", "decision", "waiting", "deploy", "pr"]) {
+    for (const [status, count] of [
+      ["open", 2],
+      [undefined, 2],
+      ["done", 0],
+      ["dropped", 0],
+    ]) {
+      assert.strictEqual(
+        shownBlocks({ kind, status, commands: BLOCKS }).length,
+        count,
+        `${kind} ${status}`,
+      );
+    }
+  }
+  assert.strictEqual(
+    shownBlocks(action({ user: { done: true }, commands: BLOCKS })).length,
+    2,
+  );
+  for (const prState of ["merged", "closed"]) {
+    assert.deepStrictEqual(
+      shownBlocks(pr("p", { prState, commands: BLOCKS })),
+      [],
+    );
+    assert.strictEqual(
+      shownBlocks(action({ prState, commands: BLOCKS })).length,
+      2,
+    );
+  }
+  assert.deepStrictEqual(shownBlocks(null), []);
+});
+
+test("each control has its own key and copies its own text", () => {
+  const item = action({ commands: BLOCKS });
+  assert.deepStrictEqual(idControl(item), { key: "id-a", text: "a" });
+  assert.deepStrictEqual(blockControls(item), [
+    { key: "cmd-a-0", label: "On the host", text: "cd ~/x\n\tjj new  " },
+    { key: "cmd-a-1", label: "", text: "systemctl status" },
+  ]);
+  assert.strictEqual(
+    agentControl(item, { link: null, doneCommand: DONE }).key,
+    "copy-a",
+  );
+  assert.deepStrictEqual(blockControls(action({ status: "done" })), []);
+});
+
+test("a block's index is its place among the blocks drawn", () => {
+  const item = action({ commands: [null, { text: "" }, { text: "ls" }] });
+  assert.deepStrictEqual(blockControls(item), [
+    { key: "cmd-a-0", label: "", text: "ls" },
+  ]);
+});
+
+test("only the control that was copied reads Copied", () => {
+  const controls = ["a", "a-0"].flatMap((id) => {
+    const item = action({ id, commands: BLOCKS });
+    return [
+      idControl(item),
+      agentControl(item, { link: null, doneCommand: DONE }),
+      ...blockControls(item),
+    ];
+  });
+  assert.strictEqual(new Set(controls.map((c) => c.key)).size, controls.length);
+  for (const one of controls) {
+    assert.deepStrictEqual(
+      controls.filter((control) => isCopied(one.key, control)),
+      [one],
+    );
+  }
+  assert.deepStrictEqual(
+    controls.filter((control) => isCopied(null, control)),
+    [],
+  );
+});
+
+test("the agent prompt without blocks", () => {
+  assert.strictEqual(
+    agentControl(action(), { link: null, doneCommand: DONE }).text,
+    ["Update", "", SENTENCE, DONE].join("\n"),
+  );
+  assert.strictEqual(
+    agentControl(
+      action({
+        why: "  Because\nreasons\n",
+        unblocks: "Release",
+        note: "kept out",
+        commands: [],
+      }),
+      { link: "https://example.com/1", doneCommand: DONE },
+    ).text,
+    [
+      "Update",
+      "",
+      "  Because\nreasons\n",
+      "Unblocks: Release",
+      "https://example.com/1",
+      "",
+      SENTENCE,
+      DONE,
+    ].join("\n"),
+  );
+});
+
+test("the agent prompt lists the shown blocks after the link", () => {
+  assert.strictEqual(
+    agentControl(action({ why: "Why", commands: BLOCKS }), {
+      link: "https://example.com/1",
+      doneCommand: DONE,
+    }).text,
+    [
+      "Update",
+      "",
+      "Why",
+      "https://example.com/1",
+      "",
+      "Commands:",
+      "On the host",
+      "cd ~/x\n\tjj new  ",
+      "",
+      "systemctl status",
+      "",
+      SENTENCE,
+      DONE,
+    ].join("\n"),
+  );
+  assert.strictEqual(
+    agentControl(action({ commands: [{ text: "ls\n" }] }), {
+      link: null,
+      doneCommand: DONE,
+    }).text,
+    ["Update", "", "Commands:", "ls\n", "", SENTENCE, DONE].join("\n"),
+  );
+  assert.strictEqual(
+    agentControl(action({ status: "done", commands: BLOCKS }), {
+      link: null,
+      doneCommand: DONE,
+    }).text,
+    ["Update", "", SENTENCE, DONE].join("\n"),
+  );
+});
+
+test("the search looks through the item's texts, id, blocks and extras", () => {
+  const text = searchText(
+    {
+      id: "Host-Update",
+      title: "Title",
+      why: "Why",
+      unblocks: "Unblocks",
+      note: "Note",
+      linkLabel: "Label",
+      user: { answer: "Answer" },
+      status: "done",
+      commands: BLOCKS,
+    },
+    ["repo#12", "Build Prod"],
+  );
+  for (const term of [
+    "host-update",
+    "title",
+    "why",
+    "unblocks",
+    "note",
+    "label",
+    "answer",
+    "on the host",
+    "jj new",
+    "systemctl",
+    "repo#12",
+    "build prod",
+  ]) {
+    assert.ok(text.includes(term), term);
+  }
+});
+
+test("free text loses white space at its ends only", () => {
+  assert.strictEqual(freeText("\n  one\n\n  two \n"), "one\n\n  two");
+  assert.strictEqual(freeText(null), "");
+  assert.strictEqual(freeText(undefined), "");
+  assert.strictEqual(freeText(12), "12");
+});
+
+test("nothing a stored board can hold makes a rule throw", () => {
+  const hostile = { toString: 1, valueOf: 1 };
+  const item = {
+    id: 3,
+    kind: "pr",
+    title: hostile,
+    why: hostile,
+    unblocks: 2,
+    note: [hostile],
+    linkLabel: null,
+    user: "me",
+    order: hostile,
+    resolvedAt: hostile,
+    updatedAt: 5,
+    commands: "ls",
+  };
+  for (const value of [item, {}, null, undefined, 4, "x"]) {
+    commandBlocks(value);
+    shownBlocks(value);
+    idControl(value);
+    blockControls(value);
+    agentControl(value, { link: null, doneCommand: DONE });
+    searchText(value);
+    freeText(value === item ? hostile : value);
+    isFinishedPr(value);
+  }
+  byOrder(item, {});
+  finishedAt(item);
+  pullRequests([null, item, item, 3], all);
+  pullRequests([pr("a", { resolvedAt: hostile, prState: "merged" })], all);
+  pullRequests(null, all);
+});
+
+test("every status and prState falls in one part with its mark", () => {
+  const states = [
+    "open",
+    "draft",
+    "approved",
+    "changes_requested",
+    "merged",
+    "closed",
+    "unknown",
+    undefined,
+  ];
+  const table = {
+    open: [null, null, null, null, "✓", "×", null, null],
+    missing: [null, null, null, null, "✓", "×", null, null],
+    done: ["✓", "✓", "✓", "✓", "✓", "×", "✓", "✓"],
+    dropped: ["×", "×", "×", "×", "✓", "×", "×", "×"],
+  };
+  for (const [name, marks] of Object.entries(table)) {
+    const status = name === "missing" ? undefined : name;
+    states.forEach((prState, index) => {
+      const item = pr("p", { status, prState });
+      const mark = marks[index];
+      const parts = pullRequests([item], all);
+      const label = `${name} ${prState}`;
+      assert.strictEqual(isFinishedPr(item), mark !== null, label);
+      assert.deepStrictEqual(
+        ids(parts.toMerge),
+        mark === null ? [["p", 1]] : [],
+        label,
+      );
+      assert.deepStrictEqual(
+        ids(parts.finished),
+        mark === null ? [] : [["p", mark]],
+        label,
+      );
+    });
+  }
+});
+
+test("those to merge are numbered by place among all of them", () => {
+  const items = [
+    action(),
+    pr("c", { order: 3 }),
+    pr("merged", { order: 0, prState: "merged" }),
+    pr("b", { order: 1 }),
+    pr("a", { order: 1 }),
+  ];
+  assert.deepStrictEqual(ids(pullRequests(items, all).toMerge), [
+    ["a", 1],
+    ["b", 2],
+    ["c", 3],
+  ]);
+  const searched = pullRequests(items, (item) => item.id === "c");
+  assert.deepStrictEqual(ids(searched.toMerge), [["c", 3]]);
+  assert.deepStrictEqual(searched.finished, []);
+});
+
+test("the finished are ordered latest first, then by id", () => {
+  const items = [
+    pr("old", { prState: "merged", resolvedAt: "2026-01-01T00:00:00Z" }),
+    pr("updated", { prState: "merged", updatedAt: "2026-03-01T00:00:00Z" }),
+    pr("resolved", {
+      prState: "closed",
+      resolvedAt: "2026-02-01T00:00:00Z",
+      updatedAt: "2026-04-01T00:00:00Z",
+    }),
+    pr("y", { status: "dropped" }),
+    pr("x", { status: "done" }),
+  ];
+  assert.deepStrictEqual(ids(pullRequests(items, all).finished), [
+    ["updated", "✓"],
+    ["resolved", "×"],
+    ["old", "✓"],
+    ["x", "✓"],
+    ["y", "×"],
+  ]);
+  assert.deepStrictEqual(
+    ids(pullRequests(items, (item) => item.id === "old").finished),
+    [["old", "✓"]],
+  );
+});
+
+test("a reopened pull request returns once neither its item nor it is closed", () => {
+  const open = pullRequests([pr("p", { prState: "open" })], all);
+  assert.deepStrictEqual(ids(open.toMerge), [["p", 1]]);
+  const closed = pullRequests(
+    [pr("p", { status: "done", prState: "open" })],
+    all,
+  );
+  assert.deepStrictEqual(closed.toMerge, []);
+  assert.deepStrictEqual(ids(closed.finished), [["p", "✓"]]);
+});
+
+test("with no pull request left to merge that part is empty", () => {
+  assert.deepStrictEqual(
+    pullRequests([pr("p", { prState: "merged" })], all).toMerge,
+    [],
+  );
+  assert.deepStrictEqual(pullRequests([], all), { toMerge: [], finished: [] });
+});
+
+test("the list helpers order, date and number items", () => {
+  const items = [{ id: "b" }, { id: "c", order: "-1" }, { id: "a" }];
+  assert.deepStrictEqual(
+    items.sort(byOrder).map((item) => item.id),
+    ["c", "a", "b"],
+  );
+  assert.strictEqual(finishedAt({ resolvedAt: "r", updatedAt: "u" }), "r");
+  assert.strictEqual(finishedAt({ updatedAt: "u" }), "u");
+  assert.strictEqual(finishedAt({}), "");
+  assert.deepStrictEqual(
+    ids(numbered(items, (item) => item.id !== "a")),
+    [
+      ["c", 1],
+      ["b", 3],
+    ],
+  );
+});

@@ -149,6 +149,7 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             "/page-layout.js" => return fixed_page(assets::PAGE_LAYOUT, JAVASCRIPT),
             "/session-follow.js" => return fixed_page(assets::SESSION_FOLLOW, JAVASCRIPT),
             "/session-starting.js" => return fixed_page(assets::SESSION_STARTING, JAVASCRIPT),
+            "/item-rules.js" => return fixed_page(assets::ITEM_RULES, JAVASCRIPT),
             "/favicon.svg" => return fixed_page(assets::FAVICON, SVG),
             "/favicon-badge.svg" => return fixed_page(assets::FAVICON_BADGE, SVG),
             "/favicon.ico" => return fixed_page(assets::FAVICON_ICO, ICO),

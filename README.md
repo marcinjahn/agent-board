@@ -23,6 +23,9 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `session-starting.js`: the page's rule for a starting session on screen (when to stay on its
   terminal, follow it once its session registers, or report that it ended or was forgotten), served
   and loaded the same way.
+- `item-rules.js`: the page's rules on items (which command blocks an item shows, what its copy
+  controls copy, what a search looks through, and which pull requests are finished), served and
+  loaded the same way.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
 - `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
   `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
@@ -54,7 +57,8 @@ This repository is the `board` skill, and also the server and the tools that bui
   starts the board with `bin/session-board serve`. Every board test is in Rust, except the page's.
 - `tests/page/`: the Node tests of page logic that lives outside `board.html` (`terminal-queue.test.js`
   runs against the vendored xterm.js itself; `terminal-size.test.js`, `page-layout.test.js`,
-  `session-follow.test.js` and `session-starting.test.js` test the four other scripts).
+  `session-follow.test.js`, `session-starting.test.js` and `item-rules.test.js` test the five other
+  scripts).
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -1245,7 +1249,7 @@ with it. Go back to the previous Rust release instead.
 
 ```sh
 cargo nextest run --workspace
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js
 ```
 
 Every Rust test runs its own server on a free port with a temporary state directory and home, so none
