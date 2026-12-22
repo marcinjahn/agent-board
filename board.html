@@ -676,6 +676,41 @@
     bottom: 0;
     border-radius: 2px;
   }
+  .cmd {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .cmd-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+  .cmd-label {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .cmd pre {
+    box-sizing: border-box;
+    max-width: 100%;
+    /* 16 lines and the padding. */
+    max-height: calc(24em + 20px);
+    margin: 0;
+    padding: 10px 12px;
+    overflow: auto;
+    overscroll-behavior-x: contain;
+    border-radius: 8px;
+    background: var(--neutral-soft);
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre;
+  }
   .btn.danger {
     border-color: var(--bad);
     color: var(--bad);
@@ -3957,6 +3992,36 @@
       });
     }
 
+    function commandBlockElements(item) {
+      return ItemRules.blockControls(item).map(function (control) {
+        var copied = ItemRules.isCopied(S.copied, control);
+        var name = control.label ? "Copy: " + control.label : "Copy command";
+        return h(
+          "div",
+          { class: "cmd" },
+          h(
+            "div",
+            { class: "cmd-head" },
+            control.label
+              ? h("span", { class: "cmd-label", text: control.label })
+              : null,
+            h("button", {
+              class: "btn quiet",
+              type: "button",
+              id: control.key,
+              "aria-label": copied ? "Copied" : name,
+              text: copied ? "Copied" : "Copy",
+              onclick: function () {
+                copyControl(control, "The command could not be copied to the clipboard.");
+              },
+            }),
+          ),
+          /* The id keeps the focus on the block across a render. */
+          h("pre", { id: control.key + "-text", tabindex: "0", text: control.text }),
+        );
+      });
+    }
+
     /* What becomes of input the user handed back on an open item, from how far the server got
        in delivering it. */
     function deliveryHint(item, given) {
@@ -4028,6 +4093,7 @@
           context(item),
           claudeNote(item),
           agentNote(u),
+          commandBlockElements(item),
           u.done
             ? [
                 deliveryHint(
@@ -4054,6 +4120,7 @@
         h("span", { class: "title", text: str(item.title) }),
         context(item),
         claudeNote(item),
+        commandBlockElements(item),
       );
       if (answered) {
         append(body, [
@@ -4204,6 +4271,7 @@
             ? h("span", { class: "title", text: str(item.title) })
             : null,
           freeParagraph(item.note),
+          commandBlockElements(item),
           idButton(item),
         ),
       );
@@ -4287,6 +4355,7 @@
               )
             : null,
           freeParagraph(item.note),
+          commandBlockElements(item),
           idButton(item),
         ),
       );
@@ -4302,6 +4371,7 @@
           { class: "body" },
           h("span", { class: "title", text: str(item.title) }),
           context(item),
+          commandBlockElements(item),
           idButton(item),
         ),
       );
@@ -4548,6 +4618,9 @@
         }
         return;
       }
+
+      /* In a command block the arrow keys scroll it. */
+      if (t.matches(".cmd pre") && e.key.indexOf("Arrow") === 0) return;
 
       switch (e.key) {
         case "/":
