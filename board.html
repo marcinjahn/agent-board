@@ -1353,8 +1353,11 @@
     min-height: 0;
     gap: 0;
   }
+  /* clip, unlike hidden, also keeps the browser from scrolling the frame to the emulator's hidden
+     text field when that gets the focus. */
   .wrap.compact .terminal-frame {
     flex: none;
+    overflow: clip;
   }
   .wrap.compact .control-input {
     position: static;
@@ -3409,6 +3412,8 @@
         }),
         scaled: scaled,
         scale: 1,
+        frameRoom: Infinity, // the height the frame must not exceed
+        cut: false, // whether the frame is lower than the terminal
         socket: null,
         connected: false,
         responder: false,
@@ -3460,6 +3465,9 @@
         },
       });
       answerQueriesOnlyAsResponder(t);
+      t.term.onRender(function () {
+        if (t.cut) placeTerminal(t);
+      });
       t.term.onData(function (text) {
         sendTerminal(t, new TextEncoder().encode(text));
       });
@@ -3648,18 +3656,39 @@
     /* ---------- message box and key row ---------- */
 
     /* One line, unless S.parts lets it grow: while it has the focus or holds text, or with the
-       focus only. */
-    function growMessageBox() {
+       focus only. In the compact view it grows only as far as the terminal keeps its fewest rows. */
+    function sizeMessageBox() {
       var field = $("message-text");
       var grows = S.parts.messageGrows;
       var focused = document.activeElement === field;
       if (focused || (grows === "focus-or-text" && field.value !== "")) {
         field.style.height = "auto";
         var borders = field.offsetHeight - field.clientHeight;
-        field.style.height = field.scrollHeight + borders + "px";
+        var wanted = field.scrollHeight + borders;
+        field.style.height = (S.compact ? compactMessageHeight(wanted) : wanted) + "px";
       } else {
         field.style.height = "";
       }
+    }
+
+    /* Called while the field's height is auto, which is one line: the room and the message box are
+       then measured in one state, and with the inputs at their lowest. */
+    function compactMessageHeight(wanted) {
+      var t = S.terminal;
+      var room = t && terminalRoom();
+      var rows = room && TerminalSize.leastHeight(room, terminalCell(t));
+      if (!rows) return wanted;
+      return PageLayout.messageBoxHeight({
+        wanted: wanted,
+        line: $("message-text").offsetHeight,
+        taken: $("message-box").getBoundingClientRect().height,
+        room: room.height,
+        rows: rows,
+      });
+    }
+
+    function growMessageBox() {
+      sizeMessageBox();
       rescaleTerminalSoon();
     }
 
@@ -3866,19 +3895,25 @@
       });
     }
 
-    /* The terminal size the page's room holds, or null. */
-    function fittingSize(t) {
+    /* One cell of the terminal at scale 1, or null while it has no size. */
+    function terminalCell(t) {
       var screen = t.term.element.querySelector(".xterm-screen");
       var cell = {
         width: cellWidth(t.term.options.fontSize, t.term.options.fontFamily),
         height: screen.offsetHeight / t.term.rows,
       };
-      return cell.width && cell.height ? TerminalSize.fit(terminalRoom(), cell) : null;
+      return cell.width && cell.height ? cell : null;
     }
 
-    /* The terminal keeps the session size and is scaled down to the room it has; the frame takes
-       the scaled height. offsetWidth and offsetHeight ignore the transform. A window with no room
-       below the frame still shows the fewest rows the page asks for, and the page scrolls. */
+    /* The terminal size the page's room holds, or null. */
+    function fittingSize(t) {
+      return TerminalSize.fit(terminalRoom(), terminalCell(t));
+    }
+
+    /* The terminal keeps the session size and is scaled down to the room it has, but not below the
+       height of the fewest rows the page asks for. offsetWidth and offsetHeight ignore the
+       transform. Where the room is lower than that, the compact view cuts the frame to the room, so
+       that the message box and the key row stay in view; elsewhere the page scrolls. */
     function rescaleTerminal(t) {
       var rendered = t.term.element;
       var room = terminalRoom();
@@ -3889,8 +3924,26 @@
       );
       var scale = Math.min(room.width / rendered.offsetWidth, height / rendered.offsetHeight, 1);
       t.scale = scale;
-      t.scaled.style.transform = "scale(" + scale + ")";
-      $("terminal-frame").style.height = Math.ceil(rendered.offsetHeight * scale) + "px";
+      t.frameRoom = S.compact ? room.height : Infinity;
+      placeTerminal(t);
+    }
+
+    /* Gives the frame its height, and moves the terminal up in a frame lower than itself so that
+       the cursor's row shows. */
+    function placeTerminal(t) {
+      var drawn = t.term.element.offsetHeight * t.scale;
+      var buffer = t.term.buffer.active;
+      var row = buffer.baseY + buffer.cursorY - buffer.viewportY;
+      var shownRow = Math.max(0, Math.min(row, t.term.rows - 1));
+      var frame = PageLayout.terminalFrame({
+        room: t.frameRoom,
+        drawn: drawn,
+        cursorBottom: ((shownRow + 1) * drawn) / t.term.rows,
+      });
+      t.cut = frame.height < drawn;
+      t.scaled.style.transform =
+        (frame.shift ? "translateY(" + -frame.shift + "px) " : "") + "scale(" + t.scale + ")";
+      $("terminal-frame").style.height = frame.height + "px";
     }
 
     /* A finger dragged over the terminal becomes one line-mode wheel event on its screen per row of
@@ -6119,6 +6172,7 @@
     });
     function rescaleTerminalSoon() {
       requestAnimationFrame(function () {
+        if (S.compact) sizeMessageBox();
         if (S.terminal) {
           rescaleTerminal(S.terminal);
           S.terminal.size.roomChanged();
