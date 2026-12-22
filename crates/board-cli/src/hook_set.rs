@@ -1,13 +1,16 @@
 //! The hook set: the hook entries a launched session is given so that Claude Code reports its
 //! session events to the board.
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use board_core::config::{Endpoint, PORT, RUNTIME_DIR_VARIABLE, STATE};
 use board_desktop::terminal::shell_quote;
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use serde_json::{Map, Value, json};
+
+use crate::env_file;
 
 /// The name of the setting that chooses the hook set.
 pub const SETTING_VARIABLE: &str = "SESSION_BOARD_HOOK_SET";
@@ -46,6 +49,38 @@ impl FromStr for HookSetting {
             _ => Err(UnknownHookSetting),
         }
     }
+}
+
+/// Why the environment file gives no hook set.
+#[derive(Debug, thiserror::Error)]
+pub enum HookSettingError {
+    #[error("cannot read {}: {source}", path.display())]
+    Unreadable {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error(transparent)]
+    Unknown(#[from] UnknownHookSetting),
+}
+
+/// The hook set chosen by [`SETTING_VARIABLE`] in the board's environment file `env_file`. The
+/// default when the file or the setting is not there.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read or the value names no hook set.
+pub fn read_setting(env_file: &Path) -> Result<HookSetting, HookSettingError> {
+    let value = env_file::value(env_file, SETTING_VARIABLE).map_err(|source| {
+        HookSettingError::Unreadable {
+            path: env_file.to_path_buf(),
+            source,
+        }
+    })?;
+    Ok(value
+        .map(|value| value.parse())
+        .transpose()?
+        .unwrap_or_default())
 }
 
 /// Where the hooks of a session run.
@@ -399,5 +434,67 @@ mod tests {
         }
         assert_eq!(HookSetting::default(), HookSetting::Whole);
         assert_eq!("all".parse::<HookSetting>(), Err(UnknownHookSetting));
+    }
+
+    fn setting_of(text: &str) -> Result<HookSetting, HookSettingError> {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("session-board.env");
+        std::fs::write(&path, text).unwrap();
+        read_setting(&path)
+    }
+
+    #[test]
+    fn the_setting_is_read_from_the_environment_file() {
+        for (text, setting) in [
+            ("SESSION_BOARD_HOOK_SET=whole\n", HookSetting::Whole),
+            (
+                "SESSION_BOARD_HOOK_SET=without-calls\n",
+                HookSetting::WithoutCalls,
+            ),
+            ("SESSION_BOARD_HOOK_SET=none\n", HookSetting::None),
+            ("SESSION_BOARD_HOOK_SET=\"none\"\n", HookSetting::None),
+            (
+                "SESSION_BOARD_HOOK_SET='without-calls'\n",
+                HookSetting::WithoutCalls,
+            ),
+            ("SESSION_BOARD_HOOK_SET=\n", HookSetting::Whole),
+            ("SESSION_BOARD_PORT=1\n", HookSetting::Whole),
+            ("#SESSION_BOARD_HOOK_SET=none\n", HookSetting::Whole),
+            (
+                "SESSION_BOARD_HOOK_SET=none\nSESSION_BOARD_HOOK_SET=without-calls\n",
+                HookSetting::WithoutCalls,
+            ),
+        ] {
+            assert_eq!(setting_of(text).unwrap(), setting, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_environment_file_gives_the_whole_hook_set() {
+        let scratch = tempfile::tempdir().unwrap();
+
+        let setting = read_setting(&scratch.path().join("session-board.env"));
+
+        assert_eq!(setting.unwrap(), HookSetting::Whole);
+    }
+
+    #[test]
+    fn an_unknown_value_gives_no_setting() {
+        let error = setting_of("SESSION_BOARD_HOOK_SET=all\n").unwrap_err();
+
+        assert!(matches!(error, HookSettingError::Unknown(_)), "{error}");
+    }
+
+    #[test]
+    fn an_unreadable_environment_file_gives_no_setting() {
+        let scratch = tempfile::tempdir().unwrap();
+
+        // A directory cannot be read as a file, whoever runs the test.
+        let error = read_setting(scratch.path()).unwrap_err();
+
+        assert!(
+            matches!(&error, HookSettingError::Unreadable { path, .. } if path == scratch.path()),
+            "{error}"
+        );
     }
 }

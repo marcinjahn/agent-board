@@ -49,6 +49,10 @@ const DEFAULT_ENV_FILE: &str = "\
 #SESSION_BOARD_SESSION_OUTPUT=
 # The cage's work roots, separated by commas or spaces; a cage started outside them gets --mount-cwd.
 #SESSION_BOARD_CAGE_WORK_ROOTS=~/code ~/code-private ~/triage-issues ~/tmp
+# The hook entries a session started with `session-board launch` is given to report what it is
+# doing: whole, without-calls (none before each Bash and Agent call) or none. Unlike the settings
+# above, the launcher reads this one at each launch, so changing it needs no restart.
+#SESSION_BOARD_HOOK_SET=whole
 ";
 
 /// Writes the board service's unit, and creates its environment file when there is none.

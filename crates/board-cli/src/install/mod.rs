@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::checkout::Checkout;
+use crate::env_file;
 use crate::service::{Service, Systemctl, SystemctlError};
 use board_core::config::Endpoint;
 use settings::Hook;
@@ -71,9 +72,7 @@ impl InstallContext {
     ) -> Result<Self, InstallError> {
         refuse_in_cage(in_cage)?;
         let home = home.ok_or(InstallError::UnknownHome)?;
-        let config_home = config_home
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| home.join(".config"));
+        let config_home = env_file::config_home(config_home, &home);
         Ok(Self {
             repo_root: locate_checkout(exe)?,
             state_dir: endpoint.state_dir,
@@ -103,9 +102,7 @@ impl InstallContext {
     /// The environment file the board service reads its settings from.
     #[must_use]
     pub fn env_file_path(&self) -> PathBuf {
-        self.config_home
-            .join("session-board")
-            .join("session-board.env")
+        env_file::path(&self.config_home)
     }
 
     /// The directory holding the user's Claude configuration.
