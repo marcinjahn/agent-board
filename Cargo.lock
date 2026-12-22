@@ -241,15 +241,18 @@ name = "board-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "board-core",
  "board-desktop",
  "board-session-host",
  "form_urlencoded",
  "futures-util",
+ "getrandom 0.3.4",
  "jiff",
  "qrcode",
  "rqrr",
  "rust-embed",
+ "rustix",
  "serde",
  "serde_json",
  "socket2",

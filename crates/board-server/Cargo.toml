@@ -7,14 +7,17 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
+base64.workspace = true
 board-core.workspace = true
 board-desktop.workspace = true
 board-session-host.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true
+getrandom.workspace = true
 jiff.workspace = true
 qrcode.workspace = true
 rust-embed.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 socket2.workspace = true

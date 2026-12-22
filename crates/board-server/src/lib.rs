@@ -8,6 +8,8 @@ mod ending;
 mod error;
 mod github;
 mod handlers;
+#[cfg_attr(not(test), expect(dead_code, reason = "no route takes images yet"))]
+mod images;
 mod moves;
 mod name_check;
 mod notify;

@@ -1,5 +1,7 @@
 //! What a request can fail with, and how each failure is answered.
 
+use std::io;
+
 use axum::http::StatusCode;
 use board_core::board::{MalformedItem, NoSuchItem};
 use board_core::delivery::WatcherEndError;
@@ -43,6 +45,8 @@ pub(crate) enum Error {
     Task(#[from] JoinError),
     #[error(transparent)]
     Start(#[from] StartFailure),
+    #[error("the images directory cannot be used")]
+    ImagesDirectory(#[source] io::Error),
 }
 
 impl Error {
@@ -94,7 +98,8 @@ impl Error {
             | Self::InvalidTimestamp(_)
             | Self::Serialize(_)
             | Self::MissingAsset(_)
-            | Self::Task(_) => None,
+            | Self::Task(_)
+            | Self::ImagesDirectory(_) => None,
         }
     }
 

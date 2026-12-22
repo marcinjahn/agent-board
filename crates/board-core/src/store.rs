@@ -18,6 +18,8 @@ use crate::lifeline;
 
 const BOARDS: &str = "boards";
 const LIFELINES: &str = "lifelines";
+/// The directory in the state directory that holds the images the board took.
+pub const IMAGES: &str = "images";
 const BOARD_SUFFIX: &str = ".json";
 /// The extension of the file a board is written to before it replaces the board's file.
 const UNFINISHED_EXTENSION: &str = "tmp";
