@@ -1,3 +1,4 @@
+use board_core::automatic_pr;
 use board_core::board::{Board, Fields, ITEM_DERIVED, Item, NoSuchItem, without};
 use board_core::commands;
 use board_core::delivery;
@@ -46,6 +47,7 @@ pub(crate) fn patch(
     board.session_mut().set_updated_at(&stamp);
     let seq = locked.store().touch(&mut board)?;
     item_or_new(&mut board, item_id).set_seq(seq);
+    automatic_pr::give_way(&mut board, item_id.as_str());
 
     let confirmed = held
         .map(|held| delivery::confirm(&mut board, sid.as_str(), &held, held_now.as_ref()).events);

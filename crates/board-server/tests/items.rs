@@ -38,6 +38,8 @@ async fn patching_an_item_creates_it_open_and_ignores_what_the_server_derives() 
                 "deliveries": 5,
                 "woken": true,
                 "unconfirmed": true,
+                "automatic": true,
+                "prStateRead": true,
             }),
         )
         .await;

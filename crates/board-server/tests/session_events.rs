@@ -729,3 +729,156 @@ async fn a_board_with_an_item_or_a_title_is_kept_when_its_link_moves_and_takes_n
         assert_eq!(hosted.board.get("/api/sessions/old").await.json(), shown);
     }
 }
+
+const PULL_URL: &str = "https://github.com/example-owner/example-repo/pull/42";
+const PULL_ITEM: &str = "pr-example-owner-example-repo-42";
+
+/// An event of a call that told of the pull request of [`PULL_URL`].
+fn opened(second: u32) -> Value {
+    event_with(
+        "PostToolUse",
+        second,
+        &json!({
+            "tool": "Bash",
+            "pullRequest": {"url": PULL_URL, "repo": "example-owner/example-repo", "number": 42},
+        }),
+    )
+}
+
+impl Desk {
+    async fn write_item(&self, item_id: &str, fields: &Value) {
+        let path = format!("/api/sessions/s/items/{item_id}");
+        let reply = self.board.patch(&path, fields).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    }
+
+    async fn items(&self) -> Vec<Value> {
+        self.shown().await["items"]
+            .as_array()
+            .expect("items")
+            .clone()
+    }
+
+    async fn item_ids(&self) -> Vec<String> {
+        self.items()
+            .await
+            .iter()
+            .map(|item| item["id"].as_str().expect("an id").to_owned())
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn an_event_with_an_address_lists_the_pull_request() {
+    let desk = Desk::new();
+    desk.write_item("todo", &json!({"kind": "action", "title": "T"}))
+        .await;
+    let before = desk.board.read_board("s");
+    assert_eq!(desk.shown().await["needsYou"], 1);
+
+    // An event that moves no state, so the item alone is what has to be saved.
+    let mut later = opened(1);
+    later["event"] = "Later".into();
+    desk.take(&later).await;
+
+    let shown = desk.shown().await;
+    assert_eq!(shown["needsYou"], 1);
+    assert_eq!(shown["updatedAt"], before["session"]["updatedAt"]);
+    assert_eq!(desk.item_ids().await, ["todo", PULL_ITEM]);
+    let item = &desk.items().await[1];
+    assert_eq!(item["kind"], "pr");
+    assert_eq!(item["status"], "open");
+    assert_eq!(item["url"], PULL_URL);
+    assert_eq!(item["repo"], "example-owner/example-repo");
+    assert_eq!(item["number"], 42);
+    assert_eq!(item["automatic"], true);
+    assert!(item.get("prState").is_none(), "{item}");
+    assert!(item["updatedAt"].is_string(), "{item}");
+    let stored = desk.board.read_board("s");
+    assert_eq!(stored["seq"], before["seq"].as_i64().expect("a number") + 1);
+    assert_eq!(item["seq"], stored["seq"]);
+    let log = desk.log_text();
+    assert!(log.contains("session_event"), "{log}");
+    assert!(!log.contains("example-repo"), "{log}");
+}
+
+#[tokio::test]
+async fn a_pull_request_is_listed_once_however_often_it_is_told_of() {
+    let desk = Desk::new();
+    desk.take(&opened(1)).await;
+    let listed = desk.board.read_board("s")["items"].clone();
+
+    let mut of_a_subagent = opened(3);
+    of_a_subagent["agentId"] = "a1".into();
+    for event in [opened(1), opened(2), of_a_subagent] {
+        desk.take(&event).await;
+    }
+
+    assert_eq!(desk.board.read_board("s")["items"], listed);
+}
+
+#[tokio::test]
+async fn an_event_that_is_not_taken_lists_nothing() {
+    let desk = Desk::new();
+    let stored = desk.stored_text();
+    let mut other = opened(1);
+    other["name"] = "other".into();
+    assert_eq!(desk.post(&other).await.json(), json!({"result": "dropped"}));
+    assert_eq!(desk.stored_text(), stored);
+
+    let board = Harness::new();
+    let reply = board.post(EVENTS, &opened(1)).await;
+    assert_eq!(reply.json(), json!({"result": "no_link"}));
+    assert!(!board.path("boards/s.json").exists());
+}
+
+#[tokio::test]
+async fn an_item_the_session_wrote_before_stands_for_the_pull_request() {
+    for fields in [
+        json!({"kind": "pr", "url": PULL_URL}),
+        json!({"kind": "pr", "status": "done",
+            "repo": "Example-Owner/Example-Repo", "number": 42}),
+    ] {
+        let desk = Desk::new();
+        desk.write_item("own", &fields).await;
+
+        desk.take(&opened(1)).await;
+
+        assert_eq!(desk.item_ids().await, ["own"], "{fields}");
+    }
+}
+
+#[tokio::test]
+async fn an_automatic_item_gives_way_to_the_one_the_session_writes() {
+    let desk = Desk::new();
+    desk.take(&opened(1)).await;
+    desk.write_item("note", &json!({"kind": "note"})).await;
+
+    desk.write_item("own", &json!({"kind": "pr", "url": PULL_URL}))
+        .await;
+
+    assert_eq!(desk.item_ids().await, ["note", "own"]);
+    desk.take(&opened(2)).await;
+    assert_eq!(desk.item_ids().await, ["note", "own"]);
+}
+
+#[tokio::test]
+async fn an_automatic_item_the_session_writes_to_stays() {
+    let desk = Desk::new();
+    desk.take(&opened(1)).await;
+
+    for fields in [
+        json!({"note": "Waits for review"}),
+        json!({"order": 1}),
+        json!({"title": "The parser"}),
+    ] {
+        desk.write_item(PULL_ITEM, &fields).await;
+    }
+
+    assert_eq!(desk.item_ids().await, [PULL_ITEM]);
+    let item = &desk.items().await[0];
+    assert_eq!(item["automatic"], true);
+    assert_eq!(item["note"], "Waits for review");
+    assert_eq!(item["order"], 1);
+    assert_eq!(item["title"], "The parser");
+}

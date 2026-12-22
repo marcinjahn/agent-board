@@ -1,9 +1,12 @@
-//! A session event, from which the board derives what the session is doing.
+//! A session event, from which the board derives what the session is doing and which pull
+//! requests it lists.
 
 use std::time::Instant;
 
-use board_core::board::Fields;
+use board_core::automatic_pr;
+use board_core::board::{Board, Fields};
 use board_core::events::{PendingEvent, PendingEvents};
+use board_core::pull_request::PullRequest;
 use board_core::session_event::{EventResult, SessionEvent, SessionEventReply};
 use board_core::store::LoadError;
 use serde::Deserialize;
@@ -49,7 +52,8 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Even
         .transpose()?;
     // Compared with the file, not with the state before the event, so that a state whose save
     // failed is saved with the next event.
-    if derived != stored {
+    let state_changed = derived != stored;
+    if state_changed {
         let mut session = board.session_mut();
         match derived {
             Some(derived) => session.set(DERIVED_STATE, derived),
@@ -57,10 +61,33 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Even
                 session.remove(DERIVED_STATE);
             }
         }
+    }
+    let listed = match &event.pull_request {
+        Some(pull_request) => list(locked, &mut board, pull_request)?,
+        None => false,
+    };
+    if state_changed || listed {
         locked.save(sid.as_str(), &board)?;
+    }
+    if listed {
+        locked.app().automatic_pr_listed.notify_one();
     }
     locked.record(PendingEvents::from(log_entry(sid, event)));
     Ok(EventResult::Taken)
+}
+
+/// Makes the automatic PR item of a pull request the board does not list, and says whether it
+/// did. The session's own `updatedAt` stays: the session wrote nothing.
+fn list(locked: &Locked<'_>, board: &mut Board, pull_request: &PullRequest) -> Result<bool, Error> {
+    let Some(item_id) = automatic_pr::list(board, pull_request) else {
+        return Ok(false);
+    };
+    let seq = locked.store().touch(board)?;
+    if let Some(mut item) = board.item_mut(&item_id) {
+        item.set_updated_at(&locked.stamp());
+        item.set_seq(seq);
+    }
+    Ok(true)
 }
 
 /// The entry of a taken event, without the texts it carries: those are in memory only.

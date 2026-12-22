@@ -1,5 +1,6 @@
 //! The board's domain model and state store; no HTTP.
 
+pub mod automatic_pr;
 pub mod board;
 pub mod commands;
 pub mod config;

@@ -22,6 +22,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::json::is_truthy;
+use crate::pull_request::PullRequest;
 
 /// An open-ended JSON object whose keys keep the order they were stored in.
 pub type Fields = Map<String, Value>;
@@ -54,7 +55,7 @@ pub const SESSION_DERIVED: [&str; 16] = [
 ];
 
 /// Fields of an item the server derives, so a session may not write them.
-pub const ITEM_DERIVED: [&str; 9] = [
+pub const ITEM_DERIVED: [&str; 11] = [
     "id",
     "user",
     "updatedAt",
@@ -64,6 +65,8 @@ pub const ITEM_DERIVED: [&str; 9] = [
     "deliveries",
     "woken",
     "unconfirmed",
+    "automatic",
+    "prStateRead",
 ];
 
 /// Typed reads of a field, where one of the wrong type reads as absent.
@@ -251,6 +254,28 @@ impl<F: Borrow<Fields>> Item<F> {
     #[must_use]
     pub fn url(&self) -> Option<&str> {
         self.fields().str_field("url")
+    }
+
+    /// The pull request a `pr` item is of: that of its `url`, or without a valid one that of its
+    /// `repo` and `number`.
+    #[must_use]
+    pub fn pull_request(&self) -> Option<PullRequest> {
+        if self.kind() != Some("pr") {
+            return None;
+        }
+        self.url().and_then(PullRequest::from_url).or_else(|| {
+            let repo = self.fields().str_field("repo")?;
+            let number = self.fields().get("number")?.as_u64()?;
+            PullRequest::from_url(&format!("https://github.com/{repo}/pull/{number}"))
+                // A `repo` with a path of its own would be read as another pull request.
+                .filter(|address| address.full_name() == repo && address.number() == number)
+        })
+    }
+
+    /// Whether the item is an automatic PR item, one the server made from a session event.
+    #[must_use]
+    pub fn is_automatic(&self) -> bool {
+        self.fields().is_set("automatic")
     }
 
     #[must_use]
@@ -652,6 +677,13 @@ impl Board {
         object_mut(&mut self.0, "items")
             .insert(item_id.to_owned(), Value::Object(item.into_fields()))
             .map(|replaced| Item::new(into_object(replaced)))
+    }
+
+    /// Removes an item, which leaves the others in their order. Returns the one removed.
+    pub fn remove_item(&mut self, item_id: &str) -> Option<Item> {
+        object_mut(&mut self.0, "items")
+            .shift_remove(item_id)
+            .map(|removed| Item::new(into_object(removed)))
     }
 
     /// The delivery the board keeps under the key, if it keeps one.

@@ -15,6 +15,7 @@ use board_core::time::{epoch_seconds, format_seconds};
 use board_session_host::socket_dir::SessionName;
 use jiff::Timestamp;
 use serde_json::Value;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -49,6 +50,9 @@ pub(crate) struct AppState {
     pub page_relays: TaskTracker,
     /// The starts that succeeded, from which the starting sessions are worked out.
     pub starting: StartingSessions,
+    /// Told whenever an automatic PR item was made. It keeps the news for one who is not waiting
+    /// yet.
+    pub automatic_pr_listed: Notify,
     events: EventLog,
     boards: Mutex<Boards>,
     listeners: Listeners,
@@ -89,6 +93,7 @@ impl AppState {
             starts: tokio::sync::Mutex::new(()),
             page_relays: TaskTracker::new(),
             starting: StartingSessions::default(),
+            automatic_pr_listed: Notify::new(),
             shutdown,
             config,
         }
