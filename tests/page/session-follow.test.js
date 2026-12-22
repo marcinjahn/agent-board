@@ -259,14 +259,18 @@ function switched(overrides) {
   });
 }
 
-test("following a moved session keeps the size, and the focus that was in the terminal", () => {
-  assert.deepStrictEqual(switched({}), { keepSize: true, focus: true });
+test("following a moved session keeps the size, the message, and the focus that was in the terminal", () => {
+  assert.deepStrictEqual(switched({}), {
+    keepSize: true,
+    focus: true,
+    keepMessage: true,
+  });
 });
 
 test("a starting session that registered keeps the size, and the focus that was in the terminal", () => {
   assert.deepStrictEqual(
     switched({ from: "starting:board-1", shown: "starting:board-1" }),
-    { keepSize: true, focus: true },
+    { keepSize: true, focus: true, keepMessage: true },
   );
 });
 
@@ -274,25 +278,25 @@ test("a focus outside the terminal is left alone when the page follows a session
   for (const sid of ["A", "starting:board-1"]) {
     assert.deepStrictEqual(
       switched({ from: sid, shown: sid, focusInTerminal: false }),
-      { keepSize: true, focus: false },
+      { keepSize: true, focus: false, keepMessage: true },
     );
   }
 });
 
-test("a switch that follows no session takes over neither size nor focus", () => {
-  const cases = [
-    { shown: "C" },
-    { from: null },
-    { from: null, shown: null },
-    { state: "ended" },
-    { state: "not controllable" },
-    { state: null },
-  ];
-  for (const overrides of cases) {
-    assert.deepStrictEqual(
-      switched(overrides),
-      { keepSize: false, focus: false },
-      JSON.stringify(overrides),
-    );
-  }
-});
+for (const [name, overrides] of [
+  ["another session's tab", { from: null }],
+  ["the first session shown", { from: null, shown: null }],
+  ["no session", { from: null, state: null }],
+  ["a session that ended", { from: null, state: "ended" }],
+  ["a followed session that has ended", { state: "ended" }],
+  ["a Control view without a terminal", { state: "not controllable" }],
+  ["a follow from a session that was not on screen", { shown: "C" }],
+]) {
+  test(`${name} takes over neither size, focus nor message`, () => {
+    assert.deepStrictEqual(switched(overrides), {
+      keepSize: false,
+      focus: false,
+      keepMessage: false,
+    });
+  });
+}

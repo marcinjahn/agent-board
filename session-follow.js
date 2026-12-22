@@ -88,13 +88,18 @@
      followed none), `shown` the sid whose terminal is on screen, and `focusInTerminal` whether that
      terminal has the focus. `keepSize`: the same session host is behind both, so the size is not
      given back in between. `focus`: the focus goes into the new terminal; it is never taken from
-     anywhere else. */
+     anywhere else. `keepMessage`: the message box keeps what it holds, since it is still the same
+     session; otherwise it is emptied, so that a draft never reaches another one. */
   function terminalSwitch(input) {
-    var keepSize =
+    var followed =
       input.state === "live" &&
       input.from !== null &&
       input.from === input.shown;
-    return { keepSize: keepSize, focus: keepSize && input.focusInTerminal };
+    return {
+      keepSize: followed,
+      focus: followed && input.focusInTerminal,
+      keepMessage: followed,
+    };
   }
 
   return {

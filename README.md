@@ -514,7 +514,8 @@ among the ended sessions. The page follows a chain of moves and stops at a circl
 not on the board and after 10 steps. It rewrites the address in the same form, carries the remembered
 view over to the new `sid` and leaves tabs that are not on screen alone. If the focus was in the
 terminal when the page replaced it with the new one, the focus goes into the new terminal; a focus
-anywhere else, such as the message box, is left where it is. A page that was asleep for
+anywhere else, such as the message box, is left where it is. Text in the message box stays in it.
+A page that was asleep for
 more than an hour, or was open across a restart of the server, finds no move and falls back as it
 always did: to the session on screen, then to the first live one, or it shows the kept board.
 

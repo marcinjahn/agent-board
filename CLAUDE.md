@@ -87,7 +87,8 @@ package, no `npm install`); CI runs it in the `page` job.
   object of `GET /api/board`, old `sid` to new `sid`) leads, whether a kept board without its link is
   followed, and when to hold the terminal during the gap between the old session's end and the new
   one's start. `terminalSwitch()` says what a replacing terminal takes over from the one on screen:
-  the session size and, only if it was in that terminal, the focus. The page loads it before its own script, and the server sends it at
+  the session size, only if it was in that terminal, the focus, and whether the message box keeps what
+  it holds. The page loads it before its own script, and the server sends it at
   `/session-follow.js` with `no-store` through `fixed_page`, like `page-layout.js`. The server only
   remembers the moves; the link stays in the board file, and `moved` decides nothing but where a
   page looks.

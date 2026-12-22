@@ -2655,6 +2655,7 @@
       hint.hidden = !text;
       $("control-live").hidden = state !== "live";
       closeTerminal(takeOver.keepSize);
+      if (!takeOver.keepMessage) emptyMessageBox();
       if (state === "live") {
         S.terminal = openTerminal(sid);
         showTerminalKeys();
@@ -3193,8 +3194,6 @@
       $("terminal-frame").replaceChildren();
       $("terminal-frame").style.height = "";
       enableControlInputs(false);
-      $("message-text").value = "";
-      $("message-text").style.height = "";
     }
 
     var characters = document.createElement("canvas").getContext("2d");
@@ -3367,6 +3366,12 @@
     function messageFocusChanged() {
       applyControlParts();
       growMessageBox();
+    }
+
+    function emptyMessageBox() {
+      var field = $("message-text");
+      field.value = "";
+      field.style.height = "";
     }
 
     function sendMessage() {
