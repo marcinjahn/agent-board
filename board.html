@@ -192,7 +192,7 @@
     display: flex;
     flex-wrap: nowrap;
     overflow-x: auto;
-    overscroll-behavior-x: contain;
+    overscroll-behavior: contain;
     scrollbar-width: none;
     gap: 8px;
     padding-block: 12px;
@@ -243,11 +243,13 @@
     border-color: transparent;
     font-size: 13px;
   }
-  /* The new session button is pinned at the strip's right end and the tabs scroll under it. The
-     shadow keeps a tab from touching it; --start-reserve, set from its width, keeps the selected
-     tab and a focused one out from under it. */
+  /* The new session button sits at the strip's right edge, also when the tabs leave room. It stays
+     pinned there while the tabs scroll under it. The shadow keeps a tab from touching it;
+     --start-reserve, set from its width, keeps the selected tab and a focused one out from under
+     it. */
   .tabs > .btn {
     flex: none;
+    margin-inline-start: auto;
     position: sticky;
     right: 0;
     z-index: 1;
@@ -2558,6 +2560,7 @@
         : null;
       if (header === "line") return [title, views];
       return [
+        views,
         title,
         session.goal
           ? h("p", { class: "goal", text: str(session.goal) })
@@ -2579,7 +2582,6 @@
             text: agoLabel(session.updatedAt, stale),
           }),
         ),
-        views,
       ];
     }
 
@@ -5816,15 +5818,24 @@
     });
     startButton.addEventListener("click", toggleStartPanel);
     $("start-panel").addEventListener("wheel", keepWheelInStartPanel, { passive: false });
-    /* A mouse wheel turns the overflowing strip sideways; a sideways gesture is left alone. */
+    /* A mouse wheel turns the overflowing strip sideways and never scrolls the page. Zooming and a
+       sideways gesture are left to the browser. */
     $("tabs").addEventListener(
       "wheel",
       function (e) {
         var nav = e.currentTarget;
-        if (nav.scrollWidth <= nav.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        var action = PageLayout.stripWheel({
+          overflows: nav.scrollWidth > nav.clientWidth,
+          deltaX: e.deltaX,
+          deltaY: e.deltaY,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+        });
+        if (action === "leave") return;
+        e.preventDefault();
+        if (action === "stop") return;
         var unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? nav.clientWidth : 1;
         nav.scrollLeft += e.deltaY * unit;
-        e.preventDefault();
       },
       { passive: false },
     );
