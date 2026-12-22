@@ -1657,6 +1657,7 @@
       terminalEnded: null, // the sid whose terminal said it ended
       items: [],
       itemsBy: {},
+      headerMark: "", // the mark of the header on the page, see updateHeader(); "" for an empty one
       lists: null, // the lists on the page as {sid, el, parts}, see updateLists(); null without any
       writing: {},
       drafts: {},
@@ -2353,10 +2354,10 @@
       );
     }
 
-    /* The strip keeps its scroll across a render. renderPage() may empty the page and fill it again
-       with layout reads in between, and that layout has no page scrollbar, so the strip is wider and
-       its scroll is clamped to the shorter range. The scroll is put back once the page is whole, and
-       the strip moves only to show the tab of a newly selected session. */
+    /* The strip keeps its scroll across a render. The page is measured before a Control view that
+       comes on screen is shown, and may have no scrollbar then, so the strip is wider and its scroll
+       is clamped to the shorter range. The scroll is put back once the page is complete, and the
+       strip moves only to show the tab of a newly selected session. */
     function render() {
       var strip = $("tabs");
       var scrolled = strip.scrollLeft;
@@ -2365,13 +2366,14 @@
       revealNewCurrentTab();
     }
 
+    /* Everything the page shows is brought up to date before anything is measured, so no layout ever
+       sees the page without its header or its lists. The Control view comes last, because a terminal
+       that opens takes its size from the room the measures leave it. */
     function renderPage() {
       S.renderDeferred = false;
       var memo = rememberFocus();
       S.shownTabs = tabIds();
       renderTabs();
-      var head = $("session");
-      var app = $("app");
       var session = S.phase === "ready" ? currentSession() : null;
       var shown =
         session && !session.unreadable
@@ -2383,69 +2385,60 @@
             })
           : { decisions: true, control: false, switcher: false };
       S.shown = shown;
-      head.replaceChildren();
       var listed = !!session && !session.unreadable && shown.decisions;
-      if (!listed || !S.lists || S.lists.sid !== session.id) {
-        app.replaceChildren();
-        S.lists = null;
-      }
-      head.hidden = !session;
       applyControlParts();
-      $("tools").hidden = !session || !shown.decisions;
-      app.hidden = !shown.decisions;
-      showSideBySide(shown.decisions && shown.control);
+      updateHeader(session);
+      $("tools").hidden = !listed;
+      $("app").hidden = !shown.decisions;
+      var layoutChanged = showSideBySide(shown.decisions && shown.control);
+      updateApp(session, listed);
+      if (placeByMeasures() || layoutChanged) rescaleTerminalSoon();
       showControl(shown.control ? session : null);
       renderEndControl(shown.control ? session : null);
       renderCompactBar(session);
-      if (S.phase === "loading") {
-        app.append(
-          blank(h("p", { class: "empty", text: "Loading sessions…" })),
-        );
-        return;
-      }
-      if (!session && endedSessions().length) {
-        app.append(
-          blank(
-            h("h1", { text: "No open sessions" }),
-            h("p", {
-              class: "goal",
-              text: "Sessions whose Claude Code has ended are hidden. Bring them back from the bar above.",
-            }),
-          ),
-        );
-        return;
-      }
-      if (!session) {
-        app.append(
-          blank(
-            h("h1", { text: "No sessions on this board yet" }),
-            h(
-              "p",
-              { class: "goal" },
-              "Run ",
-              h("code", { text: "/board" }),
-              " in a Claude Code session, or start one with new session. Its queue of things you need to do, decide and merge will appear here.",
-            ),
-          ),
-        );
-        return;
-      }
-      if (session.unreadable) {
-        $("tools").hidden = true;
-        append(head, renderUnreadable(session));
-        return;
-      }
-      if (S.parts.header !== "none")
-        append(head, renderHead(session, shown.switcher, S.parts.header));
-      if (listed) {
-        if (!S.lists) {
-          S.lists = { sid: session.id, el: h("div", { class: "stack" }), parts: [] };
-          app.append(S.lists.el);
-        }
-        updateLists();
-        markCursor();
-      }
       restoreFocus(memo);
+    }
+
+    /* The Decisions view: the lists of `session`, or what stands in their place. */
+    function updateApp(session, listed) {
+      var app = $("app");
+      if (!listed) {
+        S.lists = null;
+        app.replaceChildren();
+        append(app, emptyPage(session));
+        return;
+      }
+      if (!S.lists || S.lists.sid !== session.id) {
+        S.lists = { sid: session.id, el: h("div", { class: "stack" }), parts: [] };
+        app.replaceChildren(S.lists.el);
+      }
+      updateLists();
+      markCursor();
+    }
+
+    /* What the page says when it has no session to show, or null when it has one. */
+    function emptyPage(session) {
+      if (S.phase === "loading")
+        return blank(h("p", { class: "empty", text: "Loading sessions…" }));
+      if (session) return null;
+      if (endedSessions().length)
+        return blank(
+          h("h1", { text: "No open sessions" }),
+          h("p", {
+            class: "goal",
+            text: "Sessions whose Claude Code has ended are hidden. Bring them back from the bar above.",
+          }),
+        );
+      return blank(
+        h("h1", { text: "No sessions on this board yet" }),
+        h(
+          "p",
+          { class: "goal" },
+          "Run ",
+          h("code", { text: "/board" }),
+          " in a Claude Code session, or start one with new session. Its queue of things you need to do, decide and merge will appear here.",
+        ),
+      );
     }
 
     function tabsWanted() {
@@ -2653,85 +2646,154 @@
       return shown.error ? "warn" : DERIVED_TONE[shown.kind];
     }
 
-    function sinceLabel(iso) {
-      if (!ago(iso)) return null;
-      return timeLabel(iso, {
-        class: "since",
-        title: new Date(iso).toLocaleString(),
-      });
+    /* What the header is to show of `session`. `drawn` is all that its elements are built from, and
+       so what its mark is made of; null leaves the header empty. The other values change without
+       the elements being replaced. `form` is "full", "line" or "none", as PageLayout.controlParts
+       gives it. A starting session has reported nothing yet, so its header is its name. */
+    function headerWanted(session, switcher, form) {
+      if (!session || form === "none") return { drawn: null };
+      if (session.unreadable)
+        return {
+          drawn: {
+            form: "unreadable",
+            sid: session.id,
+            why: session.unreadable,
+            ended: isEnded(session),
+          },
+        };
+      var title = displayedTitle(session);
+      if (session.starting) return { drawn: { form: "name", sid: session.id, title: title } };
+      var view = switcher ? S.view : null;
+      var count = needsYou(session).length;
+      if (form === "line")
+        return {
+          drawn: { form: form, sid: session.id, title: title, view: view },
+          count: count,
+        };
+      var derived = derivedShown(session);
+      var since = derived ? derived.since : "";
+      var heard = derived ? SessionState.freshAt(session) : session.updatedAt;
+      var working = derived ? derived.kind === "working" : session.state === "working";
+      return {
+        drawn: {
+          form: form,
+          sid: session.id,
+          title: title,
+          view: view,
+          goal: str(session.goal),
+          state: derived
+            ? [stateTone(derived), derived.text]
+            : isEnded(session)
+              ? ["", "Session ended"]
+              : SESSION_STATE[session.state] || ["", "Idle"],
+          since: !!ago(since),
+          trouble: deliveryTrouble(session),
+          now: derived ? derived.now : str(session.now),
+        },
+        count: count,
+        since: since,
+        updated: session.updatedAt,
+        stale: !isEnded(session) && working && minutesSince(heard) > STALE_AFTER_MIN,
+      };
     }
 
-    /* `header` is "full" or "line", as PageLayout.controlParts gives it. A starting session has
-       reported nothing yet, so its header is its name. */
-    function renderHead(session, switcher, header) {
-      if (session.starting) return h("h1", { text: displayedTitle(session) });
-      var derived = derivedShown(session);
-      var state = derived
-        ? [stateTone(derived), derived.text]
-        : isEnded(session)
-          ? ["", "Session ended"]
-          : SESSION_STATE[session.state] || ["", "Idle"];
-      var now = derived ? derived.now : str(session.now);
-      var heard = derived ? SessionState.freshAt(session) : session.updatedAt;
-      var trouble = deliveryTrouble(session);
-      var working = derived ? derived.kind === "working" : session.state === "working";
-      var stale =
-        !isEnded(session) && working && minutesSince(heard) > STALE_AFTER_MIN;
-      var title = h("h1", { text: displayedTitle(session) });
-      var views = switcher
+    /* Brings the header up to date. Its elements are replaced, in one step and with their values
+       already written, only when something they are built from differs. */
+    function updateHeader(session) {
+      var head = $("session");
+      var form = S.parts.header;
+      var wanted = headerWanted(session, S.shown.switcher, form);
+      var mark = wanted.drawn ? JSON.stringify(wanted.drawn) : "";
+      if (mark === S.headerMark) {
+        writeHeaderValues(head, wanted);
+      } else {
+        var content = document.createDocumentFragment();
+        if (wanted.drawn) append(content, renderHead(wanted.drawn));
+        writeHeaderValues(content, wanted);
+        head.replaceChildren(content);
+        S.headerMark = mark;
+      }
+      head.classList.toggle("line", form === "line");
+      head.hidden = !wanted.drawn;
+    }
+
+    function writeHeaderValues(root, wanted) {
+      var decisions = root.querySelector("#view-decisions");
+      if (decisions) writeViewCount(decisions, wanted.count);
+      var since = root.querySelector(".since");
+      if (since) {
+        writeTime(since, wanted.since);
+        writeAttribute(since, "title", new Date(wanted.since).toLocaleString());
+      }
+      var updated = root.querySelector(".ago");
+      if (updated) {
+        updated.classList.toggle("stale", wanted.stale);
+        updated.toggleAttribute("data-stale", wanted.stale);
+        writeTime(updated, wanted.updated);
+      }
+    }
+
+    /* `drawn` is that of headerWanted(). The count and the times are left to writeHeaderValues(). */
+    function renderHead(drawn) {
+      if (drawn.form === "unreadable") return renderUnreadable(drawn);
+      var title = h("h1", { text: drawn.title });
+      if (drawn.form === "name") return title;
+      var views = drawn.view
         ? h(
             "div",
             { class: "views", role: "group", "aria-label": "View" },
-            viewButton(session, "decisions", "Decisions", needsYou(session).length),
-            viewButton(session, "control", "Control", 0),
+            viewButton(drawn.sid, "decisions", "Decisions", drawn.view),
+            viewButton(drawn.sid, "control", "Control", drawn.view),
           )
         : null;
-      if (header === "line") return [title, views];
+      if (drawn.form === "line") return [title, views];
       return [
         views,
         title,
-        session.goal
-          ? h("p", { class: "goal", text: str(session.goal) })
-          : null,
+        drawn.goal ? h("p", { class: "goal", text: drawn.goal }) : null,
         h(
           "div",
           { class: "status" },
-          h("span", { class: "chip " + state[0], text: state[1] }),
-          derived ? sinceLabel(derived.since) : null,
-          trouble
-            ? h("span", { class: "chip " + trouble[0], text: trouble[1] })
+          h("span", { class: "chip " + drawn.state[0], text: drawn.state[1] }),
+          drawn.since ? h("span", { class: "since" }) : null,
+          drawn.trouble
+            ? h("span", { class: "chip " + drawn.trouble[0], text: drawn.trouble[1] })
             : null,
-          now ? h("span", { class: "now", text: now }) : null,
-          timeLabel(session.updatedAt, {
-            class: "ago" + (stale ? " stale" : ""),
-            "data-stale": stale ? "1" : null,
-          }),
+          drawn.now ? h("span", { class: "now", text: drawn.now }) : null,
+          h("span", { class: "ago" }),
         ),
       ];
     }
 
-    function viewButton(session, view, label, count) {
+    function viewButton(sid, view, label, current) {
       return h(
         "button",
         {
           type: "button",
           class: "btn view",
           id: "view-" + view,
-          "aria-pressed": S.view === view ? "true" : "false",
+          "aria-pressed": view === current ? "true" : "false",
           onclick: function () {
-            openSession(session.id, view);
+            openSession(sid, view);
           },
         },
         label,
-        count > 0
-          ? h("span", {
-              class: "count",
-              title: "Needs you",
-              "aria-label": count + " need you",
-              text: count,
-            })
-          : null,
       );
+    }
+
+    /* The needs-you count on a button of the view switch; 0 shows none. */
+    function writeViewCount(button, count) {
+      var badge = button.querySelector(".count");
+      if (!count) {
+        if (badge) badge.remove();
+        return;
+      }
+      if (!badge) {
+        badge = h("span", { class: "count", title: "Needs you" });
+        button.append(badge);
+      }
+      writeAttribute(badge, "aria-label", count + " need you");
+      writeText(badge, count);
     }
 
     /* not controllable | ended | live */
@@ -2791,10 +2853,10 @@
     /* ---------- parts around the terminal ---------- */
 
     /* Shows and hides what surrounds the terminal as PageLayout.controlParts says, and keeps the
-       result in S.parts. The header's content is rendered by render() from S.parts.header. Without
-       a fine pointer the Control view of a live session is the compact one; a Control view holding
-       only a hint keeps the tabs and the header of the Decisions view, so the switch stays in
-       reach. */
+       result in S.parts, by which updateHeader() draws the header. It measures nothing; what
+       depends on the size of the parts is left to placeByMeasures(). Without a fine pointer the
+       Control view of a live session is the compact one; a Control view holding only a hint keeps
+       the tabs and the header of the Decisions view, so the switch stays in reach. */
     function applyControlParts() {
       var fine = finePointer.matches;
       var view = S.shown.control && !S.shown.decisions ? "control" : "decisions";
@@ -2819,10 +2881,6 @@
       if (compact && arrives && !strip.hidden) S.stripSid = null;
       placeStartButton(parts.start);
       $("start-panel").classList.toggle("over", parts.form === "over");
-      placeStartForm();
-      measureStrip();
-      $("session").classList.toggle("line", parts.header === "line");
-      if (parts.header === "none") $("session").hidden = true;
       $("compact-bar").hidden = !parts.bar;
       $("message-box").hidden = !parts.messageBox;
       $("key-row").hidden = !parts.keyRow;
@@ -2844,21 +2902,36 @@
       var home = inStrip ? tabs : bar;
       var entered = inStrip && startButton.parentNode !== tabs;
       if (home.lastElementChild !== startButton) home.append(startButton);
-      if (inStrip)
-        tabs.style.setProperty(
-          "--start-reserve",
-          startButton.offsetWidth + parseFloat(getComputedStyle(tabs).columnGap) + "px",
-        );
-      else tabs.style.removeProperty("--start-reserve");
       /* A button that arrives covers the end of the strip: the next render shows the tab again. */
       if (entered) S.stripSid = null;
       bar.hidden = !ready || inStrip || place === "none";
       if (place === "none" && S.start.open) dismissStartPanel();
     }
 
+    /* Measures the page as it now is, and places by it what depends on the size of other parts.
+       Says whether the place of the terminal half changed. */
+    function placeByMeasures() {
+      reserveStartButton();
+      measureStrip();
+      var moved = placeTerminalHalf();
+      placeStartForm();
+      return moved;
+    }
+
+    function reserveStartButton() {
+      var tabs = $("tabs");
+      if (startButton.parentNode === tabs)
+        writeProperty(
+          tabs,
+          "--start-reserve",
+          startButton.offsetWidth + parseFloat(getComputedStyle(tabs).columnGap) + "px",
+        );
+      else tabs.style.removeProperty("--start-reserve");
+    }
+
     /* The compact view begins below the tab strip, whose height is 0 while it is hidden. */
     function measureStrip() {
-      wrap().style.setProperty("--strip-height", $("tabs").offsetHeight + "px");
+      writeProperty(wrap(), "--strip-height", $("tabs").offsetHeight + "px");
     }
 
     function controlLive() {
@@ -2890,11 +2963,11 @@
         S.compactShown = key;
         var views = $("compact-views");
         views.replaceChildren();
-        if (switcher)
-          views.append(
-            viewButton(session, "decisions", "Decisions", count),
-            viewButton(session, "control", "Control", 0),
-          );
+        if (switcher) {
+          var decisions = viewButton(session.id, "decisions", "Decisions", S.view);
+          writeViewCount(decisions, count);
+          views.append(decisions, viewButton(session.id, "control", "Control", S.view));
+        }
       }
       showCompactTitle();
     }
@@ -2969,6 +3042,7 @@
       return width;
     }
 
+    /* Says whether the layout or the widths of the halves changed. */
     function showSideBySide(on) {
       var changed = on !== S.sideBySide;
       if (!on) endAdjustment(true);
@@ -2976,7 +3050,7 @@
       wrap().classList.toggle("side-by-side", on);
       if (changed) showTerminalKeys();
       var resized = sizeHalves();
-      if (placeTerminalHalf() || resized || changed) rescaleTerminalSoon();
+      return changed || resized;
     }
 
     /* Side by side, the keyboard goes to the terminal only after the `i` key or a click, and the
@@ -3005,14 +3079,16 @@
       else t.term.blur();
     }
 
-    /* Where the page's content begins, from the window's top, while the page is not scrolled. */
+    /* Where the page's content begins, from the window's top, while the page is not scrolled. On a
+       scaled display the scroll position is a fraction, and the sum is rounded so that it is the
+       same at every one. */
     function contentTop() {
       var page = wrap();
-      return (
+      var top =
         page.getBoundingClientRect().top +
         window.scrollY +
-        parseFloat(getComputedStyle(page).paddingTop)
-      );
+        parseFloat(getComputedStyle(page).paddingTop);
+      return Math.round(top * 100) / 100;
     }
 
     /* Holds the terminal half below the session tabs, or level with the session header without
@@ -3023,7 +3099,7 @@
       if (!S.sideBySide) return false;
       var page = wrap();
       var pageLeft = page.getBoundingClientRect().left + window.scrollX;
-      page.style.setProperty("--page-left", pageLeft + "px");
+      writeProperty(page, "--page-left", pageLeft + "px");
       var bar = $("start-bar");
       var tabs = $("tabs");
       var top =
@@ -3230,7 +3306,7 @@
       if (!S.start.open || S.parts.form !== "over") return;
       var above = $("tabs").hidden ? $("start-bar") : $("tabs");
       var top = contentTop() + above.getBoundingClientRect().height + START_FORM_GAP;
-      wrap().style.setProperty("--form-top", top + "px");
+      writeProperty(wrap(), "--form-top", top + "px");
     }
 
     /* ---------- End session control ---------- */
@@ -4070,10 +4146,10 @@
       if (!e.target.dispatchEvent(copy)) e.preventDefault();
     }
 
-    function renderUnreadable(session) {
+    function renderUnreadable(drawn) {
       return [
         h("h1", { text: "This board could not be read" }),
-        h("p", { class: "goal", text: "Why: " + session.unreadable }),
+        h("p", { class: "goal", text: "Why: " + drawn.why }),
         h("p", {
           class: "goal",
           text: "The other sessions are not affected. The board server's log has the details.",
@@ -4081,7 +4157,7 @@
         h(
           "div",
           { class: "status" },
-          isEnded(session)
+          drawn.ended
             ? h("span", { class: "chip", text: "Session ended" })
             : h("span", { class: "chip accent", text: "Claude Code is running" }),
         ),
@@ -4424,9 +4500,13 @@
 
     function timeLabel(iso, props) {
       var el = h("span", props);
-      el.setAttribute("data-ts", str(iso));
-      writeTimeLabel(el);
+      writeTime(el, iso);
       return el;
+    }
+
+    function writeTime(el, iso) {
+      writeAttribute(el, "data-ts", str(iso));
+      writeTimeLabel(el);
     }
 
     function writeTimeLabel(el) {
@@ -4441,6 +4521,14 @@
       if (el.textContent !== String(text)) el.textContent = text;
     }
 
+    function writeAttribute(el, name, value) {
+      if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+    }
+
+    function writeProperty(el, name, value) {
+      if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+    }
+
     function writeNumber(rowEl, number) {
       writeText(rowEl.querySelector(".ord"), number);
     }
@@ -4448,8 +4536,7 @@
     function writeCopyLabel(button, control) {
       var label = ItemRules.copyLabel(S.copied, control);
       writeText(button.querySelector(".idc-text") || button, label.text);
-      if (label.name && button.getAttribute("aria-label") !== label.name)
-        button.setAttribute("aria-label", label.name);
+      if (label.name) writeAttribute(button, "aria-label", label.name);
     }
 
     /* `item` is the one the row was built from, so that the labels fit what the row shows. */
@@ -5139,6 +5226,7 @@
       if (S.keyboard.open === wasOpen) return;
       showControlMenu(false);
       applyControlParts();
+      placeByMeasures();
       revealNewCurrentTab();
       rescaleTerminalSoon();
     }
