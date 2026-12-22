@@ -34,6 +34,7 @@ use tempfile::TempDir;
 mod asking;
 mod control_view;
 mod desktop;
+mod hooked;
 mod linked;
 mod peer;
 mod podman;
@@ -60,6 +61,11 @@ pub use desktop::{
     Desktop, DesktopOutput, DesktopWindow, DesktopWorkspace, FIRST_OUTPUT, FOREIGN_PID,
     SpawnedProcess, Spawning, Switching, TerminalCall, UmbrielCall, WAYLAND_DISPLAY, WindowOpening,
 };
+#[allow(
+    unused_imports,
+    reason = "only the tests of session events need a program that runs hooks"
+)]
+pub use hooked::{HookedSession, by_agent, hook_sample, hooked_world};
 #[allow(
     unused_imports,
     reason = "each test file uses its own part of the support"
