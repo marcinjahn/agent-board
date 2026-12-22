@@ -3,10 +3,12 @@
 pub mod availability;
 pub mod cage;
 pub mod checkout;
+pub mod claude_settings;
 pub mod client;
 pub mod commands;
 pub mod context;
 pub mod hook_input;
+pub mod hook_set;
 pub mod install;
 pub mod json_io;
 pub mod liveness;
