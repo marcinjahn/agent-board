@@ -141,6 +141,13 @@ impl Desktop {
             .map(|output| output.name.as_str())
     }
 
+    /// Whether every enabled output is powered off.
+    fn dark(&self) -> bool {
+        self.outputs
+            .iter()
+            .all(|output| !output.enabled || !output.powered)
+    }
+
     /// The workspace a spawned window opens on when it is not told: the one the focused output
     /// shows, or none, as an empty id, while every enabled output is powered off.
     fn focused_workspace(&self) -> String {
@@ -148,9 +155,7 @@ impl Desktop {
             return focused.active_workspace.clone();
         }
         assert!(
-            self.outputs
-                .iter()
-                .all(|output| !output.enabled || !output.powered),
+            self.dark(),
             "a spawn with no output focused while a monitor is lit"
         );
         String::new()
@@ -158,8 +163,12 @@ impl Desktop {
 
     /// Lists the window that opened on its workspace; a window on the last workspace of an
     /// output gets a new empty last workspace after it, as umbriel does. A window on no
-    /// workspace changes no workspace.
+    /// workspace changes no workspace. With every enabled output powered off, umbriel moves the
+    /// focus from the window that had it to the one that opens.
     fn open_window(&mut self, window: Window) {
+        if self.dark() && self.focused_window.is_some() {
+            self.focused_window = Some(window.id.clone());
+        }
         if window.workspace.is_empty() {
             self.windows.push(window);
             return;
@@ -964,7 +973,7 @@ fn untouched(desktop: &Desktop) -> (Vec<Output>, Vec<Workspace>, Option<String>)
 }
 
 #[test]
-fn with_every_output_powered_off_only_the_spawn_is_sent_and_the_window_waits() {
+fn with_every_output_powered_off_the_window_waits_and_the_keyboard_is_given_back() {
     for session_output in [None, Some("DP-3"), Some(MONITOR), Some("HDMI-1")] {
         let before = untouched(&Desktop::screens_off());
 
@@ -982,7 +991,11 @@ fn with_every_output_powered_off_only_the_spawn_is_sent_and_the_window_waits() {
             },
             "for {session_output:?}"
         );
-        assert_eq!(fake.requests(), [spawn()], "for {session_output:?}");
+        assert_eq!(
+            fake.requests(),
+            [spawn(), focus("w-edp")],
+            "for {session_output:?}"
+        );
         let desktop = fake.0.borrow();
         assert_eq!(untouched(&desktop), before, "for {session_output:?}");
         assert!(
@@ -1016,7 +1029,7 @@ fn a_screens_off_window_that_umbriel_put_on_a_workspace_is_reported_there() {
             fallback: None,
         }
     );
-    assert_eq!(fake.requests(), [spawn()]);
+    assert_eq!(fake.requests(), [spawn(), focus("w-edp")]);
 }
 
 #[test]
@@ -1038,12 +1051,17 @@ fn a_refused_screens_off_spawn_is_a_window_manager_spawn_failure() {
     assert_eq!(fake.requests(), [spawn()]);
 }
 
-/// Runs a screens-off start that fails, checks that the spawn was the only request, and returns
-/// the failure.
+/// Runs a screens-off start that fails, checks that the keyboard was given back after the spawn,
+/// and returns the failure.
 fn failed_screens_off(desktop: Desktop, watch: &mut Scripted) -> PlacementError {
     let (placed, fake) = open(desktop, Some("DP-3"), watch);
     let error = placed.expect_err("the start fails");
-    assert_eq!(fake.requests(), [spawn()], "{error:?}");
+    assert_eq!(fake.requests(), [spawn(), focus("w-edp")], "{error:?}");
+    assert_eq!(
+        fake.0.borrow().focused_window.as_deref(),
+        Some("w-edp"),
+        "{error:?}"
+    );
     error
 }
 
@@ -1086,7 +1104,43 @@ fn a_waiting_window_from_before_the_spawn_is_never_the_sessions_window() {
         matches!(placed, Err(PlacementError::WindowTimeout)),
         "{placed:?}"
     );
+    assert_eq!(fake.requests(), [spawn(), focus("w-edp")]);
+}
+
+#[test]
+fn with_the_screens_off_and_nothing_focused_no_window_is_focused() {
+    let mut desktop = Desktop::screens_off();
+    desktop.focused_window = None;
+
+    let (opened, fake) = open(desktop, None, &mut Scripted::up(&[400]));
+
+    assert_eq!(opened.expect("window is placed"), Placed::Waiting.into());
     assert_eq!(fake.requests(), [spawn()]);
+    assert_eq!(fake.0.borrow().focused_window, None);
+}
+
+#[test]
+fn a_window_closed_during_a_screens_off_start_is_not_focused_back() {
+    let mut desktop = Desktop::screens_off();
+    desktop.on_spawn = Some(Box::new(|desktop| {
+        desktop.windows.retain(|window| window.id != "w-edp");
+    }));
+
+    let (opened, fake) = open(desktop, None, &mut Scripted::up(&[400]));
+
+    assert_eq!(opened.expect("window is placed"), Placed::Waiting.into());
+    assert_eq!(fake.requests(), [spawn()]);
+}
+
+#[test]
+fn a_refused_focus_request_leaves_a_screens_off_start_waiting() {
+    let mut desktop = Desktop::screens_off();
+    desktop.refuses_focus = true;
+
+    let (opened, fake) = open(desktop, None, &mut Scripted::up(&[400]));
+
+    assert_eq!(opened.expect("window is placed"), Placed::Waiting.into());
+    assert_eq!(fake.requests(), [spawn(), focus("w-edp")]);
 }
 
 #[test]
@@ -1218,13 +1272,16 @@ fn real_placement(stub: &StubUmbriel) -> UmbrielPlacement {
 }
 
 #[test]
-fn the_real_client_starts_with_the_screens_off_with_the_spawn_alone() {
+fn the_real_client_starts_with_the_screens_off_and_gives_the_keyboard_back() {
     let stub = StubUmbriel::new()
         .reply("outputs", powered_off::OUTPUTS)
         .reply("workspaces", powered_off::WORKSPACES)
         .reply("windows", powered_off::WINDOWS)
         .reply_after_first("windows", powered_off::WINDOWS_WITH_WAITING)
-        .failing("focused-window");
+        .reply(
+            "focused-window",
+            r#"{"id": "3ea488c36e798a3f1d086d60afeba408", "pid": 4494}"#,
+        );
     let environment = desktop_environment();
 
     let opened = real_placement(&stub).open(
@@ -1241,9 +1298,12 @@ fn the_real_client_starts_with_the_screens_off_with_the_spawn_alone() {
         stub.words(),
         [
             "[outputs][--json]",
+            "[focused-window][--json]",
             "[windows][--json]",
             &format!("[msg][spawn][{COMMAND}]"),
             "[windows][--json]",
+            "[windows][--json]",
+            "[msg][window-focus][3ea488c36e798a3f1d086d60afeba408]",
         ]
     );
 }

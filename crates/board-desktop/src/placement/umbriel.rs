@@ -4,8 +4,10 @@
 //! The only requests ever sent are `workspace-switch`, `spawn` and `window-focus`, the last one
 //! only for the window that had the keyboard before. No window is ever moved, closed or resized.
 //!
-//! A screens-off start sends the spawn alone: while no monitor is powered, umbriel refuses every
-//! workspace request, and it lists the spawned window on no workspace until a monitor comes on.
+//! A screens-off start sends the spawn and then gives the focus back to the window that had it,
+//! because umbriel moves the focus to the waiting window although no monitor shows it. It asks for
+//! no workspace: while no monitor is powered, umbriel refuses every workspace request, and it lists
+//! the spawned window on no workspace until a monitor comes on.
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -129,17 +131,21 @@ fn place(
     }
 }
 
-/// A screens-off start: the terminal is spawned and its window found, and nothing else is asked
-/// of the desktop. The session output plays no part, since every output is powered off.
+/// A screens-off start: the terminal is spawned, its window found, and the keyboard given back
+/// to the window that had it, however the wait ended. No workspace is asked for, and the session
+/// output plays no part, since every output is powered off.
 fn place_waiting(
     desktop: &impl Compositor,
     timings: Timings,
     command: &str,
     watch: &mut dyn SessionWatch,
 ) -> Result<Placed, PlacementError> {
+    let focused_window = desktop.focused_window();
     let before = window_ids(desktop)?;
     spawn(desktop, command)?;
-    let window = session_window(desktop, timings, &before, watch)?;
+    let found = session_window(desktop, timings, &before, watch);
+    give_focus_back(desktop, focused_window.as_deref());
+    let window = found?;
     Ok(if window.workspace.is_empty() {
         Placed::Waiting
     } else {
@@ -250,6 +256,25 @@ fn spawn(desktop: &impl Compositor, command: &str) -> Result<(), PlacementError>
     desktop
         .spawn(command)
         .map_err(|error| PlacementError::Spawn(SpawnFailure::WindowManager(error.0)))
+}
+
+/// Gives the keyboard back to the window that had it, when there was one and it still exists. A
+/// failure is logged and goes no further.
+fn give_focus_back(desktop: &impl Compositor, focused_window: Option<&str>) {
+    let Some(id) = focused_window else {
+        return;
+    };
+    match desktop.windows() {
+        Ok(windows) if windows.iter().any(|window| window.id == id) => {
+            if let Err(error) = desktop.focus(id) {
+                tracing::warn!("cannot give the focus back after a placement: {error}");
+            }
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!("cannot give the focus back after a placement: {error}");
+        }
+    }
 }
 
 /// Waits for a window that is not in `before` and belongs to the session host's process
@@ -393,7 +418,7 @@ impl<C: Compositor> Placing<'_, C> {
                 }
             }
         }
-        self.refocus_window();
+        give_focus_back(self.desktop, self.recorded.focused_window.as_deref());
     }
 
     /// Switches the target output, and then the focused output, back to the workspace it showed
@@ -465,25 +490,6 @@ impl<C: Compositor> Placing<'_, C> {
                     "cannot switch the output back after a placement: {error}"
                 );
                 false
-            }
-        }
-    }
-
-    /// Gives the keyboard back to the window that had it, when there was one and it still
-    /// exists.
-    fn refocus_window(&self) {
-        let Some(id) = &self.recorded.focused_window else {
-            return;
-        };
-        match self.desktop.windows() {
-            Ok(windows) if windows.iter().any(|window| &window.id == id) => {
-                if let Err(error) = self.desktop.focus(id) {
-                    tracing::warn!("cannot give the focus back after a placement: {error}");
-                }
-            }
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!("cannot give the focus back after a placement: {error}");
             }
         }
     }
