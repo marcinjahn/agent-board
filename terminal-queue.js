@@ -11,7 +11,8 @@
   /* `term` is used only through `write(data, callback)`, `reset()` and `resize(cols, rows)`.
      `steps.reset()` runs right after the terminal has been reset, in the same turn,
      `steps.size(cols, rows)` runs after the terminal has been resized, and
-     `steps.responder(isResponder)` runs for a responder frame. */
+     `steps.responder(isResponder)` runs for a responder frame. `steps.output()`, which may be left
+     out, runs once xterm.js has parsed an output step, before the next step starts. */
   function TerminalQueue(term, steps) {
     this.term = term;
     this.steps = steps;
@@ -54,6 +55,12 @@
     this.steps = null;
   };
 
+  /* Whether the terminal's buffer shows everything received so far: no step waits and xterm.js has
+     parsed all it was given. */
+  TerminalQueue.prototype.isIdle = function () {
+    return !this.writing && !this.waiting.length;
+  };
+
   TerminalQueue.prototype.append = function (step) {
     if (this.closed) return;
     this.waiting.push(step);
@@ -85,6 +92,7 @@
       term.write(step.data, function () {
         if (self.writing !== token) return;
         self.writing = null;
+        if (self.steps.output) self.steps.output();
         self.run();
       });
     } else if (step.kind === "reset") {

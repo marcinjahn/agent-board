@@ -1532,7 +1532,7 @@ with it. Go back to the previous Rust release instead.
 
 ```sh
 cargo nextest run --workspace
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/list-update.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/list-update.test.js tests/page/image-attach.test.js
 ```
 
 Every Rust test runs its own server on a free port with a temporary state directory and home, so none

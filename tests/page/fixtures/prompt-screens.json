@@ -1,0 +1,1123 @@
+{
+ "label": [
+  {
+   "name": "a label in an empty prompt, older labels printed above",
+   "source": "recorded",
+   "before": {
+    "cols": 160,
+    "cursor": [
+     2,
+     7
+    ],
+    "rows": [
+     "  39 [Image #8]",
+     "  40 [Image #8]",
+     "  [Image #9]",
+     "",
+     "✻ Baked for 1s · done 7:28 PM",
+     "",
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 160,
+    "cursor": [
+     12,
+     7
+    ],
+    "rows": [
+     "  39 [Image #8]",
+     "  40 [Image #8]",
+     "  [Image #9]",
+     "",
+     "✻ Baked for 1s · done 7:28 PM",
+     "",
+     "────────",
+     "❯ [Image #1]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a label behind a label",
+   "source": "recorded",
+   "before": {
+    "cols": 160,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #1]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 160,
+    "cursor": [
+     23,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #1] [Image #2]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "the number jumps behind typed labels",
+   "source": "recorded",
+   "before": {
+    "cols": 160,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 160,
+    "cursor": [
+     13,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #10]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a label after the prompt was cleared, the number going on",
+   "source": "recorded",
+   "before": {
+    "cols": 160,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 160,
+    "cursor": [
+     13,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #17]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a label after a resume",
+   "source": "recorded",
+   "before": {
+    "cols": 160,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 160,
+    "cursor": [
+     13,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #20]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a label of a session in a cage",
+   "source": "recorded",
+   "before": {
+    "cols": 160,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 160,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #1]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a label broken at its own space, behind three labels",
+   "source": "recorded",
+   "before": {
+    "cols": 45,
+    "cursor": [
+     34,
+     2
+    ],
+    "rows": [
+     "",
+     "────────",
+     "❯ [Image #1] [Image #2] [Image #3]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     5,
+     2
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #1] [Image #2] [Image #3] [Image",
+     "  #4]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a label behind a broken label",
+   "source": "recorded",
+   "before": {
+    "cols": 45,
+    "cursor": [
+     5,
+     2
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #1] [Image #2] [Image #3] [Image",
+     "  #4]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     16,
+     2
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #1] [Image #2] [Image #3] [Image",
+     "  #4] [Image #5]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a label that ends at the last usable column",
+   "source": "recorded",
+   "before": {
+    "cols": 45,
+    "cursor": [
+     33,
+     2
+    ],
+    "rows": [
+     "",
+     "────────",
+     "❯ one two three four five six sev",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     43,
+     2
+    ],
+    "rows": [
+     "",
+     "────────",
+     "❯ one two three four five six sev[Image #9]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a broken label with a number of two digits",
+   "source": "recorded",
+   "before": {
+    "cols": 45,
+    "cursor": [
+     34,
+     2
+    ],
+    "rows": [
+     "",
+     "────────",
+     "❯ one two three four five six seve",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     6,
+     2
+    ],
+    "rows": [
+     "────────",
+     "❯ one two three four five six seve[Image",
+     "  #10]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a label that moved to the second row with the last word",
+   "source": "recorded",
+   "before": {
+    "cols": 45,
+    "cursor": [
+     38,
+     2
+    ],
+    "rows": [
+     "",
+     "────────",
+     "❯ one two three four five six seven ei",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     15,
+     2
+    ],
+    "rows": [
+     "────────",
+     "❯ one two three four five six seven",
+     "  ei[Image #14]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a label on the second row of a cage session",
+   "source": "recorded",
+   "before": {
+    "cols": 45,
+    "cursor": [
+     38,
+     2
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #3] [Image #4] [Image #5] [Image",
+     "  #6] [Image #7] [Image #8] [Image #9]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     13,
+     2
+    ],
+    "rows": [
+     "❯ [Image #3] [Image #4] [Image #5] [Image",
+     "  #6] [Image #7] [Image #8] [Image #9]",
+     "  [Image #10]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a picker covers the prompt",
+   "source": "recorded, its text replaced",
+   "before": {
+    "cols": 160,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "    4. Third model",
+     "  ❯ 5. Fourth model ✔",
+     "",
+     "  Medium effort (default)"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 160,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "    4. Third model",
+     "  ❯ 5. Fourth model ✔",
+     "",
+     "  Medium effort (default)"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": false,
+    "shown": false
+   }
+  },
+  {
+   "name": "the transcript view covers the prompt",
+   "source": "recorded",
+   "before": {
+    "cols": 160,
+    "cursor": [
+     0,
+     4
+    ],
+    "rows": [
+     "✻ Baked for 1s · done 7:28 PM",
+     "",
+     "────────",
+     "  Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all                                                                                   verbose",
+     ""
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 160,
+    "cursor": [
+     0,
+     4
+    ],
+    "rows": [
+     "✻ Baked for 1s · done 7:28 PM",
+     "",
+     "────────",
+     "  Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all                                                                                   verbose",
+     ""
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": false,
+    "shown": false
+   }
+  },
+  {
+   "name": "a permission question is open, the label shows in a prompt below it",
+   "source": "recorded",
+   "before": {
+    "cols": 160,
+    "cursor": [
+     1,
+     1
+    ],
+    "rows": [
+     " Do you want to create note.txt?",
+     " ❯ 1. Yes",
+     "   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)",
+     "   3. No"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 160,
+    "cursor": [
+     13,
+     7
+    ],
+    "rows": [
+     "   1. Yes",
+     "   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session",
+     "   3. No",
+     "",
+     "  Send or clear your message to answer · ctrl+s to stash",
+     "",
+     "────────",
+     "❯ [Image #22]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": false,
+    "shown": false
+   }
+  },
+  {
+   "name": "nothing changed",
+   "source": "made up",
+   "before": {
+    "cols": 80,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #7]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 80,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #7]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "an old label comes back into sight when a picker closes",
+   "source": "made up",
+   "before": {
+    "cols": 80,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "    1. First model",
+     "  ❯ 2. Second model"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 80,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #3]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": false,
+    "shown": false
+   }
+  },
+  {
+   "name": "the path stays in the prompt as text",
+   "source": "made up",
+   "before": {
+    "cols": 80,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 80,
+    "cursor": [
+     27,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ /tmp/state/images/s/a.png",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "a label printed above the prompt",
+   "source": "made up",
+   "before": {
+    "cols": 80,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 80,
+    "cursor": [
+     2,
+     3
+    ],
+    "rows": [
+     "● [Image #97]",
+     "  [Image #98]",
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "the cursor passes the echo of a sent prompt in mid-redraw",
+   "source": "made up",
+   "before": {
+    "cols": 80,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 80,
+    "cursor": [
+     12,
+     0
+    ],
+    "rows": [
+     "❯ [Image #4]"
+    ],
+    "shaded": [
+     0
+    ]
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "the cursor passes the line under the echo in mid-redraw",
+   "source": "made up",
+   "before": {
+    "cols": 80,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 80,
+    "cursor": [
+     15,
+     1
+    ],
+    "rows": [
+     "❯ [Image #4]",
+     "  ⎿  [Image #4]"
+    ],
+    "shaded": [
+     0
+    ]
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "the cursor is at the row's first column in mid-redraw",
+   "source": "made up",
+   "before": {
+    "cols": 80,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 80,
+    "cursor": [
+     0,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #2]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "an empty last line of a prompt of several lines",
+   "source": "made up",
+   "before": {
+    "cols": 80,
+    "cursor": [
+     2,
+     2
+    ],
+    "rows": [
+     "────────",
+     "❯ first line",
+     "  ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 80,
+    "cursor": [
+     12,
+     2
+    ],
+    "rows": [
+     "────────",
+     "❯ first line",
+     "  [Image #1]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": false,
+    "shown": false
+   }
+  },
+  {
+   "name": "a prompt of several lines",
+   "source": "made up",
+   "before": {
+    "cols": 80,
+    "cursor": [
+     8,
+     2
+    ],
+    "rows": [
+     "────────",
+     "❯ first line",
+     "  second",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 80,
+    "cursor": [
+     19,
+     2
+    ],
+    "rows": [
+     "────────",
+     "❯ first line",
+     "  second [Image #1]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a label typed during the wait cannot be told apart",
+   "source": "made up",
+   "before": {
+    "cols": 80,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 80,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #9]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "text stands behind the label already",
+   "source": "made up",
+   "before": {
+    "cols": 80,
+    "cursor": [
+     2,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 80,
+    "cursor": [
+     16,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #1] and",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  }
+ ],
+ "secondLook": [
+  {
+   "name": "typed on behind the label",
+   "source": "recorded",
+   "label": {
+    "cols": 160,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #5]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "now": {
+    "cols": 160,
+    "cursor": [
+     14,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #5] W",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "holds": true
+  },
+  {
+   "name": "typed on further",
+   "source": "recorded",
+   "label": {
+    "cols": 160,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #5]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "now": {
+    "cols": 160,
+    "cursor": [
+     26,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #5] Which word do",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "holds": true
+  },
+  {
+   "name": "nothing changed",
+   "source": "recorded",
+   "label": {
+    "cols": 160,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #1]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "now": {
+    "cols": 160,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #1]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "holds": true
+  },
+  {
+   "name": "the prompt was submitted",
+   "source": "made up",
+   "label": {
+    "cols": 80,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #6]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "now": {
+    "cols": 80,
+    "cursor": [
+     2,
+     3
+    ],
+    "rows": [
+     "❯ [Image #6]",
+     "  ⎿  [Image #6]",
+     "────────",
+     "❯ ",
+     "────────"
+    ],
+    "shaded": [
+     0
+    ]
+   },
+   "holds": false
+  },
+  {
+   "name": "the label was removed",
+   "source": "made up",
+   "label": {
+    "cols": 80,
+    "cursor": [
+     17,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ look [Image #6]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "now": {
+    "cols": 80,
+    "cursor": [
+     6,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ look",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "holds": false
+  },
+  {
+   "name": "mid-redraw, the cursor at the first column",
+   "source": "made up",
+   "label": {
+    "cols": 80,
+    "cursor": [
+     12,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #2]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "now": {
+    "cols": 80,
+    "cursor": [
+     0,
+     1
+    ],
+    "rows": [
+     "────────",
+     "❯ [Image #2]",
+     "────────"
+    ],
+    "shaded": []
+   },
+   "holds": false
+  }
+ ]
+}

@@ -1121,3 +1121,87 @@ test("a disconnect drops a request held back, and the settle after the next catc
   t.clock.advance(SETTLE_MS);
   assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
 });
+
+/* A page that holds the size, with nothing pending. */
+function settled() {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  assert.strictEqual(t.follower.isSettled(), true);
+  return t;
+}
+
+test("a page is not settled before its connection has caught up and its first request is due", function () {
+  const t = setup({ current: SIZE });
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.follower.connected();
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.follower.resetApplied();
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.follower.responderApplied(true);
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.clock.advance(SETTLE_MS);
+  assert.strictEqual(t.follower.isSettled(), true);
+});
+
+test("a disconnected or closed page is not settled", function () {
+  const lost = settled();
+  lost.follower.disconnected();
+  assert.strictEqual(lost.follower.isSettled(), false);
+
+  const closed = settled();
+  closed.follower.close();
+  assert.strictEqual(closed.follower.isSettled(), false);
+});
+
+test("a page is not settled while a changed room settles", function () {
+  const t = settled();
+  t.follower.roomChanged();
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.clock.advance(SETTLE_MS);
+  assert.strictEqual(t.follower.isSettled(), true);
+});
+
+test("a page is not settled while a lost focus is waited out", function () {
+  const t = settled();
+  t.follower.focused(false);
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.clock.advance(BLUR_MS);
+  assert.strictEqual(t.follower.isSettled(), true);
+});
+
+test("a page is not settled while a focus that came back is held, nor until its request is answered", function () {
+  const t = lostFocus();
+  assert.strictEqual(t.follower.isSettled(), true);
+  t.follower.focused(true);
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.clock.advance(FOCUS_HOLD_MS);
+  assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.follower.responderApplied(true);
+  assert.strictEqual(t.follower.isSettled(), true);
+});
+
+test("a page is not settled during an adjustment", function () {
+  const t = settled();
+  t.follower.adjustmentStarted();
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.follower.adjustmentEnded(false);
+  assert.strictEqual(t.follower.isSettled(), true);
+});
+
+test("a responder is settled only once the terminal has the size its room holds", function () {
+  const t = settled();
+  t.state.measure = OTHER_SIZE;
+  assert.strictEqual(t.follower.isSettled(), false);
+  t.state.current = OTHER_SIZE;
+  assert.strictEqual(t.follower.isSettled(), true);
+  t.state.measure = null;
+  assert.strictEqual(t.follower.isSettled(), true);
+});
+
+test("a page that is not the responder and has asked for nothing is settled at any size", function () {
+  const t = settled();
+  t.follower.responderApplied(false);
+  t.state.measure = OTHER_SIZE;
+  assert.strictEqual(t.follower.isSettled(), true);
+});

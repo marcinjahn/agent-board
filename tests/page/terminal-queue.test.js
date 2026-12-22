@@ -272,3 +272,75 @@ test("a responder step takes effect only after the output before it is in the bu
 
   assert.strictEqual(seen, "before the responder");
 });
+
+test("the queue is idle before a write and after it, not while a step waits or is being parsed", async function () {
+  const term = newTerminal(80, 24);
+  const end = finished();
+  const queue = new TerminalQueue(term, recordingSteps(end.done));
+  assert.strictEqual(queue.isIdle(), true);
+
+  queue.output("only");
+  assert.strictEqual(queue.isIdle(), false);
+  await parsed(term);
+  assert.strictEqual(queue.isIdle(), true);
+
+  queue.output("first");
+  queue.responder(true);
+  queue.drop();
+  assert.strictEqual(queue.isIdle(), false, "a dropped connection's output is still parsed");
+  queue.responder(true);
+  await end.promise;
+  assert.strictEqual(queue.isIdle(), true);
+});
+
+test("the output step runs once for each parsed chunk, before the next step starts", async function () {
+  const term = newTerminal(80, 24);
+  const end = finished();
+  const steps = recordingSteps(end.done);
+  const seen = [];
+  steps.output = function () {
+    steps.calls.order.push("output");
+    seen.push({ text: row(term, 1), idle: queue.isIdle() });
+  };
+  const queue = new TerminalQueue(term, steps);
+
+  queue.output("one");
+  queue.size(97, 43);
+  queue.output(" two");
+  queue.responder(true);
+  await end.promise;
+  queue.output(" three");
+  await parsed(term);
+
+  assert.deepStrictEqual(steps.calls.order, ["output", "size", "output", "responder", "output"]);
+  assert.deepStrictEqual(seen, [
+    { text: "one", idle: false },
+    { text: "one two", idle: false },
+    { text: "one two three", idle: true },
+  ]);
+});
+
+test("the output step does not run for a chunk parsed after close, and may close the queue itself", async function () {
+  const term = newTerminal(80, 24);
+  let outputs = 0;
+  const steps = recordingSteps();
+  steps.output = function () {
+    outputs += 1;
+  };
+  const closed = new TerminalQueue(term, steps);
+  closed.output("in flight");
+  closed.close();
+  await parsed(term);
+  assert.strictEqual(outputs, 0);
+
+  const closing = new TerminalQueue(term, steps);
+  steps.output = function () {
+    outputs += 1;
+    closing.close();
+  };
+  closing.output("last");
+  closing.responder(true);
+  await parsed(term);
+  assert.strictEqual(outputs, 1);
+  assert.deepStrictEqual(steps.calls.responder, []);
+});

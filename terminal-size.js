@@ -150,6 +150,20 @@
     return !this.closed && this.isVisible && this.hasFocus;
   };
 
+  /* Whether the terminal has the size it is going to keep unless the user or another page does
+     something: nothing is pending that may ask for a size or give it up, and no request is
+     unanswered. The answer to a request comes before the size itself, so a responder is settled only
+     once the terminal has the size its room holds. */
+  Follower.prototype.isSettled = function () {
+    if (this.closed || !this.isConnected || !this.caughtUp) return false;
+    if (this.settleTimer !== null || this.firstRequestPending) return false;
+    if (this.holdTimer !== null || this.blurTimer !== null) return false;
+    if (this.adjusting || this.asked) return false;
+    if (!this.isResponder) return true;
+    var size = this.page.measure();
+    return !size || sameSize(size, this.page.current());
+  };
+
   Follower.prototype.connected = function () {
     if (this.closed) return;
     this.isConnected = true;
