@@ -28,6 +28,8 @@ This repository is the `board` skill, and also the server and the tools that bui
   loaded the same way.
 - `session-state.js`: the page's rule for what it shows of the state the server derives from a
   session's events (which state, since when, and which "now" line), served and loaded the same way.
+- `list-update.js`: the page's rules for bringing its lists up to date by key without building them
+  again, and for keeping what is on screen where it was, served and loaded the same way.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
 - `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
   `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
@@ -59,8 +61,8 @@ This repository is the `board` skill, and also the server and the tools that bui
   starts the board with `bin/session-board serve`. Every board test is in Rust, except the page's.
 - `tests/page/`: the Node tests of page logic that lives outside `board.html` (`terminal-queue.test.js`
   runs against the vendored xterm.js itself; `terminal-size.test.js`, `page-layout.test.js`,
-  `session-follow.test.js`, `session-starting.test.js`, `item-rules.test.js` and
-  `session-state.test.js` test the six other scripts).
+  `session-follow.test.js`, `session-starting.test.js`, `item-rules.test.js`,
+  `session-state.test.js` and `list-update.test.js` test the seven other scripts).
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -1540,8 +1542,9 @@ or the user manager: the tests of starting a session run the board server on a s
 
 The Node tests run the page's terminal queue (against the vendored xterm.js), its terminal size rules,
 its layout rules, its rule for following a moved session, its rule for a starting session, its rules
-on items (command blocks, what the copy controls copy, the search and the finished pull requests) and
-its rule for the shown state, with no server and no browser; they need Node and nothing installed.
+on items (command blocks, what the copy controls copy, the search and the finished pull requests),
+its rule for the shown state and its rules for updating its lists in place, with no server and no
+browser; they need Node and nothing installed.
 
 ## Security
 

@@ -179,12 +179,41 @@ package, no `npm install`); CI runs it in the `page` job.
   message box. It never sends anything to the terminal by itself (no Enter, message, start-form text
   or page shortcut) and never moves the focus into it: what the program asks there may be a
   folder-trust question. Only what the user types or presses on the key row reaches it.
-- `item-rules.js` (global `ItemRules`) holds the page's rules on items: which command blocks an item
-  shows, what each copy control copies and its button id (the id, a block, "Copy for agent"), what
-  the search looks through, which pull requests are finished, and the order and numbering of list
-  rows. A stored item is not taken to be well formed. The page loads it before its own script, and
-  the server sends it at `/item-rules.js` with `no-store` through `fixed_page`, like
-  `session-follow.js`. Which `commands` the server accepts is `board_core::commands`.
+- `item-rules.js` (global `ItemRules`) holds the page's rules on items: which command blocks and
+  answer options an item shows (`options()`), whether it still has an option as the user was shown it
+  (`hasOption()`), what each copy control copies and its button id (the id, a block, "Copy for
+  agent"), what that button reads and is named (`copyLabel()`), what the search looks through, which
+  pull requests are finished, and the order and numbering of list rows. A stored item is not taken to
+  be well formed. The page loads it before its own script, and the server sends it at
+  `/item-rules.js` with `no-store` through `fixed_page`, like `session-follow.js`. Which `commands`
+  the server accepts is `board_core::commands`.
+- `list-update.js` (global `ListUpdate`) holds the rules by which the Decisions view's lists change
+  while they are on screen: the `steps` that turn one keyed list into another (`steps()`), the `mark`,
+  a string of all a row is drawn from (`rowMark()`), the row whose place says how far the page
+  shifted (`lookedAt()`) and the `correction`, the one scroll by a difference after an update
+  (`correction()`, `restAfter()`). The page loads it before its own script, and the server sends it
+  at `/list-update.js` with `no-store` through `fixed_page`, like `session-follow.js`.
+- The lists are never emptied and filled while they stay on screen: `wantedParts()` says which
+  sections and rows there are to be, and `updateLists()` alone, by key (`updateChildren()`), puts
+  them on the page and takes them off. A row whose key and mark stay keeps its element; its number,
+  copy labels and time labels, its section's count and whether that is open are written in place.
+  `updateApp()` replaces the lists as a whole only when they come on screen, leave it or belong to
+  another session. The header is not emptied first either: `updateHeader()` replaces its elements in
+  one step, only when the mark of what `headerWanted()` builds them from differs, and
+  `writeHeaderValues()` writes the count and the times in place.
+- A new kind of row needs a stable key (`wantedRows()`: the `sid` and the item's id). Everything it
+  shows or uses is in its mark or among what is changed in place; `rowMark()` takes every field of
+  the item except those `list-update.js` names as drawing nothing. Its handlers ask `itemAt()`, which
+  is `itemOf()` of the row, when they are used, and never act on the item the row was built from.
+- The browser's scroll anchoring stays on: nothing sets `overflow-anchor`, and an update sets no
+  margin, padding, width, height or position on the lists' containers. `keepPlace()` runs a change
+  and then corrects what anchoring left. A change made outside `render()` that can change a height
+  above or in the lists goes through it: `setNote()`, `showCopied()`, `showBoard()`, the rewrite of
+  the time labels every 30 seconds, and `sizeHalves()`, through which every change of the halves'
+  widths by the divider passes. The user's own opening of a closed section or of the start form does
+  not. At its very top and end the page does what every web page does, on purpose: there is no
+  correction at the top, and what the end of the page leaves of one is dropped. `startAtTop()` goes
+  to the top when another session comes on screen or the lists are shown again.
 - `vendor/xterm/` holds the unmodified third-party files of xterm.js, which the Control view uses.
   Never edit or reformat them (keep formatters away), and make sure their checksums, listed in
   `vendor/xterm/README.md`, still match after a commit. A new version follows the update rule in
