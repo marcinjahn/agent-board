@@ -2798,7 +2798,6 @@
         view: view,
         terminal: S.shown.control && controlLive(),
         keyboardOpen: compact && S.keyboardOpen,
-        messageFocused: document.activeElement === $("message-text"),
       });
       showCompact(compact);
       showDeskControl(fine && view === "control" && controlLive());
@@ -3664,11 +3663,6 @@
       rescaleTerminalSoon();
     }
 
-    function messageFocusChanged() {
-      applyControlParts();
-      growMessageBox();
-    }
-
     function emptyMessageBox() {
       var field = $("message-text");
       field.value = "";
@@ -3714,8 +3708,8 @@
           placeholder: "Message to the session",
           "aria-label": "Message to the session",
           oninput: growMessageBox,
-          onfocus: messageFocusChanged,
-          onblur: messageFocusChanged,
+          onfocus: growMessageBox,
+          onblur: growMessageBox,
           onkeydown: function (e) {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
               e.preventDefault();

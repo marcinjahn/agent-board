@@ -207,8 +207,8 @@
      holding text; side by side the header stays full, below that width the Control view has a
      one-line header and the Decisions view the full one and no message box. Without a fine pointer
      the Decisions view is unchanged, and the Control view drops the tab strip and the header for a
-     compact bar and a key row; while the on-screen keyboard is open the bar goes and the message
-     box stays only while it is the focused field.
+     compact bar, a key row and a message box; while the on-screen keyboard is open only the bar
+     goes.
      `start` says where the button that starts a new session goes: "bar", its own row above the
      tab strip; "tabs", the end of the tab strip, so that it costs the terminal no row; "none",
      nowhere. With a fine pointer it is in the strip while a terminal is on screen (`terminal`: side
@@ -260,7 +260,7 @@
       header: "none",
       bar: !input.keyboardOpen,
       keyRow: true,
-      messageBox: !input.keyboardOpen || input.messageFocused,
+      messageBox: true,
       messageGrows: "focus",
       start: "none",
       form: "none",

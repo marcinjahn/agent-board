@@ -513,7 +513,6 @@ function parts(changes) {
         view: "control",
         terminal: false,
         keyboardOpen: false,
-        messageFocused: false,
       },
       changes,
     ),
@@ -534,19 +533,16 @@ const FINE_PARTS = {
 test("with a fine pointer side by side, the header stays full and the message box shows in either view", function () {
   for (const view of ["control", "decisions"]) {
     for (const open of [false, true]) {
-      for (const messageFocused of [false, true]) {
-        assert.deepStrictEqual(
-          parts({
-            wide: true,
-            view: view,
-            terminal: true,
-            keyboardOpen: open,
-            messageFocused: messageFocused,
-          }),
-          FINE_PARTS,
-          view + " " + open + " " + messageFocused,
-        );
-      }
+      assert.deepStrictEqual(
+        parts({
+          wide: true,
+          view: view,
+          terminal: true,
+          keyboardOpen: open,
+        }),
+        FINE_PARTS,
+        view + " " + open,
+      );
     }
   }
 });
@@ -577,14 +573,13 @@ test("with a fine pointer below the side-by-side width, the Decisions view has t
   });
 });
 
-test("with a fine pointer, an open keyboard and a focused message box change nothing", function () {
+test("with a fine pointer, an open keyboard changes nothing", function () {
   for (const view of ["control", "decisions"]) {
     assert.deepStrictEqual(
       parts({
         view: view,
         terminal: view === "control",
         keyboardOpen: true,
-        messageFocused: true,
       }),
       parts({ view: view, terminal: view === "control" }),
       view,
@@ -617,7 +612,6 @@ test("without a fine pointer, the Decisions view ignores the keyboard", function
       finePointer: false,
       view: "decisions",
       keyboardOpen: true,
-      messageFocused: true,
     }),
     parts({ finePointer: false, view: "decisions" }),
   );
@@ -642,7 +636,7 @@ test("without a fine pointer, the Control view is compact with a bar, a key row 
   }
 });
 
-test("without a fine pointer, an open keyboard with the terminal focused drops the bar and the message box and keeps the key row", function () {
+test("without a fine pointer, an open keyboard drops the bar of the Control view and keeps the key row and the message box", function () {
   for (const wideWindow of [false, true]) {
     assert.deepStrictEqual(
       parts({
@@ -650,14 +644,13 @@ test("without a fine pointer, an open keyboard with the terminal focused drops t
         wide: wideWindow,
         view: "control",
         keyboardOpen: true,
-        messageFocused: false,
       }),
       {
         tabs: false,
         header: "none",
         bar: false,
         keyRow: true,
-        messageBox: false,
+        messageBox: true,
         messageGrows: "focus",
         start: "none",
         form: "none",
@@ -667,32 +660,29 @@ test("without a fine pointer, an open keyboard with the terminal focused drops t
   }
 });
 
-test("without a fine pointer, an open keyboard with the message box focused drops the bar and keeps the message box and the key row", function () {
-  assert.deepStrictEqual(
-    parts({
-      finePointer: false,
-      view: "control",
-      keyboardOpen: true,
-      messageFocused: true,
-    }),
-    {
-      tabs: false,
-      header: "none",
-      bar: false,
-      keyRow: true,
-      messageBox: true,
-      messageGrows: "focus",
-      start: "none",
-      form: "none",
-    },
-  );
-});
-
-test("without a fine pointer, a focused message box changes nothing while the keyboard is closed", function () {
-  assert.deepStrictEqual(
-    parts({ finePointer: false, view: "control", messageFocused: true }),
-    parts({ finePointer: false, view: "control" }),
-  );
+test("the message box shows for a live session in the Control view, and in the Decisions view side by side with a fine pointer, whatever the keyboard does, and never for a starting session", function () {
+  for (const finePointer of [false, true]) {
+    for (const wideWindow of [false, true]) {
+      for (const view of ["control", "decisions"]) {
+        for (const keyboardOpen of [false, true]) {
+          for (const starting of [false, true]) {
+            const settings = {
+              finePointer: finePointer,
+              wide: wideWindow,
+              view: view,
+              keyboardOpen: keyboardOpen,
+              starting: starting,
+            };
+            assert.strictEqual(
+              parts(settings).messageBox,
+              !starting && (view === "control" || (finePointer && wideWindow)),
+              JSON.stringify(settings),
+            );
+          }
+        }
+      }
+    }
+  }
 });
 
 test("the start button is in the tab strip while a terminal is on screen at a desk, in the bar otherwise, and absent from the compact Control view", function () {
@@ -736,25 +726,22 @@ test("a starting session has the parts of the Control view at that width and poi
   for (const pointer of cases) {
     for (const terminal of [false, true]) {
       for (const keyboardOpen of [false, true]) {
-        for (const messageFocused of [false, true]) {
-          for (const view of ["control", "decisions"]) {
-            const settings = Object.assign({}, pointer, {
-              terminal: terminal,
-              keyboardOpen: keyboardOpen,
-              messageFocused: messageFocused,
-            });
-            const control = parts(Object.assign({ view: "control" }, settings));
-            const starting = parts(
-              Object.assign({ view: view, starting: true }, settings),
-            );
-            const expected = Object.assign({}, control, { messageBox: false });
-            if (!pointer.finePointer) expected.tabs = !keyboardOpen;
-            assert.deepStrictEqual(
-              starting,
-              expected,
-              JSON.stringify([settings, view]),
-            );
-          }
+        for (const view of ["control", "decisions"]) {
+          const settings = Object.assign({}, pointer, {
+            terminal: terminal,
+            keyboardOpen: keyboardOpen,
+          });
+          const control = parts(Object.assign({ view: "control" }, settings));
+          const starting = parts(
+            Object.assign({ view: view, starting: true }, settings),
+          );
+          const expected = Object.assign({}, control, { messageBox: false });
+          if (!pointer.finePointer) expected.tabs = !keyboardOpen;
+          assert.deepStrictEqual(
+            starting,
+            expected,
+            JSON.stringify([settings, view]),
+          );
         }
       }
     }
