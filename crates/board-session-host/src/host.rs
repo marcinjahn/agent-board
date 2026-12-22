@@ -28,7 +28,7 @@ use tokio::sync::mpsc;
 
 use crate::error_file;
 use crate::protocol::SessionLocation;
-use crate::pty::Pty;
+use crate::pty::{CAPABILITIES_VARIABLE, Pty};
 use crate::recording::{Recorder, RecordingError};
 use crate::socket_dir::{SessionName, SessionNaming, SocketDirectory};
 use crate::terminal::{self, RawMode, TerminalLink};
@@ -42,6 +42,18 @@ pub use sizing::{OwnerReason, takes_size};
 /// Requests from connections waiting for the session's event loop.
 const QUEUED_REQUESTS: usize = 64;
 
+/// What the program of a session is given.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProgramSetup {
+    pub args: Vec<OsString>,
+    /// Given to the program in [`CAPABILITIES_VARIABLE`].
+    pub capabilities: Vec<String>,
+}
+
+/// Prepares what the program is given, once the session's name is claimed and so final. The
+/// launching terminal belongs to the session host by then, so nothing may be printed.
+pub type PrepareProgram = Box<dyn FnOnce(&SessionName) -> ProgramSetup>;
+
 pub struct LaunchOptions {
     /// Where the session's name comes from. A session whose name was given leaves an error file
     /// when its program ends before a board server connected.
@@ -49,7 +61,7 @@ pub struct LaunchOptions {
     pub socket_dir: SocketDirectory,
     /// `claude` or `claude-cage`, or a stand-in in tests; resolved on PATH by the trampoline.
     pub program: OsString,
-    pub args: Vec<OsString>,
+    pub prepare: PrepareProgram,
     /// The executable that dispatches `pty-trampoline` and `terminal-guard`:
     /// `std::env::current_exe()` in production.
     pub trampoline: PathBuf,
@@ -132,7 +144,14 @@ async fn run(
         .map(|dir| Recorder::create(dir, size))
         .transpose()?;
     let pty = Pty::open_with_settings(size, &settings).map_err(LaunchError::Start)?;
-    let command = pty.program_command(&options.trampoline, &options.program, &options.args);
+    let setup = (options.prepare)(&name);
+    let mut command = pty.program_command(&options.trampoline, &options.program, &setup.args);
+    if setup.capabilities.is_empty() {
+        // A launcher run from inside another session has that session's.
+        command.env_remove(CAPABILITIES_VARIABLE);
+    } else {
+        command.env(CAPABILITIES_VARIABLE, setup.capabilities.join(","));
+    }
     let master = Arc::new(Master::new(pty.into_master()).map_err(LaunchError::Start)?);
     let signals = Signals::install().map_err(LaunchError::Internal)?;
     let guard = Guard::start(&options.trampoline, stdout)

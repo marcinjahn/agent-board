@@ -72,7 +72,8 @@ impl InstallContext {
     ) -> Result<Self, InstallError> {
         refuse_in_cage(in_cage)?;
         let home = home.ok_or(InstallError::UnknownHome)?;
-        let config_home = env_file::config_home(config_home, &home);
+        let config_home =
+            env_file::config_home(config_home, Some(&home)).ok_or(InstallError::UnknownHome)?;
         Ok(Self {
             repo_root: locate_checkout(exe)?,
             state_dir: endpoint.state_dir,

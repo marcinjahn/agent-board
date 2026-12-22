@@ -36,32 +36,56 @@ pub enum UnusableSettings {
     EventNotAList(String),
 }
 
-/// The arguments for the program of `location`, given by the user as `args`, with exactly one
-/// `--settings`: the user's last one, if any, joined by `hooks`. A settings file is read relative
-/// to `directory`, the session's.
-///
-/// # Errors
-///
-/// Returns [`UnusableSettings`] when the user's value cannot take the hook set, so `args` have to
-/// be passed on as they are.
-pub fn with_hook_set(
-    location: SessionLocation,
-    args: &[OsString],
-    directory: &Path,
-    hooks: &HookSet,
-) -> Result<Vec<OsString>, UnusableSettings> {
-    let (mut arranged, claude_args) = split_off_claude_args(location, args);
-    let (value, others) = take_settings(claude_args)?;
-    let user = match value {
-        Some(value) => read_settings(value, directory)?,
-        None => Map::new(),
-    };
-    let merged = merge(user, hooks)?;
+/// The arguments the user gave a program, with their settings read and known to take a hook set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserArguments {
+    /// The arguments before those of `claude`.
+    own: Vec<OsString>,
+    /// What the user's last `--settings` holds; empty without one.
+    settings: Map<String, Value>,
+    /// The arguments of `claude` without any `--settings`.
+    others: Vec<OsString>,
+}
 
-    arranged.push(OPTION.into());
-    arranged.push(Value::Object(merged).to_string().into());
-    arranged.extend(others.into_iter().cloned());
-    Ok(arranged)
+impl UserArguments {
+    /// Reads `args`, given by the user for the program of `location`. A settings file is read
+    /// relative to `directory`, the session's. `events` are those of the hook set to come.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnusableSettings`] when the user's value cannot take the hook set, so `args` have
+    /// to be passed on as they are.
+    pub fn read(
+        location: SessionLocation,
+        args: &[OsString],
+        directory: &Path,
+        events: impl IntoIterator<Item = &'static str>,
+    ) -> Result<Self, UnusableSettings> {
+        let (own, claude_args) = split_off_claude_args(location, args);
+        let (value, others) = take_settings(claude_args)?;
+        let settings = match value {
+            Some(value) => read_settings(value, directory)?,
+            None => Map::new(),
+        };
+        check_takes_hooks(&settings, events)?;
+        Ok(Self {
+            own,
+            settings,
+            others: others.into_iter().cloned().collect(),
+        })
+    }
+
+    /// The arguments for the program, with exactly one `--settings`: the user's joined by `hooks`,
+    /// whose events are those given to [`UserArguments::read`].
+    #[must_use]
+    pub fn with_hook_set(self, hooks: &HookSet) -> Vec<OsString> {
+        let merged = Value::Object(merge(self.settings, hooks));
+        let mut arranged = self.own;
+        arranged.push(OPTION.into());
+        arranged.push(merged.to_string().into());
+        arranged.extend(self.others);
+        arranged
+    }
 }
 
 /// The arguments that come before those of `claude`, and those of `claude`. A cage's own end with
@@ -128,30 +152,44 @@ fn read_settings(value: &OsStr, directory: &Path) -> Result<Map<String, Value>, 
     Ok(settings)
 }
 
-/// `settings` with the entries of `hooks` behind the user's own of the same event.
-fn merge(
-    mut settings: Map<String, Value>,
-    hooks: &HookSet,
-) -> Result<Map<String, Value>, UnusableSettings> {
+/// Checks that hooks run with `settings`, and that entries of `events` can be added to them.
+fn check_takes_hooks(
+    settings: &Map<String, Value>,
+    events: impl IntoIterator<Item = &'static str>,
+) -> Result<(), UnusableSettings> {
     if settings.get("disableAllHooks") == Some(&Value::Bool(true)) {
         return Err(UnusableSettings::HooksDisabled);
     }
-    let Value::Object(events) = settings
-        .entry("hooks")
-        .or_insert_with(|| Value::Object(Map::new()))
-    else {
+    let Some(hooks) = settings.get("hooks") else {
+        return Ok(());
+    };
+    let Value::Object(hooks) = hooks else {
         return Err(UnusableSettings::HooksNotAnObject);
     };
-    for (event, added) in hooks.events() {
-        let Value::Array(groups) = events
-            .entry(event.as_str())
-            .or_insert_with(|| Value::Array(Vec::new()))
-        else {
-            return Err(UnusableSettings::EventNotAList(event.clone()));
-        };
-        groups.extend(added.as_array().into_iter().flatten().cloned());
+    let not_a_list = |event: &&str| hooks.get(*event).is_some_and(|groups| !groups.is_array());
+    match events.into_iter().find(not_a_list) {
+        Some(event) => Err(UnusableSettings::EventNotAList(event.to_owned())),
+        None => Ok(()),
     }
-    Ok(settings)
+}
+
+/// `settings`, which take hooks, with the entries of `hooks` behind the user's own of the same
+/// event.
+fn merge(mut settings: Map<String, Value>, hooks: &HookSet) -> Map<String, Value> {
+    if let Value::Object(events) = settings
+        .entry("hooks")
+        .or_insert_with(|| Value::Object(Map::new()))
+    {
+        for (event, added) in hooks.events() {
+            if let Value::Array(groups) = events
+                .entry(event.as_str())
+                .or_insert_with(|| Value::Array(Vec::new()))
+            {
+                groups.extend(added.as_array().into_iter().flatten().cloned());
+            }
+        }
+    }
+    settings
 }
 
 #[cfg(test)]
@@ -167,6 +205,16 @@ mod tests {
 
     fn hooks() -> HookSet {
         HookSet::new(HookSetting::Whole, "true").unwrap()
+    }
+
+    fn with_hook_set(
+        location: SessionLocation,
+        args: &[OsString],
+        directory: &Path,
+        hooks: &HookSet,
+    ) -> Result<Vec<OsString>, UnusableSettings> {
+        UserArguments::read(location, args, directory, HookSetting::Whole.events())
+            .map(|arguments| arguments.with_hook_set(hooks))
     }
 
     fn words(words: &[&str]) -> Vec<OsString> {

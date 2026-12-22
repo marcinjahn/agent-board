@@ -4,6 +4,8 @@
 //! They work on the control sockets in the runtime directory and never on a board server, so none
 //! of them needs a [`Context`](crate::context::Context).
 
+mod program;
+
 use std::collections::HashSet;
 use std::env;
 use std::ffi::OsString;
@@ -138,11 +140,13 @@ fn host_session(
         None => SessionNaming::from_directory(&directory),
     };
 
+    let prepare = program::prepare(location, args, &directory, socket_dir);
+
     Ok(host::launch(LaunchOptions {
         naming,
         socket_dir: socket_dir.clone(),
         program: location.program().into(),
-        args,
+        prepare,
         trampoline,
         record,
         location,

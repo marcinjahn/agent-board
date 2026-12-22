@@ -402,7 +402,34 @@ impl Sandbox {
         sandbox.stand_in("claude", NOT_REPLACED);
         sandbox.stand_in("claude-cage", NOT_REPLACED);
         sandbox.stand_in("podman", NOT_REPLACED);
+        sandbox.choose_hook_set("none");
         sandbox
+    }
+
+    /// Sets `SESSION_BOARD_HOOK_SET` in the board's environment file, which every launch in the
+    /// sandbox reads. A new sandbox has `none`, so that programs get exactly the arguments a test
+    /// gives them.
+    pub fn choose_hook_set(&self, value: &str) {
+        self.write_env_file(&format!("SESSION_BOARD_HOOK_SET={value}\n"));
+    }
+
+    /// Replaces the board's environment file.
+    pub fn write_env_file(&self, content: &str) {
+        let path = self.env_file();
+        fs::create_dir_all(path.parent().expect("its directory")).expect("a config directory");
+        fs::write(path, content).expect("the environment file is written");
+    }
+
+    /// The board's environment file, below the sandbox's home.
+    pub fn env_file(&self) -> PathBuf {
+        self.home
+            .path()
+            .join(".config/session-board/session-board.env")
+    }
+
+    /// Runs the `session-board` at `binary` from now on, instead of the one that was built.
+    pub fn run_binary(&mut self, binary: PathBuf) {
+        self.binary = binary;
     }
 
     /// Writes the stand-in program `name`, a `/bin/sh` script.

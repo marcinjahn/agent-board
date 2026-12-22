@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 
 /// The directory that holds per-user configuration. `xdg_config_home` is the value of
 /// `XDG_CONFIG_HOME`; anything but an absolute path counts as unset, which leaves
-/// `<home>/.config`.
+/// `<home>/.config`, or `None` when the home directory is unknown too.
 #[must_use]
-pub fn config_home(xdg_config_home: Option<PathBuf>, home: &Path) -> PathBuf {
+pub fn config_home(xdg_config_home: Option<PathBuf>, home: Option<&Path>) -> Option<PathBuf> {
     xdg_config_home
         .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join(".config"))
+        .or_else(|| home.map(|home| home.join(".config")))
 }
 
 /// The environment file below `config_home`.
@@ -65,6 +65,15 @@ fn unquoted(value: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_a_home_only_an_absolute_config_home_is_known() {
+        let absolute = Some(PathBuf::from("/xdg/config"));
+
+        assert_eq!(config_home(absolute.clone(), None), absolute);
+        assert_eq!(config_home(Some("relative".into()), None), None);
+        assert_eq!(config_home(None, None), None);
+    }
 
     fn value_in(content: &[u8]) -> Option<String> {
         let scratch = tempfile::tempdir().unwrap();

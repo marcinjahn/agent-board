@@ -37,6 +37,21 @@ pub enum HookSetting {
 #[error("{SETTING_VARIABLE} is not one of whole, without-calls and none")]
 pub struct UnknownHookSetting;
 
+impl HookSetting {
+    /// The events the hook set has entries for, one for each entry.
+    pub fn events(self) -> impl Iterator<Item = &'static str> {
+        self.entries().map(|entry| entry.event)
+    }
+
+    fn entries(self) -> impl Iterator<Item = &'static Entry> {
+        ENTRIES.iter().filter(move |entry| match self {
+            Self::Whole => true,
+            Self::WithoutCalls => !entry.before_calls,
+            Self::None => false,
+        })
+    }
+}
+
 impl FromStr for HookSetting {
     type Err = UnknownHookSetting;
 
@@ -231,16 +246,11 @@ impl HookSet {
     /// gives no hook set.
     #[must_use]
     pub fn new(setting: HookSetting, command: &str) -> Option<Self> {
-        let with_calls = match setting {
-            HookSetting::Whole => true,
-            HookSetting::WithoutCalls => false,
-            HookSetting::None => return None,
-        };
+        if setting == HookSetting::None {
+            return None;
+        }
         let mut events = Map::new();
-        for entry in ENTRIES
-            .iter()
-            .filter(|entry| with_calls || !entry.before_calls)
-        {
+        for entry in setting.entries() {
             if let Value::Array(groups) = events
                 .entry(entry.event)
                 .or_insert_with(|| Value::Array(Vec::new()))
