@@ -809,6 +809,39 @@ mod stand_in {
     }
 
     #[test]
+    fn a_focus_kept_in_the_dark_goes_to_a_spawned_window_and_comes_back_on_request() {
+        let desktop = Desktop::powered_off_as_recorded();
+        let window = desktop.windows()[0].id.clone();
+        let outputs = desktop.outputs();
+        let focused = || json_of(&umbriel(&desktop, &["focused-window", "--json"]))["id"].clone();
+
+        desktop.keep_focus_in_the_dark(&window);
+        assert_eq!(focused(), json!(window));
+
+        umbriel(&desktop, &["msg", "spawn", "/bin/true"]);
+        desktop.wait_for_spawns(1);
+        let spawned = desktop
+            .windows()
+            .last()
+            .expect("a window opened")
+            .id
+            .clone();
+        assert_ne!(spawned, window);
+        assert_eq!(focused(), json!(spawned));
+
+        let reply = umbriel(&desktop, &["msg", "window-focus", &window]);
+
+        assert_eq!((reply.status, reply.stderr.as_str()), (0, ""));
+        pty::wait_until(
+            || desktop.focused_window().as_ref() == Some(&window),
+            PATIENCE,
+            "the focus to move back",
+        );
+        assert_eq!(focused(), json!(window));
+        assert_eq!(desktop.outputs(), outputs);
+    }
+
+    #[test]
     fn a_spawned_window_opens_on_no_workspace_and_no_output() {
         let desktop = Desktop::powered_off_as_recorded();
         let before = desktop.windows();

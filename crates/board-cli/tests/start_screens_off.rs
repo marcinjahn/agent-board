@@ -1,8 +1,10 @@
 //! A start while the monitors are powered off, through the real board server on the stand-in
 //! desktop as umbriel 1.1.0 was recorded with both monitors off: the terminal's window has no
-//! workspace, so the start asks for nothing but the spawn. Also the starts that depart from that
-//! record: a monitor that is lit, outputs that do not say whether they are powered, a window
-//! manager that fails, and a window that opens somewhere after all.
+//! workspace, so the start asks for no workspace, only for the spawn. When a window had the focus
+//! as the monitors went off, the start then asks to focus it again, because umbriel moves that
+//! focus to the waiting window. Also the starts that depart from that record: a monitor that is
+//! lit, outputs that do not say whether they are powered, a window manager that fails, and a
+//! window that opens somewhere after all.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -14,7 +16,7 @@ use std::path::Path;
 use pty::{
     Desktop, DesktopOutput, DesktopWindow, DesktopWorkspace, FIRST_OUTPUT, PATIENCE, SECOND_OUTPUT,
     Spawning, Starting, WindowOpening, assert_requests, focus, path_arg, separate_spawn, switch,
-    words,
+    wait_until, words,
 };
 use serde_json::{Value, json};
 
@@ -303,6 +305,94 @@ mod monitors_off {
             (window.workspace.as_str(), window.output.as_str()),
             (workspace.as_str(), SECOND_OUTPUT)
         );
+    }
+}
+
+mod monitors_off_with_a_window_focused {
+    use super::*;
+
+    /// A screens-off desktop on which one of the user's windows kept the focus, and that window.
+    fn keeping_focus() -> (Starting, String) {
+        let starting = monitors_off(&[]);
+        let window = starting.desktop.windows()[0].id.clone();
+        starting.desktop.keep_focus_in_the_dark(&window);
+        (starting, window)
+    }
+
+    /// The desktop acts on a request a moment after it has answered it.
+    fn wait_for_focus(desktop: &Desktop, window: &str) {
+        wait_until(
+            || desktop.focused_window().as_deref() == Some(window),
+            PATIENCE,
+            "the focus to be given back",
+        );
+    }
+
+    #[test]
+    fn the_focus_is_given_back_after_the_spawn_and_the_reply_is_the_same() {
+        let (starting, window) = keeping_focus();
+        let desktop = &starting.desktop;
+        let before = Shown::of(desktop);
+        let directory = starting.directory_outside_work_roots("harbor-app");
+
+        let reply = starting.start(&host_request(&directory));
+
+        let (name, warning) = started_with_warning(&reply);
+        assert_eq!(warning, waiting_warning(name));
+        assert_requests(
+            desktop,
+            &starting.terminal_words(),
+            &[words(&["spawn"]), focus(&window)],
+        );
+        assert_window_waits(desktop, &before);
+        wait_for_focus(desktop, &window);
+    }
+
+    #[test]
+    fn a_refused_focus_request_leaves_the_reply_successful() {
+        let (starting, window) = keeping_focus();
+        let desktop = &starting.desktop;
+        desktop.fail_umbriel("msg window-focus", 1, "error: focus refused");
+        let before = Shown::of(desktop);
+        let directory = starting.directory_outside_work_roots("harbor-app");
+
+        let reply = starting.start(&host_request(&directory));
+
+        let (name, warning) = started_with_warning(&reply);
+        assert_eq!(warning, waiting_warning(name));
+        assert_requests(
+            desktop,
+            &starting.terminal_words(),
+            &[words(&["spawn"]), focus(&window)],
+        );
+        assert_window_waits(desktop, &before);
+        let waiting = desktop.windows().last().map(|window| window.id.clone());
+        assert_eq!(desktop.focused_window(), waiting);
+    }
+
+    #[test]
+    fn a_window_that_never_appears_fails_the_same_way_and_the_focus_is_given_back() {
+        let (starting, window) = keeping_focus();
+        let desktop = &starting.desktop;
+        desktop.hold_spawns();
+        let before = Shown::of(desktop);
+        let directory = starting.directory_outside_work_roots("harbor-app");
+
+        let reply = starting.start_slowly(&host_request(&directory));
+
+        assert_eq!(
+            failure(&reply),
+            (
+                503,
+                "the session's window did not appear within 15 seconds",
+                None
+            )
+        );
+        let (others, _) = separate_spawn(&desktop.umbriel_requests());
+        assert_eq!(others, [words(&["spawn"]), focus(&window)]);
+        assert_eq!(Shown::of(desktop), before);
+        assert_eq!(desktop.focused_window(), Some(window));
+        assert_eq!(desktop.terminal_calls(), []);
     }
 }
 

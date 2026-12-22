@@ -18,7 +18,9 @@
 //! A desktop whose monitors are powered off answers as umbriel 1.1.0 does then
 //! ([`Desktop::powered_off_as_recorded`]): a request to show a workspace is refused, as the
 //! output or the position it names is unknown; a window is accepted for focus with no effect; and
-//! a spawned command runs, its window on no workspace and no output.
+//! a spawned command runs, its window on no workspace and no output. A window that had the focus
+//! when the monitors went off keeps it ([`Desktop::keep_focus_in_the_dark`]): a spawned window
+//! takes that focus over, and a focus request moves it to the window it names, lighting nothing.
 //!
 //! This module uses `common`, so a test file that has `mod pty;` has `mod common;` too.
 
@@ -430,6 +432,12 @@ impl Desktop {
         });
     }
 
+    /// Lets `window` keep the focus while the monitors are off, as the window does that had it
+    /// when they went off.
+    pub fn keep_focus_in_the_dark(&self, window: &str) {
+        self.change(|model| model.kept_focus = Some(window.to_owned()));
+    }
+
     /// Gives `name` the focus, which takes it from every other output.
     pub fn focus_output(&self, name: &str) {
         self.change(|model| model.focus_output(name));
@@ -764,7 +772,7 @@ impl World {
                         Switching::Ignored => false,
                     };
                 }
-                ["msg", "window-focus", window] if !self.model.screens_off() => {
+                ["msg", "window-focus", window] => {
                     changed |= self.model.focus_window(window);
                 }
                 ["msg", "spawn", line] => {
@@ -910,6 +918,8 @@ struct Model {
     outputs: Vec<DesktopOutput>,
     workspaces: Vec<DesktopWorkspace>,
     windows: Vec<DesktopWindow>,
+    /// The window that has the focus while the monitors are off, when one kept it.
+    kept_focus: Option<String>,
     workspaces_made: u32,
     windows_made: u32,
 }
@@ -966,6 +976,7 @@ impl Model {
             outputs,
             workspaces,
             windows,
+            kept_focus: None,
             workspaces_made,
             windows_made: 0,
         }
@@ -1041,6 +1052,9 @@ impl Model {
             workspace: String::new(),
             output: String::new(),
         });
+        if self.screens_off() && self.kept_focus.is_some() {
+            self.kept_focus = Some(id.clone());
+        }
         id
     }
 
@@ -1070,12 +1084,19 @@ impl Model {
         true
     }
 
-    /// Shows the window's workspace, focuses its output and gives it the focus; whether there was
-    /// such a window.
+    /// Shows the window's workspace, focuses its output and gives it the focus; while the monitors
+    /// are off, it only moves a kept focus to the window. Whether anything took the focus.
     fn focus_window(&mut self, id: &str) -> bool {
         let Some(window) = self.windows.iter().find(|window| window.id == id).cloned() else {
             return false;
         };
+        if self.screens_off() {
+            let Some(kept) = &mut self.kept_focus else {
+                return false;
+            };
+            *kept = window.id;
+            return true;
+        }
         self.workspace_mut(&window.workspace).focused_window = Some(window.id);
         self.output_mut(&window.output).active_workspace = window.workspace;
         self.focus_output(&window.output);
@@ -1112,12 +1133,15 @@ impl Model {
     }
 
     fn keyboard_focus(&self) -> Option<&DesktopWindow> {
-        let output = self.outputs.iter().find(|output| output.focused)?;
-        let workspace = self
-            .workspaces
-            .iter()
-            .find(|workspace| workspace.id == output.active_workspace)?;
-        let id = workspace.focused_window.as_deref()?;
+        let kept = self.kept_focus.as_deref().filter(|_| self.screens_off());
+        let id = kept.or_else(|| {
+            let output = self.outputs.iter().find(|output| output.focused)?;
+            self.workspaces
+                .iter()
+                .find(|workspace| workspace.id == output.active_workspace)?
+                .focused_window
+                .as_deref()
+        })?;
         self.windows.iter().find(|window| window.id == id)
     }
 
