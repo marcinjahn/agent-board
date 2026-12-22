@@ -9,10 +9,14 @@ use crate::events::Event;
 use crate::json::to_compact_text;
 use crate::time::{self, InvalidTimestamp};
 
+/// The entries of session events, which say nothing about the user's input and would only move
+/// the time the figures start from.
+const SESSION_EVENT: &str = "session_event";
+
 /// The statistics of `events`, or of the events about `session` when one is given. An empty
 /// `session` is no filter.
 ///
-/// Events without a text `event` and `at` are not counted.
+/// Events without a text `event` and `at` are not counted, nor are session events.
 ///
 /// # Errors
 ///
@@ -23,6 +27,7 @@ pub fn report(events: &[Event], session: Option<&str>) -> Result<Value, InvalidT
     let entries: Vec<Entry> = events
         .iter()
         .filter_map(Entry::of)
+        .filter(|entry| entry.name != SESSION_EVENT)
         .filter(|entry| session.is_none_or(|session| entry.text("session") == Some(session)))
         .collect();
 
@@ -340,6 +345,29 @@ mod tests {
     #[test]
     fn an_empty_session_is_no_filter() {
         assert_eq!(text_of(Some("")), text_of(None));
+    }
+
+    #[test]
+    fn session_events_change_no_figure() {
+        let session_event = |at: &str, session: &str| {
+            json!({"at": at, "event": "session_event", "session": session, "hook_event": "Stop"})
+                .as_object()
+                .cloned()
+                .expect("an object")
+        };
+        let mut mixed = Vec::new();
+        for event in events() {
+            for session in ["s1", "s2", "nobody"] {
+                mixed.push(session_event("2025-12-15T06:00:00.000Z", session));
+            }
+            mixed.push(event);
+        }
+        mixed.push(session_event("not a time", "s1"));
+
+        for session in [None, Some("s1"), Some("s2"), Some("nobody")] {
+            let figures = report(&mixed, session).expect("valid timestamps");
+            assert_eq!(to_compact_text(&figures), text_of(session), "{session:?}");
+        }
     }
 
     #[test]

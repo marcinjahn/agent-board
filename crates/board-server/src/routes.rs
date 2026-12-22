@@ -81,6 +81,7 @@ pub(crate) enum LockedRoute {
     GetDeployRequest,
     RequestDeploy,
     Shutdown,
+    TakeEvent(Id),
     /// Where the session host of this name, as the request gave it, stands.
     StartedSession(String),
 }
@@ -123,6 +124,7 @@ impl Route {
             ("POST", ["sessions", sid, "watchers", watcher, "ended"]) => {
                 LockedRoute::WatcherEnded(Id::parse(sid)?, Id::parse(watcher)?)
             }
+            ("POST", ["sessions", sid, "events"]) => LockedRoute::TakeEvent(Id::parse(sid)?),
             ("GET", ["deploy-requests"]) => LockedRoute::GetDeployRequest,
             ("POST", ["deploy-requests"]) => LockedRoute::RequestDeploy,
             ("POST", ["shutdown"]) => LockedRoute::Shutdown,
@@ -181,6 +183,7 @@ impl LockedRoute {
             Self::GetDeployRequest => handlers::deploy::get(locked, input),
             Self::RequestDeploy => handlers::deploy::request(locked, input),
             Self::Shutdown => Ok(handlers::shutdown::stop(locked)),
+            Self::TakeEvent(sid) => handlers::events::take(locked, &sid, input),
             Self::StartedSession(name) => handlers::start::started_session(locked, &name),
         }
     }
@@ -255,6 +258,10 @@ mod tests {
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s.1/ending"),
             Some(Route::EndSession(id("s.1")))
+        );
+        assert_eq!(
+            parse(&Method::POST, "/api/sessions/s.1/events"),
+            Some(Route::Locked(LockedRoute::TakeEvent(id("s.1"))))
         );
         assert_eq!(parse(&Method::POST, "/api/start"), Some(Route::Start));
         assert_eq!(
@@ -338,6 +345,8 @@ mod tests {
         for method in [Method::GET, Method::PATCH, Method::PUT, Method::DELETE] {
             assert_eq!(parse(&method, "/api/sessions/s/ending"), None, "{method}");
         }
+        assert_eq!(parse(&Method::GET, "/api/sessions/s/events"), None);
+        assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/events"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/ending"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s/ending/"), None);
         assert_eq!(parse(&Method::POST, "/api/start/"), None);

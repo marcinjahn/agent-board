@@ -1,5 +1,6 @@
 //! The board's HTTP application.
 
+mod activity;
 mod addresses;
 mod assets;
 mod controllable;

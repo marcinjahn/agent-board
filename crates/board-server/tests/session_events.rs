@@ -1,0 +1,731 @@
+//! Session events: what the server derives from them, shows, stores and records.
+
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+mod common;
+
+use std::fs;
+
+use axum::body::Body;
+use axum::http::{Method, StatusCode, header};
+use board_session_host::Size;
+use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::socket_dir::SocketDirectory;
+use common::{Harness, Reply};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::net::UnixListener;
+use tokio::task::JoinHandle;
+
+const EVENTS: &str = "/api/sessions/s/events";
+const NAME: &str = "work";
+const DESCRIPTION: &str = "Run the quokka tests";
+const SUBJECT: &str = "Write the wombat parser";
+const UPDATED_AT: &str = "2025-12-15T06:00:00Z";
+
+/// The stamp of an event, `second` seconds into the test's minute.
+fn at(second: u32) -> String {
+    format!("2025-12-15T07:00:{second:02}.000Z")
+}
+
+fn event(name: &str, second: u32) -> Value {
+    json!({"name": NAME, "event": name, "at": at(second)})
+}
+
+/// The event with the fields of `more` added.
+fn event_with(name: &str, second: u32, more: &Value) -> Value {
+    let mut event = event(name, second);
+    for (key, value) in more.as_object().expect("an object") {
+        event[key] = value.clone();
+    }
+    event
+}
+
+fn question(second: u32) -> Value {
+    event_with("PreToolUse", second, &json!({"tool": "AskUserQuestion"}))
+}
+
+fn call(second: u32) -> Value {
+    event_with(
+        "PreToolUse",
+        second,
+        &json!({"tool": "Bash", "description": DESCRIPTION}),
+    )
+}
+
+/// A board linked to session host `work`, whose session holds the fields of `session`.
+fn linked(session: &Value, items: &Value) -> Value {
+    json!({
+        "version": 1,
+        "seq": 3,
+        "session": session,
+        "items": items,
+        "deliveries": {},
+        "link": {
+            "name": NAME,
+            "programPid": std::process::id(),
+            "location": "cage",
+            "cwd": "/work",
+        },
+    })
+}
+
+/// A board server with the linked board of session `s`.
+struct Desk {
+    board: Harness,
+}
+
+impl Desk {
+    fn new() -> Self {
+        Self::with_session(&json!({
+            "title": "Work",
+            "state": "waiting_for_you",
+            "now": "Waiting",
+            "goal": "Deliver",
+            "archived": false,
+            "updatedAt": UPDATED_AT,
+        }))
+    }
+
+    fn with_session(session: &Value) -> Self {
+        let board = Harness::new();
+        board.write_board("s", &linked(session, &json!({})));
+        Self { board }
+    }
+
+    /// A board whose stored derived state is `state`, as a server finds it after a restart.
+    fn restarted(state: &str, reason: &str) -> Self {
+        Self::with_session(&json!({
+            "title": "Work",
+            "derivedState": {
+                "state": state,
+                "reason": reason,
+                "since": at(10),
+                "turnStartedAt": at(5),
+            },
+        }))
+    }
+
+    async fn post(&self, event: &Value) -> Reply {
+        self.board.post(EVENTS, event).await
+    }
+
+    async fn take(&self, event: &Value) {
+        let reply = self.post(event).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        assert_eq!(reply.json(), json!({"result": "taken"}));
+    }
+
+    /// The session as the board poll shows it.
+    async fn shown(&self) -> Value {
+        let polled = self.board.get("/api/board").await.json();
+        polled["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .find(|session| session["id"] == "s")
+            .expect("the session is shown")
+            .clone()
+    }
+
+    async fn state(&self) -> Value {
+        self.shown().await["derivedState"].clone()
+    }
+
+    async fn now(&self) -> Option<Value> {
+        self.shown().await.get("derivedNow").cloned()
+    }
+
+    fn stored_text(&self) -> String {
+        fs::read_to_string(self.board.path("boards/s.json")).expect("board file")
+    }
+
+    fn log_text(&self) -> String {
+        fs::read_to_string(self.board.path("events.jsonl")).unwrap_or_default()
+    }
+}
+
+fn state(state: &str, reason: &str, since: u32, turn_started_at: Option<u32>) -> Value {
+    let mut derived = json!({"state": state, "reason": reason, "since": at(since)});
+    if let Some(second) = turn_started_at {
+        derived["turnStartedAt"] = at(second).into();
+    }
+    derived
+}
+
+#[tokio::test]
+async fn a_session_without_a_board_or_a_link_is_answered_and_nothing_is_kept() {
+    let board = Harness::new();
+    let reply = board.post(EVENTS, &event("Stop", 1)).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.json(), json!({"result": "no_link"}));
+    assert!(!board.path("boards/s.json").exists());
+
+    let mut unlinked = linked(&json!({"title": "Work"}), &json!({}));
+    unlinked.as_object_mut().expect("an object").remove("link");
+    board.write_board("s", &unlinked);
+    let reply = board.post(EVENTS, &call(1)).await;
+    assert_eq!(reply.json(), json!({"result": "no_link"}));
+    assert_eq!(board.read_board("s"), unlinked);
+    assert_eq!(board.events(), Vec::<Value>::new());
+    let shown = board.get("/api/sessions/s").await.json();
+    assert!(shown.get("derivedNow").is_none(), "{shown}");
+}
+
+#[tokio::test]
+async fn an_event_under_another_name_is_dropped_without_a_trace() {
+    let desk = Desk::new();
+    desk.take(&event("UserPromptSubmit", 1)).await;
+    let (stored, log, shown) = (desk.stored_text(), desk.log_text(), desk.shown().await);
+
+    let mut other = call(2);
+    other["name"] = "other".into();
+    let reply = desk.post(&other).await;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.json(), json!({"result": "dropped"}));
+    assert_eq!(desk.stored_text(), stored);
+    assert_eq!(desk.log_text(), log);
+    assert_eq!(desk.shown().await, shown);
+}
+
+#[tokio::test]
+async fn an_unknown_event_is_taken_and_changes_nothing() {
+    let desk = Desk::new();
+    let (stored, shown) = (desk.stored_text(), desk.shown().await);
+
+    desk.take(&event_with("Later", 1, &json!({"added": {"later": true}})))
+        .await;
+
+    assert_eq!(desk.stored_text(), stored);
+    assert_eq!(desk.shown().await, shown);
+    assert_eq!(desk.board.events().len(), 1);
+}
+
+#[tokio::test]
+async fn each_turn_event_shows_in_the_payload_and_the_stored_board() {
+    let desk = Desk::new();
+    for (event, expected) in [
+        (
+            event_with("SessionStart", 1, &json!({"source": "startup"})),
+            state("your_turn", "started", 1, None),
+        ),
+        (
+            event("UserPromptSubmit", 2),
+            state("working", "prompt", 2, Some(2)),
+        ),
+        (
+            event_with("Stop", 3, &json!({"backgroundRunning": true})),
+            state("working", "prompt", 2, Some(2)),
+        ),
+        (event("Stop", 4), state("your_turn", "finished", 4, Some(2))),
+        (
+            event_with("UserPromptSubmit", 5, &json!({"report": true})),
+            state("working", "report", 5, Some(5)),
+        ),
+        (
+            event("StopFailure", 6),
+            state("your_turn", "error", 6, Some(5)),
+        ),
+        (call(7), state("working", "call", 7, Some(7))),
+        (
+            event_with("PermissionRequest", 8, &json!({"tool": "Bash"})),
+            state("blocked", "permission", 8, Some(7)),
+        ),
+        (
+            event("Interrupt", 9),
+            state("your_turn", "interrupted", 9, Some(7)),
+        ),
+    ] {
+        desk.take(&event).await;
+        assert_eq!(desk.state().await, expected, "after {event}");
+        assert_eq!(
+            desk.board.read_board("s")["session"]["derivedState"],
+            expected,
+            "after {event}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_answered_question_and_plan_no_longer_block() {
+    let desk = Desk::new();
+    desk.take(&event("UserPromptSubmit", 1)).await;
+    for (tool, reason, second) in [
+        ("AskUserQuestion", "question", 2),
+        ("ExitPlanMode", "plan", 4),
+    ] {
+        desk.take(&event_with("PreToolUse", second, &json!({"tool": tool})))
+            .await;
+        assert_eq!(
+            desk.state().await,
+            state("blocked", reason, second, Some(1))
+        );
+        desk.take(&event_with(
+            "PostToolUse",
+            second + 1,
+            &json!({"tool": tool}),
+        ))
+        .await;
+        assert_eq!(desk.state().await["state"], "working");
+    }
+}
+
+#[tokio::test]
+async fn a_question_that_failed_blocks_until_its_own_thread_ends_its_turn() {
+    let desk = Desk::new();
+    desk.take(&event("UserPromptSubmit", 1)).await;
+    desk.take(&question(2)).await;
+
+    desk.take(&event_with("SubagentStop", 3, &json!({"agentId": "a1"})))
+        .await;
+    assert_eq!(desk.state().await, state("blocked", "question", 2, Some(1)));
+
+    desk.take(&event("Stop", 4)).await;
+    assert_eq!(
+        desk.state().await,
+        state("your_turn", "finished", 4, Some(1))
+    );
+}
+
+#[tokio::test]
+async fn now_is_shown_but_neither_stored_nor_logged() {
+    let desk = Desk::new();
+
+    desk.take(&call(1)).await;
+    assert_eq!(
+        desk.now().await,
+        Some(json!({"text": DESCRIPTION, "at": at(1)}))
+    );
+    desk.take(&event_with("TaskCreated", 2, &json!({"subject": SUBJECT})))
+        .await;
+    assert_eq!(
+        desk.now().await,
+        Some(json!({"text": SUBJECT, "at": at(2)}))
+    );
+
+    for text in [desk.stored_text(), desk.log_text()] {
+        assert_ne!(text, "");
+        for secret in ["quokka", "wombat", "derivedNow"] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_stored_now_is_never_shown() {
+    let desk = Desk::with_session(&json!({
+        "title": "Work",
+        "derivedNow": {"text": "Written by hand", "at": at(1)},
+    }));
+    assert_eq!(desk.now().await, None);
+
+    desk.take(&call(2)).await;
+    assert_eq!(
+        desk.now().await,
+        Some(json!({"text": DESCRIPTION, "at": at(2)}))
+    );
+}
+
+#[tokio::test]
+async fn a_session_can_write_neither_derived_field() {
+    let desk = Desk::new();
+    let reply = desk
+        .board
+        .patch(
+            "/api/sessions/s",
+            &json!({
+                "title": "Renamed",
+                "derivedState": {"state": "working"},
+                "derivedNow": {"text": "Sent by the session"},
+            }),
+        )
+        .await;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    let stored = desk.board.read_board("s");
+    for session in [&reply.json(), &stored["session"]] {
+        assert_eq!(session["title"], "Renamed");
+        assert!(session.get("derivedState").is_none(), "{session}");
+        assert!(session.get("derivedNow").is_none(), "{session}");
+    }
+}
+
+#[tokio::test]
+async fn events_change_nothing_a_session_writes_about_itself() {
+    let desk = Desk::new();
+    let before = desk.board.read_board("s");
+
+    for event in [
+        event("UserPromptSubmit", 1),
+        call(2),
+        event_with("TaskCreated", 3, &json!({"subject": SUBJECT})),
+        question(4),
+        event("Stop", 5),
+    ] {
+        desk.take(&event).await;
+    }
+
+    let mut after = desk.board.read_board("s");
+    let derived = after["session"]
+        .as_object_mut()
+        .expect("a session")
+        .remove("derivedState");
+    assert!(derived.is_some());
+    assert_eq!(after, before);
+    assert_eq!(desk.shown().await["updatedAt"], UPDATED_AT);
+}
+
+#[tokio::test]
+async fn an_event_that_changes_nothing_is_recorded_but_not_saved() {
+    let desk = Desk::new();
+    desk.take(&event("UserPromptSubmit", 1)).await;
+    // Written by hand in another layout, which any save would undo.
+    let mut stored = desk.board.read_board("s").to_string();
+    stored.push_str("\n\n");
+    desk.board.write_board_text("s", &stored);
+
+    for event in [call(2), event("Notification", 3), event("Later", 4)] {
+        desk.take(&event).await;
+    }
+    assert_eq!(desk.stored_text(), stored);
+    assert_eq!(desk.board.events().len(), 4);
+
+    desk.take(&event("Stop", 5)).await;
+    assert_ne!(desk.stored_text(), stored);
+}
+
+#[tokio::test]
+async fn a_change_of_the_turn_start_alone_is_saved() {
+    let desk = Desk::with_session(&json!({"title": "Work"}));
+    // The dialog is seen first, as events may arrive out of order.
+    desk.take(&event_with(
+        "PermissionRequest",
+        2,
+        &json!({"tool": "Bash"}),
+    ))
+    .await;
+    assert_eq!(desk.state().await, state("blocked", "permission", 2, None));
+
+    desk.take(&event("UserPromptSubmit", 1)).await;
+
+    let expected = state("blocked", "permission", 2, Some(1));
+    assert_eq!(desk.state().await, expected);
+    assert_eq!(
+        desk.board.read_board("s")["session"]["derivedState"],
+        expected
+    );
+}
+
+#[tokio::test]
+async fn an_entry_holds_the_session_the_hook_event_and_the_tool() {
+    let desk = Desk::new();
+    desk.take(&call(1)).await;
+    desk.take(&event_with(
+        "Stop",
+        2,
+        &json!({"agentId": "a1", "backgroundRunning": true}),
+    ))
+    .await;
+
+    let entries: Vec<Value> = desk
+        .board
+        .events()
+        .into_iter()
+        .map(|mut entry| {
+            let logged = entry.as_object_mut().expect("an entry").remove("at");
+            assert!(
+                logged.is_some_and(|logged| logged != at(1).as_str() && logged != at(2).as_str())
+            );
+            entry
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            json!({"event": "session_event", "session": "s", "hook_event": "PreToolUse", "tool": "Bash"}),
+            json!({"event": "session_event", "session": "s", "hook_event": "Stop"}),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_restarted_server_continues_from_the_stored_state() {
+    let working = Desk::restarted("working", "prompt");
+    working.take(&event("Notification", 11)).await;
+    assert_eq!(
+        working.state().await,
+        state("working", "prompt", 10, Some(5))
+    );
+    working.take(&event("Stop", 12)).await;
+    assert_eq!(
+        working.state().await,
+        state("your_turn", "finished", 12, Some(5))
+    );
+
+    let your_turn = Desk::restarted("your_turn", "finished");
+    your_turn.take(&event("UserPromptSubmit", 9)).await;
+    assert_eq!(
+        your_turn.state().await,
+        state("your_turn", "finished", 10, Some(5)),
+        "an event older than the stored state"
+    );
+    your_turn.take(&event("UserPromptSubmit", 11)).await;
+    assert_eq!(
+        your_turn.state().await,
+        state("working", "prompt", 11, Some(11))
+    );
+
+    let blocked = Desk::restarted("blocked", "question");
+    for unmoving in ["Notification", "UserPromptSubmit"] {
+        blocked.take(&event(unmoving, 11)).await;
+        assert_eq!(blocked.state().await["state"], "blocked", "{unmoving}");
+    }
+    blocked
+        .take(&event_with("PostToolUse", 12, &json!({"agentId": "a1"})))
+        .await;
+    assert_eq!(blocked.state().await["state"], "working");
+}
+
+#[tokio::test]
+async fn a_second_server_over_the_same_boards_knows_the_state_but_not_now() {
+    let desk = Desk::new();
+    desk.take(&call(1)).await;
+    let state_dir = desk.board.dir.path().to_owned();
+
+    let restarted = Harness::with_config(|config| config.state_dir = state_dir);
+
+    let shown = restarted.get("/api/sessions/s").await.json();
+    assert_eq!(shown["derivedState"], state("working", "call", 1, Some(1)));
+    assert!(shown.get("derivedNow").is_none(), "{shown}");
+}
+
+#[tokio::test]
+async fn the_end_of_the_session_removes_what_was_derived() {
+    let desk = Desk::new();
+    let before = desk.board.read_board("s");
+    desk.take(&event("UserPromptSubmit", 1)).await;
+    desk.take(&call(2)).await;
+
+    desk.take(&event("SessionEnd", 4)).await;
+
+    let shown = desk.shown().await;
+    assert!(shown.get("derivedState").is_none(), "{shown}");
+    assert!(shown.get("derivedNow").is_none(), "{shown}");
+    assert_eq!(desk.board.read_board("s"), before);
+
+    // An event of the ended turn that arrives late.
+    desk.take(&event("Stop", 3)).await;
+    assert_eq!(desk.board.read_board("s"), before);
+
+    desk.take(&event_with("SessionStart", 5, &json!({"source": "resume"})))
+        .await;
+    assert_eq!(desk.state().await, state("your_turn", "started", 5, None));
+}
+
+#[tokio::test]
+async fn events_posted_at_once_are_both_taken_in() {
+    for _ in 0..20 {
+        let desk = Desk::new();
+        let (prompt, permission) = (
+            event("UserPromptSubmit", 1),
+            event_with(
+                "PermissionRequest",
+                2,
+                &json!({"tool": "Bash", "agentId": "a1"}),
+            ),
+        );
+
+        tokio::join!(desk.take(&prompt), desk.take(&permission));
+
+        let expected = state("blocked", "permission", 2, Some(1));
+        assert_eq!(desk.state().await, expected);
+        assert_eq!(
+            desk.board.read_board("s")["session"]["derivedState"],
+            expected
+        );
+        assert_eq!(desk.board.events().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_malformed_body_is_a_400_and_leaves_no_trace() {
+    let desk = Desk::new();
+    let stored = desk.stored_text();
+    for body in [
+        json!({}),
+        json!({"event": "Stop", "at": at(1)}),
+        json!({"name": NAME, "at": at(1)}),
+        json!({"name": NAME, "event": "Stop"}),
+        json!({"name": NAME, "event": "Stop", "at": "yesterday"}),
+        json!({"name": 7, "event": "Stop", "at": at(1)}),
+        event_with("Stop", 1, &json!({"backgroundRunning": "yes"})),
+    ] {
+        let reply = desk.post(&body).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            reply.error().starts_with("not a session event: "),
+            "{}",
+            reply.error()
+        );
+    }
+    let not_json = desk
+        .board
+        .request(Method::POST, EVENTS)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{"))
+        .expect("request");
+    assert_eq!(
+        desk.board.send(not_json).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(desk.stored_text(), stored);
+    assert_eq!(desk.log_text(), "");
+}
+
+#[tokio::test]
+async fn the_header_checks_of_the_other_routes_apply() {
+    let desk = Desk::new();
+    let body = || Body::from(event("Stop", 1).to_string());
+
+    let without_type = desk
+        .board
+        .request(Method::POST, EVENTS)
+        .body(body())
+        .expect("request");
+    assert_eq!(
+        desk.board.send(without_type).await.status,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE
+    );
+    let foreign = Harness::request_to("evil.example", Method::POST, EVENTS)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body())
+        .expect("request");
+    assert_eq!(desk.board.send(foreign).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(desk.log_text(), "");
+}
+
+/// A board server that finds a stand-in session host `work`, whose program is this test.
+struct Hosted {
+    board: Harness,
+    host: JoinHandle<()>,
+    _sockets: TempDir,
+}
+
+impl Hosted {
+    fn new() -> Self {
+        let sockets = tempfile::tempdir().expect("a control-socket directory");
+        let path = sockets.path().to_owned();
+        let name = NAME.parse().expect("a session name");
+        let socket = SocketDirectory::new(path.clone()).socket_path(&name);
+        let listener = UnixListener::bind(socket).expect("a socket");
+        let host = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                protocol::accept(&mut stream, &Hello::new(Role::SessionHost))
+                    .await
+                    .expect("a handshake");
+                protocol::write_message(&mut stream, &Message::SessionInfo(session_info()))
+                    .await
+                    .expect("the session information is sent");
+            }
+        });
+        Self {
+            board: Harness::with_config(|config| config.control_sockets = Some(path)),
+            host,
+            _sockets: sockets,
+        }
+    }
+
+    /// Reports session `sid` as the one running under the session host.
+    async fn register(&self, sid: &str) {
+        let reply = self
+            .board
+            .post(
+                &format!("/api/sessions/{sid}/registration"),
+                &json!({"hostPid": std::process::id(), "cwd": "/work"}),
+            )
+            .await;
+        assert_eq!(reply.json(), json!({"controllable": true}));
+    }
+
+    async fn result(&self, sid: &str, event: &Value) -> Value {
+        let reply = self
+            .board
+            .post(&format!("/api/sessions/{sid}/events"), event)
+            .await;
+        reply.json()["result"].clone()
+    }
+}
+
+impl Drop for Hosted {
+    fn drop(&mut self) {
+        self.host.abort();
+    }
+}
+
+fn session_info() -> SessionInfo {
+    SessionInfo {
+        name: NAME.to_owned(),
+        location: SessionLocation::Cage,
+        directory: "/work".to_owned(),
+        program_pid: std::process::id(),
+        session_host_pids: vec![1],
+        size: Size { cols: 80, rows: 24 },
+        viewers: Vec::new(),
+        size_owner: None,
+    }
+}
+
+#[tokio::test]
+async fn a_board_with_only_a_derived_state_is_deleted_when_its_link_moves() {
+    let hosted = Hosted::new();
+    hosted.register("old").await;
+    assert_eq!(hosted.result("old", &call(1)).await, "taken");
+    assert_eq!(
+        hosted.board.read_board("old")["session"]["derivedState"]["state"],
+        "working"
+    );
+
+    hosted.register("new").await;
+
+    assert!(!hosted.board.path("boards/old.json").exists());
+    let log = hosted.board.events();
+    assert_eq!(
+        hosted.result("old", &event("SessionEnd", 2)).await,
+        "dropped"
+    );
+    assert!(!hosted.board.path("boards/old.json").exists());
+    assert_eq!(hosted.board.events(), log);
+
+    // Back under its first id, the session starts with nothing of what was known of it.
+    hosted.register("old").await;
+    let shown = hosted.board.get("/api/sessions/old").await.json();
+    assert!(shown.get("derivedState").is_none(), "{shown}");
+    assert!(shown.get("derivedNow").is_none(), "{shown}");
+    assert_eq!(hosted.result("old", &event("Stop", 3)).await, "taken");
+}
+
+#[tokio::test]
+async fn a_board_with_an_item_or_a_title_is_kept_when_its_link_moves_and_takes_no_event() {
+    let item = json!({"todo": {"kind": "action", "status": "open", "title": "T", "seq": 2}});
+    for (session, items) in [
+        (json!({"archived": false, "title": "Work"}), json!({})),
+        (json!({"archived": false}), item),
+    ] {
+        let hosted = Hosted::new();
+        hosted.board.write_board("old", &linked(&session, &items));
+        assert_eq!(hosted.result("old", &call(1)).await, "taken");
+
+        hosted.register("new").await;
+
+        let kept = hosted.board.read_board("old");
+        assert!(kept.get("link").is_none(), "{kept}");
+        assert_eq!(kept["session"]["derivedState"]["state"], "working");
+        let log = hosted.board.events();
+        let shown = hosted.board.get("/api/sessions/old").await.json();
+        assert_eq!(hosted.result("old", &event("Stop", 2)).await, "dropped");
+        assert_eq!(hosted.board.read_board("old"), kept);
+        assert_eq!(hosted.board.events(), log);
+        assert_eq!(hosted.board.get("/api/sessions/old").await.json(), shown);
+    }
+}

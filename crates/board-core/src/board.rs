@@ -34,7 +34,7 @@ pub const UNNUMBERED: i64 = 0;
 pub const MAX_DELIVERIES: i64 = 3;
 
 /// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 14] = [
+pub const SESSION_DERIVED: [&str; 16] = [
     "id",
     "items",
     "needsYou",
@@ -49,6 +49,8 @@ pub const SESSION_DERIVED: [&str; 14] = [
     "cwd",
     "ending",
     "displayedTitle",
+    "derivedState",
+    "derivedNow",
 ];
 
 /// Fields of an item the server derives, so a session may not write them.
@@ -690,16 +692,18 @@ impl Board {
         }
     }
 
-    /// Whether the board holds nothing beyond what a registration report creates. Anything not
-    /// recognised counts as content.
+    /// Whether the board holds nothing beyond what a registration report creates and what the
+    /// server derives from session events. Anything not recognised counts as content.
     #[must_use]
     pub fn is_bare(&self) -> bool {
         self.0.iter().all(|(key, value)| match key.as_str() {
             "version" | "seq" | "link" => true,
             "session" => value.as_object().is_some_and(|session| {
-                session
-                    .iter()
-                    .all(|(field, value)| field == "archived" && *value == Value::Bool(false))
+                session.iter().all(|(field, value)| match field.as_str() {
+                    "archived" => *value == Value::Bool(false),
+                    "derivedState" => true,
+                    _ => false,
+                })
             }),
             "items" | "deliveries" => value.as_object().is_some_and(Map::is_empty),
             _ => false,
@@ -1513,6 +1517,28 @@ mod tests {
         assert!(without_deliveries.is_bare());
 
         assert!(board(json!({"session": {}, "items": {}})).is_bare());
+    }
+
+    #[test]
+    fn a_derived_state_leaves_a_board_bare() {
+        let derived = json!({
+            "state": "your_turn",
+            "reason": "finished",
+            "since": "2025-12-15T07:00:00.000Z",
+        });
+        assert!(
+            board(json!({
+                "session": {"archived": false, "derivedState": derived},
+                "items": {},
+            }))
+            .is_bare()
+        );
+        for content in [
+            json!({"session": {"title": "t", "derivedState": derived}, "items": {}}),
+            json!({"session": {"derivedState": derived}, "items": {"a": {}}}),
+        ] {
+            assert!(!board(content.clone()).is_bare(), "{content}");
+        }
     }
 
     #[test]

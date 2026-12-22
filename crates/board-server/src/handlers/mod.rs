@@ -5,6 +5,7 @@ pub(crate) mod board;
 pub(crate) mod deploy;
 pub(crate) mod directories;
 pub(crate) mod ending;
+pub(crate) mod events;
 pub(crate) mod items;
 pub(crate) mod qr;
 pub(crate) mod registration;

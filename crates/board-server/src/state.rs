@@ -18,6 +18,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::activity::Activities;
 use crate::addresses::ListenStates;
 use crate::ending::Endings;
 use crate::error::{Error, chain};
@@ -53,6 +54,7 @@ pub(crate) struct AppState {
     listeners: Listeners,
     endings: Endings,
     moves: Moves,
+    activities: Activities,
     page_connections: AtomicU64,
 }
 
@@ -77,6 +79,7 @@ impl AppState {
             listeners: Listeners::new(config.unwatched_after),
             endings: Endings::default(),
             moves: Moves::default(),
+            activities: Activities::default(),
             listen_states: ListenStates::new(config.listen.extra()),
             name_check: NameCheck::new(name_check),
             titles: Titles::default(),
@@ -156,6 +159,10 @@ impl<'a> Locked<'a> {
 
     pub(crate) fn moves(&self) -> &Moves {
         &self.app.moves
+    }
+
+    pub(crate) fn activities(&self) -> &Activities {
+        &self.app.activities
     }
 
     /// The moment as the boards store it.
@@ -247,9 +254,11 @@ impl<'a> Locked<'a> {
         Ok(())
     }
 
-    /// Deletes the board of a session with its lifeline and wakes whoever waits for it to change.
+    /// Deletes the board of a session with its lifeline and what its events told, and wakes
+    /// whoever waits for it to change.
     pub fn delete(&self, sid: &str) -> Result<(), StoreError> {
         self.boards.store.delete_board(sid)?;
+        self.app.activities.forget(sid);
         self.app.listeners.wake(sid);
         Ok(())
     }
@@ -313,10 +322,14 @@ impl<'a> Locked<'a> {
         if let Some(ending) = ending {
             view.insert("ending".to_owned(), ending);
         }
-        // Derived here alone: a value stored in a board file is never shown.
+        // Both derived here alone: a value stored in a board file is never shown.
         match self.displayed_title(sid, board) {
             Some(title) => view.insert("displayedTitle".to_owned(), Value::String(title)),
             None => view.remove("displayedTitle"),
+        };
+        match self.app.activities.now(sid) {
+            Some(now) => view.insert("derivedNow".to_owned(), serde_json::to_value(now)?),
+            None => view.remove("derivedNow"),
         };
         Ok(view)
     }

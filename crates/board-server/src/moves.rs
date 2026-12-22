@@ -1,8 +1,8 @@
 //! Which session id took over the link another one held, so that a page looking at the old one
-//! can find the new one.
+//! can find the new one and late events of the old one are told apart.
 //!
 //! This is not kept across restarts: a restart forgets every move. A move decides nothing but where
-//! a page looks; the link itself is in the board file.
+//! a page looks and whose events are dropped; the link itself is in the board file.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -33,15 +33,26 @@ impl Moves {
         moved.insert(from.to_owned(), (to.to_owned(), now));
     }
 
+    /// Whether the link `sid` held is remembered as moved to another session id.
+    pub fn is_moved(&self, sid: &str, now: Instant) -> bool {
+        self.moved_map()
+            .get(sid)
+            .is_some_and(|(_, at)| is_remembered(*at, now))
+    }
+
     /// Every move still remembered, from the old session id to the new one.
     pub fn moved(&self, now: Instant) -> BTreeMap<String, String> {
         let mut moved = self.moved_map();
-        moved.retain(|_, (_, at)| now.saturating_duration_since(*at) <= MOVE_KEPT_FOR);
+        moved.retain(|_, (_, at)| is_remembered(*at, now));
         moved
             .iter()
             .map(|(from, (to, _))| (from.clone(), to.clone()))
             .collect()
     }
+}
+
+fn is_remembered(moved_at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(moved_at) <= MOVE_KEPT_FOR
 }
 
 #[cfg(test)]
@@ -74,6 +85,18 @@ mod tests {
         );
         // It is dropped, not only hidden: an earlier time does not bring it back.
         assert!(moves.moved(at).is_empty());
+    }
+
+    #[test]
+    fn only_the_id_that_lost_the_link_is_moved_and_as_long_as_the_move_is_kept() {
+        let moves = Moves::default();
+        let at = Instant::now();
+        moves.record("a", "b", at);
+        assert!(moves.is_moved("a", at + MOVE_KEPT_FOR));
+        assert!(!moves.is_moved("b", at));
+        assert!(!moves.is_moved("a", at + MOVE_KEPT_FOR + Duration::from_millis(1)));
+        moves.record("b", "a", at);
+        assert!(!moves.is_moved("a", at));
     }
 
     #[test]
