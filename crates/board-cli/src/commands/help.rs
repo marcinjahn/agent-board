@@ -18,7 +18,7 @@ See 'session-board <command> --help' for any of these five.
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
   done <sid> <id> [note]  watch <sid>               stats [sid]
-  start  stop  serve  toggle  relink  ended  register  instruction";
+  start  stop  serve  toggle  relink  ended  register  instruction  event";
 
 pub const LAUNCH_ABOUT: &str =
     "Start Claude Code in this terminal as a session you can leave and rejoin.";

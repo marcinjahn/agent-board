@@ -6,6 +6,7 @@
 
 pub mod done;
 pub mod ended;
+pub mod event;
 mod help;
 pub mod instruction;
 pub mod item;
@@ -202,6 +203,13 @@ pub enum Command {
     Instruction {
         #[arg(hide = true, allow_hyphen_values = true)]
         _extra: Vec<String>,
+    },
+    /// Hook of a launched session: reports a session event to the board server
+    Event {
+        #[arg(allow_hyphen_values = true)]
+        name: Option<OsString>,
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<OsString>,
     },
     #[command(flatten)]
     Client(ClientCommand),
@@ -502,7 +510,7 @@ See 'session-board <command> --help' for any of these five.
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
   done <sid> <id> [note]  watch <sid>               stats [sid]
-  start  stop  serve  toggle  relink  ended  register  instruction"
+  start  stop  serve  toggle  relink  ended  register  instruction  event"
         );
         assert!(USAGE.lines().all(|line| line.len() <= 80));
     }
@@ -586,6 +594,30 @@ The board:
                     Ok(Command::Instruction { .. })
                 ),
                 "instruction {flag}"
+            );
+        }
+    }
+
+    #[test]
+    fn event_takes_a_name_and_ignores_the_rest_of_its_arguments() {
+        assert_eq!(
+            parse_line(&["event"]).expect("a command"),
+            Command::Event {
+                name: None,
+                _extra: vec![]
+            }
+        );
+        assert_eq!(
+            parse_line(&["event", "api", "a", "--b"]).expect("a command"),
+            Command::Event {
+                name: Some("api".into()),
+                _extra: vec!["a".into(), "--b".into()]
+            }
+        );
+        for flag in ["--help", "-h", "--version", "-V"] {
+            assert!(
+                matches!(parse_line(&["event", flag]), Ok(Command::Event { .. })),
+                "event {flag}"
             );
         }
     }

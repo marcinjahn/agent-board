@@ -63,12 +63,8 @@ fn output(entrypoint: Option<&str>, program_pid: Option<&str>) -> Option<String>
 }
 
 /// Whether a run of Claude Code started as `entrypoint` is given the instruction: only the main
-/// run of a session started by `session-board launch` is, the one whose process on the host
-/// (`session_pid`) is the program the session host gave its process id as `program_pid`.
-///
-/// A `claude` the session starts itself inherits `program_pid`, but is not that program: on the
-/// host its own process is the nearest `claude`, and in a cage, where every run has the wrapper's
-/// process id, a nested run has none. A headless run (`claude -p`) has no user to owe anything to.
+/// run of a session started by `session-board launch` is ([`liveness::own_session_pid`]). A
+/// headless run (`claude -p`) has no user to owe anything to.
 ///
 /// The entrypoint variable is not documented. Should a later Claude Code drop or rename it, a
 /// headless run that is the session's own program is given the instruction again and nothing else
@@ -79,9 +75,7 @@ fn gets_instruction(
     session_pid: impl FnOnce() -> Option<u32>,
 ) -> bool {
     entrypoint != Some(HEADLESS_ENTRYPOINT)
-        && program_pid
-            .and_then(|pid| pid.parse::<u32>().ok())
-            .is_some_and(|pid| pid > 0 && session_pid() == Some(pid))
+        && liveness::own_session_pid(program_pid, session_pid).is_some()
 }
 
 /// The instruction for session `sid`, which tells it to call `launcher`. The launcher is filled

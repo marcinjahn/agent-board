@@ -48,6 +48,22 @@ pub fn session_pid_on_host() -> Option<u32> {
     )
 }
 
+/// The process id on the host of the session this process runs in, when its run is the session's
+/// own: the program a session host started, which was given its process id as `program_pid`.
+/// `session_pid` is [`session_pid_on_host`].
+///
+/// A `claude` the session starts itself inherits `program_pid`, but is not that program: on the
+/// host its own process is the nearest `claude`, and in a cage, where every run has the wrapper's
+/// process id, a nested run has none.
+#[must_use]
+pub fn own_session_pid(
+    program_pid: Option<&str>,
+    session_pid: impl FnOnce() -> Option<u32>,
+) -> Option<u32> {
+    let program_pid: u32 = program_pid?.parse().ok().filter(|&pid| pid > 0)?;
+    session_pid().filter(|&pid| pid == program_pid)
+}
+
 /// [`session_pid_on_host`] from its sources. Only a positive number fitting `u32` is a pid.
 fn session_pid_on_host_from(
     in_cage: bool,

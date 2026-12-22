@@ -1,6 +1,5 @@
 //! The `register` command: the `SessionStart` hook that reports a session to the board server.
 
-use std::env;
 use std::io;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -9,11 +8,11 @@ use serde_json::{Value, json};
 
 use crate::client::Client;
 use crate::context::Context;
-use crate::hook_input::read_session;
+use crate::hook_input::{current_dir, read_session};
 use crate::liveness;
 
 /// A session start waits for its hooks, so a server that does not answer soon is given up on.
-const REPORT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const REPORT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Reports the session to a running board server, which links it to the session host it runs
 /// under, if any, and starts the session's lifeline when it does.
@@ -30,22 +29,27 @@ fn report() -> Option<()> {
     let session = read_session(io::stdin().lock(), current_dir)?;
     let host_pid = liveness::session_pid_on_host()?;
     let ctx = Context::from_env().ok()?;
-    let body = json!({"hostPid": host_pid, "cwd": session.cwd}).to_string();
-    let reply = Client::new(&ctx)
-        .post_without_starting(
-            &format!("sessions/{}/registration", session.sid),
-            &body,
-            REPORT_TIMEOUT,
-        )
-        .ok()?;
-    if is_controllable(&reply) {
-        liveness::keep_alive(&ctx, &session.sid);
-    }
-    Some(())
+    send_registration(&ctx, &session.sid, host_pid, &session.cwd, REPORT_TIMEOUT)
 }
 
-fn current_dir() -> Option<String> {
-    env::current_dir().ok()?.into_os_string().into_string().ok()
+/// Sends the registration report of session `sid`, giving the server `timeout` to answer, and
+/// starts the session's lifeline when the reply says the session is controllable. `None` when the
+/// server did not take the report.
+pub(super) fn send_registration(
+    ctx: &Context,
+    sid: &str,
+    host_pid: u32,
+    cwd: &str,
+    timeout: Duration,
+) -> Option<()> {
+    let body = json!({"hostPid": host_pid, "cwd": cwd}).to_string();
+    let reply = Client::new(ctx)
+        .post_without_starting(&format!("sessions/{sid}/registration"), &body, timeout)
+        .ok()?;
+    if is_controllable(&reply) {
+        liveness::keep_alive(ctx, sid);
+    }
+    Some(())
 }
 
 /// Whether the server's reply says the session runs under a session host it linked the report to.

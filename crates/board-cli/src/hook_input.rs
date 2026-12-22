@@ -1,5 +1,6 @@
 //! Reading the session id from the JSON a hook receives on stdin.
 
+use std::env;
 use std::io::Read;
 
 use board_core::id::is_valid_id;
@@ -86,6 +87,11 @@ pub(crate) fn read_fields(stdin: impl Read) -> Option<Map<String, Value>> {
         Value::Object(fields) => Some(fields),
         _ => None,
     }
+}
+
+/// The working directory of this process, which stands in for a `cwd` the input does not give.
+pub(crate) fn current_dir() -> Option<String> {
+    env::current_dir().ok()?.into_os_string().into_string().ok()
 }
 
 /// Takes the `session_id` out of `fields`, which must be a valid id.

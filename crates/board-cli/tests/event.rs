@@ -1,0 +1,693 @@
+//! The `event` hook: what it posts, when it repairs a lost registration, and that whatever the
+//! board server and the hook input are, it prints nothing, exits successfully, ends in time and
+//! never starts the board server.
+//!
+//! Every run is a process below a stand-in `claude`, which is the nearest one above it, so no run
+//! and no lifeline ever takes a real Claude Code for its session.
+
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+mod common;
+
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use board_core::lifeline::is_live;
+use board_core::time;
+use common::*;
+use jiff::Timestamp;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const SID: &str = "7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f";
+const CWD: &str = "/home/user/code/api";
+const NAME: &str = "api";
+const EVENTS: &str = "/api/sessions/7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f/events";
+const REGISTRATION: &str = "/api/sessions/7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f/registration";
+const PROGRAM_PID: &str = "CLAUDE_SESSION_BOARD_PROGRAM_PID";
+const IN_A_CAGE: [(&str, &str); 3] = [
+    ("AGENT_CAGE", "1"),
+    ("AGENT_CAGE_HOST_PID", "4242"),
+    (PROGRAM_PID, "4242"),
+];
+/// What a run may take in all, whatever the server does.
+const IN_TIME: Duration = Duration::from_secs(1);
+
+/// A `claude` a session host started: it notes its process id, runs the rest of its arguments
+/// with that as the program's, and notes how long they took.
+const LAUNCHED_CLAUDE: &str = r#"#!/bin/sh
+dir=${0%/*}
+printf '%s' "$$" > "$dir/pid"
+start=$(date +%s%N)
+CLAUDE_SESSION_BOARD_PROGRAM_PID=$$ "$@"
+status=$?
+printf '%s' "$(($(date +%s%N) - start))" > "$dir/nanos"
+exit $status
+"#;
+/// Any other `claude`: the same, but it gives no process id of its own as the program's.
+const PLAIN_CLAUDE: &str = r#"#!/bin/sh
+dir=${0%/*}
+start=$(date +%s%N)
+"$@"
+status=$?
+printf '%s' "$(($(date +%s%N) - start))" > "$dir/nanos"
+exit $status
+"#;
+/// A launched `claude` that outlives the command it runs, so that a lifeline can follow it: it
+/// ends when `keep` is removed.
+const LASTING_CLAUDE: &str = r#"#!/bin/sh
+dir=${0%/*}
+CLAUDE_SESSION_BOARD_PROGRAM_PID=$$ "$@" <"$dir/stdin" >"$dir/stdout" 2>&1
+printf '%s' "$?" > "$dir/status.part"
+mv "$dir/status.part" "$dir/status"
+while [ -e "$dir/keep" ]; do sleep 0.05; done
+"#;
+/// Like [`LASTING_CLAUDE`], with `register` run next to the command.
+const REGISTERING_CLAUDE: &str = r#"#!/bin/sh
+dir=${0%/*}
+export CLAUDE_SESSION_BOARD_PROGRAM_PID=$$
+"$@" <"$dir/stdin" >"$dir/stdout" 2>&1 &
+event=$!
+"$1" register <"$dir/stdin" >>"$dir/stdout" 2>&1 &
+register=$!
+wait "$event"
+event_status=$?
+wait "$register"
+printf '%s' "$((event_status + $?))" > "$dir/status.part"
+mv "$dir/status.part" "$dir/status"
+while [ -e "$dir/keep" ]; do sleep 0.05; done
+"#;
+
+/// A stand-in program named `claude` in a directory of its own.
+struct Claude {
+    dir: TempDir,
+}
+
+impl Claude {
+    fn new(script: &str) -> Self {
+        let dir = TempDir::new().expect("a temporary directory");
+        let claude = Self { dir };
+        fs::write(claude.path(), script).expect("the stand-in is written");
+        fs::set_permissions(claude.path(), fs::Permissions::from_mode(0o755))
+            .expect("it is executable");
+        claude
+    }
+
+    fn launched() -> Self {
+        Self::new(LAUNCHED_CLAUDE)
+    }
+
+    fn plain() -> Self {
+        Self::new(PLAIN_CLAUDE)
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.path().join("claude")
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn number(&self, name: &str) -> u64 {
+        fs::read_to_string(self.file(name))
+            .expect("the stand-in noted it")
+            .parse()
+            .expect("a number")
+    }
+
+    /// How long the command the stand-in ran took.
+    fn took(&self) -> Duration {
+        Duration::from_nanos(self.number("nanos"))
+    }
+}
+
+fn input(event: &str, more: &Value) -> String {
+    let mut input = json!({"session_id": SID, "cwd": CWD, "hook_event_name": event});
+    let fields = input.as_object_mut().expect("an object");
+    fields.extend(more.as_object().expect("an object").clone());
+    input.to_string()
+}
+
+fn stop_input() -> String {
+    input("Stop", &json!({}))
+}
+
+/// Runs `event <args>` under `claudes`, outermost first, and checks what every run has in common:
+/// it succeeds without a word and starts no service.
+fn event_under(
+    board: &Board,
+    claudes: &[&Claude],
+    args: &[&str],
+    stdin: &str,
+    env: &[(&str, &str)],
+) {
+    let paths: Vec<PathBuf> = claudes.iter().map(|claude| claude.path()).collect();
+    let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let args: Vec<&str> = ["event"].iter().chain(args).copied().collect();
+    let output = board.sb_detached_under(&paths, &args, stdin, env);
+    assert_eq!(output, Output::of(0, ""));
+    assert_eq!(board.systemctl_calls(), Vec::<String>::new());
+}
+
+/// Runs the event of a launched session on the host and returns its stand-in `claude`.
+fn event(board: &Board, stdin: &str) -> Claude {
+    let claude = Claude::launched();
+    event_under(board, &[&claude], &[NAME], stdin, &[]);
+    claude
+}
+
+/// What the stand-in server does with a request.
+#[derive(Debug, Clone, Copy)]
+enum Reply {
+    Answer(u16, &'static str),
+    AnswerAfter(Duration, &'static str),
+    /// The connection is accepted and kept open without an answer.
+    Silence,
+}
+
+const TAKEN: Reply = Reply::Answer(200, r#"{"result": "taken"}"#);
+const NO_LINK: Reply = Reply::Answer(200, r#"{"result": "no_link"}"#);
+const CONTROLLABLE: Reply = Reply::Answer(200, r#"{"controllable": true}"#);
+const NOT_CONTROLLABLE: Reply = Reply::Answer(200, r#"{"controllable": false}"#);
+
+/// What the stand-in server was asked.
+#[derive(Debug, Clone)]
+struct Request {
+    path: String,
+    body: Value,
+}
+
+/// A server on the board's port that answers the events in turn with `events`, the last one
+/// again and again, and every registration report with `registration`.
+struct StandInServer {
+    requests: Arc<Mutex<Vec<Request>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl StandInServer {
+    fn start(board: &Board, events: &[Reply], registration: Reply) -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, board.port)).expect("the port");
+        listener
+            .set_nonblocking(true)
+            .expect("a non-blocking listener");
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (seen, stopped, events) = (Arc::clone(&requests), Arc::clone(&stop), events.to_vec());
+        let thread = thread::spawn(move || {
+            let mut unanswered = Vec::new();
+            let mut answered_events = 0;
+            while !stopped.load(Ordering::Relaxed) {
+                let Ok((stream, _)) = listener.accept() else {
+                    thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).expect("a blocking stream");
+                let Some(request) = read_request(&stream) else {
+                    continue;
+                };
+                let reply = if request.path == REGISTRATION {
+                    registration
+                } else {
+                    let reply = events[answered_events.min(events.len() - 1)];
+                    answered_events += 1;
+                    reply
+                };
+                seen.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(request);
+                match reply {
+                    Reply::Answer(status, body) => answer(&stream, status, body),
+                    Reply::AnswerAfter(delay, body) => {
+                        thread::sleep(delay);
+                        answer(&stream, 200, body);
+                    }
+                    Reply::Silence => unanswered.push(stream),
+                }
+            }
+        });
+        Self {
+            requests,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    fn requests(&self) -> Vec<Request> {
+        self.requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn paths(&self) -> Vec<String> {
+        self.requests()
+            .into_iter()
+            .map(|request| request.path)
+            .collect()
+    }
+}
+
+impl Drop for StandInServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The request on `stream`, or `None` for a connection that sends none.
+fn read_request(stream: &TcpStream) -> Option<Request> {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
+    let mut words = line.split_whitespace();
+    assert_eq!(words.next()?, "POST");
+    let path = words.next()?.to_owned();
+    let mut length = 0;
+    loop {
+        line.clear();
+        reader.read_line(&mut line).ok()?;
+        let Some((name, value)) = line.trim_end().split_once(':') else {
+            break;
+        };
+        if name.eq_ignore_ascii_case("content-length") {
+            length = value.trim().parse().expect("a length");
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    Some(Request {
+        path,
+        body: serde_json::from_slice(&body).expect("a JSON body"),
+    })
+}
+
+/// Answers on `stream`, which the client may have given up on already.
+fn answer(mut stream: &TcpStream, status: u16, body: &str) {
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status} Reason\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+/// Takes the stamp out of an event's body, after checking that it is one of the run that just
+/// ended, to the millisecond.
+fn without_stamp(mut body: Value, since: Timestamp) -> Value {
+    let at = body
+        .as_object_mut()
+        .and_then(|body| body.remove("at"))
+        .expect("a stamp");
+    let text = at.as_str().expect("a text");
+    let at = time::parse(text).expect("a timestamp");
+    assert_eq!(time::format_millis(at), text);
+    assert!(at.as_millisecond() >= since.as_millisecond(), "{text}");
+    assert!(at <= Timestamp::now(), "{text}");
+    body
+}
+
+#[test]
+fn an_event_is_posted_from_the_host_and_from_a_cage() {
+    let stdin = input(
+        "PreToolUse",
+        &json!({"tool_name": "Bash", "tool_input": {
+            "command": "cargo test",
+            "description": "Run the tests",
+        }}),
+    );
+    for (claude, env) in [
+        (Claude::launched(), &[][..]),
+        (Claude::plain(), &IN_A_CAGE[..]),
+    ] {
+        let board = Board::new();
+        let server = StandInServer::start(&board, &[TAKEN], CONTROLLABLE);
+        let since = Timestamp::now();
+
+        event_under(&board, &[&claude], &[NAME], &stdin, env);
+
+        let [request] = &server.requests()[..] else {
+            panic!("one request expected, got {:?}", server.requests());
+        };
+        assert_eq!(request.path, EVENTS);
+        assert_eq!(
+            without_stamp(request.body.clone(), since),
+            json!({"name": NAME, "event": "PreToolUse", "tool": "Bash",
+                "description": "Run the tests"})
+        );
+    }
+}
+
+#[test]
+fn every_hook_event_is_posted_known_or_not() {
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[TAKEN], CONTROLLABLE);
+    let names = [
+        "InstructionsLoaded",
+        "MessageDisplay",
+        "PostToolBatch",
+        "PreCompact",
+        "PostCompact",
+        "SubagentStart",
+        "PostModelSwitch",
+        "Later",
+    ];
+
+    for name in names {
+        event(&board, &input(name, &json!({"prompt": "private"})));
+    }
+
+    let posted: Vec<Value> = server
+        .requests()
+        .into_iter()
+        .map(|request| request.body["event"].clone())
+        .collect();
+    assert_eq!(posted, names);
+}
+
+/// The stand-ins a run is under and its environment.
+type Run<'a> = (&'a [&'a Claude], &'a [(&'a str, &'a str)]);
+
+#[test]
+fn only_the_sessions_own_run_posts_anything() {
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[NO_LINK], CONTROLLABLE);
+    let (launched, plain, inner) = (Claude::launched(), Claude::plain(), Claude::plain());
+    let without_marker = [("AGENT_CAGE", "1"), ("AGENT_CAGE_HOST_PID", "4242")];
+    let foreign_marker = [
+        ("AGENT_CAGE", "1"),
+        ("AGENT_CAGE_HOST_PID", "4242"),
+        (PROGRAM_PID, "5151"),
+    ];
+    let runs: [Run; 6] = [
+        (&[&plain], &[]),
+        (&[&plain], &[(PROGRAM_PID, "1")]),
+        (&[&plain], &without_marker),
+        (&[&plain], &foreign_marker),
+        // A nested run on the host, then one in a cage.
+        (&[&launched, &plain], &[]),
+        (&[&plain, &inner], &IN_A_CAGE),
+    ];
+
+    for (claudes, env) in runs {
+        event_under(&board, claudes, &[NAME], &stop_input(), env);
+    }
+
+    assert_eq!(server.paths(), Vec::<String>::new());
+}
+
+#[test]
+fn unusable_input_and_an_invalid_name_post_nothing() {
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[NO_LINK], CONTROLLABLE);
+    let invalid_id = json!({"session_id": "../etc", "hook_event_name": "Stop"}).to_string();
+    let no_id = json!({"cwd": CWD, "hook_event_name": "Stop"}).to_string();
+    let no_event = json!({"session_id": SID, "cwd": CWD}).to_string();
+    let too_long = input("Stop", &json!({"pad": "x".repeat(1 << 20)}));
+
+    for stdin in [
+        "",
+        "not json",
+        "[]",
+        &invalid_id,
+        &no_id,
+        &no_event,
+        &too_long,
+    ] {
+        event(&board, stdin);
+    }
+    for args in [
+        &[][..],
+        &[""],
+        &["-x"],
+        &[".x"],
+        &["a b"],
+        &["a/b"],
+        &["--help"],
+    ] {
+        event_under(&board, &[&Claude::launched()], args, &stop_input(), &[]);
+    }
+
+    assert_eq!(server.paths(), Vec::<String>::new());
+}
+
+#[test]
+fn without_a_server_nothing_is_started() {
+    let board = Board::new();
+
+    let claude = event(&board, &stop_input());
+
+    assert!(claude.took() < IN_TIME, "{:?}", claude.took());
+    assert!(!board.answers());
+}
+
+#[test]
+fn a_refusal_and_an_answer_that_is_no_reply_are_given_up_on() {
+    for reply in [
+        Reply::Answer(404, r#"{"error": "nothing at that path"}"#),
+        Reply::Answer(400, r#"{"result": "no_link"}"#),
+        Reply::Answer(500, "oops"),
+        Reply::Answer(200, "taken"),
+        Reply::Answer(200, "{}"),
+        Reply::Answer(200, r#"{"result": "dropped"}"#),
+    ] {
+        let board = Board::without_service();
+        let server = StandInServer::start(&board, &[reply], CONTROLLABLE);
+
+        event(&board, &stop_input());
+
+        assert_eq!(server.paths(), [EVENTS], "{reply:?}");
+    }
+}
+
+#[test]
+fn a_server_that_never_answers_is_given_up_on_in_time() {
+    for name in ["Interrupt", "Stop", "SessionEnd"] {
+        let board = Board::without_service();
+        let server = StandInServer::start(&board, &[Reply::Silence], CONTROLLABLE);
+
+        let claude = event(&board, &input(name, &json!({})));
+
+        assert!(claude.took() < IN_TIME, "{name}: {:?}", claude.took());
+        assert_eq!(server.paths(), [EVENTS], "{name}");
+    }
+}
+
+#[test]
+fn a_lost_registration_is_repaired_and_the_event_posted_once_more() {
+    for (claude, env, host_pid) in [
+        (Claude::launched(), &[][..], None),
+        (Claude::plain(), &IN_A_CAGE[..], Some(4242)),
+    ] {
+        let board = Board::without_service();
+        let server = StandInServer::start(&board, &[NO_LINK, TAKEN], CONTROLLABLE);
+
+        event_under(&board, &[&claude], &[NAME], &stop_input(), env);
+
+        assert_eq!(server.paths(), [EVENTS, REGISTRATION, EVENTS]);
+        let requests = server.requests();
+        let host_pid = host_pid.unwrap_or_else(|| claude.number("pid"));
+        assert_eq!(requests[1].body, json!({"hostPid": host_pid, "cwd": CWD}));
+        assert_eq!(requests[2].body, requests[0].body);
+    }
+}
+
+#[test]
+fn a_second_no_link_ends_the_run() {
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[NO_LINK], NOT_CONTROLLABLE);
+
+    event(&board, &stop_input());
+
+    assert_eq!(server.paths(), [EVENTS, REGISTRATION, EVENTS]);
+}
+
+#[test]
+fn a_refused_registration_is_not_followed_by_the_event() {
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[NO_LINK], Reply::Answer(500, "oops"));
+
+    event(&board, &stop_input());
+
+    assert_eq!(server.paths(), [EVENTS, REGISTRATION]);
+}
+
+#[test]
+fn the_end_of_a_session_and_a_subagents_event_register_nothing() {
+    for stdin in [
+        input("SessionEnd", &json!({})),
+        input("Stop", &json!({"agent_id": "a1"})),
+    ] {
+        let board = Board::without_service();
+        let server = StandInServer::start(&board, &[NO_LINK], CONTROLLABLE);
+
+        event(&board, &stdin);
+
+        assert_eq!(server.paths(), [EVENTS], "{stdin}");
+    }
+}
+
+#[test]
+fn an_event_in_the_background_waits_for_a_slow_registration() {
+    let board = Board::without_service();
+    let slow = Reply::AnswerAfter(Duration::from_millis(1500), r#"{"controllable": false}"#);
+    let server = StandInServer::start(&board, &[NO_LINK, TAKEN], slow);
+
+    event(&board, &stop_input());
+
+    assert_eq!(server.paths(), [EVENTS, REGISTRATION, EVENTS]);
+}
+
+#[test]
+fn an_interrupt_has_one_deadline_for_everything() {
+    let late = Duration::from_millis(500);
+    for (events, registration, requests) in [
+        (
+            [Reply::AnswerAfter(late, r#"{"result": "no_link"}"#), TAKEN],
+            Reply::Silence,
+            &[EVENTS, REGISTRATION][..],
+        ),
+        (
+            [NO_LINK, Reply::Silence],
+            Reply::AnswerAfter(late, r#"{"controllable": false}"#),
+            &[EVENTS, REGISTRATION, EVENTS],
+        ),
+    ] {
+        let board = Board::without_service();
+        let server = StandInServer::start(&board, &events, registration);
+
+        let claude = event(&board, &input("Interrupt", &json!({})));
+
+        assert!(claude.took() < IN_TIME, "{:?}", claude.took());
+        assert_eq!(server.paths(), requests);
+    }
+}
+
+/// A launched session on the host that stays until it is dropped, with its lifelines on.
+struct LastingSession<'a> {
+    board: &'a Board,
+    claude: Claude,
+    process: Child,
+}
+
+impl<'a> LastingSession<'a> {
+    /// Runs `event` below the stand-in `script` and waits until the stand-in has its status.
+    fn run(board: &'a Board, script: &str) -> Self {
+        let claude = Claude::new(script);
+        fs::write(claude.file("stdin"), stop_input()).expect("the input is written");
+        fs::write(claude.file("keep"), "").expect("the stand-in is kept");
+        let command = board.command(&["event", NAME]);
+        let process = Command::new(claude.path())
+            .arg(command.get_program())
+            .args(command.get_args())
+            .env_clear()
+            .envs(
+                command
+                    .get_envs()
+                    .filter_map(|(name, value)| value.map(|value| (name, value))),
+            )
+            .env("SESSION_BOARD_LIFELINE", "on")
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("the stand-in runs");
+        let session = Self {
+            board,
+            claude,
+            process,
+        };
+        assert!(
+            wait_until(Duration::from_secs(20), || session
+                .claude
+                .file("status")
+                .exists()),
+            "the run did not end"
+        );
+        assert_eq!(session.claude.number("status"), 0);
+        assert_eq!(
+            fs::read_to_string(session.claude.file("stdout")).expect("the output"),
+            ""
+        );
+        session
+    }
+
+    fn lifeline(&self) -> PathBuf {
+        self.board.state().join("lifelines").join(SID)
+    }
+
+    fn lifeline_is_held(&self) -> bool {
+        is_live(&self.lifeline()).unwrap_or(false)
+    }
+
+    /// The lifeline processes of this board's session.
+    fn lifelines(&self) -> usize {
+        let entry = self.board.entry();
+        let checkout = self.board.checkout().to_string_lossy().into_owned();
+        assert!(entry.starts_with(&checkout));
+        fs::read_dir("/proc")
+            .expect("the processes")
+            .filter_map(|process| fs::read(process.ok()?.path().join("cmdline")).ok())
+            .filter(|line| {
+                let line = String::from_utf8_lossy(line);
+                line.contains(&checkout) && line.contains(&format!("\0lifeline\0{SID}\0"))
+            })
+            .count()
+    }
+}
+
+impl Drop for LastingSession<'_> {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.claude.file("keep"));
+        let _ = self.process.wait();
+        // The lifeline follows the stand-in, which is gone, and ends before the board is removed.
+        wait_until(Duration::from_secs(10), || !self.lifeline_is_held());
+    }
+}
+
+#[test]
+fn a_repair_starts_the_lifeline_of_a_controllable_session_only() {
+    for (registration, controllable) in [(CONTROLLABLE, true), (NOT_CONTROLLABLE, false)] {
+        let board = Board::without_service();
+        let server = StandInServer::start(&board, &[NO_LINK, TAKEN], registration);
+
+        let session = LastingSession::run(&board, LASTING_CLAUDE);
+
+        assert_eq!(server.paths(), [EVENTS, REGISTRATION, EVENTS]);
+        if controllable {
+            assert!(wait_until(Duration::from_secs(5), || session.lifeline_is_held()));
+        } else {
+            std::thread::sleep(Duration::from_secs(1));
+            assert!(!session.lifeline().exists());
+        }
+    }
+}
+
+#[test]
+fn register_at_the_same_time_leaves_one_lifeline() {
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[NO_LINK, TAKEN], CONTROLLABLE);
+
+    let session = LastingSession::run(&board, REGISTERING_CLAUDE);
+
+    assert_eq!(
+        server
+            .paths()
+            .iter()
+            .filter(|path| *path == REGISTRATION)
+            .count(),
+        2
+    );
+    assert!(wait_until(Duration::from_secs(5), || session.lifeline_is_held()));
+    assert!(wait_until(Duration::from_secs(15), || session.lifelines() == 1));
+    assert!(session.lifeline_is_held());
+}

@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use board_cli::cage;
+use board_cli::commands::event::Stamp;
 use board_cli::commands::{self, ClientCommand, Command, Failure, Parsed, session_host};
 use board_cli::context::Context;
 use board_cli::install::{self, InstallContext};
@@ -12,6 +13,8 @@ use board_core::config::Endpoint;
 use board_session_host::protocol::SessionLocation;
 
 fn main() -> ExitCode {
+    // Before anything else: a session event is stamped with, and timed from, this moment.
+    let started = Stamp::now();
     let command = match commands::parse(env::args_os()) {
         Ok(Parsed::Run(command)) => command,
         Ok(Parsed::Help(text)) => return print_help(&text),
@@ -61,6 +64,7 @@ fn main() -> ExitCode {
         Command::TerminalGuard => session_host::run_terminal_guard(),
         Command::Register { .. } => commands::register::run(),
         Command::Instruction { .. } => commands::instruction::run(),
+        Command::Event { name, .. } => commands::event::run(name.as_deref(), started),
         Command::Client(command) => run_client(command),
     }
 }
