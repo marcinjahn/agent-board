@@ -8,14 +8,50 @@ nothing. The session host's trampoline gives the program its own process id as
 `CLAUDE_SESSION_BOARD_PROGRAM_PID` (`board_session_host::pty`), and the hook compares it with the
 session's process id on the host as `register` finds it (`liveness::session_pid_on_host`), which
 also leaves out nested runs. The `CLAUDE_` prefix is what lets agent-cage pass it into a cage, so do
-not rename it to another prefix. The instruction's text is a string constant in that subcommand's
-Rust module and nowhere else, and `SKILL.md` must agree with it. Its tests never run real `claude`,
+not rename it to another prefix. The instruction's text is composed in that subcommand's Rust
+module, and nowhere else, from string constants according to the session's capability names (see
+"Session events"), and `SKILL.md` must agree with it. Its tests never run real `claude`,
 use the test harness's temporary home, state and port, and run the command detached
 (`Board::sb_detached_under`, below stand-in `claude` processes), since it looks at the processes
 above it. Headless runs (`claude -p`) are skipped by the undocumented
 `CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or renames it, a headless run that is
 a launcher's own program gets the instruction until the check in that module is updated; nothing
 breaks.
+
+## Session events
+
+A launched session reports what it is doing through the hook set, hooks the launcher gives it in the
+program's one `--settings`.
+
+- `board-core`: `session_event.rs` is the event as posted, which only ever gains fields;
+  `derived_state.rs` holds the rules that turn a session's events into the derived state and "now",
+  without I/O.
+- `board-cli`: `hook_set.rs` (the entries and the setting `SESSION_BOARD_HOOK_SET`),
+  `claude_settings.rs` (merging with the user's `--settings`), `env_file.rs` (the board's environment
+  file), `commands/session_host/program.rs` (what `launch` gives the program), `hook_event.rs`
+  (reducing a hook's input) and `commands/event.rs` (the `event` hook, which prints nothing, never
+  starts the server and always exits successfully).
+- `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments and capability names to the
+  program.
+- `board-server`: `handlers/events.rs` takes an event, and `activity.rs` keeps each session's
+  activity in memory.
+
+Only reduced events leave the session: of the free text in a hook's input, `hook_event.rs` takes the
+description of a `Bash` or `Agent` call and the subject of a created task, each as one short line.
+Never add a prompt, a command, other tool input, tool output or an answer. The description and the
+subject are not stored or logged.
+
+Lock order: the lock of the activities (`activity.rs`) is never held across an await and never takes
+the board-write lock, so it may be taken while the board-write lock is held, never the other way
+round.
+
+`CLAUDE_SESSION_BOARD_CAPABILITIES` holds the capability names of a session, separated by commas.
+Sessions keep the names they were launched with while the binary changes under them, so a name's
+meaning never changes and names are only added. `events` means the session has a hook set, whole or
+without calls.
+
+A test that launches a session has the hook set off (`SESSION_BOARD_HOOK_SET=none`, which `Sandbox`
+in `crates/board-cli/tests/pty/mod.rs` writes) unless it needs it.
 
 ## The live board
 
@@ -99,6 +135,11 @@ package, no `npm install`); CI runs it in the `page` job.
   it ended or that the board server forgot it (`decide()`). The page loads it before its own script,
   and the server sends it at `/session-starting.js` with `no-store` through `fixed_page`, like
   `session-follow.js`.
+- `session-state.js` (global `SessionState`) holds the rule for what the page shows of
+  `derivedState` and `derivedNow`: the state and its text, since when, the "now" line, and the time
+  by which the session was last heard of (`freshAt()`). The page loads it before its own script, and
+  the server sends it at `/session-state.js` with `no-store` through `fixed_page`, like
+  `session-follow.js`. `derivedNow` can hold a tool call's words, so it is inserted as text.
 - The server remembers each start that succeeded (`crates/board-server/src/starting.rs`): the
   identity of its session host (its own pid and the program's), location and directory, in memory
   only, so a restart forgets them. Which of them are starting sessions is worked out at each use and

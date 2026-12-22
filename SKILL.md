@@ -66,6 +66,10 @@ JSON
 Invoking the skill in a session that already keeps its board only updates its fields and is
 harmless.
 
+When the session-start note says that the board tracks this session's state and activity by itself,
+do not create the tab and do not set `title`, `goal`, `state` or `now`, here or anywhere else in this
+guide; everything else applies.
+
 1. Bring the session's tab up to date with `sb session <sid>`. If the session got the session-start
    note, it created its tab at its first task: do not start over, only bring `state` and `now` up
    to date (and `title` and `goal` if they no longer fit). If it never got the note, or you are
@@ -144,6 +148,9 @@ copy control, so the user may name an item by its id alone.
 ## Keep it current
 
 Update the board at these moments, in the same step as the event itself:
+
+When the session-start note says that the board tracks this session's state and activity by itself,
+do not set `title`, `goal`, `state` or `now` at any of them; everything else applies.
 
 - A PR is created, changes state, or its place in the merge order changes. Each PR the user must
   merge gets a `pr` item and, when it is their turn to merge it, an `action` item pointing at it.
