@@ -540,6 +540,43 @@ test("a page that is the responder at another size than the measured one sends a
   assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
 });
 
+test("a use within the blur time after a loss of focus keeps the size", function () {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  t.follower.focused(false);
+  t.clock.advance(300);
+  t.state.measure = OTHER_SIZE;
+  t.follower.used();
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+  assert.strictEqual(t.follower.active(), true);
+  assert.strictEqual(t.clock.pending(), 0);
+
+  const unchanged = setup({ current: SIZE });
+  catchUp(unchanged, true);
+  unchanged.follower.focused(false);
+  unchanged.clock.advance(300);
+  unchanged.follower.used();
+  assert.strictEqual(unchanged.clock.pending(), 0);
+  unchanged.clock.advance(10 * BLUR_MS);
+  assert.deepStrictEqual(unchanged.sent, []);
+});
+
+test("a loss of focus after a use is waited out in full, whatever was left of an earlier one", function () {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  t.follower.focused(false);
+  t.clock.advance(300);
+  t.follower.used();
+  t.clock.advance(200);
+  t.follower.focused(false);
+  t.clock.advance(BLUR_MS - 1);
+  assert.deepStrictEqual(t.sent, []);
+  t.clock.advance(1);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+});
+
 test("use on an active page that is not the responder sends one fit until it is answered", function () {
   const t = setup({ measure: null });
   catchUp(t, false);
@@ -848,6 +885,23 @@ test("use during an adjustment makes the page active and sends its one fit at th
   assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
   t.clock.advance(10 * BLUR_MS);
   assert.strictEqual(t.sent.length, 2);
+});
+
+test("an adjustment begun by a use within the blur time keeps the size and sends one fit at its end", function () {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  t.follower.focused(false);
+  t.clock.advance(300);
+  t.follower.adjustmentStarted();
+  t.follower.used();
+  t.clock.advance(2 * BLUR_MS);
+  assert.deepStrictEqual(t.sent, []);
+
+  t.state.measure = OTHER_SIZE;
+  t.follower.adjustmentEnded(true);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
 });
 
 test("the first request after a catch-up that falls into an adjustment is made at its end", function () {

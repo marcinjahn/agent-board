@@ -229,9 +229,11 @@
     this.startSettle();
   };
 
-  /* A click or a key proves the window has the focus, so it takes the size at once. */
+  /* A click or a key proves the window has the focus, so it takes the size at once and ends a
+     pending wait for a lost focus. */
   Follower.prototype.used = function () {
     if (this.closed) return;
+    this.cancelBlur();
     this.cancelHold();
     this.hasFocus = true;
     if (this.active()) this.take();
