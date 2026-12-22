@@ -114,8 +114,13 @@
     this.isResponder = false;
     /* The size this page has asked for and not been answered about yet, or null. */
     this.asked = null;
-    /* Set from the end of a catch-up until the settle that follows it makes the first request. */
+    /* Set while a pending settle is to ask even when the page is not the responder: from the end of
+       a catch-up, for the first request, and from the cut of an adjustment that held a request
+       back. */
     this.firstRequestPending = false;
+    /* Whether the user is moving the divider now, and whether a request was held back meanwhile. */
+    this.adjusting = false;
+    this.requestHeldBack = false;
     this.blurTimer = null;
     this.holdTimer = null;
     /* Pending for focusHoldMs after the page's tab is shown again; a focus arriving meanwhile is
@@ -136,6 +141,7 @@
     this.catchingUp = false;
     this.isResponder = false;
     this.asked = null;
+    this.requestHeldBack = false;
   };
 
   Follower.prototype.disconnected = function () {
@@ -145,6 +151,7 @@
     this.catchingUp = false;
     this.isResponder = false;
     this.asked = null;
+    this.requestHeldBack = false;
     this.firstRequestPending = false;
     this.cancelSettle();
   };
@@ -230,6 +237,37 @@
     if (this.active()) this.take();
   };
 
+  /* An adjustment is one drag of the divider, one run of its key presses or one reset. No size is
+     asked for while it lasts, and at most one at its end. It outlives a reconnection. */
+  Follower.prototype.adjustmentStarted = function () {
+    if (this.closed || this.adjusting) return;
+    this.adjusting = true;
+    this.requestHeldBack = false;
+  };
+
+  Follower.prototype.adjustmentEnded = function (widthChanged) {
+    if (!this.adjusting) return;
+    var due = widthChanged || this.requestHeldBack;
+    this.stopAdjusting();
+    if (due && this.active()) this.take();
+  };
+
+  /* The end of an adjustment because the divider goes. The room is about to be another one, so a
+     request held back is left to the settle. */
+  Follower.prototype.adjustmentCut = function () {
+    if (!this.adjusting) return;
+    var due = this.requestHeldBack;
+    this.stopAdjusting();
+    if (!due) return;
+    this.firstRequestPending = true;
+    this.startSettle();
+  };
+
+  Follower.prototype.stopAdjusting = function () {
+    this.adjusting = false;
+    this.requestHeldBack = false;
+  };
+
   Follower.prototype.close = function () {
     if (this.closed) return;
     this.giveUp();
@@ -237,6 +275,7 @@
     this.cancelHold();
     this.cancelShown();
     this.cancelSettle();
+    this.stopAdjusting();
     this.firstRequestPending = false;
     this.closed = true;
     this.page = null;
@@ -248,8 +287,8 @@
     else if (!isActive && wasActive) this.giveUp();
   };
 
-  /* Outside the first request, a settled room is asked for only by the responder: another page
-     holding the size keeps it until this page is used or becomes active. */
+  /* Unless firstRequestPending is set, a settled room is asked for only by the responder: another
+     page holding the size keeps it until this page is used or becomes active. */
   Follower.prototype.startSettle = function () {
     this.cancelSettle();
     var self = this;
@@ -261,8 +300,14 @@
     }, this.settleMs);
   };
 
+  /* Every size request is made here, so holding them back during an adjustment here covers whatever
+     asks for one. A request is held back only on a connected and caught-up page. */
   Follower.prototype.take = function () {
     if (!this.isConnected || !this.caughtUp) return;
+    if (this.adjusting) {
+      this.requestHeldBack = true;
+      return;
+    }
     var size = this.page.measure();
     if (!size) return;
     if (this.isResponder && sameSize(size, this.page.current())) return;

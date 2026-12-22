@@ -767,3 +767,274 @@ test("disconnecting resets the page: nothing is sent until the next catch-up end
   t.clock.advance(SETTLE_MS);
   assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
 });
+
+/* An active page that is not the responder and has asked for nothing, with SIZE as its room. */
+function activeWithoutSize() {
+  const t = setup({ measure: null });
+  catchUp(t, false);
+  t.state.measure = SIZE;
+  return t;
+}
+
+test("room changes during an adjustment send nothing, and its end sends one fit", function () {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  t.follower.adjustmentStarted();
+  t.state.measure = { cols: 110, rows: 30 };
+  t.follower.roomChanged();
+  t.clock.advance(10 * SETTLE_MS);
+  t.state.measure = OTHER_SIZE;
+  t.follower.roomChanged();
+  t.clock.advance(SETTLE_MS - 1);
+  assert.deepStrictEqual(t.sent, []);
+
+  t.follower.adjustmentEnded(true);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+  assert.strictEqual(t.clock.pending(), 1);
+  t.clock.advance(10 * SETTLE_MS);
+  assert.strictEqual(t.sent.length, 1);
+});
+
+test("the settle after an adjustment sends nothing when its fit was already answered", function () {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  t.follower.adjustmentStarted();
+  t.state.measure = OTHER_SIZE;
+  t.follower.roomChanged();
+  t.follower.adjustmentEnded(true);
+  t.state.current = OTHER_SIZE;
+  t.follower.responderApplied(true);
+  t.clock.advance(10 * SETTLE_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+});
+
+test("a page that becomes active by a held focus during an adjustment sends its one fit at the end", function () {
+  const t = lostFocus();
+  t.follower.adjustmentStarted();
+  t.follower.focused(true);
+  t.clock.advance(10 * FOCUS_HOLD_MS);
+  assert.strictEqual(t.follower.active(), true);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+
+  t.follower.adjustmentEnded(false);
+  assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.strictEqual(t.sent.length, 2);
+});
+
+test("a page whose tab is shown during an adjustment sends its one fit at the end", function () {
+  const t = setup({ visible: false });
+  catchUp(t, false);
+  t.follower.adjustmentStarted();
+  t.follower.visible(true);
+  t.clock.advance(10 * SETTLE_MS);
+  assert.deepStrictEqual(t.sent, []);
+
+  t.follower.adjustmentEnded(false);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.strictEqual(t.sent.length, 1);
+});
+
+test("use during an adjustment makes the page active and sends its one fit at the end", function () {
+  const t = lostFocus();
+  t.follower.adjustmentStarted();
+  t.follower.used();
+  t.follower.used();
+  assert.strictEqual(t.follower.active(), true);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+
+  t.follower.adjustmentEnded(false);
+  assert.deepStrictEqual(t.sent, [RELEASE, fitFrame(SIZE)]);
+  t.clock.advance(10 * BLUR_MS);
+  assert.strictEqual(t.sent.length, 2);
+});
+
+test("the first request after a catch-up that falls into an adjustment is made at its end", function () {
+  const t = setup();
+  endCatchUp(t, false);
+  t.follower.adjustmentStarted();
+  t.clock.advance(10 * SETTLE_MS);
+  assert.deepStrictEqual(t.sent, []);
+
+  t.follower.adjustmentEnded(false);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
+
+test("an active page that is not the responder asks at the end of an adjustment that changed the width", function () {
+  const t = activeWithoutSize();
+  t.follower.adjustmentStarted();
+  t.follower.adjustmentEnded(true);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
+
+test("a focus lost for longer than the blur time during an adjustment releases the size, and the end sends no fit", function () {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  t.follower.adjustmentStarted();
+  t.follower.used();
+  t.state.measure = OTHER_SIZE;
+  t.follower.focused(false);
+  t.clock.advance(BLUR_MS);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+
+  t.follower.adjustmentEnded(true);
+  assert.strictEqual(t.follower.active(), false);
+  t.clock.advance(10 * BLUR_MS);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+});
+
+test("an adjustment that ends before the connection sends nothing, and the settle after the catch-up asks", function () {
+  const t = setup();
+  t.follower.adjustmentStarted();
+  t.follower.used();
+  t.follower.adjustmentEnded(true);
+  assert.deepStrictEqual(t.sent, []);
+  catchUp(t, false);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
+
+test("an adjustment that ends before the catch-up does sends nothing, and the settle after it asks", function () {
+  const t = setup();
+  t.follower.connected();
+  t.follower.resetApplied();
+  t.follower.adjustmentStarted();
+  t.follower.used();
+  t.follower.adjustmentEnded(true);
+  assert.deepStrictEqual(t.sent, []);
+  t.follower.responderApplied(false);
+  t.clock.advance(SETTLE_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
+
+test("an adjustment that changed nothing and held no request back sends nothing at its end", function () {
+  const t = activeWithoutSize();
+  t.follower.adjustmentStarted();
+  t.follower.adjustmentEnded(false);
+  t.clock.advance(10 * SETTLE_MS);
+  assert.deepStrictEqual(t.sent, []);
+});
+
+test("a press on a page that holds the size at an unchanged width sends nothing", function () {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  t.follower.adjustmentStarted();
+  t.follower.used();
+  t.follower.adjustmentEnded(false);
+  t.clock.advance(10 * SETTLE_MS);
+  assert.deepStrictEqual(t.sent, []);
+});
+
+test("a request held back in one adjustment is not made at the end of the next", function () {
+  const t = activeWithoutSize();
+  t.follower.adjustmentStarted();
+  t.follower.used();
+  t.follower.adjustmentEnded(false);
+  t.follower.responderApplied(false);
+  t.follower.adjustmentStarted();
+  t.follower.adjustmentEnded(false);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
+
+for (const isResponder of [true, false]) {
+  test(`a cut leaves a request held back to the settle, at the new room, on a page that is ${isResponder ? "" : "not "}the responder`, function () {
+    const t = setup({ current: SIZE });
+    t.state.measure = isResponder ? SIZE : null;
+    catchUp(t, isResponder);
+    t.state.measure = { cols: 110, rows: 30 };
+    t.follower.adjustmentStarted();
+    t.follower.used();
+    t.follower.adjustmentCut();
+    t.clock.advance(100);
+    t.state.measure = OTHER_SIZE;
+    t.follower.roomChanged();
+    t.clock.advance(SETTLE_MS - 1);
+    assert.deepStrictEqual(t.sent, []);
+
+    t.clock.advance(1);
+    assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+    t.clock.advance(10 * SETTLE_MS);
+    assert.strictEqual(t.sent.length, 1);
+  });
+}
+
+test("a cut with no request held back starts no settle and sends nothing", function () {
+  const t = activeWithoutSize();
+  t.follower.adjustmentStarted();
+  t.follower.adjustmentCut();
+  assert.strictEqual(t.clock.pending(), 0);
+  t.follower.roomChanged();
+  t.clock.advance(SETTLE_MS);
+  assert.deepStrictEqual(t.sent, []);
+});
+
+test("a cut followed by closing sends no fit", function () {
+  const t = setup({ current: SIZE });
+  catchUp(t, true);
+  t.state.measure = OTHER_SIZE;
+  t.follower.adjustmentStarted();
+  t.follower.used();
+  t.follower.adjustmentCut();
+  t.follower.close();
+  t.clock.advance(10 * BLUR_MS);
+  assert.deepStrictEqual(t.sent, [RELEASE]);
+  assert.strictEqual(t.clock.pending(), 0);
+});
+
+test("closing ends an adjustment: neither its end nor its cut sends anything after it", function () {
+  const t = activeWithoutSize();
+  t.follower.adjustmentStarted();
+  t.follower.used();
+  t.follower.close();
+  t.follower.adjustmentEnded(true);
+  t.follower.adjustmentStarted();
+  t.follower.adjustmentCut();
+  t.follower.adjustmentEnded(true);
+  assert.deepStrictEqual(t.sent, []);
+  assert.strictEqual(t.clock.pending(), 0);
+});
+
+test("a second start during an adjustment keeps the request held back", function () {
+  const t = activeWithoutSize();
+  t.follower.adjustmentStarted();
+  t.follower.used();
+  t.follower.adjustmentStarted();
+  assert.deepStrictEqual(t.sent, []);
+  t.follower.adjustmentEnded(false);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
+
+test("an end or a cut without a start changes nothing", function () {
+  const t = activeWithoutSize();
+  t.follower.adjustmentEnded(true);
+  t.follower.adjustmentCut();
+  assert.strictEqual(t.clock.pending(), 0);
+  assert.deepStrictEqual(t.sent, []);
+  t.follower.used();
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
+
+test("an adjustment outlives a reconnection: nothing is sent until its end", function () {
+  const t = activeWithoutSize();
+  t.follower.adjustmentStarted();
+  t.follower.disconnected();
+  catchUp(t, false);
+  t.follower.used();
+  t.clock.advance(10 * SETTLE_MS);
+  assert.deepStrictEqual(t.sent, []);
+
+  t.follower.adjustmentEnded(false);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
+
+test("a disconnect drops a request held back, and the settle after the next catch-up asks instead", function () {
+  const t = activeWithoutSize();
+  t.follower.adjustmentStarted();
+  t.follower.used();
+  t.follower.disconnected();
+  endCatchUp(t, false);
+  t.follower.adjustmentEnded(false);
+  assert.deepStrictEqual(t.sent, []);
+  t.clock.advance(SETTLE_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+});
