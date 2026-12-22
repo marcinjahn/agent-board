@@ -5,6 +5,7 @@
 
 use std::cell::Cell;
 use std::path::Path;
+use std::process::Command;
 
 use board_session_host::Size;
 use serde_json::Value;
@@ -48,6 +49,20 @@ impl Location {
             Self::Cage => "cage",
         }
     }
+}
+
+/// The binary of `sandbox` run with `args` on `terminal`, reporting to `board`.
+pub(super) fn command_on_board(
+    sandbox: &Sandbox,
+    board: &Board,
+    terminal: &Terminal,
+    args: Vec<&str>,
+) -> Command {
+    let mut command = sandbox.session_command(terminal, args);
+    command
+        .env("SESSION_BOARD_STATE", board.state())
+        .env("SESSION_BOARD_PORT", board.port.to_string());
+    command
 }
 
 /// A board server that finds the session hosts of a sandbox, and the sandbox.
@@ -131,11 +146,8 @@ impl LinkedWorld {
         let terminal = Terminal::new(LAUNCH_SIZE);
         let mut launch = vec!["launch", "--name", name, location.flag(), "--"];
         launch.extend_from_slice(program_args);
-        let mut command = self.sandbox.session_command(&terminal, launch);
-        command
-            .current_dir(directory)
-            .env("SESSION_BOARD_STATE", self.board.state())
-            .env("SESSION_BOARD_PORT", self.board.port.to_string());
+        let mut command = command_on_board(&self.sandbox, &self.board, &terminal, launch);
+        command.current_dir(directory);
         if !lifeline {
             command.env("SESSION_BOARD_LIFELINE", "off");
         }

@@ -31,6 +31,7 @@ use rustix::process::{Pid, Signal, kill_process};
 use rustix::termios::Termios;
 use tempfile::TempDir;
 
+mod asking;
 mod control_view;
 mod desktop;
 mod linked;
@@ -39,6 +40,13 @@ mod podman;
 mod starting;
 mod typed_input;
 
+#[allow(
+    unused_imports,
+    reason = "only the tests of starting sessions need an asking program"
+)]
+pub use asking::{
+    ASKED_SESSION_ID, Asking, board_state, ending_by_name, host_request, terminal_by_name,
+};
 #[allow(
     unused_imports,
     reason = "each test file uses its own part of the support"

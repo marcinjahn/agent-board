@@ -7,110 +7,19 @@ mod common;
 mod pty;
 
 use std::fs;
-use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::Board;
-use pty::{ControlView, PATIENCE, QUESTION, Spawning, Starting, WindowOpening, wait_for_line};
-use pty::{path_arg, wait_until};
-use serde_json::{Value, json};
+use pty::{ASKED_SESSION_ID, Asking, ControlView, PATIENCE, board_state, ending_by_name};
+use pty::{terminal_by_name, wait_for_line};
+use serde_json::json;
 
-const SESSION_ID: &str = "00000001-5c3e-4f71-a8d2-6e4b0c9f1a35";
 /// How often the page is made to poll in a test that waits for nothing to happen.
 const POLLS: usize = 5;
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// Past the 5 seconds a session host waits before it hands over the size of a page that has gone.
 const AFTER_THE_HAND_OVER_WAIT: Duration = Duration::from_millis(6500);
-
-/// A session started through the board, whose program has asked its question and not yet reported
-/// itself.
-struct Asking {
-    starting: Starting,
-    name: String,
-    directory: String,
-}
-
-impl Asking {
-    fn start() -> Self {
-        let starting = Starting::new(&[]);
-        starting.ask_before_registering(SESSION_ID);
-        let directory = starting.directory_outside_work_roots("harbor-app");
-        let name = starting.start_cleanly(&host_request(&directory));
-        Self {
-            directory: path_arg(&directory).to_owned(),
-            starting,
-            name,
-        }
-    }
-
-    fn board(&self) -> &Board {
-        &self.starting.board
-    }
-
-    /// The terminal by name, once it shows the question.
-    fn open_by_name(&self) -> ControlView {
-        let mut view =
-            ControlView::try_connect_path(self.board().port, &terminal_by_name(&self.name))
-                .expect("the terminal of the starting session opens");
-        view.wait_for_bytes(QUESTION.as_bytes());
-        view
-    }
-
-    /// What `GET /api/start/<name>` answers.
-    fn lookup(&self) -> Value {
-        let (status, reply) = self
-            .board()
-            .http("GET", &format!("/api/start/{}", self.name), None)
-            .expect("the board answers");
-        assert_eq!(status, 200, "{reply}");
-        reply
-    }
-
-    fn listed_as_starting(&self) -> Value {
-        json!([{"name": self.name, "location": "host", "directory": self.directory}])
-    }
-
-    /// The keys the program got, in hex.
-    fn keys(&self) -> String {
-        fs::read_to_string(self.starting.keys_record()).expect("the record of the keys")
-    }
-
-    fn wait_until_live(&self) {
-        wait_until(
-            || {
-                board_state(self.board())["sessions"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|session| session["id"] == SESSION_ID && session["live"] == true)
-            },
-            PATIENCE,
-            "the session to register and be live",
-        );
-    }
-
-    fn wait_until_the_session_host_is_gone(&self) {
-        let socket = self.starting.desktop.sandbox.socket_path(&self.name);
-        wait_until(|| !socket.exists(), PATIENCE, "the session host to be gone");
-    }
-}
-
-fn host_request(directory: &Path) -> Value {
-    json!({"directory": path_arg(directory), "location": "host"})
-}
-
-fn board_state(board: &Board) -> Value {
-    board.api("GET", "board", None)
-}
-
-fn terminal_by_name(name: &str) -> String {
-    format!("/api/start/{name}/terminal")
-}
-
-fn ending_by_name(name: &str) -> String {
-    format!("/api/start/{name}/ending")
-}
 
 /// Reads what the page is sent for `duration`, which also keeps its connection alive.
 fn read_for(view: &mut ControlView, duration: Duration) {
@@ -150,7 +59,7 @@ fn a_starting_session_is_answered_over_its_terminal_by_name_and_followed_once_it
     assert_eq!(board_state(asking.board())["starting"], json!([]));
     assert_eq!(
         asking.lookup(),
-        json!({"sid": SESSION_ID, "directory": asking.directory, "running": true})
+        json!({"sid": ASKED_SESSION_ID, "directory": asking.directory, "running": true})
     );
     view.send_input(b"z");
     view.wait_for_bytes(b"heard:7a");
@@ -162,7 +71,7 @@ fn a_starting_session_is_answered_over_its_terminal_by_name_and_followed_once_it
     assert_eq!(refused.status, 409, "{}", refused.body);
     assert_eq!(
         refused.json(),
-        json!({"error": "this session has registered", "sid": SESSION_ID})
+        json!({"error": "this session has registered", "sid": ASKED_SESSION_ID})
     );
 }
 
@@ -225,7 +134,7 @@ fn replacing_the_terminal_by_name_with_the_one_by_sid_leaves_the_size_alone() {
     by_name.wait_for_bytes(b"REGISTERED");
     asking.wait_until_live();
 
-    let mut by_sid = ControlView::connect(asking.board().port, SESSION_ID);
+    let mut by_sid = ControlView::connect(asking.board().port, ASKED_SESSION_ID);
     by_sid.send_fit(71, 19);
     by_sid.wait_for(|frame| frame.is_responder(true));
     by_name.close();
@@ -238,39 +147,6 @@ fn replacing_the_terminal_by_name_with_the_one_by_sid_leaves_the_size_alone() {
     // The program still reports a change, so the record above is not silent for want of one.
     by_sid.send_fit(75, 21);
     wait_for_line(&sizes, "21 75");
-}
-
-#[test]
-fn a_start_that_fails_after_its_wait_is_not_remembered_though_its_session_host_runs() {
-    let starting = Starting::new(&[]);
-    starting.ask_before_registering(SESSION_ID);
-    starting.desktop.next_spawn(Spawning {
-        window: WindowOpening::Never,
-        ..Spawning::default()
-    });
-    let directory = starting.directory_outside_work_roots("harbor-app");
-
-    let reply = starting.start_slowly(&host_request(&directory));
-
-    assert_eq!(
-        reply,
-        (
-            503,
-            json!({"error": "the session's window did not appear within 15 seconds"})
-        )
-    );
-    wait_until(
-        || starting.keys_record().exists(),
-        PATIENCE,
-        "the program to run",
-    );
-    assert!(starting.desktop.sandbox.socket_path("harbor-app").exists());
-    assert_eq!(board_state(&starting.board)["starting"], json!([]));
-    let refused =
-        ControlView::try_connect_path(starting.board.port, &terminal_by_name("harbor-app"))
-            .err()
-            .expect("a failed start has no terminal by name");
-    assert_eq!(refused.status, 404, "{}", refused.body);
 }
 
 #[test]

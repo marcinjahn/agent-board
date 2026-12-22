@@ -482,6 +482,21 @@ impl FakeSessionHost {
     /// Claims the name `name`, binds `<name>.sock` in the sandbox's socket directory and starts
     /// answering, offering `versions`.
     pub fn start(sandbox: &Sandbox, name: &str, versions: &[u16]) -> Self {
+        let hello = Hello {
+            versions: versions.to_vec(),
+            role: Role::SessionHost,
+        };
+        Self::bind(sandbox, name, Answer::HandshakeOnly(hello))
+    }
+
+    /// Like [`FakeSessionHost::start`], for a session host that tells a listing `info` and drops
+    /// every other connection before the handshake is done.
+    pub fn answering_listings(sandbox: &Sandbox, info: SessionInfo) -> Self {
+        let name = info.name.clone();
+        Self::bind(sandbox, &name, Answer::ListingsOnly(info))
+    }
+
+    fn bind(sandbox: &Sandbox, name: &str, answer: Answer) -> Self {
         let directory = sandbox.socket_directory();
         directory.ensure().expect("the socket directory");
         let name: SessionName = name.parse().expect("a valid session name");
@@ -500,14 +515,10 @@ impl FakeSessionHost {
             .set_nonblocking(true)
             .expect("the listener is non-blocking");
 
-        let hello = Hello {
-            versions: versions.to_vec(),
-            role: Role::SessionHost,
-        };
         let (stop, stopped) = oneshot::channel();
         let server = thread::Builder::new()
             .name("fake-session-host".into())
-            .spawn(move || serve(listener, hello, stopped))
+            .spawn(move || serve(listener, answer, stopped))
             .expect("the fake session host starts");
         Self {
             socket,
@@ -549,7 +560,7 @@ impl fmt::Debug for FakeSessionHost {
 
 fn serve(
     listener: std::os::unix::net::UnixListener,
-    hello: Hello,
+    answer: Answer,
     mut stopped: oneshot::Receiver<()>,
 ) {
     let runtime = Builder::new_current_thread()
@@ -562,7 +573,7 @@ fn serve(
             tokio::select! {
                 accepted = listener.accept() => {
                     let Ok((stream, _)) = accepted else { return };
-                    tokio::spawn(answer(stream, hello.clone()));
+                    tokio::spawn(answer.clone().to(stream));
                 }
                 _ = &mut stopped => return,
             }
@@ -570,7 +581,32 @@ fn serve(
     });
 }
 
-/// Answers the handshake with `hello` whether or not a version is common, then lets go.
-async fn answer(mut stream: UnixStream, hello: Hello) {
-    let _ = protocol::accept(&mut stream, &hello).await;
+/// What a [`FakeSessionHost`] does with a connection.
+#[derive(Clone)]
+enum Answer {
+    /// Answers the handshake with this whether or not a version is common, then lets go.
+    HandshakeOnly(Hello),
+    ListingsOnly(SessionInfo),
+}
+
+impl Answer {
+    async fn to(self, mut stream: UnixStream) {
+        match self {
+            Self::HandshakeOnly(hello) => {
+                let _ = protocol::accept(&mut stream, &hello).await;
+            }
+            Self::ListingsOnly(info) => {
+                let Ok(Some(Message::Hello(hello))) = read_message(&mut stream).await else {
+                    return;
+                };
+                if hello.role != Role::Listing {
+                    return;
+                }
+                let ours = Message::Hello(Hello::new(Role::SessionHost));
+                if write_message(&mut stream, &ours).await.is_ok() {
+                    let _ = write_message(&mut stream, &Message::SessionInfo(info)).await;
+                }
+            }
+        }
+    }
 }

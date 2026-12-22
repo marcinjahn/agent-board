@@ -11,7 +11,8 @@ use std::time::Duration;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use super::{Desktop, PATIENCE, path_arg, wait_until};
+use super::linked::{LAUNCH_SIZE, command_on_board};
+use super::{Desktop, PATIENCE, Running, Terminal, path_arg, wait_until};
 use crate::common::Board;
 
 pub const SECOND_OUTPUT: &str = "DP-3";
@@ -149,6 +150,21 @@ impl Starting {
     /// The record of the sizes the stand-in of [`Starting::ask_before_registering`] was told.
     pub fn sizes_record(&self) -> PathBuf {
         self.reports.path().join("sizes")
+    }
+
+    /// Launches a session `name` in `directory` from a terminal of its own, as the user does at
+    /// the desk, without the board server starting it.
+    pub fn launch_at_desk(&self, name: &str, directory: &Path) -> (Terminal, Running) {
+        let terminal = Terminal::new(LAUNCH_SIZE);
+        let mut command = command_on_board(
+            &self.desktop.sandbox,
+            &self.board,
+            &terminal,
+            vec!["launch", "--name", name, "--host", "--"],
+        );
+        command.current_dir(directory);
+        let launcher = Running::spawn(command);
+        (terminal, launcher)
     }
 
     /// Posts a start and returns the reply. Whatever the start asked of the window manager, it

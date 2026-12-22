@@ -133,7 +133,9 @@ impl ControlView {
         Self::try_connect_at(port, path, &host, Some(&format!("http://{host}")))
     }
 
-    fn try_connect_at(
+    /// Like [`try_connect_path`](Self::try_connect_path), with chosen `Host` and `Origin` headers
+    /// as [`connect_as`](Self::connect_as) takes them.
+    pub fn try_connect_at(
         port: u16,
         path: &str,
         host: &str,
