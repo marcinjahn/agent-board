@@ -25,30 +25,39 @@ program's one `--settings`.
 
 - `board-core`: `session_event.rs` is the event as posted, which only ever gains fields;
   `derived_state.rs` holds the rules that turn a session's events into the derived state and "now",
-  without I/O.
+  `pull_request.rs` the address of a pull request, and `automatic_pr.rs` the `pr` items the server
+  makes from events, all without I/O.
 - `board-cli`: `hook_set.rs` (the entries and the setting `SESSION_BOARD_HOOK_SET`),
   `claude_settings.rs` (merging with the user's `--settings`), `env_file.rs` (the board's environment
-  file), `commands/session_host/program.rs` (what `launch` gives the program), `hook_event.rs`
-  (reducing a hook's input) and `commands/event.rs` (the `event` hook, which prints nothing, never
-  starts the server and always exits successfully).
+  file), `pr_commands.rs` (the setting `SESSION_BOARD_PR_COMMANDS`),
+  `commands/session_host/program.rs` (what `launch` gives the program), `hook_event.rs`
+  (reducing a hook's input), `pull_request_call.rs` (the pull request taken from a `Bash` call) and
+  `commands/event.rs` (the `event` hook, which prints nothing, never starts the server and always
+  exits successfully).
 - `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments and capability names to the
   program.
-- `board-server`: `handlers/events.rs` takes an event, and `activity.rs` keeps each session's
-  activity in memory.
+- `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
+  activity in memory, `github.rs` runs `gh`, and `pull_request_refresh.rs` is the background task
+  that keeps `prState` and `checks` of open `pr` items current.
 
 Only reduced events leave the session: of the free text in a hook's input, `hook_event.rs` takes the
-description of a `Bash` or `Agent` call and the subject of a created task, each as one short line.
-Never add a prompt, a command, other tool input, tool output or an answer. The description and the
-subject are not stored or logged.
+description of a `Bash` or `Agent` call and the subject of a created task, each as one short line,
+and of a `Bash` call's command and output only the address of a pull request it opened or found
+open. Never add a prompt, a command, other tool input, other tool output or an answer. The
+description and the subject are not stored or logged, and the event log never holds the address.
 
 Lock order: the lock of the activities (`activity.rs`) is never held across an await and never takes
 the board-write lock, so it may be taken while the board-write lock is held, never the other way
 round.
 
+The pull request refresh holds the board-write lock to list the pull requests and to write each
+answer, never while `gh` runs or across a spawn, so it looks each item up again before writing.
+
 `CLAUDE_SESSION_BOARD_CAPABILITIES` holds the capability names of a session, separated by commas.
 Sessions keep the names they were launched with while the binary changes under them, so a name's
 meaning never changes and names are only added. `events` means the session has a hook set, whole or
-without calls.
+without calls; `pr-commands` that its hook set reports the commands of `SESSION_BOARD_PR_COMMANDS`
+too.
 
 A test that launches a session has the hook set off (`SESSION_BOARD_HOOK_SET=none`, which `Sandbox`
 in `crates/board-cli/tests/pty/mod.rs` writes) unless it needs it.
@@ -222,6 +231,11 @@ package, no `npm install`); CI runs it in the `page` job.
   started, the `Host` and origin checks); both share `pty/asking.rs`, a started session whose program
   asks before it reports itself. The umbriel client and the placement are in `crates/board-desktop`,
   whose `test-support` feature exports the umbriel stub.
+- Tests never reach the real `gh`: a board server reads the pull requests on its boards with it,
+  and test boards hold pull request addresses. `Harness` gives the server a `gh` that does not exist
+  (`Harness::with_pull_request_refresh` takes a stand-in), and every process of a test that is or
+  may start a server has a stand-in first on its `PATH` (`write_failing_gh` of
+  `crates/board-cli/tests/common/`) or a `PATH` without any `gh`.
 - A public address a test listens on comes from a documentation range (`203.0.113.x`,
   `2001:db8::`).
 - The name check runs whenever the machine has a local name, which the binary takes from the kernel
@@ -249,9 +263,10 @@ package, no `npm install`); CI runs it in the `page` job.
   the support in `crates/board-cli/tests/pty/`. They give the control sockets a temporary runtime
   directory through `SESSION_BOARD_RUNTIME_DIR` (keep it short: a socket path is limited to 107
   bytes), never the real `$XDG_RUNTIME_DIR`. Never run real `claude`, `claude-cage` or `podman`
-  through the session host: a test's `PATH` holds refusing stand-ins of those three names (they only
-  record that they ran and exit 99), followed by the system directories, where a real `podman` may
-  be. A test that needs `podman` replaces the stand-in with `Sandbox::stand_in`.
+  through the session host: a test's `PATH` holds refusing stand-ins of those three names and of
+  `gh` (they only record that they ran and exit 99), followed by the system directories, where a
+  real `podman` and `gh` may be. A test that needs `podman` replaces the stand-in with
+  `Sandbox::stand_in`.
 - The `kill` tests are in `crates/board-cli/tests/kill.rs`, `kill_outcomes.rs` and `kill_cage.rs`.
   Tests shorten the grace period only by calling `end_session` with short `EndTimings`; there is no
   setting, option or environment variable for the timings, so the command runs with the real ones.

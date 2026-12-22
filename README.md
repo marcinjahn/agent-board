@@ -74,6 +74,11 @@ On the host:
 - `jj`, for the update procedure below.
 - Python 3, only for the tests of skills that use the Python fixture (`deploy-watch`).
 - Node, only for the page's test (`tests/page/`). It needs no package and no `npm install`.
+- `gh`, optional, for the state and checks of the pull requests on the board (see [State and
+  checks](#state-and-checks)). The board server runs it, so it has to be on the server's `PATH` and
+  logged in (`gh auth login`) as the user the server runs as. The service's `PATH` is the user
+  manager's, which may differ from your shell's; a `PATH=` line with the whole value in the
+  environment file (see [The board service](#the-board-service)) sets another.
 
 ## Building
 
@@ -427,6 +432,78 @@ The Decisions view has three copy controls, which work over plain HTTP too:
 Pull requests that are merged, closed, done or dropped are under "Merged and closed", which is
 collapsed until you open it.
 
+### Pull requests that list themselves
+
+A session with the hook set (see [What a launched session
+reports](#what-a-launched-session-reports)) need not put its pull requests on the board. When its
+`gh pr create` opens one, or fails because the branch has one already, the board server adds it as a
+`pr` item, unless the board has a `pr` item of that pull request already, open or closed. When the
+session writes a `pr` item of its own for the same pull request, that one takes the place of the one
+the server added; what the session writes to the server's item (a note, an order, a title) stays on
+it.
+
+Not seen, and so not listed:
+
+- a call run in the background;
+- a subagent's call in a session that has no board tab yet;
+- `gh api`, other tools than `Bash`, and commands that neither are `gh pr create` nor are named by
+  the setting below (a script that runs `gh pr create` itself is such a command);
+- anything on another host than `github.com`;
+- a call that ends while the board server is not running.
+
+A session lists such a pull request itself. A pull request that is reopened after its item was
+closed stays closed on the board until the item is opened again. The page has no control for that:
+ask the session to set the item's `status` back to `open`.
+
+#### Pull requests opened by another command
+
+`SESSION_BOARD_PR_COMMANDS` in the board's environment file
+(`~/.config/session-board/session-board.env`, under `$XDG_CONFIG_HOME` when it is set) names further
+commands that open pull requests. It is empty by default, and `install` does not add it to the file.
+For a script called `create-pr` that is run by its name:
+
+```sh
+SESSION_BOARD_PR_COMMANDS=Bash(create-pr *)
+```
+
+The value is a list of patterns separated by commas, spaces around them ignored. Each has the form
+`Bash(<command> *)`: `<command>` is one or more words without `(`, `)`, `,`, `*` or control
+characters, with no space around it inside the parentheses, and it may start with `*/`, which stands
+for any path: `Bash(*/create-pr *)`. A list element may not be empty, so there is no trailing comma.
+
+The launcher reads the file at each launch, so the setting applies to the sessions launched after it
+is set, with no restart. Claude Code decides which calls a pattern matches, so a way of running the
+script (by name, by a path, through `bash`) may need a pattern of its own. The script has to print
+the pull request's address on its standard output. A failed call counts only when its error says
+`a pull request for branch ... already exists` and gives the address after that.
+
+To see that it works, launch a new session and have it open a pull request with the script: the pull
+request appears on the board although the session did not add it. In that session,
+`$CLAUDE_SESSION_BOARD_CAPABILITIES` is `events,pr-commands`.
+
+A value of another form never stops a launch: the session gets its hook set without the further
+commands, and one line on standard error says why before it starts: `launch: no further pull request
+commands for this session: <reason>`. With `SESSION_BOARD_HOOK_SET=none` the setting does nothing;
+with `without-calls` it works.
+
+#### State and checks
+
+The board server keeps the state and the checks of the open `pr` items current, those a session
+added itself included, on every running session that has the hook set. It asks GitHub through `gh`
+(see [Prerequisites](#prerequisites)), at most 4 pull requests at a time, and again one minute after
+it has asked about all of them; a pull request it has just added is asked about without that wait.
+It does not ask about closed items, or about the pull requests of sessions that have ended or have
+no hook set.
+
+A merged pull request's item is closed as done, one closed without a merge as dropped, and an item
+with no note gets one that says which.
+
+The page says "Unknown" for a pull request whose state nobody has told the board: one that was not
+read yet, or that cannot be read (no `gh`, no login, no access to the repository, no answer within
+10 seconds). When a read fails, a state and checks that the server read earlier are removed, and
+ones that the session wrote and the server never replaced stay. The server's log gets one line for a
+pull request when reading it starts to fail.
+
 ## Sessions you can leave and rejoin
 
 `session-board launch` starts Claude Code in the terminal you are in, as a session you can leave and
@@ -603,7 +680,10 @@ session reports](#what-a-launched-session-reports)), which it does unless that i
 could not be set up. Such a session is told that the board tracks its state and activity by itself,
 so it must not create its tab and must not set `title`, `goal`, `state` or `now`. Its tab is there
 because the session is linked, and it is titled by your `/rename` name or Claude Code's own title (see
-[Session titles](#session-titles)). A session without the hook set is told to:
+[Session titles](#session-titles)). It is also told that the board tracks its pull requests (see
+[Pull requests that list themselves](#pull-requests-that-list-themselves)) and, unless
+`SESSION_BOARD_PR_COMMANDS` names further commands, to list one opened another way than with
+`gh pr create`. A session without the hook set is told to:
 
 - create its tab at its first task, before other work, with `sb session` (title, goal, state
   `working` and what it is doing now), without mentioning it to you;
@@ -612,9 +692,10 @@ because the session is linked, and it is titled by your `/rename` name or Claude
 
 Every launched session is also told to:
 
-- load the `board` skill when you come to owe it something (a decision, an action only you can do, a
-  pull request to merge), which adds the item and keeps a watcher for your answer on the page, so the
-  watcher runs only while the board has open action or decision items;
+- load the `board` skill when you come to owe it something (a decision, an action only you can do
+  and, without the hook set, a pull request to merge), which adds the item and keeps a watcher for
+  your answer on the page, so the watcher runs only while the board has open action or decision
+  items;
 - never let a subagent write to the board: only the main session does, forks included;
 - never put secrets on the board, which has no authentication.
 
@@ -672,7 +753,9 @@ until you end it and launch it again.
 The reports come from Claude Code hooks that the launcher gives the session in a `--settings`
 argument (the hook set), not from `~/.claude/settings.json`. Each hook runs `session-board event
 <name>`, which reduces the hook's input to a session event (see [Security](#security) for what that
-holds) and posts it to the board server. The hooks run in the background and print nothing; the one
+holds) and posts it to the board server. For each command of
+[`SESSION_BOARD_PR_COMMANDS`](#pull-requests-opened-by-another-command) the hook set has two further
+entries. The hooks run in the background and print nothing; the one
 Claude Code waits for, at an interrupt, gives up within a second. Like the registration report, they
 never start the board server and never fail the session, so what happens while the server is not
 running is not reported later.
@@ -723,7 +806,7 @@ hook set:
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `whole`         | The default, also when the setting is unset or empty or there is no file.                                                                                                        |
 | `without-calls` | No hook before each `Bash` and `Agent` call. "Now" then comes only from tasks, and a permission prompt is seen to end only at a question, a plan, a task or the end of the turn. |
-| `none`          | No hook set: your arguments are passed exactly as you gave them, and the session is told to keep its tab itself.                                                                 |
+| `none`          | No hook set: your arguments are passed exactly as you gave them, the session is told to keep its tab itself, and no pull request lists itself.                                  |
 
 The launcher reads the file at each launch (the variable in its own environment is not looked at), so
 a change applies to the sessions launched from then on, with no restart. `install` never changes an
@@ -1440,8 +1523,8 @@ node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js t
 
 Every Rust test runs its own server on a free port with a temporary state directory and home, so none
 touches a running board. No test runs the real `systemctl`; they use a stand-in service named
-`board-test.service`. No test opens a window or reaches a window manager or the user manager: the
-tests of starting a session run the board server on a stand-in desktop.
+`board-test.service`. No test runs the real `gh`. No test opens a window or reaches a window manager
+or the user manager: the tests of starting a session run the board server on a stand-in desktop.
 
 The Node tests run the page's terminal queue (against the vendored xterm.js), its terminal size rules,
 its layout rules, its rule for following a moved session, its rule for a starting session, its rules
@@ -1479,6 +1562,13 @@ with the `sid`, though a connection to the terminal that is already open stays o
 from a desk terminal becomes reachable by name. Like everything on the board, they need no
 authentication.
 
+The board server starts `gh`, when it is installed, with the login of the user it runs as, and so
+reaches GitHub with that user's access. It only reads (`gh pr view`, for the state, draft, review
+decision and checks of a pull request). Which pull requests it reads follows from the board's open
+`pr` items, so whoever can reach the board can add one and read on the page the state and checks of
+any pull request your login can see, in private repositories too. The server's log names the
+address of a pull request that cannot be read, never what `gh` printed.
+
 They can see what each launched session is doing: its state, and the description of its latest
 `Bash` or `Agent` call or the subject of its latest task, which are Claude's own words and can
 mention anything it works on.
@@ -1487,12 +1577,14 @@ That comes from session events (see [What a launched session
 reports](#what-a-launched-session-reports)), posted to `POST /api/sessions/<sid>/events`. An event
 holds only the session's name, the hook event's name and time and, where they apply, the subagent's
 id, the tool's name, whether a prompt is the report of a background task, whether a background task
-still runs, how the session started, and the description or the subject as one line of at most 200
-characters. Prompts, commands and other tool input, tool output, your answers, Claude's messages and
-file contents are never sent. The turn, the open dialogs and "now" are kept in memory. The board file
+still runs, how the session started, the description or the subject as one line of at most 200
+characters, and the address of a pull request (its URL, repository and number) that a `gh pr create`
+call, or a call of a command in `SESSION_BOARD_PR_COMMANDS`, opened or found open. Prompts, commands
+and other tool input, the rest of a tool's output, your answers, Claude's messages and file contents
+are never sent. The turn, the open dialogs and "now" are kept in memory. The board file
 stores the derived state only (the state, its reason, when it began and when the turn started). The
 event log records each event taken as a `session_event` with the `session`, the `hook_event` and,
-when there is one, the `tool`, never the description or the subject. These entries are frequent, so
+when there is one, the `tool`, never the description, the subject or the address. These entries are frequent, so
 the log moves to `events.jsonl.1` sooner and the statistics reach less far back. An event is accepted
 only for a session that is linked, under the name in its link, and with no authentication, like
 everything else: whoever can reach the board can post one and change what is shown.
