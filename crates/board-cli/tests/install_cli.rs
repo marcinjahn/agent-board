@@ -26,7 +26,10 @@ fn a_cage_is_refused_and_nothing_is_written() {
         .env_clear()
         .env("AGENT_CAGE", "1")
         .env("HOME", home.path())
+        .env("SESSION_BOARD_STATE", home.path().join("state"))
         .env("SESSION_BOARD_PORT", free_port().to_string())
+        .env("SESSION_BOARD_RUNTIME_DIR", home.path().join("run"))
+        .env("SESSION_BOARD_PROJECTS_DIR", home.path().join("projects"))
         .output()
         .expect("the binary runs");
 

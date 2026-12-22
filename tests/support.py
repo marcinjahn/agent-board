@@ -46,10 +46,12 @@ class BoardTestCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.programs, ignore_errors=True)
         self._write_failing_gh()
         self.env = {
-            **os.environ,
             "PATH": os.pathsep.join([str(self.programs), os.environ.get("PATH", os.defpath)]),
+            "HOME": str(self.state / "home"),
             "SESSION_BOARD_STATE": str(self.state),
             "SESSION_BOARD_PORT": str(self.port),
+            "SESSION_BOARD_RUNTIME_DIR": str(self.state / "run"),
+            "SESSION_BOARD_PROJECTS_DIR": str(self.state / "home" / ".claude" / "projects"),
             "SESSION_BOARD_DEPLOY_OWNERS": DEPLOY_OWNER,
             "SESSION_BOARD_REDELIVER_AFTER_SECONDS": "1",
             # The tests may run under a Claude Code, which is not the Claude Code of their sessions.

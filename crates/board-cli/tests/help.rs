@@ -1,6 +1,5 @@
 //! What `session-board` prints for `--help`, and how it reports a mistake in a launcher command.
-//! Nothing here starts a session or a server, and the binary gets neither a terminal nor a
-//! runtime directory.
+//! Nothing here starts a session or a server, and the binary gets no terminal.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -19,6 +18,8 @@ fn session_board(args: &[&str], in_cage: bool) -> Output {
         .env("HOME", home.path())
         .env("SESSION_BOARD_STATE", home.path().join("state"))
         .env("SESSION_BOARD_PORT", "47001")
+        .env("SESSION_BOARD_RUNTIME_DIR", home.path().join("run"))
+        .env("SESSION_BOARD_PROJECTS_DIR", home.path().join("projects"))
         .stdin(Stdio::null());
     if in_cage {
         command.env("AGENT_CAGE", "1");

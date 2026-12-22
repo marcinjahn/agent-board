@@ -40,6 +40,8 @@ fn command(state: &Path, port: u16, home: &Path) -> Command {
         .env("PATH", home.join("no-programs"))
         .env("SESSION_BOARD_STATE", state)
         .env("SESSION_BOARD_PORT", port.to_string())
+        .env("SESSION_BOARD_RUNTIME_DIR", home.join("run"))
+        .env("SESSION_BOARD_PROJECTS_DIR", home.join(".claude/projects"))
         .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

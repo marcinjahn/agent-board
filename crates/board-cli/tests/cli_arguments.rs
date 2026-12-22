@@ -27,9 +27,12 @@ fn session_board(args: &[&str], port: &str) -> Output {
     let home = TempDir::new().expect("a temporary directory");
     Command::new(assert_cmd::cargo::cargo_bin!("session-board"))
         .args(args)
+        .env_clear()
         .env("HOME", home.path())
         .env("SESSION_BOARD_STATE", home.path().join("state"))
         .env("SESSION_BOARD_PORT", port)
+        .env("SESSION_BOARD_RUNTIME_DIR", home.path().join("run"))
+        .env("SESSION_BOARD_PROJECTS_DIR", home.path().join("projects"))
         .output()
         .expect("the binary runs")
 }

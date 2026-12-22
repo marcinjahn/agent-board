@@ -221,9 +221,10 @@ impl Desktop {
     /// A desktop with one output, [`FIRST_OUTPUT`], which has the focus and shows its only
     /// workspace, `ws-1`, empty; nothing is held and nothing fails. The user manager's
     /// environment is `PATH` (the stand-in directory), `WAYLAND_DISPLAY`, `UMBRIEL_SOCKET` (a
-    /// path in the fixture's directory, never a real socket), `HOME` and
-    /// `SESSION_BOARD_RUNTIME_DIR` of the sandbox, and the sandbox's `SESSION_BOARD_STATE` and
-    /// unused `SESSION_BOARD_PORT`, so nothing a started session runs reaches a board in use.
+    /// path in the fixture's directory, never a real socket), `HOME`,
+    /// `SESSION_BOARD_RUNTIME_DIR` and `SESSION_BOARD_PROJECTS_DIR` of the sandbox, and the
+    /// sandbox's `SESSION_BOARD_STATE` and unused `SESSION_BOARD_PORT`, so nothing a started
+    /// session runs reaches a board in use.
     pub fn new() -> Self {
         let mut model = Model::default();
         model.add_output(FIRST_OUTPUT);
@@ -1266,6 +1267,10 @@ fn default_environment(sandbox: &Sandbox, files: &Path) -> Vec<(String, String)>
         ),
         ("SESSION_BOARD_STATE", sandbox_value("SESSION_BOARD_STATE")),
         ("SESSION_BOARD_PORT", sandbox_value("SESSION_BOARD_PORT")),
+        (
+            "SESSION_BOARD_PROJECTS_DIR",
+            sandbox_value("SESSION_BOARD_PROJECTS_DIR"),
+        ),
     ]
     .into_iter()
     .map(|(name, value)| (name.to_owned(), value))

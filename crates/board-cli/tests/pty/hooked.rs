@@ -18,10 +18,11 @@ use super::{
 };
 
 /// The variables a session in a cage does not get from the launcher.
-const BOARD_VARIABLES: [&str; 3] = [
+const BOARD_VARIABLES: [&str; 4] = [
     "SESSION_BOARD_PORT",
     "SESSION_BOARD_STATE",
     "SESSION_BOARD_RUNTIME_DIR",
+    "SESSION_BOARD_PROJECTS_DIR",
 ];
 
 /// The shell function both stand-ins run their hooks with: the commands of one order in turn,

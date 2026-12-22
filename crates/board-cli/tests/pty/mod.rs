@@ -478,6 +478,10 @@ impl Sandbox {
             ("SESSION_BOARD_STATE", self.state.path().into()),
             ("SESSION_BOARD_PORT", self.port.to_string().into()),
             ("SESSION_BOARD_RUNTIME_DIR", self.runtime.path().into()),
+            (
+                "SESSION_BOARD_PROJECTS_DIR",
+                self.home.path().join(".claude/projects").into(),
+            ),
             ("TERM", "xterm-256color".into()),
         ]
         .into_iter()

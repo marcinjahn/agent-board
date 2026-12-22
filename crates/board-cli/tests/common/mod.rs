@@ -120,6 +120,8 @@ pub struct Board {
     checkout: TempDir,
     state: TempDir,
     home: TempDir,
+    /// Under the system's temporary directory, which keeps socket paths short.
+    runtime: TempDir,
     stand_in: StandIn,
     /// Holds the `gh` stand-in alone: `tools` is not on every board's `PATH`.
     github: TempDir,
@@ -194,6 +196,7 @@ impl Board {
             checkout,
             state,
             home: temp_dir(),
+            runtime: TempDir::new().expect("a runtime directory"),
             stand_in,
             github,
             port: free_port(),
@@ -313,6 +316,11 @@ impl Board {
             .env("HOME", self.home())
             .env("SESSION_BOARD_STATE", self.state())
             .env("SESSION_BOARD_PORT", self.port.to_string())
+            .env("SESSION_BOARD_RUNTIME_DIR", self.runtime.path())
+            .env(
+                "SESSION_BOARD_PROJECTS_DIR",
+                self.home().join(".claude/projects"),
+            )
             .env("SESSION_BOARD_LIFELINE", "off")
             .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0");
         if self.runner == Runner::Service {
