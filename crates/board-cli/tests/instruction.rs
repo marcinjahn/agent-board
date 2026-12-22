@@ -47,13 +47,22 @@ const INSTRUCTION: &str = r#"Session board: the user keeps a board for every Cla
 - Only this main session writes to the board. Subagents, forks included, never write to it.
 - The board has no authentication: never put secrets, tokens or passwords on it."#;
 
+/// [`INSTRUCTION`] as a session with the capability `events` is given it.
+const EVENTS_INSTRUCTION: &str = r"Session board: the user keeps a board for every Claude Code session they run, a local web page showing what each session is doing and what the user owes it. This session's id is `{sid}`; the board helper is `{sb}` (`sb` below). The `board` skill is the full guide.
+
+The board tracks this session's state and activity by itself: do not create its tab and do not set `title`, `goal`, `state` or `now`.
+- When the user owes this session something (a decision, an action only they can do, a PR to merge), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.
+- Only this main session writes to the board. Subagents, forks included, never write to it.
+- The board has no authentication: never put secrets, tokens or passwords on it.";
+const CAPABILITIES: &str = "CLAUDE_SESSION_BOARD_CAPABILITIES";
+
 fn input(source: &str) -> String {
     json!({"session_id": SID, "source": source, "cwd": "/tmp/x", "hook_event_name": "SessionStart"})
         .to_string()
 }
 
-fn expected_context(board: &Board) -> String {
-    INSTRUCTION
+fn expected_context(board: &Board, instruction: &str) -> String {
+    instruction
         .replace("{sid}", SID)
         .replace("{sb}", &board.entry().display().to_string())
 }
@@ -121,6 +130,10 @@ fn with(
 }
 
 fn assert_instructed(board: &Board, output: &Output) {
+    assert_instructed_with(board, output, INSTRUCTION);
+}
+
+fn assert_instructed_with(board: &Board, output: &Output, instruction: &str) {
     assert!(output.success(), "{output:?}");
     assert_eq!(output.stderr, "");
     assert!(output.stdout.ends_with("}\n"), "{:?}", output.stdout);
@@ -129,7 +142,7 @@ fn assert_instructed(board: &Board, output: &Output) {
         printed,
         json!({"hookSpecificOutput": {
             "hookEventName": "SessionStart",
-            "additionalContext": expected_context(board),
+            "additionalContext": expected_context(board, instruction),
         }})
     );
 }
@@ -344,5 +357,82 @@ fn a_run_of_an_unknown_kind_in_a_launched_session_is_given_the_instruction() {
         );
 
         assert_instructed(&board, &output);
+    }
+}
+
+#[test]
+fn a_session_without_a_capability_that_matters_is_given_the_whole_instruction() {
+    let board = Board::without_service();
+    let claudes = Claudes::new();
+
+    for names in [
+        "",
+        " ",
+        ",",
+        "unknown",
+        "unknown,other",
+        "EVENTS",
+        "events2",
+    ] {
+        for env in [&[][..], &IN_A_CAGE] {
+            let output = launched(
+                &board,
+                &claudes,
+                &input("startup"),
+                &with(env, (CAPABILITIES, names)),
+            );
+
+            assert_instructed(&board, &output);
+        }
+    }
+}
+
+#[test]
+fn a_session_with_the_events_capability_is_not_asked_to_keep_its_tab() {
+    let board = Board::without_service();
+    let claudes = Claudes::new();
+
+    for names in [
+        "events",
+        "events,unknown",
+        "unknown,events",
+        " events , unknown ",
+        " unknown , events ",
+    ] {
+        for env in [&[][..], &IN_A_CAGE] {
+            let output = launched(
+                &board,
+                &claudes,
+                &input("startup"),
+                &with(env, (CAPABILITIES, names)),
+            );
+
+            assert_instructed_with(&board, &output, EVENTS_INSTRUCTION);
+        }
+    }
+}
+
+#[test]
+fn capabilities_give_nothing_to_a_run_that_gets_no_instruction() {
+    let board = Board::without_service();
+    let claudes = Claudes::new();
+    let events = (CAPABILITIES, "events");
+
+    let headless = launched(&board, &claudes, &input("startup"), &[events, HEADLESS]);
+    let foreign_marker = instruction_under(
+        &board,
+        &[&claudes.plain],
+        &input("startup"),
+        &[events, (PROGRAM_PID, "4242")],
+    );
+    let nested = instruction_under(
+        &board,
+        &[&claudes.launched, &claudes.plain],
+        &input("startup"),
+        &[events],
+    );
+
+    for output in [headless, foreign_marker, nested] {
+        assert_eq!(output, Output::of(0, ""));
     }
 }

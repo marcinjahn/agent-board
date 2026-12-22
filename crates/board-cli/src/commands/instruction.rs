@@ -3,26 +3,68 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use board_session_host::pty::PROGRAM_PID_VARIABLE;
+use board_session_host::pty::{CAPABILITIES_VARIABLE, PROGRAM_PID_VARIABLE};
 use serde_json::json;
 
 use crate::checkout::Checkout;
 use crate::hook_input::read_valid_session_id;
+use crate::hook_set::EVENTS_CAPABILITY;
 use crate::liveness;
 
-/// The note every launched session gets, with `{sid}` standing for the session's id and `{sb}` for
-/// the launcher's path.
-const INSTRUCTION: &str = r#"Session board: the user keeps a board for every Claude Code session they run, a local web page showing what each session is doing and what the user owes it. This session's id is `{sid}`; the board helper is `{sb}` (`sb` below). The `board` skill is the full guide.
+/// The first paragraph of the board instruction. In it and in the lines below it, `{sid}` stands
+/// for the session's id and `{sb}` for the launcher's path.
+const OPENING: &str = r"Session board: the user keeps a board for every Claude Code session they run, a local web page showing what each session is doing and what the user owes it. This session's id is `{sid}`; the board helper is `{sb}` (`sb` below). The `board` skill is the full guide.";
 
-- At this session's first task, before other work, create its tab with `sb session {sid}`: a JSON object on stdin, in a quoted heredoc, with `title` (short name of the work), `goal` (one sentence: what this session delivers), `state` (`working`) and `now` (what it is doing right now, one short line). Example:
+const CREATE_THE_TAB: &str = r#"- At this session's first task, before other work, create its tab with `sb session {sid}`: a JSON object on stdin, in a quoted heredoc, with `title` (short name of the work), `goal` (one sentence: what this session delivers), `state` (`working`) and `now` (what it is doing right now, one short line). Example:
   {sb} session {sid} <<'JSON'
   {"title": "...", "goal": "...", "state": "working", "now": "..."}
   JSON
-  No need to mention this to the user.
-- Keep `now` current at each new stage of work. Set `state` to `waiting_for_you` while blocked on the user, and to `done` (with `now` as a one-line outcome) when the work is finished; a new task sets it back to `working`.
-- When the user owes this session something (a decision, an action only they can do, a PR to merge), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.
-- Only this main session writes to the board. Subagents, forks included, never write to it.
-- The board has no authentication: never put secrets, tokens or passwords on it."#;
+  No need to mention this to the user."#;
+
+const KEEP_THE_TAB_CURRENT: &str = "- Keep `now` current at each new stage of work. Set `state` to `waiting_for_you` while blocked on the user, and to `done` (with `now` as a one-line outcome) when the work is finished; a new task sets it back to `working`.";
+
+const TRACKED_BY_THE_BOARD: &str = "The board tracks this session's state and activity by itself: do not create its tab and do not set `title`, `goal`, `state` or `now`.";
+
+const WHEN_THE_USER_OWES: &str = "- When the user owes this session something (a decision, an action only they can do, a PR to merge), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.";
+
+const ONLY_THE_MAIN_SESSION: &str =
+    "- Only this main session writes to the board. Subagents, forks included, never write to it.";
+
+const NO_SECRETS: &str =
+    "- The board has no authentication: never put secrets, tokens or passwords on it.";
+
+/// The lines below the opening paragraph for a session without capabilities, in order.
+const LINES: [&str; 5] = [
+    CREATE_THE_TAB,
+    KEEP_THE_TAB_CURRENT,
+    WHEN_THE_USER_OWES,
+    ONLY_THE_MAIN_SESSION,
+    NO_SECRETS,
+];
+
+/// A change a capability makes to the lines: `line` gives way to the lines of `with`, none of
+/// which drops it and several of which add to it.
+struct Change {
+    line: &'static str,
+    with: &'static [&'static str],
+}
+
+/// What each capability that matters to the instruction changes in it. The changes are applied in
+/// this order, whatever the order of the session's names, so a later one sees what an earlier one
+/// left.
+const CHANGES: [(&str, &[Change]); 1] = [(
+    EVENTS_CAPABILITY,
+    &[
+        Change {
+            line: CREATE_THE_TAB,
+            with: &[TRACKED_BY_THE_BOARD],
+        },
+        Change {
+            line: KEEP_THE_TAB_CURRENT,
+            with: &[],
+        },
+    ],
+)];
 
 /// The environment variable in which Claude Code names how it was started.
 const ENTRYPOINT_VAR: &str = "CLAUDE_CODE_ENTRYPOINT";
@@ -39,7 +81,8 @@ const HEADLESS_ENTRYPOINT: &str = "sdk-cli";
 pub fn run() -> ExitCode {
     let entrypoint = std::env::var(ENTRYPOINT_VAR).ok();
     let program_pid = std::env::var(PROGRAM_PID_VARIABLE).ok();
-    if let Some(output) = output(entrypoint.as_deref(), program_pid.as_deref()) {
+    let capabilities = std::env::var(CAPABILITIES_VARIABLE).unwrap_or_default();
+    if let Some(output) = output(entrypoint.as_deref(), program_pid.as_deref(), &capabilities) {
         // A closed standard output leaves the session without the note, nothing more.
         let _ = io::stdout().lock().write_all(output.as_bytes());
     }
@@ -47,8 +90,13 @@ pub fn run() -> ExitCode {
 }
 
 /// The steps of [`run`] for a run started as `entrypoint`, given `program_pid` as the program of a
-/// session host, each of which gives up silently by returning `None`.
-fn output(entrypoint: Option<&str>, program_pid: Option<&str>) -> Option<String> {
+/// session host whose capability names are `capabilities`, each of which gives up silently by
+/// returning `None`.
+fn output(
+    entrypoint: Option<&str>,
+    program_pid: Option<&str>,
+    capabilities: &str,
+) -> Option<String> {
     let sid = read_valid_session_id(io::stdin().lock())?;
     if !gets_instruction(entrypoint, program_pid, liveness::session_pid_on_host) {
         return None;
@@ -59,7 +107,11 @@ fn output(entrypoint: Option<&str>, program_pid: Option<&str>) -> Option<String>
         .into_os_string()
         .into_string()
         .ok()?;
-    Some(hook_output(&filled(&sid, &launcher)))
+    Some(hook_output(&filled(
+        &composed(capabilities),
+        &sid,
+        &launcher,
+    )))
 }
 
 /// Whether a run of Claude Code started as `entrypoint` is given the instruction: only the main
@@ -78,10 +130,25 @@ fn gets_instruction(
         && liveness::own_session_pid(program_pid, session_pid).is_some()
 }
 
-/// The instruction for session `sid`, which tells it to call `launcher`. The launcher is filled
+/// The instruction, not yet filled in, for a session with the comma-separated capability names of
+/// `capabilities`. A name that changes nothing is ignored.
+fn composed(capabilities: &str) -> String {
+    let names: Vec<&str> = capabilities.split(',').map(str::trim).collect();
+    let mut lines = LINES.to_vec();
+    for (_, changes) in CHANGES.iter().filter(|(name, _)| names.contains(name)) {
+        for change in *changes {
+            if let Some(at) = lines.iter().position(|line| *line == change.line) {
+                lines.splice(at..=at, change.with.iter().copied());
+            }
+        }
+    }
+    format!("{OPENING}\n\n{}", lines.join("\n"))
+}
+
+/// `instruction` for session `sid`, which tells it to call `launcher`. The launcher is filled
 /// in last, so that nothing in it is read as a placeholder.
-fn filled(sid: &str, launcher: &str) -> String {
-    INSTRUCTION.replace("{sid}", sid).replace("{sb}", launcher)
+fn filled(instruction: &str, sid: &str, launcher: &str) -> String {
+    instruction.replace("{sid}", sid).replace("{sb}", launcher)
 }
 
 /// What the hook prints: the JSON that adds `text` to the session's context, ending with a newline.
@@ -154,7 +221,7 @@ mod tests {
 
     #[test]
     fn a_launcher_path_that_looks_like_a_placeholder_is_left_alone() {
-        let text = filled("s1", "/{sid}/bin/{sb}");
+        let text = filled(&composed(""), "s1", "/{sid}/bin/{sb}");
 
         assert!(text.contains("the board helper is `/{sid}/bin/{sb}`"));
         assert!(text.contains("\n  /{sid}/bin/{sb} session s1 <<'JSON'\n"));

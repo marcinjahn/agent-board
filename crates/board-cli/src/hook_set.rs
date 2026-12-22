@@ -16,7 +16,7 @@ use crate::env_file;
 pub const SETTING_VARIABLE: &str = "SESSION_BOARD_HOOK_SET";
 
 /// The capability a session with a hook set has.
-const EVENTS_CAPABILITY: &str = "events";
+pub(crate) const EVENTS_CAPABILITY: &str = "events";
 /// Claude Code waits for an `Interrupt` hook even when it is `async`, so it gets a short limit.
 const INTERRUPT_TIMEOUT_SECONDS: u32 = 3;
 
