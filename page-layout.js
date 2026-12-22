@@ -27,6 +27,12 @@
      collapsing address bar is not. */
   var KEYBOARD_MIN_HEIGHT = 120;
 
+  /* How long, in milliseconds, the window's width and the visible viewport's height must stay the same
+     to count as settled. It is shorter than the settleMs of terminal-size.js, so that a bar that
+     comes back when the keyboard is found closed restarts that wait, and the session is resized once
+     and not twice. */
+  var KEYBOARD_SETTLE_MS = 150;
+
   /* Scroll positions are fractional, so a box this close to an end is at that end. */
   var SCROLL_END_SLACK = 1;
 
@@ -202,6 +208,118 @@
     );
   }
 
+  function withHeight(heights, width, height) {
+    var changed = Object.assign({}, heights);
+    changed[width] = height;
+    return changed;
+  }
+
+  function withoutHeight(heights, width) {
+    var changed = Object.assign({}, heights);
+    delete changed[width];
+    return changed;
+  }
+
+  /* Whether the visible viewport is as low as with the keyboard open, going by the heights `state`
+     has for the window width. */
+  function openByHeights(state, input) {
+    var tallest = state.tallest[input.width];
+    if (finite(tallest)) {
+      return keyboardOpen({
+        finePointer: input.finePointer,
+        textFocused: input.textFocused,
+        visibleHeight: input.visibleHeight,
+        tallestHeight: tallest,
+      });
+    }
+    var lowest = state.lowest[input.width];
+    return (
+      finite(lowest) &&
+      finite(input.visibleHeight) &&
+      input.visibleHeight - lowest <= KEYBOARD_MIN_HEIGHT
+    );
+  }
+
+  /* Whether the on-screen keyboard is open, concluded from the heights of the visible viewport, as a
+     phone has no event for it. `previous` is the state this returned last, or null at the start, and
+     is not changed; `input` is {finePointer, textFocused, width, visibleHeight, settled}, `settled`
+     being that neither the window's width nor the visible viewport's height has changed for
+     KEYBOARD_SETTLE_MS.
+     In the state, `open` is the answer, and `settledOpen` and `width` are the answer and the window
+     width at the last settled moment. `tallest` has, by window width, the tallest height with the
+     keyboard closed, and `lowest` the lowest with it open, for a width seen only that way.
+     While a phone turns, the width and the height arrive separately and in either order, so a passing
+     height may belong to the other orientation: heights are recorded only when settled, and until
+     then a new width keeps the last settled answer. */
+  function nextKeyboard(previous, input) {
+    var before = previous || {
+      open: false,
+      settledOpen: false,
+      width: null,
+      tallest: {},
+      lowest: {},
+    };
+    var focused = input.finePointer !== true && input.textFocused === true;
+    if (input.settled !== true) return movingKeyboard(before, input, focused);
+    return settledKeyboard(before, input, focused);
+  }
+
+  function movingKeyboard(before, input, focused) {
+    var open = false;
+    if (focused) {
+      open =
+        input.width === before.width
+          ? before.open || openByHeights(before, input)
+          : before.settledOpen;
+    }
+    return {
+      open: open,
+      settledOpen: focused && before.settledOpen,
+      width: before.width,
+      tallest: before.tallest,
+      lowest: before.lowest,
+    };
+  }
+
+  function settledKeyboard(before, input, focused) {
+    var width = input.width;
+    var height = input.visibleHeight;
+    var tallestKnown = finite(before.tallest[width]);
+    var lowestKnown = finite(before.lowest[width]);
+    /* Without the focus this is still true at a width with only a lowest height while the keyboard
+       slides away. */
+    var low =
+      tallestKnown || lowestKnown
+        ? openByHeights(before, input)
+        : focused && before.settledOpen;
+    var tallest = before.tallest;
+    var lowest = before.lowest;
+    if (input.finePointer !== true && finite(width) && finite(height)) {
+      if (!low) {
+        tallest = withHeight(
+          tallest,
+          width,
+          tallestKnown ? Math.max(tallest[width], height) : height,
+        );
+        lowest = withoutHeight(lowest, width);
+      } else if (focused && !tallestKnown) {
+        lowest = withHeight(
+          lowest,
+          width,
+          lowestKnown ? Math.min(lowest[width], height) : height,
+        );
+      }
+    }
+    var open = focused && low;
+    return {
+      open: open,
+      settledOpen: open,
+      width: width,
+      tallest: tallest,
+      lowest: lowest,
+    };
+  }
+
   /* Which parts of the page show with a session on screen. With a fine pointer the tab strip is
      always there, there is no key row and the message box is one line that grows while focused or
      holding text; side by side the header stays full, below that width the Control view has a
@@ -344,7 +462,9 @@
     wide: wide,
     views: views,
     KEYBOARD_MIN_HEIGHT: KEYBOARD_MIN_HEIGHT,
+    KEYBOARD_SETTLE_MS: KEYBOARD_SETTLE_MS,
     keyboardOpen: keyboardOpen,
+    nextKeyboard: nextKeyboard,
     controlParts: controlParts,
     terminalFrame: terminalFrame,
     messageBoxHeight: messageBoxHeight,

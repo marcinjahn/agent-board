@@ -11,6 +11,7 @@ const TerminalSize = require(
 const {
   SIDE_BY_SIDE_COLUMNS,
   KEYBOARD_MIN_HEIGHT,
+  KEYBOARD_SETTLE_MS,
   sideBySideWidth,
   halves,
   readSplit,
@@ -22,6 +23,7 @@ const {
   wide,
   views,
   keyboardOpen,
+  nextKeyboard,
   controlParts,
   terminalFrame,
   messageBoxHeight,
@@ -979,6 +981,349 @@ test("the keyboard is not open when a height is not a finite number", function (
       false,
       "tallest " + bad,
     );
+  }
+});
+
+const UPRIGHT = { width: 390, closed: 844, open: 544 };
+const SIDEWAYS = { width: 844, closed: 390, open: 180 };
+
+function settled(width, visibleHeight, changes) {
+  return Object.assign(
+    {
+      finePointer: false,
+      textFocused: true,
+      width,
+      visibleHeight,
+      settled: true,
+    },
+    changes,
+  );
+}
+
+function moving(width, visibleHeight, changes) {
+  return settled(
+    width,
+    visibleHeight,
+    Object.assign({ settled: false }, changes),
+  );
+}
+
+const UNFOCUSED = { textFocused: false };
+
+/* Feeds [input, expected open] steps to nextKeyboard() and returns the last state. */
+function follow(state, steps) {
+  steps.forEach(function ([input, open], index) {
+    state = nextKeyboard(state, input);
+    assert.strictEqual(
+      state.open,
+      open,
+      `step ${index + 1}: ${JSON.stringify(input)}`,
+    );
+  });
+  return state;
+}
+
+function closedAt(side) {
+  return follow(null, [[settled(side.width, side.closed, UNFOCUSED), false]]);
+}
+
+function openAt(side, state) {
+  return follow(state || closedAt(side), [
+    [settled(side.width, side.closed), false],
+    [moving(side.width, side.open), true],
+    [settled(side.width, side.open), true],
+  ]);
+}
+
+/* A state with the closed height of both orientations known and the keyboard open at `side`. */
+function openWithBothKnown(side) {
+  const other = side === UPRIGHT ? SIDEWAYS : UPRIGHT;
+  return openAt(side, closedAt(other));
+}
+
+/* The steps of a turn with the keyboard open at both ends. */
+function openTurn(from, to, first) {
+  const passing =
+    first === "width"
+      ? moving(to.width, from.open)
+      : moving(from.width, to.open);
+  return [
+    [passing, true],
+    [moving(to.width, to.open), true],
+    [settled(to.width, to.open), true],
+  ];
+}
+
+const TURNS = [
+  [UPRIGHT, SIDEWAYS, "width"],
+  [UPRIGHT, SIDEWAYS, "height"],
+  [SIDEWAYS, UPRIGHT, "width"],
+  [SIDEWAYS, UPRIGHT, "height"],
+];
+
+test("the keyboard's settling is shorter than the wait before the session is resized", function () {
+  const follower = new TerminalSize.Follower({});
+  assert.strictEqual(KEYBOARD_SETTLE_MS, 150);
+  assert.ok(KEYBOARD_SETTLE_MS < follower.settleMs);
+});
+
+test("the keyboard counts as open at once, and as closed by height only when settled", function () {
+  const { width, closed, open } = UPRIGHT;
+  follow(null, [
+    [settled(width, closed, UNFOCUSED), false],
+    [settled(width, closed), false],
+    [moving(width, 700), true],
+    [moving(width, open), true],
+    [settled(width, open), true],
+    [moving(width, 700), true],
+    [moving(width, closed), true],
+    [settled(width, closed), false],
+  ]);
+});
+
+test("the keyboard counts as closed at once when no text field has the focus", function () {
+  const { width, closed, open } = UPRIGHT;
+  const state = follow(openAt(UPRIGHT), [
+    [moving(width, open, UNFOCUSED), false],
+  ]);
+  assert.strictEqual(state.settledOpen, false);
+  follow(openAt(UPRIGHT), [
+    [settled(width, open, UNFOCUSED), false],
+    [moving(width, closed, UNFOCUSED), false],
+    [settled(width, closed, UNFOCUSED), false],
+  ]);
+});
+
+test("the browser's own bar showing and hiding does not count as the keyboard", function () {
+  const { width, closed } = UPRIGHT;
+  const state = follow(null, [
+    [settled(width, closed - 56), false],
+    [moving(width, closed), false],
+    [settled(width, closed), false],
+    [moving(width, closed - 56), false],
+    [settled(width, closed - 56), false],
+  ]);
+  assert.deepStrictEqual(state.tallest, { [width]: closed });
+});
+
+test("a field focused before any settled height does not count as an open keyboard", function () {
+  const { width, open } = UPRIGHT;
+  follow(null, [
+    [moving(width, open), false],
+    [settled(width, open), false],
+  ]);
+});
+
+test("the keyboard stays open through a turn to a width not seen before", function () {
+  for (const [from, to, first] of TURNS) {
+    const state = follow(openAt(from), openTurn(from, to, first));
+    assert.deepStrictEqual(state, {
+      open: true,
+      settledOpen: true,
+      width: to.width,
+      tallest: { [from.width]: from.closed },
+      lowest: { [to.width]: to.open },
+    });
+  }
+});
+
+test("the keyboard stays open through a turn to a width seen before", function () {
+  for (const [from, to, first] of TURNS) {
+    const state = follow(openWithBothKnown(from), openTurn(from, to, first));
+    assert.deepStrictEqual(state.tallest, {
+      [from.width]: from.closed,
+      [to.width]: to.closed,
+    });
+    assert.deepStrictEqual(state.lowest, {});
+  }
+});
+
+test("the keyboard stays open when the phone is turned there and back twice", function () {
+  for (const [from, to, first] of TURNS) {
+    follow(openAt(from), [
+      ...openTurn(from, to, first),
+      ...openTurn(to, from, first),
+      ...openTurn(from, to, first),
+      ...openTurn(to, from, first),
+    ]);
+  }
+});
+
+test("a keyboard dismissed after a turn with the focus kept counts as closed once settled", function () {
+  for (const start of [openAt, openWithBothKnown]) {
+    for (const [from, to, first] of TURNS) {
+      const state = follow(start(from), [
+        ...openTurn(from, to, first),
+        [moving(to.width, to.closed), true],
+        [settled(to.width, to.closed), false],
+        [moving(to.width, to.open), true],
+        [settled(to.width, to.open), true],
+      ]);
+      assert.strictEqual(state.tallest[to.width], to.closed);
+      assert.deepStrictEqual(state.lowest, {});
+    }
+  }
+});
+
+test("a keyboard closed during a turn to a width seen before counts as closed once settled", function () {
+  for (const [from, to] of TURNS) {
+    follow(openWithBothKnown(from), [
+      [moving(to.width, from.open), true],
+      [moving(to.width, to.closed), true],
+      [settled(to.width, to.closed), false],
+    ]);
+  }
+});
+
+test("a keyboard closed during a turn to a width not seen before counts as closed after it was opened and closed again", function () {
+  for (const [from, to] of TURNS) {
+    follow(openAt(from), [
+      [moving(to.width, from.open), true],
+      [moving(to.width, to.closed), true],
+      [settled(to.width, to.closed), true],
+      [moving(to.width, to.open), true],
+      [settled(to.width, to.open), true],
+      [moving(to.width, to.closed), true],
+      [settled(to.width, to.closed), false],
+    ]);
+  }
+});
+
+test("a turn with the keyboard closed and a field focused never opens it when the width arrives first", function () {
+  for (const [from, to] of TURNS) {
+    follow(closedAt(from), [
+      [settled(from.width, from.closed), false],
+      [moving(to.width, from.closed), false],
+      [moving(to.width, to.closed), false],
+      [settled(to.width, to.closed), false],
+    ]);
+  }
+});
+
+test("a turn sideways with the keyboard closed and a field focused counts as open only while the height has arrived without the width", function () {
+  follow(closedAt(UPRIGHT), [
+    [settled(UPRIGHT.width, UPRIGHT.closed), false],
+    [moving(UPRIGHT.width, SIDEWAYS.closed), true],
+    [moving(SIDEWAYS.width, SIDEWAYS.closed), false],
+    [settled(SIDEWAYS.width, SIDEWAYS.closed), false],
+    [moving(SIDEWAYS.width, UPRIGHT.closed), false],
+    [moving(UPRIGHT.width, UPRIGHT.closed), false],
+    [settled(UPRIGHT.width, UPRIGHT.closed), false],
+  ]);
+});
+
+test("the focus leaving in the middle of a turn closes the keyboard for good", function () {
+  for (const [from, to] of TURNS) {
+    const state = follow(openAt(from), [
+      [moving(to.width, from.open), true],
+      [moving(to.width, from.open, UNFOCUSED), false],
+      [moving(to.width, to.closed), false],
+      [settled(to.width, to.closed), false],
+    ]);
+    assert.strictEqual(state.tallest[to.width], to.closed);
+  }
+});
+
+test("the keyboard counts as open again when the focus comes back before it has slid away", function () {
+  for (const [from, to, first] of TURNS) {
+    const turned = follow(openAt(from), openTurn(from, to, first));
+    for (const step of [moving, settled]) {
+      const state = follow(turned, [
+        [step(to.width, to.open, UNFOCUSED), false],
+        [settled(to.width, to.open + 120, UNFOCUSED), false],
+        [step(to.width, to.open), true],
+      ]);
+      assert.deepStrictEqual(state.lowest, { [to.width]: to.open });
+      assert.strictEqual(to.width in state.tallest, false);
+    }
+  }
+});
+
+test("without the focus, a height far above the lowest one is recorded as that of a closed keyboard", function () {
+  const { width, open } = SIDEWAYS;
+  const turned = follow(
+    openAt(UPRIGHT),
+    openTurn(UPRIGHT, SIDEWAYS, "width"),
+  );
+  const state = follow(turned, [
+    [settled(width, open + 121, UNFOCUSED), false],
+  ]);
+  assert.strictEqual(state.tallest[width], open + 121);
+  assert.deepStrictEqual(state.lowest, {});
+});
+
+test("the lowest height at a width follows the keyboard growing", function () {
+  const { width, open } = SIDEWAYS;
+  const turned = follow(
+    openAt(UPRIGHT),
+    openTurn(UPRIGHT, SIDEWAYS, "width"),
+  );
+  const state = follow(turned, [
+    [settled(width, open - 40), true],
+    [settled(width, open), true],
+  ]);
+  assert.deepStrictEqual(state.lowest, { [width]: open - 40 });
+});
+
+test("with a fine pointer the keyboard is closed and no height is recorded", function () {
+  const fine = { finePointer: true };
+  const { width, closed, open } = UPRIGHT;
+  const state = follow(null, [
+    [settled(width, closed, fine), false],
+    [moving(width, open, fine), false],
+    [settled(width, open, fine), false],
+  ]);
+  assert.deepStrictEqual(state.tallest, {});
+  assert.deepStrictEqual(state.lowest, {});
+  const before = openAt(UPRIGHT);
+  for (const step of [moving, settled]) {
+    const after = follow(before, [[step(width, 900, fine), false]]);
+    assert.strictEqual(after.settledOpen, false);
+    assert.deepStrictEqual(after.tallest, before.tallest);
+  }
+});
+
+test("a width or height that is not a finite number leaves the recorded heights alone", function () {
+  const turned = follow(
+    openAt(UPRIGHT),
+    openTurn(UPRIGHT, SIDEWAYS, "width"),
+  );
+  for (const bad of [NaN, Infinity, undefined, null, "400"]) {
+    for (const focus of [{}, UNFOCUSED]) {
+      for (const input of [
+        settled(SIDEWAYS.width, bad, focus),
+        settled(UPRIGHT.width, bad, focus),
+        settled(bad, SIDEWAYS.closed, focus),
+      ]) {
+        const state = nextKeyboard(turned, input);
+        assert.deepStrictEqual(state.tallest, turned.tallest);
+        assert.deepStrictEqual(state.lowest, turned.lowest);
+      }
+    }
+  }
+});
+
+test("the state passed for the next keyboard state is not changed", function () {
+  function freeze(state) {
+    Object.freeze(state.tallest);
+    Object.freeze(state.lowest);
+    return Object.freeze(state);
+  }
+  let state = null;
+  for (const input of [
+    settled(UPRIGHT.width, UPRIGHT.closed - 56),
+    settled(UPRIGHT.width, UPRIGHT.closed),
+    settled(UPRIGHT.width, UPRIGHT.open),
+    moving(SIDEWAYS.width, SIDEWAYS.open),
+    settled(SIDEWAYS.width, SIDEWAYS.open),
+    settled(SIDEWAYS.width, SIDEWAYS.open - 40),
+    settled(SIDEWAYS.width, SIDEWAYS.closed),
+    moving(SIDEWAYS.width, SIDEWAYS.closed, UNFOCUSED),
+  ]) {
+    const before = JSON.stringify(state);
+    const next = nextKeyboard(state, input);
+    assert.strictEqual(JSON.stringify(state), before);
+    state = freeze(next);
   }
 });
 
