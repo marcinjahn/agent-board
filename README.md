@@ -411,6 +411,20 @@ A transcript that is missing, cannot be read or has a form the board does not kn
 and the board is as before. If an update of Claude Code changes that form, titles stop following
 renames and nothing else changes. Reminders name the session by the same title.
 
+### Items on the page
+
+The Decisions view has three copy controls, which work over plain HTTP too:
+
+- An item's id, shown with a copy glyph on every item, copies the bare id, to name the item to its
+  session.
+- "Copy" on a command block (a command the session wants you to run, on an open item) copies that
+  block's text exactly.
+- "Copy for agent" on an action copies the task, with its commands, as a prompt for any agent, which
+  then marks the action done on the board.
+
+Pull requests that are merged, closed, done or dropped are under "Merged and closed", which is
+collapsed until you open it.
+
 ## Sessions you can leave and rejoin
 
 `session-board launch` starts Claude Code in the terminal you are in, as a session you can leave and
@@ -1205,6 +1219,9 @@ rm -rf ~/code-private/claude-code-board-build
 `install` again after an update that adds the board instruction hook adds it to
 `~/.claude/settings.json`.
 
+Reload board pages that are open: a page from before the update does not show what the new one does
+(command blocks, for example).
+
 ## First adoption from the Python board
 
 The first commit of this repository, `1c536224a332f317406fdcafb3bbcab0ec340701`, is the skill as it
@@ -1258,8 +1275,9 @@ touches a running board. No test runs the real `systemctl`; they use a stand-in 
 tests of starting a session run the board server on a stand-in desktop.
 
 The Node tests run the page's terminal queue (against the vendored xterm.js), its terminal size rules,
-its layout rules, its rule for following a moved session and its rule for a starting session, with
-no server and no browser; they need Node and nothing installed.
+its layout rules, its rule for following a moved session, its rule for a starting session and its
+rules on items (command blocks, what the copy controls copy, the search and the finished pull
+requests), with no server and no browser; they need Node and nothing installed.
 
 ## Security
 

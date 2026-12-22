@@ -105,6 +105,12 @@ package, no `npm install`); CI runs it in the `page` job.
   message box. It never sends anything to the terminal by itself (no Enter, message, start-form text
   or page shortcut) and never moves the focus into it: what the program asks there may be a
   folder-trust question. Only what the user types or presses on the key row reaches it.
+- `item-rules.js` (global `ItemRules`) holds the page's rules on items: which command blocks an item
+  shows, what each copy control copies and its button id (the id, a block, "Copy for agent"), what
+  the search looks through, which pull requests are finished, and the order and numbering of list
+  rows. A stored item is not taken to be well formed. The page loads it before its own script, and
+  the server sends it at `/item-rules.js` with `no-store` through `fixed_page`, like
+  `session-follow.js`. Which `commands` the server accepts is `board_core::commands`.
 - `vendor/xterm/` holds the unmodified third-party files of xterm.js, which the Control view uses.
   Never edit or reformat them (keep formatters away), and make sure their checksums, listed in
   `vendor/xterm/README.md`, still match after a commit. A new version follows the update rule in
