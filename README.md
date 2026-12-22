@@ -1022,9 +1022,10 @@ does not depend on where the divider is, and phones, tablets and narrow windows 
 - **With the keyboard:** the divider is a stop of the Tab key. While it has the focus, the left and
   right arrows move it by 16 px, with Shift by 80 px, Home and End take it to the two limits, and
   Enter resets it. A double click resets it too.
-- **The session** is not resized while you move the divider: the terminal is only scaled. Using the
-  divider counts as using the page, and the session takes the size at most once, when you let the
-  divider go (with the keys, a quarter of a second after you release the last one).
+- **The session** is not resized while you move the divider: the terminal is only scaled. Moving or
+  resetting the divider counts as using the page, a click alone does not, and the session takes the
+  size at most once, when you let the divider go (with the keys, a quarter of a second after you
+  release the last one).
 - **The split,** the Decisions half's share of the width of the two halves, is one for every session.
   A window of another width keeps the proportion, within the limits, and a limit does not change what
   is kept. Until you first move the divider, and after a reset, the Decisions half is 560 px at every

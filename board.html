@@ -3065,17 +3065,25 @@
         splitText: null, // the split of that width in the window it was chosen in, as it is stored
         reset: false, // the last step went back to no split
         storedMeanwhile: false, // another page stored a split
+        counted: false, // a step has counted as using the page
         drag: null, // the pointer that moves the divider: its id, and where and how wide it began
         keysDown: [], // the codes of the divider's keys that are held, without a drag
         endTimer: 0, // ends the adjustment made with keys, once none has been held for a while
       };
-      if (!S.terminal) return;
-      /* In this order, so that the size asked for by this use of the page waits for the end. */
-      S.terminal.size.adjustmentStarted();
-      S.terminal.size.used();
+      if (S.terminal) S.terminal.size.adjustmentStarted();
+    }
+
+    /* A step of an adjustment, unlike the press that starts a drag, is a use of the page. Only the
+       first one counts: a later one would undo a loss of the focus in the middle of the adjustment.
+       The adjustment has started by then, so the size asked for by this use waits for its end. */
+    function countAsUse() {
+      if (S.adjustment.counted) return;
+      S.adjustment.counted = true;
+      if (S.terminal) S.terminal.size.used();
     }
 
     function adjustWidth(width) {
+      countAsUse();
       var halves = PageLayout.halves(S.measures, window.innerWidth);
       S.adjustment.width = PageLayout.clampDecisions(width, halves);
       S.adjustment.splitText = PageLayout.splitText(S.adjustment.width, halves);
@@ -3084,6 +3092,7 @@
     }
 
     function resetWidth() {
+      countAsUse();
       S.adjustment.width = S.measures.column;
       S.adjustment.splitText = null;
       S.adjustment.reset = true;
