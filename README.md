@@ -482,7 +482,8 @@ the session's terminal can be opened by name; without the field (the session hos
 process id) the page waits on the form until the session registers. When a starting session
 registers, the page on its terminal opens the Control view of the new `sid` in its place, rewrites
 the address to `#<sid>/control` and hands the terminal over as it does when it follows a move, so
-the session size does not change.
+the session size does not go back to the window's in between. It changes once, to fit the Control
+view, which has the message box and, in a wide window, the Decisions view beside it.
 
 An open page follows the move. At every board poll, on load and when the address changes, a page
 whose wanted `sid` (the one in the address, or else the one on screen) is gone from the board goes to
