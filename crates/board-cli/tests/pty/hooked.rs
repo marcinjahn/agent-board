@@ -24,14 +24,31 @@ const BOARD_VARIABLES: [&str; 3] = [
     "SESSION_BOARD_RUNTIME_DIR",
 ];
 
-/// The shell function both stand-ins run their hooks with: the commands of one order, each through
-/// `sh -c` with the order's hook input. A hook has to end successfully and without a word.
+/// The shell function both stand-ins run their hooks with: the commands of one order in turn,
+/// each through `sh -c` with its own hook input. A hook has to end successfully and without a
+/// word.
 const RUN_HOOKS: &str = "\
 run_hooks() {\n\
   for command in \"$dir/$1\".*.command; do\n\
     [ -e \"$command\" ] || continue\n\
-    sh -c \"$(cat \"$command\")\" <\"$dir/$1.input\" >>\"$dir/output\" 2>&1 ||\n\
+    sh -c \"$(cat \"$command\")\" <\"${command%.command}.input\" >>\"$dir/output\" 2>&1 ||\n\
       printf 'order %s failed\\n' \"$1\" >>\"$dir/output\"\n\
+  done\n\
+}\n";
+
+/// The same with the commands of one order running side by side, as Claude Code runs the hooks of
+/// one event. Each is started as a simple command, so that no shell named `claude` stays between
+/// the program and its hook.
+const RUN_HOOKS_AT_ONCE: &str = "\
+run_hooks_at_once() {\n\
+  running=\n\
+  for command in \"$dir/$1\".*.command; do\n\
+    [ -e \"$command\" ] || continue\n\
+    sh -c \"$(cat \"$command\")\" <\"${command%.command}.input\" >>\"$dir/output\" 2>&1 &\n\
+    running=\"$running $!\"\n\
+  done\n\
+  for pid in $running; do\n\
+    wait \"$pid\" || printf 'order %s failed\\n' \"$1\" >>\"$dir/output\"\n\
   done\n\
 }\n";
 
@@ -59,13 +76,21 @@ pub fn by_agent(mut input: Value, agent_id: &str) -> Value {
     input
 }
 
-/// Who runs the hooks of an order.
+/// Who runs the hooks of an order, and how.
 #[derive(Clone, Copy)]
 enum Runner {
-    /// The session's own program.
+    /// The session's own program, one hook after the other.
     Program,
+    /// The session's own program, all hooks side by side.
+    AtOnce,
     /// A `claude` the program starts.
     Nested,
+}
+
+/// A hook command and the input it gets.
+struct Hook {
+    command: String,
+    input: Value,
 }
 
 /// A session whose program runs the hooks it was given when told to.
@@ -120,13 +145,40 @@ impl<'a> HookedSession<'a> {
 
     /// Runs the session's hooks for `input`, and returns once they have ended.
     pub fn fire(&self, input: Value) {
-        let sid = self.sid.clone();
-        self.order(Runner::Program, input, &sid);
+        self.fire_for(input, &self.sid);
+    }
+
+    /// Runs the session's hooks for `input` under the session id `sid`, as a hook does that was
+    /// started before the program changed its id.
+    pub fn fire_for(&self, input: Value, sid: &str) {
+        self.order(Runner::Program, self.hooks_for(input, sid));
+    }
+
+    /// Runs the hooks for all of `inputs` side by side, and returns once they have ended.
+    pub fn fire_at_once(&self, inputs: Vec<Value>) {
+        let hooks = inputs
+            .into_iter()
+            .flat_map(|input| self.hooks_for(input, &self.sid))
+            .collect();
+        self.order(Runner::AtOnce, hooks);
+    }
+
+    /// Runs the hooks for `input` with `register` beside them, as a session of an installed board
+    /// does when it starts. Only for a session on the host, where the command finds the board by
+    /// the variables of the program.
+    pub fn fire_with_register(&self, input: Value) {
+        let mut hooks = self.hooks_for(input.clone(), &self.sid);
+        let binary = self.world.board.checkout().join(".bin/session-board");
+        hooks.push(Hook {
+            command: format!("{} register >/dev/null 2>&1 || true", shell_quote(&binary)),
+            input: with_sid(input, &self.sid),
+        });
+        self.order(Runner::AtOnce, hooks);
     }
 
     /// Runs the same hooks for `input` as a `claude` of session `sid` that the program started.
     pub fn fire_nested(&self, input: Value, sid: &str) {
-        self.order(Runner::Nested, input, sid);
+        self.order(Runner::Nested, self.hooks_for(input, sid));
     }
 
     /// Fires the start of the session, which links it, and waits for its lifeline to hold.
@@ -151,19 +203,31 @@ impl<'a> HookedSession<'a> {
         is_live(&file).expect("the lifeline is probed")
     }
 
-    fn order(&self, runner: Runner, mut input: Value, sid: &str) {
-        let order = self.orders.get() + 1;
-        self.orders.set(order);
-        input["session_id"] = json!(sid);
+    /// The hooks that hear `input` in session `sid`.
+    fn hooks_for(&self, input: Value, sid: &str) -> Vec<Hook> {
+        let input = with_sid(input, sid);
         let commands = self.commands_for(&input);
         assert_eq!(commands.len(), 1, "one entry hears {input}");
-        let file = |suffix: &str| self.dir.path().join(format!("{order}.{suffix}"));
-        fs::write(file("input"), input.to_string()).expect("the hook input");
-        for (number, command) in commands.iter().enumerate() {
-            fs::write(file(&format!("{number}.command")), command).expect("a hook command");
+        commands
+            .into_iter()
+            .map(|command| Hook {
+                command: command.to_owned(),
+                input: input.clone(),
+            })
+            .collect()
+    }
+
+    fn order(&self, runner: Runner, hooks: Vec<Hook>) {
+        let order = self.orders.get() + 1;
+        self.orders.set(order);
+        for (number, hook) in hooks.into_iter().enumerate() {
+            let file = |suffix: &str| self.dir.path().join(format!("{order}.{number}.{suffix}"));
+            fs::write(file("input"), hook.input.to_string()).expect("the hook input");
+            fs::write(file("command"), hook.command).expect("a hook command");
         }
         let who = match runner {
             Runner::Program => "own",
+            Runner::AtOnce => "together",
             Runner::Nested => "nested",
         };
         self.terminal.write(format!("{who} {order}\r").as_bytes());
@@ -198,6 +262,11 @@ impl<'a> HookedSession<'a> {
     }
 }
 
+fn with_sid(mut input: Value, sid: &str) -> Value {
+    input["session_id"] = json!(sid);
+    input
+}
+
 /// Writes the programs of a hooked session: a `claude` that records what it was started with and
 /// then does what it is told on its standard input, the `claude` it can start itself, and a
 /// `claude-cage` that runs `claude` as agent-cage does, without the board's variables.
@@ -217,12 +286,14 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
             "#!/bin/sh\n\
              dir={quoted}\n\
              {RUN_HOOKS}\
+             {RUN_HOOKS_AT_ONCE}\
              env >\"$dir/environment\"\n\
              printf '%s\\000' \"$@\" >\"$dir/args.part\"\n\
              mv \"$dir/args.part\" \"$dir/args\"\n\
              while read -r who order; do\n\
                case $who in\n\
                  own) run_hooks \"$order\" ;;\n\
+                 together) run_hooks_at_once \"$order\" ;;\n\
                  nested) \"$dir/nested/claude\" \"$order\" ;;\n\
                  quit) exit 0 ;;\n\
                esac\n\
