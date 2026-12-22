@@ -160,6 +160,39 @@ fn options_the_page_cannot_draw_are_refused() {
 }
 
 #[test]
+fn command_blocks_read_from_stdin_are_shown_as_written() {
+    let board = Board::new();
+    ok(&board.sb(&["session", "s1", "{}"]));
+
+    let item = board.sb_with(
+        &["item", "s1", "a"],
+        r#"{"kind": "action", "commands": [
+            {"label": "On the host", "text": "cd ~/code\n\tjj git fetch\n"},
+            {"text": "echo 'zażółć'"}
+        ]}"#,
+        &[],
+    );
+    let shown = board.sb(&["show", "s1"]);
+
+    ok(&item);
+    insta::assert_snapshot!(report(&board, &shown));
+}
+
+#[test]
+fn command_blocks_that_break_the_rule_are_refused() {
+    let board = board_with_items();
+
+    let output = board.sb(&[
+        "item",
+        "s1",
+        "rotate-key",
+        r#"{"commands": [{"text": "ls\u00a0-l"}]}"#,
+    ]);
+
+    insta::assert_snapshot!(report(&board, &output));
+}
+
+#[test]
 fn done_hands_an_action_back_for_its_session_to_close() {
     let board = board_with_items();
 

@@ -145,6 +145,121 @@ async fn options_that_the_page_cannot_draw_are_refused() {
 }
 
 #[tokio::test]
+async fn command_blocks_are_stored_and_returned_character_for_character() {
+    let board = harness_with(&json!({}));
+    let commands = json!([
+        {"label": "On the host, in fish", "text": "cd ~/code\n\tjj git fetch\n"},
+        {"text": "  echo 'zażółć 🦀'  ", "other": [1]},
+    ]);
+
+    let written = board
+        .patch(
+            "/api/sessions/s/items/i",
+            &json!({"kind": "action", "commands": commands}),
+        )
+        .await;
+
+    assert_eq!(written.status, StatusCode::OK);
+    assert_eq!(written.json()["commands"], commands);
+    let shown = board.get("/api/board").await.json();
+    assert_eq!(shown["sessions"][0]["items"][0]["commands"], commands);
+    assert_eq!(board.read_board("s")["items"]["i"]["commands"], commands);
+}
+
+#[tokio::test]
+async fn command_blocks_that_break_the_rule_are_refused_and_nothing_is_written() {
+    let board = harness_with(&json!({
+        "i": {"kind": "action", "title": "Before", "commands": [{"text": "ls"}]},
+    }));
+    let before = board.read_board("s");
+    for (commands, broken) in [
+        (json!("ls"), "the value is a list or null"),
+        (
+            json!(vec![json!({"text": "ls"}); 9]),
+            "there are at most 8 blocks",
+        ),
+        (json!(["ls"]), "every block is an object"),
+        (json!([{}]), "every block has a text, which is a string"),
+        (json!([{"text": " "}]), "a text is not only white space"),
+        (
+            json!([{"text": "a".repeat(2001)}]),
+            "a text is at most 2000 characters",
+        ),
+        (
+            json!([{"text": "a\r\n"}]),
+            "a text cannot contain the character U+000D",
+        ),
+        (
+            json!([{"text": "ls", "label": null}]),
+            "a label, when given, is a string",
+        ),
+        (
+            json!([{"text": "ls", "label": ""}]),
+            "a label is not only white space",
+        ),
+        (
+            json!([{"text": "ls", "label": "a".repeat(121)}]),
+            "a label is at most 120 characters",
+        ),
+        (
+            json!([{"text": "ls", "label": "a\nb"}]),
+            "a label is one line",
+        ),
+        (
+            json!([{"text": "ls", "label": "a\u{202e}"}]),
+            "a label cannot contain the character U+202E",
+        ),
+    ] {
+        let message = format!(
+            r#"commands must be a list of {{"text": "...", "label": "..."}} objects, label optional: {broken}"#
+        );
+        for item in ["i", "new"] {
+            let reply = board
+                .patch(
+                    &format!("/api/sessions/s/items/{item}"),
+                    &json!({"title": "After", "status": "done", "commands": commands}),
+                )
+                .await;
+            assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{commands}");
+            assert_eq!(reply.error(), message);
+        }
+        assert_eq!(board.read_board("s"), before, "{commands}");
+    }
+}
+
+#[tokio::test]
+async fn an_item_without_command_blocks_can_say_so_with_null_or_an_empty_list() {
+    let board = harness_with(&json!({"i": {"kind": "note", "commands": [{"text": "ls"}]}}));
+    for commands in [json!(null), json!([])] {
+        let reply = board
+            .patch("/api/sessions/s/items/i", &json!({"commands": commands}))
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{commands}");
+        assert_eq!(
+            board.read_board("s")["items"]["i"].get("commands"),
+            Some(&commands)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_stored_board_with_malformed_command_blocks_is_shown_and_can_be_written() {
+    let board = harness_with(&json!({
+        "i": {"kind": "action", "status": "open", "commands": "rm\r"},
+    }));
+    let shown = board.get("/api/board").await.json();
+    assert_eq!(shown["sessions"][0]["items"][0]["commands"], "rm\r");
+
+    let reply = board
+        .patch("/api/sessions/s/items/i", &json!({"title": "x"}))
+        .await;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.json()["commands"], "rm\r");
+    assert_eq!(board.read_board("s")["items"]["i"]["commands"], "rm\r");
+}
+
+#[tokio::test]
 async fn a_link_must_say_what_it_leads_to_except_on_pull_requests_and_deployments() {
     let board = harness_with(&json!({"named": {"kind": "note", "linkLabel": "The docs"}}));
     let message = "say in linkLabel what the url leads to, so the page can name its link";

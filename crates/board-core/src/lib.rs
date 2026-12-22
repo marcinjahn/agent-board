@@ -1,6 +1,7 @@
 //! The board's domain model and state store; no HTTP.
 
 pub mod board;
+pub mod commands;
 pub mod config;
 pub mod delivery;
 pub mod deploy;

@@ -1,4 +1,5 @@
 use board_core::board::{Board, Fields, ITEM_DERIVED, Item, NoSuchItem, without};
+use board_core::commands;
 use board_core::delivery;
 use board_core::json::{is_truthy, python_repr};
 use serde_json::Value;
@@ -21,6 +22,9 @@ pub(crate) fn patch(
 ) -> Result<Value, Error> {
     if let Some(options) = body.get("options").filter(|options| !options.is_null()) {
         check_options(options)?;
+    }
+    if let Some(value) = body.get("commands") {
+        commands::check(value).map_err(|error| Error::bad_request(error.to_string()))?;
     }
     let mut board = locked.load(sid)?;
     check_link_is_named(&board, item_id, body)?;
