@@ -12,6 +12,13 @@ const {
   SIDE_BY_SIDE_COLUMNS,
   KEYBOARD_MIN_HEIGHT,
   sideBySideWidth,
+  halves,
+  readSplit,
+  splitText,
+  decisionsWidth,
+  clampDecisions,
+  dividerKey,
+  separatorValues,
   wide,
   views,
   keyboardOpen,
@@ -150,6 +157,207 @@ test("the width for the side-by-side layout leaves the terminal room for exactly
       );
     }
   }
+});
+
+const OVERLAY = measures({ scrollbar: 0 });
+
+test("the halves share the window less the paddings and the gap, and leave the terminal 80 columns", function () {
+  assert.deepStrictEqual(halves(OVERLAY, 1400), {
+    span: 1344,
+    min: 400,
+    max: 718,
+    standard: 560,
+  });
+  assert.deepStrictEqual(halves(OVERLAY, 1280), {
+    span: 1224,
+    min: 400,
+    max: 598,
+    standard: 560,
+  });
+});
+
+test("at the narrowest side-by-side window the Decisions half can be no wider than its standard width", function () {
+  const needed = sideBySideWidth(OVERLAY);
+  assert.strictEqual(halves(OVERLAY, needed).max, 560);
+});
+
+test("a classic scrollbar takes its width from the halves", function () {
+  assert.strictEqual(halves(DESKTOP, 1400).span, 1344 - 15);
+  assert.strictEqual(halves(DESKTOP, 1400).max, 718 - 15);
+});
+
+test("the halves are unknown when a measure or the window width is", function () {
+  assert.strictEqual(halves(undefined, 1400), null);
+  assert.strictEqual(halves(without("gap"), 1400), null);
+  assert.strictEqual(halves(measures({ cellWidth: 0 }), 1400), null);
+  for (const bad of [NaN, Infinity, undefined, null, "1400"]) {
+    assert.strictEqual(halves(OVERLAY, bad), null, String(bad));
+  }
+});
+
+test("a stored split is a plain decimal between 0 and 1", function () {
+  assert.strictEqual(readSplit("0.3030"), 0.303);
+  assert.strictEqual(readSplit(".5"), 0.5);
+});
+
+test("anything else stored is no split", function () {
+  const texts = [
+    null,
+    undefined,
+    "",
+    "0",
+    "1",
+    "0.0",
+    "1.5",
+    "-0.3",
+    "+0.3",
+    "NaN",
+    "3e-1",
+    " 0.3",
+    "0.3 ",
+    "0.3\n",
+    "0.3x",
+    {},
+    0.3,
+  ];
+  for (const text of texts) {
+    assert.strictEqual(readSplit(text), null, JSON.stringify(text));
+  }
+});
+
+test("without a split the Decisions half is 560 pixels at every window width", function () {
+  for (const windowWidth of [1280, 1400, 1920]) {
+    assert.strictEqual(
+      decisionsWidth(null, halves(OVERLAY, windowWidth)),
+      560,
+      String(windowWidth),
+    );
+  }
+});
+
+test("a split is the Decisions half's share of the width, held within the limits", function () {
+  const room = halves(OVERLAY, 1400);
+  assert.strictEqual(decisionsWidth(0.5, room), 672);
+  assert.strictEqual(decisionsWidth(0.303, room), 407);
+  assert.strictEqual(decisionsWidth(0.1, room), 400);
+  assert.strictEqual(decisionsWidth(0.9, room), 718);
+});
+
+test("at the narrowest side-by-side window any split gives 400 to 560 pixels", function () {
+  const room = halves(OVERLAY, sideBySideWidth(OVERLAY));
+  for (let split = 0.01; split < 1; split += 0.01) {
+    const width = decisionsWidth(split, room);
+    assert.ok(width >= 400 && width <= 560, split + " gives " + width);
+  }
+});
+
+test("a split gives its width again after a narrower window has held it back", function () {
+  const large = halves(OVERLAY, 1920);
+  const split = readSplit(splitText(1000, large));
+  assert.strictEqual(decisionsWidth(split, large), 1000);
+  assert.strictEqual(decisionsWidth(split, halves(OVERLAY, 1280)), 598);
+  assert.strictEqual(decisionsWidth(split, halves(OVERLAY, 1920)), 1000);
+});
+
+test("a split is stored with four digits", function () {
+  assert.strictEqual(splitText(560, halves(OVERLAY, 1400)), "0.4167");
+  assert.strictEqual(splitText(672, halves(OVERLAY, 1400)), "0.5000");
+});
+
+test("every width within the limits comes back from its stored split", function () {
+  for (const windowWidth of [1242, 1400, 1920, 3840]) {
+    const room = halves(OVERLAY, windowWidth);
+    for (let width = room.min; width <= room.max; width++) {
+      assert.strictEqual(
+        decisionsWidth(readSplit(splitText(width, room)), room),
+        width,
+        windowWidth + " " + width,
+      );
+    }
+  }
+});
+
+test("a width is rounded and held within the limits", function () {
+  const room = halves(OVERLAY, 1400);
+  assert.strictEqual(clampDecisions(500.4, room), 500);
+  assert.strictEqual(clampDecisions(500.5, room), 501);
+  assert.strictEqual(clampDecisions(-20, room), 400);
+  assert.strictEqual(clampDecisions(5000, room), 718);
+});
+
+function press(key, width, changes) {
+  return dividerKey(
+    Object.assign(
+      {
+        key: key,
+        shiftKey: false,
+        ctrlKey: false,
+        altKey: false,
+        metaKey: false,
+      },
+      changes,
+    ),
+    width,
+    halves(OVERLAY, 1400),
+  );
+}
+
+test("the left and right arrows move the divider 16 pixels, and 80 with Shift", function () {
+  const shift = { shiftKey: true };
+  assert.deepStrictEqual(press("ArrowLeft", 560), { width: 544 });
+  assert.deepStrictEqual(press("ArrowRight", 560), { width: 576 });
+  assert.deepStrictEqual(press("ArrowLeft", 560, shift), { width: 480 });
+  assert.deepStrictEqual(press("ArrowRight", 560, shift), { width: 640 });
+});
+
+test("an arrow stops the divider at its limits", function () {
+  for (const shiftKey of [false, true]) {
+    const held = { shiftKey: shiftKey };
+    assert.deepStrictEqual(press("ArrowLeft", 405, held), { width: 400 });
+    assert.deepStrictEqual(press("ArrowLeft", 400, held), { width: 400 });
+    assert.deepStrictEqual(press("ArrowRight", 710, held), { width: 718 });
+    assert.deepStrictEqual(press("ArrowRight", 718, held), { width: 718 });
+  }
+});
+
+test("Home and End move the divider to its limits and Enter resets it, with or without Shift", function () {
+  for (const shiftKey of [false, true]) {
+    const held = { shiftKey: shiftKey };
+    assert.deepStrictEqual(press("Home", 560, held), { width: 400 });
+    assert.deepStrictEqual(press("End", 560, held), { width: 718 });
+    assert.deepStrictEqual(press("Enter", 560, held), { reset: true });
+  }
+});
+
+test("the divider takes no other key, and none with Ctrl, Alt or Meta held", function () {
+  for (const key of ["ArrowUp", "ArrowDown", "Tab", "Escape", " ", "a"]) {
+    assert.strictEqual(press(key, 560), null, key);
+  }
+  for (const key of ["ArrowLeft", "ArrowRight", "Home", "End", "Enter"]) {
+    for (const modifier of ["ctrlKey", "altKey", "metaKey"]) {
+      assert.strictEqual(
+        press(key, 560, { [modifier]: true }),
+        null,
+        modifier + " " + key,
+      );
+    }
+  }
+});
+
+test("the divider's values are percentages of the width the halves share", function () {
+  const room = halves(OVERLAY, 1400);
+  assert.deepStrictEqual(separatorValues(560, room, 97), {
+    now: 42,
+    min: 30,
+    max: 53,
+    text: "Decisions 42%, terminal 97 columns",
+  });
+  assert.deepStrictEqual(separatorValues(560, room, null), {
+    now: 42,
+    min: 30,
+    max: 53,
+    text: "Decisions 42%",
+  });
 });
 
 test("a window is wide at exactly the width needed", function () {

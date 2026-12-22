@@ -1,7 +1,8 @@
 /* The page's layout logic: the window width at which a session's Decisions view and Control view
-   are shown next to each other (the side-by-side layout), what to show for a session, which parts of
-   the page surround the terminal, where the wheel goes over the tab strip and the start form, and
-   which key chord leaves the terminal. */
+   are shown next to each other (the side-by-side layout), the split between those two halves and what
+   the divider's keys and values are, what to show for a session, which parts of the page surround the
+   terminal, where the wheel goes over the tab strip and the start form, and which key chord leaves
+   the terminal. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.PageLayout = factory();
@@ -10,6 +11,16 @@
 
   /* The smallest terminal the side-by-side layout gives room to. */
   var SIDE_BY_SIDE_COLUMNS = 80;
+
+  /* The narrowest the divider makes the Decisions half, in CSS pixels. */
+  var DECISIONS_MIN_WIDTH = 400;
+
+  /* How far one arrow key moves the divider, in CSS pixels, without and with Shift. */
+  var DIVIDER_STEP = 16;
+  var DIVIDER_LARGE_STEP = 80;
+
+  /* A split as it is stored: a decimal number with no sign, exponent or surrounding text. */
+  var PLAIN_DECIMAL = /^(\d+(\.\d+)?|\.\d+)$/;
 
   /* How far, in CSS pixels, the visible viewport must be below the tallest one seen at the current
      window width for the on-screen keyboard to count as open: a keyboard is far taller, a browser's
@@ -37,6 +48,15 @@
     return finite(value) && value >= 0;
   }
 
+  /* The width, borders included, of the smallest terminal frame the side-by-side layout gives room
+     to. */
+  function terminalMinWidth(measures) {
+    return (
+      measures.frameBorders +
+      Math.round(SIDE_BY_SIDE_COLUMNS * measures.cellWidth)
+    );
+  }
+
   /* The smallest window width, in CSS pixels, at which the side-by-side layout is used: the Decisions
      column, the gap, and a terminal frame whose room fits SIDE_BY_SIDE_COLUMNS columns. `cellWidth`
      is the unrounded width of one terminal cell, and the terminal draws Math.round(cols * cellWidth)
@@ -53,11 +73,91 @@
       measures.padLeft +
       measures.column +
       measures.gap +
-      measures.frameBorders +
-      Math.round(SIDE_BY_SIDE_COLUMNS * measures.cellWidth) +
+      terminalMinWidth(measures) +
       measures.padRight +
       measures.scrollbar
     );
+  }
+
+  /* The room the two halves have side by side, or null when it cannot be worked out. `measures` is
+     what sideBySideWidth() takes. `span` is the width of the two halves together, `min` and `max` are
+     the limits of the Decisions half under a split, and `standard` is its width without one. */
+  function halves(measures, windowWidth) {
+    if (sideBySideWidth(measures) === null || !finite(windowWidth)) return null;
+    var span =
+      windowWidth -
+      measures.scrollbar -
+      measures.padLeft -
+      measures.padRight -
+      measures.gap;
+    return {
+      span: span,
+      min: DECISIONS_MIN_WIDTH,
+      max: span - terminalMinWidth(measures),
+      standard: measures.column,
+    };
+  }
+
+  /* The split, the Decisions half's share of `span`, that a stored text holds, or null. */
+  function readSplit(text) {
+    if (typeof text !== "string" || !PLAIN_DECIMAL.test(text)) return null;
+    var split = Number(text);
+    return split > 0 && split < 1 ? split : null;
+  }
+
+  /* The text to store for a Decisions half `width` pixels wide. Four digits give every whole width
+     back exactly in any window narrower than 10000 pixels. */
+  function splitText(width, halves) {
+    return (width / halves.span).toFixed(4);
+  }
+
+  function clampDecisions(width, halves) {
+    return Math.min(Math.max(Math.round(width), halves.min), halves.max);
+  }
+
+  /* The Decisions half's width under `split`, which may be null. The limits hold the width only: the
+     split itself stays, and gives its own width again in a window with room for it. */
+  function decisionsWidth(split, halves) {
+    if (split === null) return halves.standard;
+    return clampDecisions(split * halves.span, halves);
+  }
+
+  /* What a key pressed on the divider does to a Decisions half `width` pixels wide: `{ width: w }`,
+     `{ reset: true }` for going back to no split, or null when the key is not the divider's. */
+  function dividerKey(event, width, halves) {
+    if (event.ctrlKey || event.altKey || event.metaKey) return null;
+    var step = event.shiftKey ? DIVIDER_LARGE_STEP : DIVIDER_STEP;
+    switch (event.key) {
+      case "ArrowLeft":
+        return { width: clampDecisions(width - step, halves) };
+      case "ArrowRight":
+        return { width: clampDecisions(width + step, halves) };
+      case "Home":
+        return { width: halves.min };
+      case "End":
+        return { width: halves.max };
+      case "Enter":
+        return { reset: true };
+      default:
+        return null;
+    }
+  }
+
+  /* What the divider tells assistive technology: its value and limits as whole percentages of `span`,
+     and a text that also names the terminal's `columns` unless they are null. */
+  function separatorValues(width, halves, columns) {
+    function percent(pixels) {
+      return Math.round((pixels / halves.span) * 100);
+    }
+    var now = percent(width);
+    var text = "Decisions " + now + "%";
+    if (columns !== null) text += ", terminal " + columns + " columns";
+    return {
+      now: now,
+      min: percent(halves.min),
+      max: percent(halves.max),
+      text: text,
+    };
   }
 
   /* `needed` is sideBySideWidth(), or null when it could not be worked out. */
@@ -210,6 +310,13 @@
   return {
     SIDE_BY_SIDE_COLUMNS: SIDE_BY_SIDE_COLUMNS,
     sideBySideWidth: sideBySideWidth,
+    halves: halves,
+    readSplit: readSplit,
+    splitText: splitText,
+    decisionsWidth: decisionsWidth,
+    clampDecisions: clampDecisions,
+    dividerKey: dividerKey,
+    separatorValues: separatorValues,
     wide: wide,
     views: views,
     KEYBOARD_MIN_HEIGHT: KEYBOARD_MIN_HEIGHT,
