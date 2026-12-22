@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::checkout::Checkout;
 use crate::hook_input::read_valid_session_id;
-use crate::hook_set::EVENTS_CAPABILITY;
+use crate::hook_set::{EVENTS_CAPABILITY, PR_COMMANDS_CAPABILITY};
 use crate::liveness;
 
 /// The first paragraph of the board instruction. In it and in the lines below it, `{sid}` stands
@@ -23,9 +23,13 @@ const CREATE_THE_TAB: &str = r#"- At this session's first task, before other wor
 
 const KEEP_THE_TAB_CURRENT: &str = "- Keep `now` current at each new stage of work. Set `state` to `waiting_for_you` while blocked on the user, and to `done` (with `now` as a one-line outcome) when the work is finished; a new task sets it back to `working`.";
 
-const TRACKED_BY_THE_BOARD: &str = "The board tracks this session's state and activity by itself: do not create its tab and do not set `title`, `goal`, `state` or `now`.";
+const TRACKED_BY_THE_BOARD: &str = "The board tracks this session's state and activity and its pull requests by itself: do not create its tab and do not set `title`, `goal`, `state` or `now`.";
 
 const WHEN_THE_USER_OWES: &str = "- When the user owes this session something (a decision, an action only they can do, a PR to merge), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.";
+
+const WHEN_THE_USER_OWES_BESIDES_PULL_REQUESTS: &str = "- When the user owes this session something (a decision, an action only they can do), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.";
+
+const HOW_PULL_REQUESTS_GET_LISTED: &str = r#"- A pull request opened with `gh pr create` lists itself. List one opened another way with one call: `sb item {sid} pr-<number>` with `{"kind": "pr", "url": "<its address>"}` on stdin."#;
 
 const ONLY_THE_MAIN_SESSION: &str =
     "- Only this main session writes to the board. Subagents, forks included, never write to it.";
@@ -52,19 +56,36 @@ struct Change {
 /// What each capability that matters to the instruction changes in it. The changes are applied in
 /// this order, whatever the order of the session's names, so a later one sees what an earlier one
 /// left.
-const CHANGES: [(&str, &[Change]); 1] = [(
-    EVENTS_CAPABILITY,
-    &[
-        Change {
-            line: CREATE_THE_TAB,
-            with: &[TRACKED_BY_THE_BOARD],
-        },
-        Change {
-            line: KEEP_THE_TAB_CURRENT,
+const CHANGES: [(&str, &[Change]); 2] = [
+    (
+        EVENTS_CAPABILITY,
+        &[
+            Change {
+                line: CREATE_THE_TAB,
+                with: &[TRACKED_BY_THE_BOARD],
+            },
+            Change {
+                line: KEEP_THE_TAB_CURRENT,
+                with: &[],
+            },
+            Change {
+                line: WHEN_THE_USER_OWES,
+                with: &[
+                    WHEN_THE_USER_OWES_BESIDES_PULL_REQUESTS,
+                    HOW_PULL_REQUESTS_GET_LISTED,
+                ],
+            },
+        ],
+    ),
+    // The further commands are the ones that open pull requests another way.
+    (
+        PR_COMMANDS_CAPABILITY,
+        &[Change {
+            line: HOW_PULL_REQUESTS_GET_LISTED,
             with: &[],
-        },
-    ],
-)];
+        }],
+    ),
+];
 
 /// The environment variable in which Claude Code names how it was started.
 const ENTRYPOINT_VAR: &str = "CLAUDE_CODE_ENTRYPOINT";

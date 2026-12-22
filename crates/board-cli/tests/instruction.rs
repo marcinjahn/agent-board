@@ -48,10 +48,19 @@ const INSTRUCTION: &str = r#"Session board: the user keeps a board for every Cla
 - The board has no authentication: never put secrets, tokens or passwords on it."#;
 
 /// [`INSTRUCTION`] as a session with the capability `events` is given it.
-const EVENTS_INSTRUCTION: &str = r"Session board: the user keeps a board for every Claude Code session they run, a local web page showing what each session is doing and what the user owes it. This session's id is `{sid}`; the board helper is `{sb}` (`sb` below). The `board` skill is the full guide.
+const EVENTS_INSTRUCTION: &str = r#"Session board: the user keeps a board for every Claude Code session they run, a local web page showing what each session is doing and what the user owes it. This session's id is `{sid}`; the board helper is `{sb}` (`sb` below). The `board` skill is the full guide.
 
-The board tracks this session's state and activity by itself: do not create its tab and do not set `title`, `goal`, `state` or `now`.
-- When the user owes this session something (a decision, an action only they can do, a PR to merge), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.
+The board tracks this session's state and activity and its pull requests by itself: do not create its tab and do not set `title`, `goal`, `state` or `now`.
+- When the user owes this session something (a decision, an action only they can do), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.
+- A pull request opened with `gh pr create` lists itself. List one opened another way with one call: `sb item {sid} pr-<number>` with `{"kind": "pr", "url": "<its address>"}` on stdin.
+- Only this main session writes to the board. Subagents, forks included, never write to it.
+- The board has no authentication: never put secrets, tokens or passwords on it."#;
+
+/// [`INSTRUCTION`] as a session with the capabilities `events` and `pr-commands` is given it.
+const PR_COMMANDS_INSTRUCTION: &str = r"Session board: the user keeps a board for every Claude Code session they run, a local web page showing what each session is doing and what the user owes it. This session's id is `{sid}`; the board helper is `{sb}` (`sb` below). The `board` skill is the full guide.
+
+The board tracks this session's state and activity and its pull requests by itself: do not create its tab and do not set `title`, `goal`, `state` or `now`.
+- When the user owes this session something (a decision, an action only they can do), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.
 - Only this main session writes to the board. Subagents, forks included, never write to it.
 - The board has no authentication: never put secrets, tokens or passwords on it.";
 const CAPABILITIES: &str = "CLAUDE_SESSION_BOARD_CAPABILITIES";
@@ -373,6 +382,8 @@ fn a_session_without_a_capability_that_matters_is_given_the_whole_instruction() 
         "unknown,other",
         "EVENTS",
         "events2",
+        "pr-commands",
+        "unknown,pr-commands",
     ] {
         for env in [&[][..], &IN_A_CAGE] {
             let output = launched(
@@ -410,6 +421,76 @@ fn a_session_with_the_events_capability_is_not_asked_to_keep_its_tab() {
             assert_instructed_with(&board, &output, EVENTS_INSTRUCTION);
         }
     }
+}
+
+#[test]
+fn a_session_whose_further_commands_are_reported_is_not_told_how_to_list_a_pull_request() {
+    let board = Board::without_service();
+    let claudes = Claudes::new();
+
+    for names in [
+        "events,pr-commands",
+        "pr-commands,events",
+        " pr-commands , unknown , events ",
+    ] {
+        for env in [&[][..], &IN_A_CAGE] {
+            let output = launched(
+                &board,
+                &claudes,
+                &input("startup"),
+                &with(env, (CAPABILITIES, names)),
+            );
+
+            assert_instructed_with(&board, &output, PR_COMMANDS_INSTRUCTION);
+        }
+    }
+    let mentions: Vec<&str> = PR_COMMANDS_INSTRUCTION
+        .lines()
+        .filter(|line| {
+            line.contains("pull request") || line.contains("PR") || line.contains("gh pr")
+        })
+        .collect();
+    assert_eq!(mentions.len(), 1, "{mentions:?}");
+    assert!(mentions[0].starts_with("The board tracks"), "{mentions:?}");
+}
+
+#[test]
+fn the_call_the_instruction_gives_lists_a_pull_request() {
+    let board = Board::serving();
+    let claudes = Claudes::new();
+    board.session(SID, &json!({"title": "work"}));
+    let output = board.sb_detached_under(
+        &[&claudes.launched],
+        &["instruction"],
+        &input("startup"),
+        &[(CAPABILITIES, "events")],
+    );
+    let printed: Value = serde_json::from_str(&output.stdout).expect("JSON on stdout");
+    let context = printed["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .expect("the context");
+    let quoted: Vec<&str> = context
+        .lines()
+        .find(|line| line.starts_with("- A pull request"))
+        .expect("the line on pull requests")
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .collect();
+    let [_, call, body] = quoted[..] else {
+        panic!("a command, a call and its input: {quoted:?}");
+    };
+    let call = call.replace("<number>", "7");
+    let arguments: Vec<&str> = call.split(' ').skip(1).collect();
+    let address = "https://github.com/example-owner/example-repo/pull/7";
+
+    let listed = board.sb_with(&arguments, &body.replace("<its address>", address), &[]);
+
+    assert!(listed.success(), "{listed:?}");
+    let item = board.board_item(SID, "pr-7");
+    assert_eq!(item["kind"], "pr");
+    assert_eq!(item["status"], "open");
+    assert_eq!(item["url"], address);
 }
 
 #[test]
