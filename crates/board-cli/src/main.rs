@@ -64,7 +64,11 @@ fn main() -> ExitCode {
         Command::TerminalGuard => session_host::run_terminal_guard(),
         Command::Register { .. } => commands::register::run(),
         Command::Instruction { .. } => commands::instruction::run(),
-        Command::Event { name, .. } => commands::event::run(name.as_deref(), started),
+        Command::Event {
+            name,
+            further_command,
+            ..
+        } => commands::event::run(name.as_deref(), further_command.as_deref(), started),
         Command::Client(command) => run_client(command),
     }
 }

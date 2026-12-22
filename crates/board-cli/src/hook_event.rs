@@ -1,6 +1,7 @@
 //! Reducing the JSON a hook receives on stdin to the session event posted to the server, which
 //! holds nothing private: of the free text in an input only what a tool call says it is for and
-//! the subject of a created task are taken, each as one short line.
+//! the subject of a created task are taken, each as one short line, and of a command and its
+//! output only the address of a pull request it opened or found open.
 
 use std::io::Read;
 
@@ -8,7 +9,7 @@ use board_core::session_event::{HookEvent, Line, SessionEvent};
 use jiff::Timestamp;
 use serde_json::{Map, Value};
 
-use crate::hook_input;
+use crate::{hook_input, pull_request_call};
 
 /// How the prompt that reports a finished background task begins.
 const TASK_REPORT_PREFIX: &str = "<task-notification>";
@@ -29,7 +30,8 @@ pub struct HookReport {
 }
 
 /// Reads the hook input of the session called `name`, whose hook started at `at`. The working
-/// directory is the input's, or else the one `current_dir` gives.
+/// directory is the input's, or else the one `current_dir` gives. `further_command` is the
+/// command a hook entry of a further command names, `None` for any other entry.
 ///
 /// `None` for input that is too long, is not a JSON object, or lacks a valid `session_id` or the
 /// name of its event.
@@ -37,17 +39,23 @@ pub struct HookReport {
 pub fn read(
     stdin: impl Read,
     name: &str,
+    further_command: Option<&str>,
     at: Timestamp,
     current_dir: impl FnOnce() -> Option<String>,
 ) -> Option<HookReport> {
     let mut fields = hook_input::read_fields(stdin)?;
     let sid = hook_input::valid_session_id(&mut fields)?;
-    let event = reduce(&fields, name, at)?;
+    let event = reduce(&fields, name, further_command, at)?;
     let cwd = hook_input::working_directory(&mut fields, current_dir);
     Some(HookReport { sid, cwd, event })
 }
 
-fn reduce(fields: &Map<String, Value>, name: &str, at: Timestamp) -> Option<SessionEvent> {
+fn reduce(
+    fields: &Map<String, Value>,
+    name: &str,
+    further_command: Option<&str>,
+    at: Timestamp,
+) -> Option<SessionEvent> {
     let text = |field: &str| fields.get(field).and_then(Value::as_str);
     let mut event = SessionEvent::new(name, text("hook_event_name")?, at);
     event.agent_id = text("agent_id")
@@ -71,6 +79,10 @@ fn reduce(fields: &Map<String, Value>, name: &str, at: Timestamp) -> Option<Sess
             event.tool = tool
                 .filter(|tool| ASKING_TOOLS.contains(tool))
                 .map(str::to_owned);
+            event.pull_request = pull_request_call::of_a_successful_call(fields, further_command);
+        }
+        Some(HookEvent::PostToolUseFailure) => {
+            event.pull_request = pull_request_call::of_a_failed_call(fields, further_command);
         }
         Some(HookEvent::UserPromptSubmit) => {
             event.report =
@@ -89,7 +101,6 @@ fn reduce(fields: &Map<String, Value>, name: &str, at: Timestamp) -> Option<Sess
             | HookEvent::SubagentStop
             | HookEvent::Interrupt
             | HookEvent::Notification
-            | HookEvent::PostToolUseFailure
             | HookEvent::TaskCompleted,
         )
         | None => {}
@@ -113,9 +124,13 @@ mod tests {
     const SID: &str = "7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f";
 
     fn read_text(input: &str) -> Option<HookReport> {
-        read(input.as_bytes(), "work", Timestamp::UNIX_EPOCH, || {
-            Some("/here".to_owned())
-        })
+        read(
+            input.as_bytes(),
+            "work",
+            None,
+            Timestamp::UNIX_EPOCH,
+            || Some("/here".to_owned()),
+        )
     }
 
     /// The event of `input`, which is given a session id.
@@ -146,7 +161,13 @@ mod tests {
     fn an_event_needs_no_working_directory() {
         let input = json!({"session_id": SID, "hook_event_name": "Stop"}).to_string();
 
-        let report = read(input.as_bytes(), "work", Timestamp::UNIX_EPOCH, || None);
+        let report = read(
+            input.as_bytes(),
+            "work",
+            None,
+            Timestamp::UNIX_EPOCH,
+            || None,
+        );
 
         assert_eq!(report.expect("a report").cwd, None);
     }

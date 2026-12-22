@@ -208,6 +208,9 @@ pub enum Command {
     Event {
         #[arg(allow_hyphen_values = true)]
         name: Option<OsString>,
+        /// The further command whose calls the hook entry is for
+        #[arg(allow_hyphen_values = true)]
+        further_command: Option<OsString>,
         #[arg(hide = true, allow_hyphen_values = true)]
         _extra: Vec<OsString>,
     },
@@ -599,19 +602,21 @@ The board:
     }
 
     #[test]
-    fn event_takes_a_name_and_ignores_the_rest_of_its_arguments() {
+    fn event_takes_a_name_and_a_command_and_ignores_the_rest_of_its_arguments() {
         assert_eq!(
             parse_line(&["event"]).expect("a command"),
             Command::Event {
                 name: None,
+                further_command: None,
                 _extra: vec![]
             }
         );
         assert_eq!(
-            parse_line(&["event", "api", "a", "--b"]).expect("a command"),
+            parse_line(&["event", "api", "a", "--b", "c"]).expect("a command"),
             Command::Event {
                 name: Some("api".into()),
-                _extra: vec!["a".into(), "--b".into()]
+                further_command: Some("a".into()),
+                _extra: vec!["--b".into(), "c".into()]
             }
         );
         for flag in ["--help", "-h", "--version", "-V"] {

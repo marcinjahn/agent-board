@@ -10,14 +10,17 @@ use std::fs;
 use std::path::Path;
 
 use board_cli::hook_event::{self, HookReport};
-use board_core::session_event::Line;
+use board_core::pull_request::PullRequest;
+use board_core::session_event::{Line, SessionEvent};
 use jiff::Timestamp;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const SAMPLES: usize = 89;
 const NAME: &str = "work";
 /// Lines of a multi-line value longer than this are looked for on their own.
 const TELLING_LINE_CHARS: usize = 12;
+const ADDRESS: &str = "https://github.com/example-owner/example-repo/pull/42";
+const FURTHER_COMMAND: &str = "create-pr";
 
 struct Sample {
     file: String,
@@ -42,7 +45,7 @@ fn samples() -> Vec<Sample> {
                 .expect("a file")
                 .to_string_lossy()
                 .into_owned();
-            let report = hook_event::read(&bytes[..], NAME, Timestamp::UNIX_EPOCH, || None)
+            let report = hook_event::read(&bytes[..], NAME, None, Timestamp::UNIX_EPOCH, || None)
                 .unwrap_or_else(|| panic!("{file} gives no report"));
             Sample {
                 input: serde_json::from_slice(&bytes).expect("a JSON sample"),
@@ -71,6 +74,208 @@ fn every_sample_is_reduced() {
     insta::assert_snapshot!(table);
 }
 
+fn address(url: &str) -> PullRequest {
+    PullRequest::from_url(url).expect("an address")
+}
+
+fn event(name: &str) -> SessionEvent {
+    SessionEvent::new(NAME, name, Timestamp::UNIX_EPOCH)
+}
+
+fn numbered(number: u64) -> PullRequest {
+    address(&format!(
+        "https://github.com/example-owner/example-repo/pull/{number}"
+    ))
+}
+
+#[test]
+fn a_call_that_opens_a_pull_request_sends_its_address() {
+    let succeeded = |number| SessionEvent {
+        pull_request: Some(numbered(number)),
+        ..event("PostToolUse")
+    };
+    let failed = |pull_request| SessionEvent {
+        pull_request,
+        ..event("PostToolUseFailure")
+    };
+    let expected = [
+        ("PostToolUse--gh-pr-create.json", succeeded(1)),
+        ("PostToolUse--gh-pr-create-after-cd.json", succeeded(3)),
+        ("PostToolUse--gh-pr-create-heredoc.json", succeeded(4)),
+        (
+            "PostToolUse--gh-pr-create--subagent.json",
+            SessionEvent {
+                agent_id: Some("ab1c007c381270076".to_owned()),
+                ..succeeded(5)
+            },
+        ),
+        (
+            "PostToolUseFailure--gh-pr-create-exists.json",
+            failed(Some(numbered(7))),
+        ),
+        ("PostToolUseFailure--gh-pr-create-fail.json", failed(None)),
+    ];
+
+    let samples = samples();
+    for (file, event) in expected {
+        let sample = samples
+            .iter()
+            .find(|sample| sample.file == file)
+            .unwrap_or_else(|| panic!("no sample {file}"));
+        assert_eq!(sample.report.event, event, "{file}");
+    }
+}
+
+/// An input made here, with the further command its hook entry names and the event it gives.
+struct Call {
+    label: &'static str,
+    input: Value,
+    further_command: Option<&'static str>,
+    pull_request: Option<PullRequest>,
+}
+
+fn call(command: &str, outcome: (&str, Value)) -> Value {
+    let (field, value) = outcome;
+    let event = if field == "error" {
+        "PostToolUseFailure"
+    } else {
+        "PostToolUse"
+    };
+    let mut input = json!({
+        "session_id": "7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f",
+        "hook_event_name": event,
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+    });
+    input[field] = value;
+    input
+}
+
+fn printed(stdout: &str) -> (&'static str, Value) {
+    ("tool_response", json!({"stdout": stdout, "stderr": ""}))
+}
+
+fn calls() -> Vec<Call> {
+    let output = format!(
+        "Naming commit...\n\
+         https://github.com/example-owner/example-repo/pull/new/branch\n\
+         Creating GitHub PR...\n\
+         {ADDRESS}\n\
+         {ADDRESS}#issuecomment-1\n"
+    );
+    let exists = format!(
+        "Exit code 1\nNaming commit...\nCreating GitHub PR...\n\
+         a pull request for branch \"feature\" into branch \"main\" already exists:\n{ADDRESS}"
+    );
+    let opened = |label, command: &str| Call {
+        label,
+        input: call(command, printed(&output)),
+        further_command: Some(FURTHER_COMMAND),
+        pull_request: Some(address(ADDRESS)),
+    };
+    let none = |label, command: &str, further_command, outcome| Call {
+        label,
+        input: call(command, outcome),
+        further_command,
+        pull_request: None,
+    };
+    vec![
+        opened("by bare name", "create-pr --title \"A private title\""),
+        opened("by path", "/home/user/scripts/create-pr --draft"),
+        opened("after a cd", "cd a-private-directory && create-pr"),
+        Call {
+            label: "already exists",
+            input: call("create-pr", ("error", json!(exists))),
+            further_command: Some(FURTHER_COMMAND),
+            pull_request: Some(address(ADDRESS)),
+        },
+        none(
+            "without the argument",
+            "create-pr --draft",
+            None,
+            printed(&output),
+        ),
+        none(
+            "let through without the command",
+            "for script in a-private-list; do \"$script\"; done",
+            Some(FURTHER_COMMAND),
+            printed(&output),
+        ),
+        none(
+            "no address printed",
+            "create-pr --dry-run",
+            Some(FURTHER_COMMAND),
+            printed("Naming commit...\nNothing was created\n"),
+        ),
+        none(
+            "another failure that names an address",
+            "create-pr",
+            Some(FURTHER_COMMAND),
+            (
+                "error",
+                json!(format!("Exit code 1\nCannot update\n{ADDRESS}")),
+            ),
+        ),
+    ]
+}
+
+fn reduced(input: &Value, further_command: Option<&str>) -> SessionEvent {
+    hook_event::read(
+        input.to_string().as_bytes(),
+        NAME,
+        further_command,
+        Timestamp::UNIX_EPOCH,
+        || None,
+    )
+    .expect("a report")
+    .event
+}
+
+#[test]
+fn a_call_of_a_further_command_sends_the_address_it_printed() {
+    for Call {
+        label,
+        input,
+        further_command,
+        pull_request,
+    } in calls()
+    {
+        let name = input["hook_event_name"].as_str().expect("an event");
+
+        let sent = reduced(&input, further_command);
+
+        assert_eq!(
+            sent,
+            SessionEvent {
+                pull_request,
+                ..event(name)
+            },
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn a_reported_address_comes_from_stdout_when_the_response_names_none() {
+    let input = call(
+        "gh pr create",
+        (
+            "tool_response",
+            json!({"stdout": ADDRESS, "gitOperation": {"pr": {"url": "not one"}}}),
+        ),
+    );
+
+    assert_eq!(reduced(&input, None).pull_request, Some(address(ADDRESS)));
+}
+
+#[test]
+fn only_a_bash_call_reports_a_pull_request() {
+    let mut input = call("gh pr create", printed(ADDRESS));
+    input["tool_name"] = json!("Agent");
+
+    assert_eq!(reduced(&input, None).pull_request, None);
+}
+
 #[test]
 fn no_event_holds_private_text() {
     for Sample {
@@ -79,54 +284,89 @@ fn no_event_holds_private_text() {
         report,
     } in samples()
     {
-        let mut private = Vec::new();
-        for pointer in [
-            "/prompt",
-            "/tool_input/command",
-            "/tool_input/plan",
-            "/tool_input/questions",
-            "/tool_response",
-            "/error",
-            "/last_assistant_message",
-            "/transcript_path",
-            "/cwd",
-        ] {
-            if let Some(value) = input.pointer(pointer) {
-                collect_strings(value, &mut private);
-            }
-        }
+        assert_holds_nothing_private(&file, &input, &report.event);
+    }
+    for Call {
+        label,
+        input,
+        further_command,
+        ..
+    } in calls()
+    {
+        assert_holds_nothing_private(label, &input, &reduced(&input, further_command));
+    }
+}
 
-        let mut event = serde_json::to_value(&report.event).expect("serialises");
-        let fields = event.as_object_mut().expect("an object");
-        // The caller's own values, not the input's.
-        fields.remove("name");
-        fields.remove("at");
-        // The only free text an event may carry: it has to be exactly the input's own.
-        for (field, pointer) in [
-            ("description", "/tool_input/description"),
-            ("subject", "/task_subject"),
-        ] {
-            if let Some(sent) = fields.remove(field) {
-                let own = input
-                    .pointer(pointer)
-                    .and_then(Value::as_str)
-                    .and_then(Line::new);
-                assert_eq!(sent.as_str(), own.as_ref().map(Line::as_str), "{file}");
-            }
-        }
-        let mut sent = Vec::new();
-        collect_strings(&event, &mut sent);
+/// Whether `url` is what the response names, or a whole line of what the call printed.
+fn is_an_address_of(input: &Value, url: &str) -> bool {
+    let named = input.pointer("/tool_response/gitOperation/pr/url");
+    named.and_then(Value::as_str) == Some(url)
+        || ["/tool_response/stdout", "/error"]
+            .into_iter()
+            .filter_map(|pointer| input.pointer(pointer).and_then(Value::as_str))
+            .any(|text| text.lines().any(|line| line == url))
+}
 
-        for text in private {
-            let lines = text
-                .lines()
-                .filter(|line| line.chars().count() > TELLING_LINE_CHARS);
-            for part in std::iter::once(text).chain(lines) {
-                assert!(
-                    part.is_empty() || !sent.iter().any(|value| value.contains(part)),
-                    "{file} sends private text: {part}"
-                );
-            }
+fn assert_holds_nothing_private(label: &str, input: &Value, event: &SessionEvent) {
+    let mut private = Vec::new();
+    for pointer in [
+        "/prompt",
+        "/tool_input/command",
+        "/tool_input/plan",
+        "/tool_input/questions",
+        "/tool_response",
+        "/error",
+        "/last_assistant_message",
+        "/transcript_path",
+        "/cwd",
+    ] {
+        if let Some(value) = input.pointer(pointer) {
+            collect_strings(value, &mut private);
+        }
+    }
+
+    let mut event = serde_json::to_value(event).expect("serialises");
+    let fields = event.as_object_mut().expect("an object");
+    // The caller's own values, not the input's.
+    fields.remove("name");
+    fields.remove("at");
+    // The only free text an event may carry: it has to be exactly the input's own.
+    for (field, pointer) in [
+        ("description", "/tool_input/description"),
+        ("subject", "/task_subject"),
+    ] {
+        if let Some(sent) = fields.remove(field) {
+            let own = input
+                .pointer(pointer)
+                .and_then(Value::as_str)
+                .and_then(Line::new);
+            assert_eq!(sent.as_str(), own.as_ref().map(Line::as_str), "{label}");
+        }
+    }
+    // Of a command's output, the address alone.
+    if let Some(sent) = fields.remove("pullRequest") {
+        let url = sent["url"].as_str().expect("a url");
+        assert!(is_an_address_of(input, url), "{label} sends {url}");
+        let (repo, number) = (sent["repo"].as_str(), sent["number"].as_u64());
+        let (repo, number) = repo.zip(number).expect("a repository and a number");
+        assert_eq!(
+            sent,
+            json!({"url": format!("https://github.com/{repo}/pull/{number}"), "repo": repo, "number": number}),
+            "{label}"
+        );
+    }
+    let mut sent = Vec::new();
+    collect_strings(&event, &mut sent);
+
+    for text in private {
+        let lines = text
+            .lines()
+            .filter(|line| line.chars().count() > TELLING_LINE_CHARS);
+        for part in std::iter::once(text).chain(lines) {
+            assert!(
+                part.is_empty() || !sent.iter().any(|value| value.contains(part)),
+                "{label} sends private text: {part}"
+            );
         }
     }
 }

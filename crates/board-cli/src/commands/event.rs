@@ -43,20 +43,28 @@ impl Stamp {
 }
 
 /// Posts the event the hook input is about, as one of the session called `name`, to a running
-/// board server. A server that has no link for the session is sent the registration report and
+/// board server. `further_command` is the command of a hook entry that names one. A server that has no link for the session is sent the registration report and
 /// then the event once more.
 ///
 /// A hook must not disturb its session: this prints nothing, never starts the board server and
 /// exits successfully whatever goes wrong.
-pub fn run(name: Option<&OsStr>, started: Stamp) -> ExitCode {
-    report(name, started);
+pub fn run(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp) -> ExitCode {
+    report(name, further_command, started);
     ExitCode::SUCCESS
 }
 
 /// The steps of [`run`], each of which gives up silently by returning `None`.
-fn report(name: Option<&OsStr>, started: Stamp) -> Option<()> {
+fn report(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp) -> Option<()> {
     let name: SessionName = name?.to_str()?.parse().ok()?;
-    let report = hook_event::read(io::stdin().lock(), name.as_str(), started.at, current_dir)?;
+    // One that is not UTF-8 stays a command, which no call holds, rather than becoming none.
+    let further_command = further_command.map(OsStr::to_string_lossy);
+    let report = hook_event::read(
+        io::stdin().lock(),
+        name.as_str(),
+        further_command.as_deref(),
+        started.at,
+        current_dir,
+    )?;
     let program_pid = env::var(PROGRAM_PID_VARIABLE).ok();
     let host_pid =
         liveness::own_session_pid(program_pid.as_deref(), liveness::session_pid_on_host)?;

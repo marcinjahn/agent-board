@@ -574,6 +574,43 @@ fn an_interrupt_has_one_deadline_for_everything() {
     }
 }
 
+#[test]
+fn any_number_of_arguments_is_taken_without_a_word() {
+    let board = Board::without_service();
+    let _server = StandInServer::start(&board, &[TAKEN], CONTROLLABLE);
+    for args in [
+        &[][..],
+        &[NAME],
+        &[NAME, "create-pr"],
+        &[NAME, "create-pr", "--help", "-V", "more"],
+    ] {
+        let claude = Claude::launched();
+        event_under(&board, &[&claude], args, &stop_input(), &[]);
+    }
+}
+
+#[test]
+fn the_further_command_reaches_the_event() {
+    let address = "https://github.com/example-owner/example-repo/pull/42";
+    let stdin = input(
+        "PostToolUse",
+        &json!({
+            "tool_name": "Bash",
+            "tool_input": {"command": "cd sub && create-pr"},
+            "tool_response": {"stdout": address},
+        }),
+    );
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[TAKEN], CONTROLLABLE);
+    let claude = Claude::launched();
+
+    event_under(&board, &[&claude], &[NAME, "create-pr"], &stdin, &[]);
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].body["pullRequest"]["url"], address);
+}
+
 /// A launched session on the host that stays until it is dropped, with its lifelines on.
 struct LastingSession<'a> {
     board: &'a Board,
