@@ -1,5 +1,7 @@
-//! Finding the session host whose program a process belongs to, among those listening in the
-//! control-socket directory.
+//! Asking the session hosts listening in the control-socket directory: which there are, what one
+//! says of itself, and whose program a process belongs to.
+
+use std::time::Duration;
 
 use board_core::config::Config;
 use board_core::procfs;
@@ -8,6 +10,10 @@ use board_session_host::list::{self, ListedState};
 use board_session_host::protocol::{self, Message, Role, SessionInfo};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use tokio::task::JoinError;
+
+/// How long one session host has to send its session information, for a caller of
+/// [`session_info`].
+pub(crate) const ASK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The session host whose program is `pid` or the nearest of its ancestors, if any. Every call
 /// asks the session hosts afresh; one that does not answer as a running session takes no part.
@@ -26,7 +32,7 @@ pub(crate) async fn find(config: &Config, pid: u32) -> Result<Option<SessionInfo
 }
 
 /// The session information the session host of `name` sends first, asked as a listing. The wait
-/// for it after the handshake is the caller's to bound.
+/// for it after the handshake is the caller's to bound, with [`ASK_TIMEOUT`].
 pub(crate) async fn session_info(
     directory: &SocketDirectory,
     name: &SessionName,
@@ -36,6 +42,20 @@ pub(crate) async fn session_info(
         Some(Message::SessionInfo(info)) => Ok(info),
         _ => Err(ClientError::NotAnswering(name.clone())),
     }
+}
+
+/// The names that have a control socket in `directory`, or `None`, which is logged, when they
+/// cannot be listed. It blocks on the filesystem.
+pub(crate) fn with_socket(directory: &SocketDirectory) -> Option<Vec<SessionName>> {
+    directory
+        .sessions()
+        .inspect_err(|error| {
+            tracing::warn!(
+                "cannot list the control sockets in {}: {error}",
+                directory.path().display()
+            );
+        })
+        .ok()
 }
 
 async fn running(dir: &SocketDirectory) -> Vec<SessionInfo> {

@@ -3,15 +3,25 @@
 
 use std::io;
 use std::path::Component;
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use board_core::config::Config;
 use board_session_host::protocol::SessionLocation;
+use board_session_host::socket_dir::SocketDirectory;
+use jiff::Timestamp;
+use tokio_util::sync::CancellationToken;
 
-use crate::error::Error;
+use crate::error::{Error, chain};
+use crate::session_hosts;
+use crate::state::AppState;
 
 pub(crate) mod directory;
 pub(crate) mod image;
+
+/// How often the images directory is swept.
+const SWEEP_INTERVAL: Duration = Duration::from_hours(1);
 
 /// Why an image is not taken.
 #[derive(Debug, thiserror::Error)]
@@ -65,6 +75,34 @@ pub(crate) fn readable_from(config: &Config, location: SessionLocation) -> bool 
                     .any(|root| state_dir.starts_with(root))
         }
     }
+}
+
+/// Sweeps the images directory at once and then every so often, until the server stops.
+pub(crate) async fn keep_bounded(state: Arc<AppState>, shutdown: CancellationToken) {
+    loop {
+        if let Err(error) = sweep(&state).await {
+            tracing::error!("sweeping the images directory failed:\n{}", chain(&error));
+        }
+        tokio::select! {
+            () = shutdown.cancelled() => return,
+            () = tokio::time::sleep(SWEEP_INTERVAL) => {}
+        }
+    }
+}
+
+async fn sweep(state: &AppState) -> Result<(), Error> {
+    let images = Arc::clone(&state.images);
+    let sockets = state
+        .config
+        .control_sockets
+        .clone()
+        .map(SocketDirectory::new);
+    tokio::task::spawn_blocking(move || {
+        let live = sockets.as_ref().and_then(session_hosts::with_socket);
+        images.sweep(live.as_deref(), Timestamp::now())
+    })
+    .await??;
+    Ok(())
 }
 
 #[cfg(test)]

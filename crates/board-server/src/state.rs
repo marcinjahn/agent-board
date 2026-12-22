@@ -23,6 +23,7 @@ use crate::activity::Activities;
 use crate::addresses::ListenStates;
 use crate::ending::Endings;
 use crate::error::{Error, chain};
+use crate::images::directory::ImagesDirectory;
 use crate::moves::Moves;
 use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
@@ -53,6 +54,8 @@ pub(crate) struct AppState {
     /// Told whenever an automatic PR item was made. It keeps the news for one who is not waiting
     /// yet.
     pub automatic_pr_listed: Notify,
+    /// Shared, as its work blocks and so runs on other threads; it has a lock of its own.
+    pub images: Arc<ImagesDirectory>,
     events: EventLog,
     boards: Mutex<Boards>,
     listeners: Listeners,
@@ -94,6 +97,7 @@ impl AppState {
             page_relays: TaskTracker::new(),
             starting: StartingSessions::default(),
             automatic_pr_listed: Notify::new(),
+            images: Arc::new(ImagesDirectory::new(&config.state_dir)),
             shutdown,
             config,
         }

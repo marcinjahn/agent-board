@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use board_session_host::client::{self, ClientError, Connection};
-use board_session_host::protocol::Role;
+use board_session_host::protocol::{Role, SessionInfo};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 
 use crate::error::Error;
 use crate::routes::Id;
+use crate::session_hosts::{self, ASK_TIMEOUT};
 use crate::state::AppState;
 
 /// Why a session cannot be reached as a controllable session.
@@ -80,16 +81,27 @@ impl ControllableSession {
     pub(crate) async fn connect(&self, role: Role) -> Result<Connection, Refusal> {
         client::connect(&self.directory, &self.name, role)
             .await
-            .map_err(|error| match error {
-                ClientError::NoSuchSession(_) => Refusal::Ended,
-                error => {
-                    tracing::warn!(
-                        "cannot reach the session host of session {}: {error}",
-                        self.sid
-                    );
-                    Refusal::NotAnswering
-                }
-            })
+            .map_err(|error| self.unreachable(&error))
+    }
+
+    /// The session information of the session host, which has [`ASK_TIMEOUT`] to send it.
+    pub(crate) async fn info(&self) -> Result<SessionInfo, Refusal> {
+        let asked = session_hosts::session_info(&self.directory, &self.name);
+        tokio::time::timeout(ASK_TIMEOUT, asked)
+            .await
+            .unwrap_or(Err(ClientError::Timeout))
+            .map_err(|error| self.unreachable(&error))
+    }
+
+    fn unreachable(&self, error: &ClientError) -> Refusal {
+        if matches!(error, ClientError::NoSuchSession(_)) {
+            return Refusal::Ended;
+        }
+        tracing::warn!(
+            "cannot reach the session host of session {}: {error}",
+            self.sid
+        );
+        Refusal::NotAnswering
     }
 }
 

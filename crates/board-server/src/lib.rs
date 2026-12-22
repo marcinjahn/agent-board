@@ -8,7 +8,6 @@ mod ending;
 mod error;
 mod github;
 mod handlers;
-#[cfg_attr(not(test), expect(dead_code, reason = "no route takes images yet"))]
 mod images;
 mod moves;
 mod name_check;
@@ -199,10 +198,11 @@ impl App {
 
     /// Starts what the server does on its own, apart from answering requests: keeping the titles
     /// that Claude Code gives the sessions, keeping the state and checks of open pull requests,
-    /// reminding the user of input that nobody has picked up, unless the configuration turns that
-    /// off, and checking that the local name is answered with the board's addresses, when the
-    /// machine has a local name. They run on the current Tokio runtime until the shutdown handle
-    /// is cancelled, and the handle returned finishes once all of them have.
+    /// keeping the images directory within its limits, reminding the user of input that nobody has
+    /// picked up, unless the configuration turns that off, and checking that the local name is
+    /// answered with the board's addresses, when the machine has a local name. They run on the
+    /// current Tokio runtime until the shutdown handle is cancelled, and the handle returned
+    /// finishes once all of them have.
     #[must_use]
     pub fn spawn_background(&self) -> Option<JoinHandle<()>> {
         let mut tasks = JoinSet::new();
@@ -213,6 +213,10 @@ impl App {
         tasks.spawn(pull_request_refresh::refresh_forever(
             Arc::clone(&self.state),
             self.pull_request_refresh.clone(),
+            self.shutdown.clone(),
+        ));
+        tasks.spawn(images::keep_bounded(
+            Arc::clone(&self.state),
             self.shutdown.clone(),
         ));
         if let Some(remind_after) = self.state.config.remind_after {

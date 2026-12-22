@@ -55,6 +55,8 @@ pub(crate) enum Route {
     EndSession(Id),
     /// A request to end a starting session, answered and carried out as [`Route::EndSession`] is.
     EndStarting(SessionName),
+    /// An image for a controllable session, which is checked and stored without the board lock.
+    TakeImage(Id),
     /// A request to start a session, which runs one start at a time on a lock of its own.
     Start,
     /// A question whether sessions can be started, which takes no lock.
@@ -100,6 +102,9 @@ impl Route {
             }
             ("POST", ["sessions", sid, "ending"]) => {
                 return Some(Self::EndSession(Id::parse(sid)?));
+            }
+            ("POST", ["sessions", sid, "images"]) => {
+                return Some(Self::TakeImage(Id::parse(sid)?));
             }
             ("POST", ["start"]) => return Some(Self::Start),
             ("POST", ["start", name, "ending"]) => {
@@ -151,6 +156,7 @@ impl Route {
             Self::Register(sid) => handlers::registration::register(app, sid, &input).await,
             Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
             Self::EndStarting(name) => handlers::ending::end_starting(app, name, remote).await,
+            Self::TakeImage(sid) => handlers::images::take(app, sid, input, remote).await,
             Self::Start => handlers::start::start(app, input, remote).await,
             Self::StartSignal => handlers::start::signal(app).await,
             Self::Directories => {
@@ -331,6 +337,32 @@ mod tests {
             (Method::GET, "/api/sessions/app/terminal"),
         ] {
             assert_eq!(starting_terminal(&method, path), None, "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn an_image_is_taken_by_a_post_for_a_valid_session_id_only() {
+        assert_eq!(
+            parse(&Method::POST, "/api/sessions/s.1/images"),
+            Some(Route::TakeImage(id("s.1")))
+        );
+        for method in [Method::GET, Method::PATCH, Method::PUT, Method::DELETE] {
+            assert_eq!(parse(&method, "/api/sessions/s/images"), None, "{method}");
+        }
+        for path in [
+            "/api/sessions/s/images/",
+            "/api/sessions/s/images/x",
+            "/api/sessions//images",
+            "/api/sessions/images",
+            "/api/sessions/s%2Fx/images",
+            "/api/sessions/s%2fx/images",
+            "/api/sessions/s/x/images",
+            "/api/sessions/../images",
+            "/api/sessions/%2E%2E/images",
+            "/api/sessions/s/../images",
+            "/api/start/app/images",
+        ] {
+            assert_eq!(parse(&Method::POST, path), None, "{path}");
         }
     }
 

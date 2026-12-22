@@ -1,7 +1,5 @@
 //! Watching a started session come up: its launcher's error file and its control socket.
 
-use std::time::Duration;
-
 use board_desktop::placement::{SessionWatch, Stopped};
 use board_session_host::client::{self, ClientError};
 use board_session_host::error_file;
@@ -9,11 +7,8 @@ use board_session_host::protocol::SessionInfo;
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 
 use super::failure::StartFailure;
-use crate::session_hosts::session_info;
+use crate::session_hosts::{ASK_TIMEOUT, session_info};
 use crate::starting::HostIdentity;
-
-/// How long a session host that has its control socket has to send its session information.
-const ASK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Watches the session `name` in `directory`: a report its launcher left stops the wait, and the
 /// session is up once its session host answers on the control socket.

@@ -7,7 +7,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use board_session_host::client::ClientError;
 use board_session_host::protocol::{SessionInfo, SessionLocation};
@@ -16,11 +15,8 @@ use futures_util::future::join_all;
 use serde::Serialize;
 
 use crate::error::Error;
-use crate::session_hosts;
+use crate::session_hosts::{self, ASK_TIMEOUT};
 use crate::state::AppState;
-
-/// How long a remembered start's session host has to send its session information.
-const ASK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Which session host a start started. A later session host under the same name has another one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

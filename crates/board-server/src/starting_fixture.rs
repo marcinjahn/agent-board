@@ -27,13 +27,14 @@ pub(crate) const IDENTITY: HostIdentity = HostIdentity {
     program_pid: 4242,
 };
 
-async fn answer_listing(mut stream: UnixStream) {
+/// Answers a listing as the session host of `app` that runs in `location`.
+pub(crate) async fn answer_listing(mut stream: UnixStream, location: SessionLocation) {
     protocol::accept(&mut stream, &Hello::new(Role::SessionHost))
         .await
         .unwrap();
     let info = SessionInfo {
         name: "app".to_owned(),
-        location: SessionLocation::Cage,
+        location,
         directory: "/work/app".to_owned(),
         program_pid: IDENTITY.program_pid,
         session_host_pids: vec![IDENTITY.session_host_pid, 1],
@@ -99,11 +100,11 @@ impl Fixture {
 
     /// Stands in for the session host of `app` that was started, answering every listing.
     pub fn serve_app(&self) -> JoinHandle<()> {
-        let listener = UnixListener::bind(self.app_socket()).unwrap();
+        let listener = self.listen_as_app();
         tokio::spawn(async move {
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
-                answer_listing(stream).await;
+                answer_listing(stream, SessionLocation::Cage).await;
             }
         })
     }
@@ -116,8 +117,12 @@ impl Fixture {
         tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             fs::remove_file(socket).unwrap();
-            answer_listing(stream).await;
+            answer_listing(stream, SessionLocation::Cage).await;
         })
+    }
+
+    pub fn listen_as_app(&self) -> UnixListener {
+        UnixListener::bind(self.app_socket()).unwrap()
     }
 
     fn app_socket(&self) -> PathBuf {
