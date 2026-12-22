@@ -94,6 +94,17 @@ package, no `npm install`); CI runs it in the `page` job.
   it ended or that the board server forgot it (`decide()`). The page loads it before its own script,
   and the server sends it at `/session-starting.js` with `no-store` through `fixed_page`, like
   `session-follow.js`.
+- The server remembers each start that succeeded (`crates/board-server/src/starting.rs`): the
+  identity of its session host (its own pid and the program's), location and directory, in memory
+  only, so a restart forgets them. Which of them are starting sessions is worked out at each use and
+  never stored: the session hosts are asked before the board-write lock is taken, and one to which a
+  live session is linked is not starting. They are listed in `starting` of `GET /api/board`, and
+  reached by name through `GET /api/start/<name>/terminal` and `POST /api/start/<name>/ending`,
+  which must never reach a session host the board did not start.
+- The page's view of a starting session is the Control view with no Decisions view, switcher or
+  message box. It never sends anything to the terminal by itself (no Enter, message, start-form text
+  or page shortcut) and never moves the focus into it: what the program asks there may be a
+  folder-trust question. Only what the user types or presses on the key row reaches it.
 - `vendor/xterm/` holds the unmodified third-party files of xterm.js, which the Control view uses.
   Never edit or reformat them (keep formatters away), and make sure their checksums, listed in
   `vendor/xterm/README.md`, still match after a commit. A new version follows the update rule in
@@ -137,8 +148,14 @@ package, no `npm install`); CI runs it in the `page` job.
   started session, recent directories and the event log, and the tests of the fake desktop itself,
   `mod stand_in`) and `start_screens_off.rs` (a start while the monitors are powered off: the
   waiting window and its warning, a refused spawn, a window that never appears, a window put on a
-  workspace after all, the fallback for a powered-off session output). The umbriel client and the
-  placement are in `crates/board-desktop`, whose `test-support` feature exports the umbriel stub.
+  workspace after all, the fallback for a powered-off session output). `start_starting.rs` covers a
+  starting session end to end (listed, answered over its terminal by name and followed once it
+  registers, ended by name or by its program before it registers, the size kept, invalid names), and
+  `start_starting_edges.rs` its edges (live only once the lifeline is held, a desk launch under the
+  same name, a failed start, a server restart, a session host that takes no connection, names never
+  started, the `Host` and origin checks); both share `pty/asking.rs`, a started session whose program
+  asks before it reports itself. The umbriel client and the placement are in `crates/board-desktop`,
+  whose `test-support` feature exports the umbriel stub.
 - A public address a test listens on comes from a documentation range (`203.0.113.x`,
   `2001:db8::`).
 - The name check runs whenever the machine has a local name, which the binary takes from the kernel

@@ -473,6 +473,17 @@ a restart of the server forgets every move. `GET /api/board` gives them as a top
 object from old `sid` to new `sid` (`{}` when there is none), beside `sessions` and `unreadable`. A
 move is not a link: the link is in the board file, and `moved` decides nothing but where a page looks.
 
+`GET /api/board` also gives a top-level `starting`, the starting sessions (see [When the session asks
+something first](#when-the-session-asks-something-first)) as `{"name", "location", "directory"}`
+objects sorted by name, `location` being `host` or `cage` and `directory` the one the start asked for
+(`[]` when there is none). A starting session is never among `sessions`. The reply of `POST
+/api/start` carries `"startingTerminal": true` when the board server remembered the start, so that
+the session's terminal can be opened by name; without the field (the session host did not report its
+process id) the page waits on the form until the session registers. When a starting session
+registers, the page on its terminal opens the Control view of the new `sid` in its place, rewrites
+the address to `#<sid>/control` and hands the terminal over as it does when it follows a move, so
+the session size does not change.
+
 An open page follows the move. At every board poll, on load and when the address changes, a page
 whose wanted `sid` (the one in the address, or else the one on screen) is gone from the board goes to
 the `sid` that `moved` leads to. A page whose wanted board was kept without the link (shown as ended)
@@ -721,9 +732,12 @@ The address says which view is open: `#<sid>` is the Decisions view and `#<sid>/
 view, so a link to either can be shared or bookmarked. The page remembers the choice per session in
 the browser, so a tab you open (by clicking it, with `h` and `l`, or from a notification) comes up in
 the view you last used there; an address with a fragment always wins. The Decisions view is the
-default. When a session's link moves to a new `sid` (after `/clear` or a resume), the page follows it
-and rewrites the address to the new `sid` in the same form, `#<new sid>/control` included (see [Linking
-to the board](#linking-to-the-board)). In the side-by-side layout both addresses show both views.
+default. A session started from the page that has not registered yet has no `sid`; its address is
+`#starting:<name>` (see [When the session asks something
+first](#when-the-session-asks-something-first)). When a session's link moves to a new `sid` (after
+`/clear` or a resume), the page follows it and rewrites the address to the new `sid` in the same
+form, `#<new sid>/control` included (see [Linking to the board](#linking-to-the-board)). In the
+side-by-side layout both addresses show both views.
 
 - **A session that is not controllable** has no terminal. The Control view says so: only sessions
   started with `session-board launch` can be watched and typed into (see [Sessions you can leave and
@@ -883,9 +897,11 @@ a time with the switch, and the Decisions view keeps its 760 px column.
 
 ### Ending a session from the Control view
 
-The End session control is in the control bar of the Control view of a live controllable session,
-away from the message box and the key row (on a phone or tablet, in the menu `⋯` of the bar above the
-terminal); the session list and the Decisions view have none. It
+The End session control is in the control bar of the Control view of a live controllable session
+(and of a starting session, see [When the session asks something
+first](#when-the-session-asks-something-first)), away from the message box and the key row (on a
+phone or tablet, in the menu `⋯` of the bar above the terminal); the session list and the Decisions
+view have none. It
 does exactly what `session-board kill` does (see [Ending a session](#ending-a-session)): the
 polite stage, a grace period of 10 seconds, then the forced stage. For a cage session the container
 is removed, which needs `podman` on the `PATH` of the board service; the service has the user
@@ -904,9 +920,10 @@ manager's `PATH`.
   again clears the reason. A page that cannot reach the board says so, and the control comes back.
 
 A window the board opened for the session closes because its launcher exits. A session that is not
-linked to a tab has no Control view; end it with `session-board kill`. If the board service
-restarts while a session is being ended, the board server's part of it is dropped, and a polite
-stage already sent still takes effect; `session-board kill` remains available.
+linked to a tab has no Control view, unless it is a starting session; end it with `session-board
+kill`. If the board service restarts while a session is being ended, the board server's part of it
+is dropped, and a polite stage already sent still takes effect; `session-board kill` remains
+available.
 
 ## Starting a session from the page
 
@@ -933,10 +950,12 @@ for:
 rejoin](#sessions-you-can-leave-and-rejoin)) in a terminal window of its own, so a started session is
 an ordinary launched session: it has a name, it is listed by `session-board list`, it links to the
 board when it registers, and `toggle` and notifications find it like any other (`toggle` only after
-`/board` was run in it, as for any session). When the session has registered, the page opens its
-Control view. That can take a while, because a cage may need tens of seconds to start its agent, and
-the page waits without a time limit; if the session ends before it registered, the page says so. When
-the session's link names another directory than the one asked for, the page tells where it runs.
+`/board` was run in it, as for any session). As soon as the session is up, the page closes the form
+and shows its terminal (see [When the session asks something
+first](#when-the-session-asks-something-first)), and once the session has registered, its Control
+view. That can take a while, because a cage may need tens of seconds to start its agent, and there
+is no time limit; if the session ends before it registered, the page says so. When the session's
+link names another directory than the one asked for, the page tells where it runs.
 
 While the monitors are powered off, the form shows a note: "the monitors are powered
 off, so the session's window will get no workspace of its own; it will appear on the workspace a
@@ -954,6 +973,49 @@ minute earlier does not decide anything.
 - **The window and the session survive restarts of the board.** The window is a child of the window
   manager, and the session host is a child of the window, never of the board service. Closing the
   window does not end the session either (see [Leaving and rejoining](#leaving-and-rejoining)).
+
+### When the session asks something first
+
+Before Claude Code runs any hook it may ask something, such as whether to trust the folder (a cage
+session started with `--mount-cwd` in a new folder outside the work roots, for instance), to log in,
+or to read a notice. Until that is answered no hook runs, so the session does not register and has
+no tab with a board. Until it registers it is a starting session: a session host the board server
+started, which still answers under its name as the one that was started, and to which no live
+session is linked.
+
+The page shows its terminal at once after Start, under the line "`<name>` has not registered yet; if
+it asks something, answer it here", with the key row where the Control view has one (on a phone or
+tablet) and no message box. A warning of the start is shown in the note above it. Answer the
+question there with the keyboard or the key row; click or tap the terminal first, because the page
+does not move the focus into it. The board never answers for you: it sends nothing to a starting
+session by itself (no Enter, no message, and no page shortcut is typed into it), it never trusts a
+folder, and it does not recognise what is asked. A first prompt from the form goes to the program as
+its argument, not through the terminal.
+
+- **The tab.** Every open page shows a tab for each starting session, after the session tabs, with
+  the name and the mark "starting". It has no dot and no count. Its address is `#starting:<name>`,
+  which survives a reload. On a phone or tablet the view of a starting session has neither the tab
+  strip nor the Decisions/Control switch, so until the session registers, the way back to the other
+  sessions is to open the board's address without the `#starting:` part.
+- **Ending it.** "End session", then "End `<name>`?", ends it as `session-board kill` does. If it is
+  still running 20 seconds later, the control says "Could not end this session: it is still
+  running".
+- **It ends before it registers**, for instance because you answered No to the folder-trust question,
+  which makes Claude Code exit: the page says "`<name>` ended before it registered", followed by
+  "(exit status N)" when the status is known, and keeps the last screen until you leave the tab.
+- **It registers**: the page opens its Control view in the same place.
+- **The monitors are powered off**: the session's window shows on no monitor, so the page is where
+  you can see and answer the question.
+- **The board server restarts**: it keeps starting sessions in memory only, so it forgets them,
+  while the session runs on. A page that was showing it says "the board server no longer knows
+  `<name>`; it may still run: session-board list shows it, session-board attach `<name>` joins it,
+  session-board kill `<name>` ends it". Once the question is answered, in the session's window or
+  at a terminal that attached, the session registers by itself and gets its tab, and a page still
+  showing it goes to its Control view.
+
+A start that failed, including one that gave up waiting (see [When a session cannot be
+started](#when-a-session-cannot-be-started)), is not a starting session, even when something of it
+still runs.
 
 ### Where the window opens
 
@@ -977,8 +1039,8 @@ nothing of it. The board only switches workspaces and focuses the window that ha
 never moves, resizes or closes a window.
 
 If the window turns out to be on another workspace than the new one, the session runs, the page shows
-a warning that names the workspace and the monitor, and still opens the Control view once the session
-registers. The window is left where it is.
+a warning that names the workspace and the monitor, and shows the session's terminal all the same.
+The window is left where it is.
 
 With the `plain` integration the terminal is started with `systemd-run --user`, and the desktop puts
 the window wherever it wants: the board changes nothing on the desktop and reports no placement. Use
@@ -996,8 +1058,10 @@ the monitors stay off, and waking them is not something the board does.
 
 The window the terminal opens has no workspace of its own. When the monitors come on it appears on the
 workspace a monitor shows then, next to whatever is there; several such starts leave several such
-windows. The session runs from the start, and the page opens its Control view once it registers, with
-this warning in the note above the Control view (`<name>` is the session's name):
+windows. The session runs from the start, and the page shows its terminal at once, which is then the
+only place to see and answer a question it asks (see [When the session asks something
+first](#when-the-session-asks-something-first)), with this warning in the note above it (`<name>` is
+the session's name):
 
 > the session `<name>` runs, but the monitors are powered off, so its window has no workspace of its
 > own; it will appear on the workspace a monitor shows when the monitors come on
@@ -1072,9 +1136,10 @@ control socket did not appear within 15 seconds" does not mean that nothing runs
 - if the session came up but the board could not match its window to it (a window that publishes no
   process id, for instance), the session runs and registers on the board later like any other.
 
-To clean up after such a timeout, run `session-board list`: a session that runs shows there under
-the name the start used, which comes from the directory. End it with `session-board kill <name>`;
-closing its window does not end it. Close a stray terminal window by hand.
+Such a start is not a starting session: the page shows no terminal for it. To clean up after such a
+timeout, run `session-board list`: a session that runs shows there under the name the start used,
+which comes from the directory. End it with `session-board kill <name>`; closing its window does not
+end it. Close a stray terminal window by hand.
 
 When a start fails after the desktop was touched, the desktop is returned to how it was, in every
 case above: the workspaces shown, and the window that had the keyboard. Only one session is started
@@ -1187,7 +1252,8 @@ touches a running board. No test runs the real `systemctl`; they use a stand-in 
 tests of starting a session run the board server on a stand-in desktop.
 
 The Node tests run the page's terminal queue (against the vendored xterm.js), its terminal size rules,
-its layout rules and its rule for following a moved session, with no server and no browser; they need Node and nothing installed.
+its layout rules, its rule for following a moved session and its rule for a starting session, with
+no server and no browser; they need Node and nothing installed.
 
 ## Security
 
@@ -1211,6 +1277,14 @@ the board runs on (see [Starting a session from the page](#starting-a-session-fr
 starts a session in any directory they name, with any prompt. A host session runs as you, on the host,
 and a cage session in agent-cage. Nothing asks you first, and the window appears on your screen. A
 tailnet listener is included: every device in the tailnet can do it.
+
+A session started this way can be reached by its name before it registers, when it has no `sid`:
+`GET /api/start/<name>/terminal` (a WebSocket) watches and types into its terminal, and `POST
+/api/start/<name>/ending` ends it; `GET /api/board` lists its name and directory. Both work only for
+sessions the board server itself started and only until they register; after that they answer 409
+with the `sid`, though a connection to the terminal that is already open stays open. Nothing started
+from a desk terminal becomes reachable by name. Like everything on the board, they need no
+authentication.
 
 Who can reach it:
 
@@ -1245,11 +1319,12 @@ it from other machines that can reach a listen address: those can send any `Host
 JSON they like.
 
 The JSON-only rule cannot protect a WebSocket, because a page on another site may open one to the
-board without the browser asking first. The terminal WebSocket (`GET /api/sessions/<sid>/terminal`)
-therefore checks the `Origin` header, which the browser sets to the page that opens it, and refuses
-with 403 unless it is `http://` followed by a name or address the `Host` header check accepts. An
-origin with `https`, with no `Origin` header at all, or the origin `null` is refused. This keeps web
-pages out; like the other checks, it does not stop a program that sends any `Origin` it likes.
+board without the browser asking first. The terminal WebSocket (`GET /api/sessions/<sid>/terminal`,
+and `GET /api/start/<name>/terminal` for a starting session) therefore checks the `Origin` header,
+which the browser sets to the page that opens it, and refuses with 403 unless it is `http://`
+followed by a name or address the `Host` header check accepts. An origin with `https`, with no
+`Origin` header at all, or the origin `null` is refused. This keeps web pages out; like the other
+checks, it does not stop a program that sends any `Origin` it likes.
 
 Messages and key input from the Control view are recorded in `events.jsonl` in the state directory
 (the log moves to `events.jsonl.1` when it grows past 4 MiB). A `message` event holds the
@@ -1258,9 +1333,10 @@ message text; a `key_input` event holds the same without text, and is recorded w
 at most once a minute for each page connection. Input that holds only focus reports and mouse
 reports is not typing and records nothing. The `connection` is a number the board server gives each
 connection of a page, from opening to end; a page that reconnects gets a new one, so the events of
-one connection can be told apart from another's. Raw keystrokes are never recorded, so a password
-typed in the terminal is not in the log, but a password in a message is. The state directory is readable from every cage, so
-anything in a message is readable there too; do not send secrets in messages.
+one connection can be told apart from another's. The events of a connection opened by name hold the
+session host's name and no session. Raw keystrokes are never recorded, so a password typed in the
+terminal is not in the log, but a password in a message is. The state directory is readable from
+every cage, so anything in a message is readable there too; do not send secrets in messages.
 
 Every request to end a session that reached a session with a board is recorded too, as an
 `end_requested` event, with the session, the session host's name (not for a refused request), the
@@ -1269,8 +1345,10 @@ asked to, or was already ending), `killed` (the forced stage was needed), `gone`
 already gone), `failed` (with the reason in `error`) or `refused` (with the refusal in `error` and
 `status` 409: the session is not controllable, or has ended). A request that joined an ending
 already under way has `joined` set to `true`, and is recorded when that ending finishes, with the
-same outcome. A request still being ended when the service restarts is not recorded. A failure is also
-logged to `server.log` in the state directory.
+same outcome. A request to end a starting session by its name is recorded the same way, with the
+session host's name and no session, a refused one included (`status` 409: it has registered); a name
+that is neither is not recorded. A request still being ended when the service restarts is not
+recorded. A failure is also logged to `server.log` in the state directory.
 
 Every registration report (see [Linking to the board](#linking-to-the-board)) is recorded as a
 `registration` event, written after the answer is decided; a failure to write it changes nothing.
