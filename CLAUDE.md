@@ -112,7 +112,8 @@ package, no `npm install`); CI runs it in the `page` job.
   a terminal frame goes through it.
 - `terminal-size.js` holds the page's side of the terminal size: the arithmetic that turns the
   room the terminal has into a size (`room()` from the page's measures, `fit()` from the room; the
-  room has no minimum height in pixels, only the 5-row and 60-column floors of `fit()`), and the
+  room has no minimum height in pixels, only the 5-row and 60-column floors of `fit()`;
+  `leastHeight()` is the height on screen of those fewest rows), and the
   rules of when the page takes the size and gives it up, with their timings. An adjustment of the
   divider (one drag, one run of its key presses or one reset) asks for no size while it lasts and for
   at most one at its end (`adjustmentStarted()`, `adjustmentEnded()`, `adjustmentCut()`).
@@ -123,8 +124,14 @@ package, no `npm install`); CI runs it in the `page` job.
   surround the terminal (`controlParts()`: tab strip, header, compact bar, key row, message box, by
   pointer and view, and where the start button goes: its own bar, the end of the tab strip, or
   nowhere; its `form` field says whether the start form opens over the page, is a part of it or does
-  not show), what a wheel does over the tab strip (`stripWheel()`) and whether the start form's boxes
-  can still scroll under one (`scrollsWithin()`), whether the on-screen keyboard is open, and the
+  not show), how high the terminal's frame is and which part of a frame lower than the terminal shows
+  (`terminalFrame()`, the cursor's row), how high the message box's field is on a phone or tablet,
+  where it grows only while the terminal keeps its fewest rows (`messageBoxHeight()`), what a wheel
+  does over the tab strip (`stripWheel()`) and whether the start form's boxes can still scroll under
+  one (`scrollsWithin()`), whether the on-screen keyboard is open (`keyboardOpen()` for one measure,
+  `nextKeyboard()` over time, which remembers heights by window width and records them only once
+  width and height have been still for `KEYBOARD_SETTLE_MS`, kept shorter than the `settleMs` of
+  `terminal-size.js` so that the session is resized once), and the
   recognition of the Alt+` chord. The page loads it before its own script, and the server sends it at `/page-layout.js`
   with `no-store` through `fixed_page`, like `terminal-size.js`. The side-by-side layout's CSS is
   keyed on the `side-by-side` class of `.wrap`. The terminal half is fixed, so `terminalRoom()`

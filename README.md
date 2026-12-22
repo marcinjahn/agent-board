@@ -16,8 +16,8 @@ This repository is the `board` skill, and also the server and the tools that bui
   has to a size, and when the page takes the size and gives it up), served and loaded the same way.
 - `page-layout.js`: the page's layout rules (the window width at which the Decisions view and the
   Control view sit side by side, what to show for a session, which parts of the page surround the
-  terminal, when the on-screen keyboard counts as open, and the recognition of the Alt+` chord),
-  served and loaded the same way.
+  terminal, how high the terminal's frame and the message box are, when the on-screen keyboard counts
+  as open, and the recognition of the Alt+` chord), served and loaded the same way.
 - `session-follow.js`: the page's rule for following a session to its new id after `/clear` or a
   resume (when to go, where to, and when to wait), served and loaded the same way.
 - `session-starting.js`: the page's rule for a starting session on screen (when to stay on its
@@ -1020,7 +1020,10 @@ Two inputs help on a phone:
 
 - **The message box** sends text as one message, even with several lines. "Send" or Ctrl+Enter sends
   it, and the box empties. The session receives it as one paste followed by Enter when its program
-  has switched bracketed paste on, and as plain text followed by Enter otherwise.
+  has switched bracketed paste on, and as plain text followed by Enter otherwise. It is also where you
+  paste on a phone: hold a finger in the message box, choose Paste, then "Send". A long press on the
+  terminal offers no Paste, because the terminal is not a text field you can edit, and a page opened
+  over plain HTTP cannot read the clipboard, so the board has no Paste key either.
 - **The key row** has the keys a phone keyboard lacks: Esc, Tab, Shift+Tab, the four arrows, Enter and
   Ctrl-C. It is one line that scrolls sideways. A button does not move the focus, so it does not
   open or close the on-screen keyboard. With a mouse or trackpad there is no key row: a desk
@@ -1072,11 +1075,20 @@ viewport, the part of the window the on-screen keyboard does not cover:
   the Decisions view.
 - **The terminal** takes the height between the bar and the bottom, where the message box (one line,
   growing while it has the focus) and the key row (one line that scrolls sideways) sit.
-- **While the on-screen keyboard is open** the bar goes, and the message box shows only while it is
-  the focused field: with the keyboard open and the terminal focused it is hidden, and you reach it
-  by closing the keyboard first. Once the room has settled, the session gets the rows that fit above
-  the key row; when the keyboard closes, it gets the larger size the same way. Each is a size change
-  that the program redraws for.
+- **While the on-screen keyboard is open** the bar goes. The message box and the key row stay, above
+  the keyboard, whether the terminal or the message box has the focus. Once the room has settled, the
+  session gets the rows that fit above the message box; when the keyboard closes, it gets the larger
+  size the same way. Each is a size change that the program redraws for.
+- **With very little room**, such as a phone on its side with the keyboard open, the terminal gives
+  way and the message box and the key row stay in sight. The session keeps its 5 rows, and the
+  terminal shows the part with the cursor's row. The focused message box grows, up to six lines, only
+  as far as 5 rows of the terminal still fit; where they do not, it is one line and scrolls inside.
+  On an emulated phone with a keyboard open (300, 260, 210 and 200 px high), a screen of 390x844 has
+  28 rows and one of 375x548 has 12; on its side, 844x390 shows 3.78 of the 5 rows and 667x375 shows
+  3.5.
+- **A keyboard you close while turning the phone**, to an orientation the page has not been in
+  before and with the field keeping the focus, still counts as open (the bar stays away) until the
+  focus leaves the field or you have opened and closed the keyboard again.
 
 A session that has ended, or is not controllable, keeps the tab strip and the full header with the
 switch in its Control view on a phone as well, so there is a way back to the Decisions view.
