@@ -12,15 +12,16 @@ to make, things only they can do. Terminal output scrolls away and compaction lo
 is the one place that always shows their current queue, and why each entry is there.
 
 The board shows the user every session's work and their queue. Every session the user starts with
-the board's launcher (`session-board launch`) keeps its own tab on it from its first task; invoking
-this skill is not what puts it there. Such a session gets a session-start note with its session id
-and the helper, which tells it to create the tab at its first task and keep it current. A session
-started otherwise (a plain `claude`) gets no note and has no tab until this skill is loaded, as when
-the user invokes `/board`. This skill is the full guide for items, the watcher, hand-backs, PRs and
-deploys. It is loaded when the note says to (when the user comes to owe a launched session
-something), when another skill (implement-initiative, handle-task) tells you to use the board, or
-when the user invokes `/board`. A session that got no note (a plain `claude`, or a launched session
-started before the board was updated to give it one) creates its tab as "When invoked" says.
+the board's launcher (`session-board launch`) has its own tab on it; invoking this skill is not what
+puts it there. Such a session gets a session-start note with its session id and the helper, which
+tells it either to create the tab at its first task and keep it current, or that the board tracks
+its state and activity by itself. A session started otherwise (a plain `claude`) gets no note and
+has no tab until this skill is loaded, as when the user invokes `/board`. This skill is the full
+guide for items, the watcher, hand-backs, PRs and deploys. It is loaded when the note says to (when
+the user comes to owe a launched session something), when another skill (implement-initiative,
+handle-task) tells you to use the board, or when the user invokes `/board`. A session that got no
+note (a plain `claude`, or a launched session started before the board was updated to give it one)
+creates its tab as "When invoked" says.
 
 The board is the source of truth for what the user owes this session. Keep working on the main task
 as usual; the board runs beside it.
@@ -70,10 +71,10 @@ When the session-start note says that the board tracks this session's state and 
 do not create the tab and do not set `title`, `goal`, `state` or `now`, here or anywhere else in this
 guide; everything else applies.
 
-1. Bring the session's tab up to date with `sb session <sid>`. If the session got the session-start
-   note, it created its tab at its first task: do not start over, only bring `state` and `now` up
-   to date (and `title` and `goal` if they no longer fit). If it never got the note, or you are
-   not sure it has a tab, send `title`, `goal`, `state` and `now`, as the note says: this
+1. Bring the session's tab up to date with `sb session <sid>`. If the session-start note told the
+   session to create its tab, it did so at its first task: do not start over, only bring `state` and
+   `now` up to date (and `title` and `goal` if they no longer fit). If it never got the note, or you
+   are not sure it has a tab, send `title`, `goal`, `state` and `now`, as the note says: this
    creates the tab, and when the board already exists it only updates those fields and keeps the
    items. If it prints a warning, pass it on to the user.
 2. Add what the user already owes this session (open PRs, pending decisions) as items, unless the
