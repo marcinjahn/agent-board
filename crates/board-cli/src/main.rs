@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use board_cli::cage;
+use board_cli::commands::cleanup;
 use board_cli::commands::event::Stamp;
 use board_cli::commands::{self, ClientCommand, Command, Failure, Parsed, session_host};
 use board_cli::context::Context;
@@ -57,6 +58,15 @@ fn main() -> ExitCode {
         Command::Attach { name } => finish(session_host::run_attach(&name)),
         Command::Detach { name } => finish(session_host::run_detach(&name)),
         Command::Kill { names, all } => finish(session_host::run_kill(&names, all)),
+        Command::Cleanup {
+            older_than,
+            dry_run,
+            yes,
+        } => finish(cleanup::run(cleanup::Arguments {
+            older_than,
+            dry_run,
+            yes,
+        })),
         Command::PtyTrampoline {
             slave,
             program_and_args,

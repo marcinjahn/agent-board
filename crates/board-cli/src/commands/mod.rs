@@ -4,6 +4,7 @@
 //! may start with a hyphen, a missing one is the same as an empty one, and what is left over is
 //! ignored.
 
+pub mod cleanup;
 pub mod done;
 pub mod ended;
 pub mod event;
@@ -29,11 +30,12 @@ use std::process::ExitCode;
 
 use clap::{ArgAction, ColorChoice, CommandFactory, FromArgMatches, Parser, Subcommand};
 
+use crate::cage;
 use crate::context::Context;
 use help::USAGE;
 
-/// The commands that have a `--help` of their own.
-const LAUNCHER_COMMANDS: [&str; 5] = ["launch", "list", "attach", "detach", "kill"];
+/// The commands that have a `--help` and usage errors of their own.
+const COMMANDS_WITH_HELP: [&str; 6] = ["launch", "list", "attach", "detach", "kill", "cleanup"];
 
 /// Why a command failed, and with what exit status.
 ///
@@ -85,7 +87,7 @@ impl Failure {
 
 /// The command line. Help and version flags are not options of the board's commands, so they are
 /// arguments like any other, and end up as a usage error where they are not a positional. The
-/// launcher's commands, which [`command`] gives a help flag, are the exception.
+/// commands which [`command`] gives a help flag are the exception.
 #[derive(Debug, Parser)]
 #[command(
     name = "session-board",
@@ -181,6 +183,28 @@ pub enum Command {
         names: Vec<String>,
         #[arg(long, help = help::KILL_ALL_HELP)]
         all: bool,
+    },
+    #[command(
+        about = help::CLEANUP_ABOUT,
+        override_usage = help::CLEANUP_USAGE,
+        help_template = help::CLEANUP_TEMPLATE,
+        after_help = help::CLEANUP_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Cleanup {
+        #[arg(
+            long,
+            value_name = "AGE",
+            default_value = "7d",
+            allow_hyphen_values = true,
+            help = help::CLEANUP_OLDER_THAN_HELP
+        )]
+        older_than: cleanup::Age,
+        #[arg(long, help = help::CLEANUP_DRY_RUN_HELP)]
+        dry_run: bool,
+        #[arg(long, help = help::CLEANUP_YES_HELP)]
+        yes: bool,
     },
     /// Make a pseudo-terminal the terminal of a program and run it, for the session host
     #[command(hide = true)]
@@ -322,7 +346,7 @@ pub enum Parsed {
     Help(String),
 }
 
-/// The command line as `clap` knows it: the commands of the launcher have the help flag that the
+/// The command line as `clap` knows it: [`COMMANDS_WITH_HELP`] have the help flag that the
 /// board's commands, which read `--help` as an argument, do not.
 fn command() -> clap::Command {
     let help = || {
@@ -332,7 +356,7 @@ fn command() -> clap::Command {
             .action(ArgAction::Help)
             .help("Print this help")
     };
-    LAUNCHER_COMMANDS
+    COMMANDS_WITH_HELP
         .into_iter()
         .fold(Cli::command(), |command, name| {
             command.mut_subcommand(name, |subcommand| subcommand.arg(help()))
@@ -343,7 +367,7 @@ fn command() -> clap::Command {
 ///
 /// # Errors
 ///
-/// Any line that is not a known subcommand with its arguments fails. A launcher command says what
+/// Any line that is not a known subcommand with its arguments fails. A command with help says what
 /// is wrong with its own line and points to its help; any other line fails with the usage
 /// message.
 pub fn parse<I, T>(args: I) -> Result<Parsed, Failure>
@@ -363,10 +387,8 @@ where
         Err(error) if error.kind() == clap::error::ErrorKind::DisplayHelp => Ok(Parsed::Help(
             error.render().to_string().trim_end().to_owned(),
         )),
-        Err(error) => Err(launcher_command(&args).map_or_else(
-            || Failure::new(USAGE),
-            |name| launcher_failure(name, &error),
-        )),
+        Err(error) => Err(command_with_help(&args)
+            .map_or_else(|| Failure::new(USAGE), |name| usage_failure(name, &error))),
     }
 }
 
@@ -376,15 +398,15 @@ fn is_top_level_help(args: &[OsString]) -> bool {
     matches!(args, [_, flag] if flag == "--help" || flag == "-h")
 }
 
-/// The launcher command a command line is for, which `clap`'s error does not say: the first
+/// The command with help that a command line is for, which `clap`'s error does not say: the first
 /// argument after the program's name, when it is exactly the name of one.
-fn launcher_command(args: &[OsString]) -> Option<&'static str> {
+fn command_with_help(args: &[OsString]) -> Option<&'static str> {
     let word = args.get(1)?;
-    LAUNCHER_COMMANDS.into_iter().find(|name| word == name)
+    COMMANDS_WITH_HELP.into_iter().find(|name| word == name)
 }
 
-/// What is wrong with a line of the launcher command `name`, its usage, and where to read more.
-fn launcher_failure(name: &str, error: &clap::Error) -> Failure {
+/// What is wrong with a line of the command `name`, its usage, and where to read more.
+fn usage_failure(name: &str, error: &clap::Error) -> Failure {
     let rendered = error.render().to_string();
     let reason = rendered
         .split("\n\n")
@@ -403,6 +425,17 @@ fn launcher_failure(name: &str, error: &clap::Error) -> Failure {
     Failure::new(format!(
         "{name}: {reason}\n{usage}\nsee 'session-board {name} --help'"
     ))
+}
+
+/// Fails inside a cage for the command `command`, which works on the host only.
+fn refuse_in_cage(command: &str, reason: &str) -> Result<(), Failure> {
+    if !cage::in_this_cage() {
+        return Ok(());
+    }
+    Err(Failure::new(format!(
+        "{command}: this runs on the host, not inside a cage: {reason}; run it in a terminal on \
+         the host"
+    )))
 }
 
 /// Runs `command`, which returns the exit status of the process when it did not fail.
@@ -508,7 +541,10 @@ Sessions you can leave and rejoin:
   attach <NAME>
   detach <NAME>
   kill <NAME>... | kill --all
-See 'session-board <command> --help' for any of these five.
+
+Tidying up:
+  cleanup [--older-than <AGE>] [--dry-run] [--yes]
+See 'session-board <command> --help' for any of these six.
 
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
@@ -1114,6 +1150,27 @@ The board:
     }
 
     #[test]
+    fn cleanup_takes_an_age_and_two_switches() {
+        let age = |text: &str| text.parse().expect("an age");
+        assert_eq!(
+            parse_line(&["cleanup"]).expect("a command"),
+            Command::Cleanup {
+                older_than: age("7d"),
+                dry_run: false,
+                yes: false
+            }
+        );
+        assert_eq!(
+            parse_line(&["cleanup", "--yes", "--older-than=36h", "--dry-run"]).expect("a command"),
+            Command::Cleanup {
+                older_than: age("36h"),
+                dry_run: true,
+                yes: true
+            }
+        );
+    }
+
+    #[test]
     fn list_takes_no_arguments() {
         assert_eq!(parse_line(&["list"]).expect("a command"), Command::List);
         assert_eq!(
@@ -1152,7 +1209,7 @@ The board:
 
     #[test]
     fn a_launcher_command_shows_its_help_for_either_spelling() {
-        for name in LAUNCHER_COMMANDS {
+        for name in COMMANDS_WITH_HELP {
             let long = help(&[name, "--help"]);
             assert_eq!(help(&[name, "-h"]), long, "{name}");
             assert!(
@@ -1189,13 +1246,13 @@ The board:
     #[test]
     fn an_error_belongs_to_the_launcher_command_named_first() {
         let words = |line: &[&str]| -> Vec<OsString> { os_strings(line) };
-        for name in LAUNCHER_COMMANDS {
+        for name in COMMANDS_WITH_HELP {
             assert_eq!(
-                launcher_command(&words(&["session-board", name])),
+                command_with_help(&words(&["session-board", name])),
                 Some(name)
             );
             assert_eq!(
-                launcher_command(&words(&["session-board", name, "x", "--bogus"])),
+                command_with_help(&words(&["session-board", name, "x", "--bogus"])),
                 Some(name)
             );
         }
@@ -1210,7 +1267,7 @@ The board:
             &["session-board", "--", "list"],
             &["session-board", "pty-trampoline", "list"],
         ] {
-            assert_eq!(launcher_command(&words(line)), None, "{line:?}");
+            assert_eq!(command_with_help(&words(line)), None, "{line:?}");
         }
     }
 
@@ -1223,7 +1280,7 @@ The board:
     #[test]
     fn only_the_internal_commands_and_options_are_hidden() {
         let cli = command();
-        for name in ["launch", "list", "attach", "detach"] {
+        for name in ["launch", "list", "attach", "detach", "kill", "cleanup"] {
             let command = cli.find_subcommand(name).expect("a subcommand");
             assert!(!command.is_hide_set(), "{name}");
         }

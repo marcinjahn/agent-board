@@ -452,6 +452,16 @@ impl Sandbox {
             .join(".config/session-board/session-board.env")
     }
 
+    /// The state directory of the board in the sandbox.
+    pub fn state(&self) -> &Path {
+        self.state.path()
+    }
+
+    /// The home of the sandbox.
+    pub fn home(&self) -> &Path {
+        self.home.path()
+    }
+
     /// Runs the `session-board` at `binary` from now on, instead of the one that was built.
     pub fn run_binary(&mut self, binary: PathBuf) {
         self.binary = binary;

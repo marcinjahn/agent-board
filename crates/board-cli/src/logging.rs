@@ -6,7 +6,7 @@ use std::io;
 
 use board_core::time;
 use jiff::Timestamp;
-use tracing::{Event, Subscriber};
+use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
 use tracing_subscriber::registry::LookupSpan;
@@ -36,6 +36,39 @@ where
             .format_fields(writer.by_ref(), event)?;
         writeln!(writer)
     }
+}
+
+/// Writes `session-board: {command}: {message}`, as the command's own failures are written.
+struct CommandLine {
+    command: &'static str,
+}
+
+impl<S, N> FormatEvent<S, N> for CommandLine
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        context: &FmtContext<'_, S, N>,
+        mut writer: Writer<'_>,
+        event: &Event<'_>,
+    ) -> fmt::Result {
+        write!(writer, "session-board: {}: ", self.command)?;
+        context
+            .field_format()
+            .format_fields(writer.by_ref(), event)?;
+        writeln!(writer)
+    }
+}
+
+/// What says on standard error the warnings of the libraries a command calls in its own process.
+pub(crate) fn of_command(command: &'static str) -> impl Subscriber + Send + Sync {
+    tracing_subscriber::fmt()
+        .event_format(CommandLine { command })
+        .with_max_level(Level::WARN)
+        .with_writer(io::stderr)
+        .finish()
 }
 
 /// Sends every event to the standard error stream, which is not buffered, so each line is out as

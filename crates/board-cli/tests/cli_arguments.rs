@@ -15,7 +15,10 @@ Sessions you can leave and rejoin:
   attach <NAME>
   detach <NAME>
   kill <NAME>... | kill --all
-See 'session-board <command> --help' for any of these five.
+
+Tidying up:
+  cleanup [--older-than <AGE>] [--dry-run] [--yes]
+See 'session-board <command> --help' for any of these six.
 
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>

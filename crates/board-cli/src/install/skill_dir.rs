@@ -12,10 +12,10 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use super::{Action, InstallContext, InstallError};
+use crate::skill_backup;
 
 const BOOTSTRAP_MANIFEST: &str = include_str!("bootstrap.sha256");
 const TEMP_LINK_NAME: &str = ".board.link.tmp";
-const BACKUP_TIMESTAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
 const IGNORED_DIR: &str = "__pycache__";
 const DIGEST_HEX_LEN: usize = 64;
 
@@ -220,10 +220,7 @@ fn replace_directory(
     skill_dir: &Path,
     now: Timestamp,
 ) -> Result<Vec<Action>, InstallError> {
-    let backup = ctx.claude_dir().join(format!(
-        "board-skill-backup-{}",
-        now.strftime(BACKUP_TIMESTAMP_FORMAT)
-    ));
+    let backup = ctx.claude_dir().join(skill_backup::name(now));
     if fs::symlink_metadata(&backup).is_ok() {
         return Err(InstallError::BackupExists { path: backup });
     }

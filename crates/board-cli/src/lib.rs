@@ -21,5 +21,6 @@ mod refusing_listener;
 pub mod registry;
 pub mod serve;
 pub mod service;
+mod skill_backup;
 mod sockets;
 pub mod state_lock;

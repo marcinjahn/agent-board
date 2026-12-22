@@ -1,5 +1,5 @@
 //! The texts `session-board` prints for people: the top-level usage and the help of the
-//! launcher's commands.
+//! commands that have one.
 //!
 //! The help of a command is laid out by `clap`; what it cannot lay out itself is here, with the
 //! templates that order the sections.
@@ -13,7 +13,10 @@ Sessions you can leave and rejoin:
   attach <NAME>
   detach <NAME>
   kill <NAME>... | kill --all
-See 'session-board <command> --help' for any of these five.
+
+Tidying up:
+  cleanup [--older-than <AGE>] [--dry-run] [--yes]
+See 'session-board <command> --help' for any of these six.
 
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
@@ -153,3 +156,53 @@ pub const SESSION_NAME_HELP: &str = "The session's name, as session-board list s
 pub const KILL_NAMES_HELP: &str = "The sessions' names, as session-board list shows them";
 
 pub const KILL_ALL_HELP: &str = "End every running session";
+
+pub const CLEANUP_ABOUT: &str = "Remove what the board keeps for sessions that are gone.";
+
+pub const CLEANUP_USAGE: &str = "session-board cleanup [--older-than <AGE>] [--dry-run] [--yes]";
+
+pub const CLEANUP_TEMPLATE: &str = "{about}
+
+{usage-heading} {usage}
+
+{all-args}
+
+It lists what would go, with each size, and asks before it removes anything.
+What goes are dead sessions and leftovers: files of the board that belong to
+nothing any more. A dead session is one whose lifeline nobody holds, and whose
+link names no session host that is there and no start the board server
+remembers. Archived or not makes no difference, and whatever cannot be told
+counts as not dead.
+
+The age is the time since the session's board file last changed. So:
+  - a session left untouched for ten days that ended yesterday goes at once;
+  - archiving a session or ticking an item starts its age again.
+Nothing that changed within the last minute is ever removed.{after-help}";
+
+pub const CLEANUP_AFTER_HELP: &str = "Examples:
+  session-board cleanup --dry-run       list what would go, remove nothing
+  session-board cleanup                 list, then ask
+  session-board cleanup --older-than 36h
+                                        what is older than 36 hours
+  session-board cleanup --yes           without a terminal, as in a script
+
+Never removed:
+  Anything of a session that is not dead; events.jsonl, events.jsonl.1,
+  recent-directories.json and server.lock; and everything outside the state
+  directory and the runtime directory, such as the environment file, the unit,
+  browser profiles, recordings and Claude Code's files.
+  The board-skill-backup-<time> directories that session-board install leaves
+  in ~/.claude are only listed: delete them by hand.
+
+Good to know:
+  Run this on the host, not inside a cage.
+  It never starts the board server. Without a running one it works on the
+  state directory itself, and the server cannot start until you answer.
+  Without a terminal, only --yes removes anything.";
+
+pub const CLEANUP_OLDER_THAN_HELP: &str = "Take only what last changed at least this long ago, in
+whole days (7d) or hours (36h)";
+
+pub const CLEANUP_DRY_RUN_HELP: &str = "List what would go, and remove nothing";
+
+pub const CLEANUP_YES_HELP: &str = "Remove what is listed without asking";

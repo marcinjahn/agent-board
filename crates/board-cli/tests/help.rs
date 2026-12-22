@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-const LAUNCHER_COMMANDS: [&str; 5] = ["launch", "list", "attach", "detach", "kill"];
+const COMMANDS_WITH_HELP: [&str; 6] = ["launch", "list", "attach", "detach", "kill", "cleanup"];
 
 fn session_board(args: &[&str], in_cage: bool) -> Output {
     let home = TempDir::new().expect("a temporary directory");
@@ -69,6 +69,11 @@ fn the_help_of_kill_is_what_was_decided() {
 }
 
 #[test]
+fn the_help_of_cleanup_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["cleanup", "--help"], false));
+}
+
+#[test]
 fn the_top_level_help_is_what_was_decided() {
     insta::assert_snapshot!(help_of(&["--help"], false));
 }
@@ -81,6 +86,7 @@ fn the_short_flag_is_the_same_help() {
         &["attach"],
         &["detach"],
         &["kill"],
+        &["cleanup"],
         &[],
     ] {
         let mut long = args.to_vec();
@@ -100,6 +106,7 @@ fn help_needs_no_terminal_no_server_and_works_inside_a_cage() {
         &["attach", "--help"],
         &["detach", "--help"],
         &["kill", "--help"],
+        &["cleanup", "--help"],
     ] {
         let outside = help_of(args, false);
         assert!(!outside.is_empty(), "{args:?}");
@@ -127,7 +134,7 @@ fn the_flag_is_help_wherever_the_launcher_reads_its_options() {
 fn no_line_of_any_help_is_longer_than_80_columns() {
     let mut texts = vec![help_of(&["--help"], false)];
     texts.extend(
-        LAUNCHER_COMMANDS
+        COMMANDS_WITH_HELP
             .iter()
             .map(|name| help_of(&[name, "--help"], false)),
     );
@@ -140,7 +147,7 @@ fn no_line_of_any_help_is_longer_than_80_columns() {
 
 #[test]
 fn the_help_has_no_colour() {
-    for name in LAUNCHER_COMMANDS {
+    for name in COMMANDS_WITH_HELP {
         assert!(
             !help_of(&[name, "--help"], false).contains('\u{1b}'),
             "{name}"
@@ -182,6 +189,20 @@ fn a_mistake_in_a_launcher_command_names_the_command_its_usage_and_its_help() {
             "session-board: list: unexpected argument '--bogus' found\n\
              Usage: session-board list\n\
              see 'session-board list --help'\n",
+        ),
+        (
+            &["cleanup", "--older-than", "-1d"],
+            "session-board: cleanup: invalid value '-1d' for '--older-than <AGE>': \
+             an age is a whole number of days or hours, such as 7d or 36h\n\
+             Usage: session-board cleanup [--older-than <AGE>] [--dry-run] [--yes]\n\
+             see 'session-board cleanup --help'\n",
+        ),
+        (
+            &["cleanup", "--older-than", ""],
+            "session-board: cleanup: invalid value '' for '--older-than <AGE>': \
+             an age is a whole number of days or hours, such as 7d or 36h\n\
+             Usage: session-board cleanup [--older-than <AGE>] [--dry-run] [--yes]\n\
+             see 'session-board cleanup --help'\n",
         ),
     ] {
         let output = session_board(args, false);

@@ -29,8 +29,7 @@ use board_session_host::socket_dir::{
 };
 use futures_util::future::join_all;
 
-use crate::cage;
-use crate::commands::Failure;
+use crate::commands::{Failure, refuse_in_cage};
 
 /// The exit status of a shell for a program that is not found.
 const NOT_FOUND_EXIT: u8 = 127;
@@ -342,16 +341,6 @@ fn trampoline_exit_code(error: &io::Error) -> u8 {
     } else {
         NOT_RUNNABLE_EXIT
     }
-}
-
-fn refuse_in_cage(command: &str, reason: &str) -> Result<(), Failure> {
-    if cage::in_this_cage() {
-        return Err(Failure::new(format!(
-            "{command}: this runs on the host, not inside a cage: {reason}; run it in a terminal on \
-             the host"
-        )));
-    }
-    Ok(())
 }
 
 fn socket_directory(command: &str) -> Result<SocketDirectory, Failure> {

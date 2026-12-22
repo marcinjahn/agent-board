@@ -1,0 +1,19 @@
+---
+source: crates/board-cli/src/commands/cleanup/output.rs
+expression: "listing(&listed, &made_up_backups(), &two_hours_east())"
+---
+Dead sessions:
+  older                                                         2026-11-20 10:05    12 B
+  Red �[31malert�[0m�and a�bell�                                2026-12-04 01:30  1.5 KB
+  A very long title that goes on and on about everything th...  2026-12-04 12:00  3.0 MB
+Leftovers:
+  registration record  2  1.1 KB
+  unfinished write     1    10 B
+Total: 6 entries, 3.0 MB
+
+Staying, as it cannot be told whether they are in use:
+  odd: its board cannot be read
+
+Not removed (skill backups, which you can delete by hand):
+  /home/u/.claude/board-skill-backup-20231114T221320Z        2.0 KB
+  /home/u/.claude/board-skill-backup-20260101T000000Z  size unknown
