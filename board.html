@@ -1659,6 +1659,9 @@
       itemsBy: {},
       headerMark: "", // the mark of the header on the page, see updateHeader(); "" for an empty one
       lists: null, // the lists on the page as {sid, el, parts}, see updateLists(); null without any
+      drawnSid: null, // the sid the page was last drawn for
+      placeSteps: null, // the steps of rows taken within keepPlace(); null outside of it
+      placeRest: { distance: 0, scroll: 0, lists: null }, // what the last correction left, and where
       writing: {},
       drafts: {},
       editing: {},
@@ -1790,8 +1793,12 @@
     }
 
     function setNote(text) {
-      $("note").textContent = text || "";
-      $("note").hidden = !text;
+      var note = $("note");
+      if (note.textContent === (text || "")) return;
+      keepPlace(function () {
+        note.textContent = text || "";
+        note.hidden = !text;
+      });
     }
 
     /* ---------- data ---------- */
@@ -2354,6 +2361,84 @@
       );
     }
 
+    /* The rows of the lists that are not in a closed section, from top to bottom. */
+    function shownRows() {
+      var shown = [];
+      if (S.lists)
+        S.lists.parts.forEach(function (part) {
+          if (part.el.open !== false) shown = shown.concat(part.rows);
+        });
+      return shown;
+    }
+
+    /* Runs `change`, which may change the height of anything on the page, and keeps what is on
+       screen where it was. Browsers with scroll anchoring mostly do so themselves; the correction
+       makes up for what is left, which is all of it in a browser without. `change` gives the steps
+       it applied to rows, if any. Within another call it only runs, and the outer call corrects
+       once for everything. */
+    function keepPlace(change) {
+      if (S.placeSteps) {
+        noteSteps(change());
+        return;
+      }
+      var lists = S.lists;
+      var scroll = window.scrollY;
+      var area = { top: $("tabs").getBoundingClientRect().bottom, bottom: window.innerHeight };
+      var before = shownRows().map(function (row) {
+        var box = row.el.getBoundingClientRect();
+        return { key: row.key, top: box.top, bottom: box.bottom };
+      });
+      var steps = (S.placeSteps = []);
+      try {
+        noteSteps(change());
+      } finally {
+        S.placeSteps = null;
+      }
+      if (lists && S.lists === lists) correctPlace(before, area, scroll, steps);
+    }
+
+    function noteSteps(steps) {
+      if (steps) S.placeSteps.push.apply(S.placeSteps, steps);
+    }
+
+    /* `before` are the rows that were shown, `area` the part of the window they were seen in and
+       `scroll` the scroll position, all from before the change that took `steps`. */
+    function correctPlace(before, area, scroll, steps) {
+      var elements = Object.create(null);
+      shownRows().forEach(function (row) {
+        elements[row.key] = row.el;
+      });
+      var still = before.filter(function (row) {
+        return elements[row.key];
+      });
+      var key = ListUpdate.lookedAt(still, area, steps);
+      if (key === null) return;
+      var last = S.placeRest;
+      var correction = ListUpdate.correction({
+        before: still.filter(function (row) {
+          return row.key === key;
+        })[0].top,
+        after: elements[key].getBoundingClientRect().top,
+        scroll: scroll,
+        rest: last.lists === S.lists && last.scroll === scroll ? last.distance : 0,
+      });
+      var rest = correction.rest;
+      if (correction.distance) {
+        var from = window.scrollY;
+        window.scrollBy({ top: correction.distance, behavior: "instant" });
+        rest = ListUpdate.restAfter(correction.distance, window.scrollY - from);
+      }
+      S.placeRest = { distance: rest, scroll: window.scrollY, lists: S.lists };
+    }
+
+    /* The page starts at its top when another session comes on screen, and when the lists are shown
+       again after they were not. */
+    function startAtTop(listsBefore) {
+      var arrived = S.drawnSid !== S.sid || (S.lists && S.lists !== listsBefore);
+      S.drawnSid = S.sid;
+      if (arrived) window.scrollTo({ top: 0, behavior: "instant" });
+    }
+
     /* The strip keeps its scroll across a render. The page is measured before a Control view that
        comes on screen is shown, and may have no scrollbar then, so the strip is wider and its scroll
        is clamped to the shorter range. The scroll is put back once the page is complete, and the
@@ -2361,14 +2446,17 @@
     function render() {
       var strip = $("tabs");
       var scrolled = strip.scrollLeft;
-      renderPage();
+      var lists = S.lists;
+      keepPlace(renderPage);
+      startAtTop(lists);
       strip.scrollLeft = scrolled;
       revealNewCurrentTab();
     }
 
     /* Everything the page shows is brought up to date before anything is measured, so no layout ever
        sees the page without its header or its lists. The Control view comes last, because a terminal
-       that opens takes its size from the room the measures leave it. */
+       that opens takes its size from the room the measures leave it. Gives the steps applied to
+       rows. */
     function renderPage() {
       S.renderDeferred = false;
       var memo = rememberFocus();
@@ -2391,29 +2479,32 @@
       $("tools").hidden = !listed;
       $("app").hidden = !shown.decisions;
       var layoutChanged = showSideBySide(shown.decisions && shown.control);
-      updateApp(session, listed);
+      var steps = updateApp(session, listed);
       if (placeByMeasures() || layoutChanged) rescaleTerminalSoon();
       showControl(shown.control ? session : null);
       renderEndControl(shown.control ? session : null);
       renderCompactBar(session);
       restoreFocus(memo);
+      return steps;
     }
 
-    /* The Decisions view: the lists of `session`, or what stands in their place. */
+    /* The Decisions view: the lists of `session`, or what stands in their place. Gives the steps
+       applied to rows. */
     function updateApp(session, listed) {
       var app = $("app");
       if (!listed) {
         S.lists = null;
         app.replaceChildren();
         append(app, emptyPage(session));
-        return;
+        return [];
       }
       if (!S.lists || S.lists.sid !== session.id) {
         S.lists = { sid: session.id, el: h("div", { class: "stack" }), parts: [] };
         app.replaceChildren(S.lists.el);
       }
-      updateLists();
+      var steps = updateLists();
       markCursor();
+      return steps;
     }
 
     /* What the page says when it has no session to show, or null when it has one. */
@@ -3131,8 +3222,11 @@
       }
       if (width === S.decisionsWidth) return false;
       S.decisionsWidth = width;
-      if (width === null) wrap().style.removeProperty("--decisions-width");
-      else wrap().style.setProperty("--decisions-width", width + "px");
+      /* The lines in the lists wrap differently at another width. */
+      keepPlace(function () {
+        if (width === null) wrap().style.removeProperty("--decisions-width");
+        else wrap().style.setProperty("--decisions-width", width + "px");
+      });
       return true;
     }
 
@@ -5616,7 +5710,9 @@
 
     setInterval(function () {
       if (!document.hidden)
-        document.querySelectorAll("[data-ts]").forEach(writeTimeLabel);
+        keepPlace(function () {
+          document.querySelectorAll("[data-ts]").forEach(writeTimeLabel);
+        });
       if (S.phase === "ready" && tabIds() !== S.shownTabs) requestRender();
       loadAddresses();
     }, 30000);
