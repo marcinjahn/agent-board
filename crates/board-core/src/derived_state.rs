@@ -5,6 +5,9 @@
 //! events of the main session move, and the dialogs open in the terminal, each of which belongs
 //! to one thread. While any dialog is open the session is blocked, and the turn goes on beneath.
 //!
+//! What the board shows beside the state follows the same two: each dialog seen to open has a
+//! mirrored item, which ends with it, and a finished turn has the excerpt its end brought.
+//!
 //! Every event is posted by a process of its own, so events may arrive out of order; the rules
 //! compare their stamps instead of trusting the order of arrival.
 
@@ -12,8 +15,12 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::session_event::{HookEvent, Line, SessionEvent};
+use crate::mirrored_item::MirroredItem;
+use crate::session_event::{HookEvent, Line, Passage, SessionEvent};
 use crate::time;
+
+/// The most mirrored items that are kept after their end.
+const MAX_ENDED_ITEMS: usize = 5;
 
 /// Why a session is working.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +116,17 @@ pub struct Now {
     pub at: Timestamp,
 }
 
+/// What the board shows of a session at one time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownActivity {
+    pub derived_state: Option<DerivedState>,
+    pub now: Option<Now>,
+    /// Those of the open dialogs and those that ended just before, oldest opened first.
+    pub mirrored_items: Vec<MirroredItem>,
+    /// The end of the last message of the turn that finished, while that is what is shown.
+    pub excerpt: Option<Passage>,
+}
+
 /// What is known of one session from its events.
 #[derive(Debug, Clone, Default)]
 pub struct SessionActivity {
@@ -116,6 +134,10 @@ pub struct SessionActivity {
     /// Kept when the session ends, so that a late event of the ended turn does not revive it.
     last_turn_event: Option<Timestamp>,
     dialogs: Vec<Dialog>,
+    /// The latest items whose dialogs closed, in the order of their ends.
+    ended_items: Vec<MirroredItem>,
+    /// How many mirrored items were made, which numbers the next one.
+    items_made: u64,
     now: Option<Now>,
     derived: Option<DerivedState>,
 }
@@ -139,6 +161,7 @@ impl SessionActivity {
             turn: Some(Turn {
                 phase,
                 started_at: derived.turn_started_at,
+                excerpt: None,
             }),
             last_turn_event: Some(derived.since),
             dialogs: dialog
@@ -146,11 +169,12 @@ impl SessionActivity {
                     thread: None,
                     kind,
                     opened_at: derived.since,
+                    item: None,
                 })
                 .into_iter()
                 .collect(),
-            now: None,
             derived: Some(derived),
+            ..Self::default()
         }
     }
 
@@ -167,36 +191,108 @@ impl SessionActivity {
         self.now.as_ref()
     }
 
+    /// Everything the board shows of the session at the time `at`.
+    #[must_use]
+    pub fn shown_at(&self, at: Timestamp) -> ShownActivity {
+        ShownActivity {
+            derived_state: self.derived,
+            now: self.now.clone(),
+            mirrored_items: self.mirrored_items(at),
+            excerpt: self.excerpt().cloned(),
+        }
+    }
+
+    fn mirrored_items(&self, at: Timestamp) -> Vec<MirroredItem> {
+        let open = self
+            .dialogs
+            .iter()
+            .filter_map(|dialog| dialog.item.as_ref());
+        let mut items: Vec<_> = self
+            .ended_items
+            .iter()
+            .chain(open)
+            .filter(|item| item.is_readable_at(at))
+            .cloned()
+            .collect();
+        items.sort_by_key(MirroredItem::opening_order);
+        items
+    }
+
+    fn excerpt(&self) -> Option<&Passage> {
+        let finished = Condition::YourTurn(YourTurnReason::Finished);
+        self.turn
+            .as_ref()
+            .filter(|_| {
+                self.derived
+                    .is_some_and(|shown| shown.condition == finished)
+            })?
+            .excerpt
+            .as_ref()
+    }
+
     /// Takes in `event` and says whether the derived state changed.
     pub fn apply(&mut self, event: &SessionEvent) -> bool {
         let Some(kind) = event.kind() else {
             return false;
         };
         let thread = Thread::of(event);
-        self.dialogs
-            .retain(|dialog| !dialog.is_closed_by(kind, &thread, event));
+        self.close_dialogs(kind, &thread, event);
         self.move_turn(kind, &thread, event);
         self.update_now(kind, event);
         if let Some(opened) = opened_dialog(kind, event) {
-            self.open(thread, opened, event.at);
+            self.open(thread, opened, event);
         }
+        self.drop_old_items(event.at);
         self.derive(event.at)
     }
 
-    fn open(&mut self, thread: Thread, kind: DialogKind, at: Timestamp) {
+    fn close_dialogs(&mut self, kind: HookEvent, thread: &Thread, event: &SessionEvent) {
+        let closed = self
+            .dialogs
+            .extract_if(.., |dialog| dialog.is_closed_by(kind, thread, event));
+        self.ended_items.extend(
+            closed
+                .filter_map(|dialog| dialog.item)
+                .map(|item| item.ended_by(event)),
+        );
+    }
+
+    fn open(&mut self, thread: Thread, kind: DialogKind, event: &SessionEvent) {
         let thread = Some(thread);
-        match self
+        let open = self
             .dialogs
             .iter_mut()
-            .find(|dialog| dialog.thread == thread && dialog.kind == kind)
-        {
-            Some(open) => open.opened_at = open.opened_at.min(at),
-            None => self.dialogs.push(Dialog {
+            .find(|dialog| dialog.thread == thread && dialog.kind == kind);
+        if let Some(dialog) = open {
+            dialog.opened_at = dialog.opened_at.min(event.at);
+            if let Some(item) = &mut dialog.item {
+                if item.gives_way_to(event) {
+                    let next = MirroredItem::opened_by(event, kind, self.items_made);
+                    self.items_made += 1;
+                    let previous = std::mem::replace(item, next);
+                    self.ended_items.push(previous.replaced_by(event));
+                } else {
+                    item.fill_in(event);
+                }
+            }
+        } else {
+            self.dialogs.push(Dialog {
                 thread,
                 kind,
-                opened_at: at,
-            }),
+                opened_at: event.at,
+                item: Some(MirroredItem::opened_by(event, kind, self.items_made)),
+            });
+            self.items_made += 1;
         }
+    }
+
+    /// Forgets the ended items that are no longer shown at the time `at`.
+    fn drop_old_items(&mut self, at: Timestamp) {
+        self.ended_items.retain(|item| item.is_readable_at(at));
+        self.ended_items
+            .sort_by_key(|item| item.ended.as_ref().map(|ended| ended.at));
+        let excess = self.ended_items.len().saturating_sub(MAX_ENDED_ITEMS);
+        self.ended_items.drain(..excess);
     }
 
     fn move_turn(&mut self, kind: HookEvent, thread: &Thread, event: &SessionEvent) {
@@ -206,16 +302,19 @@ impl SessionActivity {
             }
             self.last_turn_event = Some(event.at);
             self.turn = match turn_event {
-                TurnEvent::Moves(phase) => Some(Turn::moved(self.turn, phase, event.at)),
+                TurnEvent::Moves(phase) => Some(Turn {
+                    excerpt: phase.is_finished().then(|| event.excerpt.clone()).flatten(),
+                    ..Turn::moved(self.turn.as_ref(), phase, event.at)
+                }),
                 TurnEvent::EndsSession => None,
             };
         } else if kind == HookEvent::PreToolUse
             && *thread == Thread::Main
             && self.last_turn_event.is_none_or(|last| event.at > last)
-            && !self.turn.is_some_and(Turn::is_working)
+            && !self.turn.as_ref().is_some_and(Turn::is_working)
         {
             let phase = Phase::Working(WorkingReason::Call);
-            self.turn = Some(Turn::moved(self.turn, phase, event.at));
+            self.turn = Some(Turn::moved(self.turn.as_ref(), phase, event.at));
         }
     }
 
@@ -248,7 +347,7 @@ impl SessionActivity {
             .min_by_key(|dialog| dialog.opened_at)
             .map(|dialog| Condition::Blocked(dialog.kind))
             .or_else(|| {
-                self.turn.map(|turn| match turn.phase {
+                self.turn.as_ref().map(|turn| match turn.phase {
                     Phase::Working(reason) => Condition::Working(reason),
                     Phase::YourTurn(reason) => Condition::YourTurn(reason),
                 })
@@ -257,7 +356,7 @@ impl SessionActivity {
 
     /// Computes the derived state after an event stamped `at` and says whether it changed.
     fn derive(&mut self, at: Timestamp) -> bool {
-        let turn_started_at = self.turn.and_then(|turn| turn.started_at);
+        let turn_started_at = self.turn.as_ref().and_then(|turn| turn.started_at);
         let derived = self.condition().map(|condition| match self.derived {
             Some(shown) if shown.condition.continues_as(condition) => DerivedState {
                 turn_started_at,
@@ -297,10 +396,12 @@ impl Thread {
 }
 
 /// The main session's turn.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Turn {
     phase: Phase,
     started_at: Option<Timestamp>,
+    /// The end of the last message, once the turn has finished.
+    excerpt: Option<Passage>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -309,8 +410,15 @@ enum Phase {
     YourTurn(YourTurnReason),
 }
 
+impl Phase {
+    const fn is_finished(self) -> bool {
+        matches!(self, Self::YourTurn(YourTurnReason::Finished))
+    }
+}
+
 impl Turn {
-    fn moved(previous: Option<Self>, phase: Phase, at: Timestamp) -> Self {
+    /// The turn in its next phase, without an excerpt.
+    fn moved(previous: Option<&Self>, phase: Phase, at: Timestamp) -> Self {
         let starts = matches!(phase, Phase::Working(_)) && !previous.is_some_and(Self::is_working);
         Self {
             phase,
@@ -319,10 +427,11 @@ impl Turn {
             } else {
                 previous.and_then(|turn| turn.started_at)
             },
+            excerpt: None,
         }
     }
 
-    const fn is_working(self) -> bool {
+    const fn is_working(&self) -> bool {
         matches!(self.phase, Phase::Working(_))
     }
 }
@@ -377,7 +486,10 @@ struct Dialog {
     /// `None` when it was restored from a stored state, which does not say whose it is.
     thread: Option<Thread>,
     kind: DialogKind,
+    /// The earliest stamp of what opened it; the item has its own, which may be later.
     opened_at: Timestamp,
+    /// `None` when it was restored: nothing is known of what it asks.
+    item: Option<MirroredItem>,
 }
 
 impl Dialog {

@@ -2,6 +2,9 @@ use serde_json::json;
 
 use super::*;
 
+mod excerpt;
+mod mirrored_items;
+
 const QUESTION: &str = "AskUserQuestion";
 const PLAN: &str = "ExitPlanMode";
 
