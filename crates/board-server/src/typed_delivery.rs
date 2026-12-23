@@ -1,5 +1,5 @@
-//! Typed delivery: hands the user's hand-backs to a session by having its session host type them,
-//! while no watcher listens for them.
+//! Typed delivery: hands the user's hand-backs and deploy requests to a session by having its
+//! session host type them, while no watcher listens for them.
 //!
 //! What is due and what is recorded of it is decided in [`board_core::typed_delivery`]. Here is
 //! what carries it out: at most one run per session, which gives the due inputs one after the

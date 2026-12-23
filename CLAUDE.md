@@ -84,6 +84,9 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   send failed.
 - A send is recorded before its first byte is written and is never retried, except when the user
   asks to send again.
+- A deploy request is typed as a hand-back is, but its mark leaves the row open: the request is held
+  until the row's state moves on. Its message holds only the parsed address of the pull request and
+  the row's id, never other text of the row or the request.
 - A dialog or an ended turn neither starts a delivery nor holds one up, and a submitted prompt with
   marks changes the derived state as any other prompt does.
 - Nothing about the session or its terminal is checked before typing. Only the board's own writes are

@@ -413,21 +413,25 @@ impl<'a> Locked<'a> {
         )
     }
 
-    pub fn deploys(&self) -> Deploys<'_, impl Fn(&str) -> HubPresence> {
+    pub fn deploys(&self) -> Deploys<'_, impl Fn(&str, &Board) -> HubPresence> {
+        // The probe has no way to fail, so a lifeline that cannot be probed is taken for one of a
+        // session that does not run.
+        let is_live = |sid: &str| {
+            self.boards.store.is_live(sid).unwrap_or_else(|error| {
+                tracing::warn!("cannot tell whether session {sid} runs: {error}");
+                false
+            })
+        };
         Deploys::new(
             &self.boards.store,
             &self.app.events,
             &self.app.config.deploy_owners,
-            |sid| HubPresence {
+            self.app.config.redeliver_after,
+            move |sid, board| HubPresence {
                 listening: self.app.listeners.is_listening(sid),
-                between_watchers: self.app.listeners.is_between_watchers(sid, || {
-                    // The probe has no way to fail, so a lifeline that cannot be probed is
-                    // taken for one of a session that does not run.
-                    self.boards.store.is_live(sid).unwrap_or_else(|error| {
-                        tracing::warn!("cannot tell whether session {sid} runs: {error}");
-                        false
-                    })
-                }),
+                between_watchers: self.app.listeners.is_between_watchers(sid, || is_live(sid)),
+                takes_deliveries: board.link().is_some_and(|link| link.takes_deliveries)
+                    && is_live(sid),
             },
         )
     }

@@ -174,7 +174,7 @@ mod tests {
             error.reply(),
             Some((
                 StatusCode::SERVICE_UNAVAILABLE,
-                "no deploy hub is listening; start one with /deploy-hub".to_owned()
+                "no deploy hub can be reached; start one with /deploy-hub".to_owned()
             ))
         );
     }

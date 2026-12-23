@@ -1034,15 +1034,20 @@ impl Board {
         Ok(view)
     }
 
-    /// How far the typed delivery of what the user handed back last on the item got, if that was
-    /// typed.
+    /// How far the typed delivery of what the user handed back or requested last on the item got,
+    /// if that was typed.
     fn typed_state(&self, item_id: &str, item: &Item<&Fields>, now: f64) -> Option<TypedState> {
-        let handed_back = Input {
-            item: item_id.to_owned(),
-            kind: InputKind::HandBack,
-            reference: item.user()?.seq(),
+        let (kind, reference) = if item.kind() == Some("deploy") {
+            (InputKind::Request, item.request_seq())
+        } else {
+            (InputKind::HandBack, item.user()?.seq())
         };
-        self.delivery(&handed_back).typed_state(now)
+        let last = Input {
+            item: item_id.to_owned(),
+            kind,
+            reference,
+        };
+        self.delivery(&last).typed_state(now)
     }
 
     // `from_value` and `insert_item` keep these two members objects, so they are always found.

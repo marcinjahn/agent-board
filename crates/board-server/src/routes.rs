@@ -75,6 +75,9 @@ pub(crate) enum Route {
     /// A listing or removal of what is kept for gone sessions, which asks the session hosts before
     /// it takes the board lock.
     Cleanup,
+    /// A request to deploy a pull request. Its hub is chosen under the board lock, and the request
+    /// is typed into that hub's session after the lock is given back.
+    RequestDeploy,
     Locked(LockedRoute),
 }
 
@@ -90,7 +93,6 @@ pub(crate) enum LockedRoute {
     SetArchived(Id),
     WatcherEnded(Id, Id),
     GetDeployRequest,
-    RequestDeploy,
     DeclareDeployments(Id),
     Deployments(Id),
     AddDeployment(Id),
@@ -135,6 +137,7 @@ impl Route {
             ("GET", ["directories"]) => return Some(Self::Directories),
             ("GET", ["board"]) => return Some(Self::Board),
             ("POST", ["cleanup"]) => return Some(Self::Cleanup),
+            ("POST", ["deploy-requests"]) => return Some(Self::RequestDeploy),
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
             ("POST", ["sessions", sid, "shown"]) => LockedRoute::ShowSession(Id::parse(sid)?),
             ("PATCH", ["sessions", sid]) => LockedRoute::PatchSession(Id::parse(sid)?),
@@ -169,7 +172,6 @@ impl Route {
                 LockedRoute::SetDeploymentNote(Id::parse(sid)?, Id::parse(row)?)
             }
             ("GET", ["deploy-requests"]) => LockedRoute::GetDeployRequest,
-            ("POST", ["deploy-requests"]) => LockedRoute::RequestDeploy,
             ("POST", ["shutdown"]) => LockedRoute::Shutdown,
             ("GET", ["start", name]) => LockedRoute::StartedSession((*name).to_owned()),
             _ => return None,
@@ -205,6 +207,7 @@ impl Route {
             }
             Self::Board => handlers::board::get(app).await,
             Self::Cleanup => handlers::cleanup::post(app, input, remote).await,
+            Self::RequestDeploy => handlers::deploy::request(app, input).await,
             Self::Locked(route) => {
                 let handed_to = route.may_make_due().cloned();
                 let reply = app
@@ -248,7 +251,6 @@ impl LockedRoute {
                 handlers::items::mark_done_by_agent(locked, &sid, &item, input)
             }
             Self::GetDeployRequest => handlers::deploy::get(locked, input),
-            Self::RequestDeploy => handlers::deploy::request(locked, input),
             Self::DeclareDeployments(sid) => handlers::deployments::declare(locked, &sid, input),
             Self::Deployments(sid) => handlers::deployments::list(locked, &sid),
             Self::AddDeployment(sid) => handlers::deployments::add(locked, &sid, input),

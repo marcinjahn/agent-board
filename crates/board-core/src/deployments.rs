@@ -487,8 +487,24 @@ fn is_row<F: Borrow<Fields>>(item: &Item<F>) -> bool {
     item.kind() == DEPLOYMENTS.item_kind
 }
 
+/// The pull request a row deploys: that of its address, if the row's id is the one of that
+/// address. An item write can store any text as the address.
+pub(crate) fn pull_request_of<F: Borrow<Fields>>(
+    row_id: &str,
+    row: &Item<F>,
+) -> Option<PullRequest> {
+    let address = Address::from_url(row.url()?)?;
+    if !address.row_id().eq_ignore_ascii_case(row_id) {
+        return None;
+    }
+    match address {
+        Address::PullRequest(pull) => Some(pull),
+        Address::WorkflowRun(_) => None,
+    }
+}
+
 /// Whether the item is the row of the address. A row without an address is that of any.
-fn is_row_of<F: Borrow<Fields>>(item: &Item<F>, address: &Address) -> bool {
+pub(crate) fn is_row_of<F: Borrow<Fields>>(item: &Item<F>, address: &Address) -> bool {
     is_row(item)
         && item
             .url()

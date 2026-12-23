@@ -2,7 +2,7 @@ mod common;
 
 use axum::http::StatusCode;
 use common::Harness;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const PULL: &str = "https://github.com/acmegroup/shop/pull/42";
 
@@ -67,7 +67,7 @@ async fn owners_come_from_the_configuration() {
 }
 
 #[tokio::test]
-async fn without_a_hub_that_listens_a_request_is_a_503() {
+async fn without_a_hub_that_can_be_reached_a_request_is_a_503() {
     let board = Harness::new();
     board.write_board(
         "hub",
@@ -82,7 +82,7 @@ async fn without_a_hub_that_listens_a_request_is_a_503() {
     assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         reply.error(),
-        "no deploy hub is listening; start one with /deploy-hub"
+        "no deploy hub can be reached; start one with /deploy-hub"
     );
     assert_eq!(board.events()[0]["outcome"], "refused");
     assert_eq!(board.events()[0]["status"], 503);
@@ -108,4 +108,66 @@ async fn the_status_of_a_pull_request_names_the_board_that_holds_it() {
     assert_eq!(status["session"], "hub");
     assert_eq!(status["item"]["id"], "deploy-shop-42");
     assert_eq!(status["hubListening"], false);
+}
+
+/// A board whose row for [`PULL`] has the address `url` and is in `state`, with a delivery.
+fn hub_board(url: &str, state: &str, delivery: &Value) -> Value {
+    json!({
+        "version": 1, "seq": 5, "session": {"acceptsDeployRequests": true},
+        "items": {"deploy-shop-42": {
+            "kind": "deploy", "status": "open", "deployState": state,
+            "url": url, "seq": 5, "requestSeq": 5,
+        }},
+        "deliveries": {"deploy-shop-42#request": delivery},
+    })
+}
+
+#[tokio::test]
+async fn the_status_tells_how_far_a_typed_request_got() {
+    for (typed, confirmed, shown) in [
+        ("sent", false, "unconfirmed"),
+        ("failed", false, "failed"),
+        ("sent", true, "delivered"),
+    ] {
+        let board = Harness::new();
+        let delivery = json!({
+            "ref": 5, "count": 0, "watcher": null, "confirmed": confirmed,
+            "typed": typed, "typedAt": 1.0,
+        });
+        board.write_board("hub", &hub_board(PULL, "requested", &delivery));
+
+        let path = format!("/api/deploy-requests?url={PULL}");
+        let status = board.get(&path).await.json();
+
+        assert_eq!(status["item"]["typed"], shown);
+        assert_eq!(status["item"]["deployState"], "requested");
+        let session = board.get("/api/sessions/hub").await.json();
+        assert_eq!(status["item"], session["items"][0], "{shown}");
+    }
+}
+
+#[tokio::test]
+async fn a_request_whose_row_belongs_to_another_owner_is_a_409() {
+    let board = Harness::new();
+    let other = "https://github.com/example-org/shop/pull/42";
+    let hub = hub_board(other, "failed", &json!({"ref": 5, "confirmed": true}));
+    board.write_board("hub", &hub);
+    board
+        .post(
+            "/api/sessions/hub/input",
+            &json!({"watcher": "w1", "start": true}),
+        )
+        .await;
+    let before = board.read_board("hub");
+
+    let reply = board
+        .post("/api/deploy-requests", &json!({"url": PULL}))
+        .await;
+
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert_eq!(
+        reply.error(),
+        "deploy-shop-42 is already used for another address on this board"
+    );
+    assert_eq!(board.read_board("hub"), before);
 }

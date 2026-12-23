@@ -173,7 +173,7 @@ mod deploy_requests {
         assert!(
             reply["error"]
                 .as_str()
-                .is_some_and(|error| error.contains("no deploy hub is listening")),
+                .is_some_and(|error| error.contains("no deploy hub can be reached")),
             "{reply}"
         );
     }

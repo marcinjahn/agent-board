@@ -382,6 +382,113 @@ fn an_answer_to_an_ended_session_fails_and_goes_to_the_watcher_that_takes_it() {
     assert_eq!(send_again(&world, &sid, "choice"), 409);
 }
 
+mod a_deploy_request {
+    use super::*;
+    use crate::common::{REPORT_TIMEOUT, pull_url};
+
+    const ROW: &str = "deploy-shop.api_x-1-42";
+
+    fn pull() -> String {
+        pull_url("shop.api_x-1", 42)
+    }
+
+    fn launched_hub(world: &LinkedWorld) -> HookedSession<'_> {
+        let session = launched(world, Location::Host);
+        world
+            .board
+            .session(&session.sid, &json!({"acceptsDeployRequests": true}));
+        session
+    }
+
+    /// Requests the deployment as the userscript does. Returns the message that tells `sid` so.
+    fn request(world: &LinkedWorld, sid: &str) -> String {
+        let (status, placed) = world.board.request_deploy(&pull()).expect("a reply");
+        assert_eq!(status, 200, "{placed}");
+        assert_eq!(placed["session"], sid);
+        let mark = mark(sid, &placed["item"]["requestSeq"]);
+        format!(
+            "Board: deploy requested: {} (deployment {ROW}) {mark}",
+            pull()
+        )
+    }
+
+    #[test]
+    fn is_typed_as_one_prompt_whose_mark_leaves_the_row_open() {
+        let world = hooked_world();
+        let session = launched_hub(&world);
+
+        let message = request(&world, &session.sid);
+
+        assert_eq!(session.next_prompt(), message);
+        session.submit(&message);
+        let shown = world.board.page_item(&session.sid, ROW);
+        assert_eq!(shown["typed"], "delivered", "{shown}");
+        assert_eq!(shown["deployState"], "requested", "{shown}");
+        assert_open(&world, &session.sid, ROW);
+
+        world
+            .board
+            .item(&session.sid, ROW, &json!({"deployState": "deploying"}));
+        request(&world, &session.sid);
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+        session.quit();
+    }
+
+    #[test]
+    fn is_only_given_to_the_watcher_of_a_hub_that_listens() {
+        let world = hooked_world();
+        let session = launched_hub(&world);
+        let mut watcher = world.board.start_listening_watcher(&session.sid);
+
+        request(&world, &session.sid);
+
+        let told = watcher.result(REPORT_TIMEOUT).expect("the watcher reports");
+        assert!(format!("{told:?}").contains(&pull()), "{told:?}");
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+        session.quit();
+    }
+
+    #[test]
+    fn that_is_not_confirmed_is_typed_again_only_when_the_user_asks() {
+        let world = hooked_world();
+        let session = launched_hub(&world);
+        let message = request(&world, &session.sid);
+        assert_eq!(session.next_prompt(), message);
+
+        world.board.stop_serving();
+        rewrite_board(&world, &session.sid, |board| {
+            let sent = &mut board["deliveries"][format!("{ROW}#request")]["typedAt"];
+            *sent = json!(sent.as_f64().expect("the time of the send") - LONG_AGO);
+        });
+        world.board.start_serving();
+        until_shown_as(&world, &session.sid, ROW, "unconfirmed");
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+
+        assert_eq!(send_again(&world, &session.sid, ROW), 200);
+        assert_eq!(session.next_prompt(), message);
+        session.quit();
+    }
+
+    #[test]
+    fn that_waited_when_the_server_stopped_is_typed_by_the_next() {
+        let world = hooked_world();
+        let session = launched_hub(&world);
+        let _page = page_with_draft(&world, &session, "draft");
+        let message = request(&world, &session.sid);
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+
+        world.board.stop_serving();
+        world.board.start_serving();
+
+        assert_eq!(session.next_prompt(), message);
+        session.quit();
+    }
+}
+
 mod a_server_that_restarts {
     use super::*;
 
