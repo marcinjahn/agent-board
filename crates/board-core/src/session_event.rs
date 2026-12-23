@@ -8,11 +8,33 @@ use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::dialog::{Answer, Question};
 use crate::pull_request::PullRequest;
 use crate::{delivery_mark, time};
 
 /// The longest [`Line`], in characters.
 pub const LINE_MAX_CHARS: usize = 200;
+
+/// The longest text of a question, in characters.
+pub const QUESTION_MAX_CHARS: usize = 1000;
+
+/// The longest description of a question's option, in characters.
+pub const OPTION_DESCRIPTION_MAX_CHARS: usize = 500;
+
+/// The longest text of an answer, in characters.
+pub const ANSWER_MAX_CHARS: usize = 500;
+
+/// The most lines an excerpt keeps.
+pub const EXCERPT_MAX_LINES: usize = 5;
+
+/// The longest excerpt, in characters.
+pub const EXCERPT_MAX_CHARS: usize = 400;
+
+/// The longest call id or reason of an interrupt an event is read with, in characters.
+pub const TOKEN_MAX_CHARS: usize = 200;
+
+/// Stands where a [`Passage`] was cut.
+const ELLIPSIS: char = '…';
 
 /// The hook events the board has names for, after Claude Code's `hook_event_name`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +128,98 @@ impl Line {
     }
 }
 
+/// Text of several lines that is safe to send and show: its lines end in `\n`, it has no other
+/// control characters and no space at the end of a line, and it is never empty.
+///
+/// Making a passage of a passage's own text, the same way, changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Passage(String);
+
+impl Passage {
+    /// The start of `text`, at most `max_chars` characters of it, with every run of blank lines
+    /// as one and none at the ends. A cut text ends in `…`, which counts within the limit. `None`
+    /// when nothing is left.
+    #[must_use]
+    pub fn from_start(text: &str, max_chars: usize) -> Option<Self> {
+        let mut passage = String::new();
+        let mut after_blank = false;
+        for line in safe_lines(text) {
+            if line.is_empty() {
+                after_blank = true;
+                continue;
+            }
+            if !passage.is_empty() {
+                passage.push_str(if after_blank { "\n\n" } else { "\n" });
+            }
+            after_blank = false;
+            passage.push_str(&line);
+        }
+        if passage.chars().nth(max_chars).is_some() {
+            let (end, _) = passage.char_indices().nth(max_chars.checked_sub(1)?)?;
+            passage.truncate(end);
+            passage.truncate(passage.trim_end().len());
+            passage.push(ELLIPSIS);
+        }
+        (!passage.is_empty()).then_some(Self(passage))
+    }
+
+    /// The end of `text`: of its lines that are not blank the last [`EXCERPT_MAX_LINES`], and of
+    /// those at most [`EXCERPT_MAX_CHARS`] characters, beginning at a word. `…` stands in front,
+    /// within the limit, when anything but blank lines was cut. `None` when nothing is left.
+    #[must_use]
+    pub fn excerpt(text: &str) -> Option<Self> {
+        let lines: Vec<String> = safe_lines(text).filter(|line| !line.is_empty()).collect();
+        let first = lines.len().saturating_sub(EXCERPT_MAX_LINES);
+        let tail = lines[first..].join("\n");
+        if tail.is_empty() {
+            return None;
+        }
+        if first == 0 && tail.chars().count() <= EXCERPT_MAX_CHARS {
+            return Some(Self(tail));
+        }
+        let kept = end_from_a_word(&tail, EXCERPT_MAX_CHARS - 1);
+        Some(Self(format!("{ELLIPSIS}{kept}")))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The lines of `text`, whatever ends them, each without control characters (a tab is a space)
+/// and without space at its end.
+fn safe_lines(text: &str) -> impl Iterator<Item = String> {
+    text.split("\r\n")
+        .flat_map(|part| part.split(['\r', '\n', '\u{85}', '\u{2028}', '\u{2029}']))
+        .map(|line| {
+            let mut safe: String = line
+                .chars()
+                .map(|c| if c == '\t' { ' ' } else { c })
+                .filter(|c| !c.is_control())
+                .collect();
+            safe.truncate(safe.trim_end().len());
+            safe
+        })
+}
+
+/// The end of `text`, at most `max_chars` characters long, that does not begin inside a word. A
+/// word longer than that is cut.
+fn end_from_a_word(text: &str, max_chars: usize) -> &str {
+    let Some((start, _)) = text.char_indices().rev().nth(max_chars.saturating_sub(1)) else {
+        return text;
+    };
+    let (before, end) = text.split_at(start);
+    if before.is_empty() {
+        end
+    } else if before.ends_with(char::is_whitespace) {
+        end.trim_start()
+    } else {
+        end.find(char::is_whitespace)
+            .map_or(end, |space| end[space..].trim_start())
+    }
+}
+
 /// One session event, the body of the request that posts it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -160,6 +274,41 @@ pub struct SessionEvent {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub marks: Vec<String>,
+    /// The id of the call that opens or closes a dialog.
+    #[serde(
+        default,
+        deserialize_with = "optional_token",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub call_id: Option<String>,
+    /// The questions a call asks.
+    #[serde(
+        default,
+        deserialize_with = "questions",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub questions: Vec<Question>,
+    /// The answers a call's questions got.
+    #[serde(
+        default,
+        deserialize_with = "answers",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub answers: Vec<Answer>,
+    /// Why a turn was interrupted, as given.
+    #[serde(
+        default,
+        deserialize_with = "optional_token",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reason: Option<String>,
+    /// The end of the session's last message.
+    #[serde(
+        default,
+        deserialize_with = "optional_excerpt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub excerpt: Option<Passage>,
 }
 
 impl SessionEvent {
@@ -179,6 +328,11 @@ impl SessionEvent {
             subject: None,
             pull_request: None,
             marks: Vec::new(),
+            call_id: None,
+            questions: Vec::new(),
+            answers: Vec::new(),
+            reason: None,
+            excerpt: None,
         }
     }
 
@@ -225,11 +379,37 @@ fn optional_pull_request<'de, D: Deserializer<'de>>(
         .and_then(PullRequest::from_url))
 }
 
+/// A value that is not a text of 1 to [`TOKEN_MAX_CHARS`] characters is absent: cut short, it
+/// would name something else.
+fn optional_token<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .filter(|text| !text.is_empty() && text.chars().nth(TOKEN_MAX_CHARS).is_none())
+        .map(str::to_owned))
+}
+
+fn questions<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Question>, D::Error> {
+    Value::deserialize(deserializer).map(|value| Question::list_from(&value))
+}
+
+fn answers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Answer>, D::Error> {
+    Value::deserialize(deserializer).map(|value| Answer::list_from(&value))
+}
+
+fn optional_excerpt<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Passage>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(value.as_str().and_then(Passage::excerpt))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::dialog::QuestionOption;
 
     const MINIMAL: &str = r#"{"name":"work","event":"Stop","at":"2025-12-15T07:05:45.123Z"}"#;
 
@@ -432,6 +612,226 @@ mod tests {
         let start = "a".repeat(LINE_MAX_CHARS - 1);
 
         assert_eq!(line(&format!("{start}\nb")), Some(start));
+    }
+
+    fn start_of(text: &str, max_chars: usize) -> Option<String> {
+        let passage = Passage::from_start(text, max_chars)?;
+        assert_eq!(
+            Passage::from_start(passage.as_str(), max_chars).as_ref(),
+            Some(&passage),
+            "applied twice"
+        );
+        Some(passage.as_str().to_owned())
+    }
+
+    fn excerpt_of(text: &str) -> Option<String> {
+        let passage = Passage::excerpt(text)?;
+        assert_eq!(
+            Passage::excerpt(passage.as_str()).as_ref(),
+            Some(&passage),
+            "applied twice"
+        );
+        Some(passage.as_str().to_owned())
+    }
+
+    #[test]
+    fn a_passage_keeps_its_lines_and_loses_what_is_unsafe() {
+        let text =
+            "\r\n \n  one\ttwo \t\r\n\u{1b}[1mthree\u{0}\u{7f}\rfour\u{2028}five\u{85}six\n\n";
+
+        assert_eq!(
+            start_of(text, 100).as_deref(),
+            Some("  one two\n[1mthree\nfour\nfive\nsix")
+        );
+        assert_eq!(
+            excerpt_of(text).as_deref(),
+            Some("  one two\n[1mthree\nfour\nfive\nsix")
+        );
+    }
+
+    #[test]
+    fn a_passage_is_never_empty() {
+        for text in ["", " \r\n\t\n ", "\u{0}\u{1b}\n\u{7f}"] {
+            assert_eq!(start_of(text, 100), None, "{text:?}");
+            assert_eq!(excerpt_of(text), None, "{text:?}");
+        }
+        assert_eq!(start_of("a", 0), None);
+    }
+
+    #[test]
+    fn a_start_keeps_one_blank_line_of_a_run() {
+        assert_eq!(
+            start_of("a\r\n\r\n \t\r\n\r\nb\nc\n\nd", 100).as_deref(),
+            Some("a\n\nb\nc\n\nd")
+        );
+    }
+
+    #[test]
+    fn a_start_is_cut_between_characters_and_within_the_limit() {
+        assert_eq!(start_of("é漢🦀a", 5).as_deref(), Some("é漢🦀a"));
+        assert_eq!(start_of("é漢🦀ab", 5).as_deref(), Some("é漢🦀ab"));
+        assert_eq!(start_of("é漢🦀abc", 5).as_deref(), Some("é漢🦀a…"));
+
+        let longest = "🦀".repeat(QUESTION_MAX_CHARS);
+        assert_eq!(
+            start_of(&longest, QUESTION_MAX_CHARS),
+            Some(longest.clone())
+        );
+        assert_eq!(
+            start_of(&format!("{longest}é"), QUESTION_MAX_CHARS),
+            Some(format!("{}…", "🦀".repeat(QUESTION_MAX_CHARS - 1)))
+        );
+    }
+
+    #[test]
+    fn a_start_cut_after_a_line_end_leaves_no_space_before_the_mark() {
+        assert_eq!(start_of("ab \n\ncd", 5).as_deref(), Some("ab…"));
+    }
+
+    #[test]
+    fn an_excerpt_drops_blank_lines_and_keeps_the_last_lines() {
+        assert_eq!(
+            excerpt_of("1\r\n\r\n2\n \n3\n4\n\n5\n").as_deref(),
+            Some("1\n2\n3\n4\n5")
+        );
+        assert_eq!(
+            excerpt_of("1\n2\n3\n4\n5\n  6").as_deref(),
+            Some("…2\n3\n4\n5\n  6")
+        );
+    }
+
+    #[test]
+    fn an_excerpt_is_cut_within_the_limit() {
+        for length in [EXCERPT_MAX_CHARS - 1, EXCERPT_MAX_CHARS] {
+            let text = "é".repeat(length);
+            assert_eq!(excerpt_of(&text), Some(text.clone()));
+        }
+        assert_eq!(
+            excerpt_of(&"é".repeat(EXCERPT_MAX_CHARS + 1)),
+            Some(format!("…{}", "é".repeat(EXCERPT_MAX_CHARS - 1)))
+        );
+    }
+
+    #[test]
+    fn an_excerpt_begins_at_a_word() {
+        let end = "漢".repeat(EXCERPT_MAX_CHARS - 10);
+
+        // The limit falls inside the first word.
+        assert_eq!(
+            excerpt_of(&format!("{} middle {end}", "a".repeat(20))),
+            Some(format!("…middle {end}"))
+        );
+        assert_eq!(
+            excerpt_of(&format!("start abcdefghijklm {end}")),
+            Some(format!("…{end}"))
+        );
+        // The limit falls on the first letter of a word.
+        let word = "b".repeat(EXCERPT_MAX_CHARS - 1);
+        assert_eq!(
+            excerpt_of(&format!("start {word}")),
+            Some(format!("…{word}"))
+        );
+    }
+
+    #[test]
+    fn the_mark_for_dropped_lines_counts_within_the_limit() {
+        // Five lines that are exactly as long as an excerpt may be.
+        let last = "x".repeat(EXCERPT_MAX_CHARS - 8);
+
+        let cut = excerpt_of(&format!("gone\n1\n2\n3\n4\n{last}"));
+
+        assert_eq!(cut, Some(format!("…2\n3\n4\n{last}")));
+    }
+
+    fn event_with(field: &str, value: serde_json::Value) -> SessionEvent {
+        let mut body: serde_json::Value = serde_json::from_str(FULL).expect("an object");
+        body[field] = value;
+        parse(&body).expect("parses")
+    }
+
+    const DIALOG: &str = concat!(
+        r#"{"name":"work","event":"PostToolUse","at":"2025-12-15T07:05:45.123Z","#,
+        r#""tool":"AskUserQuestion","callId":"toolu_1","#,
+        r#""questions":[{"question":"Which one?","options":"#,
+        r#"[{"label":"A","description":"The first"},{"label":"B"}]}],"#,
+        r#""answers":[{"question":"Which one?","answer":"A"}],"#,
+        r#""reason":"stop","excerpt":"Done.\nShall I go on?"}"#
+    );
+
+    fn dialog() -> SessionEvent {
+        let options = [("A", Some("The first")), ("B", None)]
+            .into_iter()
+            .filter_map(|(label, description)| QuestionOption::new(label, description))
+            .collect();
+        SessionEvent {
+            tool: Some("AskUserQuestion".to_owned()),
+            call_id: Some("toolu_1".to_owned()),
+            questions: Question::new("Which one?", options).into_iter().collect(),
+            answers: Answer::new("Which one?", "A").into_iter().collect(),
+            reason: Some("stop".to_owned()),
+            excerpt: Passage::excerpt("Done.\nShall I go on?"),
+            ..SessionEvent::new("work", "PostToolUse", instant())
+        }
+    }
+
+    #[test]
+    fn an_event_of_a_dialog_round_trips() {
+        assert_eq!(
+            serde_json::to_string(&dialog()).expect("serialises"),
+            DIALOG
+        );
+        assert_eq!(
+            serde_json::from_str::<SessionEvent>(DIALOG).expect("parses"),
+            dialog()
+        );
+    }
+
+    #[test]
+    fn an_event_without_the_dialog_fields_is_written_as_it_was_read() {
+        for body in [MINIMAL, FULL] {
+            let event: SessionEvent = serde_json::from_str(body).expect("parses");
+
+            assert_eq!(serde_json::to_string(&event).expect("serialises"), body);
+        }
+    }
+
+    #[test]
+    fn a_dialog_field_of_the_wrong_shape_reads_as_absent() {
+        let wrong = [
+            json!(null),
+            json!(true),
+            json!(7),
+            json!(""),
+            json!({}),
+            json!([]),
+            json!([null, 7, "text", {}]),
+        ];
+        for field in ["callId", "questions", "answers", "reason", "excerpt"] {
+            for value in &wrong {
+                assert_eq!(event_with(field, value.clone()), full(), "{field}: {value}");
+            }
+        }
+        for field in ["questions", "answers"] {
+            assert_eq!(event_with(field, json!("text")), full(), "{field}");
+        }
+    }
+
+    #[test]
+    fn a_call_id_and_a_reason_that_are_too_long_read_as_absent() {
+        let longest = "é".repeat(TOKEN_MAX_CHARS);
+        let longer = format!("{longest}é");
+
+        for (value, read) in [(&longest, Some(&longest)), (&longer, None)] {
+            assert_eq!(event_with("callId", json!(value)).call_id.as_ref(), read);
+            assert_eq!(event_with("reason", json!(value)).reason.as_ref(), read);
+        }
+    }
+
+    #[test]
+    fn a_received_excerpt_is_limited_again() {
+        let event = event_with("excerpt", json!("1\n2\n\n3\n4\n5\n6\u{7}"));
+
+        assert_eq!(event.excerpt, Passage::excerpt("…2\n3\n4\n5\n6"));
     }
 
     #[test]

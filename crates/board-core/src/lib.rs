@@ -8,6 +8,7 @@ pub mod delivery;
 pub mod delivery_mark;
 pub mod deploy;
 pub mod derived_state;
+pub mod dialog;
 pub mod events;
 pub mod id;
 pub mod initiative;
