@@ -1049,7 +1049,12 @@ fn a_session_goes_on_with_its_initiative_under_each_new_id() {
     let session = world.start("api", Location::Host);
     let host_pid = session.program_pid().to_string();
     world.register(FIRST, &host_pid);
-    world.name_initiative(FIRST, Some(&initiative(&place, "walk")));
+    let directory = initiative(&place, "walk");
+    let named = world
+        .linked
+        .board
+        .sb(&["initiative", FIRST, path_arg(&directory)]);
+    assert_eq!(named, Output::of(0, ""));
 
     world.register(SECOND, &host_pid);
     world.register(THIRD, &host_pid);
