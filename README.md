@@ -160,16 +160,15 @@ are available; if they are not, it stops there. Then it does the following:
    instruction (see "The board in every launched session"). The hook is
    added once; when it is already there, `install` says so and writes nothing, and the rest of
    `~/.claude/settings.json` is left as it was.
-6. Updates the board's command path in `~/.claude/skills/deploy-hub/SKILL.md`.
-7. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
+6. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
    at the checkout's `tests/support.py`, the Python fixture, by its absolute path.
-8. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
+7. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
    is set) and creates the environment file `~/.config/session-board/session-board.env` when there
    is none, with every setting commented out (see "Opening the board on a phone"). An existing
    environment file is never overwritten.
-9. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
+8. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
    until it no longer answers and its state directory is free.
-10. Restarts the unit and waits until the board answers.
+9. Restarts the unit and waits until the board answers.
 
 It is safe to run again, and every later run restarts the unit, which is how a new build goes live.
 The board then runs as `session-board.service` on the same port (7433) and with the same state

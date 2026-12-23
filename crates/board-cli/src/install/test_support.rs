@@ -79,9 +79,6 @@ pub fn settings_text(old_command: &str) -> String {
     )
 }
 
-pub const DEPLOY_HUB_TEXT: &str = "Deploy hub.\n\nRun `~/.claude/skills/board/bin/session-board show`\n\
-                                   or ~/.claude/skills/board/bin/session-board done.\n";
-
 /// The head of `deploy-watch`'s test support, with the line that loads the board's test support.
 pub const DEPLOY_WATCH_SUPPORT_TEXT: &str = r#"HERE = Path(__file__).resolve().parent
 DEPLOY_WATCH = HERE.parent / "bin" / "deploy-watch"
@@ -168,12 +165,11 @@ impl Fixture {
         }
     }
 
-    /// As [`Fixture::bare`], with settings and a `deploy-hub` skill that name the old command, and
-    /// a `deploy-watch` skill that loads the board's test support through the skill link.
+    /// As [`Fixture::bare`], with settings that name the old command, and a `deploy-watch` skill
+    /// that loads the board's test support through the skill link.
     pub fn prepared(port: u16) -> Self {
         let fixture = Self::bare(port);
         fixture.write_settings(&settings_text(OLD_COMMAND));
-        fixture.write_deploy_hub(DEPLOY_HUB_TEXT);
         fixture.write_deploy_watch(DEPLOY_WATCH_SUPPORT_TEXT);
         fixture
     }
@@ -184,16 +180,6 @@ impl Fixture {
 
     pub fn settings(&self) -> String {
         fs::read_to_string(self.ctx.settings_path()).unwrap()
-    }
-
-    pub fn write_deploy_hub(&self, text: &str) {
-        let path = self.ctx.deploy_hub_skill_path();
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    pub fn deploy_hub(&self) -> String {
-        fs::read_to_string(self.ctx.deploy_hub_skill_path()).unwrap()
     }
 
     pub fn write_deploy_watch(&self, text: &str) {

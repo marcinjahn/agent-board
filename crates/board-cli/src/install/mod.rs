@@ -3,7 +3,6 @@
 //! Every function takes an [`InstallContext`] instead of reading the process
 //! environment, so the whole module can be exercised against temporary directories.
 
-pub mod deploy_hub;
 pub mod deploy_watch;
 pub mod prerequisites;
 pub mod service;
@@ -130,12 +129,6 @@ impl InstallContext {
         self.claude_dir().join("settings.json")
     }
 
-    /// The text of the `deploy-hub` skill.
-    #[must_use]
-    pub fn deploy_hub_skill_path(&self) -> PathBuf {
-        self.skills_dir().join("deploy-hub").join("SKILL.md")
-    }
-
     /// The test support of the `deploy-watch` skill.
     #[must_use]
     pub fn deploy_watch_test_support_path(&self) -> PathBuf {
@@ -229,13 +222,12 @@ pub fn run_reporting(
     mut report: impl FnMut(&Action),
 ) -> Result<(), InstallError> {
     refuse_in_cage(ctx.in_cage)?;
-    let steps: [Step; 9] = [
+    let steps: [Step; 8] = [
         prerequisites::check,
         skill_dir::install,
         settings::repoint_hooks,
         settings::add_register_hook,
         settings::add_instruction_hook,
-        deploy_hub::update,
         deploy_watch::repoint_test_support,
         service_files::install,
         service::start,
@@ -287,14 +279,6 @@ pub enum Action {
     InstructionHookAdded { path: PathBuf, command: String },
     /// The settings already held the hook that gives every session its board instruction.
     InstructionHookAlreadyPresent { path: PathBuf, command: String },
-    /// The `deploy-hub` skill now names this checkout's board command.
-    DeployHubUpdated { path: PathBuf, command: String },
-    /// The `deploy-hub` skill already names this checkout's board command.
-    DeployHubAlreadyCurrent { path: PathBuf, command: String },
-    /// The `deploy-hub` skill names no board command.
-    DeployHubNoBoardCommand { path: PathBuf },
-    /// There is no `deploy-hub` skill.
-    DeployHubMissing { path: PathBuf },
     /// The `deploy-watch` test support now loads the Python fixture by its absolute path.
     DeployWatchRepointed { path: PathBuf, fixture: PathBuf },
     /// The `deploy-watch` test support already loads the Python fixture by its absolute path.
@@ -400,18 +384,6 @@ impl fmt::Display for Action {
                 "the board instruction hook in {} already runs {command}",
                 path.display()
             ),
-            Self::DeployHubUpdated { path, command } => {
-                write!(f, "updated {} to name {command}", path.display())
-            }
-            Self::DeployHubAlreadyCurrent { path, command } => {
-                write!(f, "{} already names {command}", path.display())
-            }
-            Self::DeployHubNoBoardCommand { path } => {
-                write!(f, "{} has no board command to update", path.display())
-            }
-            Self::DeployHubMissing { path } => {
-                write!(f, "no deploy-hub skill at {}; skipped", path.display())
-            }
             Self::DeployWatchRepointed { path, fixture } => write!(
                 f,
                 "updated {} to load the board's Python fixture {}",
@@ -606,7 +578,9 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use test_support::{Fixture, OnShutdown, StubServer, settings_text, unused_port};
+    use test_support::{
+        Fixture, OnShutdown, StubServer, backdate, modified, settings_text, unused_port,
+    };
 
     fn endpoint(port: u16) -> Endpoint {
         Endpoint {
@@ -735,7 +709,6 @@ mod tests {
         let mut fixture = Fixture::prepared(unused_port());
         fixture.ctx.in_cage = true;
         let settings = fixture.settings();
-        let deploy_hub = fixture.deploy_hub();
         let deploy_watch = fixture.deploy_watch();
 
         let error = run(&fixture.ctx).unwrap_err();
@@ -745,7 +718,6 @@ mod tests {
         assert!(!fixture.ctx.config_home.exists());
         assert_eq!(fixture.systemctl_calls(), Vec::<String>::new());
         assert_eq!(fixture.settings(), settings);
-        assert_eq!(fixture.deploy_hub(), deploy_hub);
         assert_eq!(fixture.deploy_watch(), deploy_watch);
     }
 
@@ -791,7 +763,6 @@ mod tests {
         let unit = ctx.service();
         let command = ctx.board_command();
         let settings = ctx.settings_path().display().to_string();
-        let deploy_hub = ctx.deploy_hub_skill_path().display().to_string();
         let deploy_watch = ctx.deploy_watch_test_support_path().display().to_string();
         let python_fixture = ctx.python_fixture_path().display().to_string();
         let unit_file = ctx.unit_path().display().to_string();
@@ -817,7 +788,6 @@ mod tests {
                     "added the board instruction hook to {settings}: \
                      {command} instruction 2>/dev/null || true"
                 ),
-                format!("updated {deploy_hub} to name {command}"),
                 format!(
                     "updated {deploy_watch} to load the board's Python fixture {python_fixture}"
                 ),
@@ -855,7 +825,6 @@ mod tests {
                     "the board instruction hook in {settings} already runs \
                      {command} instruction 2>/dev/null || true"
                 ),
-                format!("{deploy_hub} already names {command}"),
                 format!("{deploy_watch} already loads the board's Python fixture {python_fixture}"),
                 format!("the board service unit {unit_file} is up to date"),
                 format!("kept the board service's environment file {env_file} as it is"),
@@ -875,6 +844,27 @@ mod tests {
     }
 
     #[test]
+    fn a_deploy_hub_skill_naming_the_old_command_is_left_alone() {
+        let port = unused_port();
+        let fixture = Fixture::prepared(port);
+        let _unit_server = StubServer::start_when(fixture.active_marker(), port, OnShutdown::Exit);
+        let skill = fixture.ctx.skills_dir().join("deploy-hub").join("SKILL.md");
+        let text = format!("Deploy hub.\n\nRun `{OLD_BOARD_COMMAND} show`.\n");
+        fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        fs::write(&skill, &text).unwrap();
+        let past = backdate(&skill);
+
+        let actions = run(&fixture.ctx).unwrap();
+
+        assert_eq!(fs::read(&skill).unwrap(), text.as_bytes());
+        assert_eq!(modified(&skill), past);
+        for action in actions {
+            let line = action.to_string();
+            assert!(!line.contains("deploy-hub"), "{line}");
+        }
+    }
+
+    #[test]
     fn the_first_failing_step_stops_the_run_and_earlier_steps_are_reported() {
         let fixture = Fixture::bare(unused_port());
         let mut reported = Vec::new();
@@ -889,6 +879,5 @@ mod tests {
         assert_eq!(reported.len(), 2);
         assert!(reported[1].starts_with("linked "));
         assert!(!fixture.ctx.unit_path().exists());
-        assert!(!fixture.ctx.deploy_hub_skill_path().exists());
     }
 }
