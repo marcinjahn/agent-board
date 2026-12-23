@@ -5,11 +5,15 @@
 
 mod common;
 
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Write as _};
+use std::net::{Ipv4Addr, TcpListener};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::thread::sleep;
+use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant, SystemTime};
 
 use board_core::lifeline::is_live;
@@ -273,6 +277,239 @@ fn stats_cover_all_sessions_or_one() {
     insta::assert_snapshot!(report(&board, &all));
     assert_eq!(report(&board, &one), report(&board, &all));
     assert_eq!(report(&board, &none), report(&board, &all));
+}
+
+// ---- the initiative of a session -------------------------------------------------------
+
+/// An initiative directory of one phase, made for the test.
+fn initiative_directory() -> TempDir {
+    let directory = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    fs::write(
+        directory.path().join("PHASES.json"),
+        r#"{"initiative": "made-up", "phases": [{"id": 1, "title": "Only"}]}"#,
+    )
+    .expect("the phases are written");
+    directory
+}
+
+fn path_of(directory: &TempDir) -> &str {
+    directory.path().to_str().expect("a UTF-8 path")
+}
+
+/// The slug of the initiative that session `sid` shows.
+fn shown_initiative(board: &Board, sid: &str) -> Option<String> {
+    board.show(sid)["initiative"]["slug"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+#[test]
+fn an_initiative_is_named_and_taken_back_in_silence() {
+    let board = Board::new();
+    let directory = initiative_directory();
+    ok(&board.sb(&["session", "s1", "{}"]));
+
+    let named = board.sb(&["initiative", "s1", path_of(&directory)]);
+    let while_named = shown_initiative(&board, "s1");
+    let taken_back = board.sb(&["initiative", "s1", "--none"]);
+
+    assert_eq!(named, Output::of(0, ""));
+    assert_eq!(while_named.as_deref(), Some("made-up"));
+    assert_eq!(taken_back, Output::of(0, ""));
+    assert_eq!(shown_initiative(&board, "s1"), None);
+}
+
+#[test]
+fn an_initiative_is_named_from_a_cage_in_the_same_way() {
+    let board = Board::serving();
+    let directory = initiative_directory();
+    ok(&board.sb(&["session", "s1", "{}"]));
+    let cage = [("AGENT_CAGE", "1")];
+
+    let named = board.sb_with(&["initiative", "s1", path_of(&directory)], "", &cage);
+    let while_named = shown_initiative(&board, "s1");
+    let refused = board.sb_with(&["initiative", "s1", "plan"], "", &cage);
+    let taken_back = board.sb_with(&["initiative", "s1", "--none"], "", &cage);
+
+    assert_eq!(named, Output::of(0, ""));
+    assert_eq!(while_named.as_deref(), Some("made-up"));
+    assert_eq!(refused.code, Some(1));
+    assert_eq!(taken_back, Output::of(0, ""));
+    assert_eq!(shown_initiative(&board, "s1"), None);
+}
+
+#[test]
+fn initiative_relays_what_the_server_refuses() {
+    let board = Board::new();
+    let directory = initiative_directory();
+    let missing = directory.path().join("missing");
+    let missing = missing.to_str().expect("a UTF-8 path");
+    ok(&board.sb(&["session", "s1", "{}"]));
+    ok(&board.sb(&["initiative", "s1", path_of(&directory)]));
+
+    for (args, reason) in [
+        (
+            ["initiative", "s1", "plan"],
+            "the initiative directory must be given as an absolute path",
+        ),
+        (
+            ["initiative", "s1", missing],
+            "the initiative directory does not exist",
+        ),
+        (
+            ["initiative", "unknown", path_of(&directory)],
+            "session unknown has no board yet; create it with `session-board session`",
+        ),
+        (
+            ["initiative", "unknown", "--none"],
+            "session unknown has no board yet; create it with `session-board session`",
+        ),
+    ] {
+        let output = board.sb(&args);
+
+        assert_eq!(output.code, Some(1), "{args:?}");
+        assert_eq!(output.stdout, "", "{args:?}");
+        assert_eq!(
+            output.stderr,
+            format!("session-board: {reason}\n"),
+            "{args:?}"
+        );
+    }
+    assert_eq!(shown_initiative(&board, "s1").as_deref(), Some("made-up"));
+}
+
+#[test]
+fn initiative_prints_its_usage_for_a_command_line_it_cannot_take() {
+    let board = Board::new();
+
+    for args in [
+        &["initiative"][..],
+        &["initiative", "s1"],
+        &["initiative", "s1", ""],
+        &["initiative", "", "/plan"],
+        &["initiative", "--none"],
+        &["initiative", "--none", "s1"],
+        &["initiative", "--none", "--none"],
+        &["initiative", "s1", "/plan", "--none"],
+        &["initiative", "s1", "--none", "/plan"],
+        &["initiative", "s1", "--none", "--none"],
+        &["initiative", "s1", "/plan", "/other"],
+        &["initiative", "s1", "/plan", ""],
+        &["initiative", "..", "/plan"],
+        &["initiative", "a/b", "/plan"],
+        &["initiative", "../s1", "/plan"],
+        &["initiative", "s1?x=1", "/plan"],
+        &["initiative", "s1#x", "/plan"],
+        &["initiative", "s1%2F..", "/plan"],
+    ] {
+        let output = board.sb(args);
+
+        assert_eq!(output.code, Some(1), "{args:?}");
+        assert_eq!(output.stdout, "", "{args:?}");
+        assert_eq!(
+            output.stderr,
+            "session-board: usage: session-board initiative <session-id> <absolute directory> \
+             | --none\n",
+            "{args:?}"
+        );
+    }
+    assert!(!board.answers(), "no server was started for a usage error");
+}
+
+#[test]
+fn a_directory_that_is_not_utf_8_is_a_usage_error() {
+    let board = Board::new();
+
+    let output = board
+        .command(&["initiative", "s1"])
+        .arg(OsStr::from_bytes(b"/plan\xff"))
+        .output()
+        .expect("the binary runs");
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .starts_with("session-board: usage: session-board initiative ")
+    );
+    assert!(!board.answers(), "no server was started for a usage error");
+}
+
+/// Answers the health check and then one request as a board server that has no route for it.
+fn serve_as_an_older_server(listener: &TcpListener) {
+    for _ in 0..2 {
+        let (stream, _) = listener.accept().expect("a connection");
+        let mut reader = BufReader::new(stream);
+        let mut request = String::new();
+        reader.read_line(&mut request).expect("a request line");
+        let mut length = 0;
+        loop {
+            let mut header = String::new();
+            reader.read_line(&mut header).expect("a header");
+            if header.trim().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = header.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().expect("a length");
+            }
+        }
+        reader
+            .read_exact(&mut vec![0; length])
+            .expect("the request body");
+        let (status, body) = if request.starts_with("GET /health ") {
+            ("200 OK", r#"{"service": "session-board"}"#)
+        } else {
+            (
+                "404 Not Found",
+                r#"{"error": "nothing at POST /api/sessions/s1/initiative"}"#,
+            )
+        };
+        write!(
+            reader.into_inner(),
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .expect("the reply is written");
+    }
+}
+
+#[test]
+fn a_server_without_the_route_is_said_to_be_older() {
+    let board = Board::without_service();
+    let listener =
+        TcpListener::bind((Ipv4Addr::LOCALHOST, board.port)).expect("the board's port is free");
+    let server = spawn(move || serve_as_an_older_server(&listener));
+
+    let output = board.sb(&["initiative", "s1", "/plan"]);
+
+    assert_eq!(output.code, Some(1));
+    assert_eq!(
+        output.stderr,
+        "session-board: the board server is older than this command and has to be restarted\n"
+    );
+    server.join().expect("the stand-in server ends");
+}
+
+#[test]
+fn naming_an_initiative_keeps_the_session_live() {
+    let board = Board::new();
+    let directory = initiative_directory();
+    ok(&board.sb(&["session", "s1", "{}"]));
+    let claude = Sleeper::start();
+    let pid = claude.pid().to_string();
+
+    let output = sb_without_terminal(
+        &board,
+        &["initiative", "s1", path_of(&directory)],
+        &[("CLAUDE_PID", &pid), ("SESSION_BOARD_LIFELINE", "on")],
+    );
+
+    ok(&output);
+    assert!(
+        wait_until_live(&board, "s1", Duration::from_secs(5)),
+        "the lifeline holds its lock"
+    );
 }
 
 // ---- the session registry --------------------------------------------------------------

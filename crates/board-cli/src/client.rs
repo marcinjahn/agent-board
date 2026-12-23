@@ -70,6 +70,16 @@ pub enum RequestError {
 }
 
 impl RequestError {
+    /// Whether the server has no route for the request, as one older than the command has not.
+    /// Its 404 for something a route did not find, such as a session, says what that was.
+    #[must_use]
+    pub fn is_unknown_route(&self) -> bool {
+        matches!(
+            self,
+            Self::Rejected { status: 404, message } if message.starts_with("nothing at ")
+        )
+    }
+
     fn rejected(status: u16, body: &str) -> Self {
         let message = error_text(body).unwrap_or_else(|| {
             NoAnswer {

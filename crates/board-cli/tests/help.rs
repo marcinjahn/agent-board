@@ -220,6 +220,10 @@ fn a_board_command_still_reads_help_as_an_argument() {
             "usage: session-board item <session-id> <item-id> [json]",
         ),
         (
+            &["initiative", "--help"],
+            "usage: session-board initiative <session-id> <absolute directory> | --none",
+        ),
+        (
             &["done", "-h"],
             "usage: session-board done <session-id> <item-id> [note]",
         ),

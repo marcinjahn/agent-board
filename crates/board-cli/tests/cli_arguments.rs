@@ -22,6 +22,9 @@ See 'session-board <command> --help' for any of these six.
 
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
+  initiative <sid> <dir> | --none
+      show the phases and tasks of the initiative in this directory on the
+      session's tab
   done <sid> <id> [note]  watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event
 ";

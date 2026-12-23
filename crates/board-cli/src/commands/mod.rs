@@ -9,6 +9,7 @@ pub mod done;
 pub mod ended;
 pub mod event;
 mod help;
+pub mod initiative;
 pub mod instruction;
 pub mod item;
 pub mod lifeline;
@@ -257,6 +258,17 @@ pub enum ClientCommand {
         #[arg(hide = true, allow_hyphen_values = true)]
         _extra: Vec<String>,
     },
+    /// Show the phases and tasks of the initiative in this directory on the session's tab
+    Initiative {
+        #[arg(allow_hyphen_values = true)]
+        sid: Option<String>,
+        /// The absolute directory of the initiative, or `--none` to take it back
+        #[arg(allow_hyphen_values = true)]
+        directory: Option<OsString>,
+        /// Refused, unlike the further arguments of the other commands
+        #[arg(hide = true, allow_hyphen_values = true)]
+        extra: Vec<OsString>,
+    },
     /// Add an item to a session's board, or change fields of the item
     Item {
         #[arg(allow_hyphen_values = true)]
@@ -448,6 +460,16 @@ pub fn run(ctx: &Context, command: ClientCommand) -> Result<ExitCode, Failure> {
         ClientCommand::Session { sid, json, .. } => {
             session::run(ctx, non_empty(sid), non_empty(json))
         }
+        ClientCommand::Initiative {
+            sid,
+            directory,
+            extra,
+        } => initiative::run(
+            ctx,
+            non_empty(sid),
+            directory.filter(|directory| !directory.is_empty()),
+            &extra,
+        ),
         ClientCommand::Item { sid, id, json, .. } => {
             item::run(ctx, non_empty(sid), non_empty(id), non_empty(json))
         }
@@ -548,6 +570,9 @@ See 'session-board <command> --help' for any of these six.
 
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
+  initiative <sid> <dir> | --none
+      show the phases and tasks of the initiative in this directory on the
+      session's tab
   done <sid> <id> [note]  watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event"
         );
@@ -723,6 +748,26 @@ The board:
     }
 
     #[test]
+    fn initiative_keeps_every_argument_it_is_given() {
+        assert_eq!(
+            client(&["initiative", "s", "--none"]),
+            ClientCommand::Initiative {
+                sid: some("s"),
+                directory: Some("--none".into()),
+                extra: vec![]
+            }
+        );
+        assert_eq!(
+            client(&["initiative", "s", "/work/plan", "--none", "x"]),
+            ClientCommand::Initiative {
+                sid: some("s"),
+                directory: Some("/work/plan".into()),
+                extra: os_strings(&["--none", "x"])
+            }
+        );
+    }
+
+    #[test]
     fn an_empty_positional_is_kept_where_it_is_given() {
         assert_eq!(
             client(&["item", "", "", "{}"]),
@@ -823,8 +868,19 @@ The board:
     #[test]
     fn help_is_a_value_to_every_subcommand() {
         for name in [
-            "session", "item", "show", "done", "watch", "stats", "start", "stop", "toggle",
-            "relink", "ended", "lifeline",
+            "session",
+            "initiative",
+            "item",
+            "show",
+            "done",
+            "watch",
+            "stats",
+            "start",
+            "stop",
+            "toggle",
+            "relink",
+            "ended",
+            "lifeline",
         ] {
             for flag in ["--help", "-h", "--version", "-V"] {
                 assert!(
