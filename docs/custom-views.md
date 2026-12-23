@@ -229,8 +229,11 @@ A debug build reads the page's files from disk. Then give a session its tab and 
 
 ```sh
 session-board session <session-id> '{"title": "Trial", "state": "working"}'
-session-board item <session-id> review-12 '{"kind": "review", "title": "Check the parser"}'
+session-board item review-12 --session <session-id> '{"kind": "review", "title": "Check the parser"}'
 ```
+
+`item` acts on the session it runs in; `--session` is needed here because this is run outside one, or
+to keep a trial off the board of the session you are in.
 
 ### Members
 
@@ -383,18 +386,19 @@ when. For a deploy hub:
 
 ```markdown
 - `session-board deployment --help` lists the verbs.
-- Declare yourself the hub once: `session-board deployment hub <your session id>`.
+- Declare yourself the hub once: `session-board deployment hub`.
 - A message `Board: deploy requested: <PR URL> (deployment <row id>)`, or a watcher line
   `<row id>: requested <PR URL>`, asks for the deployment of that one pull request.
 - Write the row's state, runs and note as they change.
-- An agent you hand a row writes only that row: its state, runs and note. Give it your session id and
-  the row's id.
+- An agent you hand a row writes only that row: its state, runs and note. Give it the row's id. A
+  subagent of yours runs the same commands with no session id; an agent that is a session of its own
+  adds `--session <SID>` with the hub's id.
 ```
 
 ## The `initiative` view
 
 A `read` view. A session that carries out an initiative (work planned as phases with tasks in files)
-runs `session-board initiative <session-id> <absolute directory>` once, and `--none` takes it back.
+runs `session-board initiative <absolute directory>` once, and `--none` takes it back.
 
 - Source: the planning files, `PHASES.json` and each phase's `TASKS.json`. Only
   `board_core::initiative` reads them. The stored path, `initiativeDir`, is in `SESSION_PRIVATE`.
@@ -421,7 +425,7 @@ How it uses the contract:
 A `written` view. Its rows are items of kind `deploy`, one for each pull request or workflow run a
 deploy hub takes through a deployment.
 
-- Declaration: `session-board deployment hub <session-id>`, `--none` takes it back. Its `label` is
+- Declaration: `session-board deployment hub`, `--none` takes it back. Its `label` is
   "Deploy hub". A hub that was taken back stays taken back after `/clear`.
 - Commands: `session-board deployment` with `hub`, `add`, `state`, `run`, `note` and `list`.
   `session-board deployment --help` prints them with their arguments.

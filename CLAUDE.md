@@ -2,21 +2,47 @@
 
 This file is for agents changing the board's code. To use the board, read `SKILL.md`.
 
-Every session started with `session-board launch` is given the board instruction by `session-board
-instruction`, which the install step registers as a SessionStart hook; a plain `claude` gets
-nothing. The session host's trampoline gives the program its own process id as
-`CLAUDE_SESSION_BOARD_PROGRAM_PID` (`board_session_host::pty`), and the hook compares it with the
-session's process id on the host as `register` finds it (`liveness::session_pid_on_host`), which
-also leaves out nested runs. The `CLAUDE_` prefix is what lets agent-cage pass it into a cage, so do
-not rename it to another prefix. The instruction's text is composed in that subcommand's Rust
-module, and nowhere else, from string constants according to the session's capability names (see
-"Session events"), and `SKILL.md` must agree with it. Its tests never run real `claude`,
-use the test harness's temporary home, state and port, and run the command detached
+A session started with `session-board launch` is told how to use the board by one of two
+`SessionStart` hooks; a plain `claude` gets nothing. Neither hook's tests run real `claude`.
+
+## The start note
+
+A session with a hook set gets the start note from the `start-note` entry of that set
+(`hook_set.rs`). Unlike the other entries it is one Claude Code waits for, with a timeout, and its
+standard output is kept. The note's text is the `NOTE` constant of `commands/start_note.rs`, and
+nowhere else; `SKILL.md` need not agree with it. The hook also appends to the file Claude Code names
+in `CLAUDE_ENV_FILE` (`bash_environment.rs`): the checkout's `bin` at the end of `PATH`, and the
+board's variables that reach only the hook's own command line in a cage. Other hooks write that file
+too, so it is only ever appended to. `session_start.rs` holds what the two hooks share.
+
+The hook set adds the capability name `start-note`, which only `commands/instruction.rs` reads, to
+stay silent. The watcher, the `instruction` entry and that name go together when they go.
+
+## The older instruction
+
+`session-board instruction`, which the install step registers as a SessionStart hook, speaks to a
+launched session that has no start note. The session host's trampoline gives the program its own
+process id as `CLAUDE_SESSION_BOARD_PROGRAM_PID` (`board_session_host::pty`), and the hook compares
+it with the session's process id on the host as `register` finds it
+(`liveness::session_pid_on_host`), which also leaves out nested runs. The `CLAUDE_` prefix is what
+lets agent-cage pass it into a cage, so do not rename it to another prefix. The instruction's text is
+composed in that subcommand's Rust module, and nowhere else, from string constants according to the
+session's capability names (see "Session events"), and `SKILL.md` must agree with it. Its tests use
+the test harness's temporary home, state and port, and run the command detached
 (`Board::sb_detached_under`, below stand-in `claude` processes), since it looks at the processes
-above it. Headless runs (`claude -p`) are skipped by the undocumented
+above it. Headless runs (`claude -p`) are skipped by both hooks by the undocumented
 `CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or renames it, a headless run that is
-a launcher's own program gets the instruction until the check in that module is updated; nothing
+a launcher's own program gets the text until the check in `session_start.rs` is updated; nothing
 breaks.
+
+## The current session
+
+The commands on the board of a session (`item`, `show`, `done`, `finished`, `initiative` and every
+verb of `deployment`) act on the session they run in, read from `CLAUDE_CODE_SESSION_ID`, or on the
+one `--session <SID>` names (`commands/current_session.rs`). There is no lookup at the server and no
+walk of processes. The older form, with the session's id first, is one function in
+`commands/older_form.rs`: before `clap` reads the line it turns a UUID in that place into
+`--session`. Nothing else knows the older form, so that it can be removed in one piece.
 
 ## Session events
 
@@ -39,7 +65,8 @@ program's one `--settings`.
   program), `hook_event.rs` (reducing a hook's input; a refusal in a batch is known by the start of
   Claude Code's own text, and one worded otherwise ends its item as `Closed`),
   `pull_request_call.rs` (the pull request taken from a `Bash` call) and `commands/event.rs` (the
-  `event` hook, which prints nothing, never starts the server and always exits successfully).
+  `event` hook, which prints nothing, never starts the server and always exits successfully; the
+  `start-note` entry is described in "The start note").
 - `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments and capability names to the
   program, and whether the session takes `Deliver` messages.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
@@ -54,7 +81,7 @@ program's one `--settings`.
 
 `finishedAt` and `finishedNote` on a session are what `session-board finished` says, kept until an
 event moves the start of the main turn (`derived_state::begins_turn`); a session write cannot set
-them.
+them. `finished` means that the session's own part is done: items for the user can still be open.
 
 The facts of dialogs and ended turns are read in one place on each side: `SessionActivity::shown_at`
 in the server, `MirroredItems` and `SessionState.shown` on the page.
@@ -77,7 +104,7 @@ meaning never changes and names are only added. `events` means the session has a
 without calls; `pr-commands` that its hook set reports the commands of `SESSION_BOARD_PR_COMMANDS`
 too; `typing` that its session host takes deliveries, which `ProgramSetup` tells it from the same
 hook set and which only a hook set with the submitted-prompt entry does, since that entry confirms
-them.
+them; `start-note` that its hook set gives it the start note.
 
 A test that launches a session has the hook set off (`SESSION_BOARD_HOOK_SET=none`, which `Sandbox`
 in `crates/board-cli/tests/pty/mod.rs` writes) unless it needs it.

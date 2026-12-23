@@ -156,8 +156,8 @@ are available; if they are not, it stops there. Then it does the following:
    and changes nothing.
 5. Adds a second `SessionStart` hook, with no matcher, right after the `register` hook, that runs
    the checkout's `bin/session-board instruction 2>/dev/null || true` with a timeout of 5 seconds.
-   It gives every session started with `session-board launch` the board instruction (see "The board
-   in every launched session"). The hook is
+   It gives a session started with `session-board launch` that gets no start note the older board
+   instruction (see "The board in every launched session"). The hook is
    added once; when it is already there, `install` says so and writes nothing, and the rest of
    `~/.claude/settings.json` is left as it was.
 6. Updates the board's command path in `~/.claude/skills/deploy-hub/SKILL.md`.
@@ -551,8 +551,9 @@ Not seen, and so not listed:
 - anything on another host than `github.com`;
 - a call that ends while the board server is not running.
 
-A session lists such a pull request itself. A pull request that is reopened after its item was
-closed stays closed on the board until the item is opened again. The page has no control for that:
+Such a pull request gets no `pr` item unless the session adds one (`session-board item --help` says
+how); the start note has the session record one that you must merge as an `action`. A pull request
+that is reopened after its item was closed stays closed on the board until the item is opened again. The page has no control for that:
 ask the session to set the item's `status` back to `open`.
 
 #### Pull requests opened by another command
@@ -579,7 +580,7 @@ the pull request's address on its standard output. A failed call counts only whe
 
 To see that it works, launch a new session and have it open a pull request with the script: the pull
 request appears on the board although the session did not add it. In that session,
-`$CLAUDE_SESSION_BOARD_CAPABILITIES` is `events,pr-commands,typing`.
+`$CLAUDE_SESSION_BOARD_CAPABILITIES` is `events,pr-commands,typing,start-note`.
 
 A value of another form never stops a launch: the session gets its hook set without the further
 commands, and one line on standard error says why before it starts: `launch: no further pull request
@@ -611,8 +612,8 @@ initiative's directory once. The board server then reads the planning files itse
 tab shows the phases and tasks. It only reads them and never writes to them.
 
 ```sh
-session-board initiative <session-id> <absolute directory>
-session-board initiative <session-id> --none
+session-board initiative <absolute directory>
+session-board initiative --none
 ```
 
 The first form names the directory, which must hold a readable `PHASES.json`; the second takes it
@@ -702,7 +703,8 @@ launcher: nothing is reserved or drawn around it. The environment is the same bu
 (see "The board in every launched session"). A session that is given the hook set, which makes it
 report its state to the board (see [What a launched session
 reports](#what-a-launched-session-reports)), also gets `CLAUDE_SESSION_BOARD_CAPABILITIES` and one
-`--settings` argument. What the launcher adds is control: the session survives the terminal closing,
+`--settings` argument, and its Bash commands find `session-board` on their `PATH`. What the launcher
+adds is control: the session survives the terminal closing,
 and you can list it, join it from another terminal and let go of it.
 
 ```text
@@ -747,8 +749,8 @@ this: at every session start it reports the session's id, directory and the proc
 `claude` above it to the board server, which looks for the session host in the control-socket
 directory and links the session only when that process is the host's program. The report prints
 nothing, never starts the board server and never fails the session, so it does nothing while the
-server is not running. A session started in a terminal without the launcher is not linked, gets no
-session-start note and stays off the board until it creates its tab with `sb session`, as it does
+server is not running. A session started in a terminal without the launcher is not linked, gets
+neither the start note nor the older text and stays off the board until it creates its tab with `sb session`, as it does
 when you invoke `/board` in it. A session event of a launched session that has no link yet (see [What
 a launched session reports](#what-a-launched-session-reports)) sends the same report, unless it is
 the session's end or comes from a subagent. `/clear` and resuming give the session a new id in
@@ -858,86 +860,90 @@ Every interactive session started with `session-board launch` keeps its board, o
 cages, without anyone turning it on. A session started with a plain `claude` (or `claude-cage`) gets
 nothing and stays off the board; `/board` still puts it there, as before.
 
-The `instruction` hook that `install` adds does this: at every session start it runs
-`session-board instruction`, which reads the hook's input and, for a launched session, prints the
-board instruction for that session, with its session id and the path of the checkout's
-`bin/session-board` filled in, as the hook's `additionalContext`. Claude Code adds it to the session's context. It runs at every
-start, resume, `/clear` and compaction (the hook has no matcher), which is what brings the
-instruction back after the context was cleared or summarised, and the text is the same for every
-start reason. The instruction's text is in the `instruction` subcommand's Rust module; the `board`
-skill (`SKILL.md`) keeps the full text of the rules.
+A launched session has the hook set (see [What a launched session
+reports](#what-a-launched-session-reports)) unless that is switched off or cannot be set up. With it,
+the board does this by itself:
 
-The instruction depends on whether the session reports its state by itself (see [What a launched
-session reports](#what-a-launched-session-reports)), which it does unless that is switched off or
-could not be set up. Such a session is told that the board tracks its state and activity by itself,
-so it must not create its tab and must not set `title`, `goal`, `state` or `now`. Its tab is there
-because the session is linked, and it is titled by your `/rename` name or Claude Code's own title (see
-[Session titles](#session-titles)). It is also told that the board tracks its pull requests (see
-[Pull requests that list themselves](#pull-requests-that-list-themselves)) and, unless
-`SESSION_BOARD_PR_COMMANDS` names further commands, to list one opened another way than with
-`gh pr create`. A session without the hook set is told to:
+- the session's tab and its title;
+- its state and the "now" line;
+- the dialogs and permission prompts open in its terminal, and the end of a turn with the end of the
+  last message;
+- typing your [answers](#answers-from-the-page) into the session;
+- listing the [pull requests](#pull-requests-that-list-themselves) it opens with `gh pr create`.
 
-- create its tab at its first task, before other work, with `sb session` (title, goal, state
-  `working` and what it is doing now), without mentioning it to you;
-- keep `now` current, set the state to `waiting_for_you` while it is blocked on you and to `done`
-  with a one-line outcome when the work is finished.
+What is left for the session is to record a decision it needs from you, to record an action that only
+you can take (merging a pull request is one), and to say that it is finished, with `session-board
+finished ['<one line>']`. `finished` means that the session's own part is done; items for you can
+still be open. The board stores it, with the line (cut at 500 characters), until the session's next
+turn begins. A message sent while the session is still working begins no turn, so it stays then. The
+page does not show it yet.
 
-What it is told about the things you owe it depends on how your answer reaches it (see [Answers
-from the page](#answers-from-the-page)). A session the board types answers into records a decision or
-an action with one `sb item` call, asks its decisions in plain text, and starts no watcher. It loads
-the `board` skill only for a pull request for you to merge, and only while
-`SESSION_BOARD_PR_COMMANDS` is empty. Any other session is told to load the `board` skill when you
-come to owe it something (a decision, an action only you can do and, without the hook set, a pull
-request to merge), which adds the item and keeps a watcher for your answer on the page, so the
-watcher runs only while the board has open action or decision items.
+#### The start note
 
-Every launched session is also told to:
+The launcher tells the session all this in the start note, which a hook of the hook set adds to its
+context at every start, resume, `/clear` and compaction. The text is the same for every session: it
+holds no session id, names no skill and says nothing about watching. It also has the session ask its
+decisions in plain text (an open question dialog would take a typed answer as its own), put the
+commands you must run on the item, and never put secrets on the board. Only the main session writes
+to the board; a subagent does so only for a row a skill hands it. You see nothing of the note in the
+terminal.
 
-- never let a subagent write to the board: only the main session does, forks included;
-- never put secrets on the board, which has no authentication.
+The same hook adds the checkout's `bin` directory to the end of `PATH` for the session's later Bash
+commands, on the host and in a cage, through the file Claude Code names in `CLAUDE_ENV_FILE`, so the
+session calls `session-board` by its name. It hands on `SESSION_BOARD_PORT`, `SESSION_BOARD_STATE`
+and `SESSION_BOARD_RUNTIME_DIR` the same way, where they are set. When the file is not named or
+cannot be written, the note gives the command's full path instead. Claude Code waits for this hook,
+for at most 10 seconds. It contacts nothing, starts nothing and always succeeds. A headless run
+(`claude -p`) gets no note.
 
-The `board` skill has the same rule on decisions: a session that keeps a board asks you them as
-plain text in the terminal, never with Claude Code's question dialog (`AskUserQuestion`). An open
-dialog holds the session: a watcher cannot reach it until you answer the dialog at the desk, and a
-typed answer would become the dialog's answer.
+#### The commands
 
-`launch` gives its program the environment variable `CLAUDE_SESSION_BOARD_PROGRAM_PID`, set to the
-program's process id, and the command prints the instruction only when that is the process id of the
-session it runs for, as `register` finds it: on the host the nearest process named `claude` above the
-hook, in a cage the wrapper's process id that agent-cage gives the cage (`claude-cage` is the program
-there). The name starts with `CLAUDE_` because agent-cage passes every `CLAUDE_` variable of the host
-into the cage. Everything the session runs inherits the variable, so a `claude` the session starts
-itself (a nested run) has it too, and is given nothing: on the host its own process is the nearest
-`claude`, and in a cage `register`'s rule for a nested run applies (a second process named `claude`
-above the nearest one). A cage started from inside a launched session has the wrong wrapper's process
-id, and is given nothing either.
+`item`, `show`, `done`, `finished`, `initiative` and `deployment` act on the session they run in,
+which Claude Code names in `CLAUDE_CODE_SESSION_ID`; in a subagent that is the main session's id.
+`--session <SID>` names another session, and outside a session it is required.
+`session-board <command> --help` is the reference for each of them. The older form, with the
+session's id first (`session-board item <SID> ...`), keeps working.
 
-The command contacts nothing and never starts the board service. It prints nothing, and succeeds,
-for input that is empty, over 1 MiB, not JSON or without a valid `session_id`. With the binary
-missing, or an earlier binary that does not know `instruction`, the hook prints nothing and
-succeeds. Headless runs (`claude -p`) are skipped: Claude Code sets `CLAUDE_CODE_ENTRYPOINT=sdk-cli`
-for them, and with that value the command prints nothing, so such a run is given no instruction and
-creates no tab, even in a launched session. Any other value, or no value, gets the instruction. The
-variable is undocumented; if a later Claude Code drops or renames it, a headless run that is a
-launcher's own program is given the instruction, and creates a tab, until the check in the
-`instruction` subcommand is updated; a `claude -p` that a session runs itself is a nested run and
-still gets nothing. Nothing else breaks.
+#### What still depends on the session
 
-You see nothing of it in the terminal: no hook text and no "hook success" line appear at a start, a
-`/clear` or a compaction. In a session without the hook set you do see its `sb session` calls, like
-any tool call.
+No hook makes a session record an item or say that it is finished. A question it asks without
+recording a decision shows on the board only as an ended turn. How often sessions did what the note
+asks, as runs followed, on Claude Code 2.1.357:
 
-The instruction for a session without the hook set costs about 590 input tokens at every start,
-`/clear`, compaction and resume (the request cache serves it after the first request), so a session
-with two or three starts pays about 600 to 1,800 tokens. The one for a session with the hook set is
-shorter. A session that loads the `board` skill, as above, does so once, for about 6,800 to 7,100
-tokens. Those figures were measured on Claude Code 2.1.353.
+| What the session has to do                                 | sonnet | haiku |
+| ---------------------------------------------------------- | ------ | ----- |
+| Record a decision, and act on the answer                   | 8/8    | 8/8   |
+| Record an action, with its commands                        | 8/8    | 8/8   |
+| Record a pull request for you to merge as an `action`      | 8/8    | 7/8   |
+| Name the option it recommends, or what the item unblocks   | 8/8    | 8/8   |
+| Say `finished` once, after the work and not before         | 8/8    | 6/8   |
 
-A session that is running at the update to the board instruction does not have the variable, which
-only a new `session-board launch` gives, so it gets no instruction, at its next start event either,
-until it is started again with the launcher. The skills of your own
-that tell a session to use the board (`implement-initiative`, `handle-task`) keep working as they
-are; shortening their text, now that launched sessions get the instruction anyway, is optional.
+The runs used short made-up tasks, with several of these cases in one session. While it waited for a
+decision, haiku said `finished` too early in one of 8 runs, sonnet in none. That a subagent writes
+nothing, and that items reach the right board after `/clear` and after `/compact`, was seen in one
+run each, on sonnet only: that is not enough to rely on. The sessions rarely ran `--help`, so a field
+the note does not name was mostly left out.
+
+The note costs 528 input tokens at every start, measured in one run on each of the two models, and no
+skill is loaded for it.
+
+#### A session without the start note
+
+A session without the hook set, or one launched before the update, is given the older board
+instruction, unchanged, with its session id and the command's full path, by the `instruction` hook
+that `install` adds. It has the session keep its own tab where there is no hook set and, where the
+board cannot type your answers, load the `board` skill for what you owe it. It cost 590 input tokens
+a start, and the skill a further 6,800 to 7,100 once loaded.
+
+`instruction` speaks only to the program the launcher started: `launch` gives it its process id in
+`CLAUDE_SESSION_BOARD_PROGRAM_PID`, so a `claude` that the session starts itself is given nothing.
+Neither is a headless run, which Claude Code marks with the undocumented
+`CLAUDE_CODE_ENTRYPOINT=sdk-cli`: should a later version drop that, a launched headless run would be
+given what an interactive one is, and nothing else would break. The command contacts nothing and
+succeeds whatever goes wrong. A session with the start note gets nothing from it.
+
+Skills of your own that tell a session to use the board (`implement-initiative`, `handle-task`) keep
+working, and can be shortened now.
 
 ### What a launched session reports
 
@@ -948,14 +954,14 @@ always did. So does a session that was already running at an update: it keeps wo
 until you end it and launch it again.
 
 The reports come from Claude Code hooks that the launcher gives the session in a `--settings`
-argument (the hook set), not from `~/.claude/settings.json`. Each hook runs `session-board event
-<name>`, which reduces the hook's input to a session event (see [Security](#security) for what that
+argument (the hook set), not from `~/.claude/settings.json`. All but the one of [the start
+note](#the-start-note) run `session-board event <name>`, which reduces the hook's input to a session event (see [Security](#security) for what that
 holds) and posts it to the board server. For each command of
 [`SESSION_BOARD_PR_COMMANDS`](#pull-requests-opened-by-another-command) the hook set has two further
 entries. One entry, `PostToolBatch`, runs after every batch of tool calls: no other hook tells that
 you refused a plan or a permission prompt with typed feedback, or a subagent's prompt in any way.
-The hooks run in the background and print nothing; the one Claude Code waits for, at an interrupt,
-gives up within a second. Like the registration report, they never start the board server and never
+These hooks run in the background and print nothing; the one of them Claude Code waits for, at an
+interrupt, gives up within a second. Like the registration report, they never start the board server and never
 fail the session, so what happens while the server is not running is not reported later.
 
 #### The states
@@ -973,7 +979,7 @@ tab. The first line that applies wins:
 | Your turn: the last turn stopped on an error | The turn ended on an error.                                                                                                        |
 
 A session with the hook set is told not to set `state`, so "Finished" shows only for one that sets it
-all the same. A session that has ended, or has reported nothing yet, is shown as it was before.
+all the same; `session-board finished` does not change what the page shows. A session that has ended, or has reported nothing yet, is shown as it was before.
 
 "Blocked in the terminal" ends when the dialog is seen to be over:
 
@@ -1040,7 +1046,7 @@ hook set:
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `whole`         | The default, also when the setting is unset or empty or there is no file.                                                                                                                                                                                                                        |
 | `without-calls` | No hook before each `Bash` and `Agent` call, and none after each batch of calls. "Now" then comes only from tasks. A permission prompt is seen to end only at a question, a plan, a task or the end of the turn, and a question or plan refused with typed feedback only at the end of the turn. |
-| `none`          | No hook set: your arguments are passed exactly as you gave them, the session is told to keep its tab itself, and no pull request lists itself.                                                                                                                                                   |
+| `none`          | No hook set and no start note: your arguments are passed exactly as you gave them, the session is told to keep its tab itself, and no pull request lists itself.                                                                                                                                                   |
 
 The launcher reads the file at each launch (the variable in its own environment is not looked at), so
 a change applies to the sessions launched from then on, with no restart. `install` never changes an
@@ -1932,6 +1938,10 @@ The board instruction hook stays too and does no harm: an earlier binary does no
 entry whose command ends in `session-board instruction 2>/dev/null || true`) from
 `~/.claude/settings.json`.
 
+A session launched with the start note keeps its hook when an earlier binary is put back: the hook
+still ends in success, and `instruction` speaks to the session as before. The earlier binary does not
+know `finished` or `--session`.
+
 ### To the Python board
 
 This is no longer supported. From this release the board files can hold a `link`, which the Python
@@ -2060,7 +2070,9 @@ description and the subject are kept in the server's memory only, and so are the
 dialogs. None of those texts is stored in a board file or written to a log. The board file stores the
 derived state (the state, its reason, when it began and when the turn started) and, from the address
 of a pull request, its `pr` item. The event log records each event taken as a `session_event` with
-the `session`, the `hook_event` and, when there is one, the `tool`. These entries are frequent, so
+the `session`, the `hook_event` and, when there is one, the `tool`. The line of `session-board
+finished`, posted to `POST /api/sessions/<sid>/finished`, is stored in the board file too, and anyone
+who can reach the board can post one. These entries are frequent, so
 the log moves to `events.jsonl.1` sooner and the statistics reach less far back. An event is accepted
 only for a session that is linked, under the name in its link, and with no authentication, like
 everything else: whoever can reach the board can post one and change what is shown.
