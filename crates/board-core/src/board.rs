@@ -35,7 +35,7 @@ pub const UNNUMBERED: i64 = 0;
 pub const MAX_DELIVERIES: i64 = 3;
 
 /// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 17] = [
+pub const SESSION_DERIVED: [&str; 18] = [
     "id",
     "items",
     "needsYou",
@@ -53,7 +53,14 @@ pub const SESSION_DERIVED: [&str; 17] = [
     "derivedState",
     "derivedNow",
     "images",
+    "initiative",
 ];
+
+const INITIATIVE_DIR: &str = "initiativeDir";
+
+/// Stored fields of a session that only the server uses: a session may not write them, and no view
+/// shows them.
+pub const SESSION_PRIVATE: [&str; 1] = [INITIATIVE_DIR];
 
 /// Fields of an item the server derives, so a session may not write them.
 pub const ITEM_DERIVED: [&str; 11] = [
@@ -638,6 +645,26 @@ impl Board {
         self.0.shift_remove("link").is_some()
     }
 
+    /// The initiative directory the session names. It was checked when it was named, but nothing
+    /// says that the board file still holds what was stored then, so whoever reads it checks it.
+    #[must_use]
+    pub fn initiative_dir(&self) -> Option<&str> {
+        self.session().into_fields().get(INITIATIVE_DIR)?.as_str()
+    }
+
+    /// Whether the session has named an initiative directory or taken one back, and so is not to
+    /// be given that of another session.
+    #[must_use]
+    pub fn has_decided_on_initiative(&self) -> bool {
+        self.session().fields().contains_key(INITIATIVE_DIR)
+    }
+
+    /// Stores the initiative directory the session names. `None` takes it back, which is stored
+    /// too: see [`has_decided_on_initiative`](Self::has_decided_on_initiative).
+    pub fn set_initiative_dir(&mut self, directory: Option<&str>) {
+        self.session_mut().set(INITIATIVE_DIR, directory);
+    }
+
     #[must_use]
     pub fn session(&self) -> Session<&Fields> {
         Session::new(self.object("session"))
@@ -816,8 +843,9 @@ impl Board {
             .transpose()
     }
 
-    /// The session as the API shows it: its stored fields, then what is derived from the board
-    /// and from `presence`, then its items. `now` is in epoch seconds.
+    /// The session as the API shows it: its stored fields without the [`SESSION_PRIVATE`] ones,
+    /// then what is derived from the board and from `presence`, then its items. `now` is in epoch
+    /// seconds.
     ///
     /// # Errors
     ///
@@ -842,7 +870,7 @@ impl Board {
             .filter(|item| item.get("unconfirmed").is_some_and(is_truthy))
             .count();
 
-        let mut view = self.session().fields().clone();
+        let mut view = without(self.session().fields(), &SESSION_PRIVATE);
         view.insert("id".to_owned(), sid.into());
         view.insert("needsYou".to_owned(), needs_you.into());
         view.insert("unconfirmed".to_owned(), unconfirmed.into());
@@ -1437,6 +1465,34 @@ mod tests {
             ["gave-up", "todo", "request", "stale", "closed", "confirmed"]
         );
         assert_eq!(items[0]["unconfirmed"], true);
+    }
+
+    #[test]
+    fn the_initiative_directory_is_stored_and_in_no_view() {
+        let mut board = board(json!({"session": {"title": "S", "note": "n"}, "items": {}}));
+        assert_eq!(board.initiative_dir(), None);
+        assert!(!board.has_decided_on_initiative());
+
+        for directory in [Some("/work/plan"), None] {
+            board.set_initiative_dir(directory);
+            assert_eq!(board.initiative_dir(), directory);
+            assert!(board.has_decided_on_initiative());
+            let presence = Presence {
+                live: false,
+                listening: false,
+                unwatched: false,
+            };
+            let view = board
+                .view("s", presence, 0.0, REDELIVER_AFTER)
+                .expect("well-formed items");
+            assert_eq!(keys(&view)[..3], ["title", "note", "id"]);
+        }
+    }
+
+    #[test]
+    fn an_initiative_directory_that_is_no_text_is_none() {
+        let board = board(json!({"session": {"initiativeDir": ["/work/plan"]}, "items": {}}));
+        assert_eq!(board.initiative_dir(), None);
     }
 
     #[test]

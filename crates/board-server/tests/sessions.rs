@@ -50,6 +50,25 @@ async fn a_session_is_answered_as_pythons_json_dumps_wrote_it() {
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.text(), EXPECTED_VIEW);
     assert_eq!(reply.headers["content-type"], "application/json");
+
+    let polled = board.get("/api/board").await;
+    let sessions = format!(r#"{{"sessions": [{EXPECTED_VIEW}], "#);
+    assert!(polled.text().starts_with(&sessions), "{}", polled.text());
+}
+
+#[tokio::test]
+async fn a_board_file_keeps_its_bytes_when_it_is_written_without_a_change() {
+    let board = Harness::new();
+    board.write_board("s1", &board_with_non_ascii_text());
+    let file = board.path("boards/s1.json");
+    let before = std::fs::read(&file).unwrap();
+
+    let reply = board
+        .post("/api/sessions/s1/archived", &json!({"archived": false}))
+        .await;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(std::fs::read(&file).unwrap(), before);
 }
 
 #[tokio::test]

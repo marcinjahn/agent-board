@@ -1,4 +1,4 @@
-use board_core::board::{Board, Fields, SESSION_DERIVED, without};
+use board_core::board::{Board, Fields, SESSION_DERIVED, SESSION_PRIVATE, without};
 use board_core::json::is_truthy;
 use board_core::store::LoadError;
 use serde_json::Value;
@@ -33,8 +33,8 @@ pub(crate) fn show(locked: &mut Locked<'_>, sid: &Id) -> Result<Value, Error> {
     view(locked, sid, &board)
 }
 
-/// Writes the fields of a session that the server does not derive, on a board that is created
-/// for the session if it has none.
+/// Writes the fields of a session that the server neither derives nor keeps for itself, on a board
+/// that is created for the session if it has none.
 pub(crate) fn patch(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Result<Value, Error> {
     let mut board = match locked.load(sid) {
         Ok(board) => board,
@@ -42,7 +42,7 @@ pub(crate) fn patch(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Result<
         Err(error) => return Err(error.into()),
     };
     let mut session = board.session_mut();
-    for (key, value) in without(body, &SESSION_DERIVED) {
+    for (key, value) in without(&without(body, &SESSION_DERIVED), &SESSION_PRIVATE) {
         session.set(&key, value);
     }
     session.set_updated_at(&locked.stamp());
@@ -64,6 +64,6 @@ pub(crate) fn set_archived(
     view(locked, sid, &board)
 }
 
-fn view(locked: &Locked<'_>, sid: &Id, board: &Board) -> Result<Value, Error> {
+pub(super) fn view(locked: &Locked<'_>, sid: &Id, board: &Board) -> Result<Value, Error> {
     Ok(Value::Object(locked.view(sid.as_str(), board)?))
 }

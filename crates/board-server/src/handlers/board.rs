@@ -5,17 +5,26 @@ use board_session_host::socket_dir::SocketDirectory;
 use serde_json::{Value, json};
 
 use crate::error::Error;
+use crate::handlers::initiative::named_directories;
 use crate::images;
 use crate::starting::Answering;
 use crate::state::{AppState, Locked};
 
 /// Every session, the boards that cannot be read or shown, and the starting sessions. The session
-/// hosts of the remembered starts are asked before the board lock is taken.
+/// hosts of the remembered starts are asked, and the initiatives the sessions name looked at,
+/// without the board lock.
 pub(crate) async fn get(app: Arc<AppState>) -> Result<Value, Error> {
     let answering = match app.config.control_sockets.clone() {
         Some(path) => app.starting.ask(&SocketDirectory::new(path)).await,
         None => Answering::default(),
     };
+    let looks = app
+        .with_lock(|locked| {
+            let named = named_directories(locked)?;
+            Ok(locked.app().initiatives.refresh(&named, Instant::now()))
+        })
+        .await?;
+    looks.finished().await;
     app.with_lock(move |locked| payload(locked, &answering))
         .await
 }

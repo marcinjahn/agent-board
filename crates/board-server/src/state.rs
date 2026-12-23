@@ -25,6 +25,7 @@ use crate::ending::Endings;
 use crate::error::{Error, chain};
 use crate::images;
 use crate::images::directory::ImagesDirectory;
+use crate::initiative_readings::InitiativeReadings;
 use crate::moves::Moves;
 use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
@@ -40,6 +41,7 @@ pub(crate) struct AppState {
     pub listen_states: ListenStates,
     pub name_check: NameCheck,
     pub titles: Titles,
+    pub initiatives: InitiativeReadings,
     /// The `session-board` that starts sessions; `None` when this server was not told where it
     /// is, and then it cannot start them.
     pub launcher: Option<PathBuf>,
@@ -91,6 +93,7 @@ impl AppState {
             listen_states: ListenStates::new(config.listen.extra()),
             name_check: NameCheck::new(name_check),
             titles: Titles::default(),
+            initiatives: InitiativeReadings::default(),
             page_connections: AtomicU64::new(0),
             launcher: None,
             start_timings: StartTimings::default(),
@@ -338,7 +341,7 @@ impl<'a> Locked<'a> {
         if let Some(ending) = ending {
             view.insert("ending".to_owned(), ending);
         }
-        // Derived here alone: a value stored in a board file is never shown.
+        // All derived here alone: a value stored in a board file is never shown.
         match self.displayed_title(sid, board) {
             Some(title) => view.insert("displayedTitle".to_owned(), Value::String(title)),
             None => view.remove("displayedTitle"),
@@ -352,6 +355,13 @@ impl<'a> Locked<'a> {
         } else {
             view.remove("images");
         }
+        let initiative = board
+            .initiative_dir()
+            .and_then(|directory| self.app.initiatives.summary(directory));
+        match initiative {
+            Some(summary) => view.insert("initiative".to_owned(), serde_json::to_value(summary)?),
+            None => view.shift_remove("initiative"),
+        };
         Ok(view)
     }
 

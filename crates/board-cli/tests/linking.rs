@@ -1005,3 +1005,158 @@ fn nothing_is_reported_as_moved_while_no_link_has_moved() {
     api.end();
     web.end();
 }
+
+/// Makes an initiative with one phase in `place`, called `slug`, and returns its directory.
+fn initiative(place: &TempDir, slug: &str) -> PathBuf {
+    let directory = place.path().join(slug);
+    fs::create_dir(&directory).expect("the initiative's directory");
+    let phases = json!({"initiative": slug, "phases": [{"id": 1, "title": "One", "dir": "one"}]});
+    fs::write(directory.join("PHASES.json"), phases.to_string()).expect("the phases");
+    directory
+}
+
+impl World {
+    /// Names the initiative directory of the session, or takes it back.
+    fn name_initiative(&self, sid: &str, directory: Option<&PathBuf>) {
+        self.linked.board.api(
+            "POST",
+            &format!("sessions/{sid}/initiative"),
+            Some(&json!({"directory": directory})),
+        );
+    }
+
+    /// The slug of the initiative the poll shows for the session, whose plan must be the same.
+    fn initiative_of(&self, sid: &str) -> Option<String> {
+        let entry = self.poll_entry(sid).expect("the session in the poll");
+        assert_eq!(entry.get("initiativeDir"), None);
+        let slug = entry
+            .get("initiative")
+            .map(|summary| summary["slug"].as_str().expect("a slug").to_owned());
+        let path = format!("/api/sessions/{sid}/initiative");
+        let (status, plan) = self.linked.board.http("GET", &path, None).expect("a reply");
+        match &slug {
+            Some(slug) => assert_eq!(plan["slug"], slug.as_str()),
+            None => assert_eq!(status, 404, "{plan}"),
+        }
+        slug
+    }
+}
+
+#[test]
+fn a_session_goes_on_with_its_initiative_under_each_new_id() {
+    let world = world();
+    let place = tempfile::tempdir().expect("a directory for initiatives");
+    let session = world.start("api", Location::Host);
+    let host_pid = session.program_pid().to_string();
+    world.register(FIRST, &host_pid);
+    world.name_initiative(FIRST, Some(&initiative(&place, "walk")));
+
+    world.register(SECOND, &host_pid);
+    world.register(THIRD, &host_pid);
+
+    for sid in [FIRST, SECOND, THIRD] {
+        assert_eq!(world.initiative_of(sid).as_deref(), Some("walk"), "{sid}");
+    }
+    let poll = world.linked.board.api("GET", "board", None).to_string();
+    let place = place.path().to_str().expect("a UTF-8 path");
+    assert!(!poll.contains(place), "{poll}");
+    session.end();
+}
+
+#[test]
+fn a_session_resumed_in_the_same_program_goes_on_with_the_initiative_of_that_program() {
+    let world = world();
+    let place = tempfile::tempdir().expect("a directory for initiatives");
+    world
+        .linked
+        .board
+        .session(SECOND, &json!({"title": "earlier"}));
+    let session = world.start("api", Location::Host);
+    let host_pid = session.program_pid().to_string();
+    world.register(FIRST, &host_pid);
+    world.name_initiative(FIRST, Some(&initiative(&place, "walk")));
+
+    world.register(SECOND, &host_pid);
+
+    assert_eq!(world.initiative_of(SECOND).as_deref(), Some("walk"));
+    assert_eq!(world.linked.board.show(SECOND)["title"], "earlier");
+    session.end();
+}
+
+#[test]
+fn a_session_keeps_the_initiative_it_names_itself_when_the_link_moves_to_it() {
+    let world = world();
+    let place = tempfile::tempdir().expect("a directory for initiatives");
+    let session = world.start("api", Location::Host);
+    let host_pid = session.program_pid().to_string();
+    world.register(FIRST, &host_pid);
+    world.name_initiative(FIRST, Some(&initiative(&place, "walk")));
+    world.linked.board.session(SECOND, &json!({"title": "own"}));
+    world.name_initiative(SECOND, Some(&initiative(&place, "before")));
+
+    world.register(SECOND, &host_pid);
+    assert_eq!(world.initiative_of(SECOND).as_deref(), Some("before"));
+
+    world.register(THIRD, &host_pid);
+    world.name_initiative(THIRD, Some(&initiative(&place, "after")));
+    world.register(THIRD, &host_pid);
+    assert_eq!(world.initiative_of(THIRD).as_deref(), Some("after"));
+
+    // Back under an id that has one of its own.
+    world.register(FIRST, &host_pid);
+    assert_eq!(world.initiative_of(FIRST).as_deref(), Some("walk"));
+    session.end();
+}
+
+#[test]
+fn an_initiative_that_was_taken_back_on_either_side_is_not_carried_to_the_new_id() {
+    let world = world();
+    let place = tempfile::tempdir().expect("a directory for initiatives");
+    let directory = initiative(&place, "walk");
+    let session = world.start("api", Location::Host);
+    let host_pid = session.program_pid().to_string();
+    world.register(FIRST, &host_pid);
+    world
+        .linked
+        .board
+        .session(FIRST, &json!({"title": "first"}));
+    world.register(SECOND, &host_pid);
+    assert_eq!(world.initiative_of(SECOND), None);
+
+    world.name_initiative(SECOND, Some(&directory));
+    world
+        .linked
+        .board
+        .session(THIRD, &json!({"title": "third"}));
+    world.name_initiative(THIRD, None);
+    world.register(THIRD, &host_pid);
+    assert_eq!(world.initiative_of(SECOND).as_deref(), Some("walk"));
+    assert_eq!(world.initiative_of(THIRD), None);
+
+    world.name_initiative(THIRD, Some(&directory));
+    world.name_initiative(THIRD, None);
+    world.register(FOURTH, &host_pid);
+    world
+        .linked
+        .board
+        .session(FOURTH, &json!({"title": "fourth"}));
+    assert_eq!(world.initiative_of(FOURTH), None);
+    session.end();
+}
+
+#[test]
+fn a_session_in_a_newly_launched_program_is_given_no_initiative() {
+    let world = world();
+    let place = tempfile::tempdir().expect("a directory for initiatives");
+    let ended = world.start("api", Location::Host);
+    world.register(FIRST, &ended.program_pid().to_string());
+    world.name_initiative(FIRST, Some(&initiative(&place, "walk")));
+    ended.end();
+
+    let launched = world.start("api", Location::Host);
+    world.register(SECOND, &launched.program_pid().to_string());
+
+    assert_eq!(world.initiative_of(SECOND), None);
+    assert_eq!(world.initiative_of(FIRST).as_deref(), Some("walk"));
+    launched.end();
+}

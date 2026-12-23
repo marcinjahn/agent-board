@@ -57,6 +57,11 @@ pub(crate) enum Route {
     EndStarting(SessionName),
     /// An image for a controllable session, which is checked and stored without the board lock.
     TakeImage(Id),
+    /// The plan of the initiative a session names, whose files are looked at without the board lock.
+    Initiative(Id),
+    /// A session naming its initiative directory or taking it back. The directory is checked before
+    /// the board lock is taken.
+    NameInitiative(Id),
     /// A request to start a session, which runs one start at a time on a lock of its own.
     Start,
     /// A question whether sessions can be started, which takes no lock.
@@ -108,6 +113,12 @@ impl Route {
             }
             ("POST", ["sessions", sid, "images"]) => {
                 return Some(Self::TakeImage(Id::parse(sid)?));
+            }
+            ("GET", ["sessions", sid, "initiative"]) => {
+                return Some(Self::Initiative(Id::parse(sid)?));
+            }
+            ("POST", ["sessions", sid, "initiative"]) => {
+                return Some(Self::NameInitiative(Id::parse(sid)?));
             }
             ("POST", ["start"]) => return Some(Self::Start),
             ("POST", ["start", name, "ending"]) => {
@@ -161,6 +172,8 @@ impl Route {
             Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
             Self::EndStarting(name) => handlers::ending::end_starting(app, name, remote).await,
             Self::TakeImage(sid) => handlers::images::take(app, sid, input, remote).await,
+            Self::Initiative(sid) => handlers::initiative::get(app, sid).await,
+            Self::NameInitiative(sid) => handlers::initiative::name(app, sid, &input).await,
             Self::Start => handlers::start::start(app, input, remote).await,
             Self::StartSignal => handlers::start::signal(app).await,
             Self::Directories => {
@@ -275,6 +288,14 @@ mod tests {
             parse(&Method::POST, "/api/sessions/s.1/events"),
             Some(Route::Locked(LockedRoute::TakeEvent(id("s.1"))))
         );
+        assert_eq!(
+            parse(&Method::GET, "/api/sessions/s.1/initiative"),
+            Some(Route::Initiative(id("s.1")))
+        );
+        assert_eq!(
+            parse(&Method::POST, "/api/sessions/s.1/initiative"),
+            Some(Route::NameInitiative(id("s.1")))
+        );
         assert_eq!(parse(&Method::POST, "/api/start"), Some(Route::Start));
         assert_eq!(
             parse(&Method::POST, "/api/start/app.1/ending"),
@@ -385,6 +406,10 @@ mod tests {
         for method in [Method::GET, Method::PATCH, Method::PUT, Method::DELETE] {
             assert_eq!(parse(&method, "/api/sessions/s/ending"), None, "{method}");
         }
+        for method in [Method::PATCH, Method::PUT, Method::DELETE] {
+            let path = "/api/sessions/s/initiative";
+            assert_eq!(parse(&method, path), None, "{method}");
+        }
         assert_eq!(parse(&Method::GET, "/api/sessions/s/events"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/events"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/ending"), None);
@@ -421,6 +446,12 @@ mod tests {
             "/api/sessions/s%20x",
             "/api/sessions/",
             "/api/sessions/s/items/i/",
+            "/api/sessions/s/initiative/",
+            "/api/sessions/s%2Fx/initiative",
+            "/api/sessions/s/x/initiative",
+            "/api/sessions/../initiative",
+            "/api/sessions/%2e%2e/initiative",
+            "/api/sessions//initiative",
             "/API/board",
         ] {
             assert_eq!(parse(&Method::GET, path), None, "{path}");

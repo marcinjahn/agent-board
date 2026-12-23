@@ -1,0 +1,181 @@
+//! The initiative a session names: its plan, and naming its directory or taking it back.
+//!
+//! The directory's path goes no further than the board file. No reply tells it.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use axum::http::StatusCode;
+use board_core::board::{Board, Fields};
+use serde_json::Value;
+
+use crate::error::Error;
+use crate::handlers::sessions;
+use crate::routes::Id;
+use crate::state::{AppState, Locked};
+
+/// The plan of the initiative the session names, looked at again if that is due.
+pub(crate) async fn get(app: Arc<AppState>, sid: Id) -> Result<Value, Error> {
+    let (directory, looks) = app
+        .with_lock(move |locked| {
+            let board = locked.load(&sid)?;
+            let directory = named_directory(&board)
+                .ok_or_else(|| Error::not_found("this session names no initiative"))?;
+            let looks = locked
+                .app()
+                .initiatives
+                .refresh_one(directory, Instant::now());
+            Ok((directory.to_owned(), looks))
+        })
+        .await?;
+    looks.finished().await;
+    let plan = app.initiatives.plan(&directory).ok_or_else(|| {
+        Error::rejected(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the initiative has not been read yet",
+        )
+    })?;
+    Ok(serde_json::to_value(&*plan)?)
+}
+
+/// Names the initiative directory of the session, or takes it back with `directory: null`, and
+/// answers with the session. A directory that is refused leaves the session as it was.
+pub(crate) async fn name(app: Arc<AppState>, sid: Id, input: &Fields) -> Result<Value, Error> {
+    let named = match input.get("directory") {
+        Some(Value::String(directory)) => {
+            Some(app.initiatives.read_named(directory.clone()).await?)
+        }
+        Some(Value::Null) => None,
+        _ => {
+            return Err(Error::bad_request(
+                "directory must be the path of an initiative directory, or null",
+            ));
+        }
+    };
+    app.with_lock(move |locked| {
+        let mut board = locked.load(&sid)?;
+        board.set_initiative_dir(named.as_ref().map(|named| named.directory.as_str()));
+        board.session_mut().set_updated_at(&locked.stamp());
+        locked.store().touch(&mut board)?;
+        locked.save(sid.as_str(), &board)?;
+        if let Some(named) = named {
+            locked.app().initiatives.keep(named);
+        }
+        sessions::view(locked, &sid, &board)
+    })
+    .await
+}
+
+/// The initiative directories that the sessions name.
+pub(super) fn named_directories(locked: &mut Locked<'_>) -> Result<BTreeSet<String>, Error> {
+    let boards = locked.all_boards()?;
+    Ok(boards
+        .iter()
+        .filter_map(|(_, board)| named_directory(board.as_ref().ok()?))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The directory the session names. A stored path that is not absolute was not named here, and
+/// would be looked for in the server's own directory.
+fn named_directory(board: &Board) -> Option<&str> {
+    board
+        .initiative_dir()
+        .filter(|directory| Path::new(directory).is_absolute())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::time::Duration;
+
+    use board_core::initiative::{Problem, Reading};
+    use jiff::Timestamp;
+    use serde_json::json;
+
+    use super::*;
+    use crate::handlers::{board, new_board};
+    use crate::initiative_readings::{Files, InitiativeReadings};
+    use crate::starting_fixture::Fixture;
+
+    /// Files on a disk that does not answer until the sender is dropped.
+    struct HangingFiles(Mutex<Receiver<()>>);
+
+    impl HangingFiles {
+        fn new() -> (Sender<()>, Self) {
+            let (release, held) = channel();
+            (release, Self(Mutex::new(held)))
+        }
+
+        fn hang(&self) {
+            let _ = self.0.lock().unwrap().recv();
+        }
+    }
+
+    impl Files for HangingFiles {
+        fn check(&self, directory: &str) -> Result<String, Problem> {
+            self.hang();
+            Ok(directory.to_owned())
+        }
+
+        fn look(&self, _: &mut Reading, _: Timestamp) {
+            self.hang();
+        }
+    }
+
+    /// A state over hanging files, and a session `s` that names a directory on them.
+    fn over_hanging_files() -> (Fixture, Sender<()>) {
+        let mut fixture = Fixture::new();
+        let (release, files) = HangingFiles::new();
+        Arc::get_mut(&mut fixture.app).unwrap().initiatives =
+            InitiativeReadings::over(Arc::new(files), Duration::from_millis(50));
+        let mut board = new_board();
+        board.set_initiative_dir(Some("/work/plan"));
+        fixture.app.lock().store().save("s", &board).unwrap();
+        (fixture, release)
+    }
+
+    fn sid() -> Id {
+        Id::parse("s").unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_disk_that_hangs_holds_up_no_reply_and_not_the_board() {
+        let (fixture, _release) = over_hanging_files();
+        let begun = Instant::now();
+
+        let shown = tokio::spawn(board::get(Arc::clone(&fixture.app)));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        fixture
+            .app
+            .with_lock(|locked| Ok(locked.load(&sid())?))
+            .await
+            .unwrap();
+        assert!(begun.elapsed() < Duration::from_millis(400));
+
+        let shown = shown.await.unwrap().unwrap();
+        assert_eq!(shown["sessions"][0]["id"], "s");
+        assert_eq!(shown["sessions"][0].get("initiative"), None);
+        assert!(begun.elapsed() < Duration::from_secs(1));
+
+        let refused = get(Arc::clone(&fixture.app), sid()).await.unwrap_err();
+        assert_eq!(refused.reply().unwrap().0, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn naming_a_directory_on_a_disk_that_hangs_is_given_up() {
+        let (fixture, _release) = over_hanging_files();
+        let body = json!({"directory": "/work/other"});
+
+        let refused = name(Arc::clone(&fixture.app), sid(), body.as_object().unwrap())
+            .await
+            .unwrap_err();
+
+        assert_eq!(refused.reply().unwrap().0, StatusCode::SERVICE_UNAVAILABLE);
+        let board = fixture.app.lock().load(&sid()).unwrap();
+        assert_eq!(board.initiative_dir(), Some("/work/plan"));
+    }
+}

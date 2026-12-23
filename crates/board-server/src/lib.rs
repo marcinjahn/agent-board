@@ -10,6 +10,7 @@ mod error;
 mod github;
 mod handlers;
 mod images;
+mod initiative_readings;
 mod moves;
 mod name_check;
 mod notify;

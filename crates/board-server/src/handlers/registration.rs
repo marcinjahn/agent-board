@@ -184,6 +184,9 @@ fn is_nested_run(session_host: &SessionInfo, host_pid: u32) -> bool {
 /// Links the session's board, created if there is none, and takes the link from every other
 /// board, since a session host runs one session at a time. The boards that lose the link are
 /// released, and returned in the order they were.
+///
+/// The session goes on under the new id, so it is given the initiative directory of the board that
+/// loses the link, unless it has decided on one itself.
 fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>, Error> {
     let mut board = match locked.load(sid) {
         Ok(board) => board,
@@ -191,6 +194,7 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
         Err(error) => return Err(error.into()),
     };
     let mut released = Vec::new();
+    let mut left_behind = Vec::new();
     for (other, listed) in locked.all_boards()? {
         let Ok(mut other_board) = listed else {
             continue;
@@ -199,6 +203,10 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
             .link()
             .is_some_and(|held| held.name == link.name && held.program_pid == link.program_pid);
         if other != sid.as_str() && same_program {
+            left_behind.push((
+                other_board.seq(),
+                other_board.initiative_dir().map(str::to_owned),
+            ));
             other_board.remove_link();
             locked.store().touch(&mut other_board)?;
             locked.save(&other, &other_board)?;
@@ -209,7 +217,16 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
             });
         }
     }
-    if board.link().as_ref() != Some(link) {
+    // Of several boards that lose the link, the one written last is the session's latest.
+    let carried = left_behind
+        .into_iter()
+        .max_by_key(|(seq, _)| *seq)
+        .and_then(|(_, directory)| directory)
+        .filter(|_| !board.has_decided_on_initiative());
+    if carried.is_some() || board.link().as_ref() != Some(link) {
+        if let Some(directory) = &carried {
+            board.set_initiative_dir(Some(directory));
+        }
         board.set_link(link);
         locked.store().touch(&mut board)?;
         locked.save(sid.as_str(), &board)?;
