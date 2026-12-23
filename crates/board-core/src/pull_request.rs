@@ -31,9 +31,7 @@ impl PullRequest {
         let captures = ADDRESS.captures(url)?;
         let address = captures.get_match();
         let rest = &url[address.end()..];
-        let is_suffix =
-            rest.is_empty() || (rest.starts_with(['/', '?', '#']) && !rest.contains('\n'));
-        (address.start() == 0 && is_suffix)
+        (address.start() == 0 && is_url_suffix(rest))
             .then(|| Self::from_captures(&captures))
             .flatten()
     }
@@ -100,6 +98,12 @@ impl PullRequest {
             self.owner, self.repository, self.number
         )
     }
+}
+
+/// Whether `rest`, what follows an address in a text, only leads further into what it names: a
+/// path, a query, a fragment or nothing.
+pub(crate) fn is_url_suffix(rest: &str) -> bool {
+    rest.is_empty() || (rest.starts_with(['/', '?', '#']) && !rest.contains('\n'))
 }
 
 impl PartialEq for PullRequest {

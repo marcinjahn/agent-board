@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::board::{Board, Fields, InputKind, Item, MalformedItem};
+use crate::deployments::{self, Address, REQUESTED, RowState};
 use crate::events::{EventLog, PendingEvent, PendingEvents};
 use crate::pull_request::PullRequest;
 use crate::store::{Store, StoreError};
@@ -31,7 +32,11 @@ use crate::time::format_seconds;
 pub const HUB_GRACE: Duration = Duration::from_secs(300);
 
 /// The deploy states that end a request.
-const DEPLOY_OVER: [&str; 3] = ["succeeded", "failed", "cancelled"];
+const DEPLOY_OVER: [&str; 3] = [
+    RowState::Succeeded.as_str(),
+    RowState::Failed.as_str(),
+    RowState::Cancelled.as_str(),
+];
 
 /// A request the board turns down, with the HTTP status it is answered with.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -196,8 +201,8 @@ impl<'a, P: Fn(&str) -> HubPresence> Deploys<'a, P> {
         if let Some(found) = found {
             let (sid, board) = &boards[found];
             let item = existing(board, &pull.item_id);
-            let deployed =
-                item.deploy_state() == Some("succeeded") || item.status() == Some("done");
+            let deployed = item.deploy_state() == Some(RowState::Succeeded.as_str())
+                || item.status() == Some("done");
             let under_way = item.is_open()
                 && item
                     .deploy_state()
@@ -223,17 +228,15 @@ impl<'a, P: Fn(&str) -> HubPresence> Deploys<'a, P> {
         let address = url
             .and_then(PullRequest::from_url)
             .ok_or(Refusal::NotAPullRequest)?;
-        let owner = address.owner();
+        let owner = address.owner().to_owned();
         if !self.owners.contains(&owner.to_ascii_lowercase()) {
-            return Err(Refusal::ForeignOwner {
-                owner: owner.to_owned(),
-            });
+            return Err(Refusal::ForeignOwner { owner });
         }
         Ok(Pull {
-            item_id: format!("deploy-{}-{}", address.repository(), address.number()),
             repo: address.repository().to_owned(),
             number: address.number(),
             url: address.url(),
+            item_id: Address::PullRequest(address).row_id(),
         })
     }
 
@@ -296,7 +299,7 @@ impl<'a, P: Fn(&str) -> HubPresence> Deploys<'a, P> {
         let stamp = format_seconds(at);
         if let Some(mut item) = board.item_mut(item_id) {
             item.set("status", "dropped");
-            item.set("deployState", "cancelled");
+            item.set("deployState", RowState::Cancelled.as_str());
             item.set("note", "Taken over by the deploy hub that listens now");
             item.set("resolvedAt", stamp.as_str());
             item.set_updated_at(&stamp);
@@ -323,20 +326,14 @@ impl<'a, P: Fn(&str) -> HubPresence> Deploys<'a, P> {
         at: Timestamp,
     ) -> Result<(), StoreError> {
         if board.item(&pull.item_id).is_none() {
-            let mut item = Item::new(Fields::new());
-            item.set("kind", "deploy");
-            item.set("repo", pull.repo.as_str());
-            item.set("number", pull.number);
-            item.set("title", format!("{}#{}", pull.repo, pull.number));
-            item.set("url", pull.url.as_str());
-            item.set("runs", Vec::<Value>::new());
-            item.set("order", next_order(board));
-            board.insert_item(&pull.item_id, item);
+            let title = deployments::pull_request_title(&pull.repo, pull.number);
+            let row = deployments::new_row(board, &pull.repo, Some(pull.number), &title, &pull.url);
+            board.insert_item(&pull.item_id, row);
         }
         let stamp = format_seconds(at);
         if let Some(mut item) = board.item_mut(&pull.item_id) {
             item.set("status", "open");
-            item.set("deployState", "requested");
+            item.set("deployState", REQUESTED);
             item.set("note", "Requested from the pull request page");
             item.remove("resolvedAt");
             item.set("requestedAt", stamp.as_str());
@@ -418,23 +415,6 @@ fn existing<'a>(board: &'a Board, item_id: &str) -> Item<&'a Fields> {
     board
         .item(item_id)
         .unwrap_or_else(|| unreachable!("the board was found by its item {item_id}"))
-}
-
-/// One more than the highest order of any item on the board, where numbers are the only orders
-/// there are. Python's `int + 1` stays an integer and a float stays one, so does this.
-fn next_order(board: &Board) -> Value {
-    let highest = board
-        .items()
-        .filter_map(|(_, item)| item.get("order").and_then(Value::as_number).cloned())
-        .map(|order| (order.as_f64().unwrap_or_default(), order))
-        .reduce(|best, order| if order.0 > best.0 { order } else { best });
-    let Some((float, number)) = highest else {
-        return 1.into();
-    };
-    number
-        .as_i64()
-        .and_then(|order| order.checked_add(1))
-        .map_or_else(|| (float + 1.0).into(), Value::from)
 }
 
 #[cfg(test)]

@@ -21,9 +21,11 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::deployments::REQUESTED;
 use crate::json::is_truthy;
 use crate::pull_request::PullRequest;
 use crate::typed_delivery::TypedState;
+use crate::views;
 
 /// An open-ended JSON object whose keys keep the order they were stored in.
 pub type Fields = Map<String, Value>;
@@ -36,7 +38,7 @@ pub const UNNUMBERED: i64 = 0;
 pub const MAX_DELIVERIES: i64 = 3;
 
 /// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 21] = [
+pub const SESSION_DERIVED: [&str; 23] = [
     "id",
     "items",
     "needsYou",
@@ -58,9 +60,15 @@ pub const SESSION_DERIVED: [&str; 21] = [
     "initiative",
     "mirroredItems",
     "excerpt",
+    VIEWS,
+    "declaredViews",
 ];
 
 const INITIATIVE_DIR: &str = "initiativeDir";
+/// Stored as the written views the session declared; a view of the session holds under the same
+/// name those to draw.
+const VIEWS: &str = "views";
+const ACCEPTS_DEPLOY_REQUESTS: &str = "acceptsDeployRequests";
 
 /// Stored fields of a session that only the server uses: a session may not write them, and no view
 /// shows them.
@@ -192,10 +200,32 @@ impl<F: Borrow<Fields>> Session<F> {
         self.fields().str_field("updatedAt")
     }
 
-    /// Whether the session is a deploy hub, which takes the deploy requests of pull requests.
+    /// Whether the session is a deploy hub, which takes the deploy requests of pull requests: it
+    /// declared the `deployments` view, by its name or by `acceptsDeployRequests`.
     #[must_use]
     pub fn accepts_deploy_requests(&self) -> bool {
-        self.fields().is_set("acceptsDeployRequests")
+        self.fields().is_set(ACCEPTS_DEPLOY_REQUESTS) || self.lists_view(views::DEPLOYMENTS.name)
+    }
+
+    /// The names in the session's stored list of declared views. A view that a field of its own
+    /// declares need not be there: see [`views::declared`].
+    pub fn listed_views(&self) -> impl Iterator<Item = &str> {
+        self.get(VIEWS)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+    }
+
+    #[must_use]
+    pub fn lists_view(&self, name: &str) -> bool {
+        self.listed_views().any(|listed| listed == name)
+    }
+
+    /// Whether the session names an initiative directory.
+    #[must_use]
+    pub fn names_initiative(&self) -> bool {
+        self.fields().str_field(INITIATIVE_DIR).is_some()
     }
 
     #[must_use]
@@ -349,9 +379,7 @@ impl<F: Borrow<Fields>> Item<F> {
     /// Returns [`MalformedItem`] when the item awaits the user and holds a `user` that is set but
     /// no object.
     pub fn held_input(&self, item_id: &str) -> Result<Option<Input>, MalformedItem> {
-        if self.is_open()
-            && self.kind() == Some("deploy")
-            && self.deploy_state() == Some("requested")
+        if self.is_open() && self.kind() == Some("deploy") && self.deploy_state() == Some(REQUESTED)
         {
             return Ok(Some(Input {
                 item: item_id.to_owned(),
@@ -706,6 +734,42 @@ impl Board {
     /// too: see [`has_decided_on_initiative`](Self::has_decided_on_initiative).
     pub fn set_initiative_dir(&mut self, directory: Option<&str>) {
         self.session_mut().set(INITIATIVE_DIR, directory);
+    }
+
+    /// Whether the session has declared a written view or taken one back, and so is not to be
+    /// given the declarations of another session.
+    #[must_use]
+    pub fn has_decided_on_views(&self) -> bool {
+        let session = self.session();
+        [VIEWS, ACCEPTS_DEPLOY_REQUESTS]
+            .iter()
+            .any(|field| session.fields().contains_key(*field))
+    }
+
+    /// Stores that the session declares the written view of that name.
+    pub fn declare_view(&mut self, name: &str) {
+        self.store_views(name, true);
+    }
+
+    /// Stores that the session does not declare the written view of that name, however it declared
+    /// it before. The list is kept when it is empty: see
+    /// [`has_decided_on_views`](Self::has_decided_on_views).
+    pub fn take_back_view(&mut self, name: &str) {
+        self.store_views(name, false);
+        if name == views::DEPLOYMENTS.name {
+            self.session_mut().remove(ACCEPTS_DEPLOY_REQUESTS);
+        }
+    }
+
+    fn store_views(&mut self, name: &str, declared: bool) {
+        let mut session = self.session_mut();
+        let listed: Vec<Value> = session
+            .listed_views()
+            .filter(|listed| *listed != name)
+            .chain(declared.then_some(name))
+            .map(Value::from)
+            .collect();
+        session.set(VIEWS, listed);
     }
 
     #[must_use]
@@ -1554,6 +1618,50 @@ mod tests {
                 .expect("well-formed items");
             assert_eq!(keys(&view)[..3], ["title", "note", "id"]);
         }
+    }
+
+    #[test]
+    fn a_declared_view_is_listed_once_beside_the_others() {
+        let mut board = board(json!({"session": {"title": "S", "views": ["other"]}, "items": {}}));
+        board.declare_view("deployments");
+        board.declare_view("deployments");
+        assert_eq!(
+            Value::Object(board.session().fields().clone()),
+            json!({"title": "S", "views": ["other", "deployments"]})
+        );
+        assert!(board.session().accepts_deploy_requests());
+    }
+
+    #[test]
+    fn a_view_taken_back_is_undeclared_and_stays_a_decision() {
+        for session in [
+            json!({"views": ["deployments"], "acceptsDeployRequests": true}),
+            json!({"views": ["deployments"]}),
+            json!({"acceptsDeployRequests": true}),
+            json!({}),
+        ] {
+            let mut board = board(json!({"session": session, "items": {}}));
+            board.take_back_view("deployments");
+            assert_eq!(
+                Value::Object(board.session().fields().clone()),
+                json!({"views": []}),
+                "{session}"
+            );
+            assert!(!board.session().accepts_deploy_requests());
+            assert!(board.has_decided_on_views());
+            assert!(!board.is_bare());
+        }
+    }
+
+    #[test]
+    fn a_session_that_never_declared_a_view_has_not_decided_on_views() {
+        let decided =
+            |session: Value| board(json!({"session": session, "items": {}})).has_decided_on_views();
+        assert!(!decided(
+            json!({"title": "S", "initiativeDir": "/work/plan"})
+        ));
+        assert!(decided(json!({"views": ["deployments"]})));
+        assert!(decided(json!({"acceptsDeployRequests": false})));
     }
 
     #[test]

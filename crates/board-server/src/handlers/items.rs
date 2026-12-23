@@ -1,7 +1,7 @@
-use board_core::automatic_pr;
 use board_core::board::{Board, Fields, ITEM_DERIVED, Item, NoSuchItem, without};
 use board_core::commands;
 use board_core::delivery;
+use board_core::item_write::{self, Write};
 use board_core::json::{is_truthy, python_repr};
 use board_core::time::epoch_seconds;
 use board_core::typed_delivery;
@@ -33,34 +33,18 @@ pub(crate) fn patch(
     check_link_is_named(&board, item_id, body)?;
 
     let stamp = locked.stamp();
-    let mut item = item_or_new(&mut board, item_id);
-    let was_open = item.is_open();
-    let held = item.held_input(item_id.as_str())?;
-    for (key, value) in without(body, &ITEM_DERIVED) {
-        item.set(&key, value);
-    }
-    if was_open && !item.is_open() {
-        item.set("resolvedAt", stamp.as_str());
-    } else if item.is_open() {
-        item.remove("resolvedAt");
-        if !was_open {
-            // The hand-back was dealt with when the item closed. Open again, it asks anew.
-            item.remove("user");
+    let write = Write {
+        sid: sid.as_str(),
+        at: &stamp,
+        seq: locked.store().touch(&mut board)?,
+    };
+    let events = item_write::write(&mut board, &write, item_id.as_str(), |item| {
+        for (key, value) in without(body, &ITEM_DERIVED) {
+            item.set(&key, value);
         }
-    }
-    item.set_updated_at(&stamp);
-    let held_now = item.held_input(item_id.as_str())?;
-    board.session_mut().set_updated_at(&stamp);
-    let seq = locked.store().touch(&mut board)?;
-    item_or_new(&mut board, item_id).set_seq(seq);
-    automatic_pr::give_way(&mut board, item_id.as_str());
-
-    let confirmed = held
-        .map(|held| delivery::confirm(&mut board, sid.as_str(), &held, held_now.as_ref()).events);
+    })?;
     locked.save(sid.as_str(), &board)?;
-    if let Some(events) = confirmed {
-        locked.record(events);
-    }
+    locked.record(events);
     item_view(locked, &board, item_id)
 }
 
@@ -238,18 +222,6 @@ fn ensure_item<'a>(board: &'a Board, item_id: &Id) -> Result<Item<&'a Fields>, N
     board
         .item(item_id.as_str())
         .ok_or_else(|| NoSuchItem(item_id.to_string()))
-}
-
-/// The item of the board, which is added as an open one if the board has none by this id.
-fn item_or_new<'a>(board: &'a mut Board, item_id: &Id) -> Item<&'a mut Fields> {
-    if board.item(item_id.as_str()).is_none() {
-        let mut fresh = Fields::new();
-        fresh.insert("status".to_owned(), "open".into());
-        board.insert_item(item_id.as_str(), Item::new(fresh));
-    }
-    board
-        .item_mut(item_id.as_str())
-        .unwrap_or_else(|| unreachable!("the item is on the board"))
 }
 
 /// Refuses options of a decision that the page could not draw as buttons.
