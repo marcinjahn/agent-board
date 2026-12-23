@@ -33,6 +33,15 @@
     return { kind: kind, text: label, error: false };
   }
 
+  /* The end of the last message, only while the state shown is that the turn is over and did not
+     stop on an error. */
+  function excerpt(session, result) {
+    var over = ["waiting", "finished", "your_turn"].indexOf(result.kind) !== -1;
+    return over && !result.error && typeof session.excerpt === "string"
+      ? session.excerpt
+      : "";
+  }
+
   function match(session, derived, needsYou) {
     if (derived.state === "blocked")
       return view("blocked", "Blocked in the terminal");
@@ -65,10 +74,11 @@
   /* What the page shows of `session`, or null when it has no derived state the page knows or has
      ended. `ended`: the page takes the session for ended. `needsYou`: how many decision and action
      items the user still owes it.
-     The answer is `{kind, text, since, error, now}`: `kind` is one of blocked, working, waiting,
+     The answer is `{kind, text, since, error, now, excerpt}`: `kind` is one of blocked, working, waiting,
      finished and your_turn; `since` is when the derived state began; `now` is the "now" line, empty
-     when there is none. `now` may come from the session's tool calls, so it is inserted as text,
-     never as HTML. */
+     when there is none; `excerpt` is the end of the session's last message, several lines, or empty.
+     `now` may come from the session's tool calls and `excerpt` is Claude's words, so both are
+     inserted as text, never as HTML. */
   function shown(session, input) {
     var derived = object(session.derivedState);
     if (input.ended || DERIVED_STATES.indexOf(derived.state) === -1)
@@ -76,6 +86,7 @@
     var result = match(session, derived, input.needsYou);
     result.since = text(derived.since);
     result.now = nowLine(session, result.kind);
+    result.excerpt = excerpt(session, result);
     return result;
   }
 

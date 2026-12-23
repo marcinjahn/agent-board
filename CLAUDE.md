@@ -132,7 +132,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/list-update.test.js tests/page/image-attach.test.js tests/page/initiative-section.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/mirrored-items.test.js tests/page/list-update.test.js tests/page/image-attach.test.js tests/page/initiative-section.test.js
 ```
 
 `cargo test --doc` is separate because nextest does not run doc tests. `cargo-nextest` and
@@ -239,10 +239,18 @@ package, no `npm install`); CI runs it in the `page` job.
     `board_server::cleanup` removes there, the directories of session hosts that are gone.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
 - `session-state.js` (global `SessionState`) holds the rule for what the page shows of
-  `derivedState` and `derivedNow`: the state and its text, since when, the "now" line, and the time
+  `derivedState` and `derivedNow`: the state and its text, since when, the "now" line, the
+  `excerpt` while the turn is over, and the time
   by which the session was last heard of (`freshAt()`). The page loads it before its own script, and
   the server sends it at `/session-state.js` with `no-store` through `fixed_page`, like
-  `session-follow.js`. `derivedNow` can hold a tool call's words, so it is inserted as text.
+  `session-follow.js`. `derivedNow` can hold a tool call's words and `excerpt` is Claude's, so both
+  are inserted as text.
+- `mirrored-items.js` (global `MirroredItems`) holds the page's rules on the `mirroredItems` of a
+  session: which are open or just ended (`open()`, `listed()`), what a row shows of one (`lines()`),
+  its one line for a notification (`summary()`) and what the search looks through (`searchText()`).
+  No field is taken to be well formed, and every text is inserted as text. The page loads it before
+  its own script, and the server sends it at `/mirrored-items.js` with `no-store` through
+  `fixed_page`, like `session-follow.js`.
 - The server remembers each start that succeeded (`crates/board-server/src/starting.rs`): the
   identity of its session host (its own pid and the program's), location and directory, in memory
   only, so a restart forgets them. Which of them are starting sessions is worked out at each use and

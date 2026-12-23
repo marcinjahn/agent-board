@@ -151,6 +151,7 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             "/session-starting.js" => return fixed_page(assets::SESSION_STARTING, JAVASCRIPT),
             "/item-rules.js" => return fixed_page(assets::ITEM_RULES, JAVASCRIPT),
             "/session-state.js" => return fixed_page(assets::SESSION_STATE, JAVASCRIPT),
+            "/mirrored-items.js" => return fixed_page(assets::MIRRORED_ITEMS, JAVASCRIPT),
             "/list-update.js" => return fixed_page(assets::LIST_UPDATE, JAVASCRIPT),
             "/image-attach.js" => return fixed_page(assets::IMAGE_ATTACH, JAVASCRIPT),
             "/initiative-section.js" => {

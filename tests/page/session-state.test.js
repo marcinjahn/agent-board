@@ -57,6 +57,7 @@ test("each derived state has its kind and text", () => {
       since: SINCE,
       error: false,
       now: "",
+      excerpt: "",
     });
   }
 });
@@ -85,6 +86,7 @@ test("a turn that stopped on an error says so", () => {
     since: SINCE,
     error: true,
     now: "",
+    excerpt: "",
   });
 });
 
@@ -159,6 +161,7 @@ test("while working a session without its own now takes the derived one", () => 
   for (const at of ["2026-03-01T09:00:00.000Z", undefined]) {
     const value = working({
       now: "",
+      excerpt: "",
       derivedNow: { text: "Derived line", at },
     });
     assert.strictEqual(nowOf(value), "Derived line", String(at));
@@ -188,6 +191,47 @@ test("in every other kind the session's own now is shown", () => {
   assert.strictEqual(nowOf(session("blocked", own)), "Own line");
   assert.strictEqual(nowOf(session("your_turn", own)), "Own line");
   assert.strictEqual(nowOf(session("your_turn", { derivedNow })), "");
+});
+
+const EXCERPT = "\u2026the last words\nof the message";
+
+test("the excerpt is shown while the turn is over", () => {
+  const cases = [
+    [session("your_turn", { excerpt: EXCERPT }), {}, "your_turn"],
+    [session("your_turn", { excerpt: EXCERPT }), { needsYou: 1 }, "waiting"],
+    [
+      session("your_turn", { excerpt: EXCERPT, state: "done" }),
+      {},
+      "finished",
+    ],
+  ];
+  for (const [value, overrides, expected] of cases) {
+    const result = shown(value, input(overrides));
+    assert.strictEqual(result.kind, expected);
+    assert.strictEqual(result.excerpt, EXCERPT, expected);
+  }
+});
+
+test("the excerpt is not shown while blocked or working", () => {
+  for (const state of ["blocked", "working"]) {
+    const value = session(state, { excerpt: EXCERPT });
+    assert.strictEqual(shown(value, input()).excerpt, "", state);
+  }
+});
+
+test("a turn that stopped on an error shows no excerpt", () => {
+  const failed = session("your_turn", {
+    excerpt: EXCERPT,
+    derived: { reason: "error" },
+  });
+  assert.strictEqual(shown(failed, input()).excerpt, "");
+});
+
+test("a missing or malformed excerpt is empty", () => {
+  for (const excerpt of [undefined, null, 5, {}, ["words"]]) {
+    const value = session("your_turn", { excerpt });
+    assert.strictEqual(shown(value, input()).excerpt, "", String(excerpt));
+  }
 });
 
 test("a session without a derived state shows nothing of the rule", () => {
@@ -222,6 +266,7 @@ test("missing and unreadable times do not throw", () => {
     since: "",
     error: false,
     now: "Derived line",
+    excerpt: "",
   });
   assert.strictEqual(freshAt(value), "");
 });

@@ -27,7 +27,11 @@ This repository is the `board` skill, and also the server and the tools that bui
   controls copy, what a search looks through, and which pull requests are finished), served and
   loaded the same way.
 - `session-state.js`: the page's rule for what it shows of the state the server derives from a
-  session's events (which state, since when, and which "now" line), served and loaded the same way.
+  session's events (which state, since when, which "now" line and which end of the last message),
+  served and loaded the same way.
+- `mirrored-items.js`: the page's rules for the items that stand for dialogs open in a session's
+  terminal (which are open or just ended, and what is written and searched for each), served and
+  loaded the same way.
 - `list-update.js`: the page's rules for bringing its lists up to date by key without building them
   again, and for keeping what is on screen where it was, served and loaded the same way.
 - `image-attach.js`: the page's rules for giving a session an image (what a paste or a drop holds,
@@ -69,9 +73,9 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `tests/page/`: the Node tests of page logic that lives outside `board.html` (`terminal-queue.test.js`
   runs against the vendored xterm.js itself; `terminal-size.test.js`, `page-layout.test.js`,
   `session-follow.test.js`, `session-starting.test.js`, `item-rules.test.js`,
-  `session-state.test.js`, `list-update.test.js`, `image-attach.test.js` and
-  `initiative-section.test.js` test the nine other scripts; the screens `image-attach.test.js` reads
-  are in `tests/page/fixtures/`).
+  `session-state.test.js`, `mirrored-items.test.js`, `list-update.test.js`, `image-attach.test.js`
+  and `initiative-section.test.js` test the ten other scripts; the screens `image-attach.test.js`
+  reads are in `tests/page/fixtures/`).
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -1859,7 +1863,7 @@ with it. Go back to the previous Rust release instead.
 
 ```sh
 cargo nextest run --workspace
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/list-update.test.js tests/page/image-attach.test.js tests/page/initiative-section.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/mirrored-items.test.js tests/page/list-update.test.js tests/page/image-attach.test.js tests/page/initiative-section.test.js
 ```
 
 Every Rust test runs its own server on a free port with a temporary state directory and home, so none

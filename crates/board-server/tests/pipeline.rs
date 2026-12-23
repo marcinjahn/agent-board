@@ -230,6 +230,14 @@ async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository(
     );
     assert_eq!(state.body, repository_file("session-state.js"));
 
+    let mirrored = board.get("/mirrored-items.js").await;
+    assert_eq!(mirrored.status, StatusCode::OK);
+    assert_eq!(
+        mirrored.headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(mirrored.body, repository_file("mirrored-items.js"));
+
     let update = board.get("/list-update.js").await;
     assert_eq!(update.status, StatusCode::OK);
     assert_eq!(
@@ -465,6 +473,10 @@ async fn every_reply_says_not_to_cache_it() {
             .unwrap(),
         board
             .request(Method::GET, "/session-state.js")
+            .body(Body::empty())
+            .unwrap(),
+        board
+            .request(Method::GET, "/mirrored-items.js")
             .body(Body::empty())
             .unwrap(),
         board
