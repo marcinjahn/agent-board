@@ -59,7 +59,8 @@ answer, never while `gh` runs or across a spawn, so it looks each item up again 
 Sessions keep the names they were launched with while the binary changes under them, so a name's
 meaning never changes and names are only added. `events` means the session has a hook set, whole or
 without calls; `pr-commands` that its hook set reports the commands of `SESSION_BOARD_PR_COMMANDS`
-too.
+too; `typing` that its session host takes deliveries, which `ProgramSetup` tells it from the same
+hook set.
 
 A test that launches a session has the hook set off (`SESSION_BOARD_HOOK_SET=none`, which `Sandbox`
 in `crates/board-cli/tests/pty/mod.rs` writes) unless it needs it.

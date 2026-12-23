@@ -492,7 +492,7 @@ the pull request's address on its standard output. A failed call counts only whe
 
 To see that it works, launch a new session and have it open a pull request with the script: the pull
 request appears on the board although the session did not add it. In that session,
-`$CLAUDE_SESSION_BOARD_CAPABILITIES` is `events,pr-commands`.
+`$CLAUDE_SESSION_BOARD_CAPABILITIES` is `events,pr-commands,typing`.
 
 A value of another form never stops a launch: the session gets its hook set without the further
 commands, and one line on standard error says why before it starts: `launch: no further pull request

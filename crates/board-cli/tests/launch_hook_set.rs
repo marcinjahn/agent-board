@@ -1,5 +1,6 @@
 //! The hook set and the capability names `launch` gives the program, seen from the program: the
 //! arguments and the environment it is started with, and what a shell makes of the hook commands.
+//! And whether the session host announces that the session takes deliveries.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -13,10 +14,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use board_session_host::Size;
+use board_session_host::protocol::Role;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use pty::{Running, Sandbox, Terminal, path_arg, report_dir};
+use pty::{Peer, Running, Sandbox, Terminal, path_arg, report_dir};
 
 const SIZE: Size = Size { cols: 97, rows: 31 };
 const CAPABILITIES: &str = "CLAUDE_SESSION_BOARD_CAPABILITIES";
@@ -52,6 +54,8 @@ struct Started {
     shown_before: String,
     /// The names of the sessions that ran.
     sessions: Vec<String>,
+    /// What the session host of the one session announced.
+    takes_deliveries: bool,
 }
 
 impl Started {
@@ -80,6 +84,7 @@ impl Started {
     fn assert_untouched(&self, args: &[&str]) {
         assert_eq!(self.args, args);
         assert_eq!(self.capabilities(), None);
+        assert!(!self.takes_deliveries);
     }
 
     /// The reason in the one line shown before the program started, which says there is no hook
@@ -125,6 +130,12 @@ fn launch(sandbox: &Sandbox, words: &[&str], adjust: impl FnOnce(&mut Command)) 
 
     let output = terminal.wait_for(STARTED.as_bytes());
     let sessions = session_names(sandbox);
+    let [name] = &sessions[..] else {
+        panic!("one session: {sessions:?}");
+    };
+    let takes_deliveries = Peer::connect(sandbox, name, Role::Listing)
+        .info()
+        .takes_deliveries;
     terminal.write(b"\r");
     assert_eq!(launcher.wait().code(), Some(0));
 
@@ -135,6 +146,7 @@ fn launch(sandbox: &Sandbox, words: &[&str], adjust: impl FnOnce(&mut Command)) 
         environment: nul_separated(&reports.path().join("environ")),
         shown_before: shown_before.to_owned(),
         sessions,
+        takes_deliveries,
     }
 }
 
@@ -206,7 +218,7 @@ fn a_host_session_started_with_a_prompt_gets_the_hook_set_before_everything_else
     let settings: Value = serde_json::from_str(&started.args[1]).expect("the settings are JSON");
     assert_eq!(events(&settings), EVENTS);
     assert!(hook_command(&settings).contains("event 'api' "));
-    assert_eq!(started.capabilities(), Some("events"));
+    assert_eq!(started.capabilities(), Some("events,typing"));
     assert_eq!(started.shown_before, "");
 }
 
@@ -231,7 +243,7 @@ fn a_cage_session_started_with_a_prompt_gets_the_hook_set_behind_the_options_of_
             started.args_without_settings_at(settings_at),
             [own, &["--", "--", "hello"]].concat()
         );
-        assert_eq!(started.capabilities(), Some("events"));
+        assert_eq!(started.capabilities(), Some("events,typing"));
         assert_eq!(started.shown_before, "");
     }
 }
@@ -273,7 +285,8 @@ fn the_setting_chooses_the_entries_and_the_capability_names() {
                 before_calls,
                 "{env_file:?} {location}"
             );
-            assert_eq!(started.capabilities(), Some("events"));
+            assert_eq!(started.capabilities(), Some("events,typing"));
+            assert!(started.takes_deliveries, "{env_file:?} {location}");
             assert_eq!(started.shown_before, "");
         }
     }
@@ -327,7 +340,7 @@ fn further_commands_get_their_entries_and_the_session_the_capability() {
                     "{hook_set} {location} {event}"
                 );
             }
-            assert_eq!(started.capabilities(), Some("events,pr-commands"));
+            assert_eq!(started.capabilities(), Some("events,pr-commands,typing"));
             assert_eq!(started.shown_before, "");
         }
     }
@@ -345,7 +358,7 @@ fn further_commands_of_another_form_are_left_out_behind_one_line() {
         assert_eq!(events(&settings), EVENTS, "{location}");
         assert!(hook_command(&settings).contains("event 'api' "));
         assert_eq!(bash_entries(&settings, "PostToolUse").len(), 1);
-        assert_eq!(started.capabilities(), Some("events"));
+        assert_eq!(started.capabilities(), Some("events,typing"));
         let reason = started.reason_after(NO_PR_COMMANDS);
         assert!(reason.starts_with("SESSION_BOARD_PR_COMMANDS "), "{reason}");
         assert!(reason.contains("Bash(<command> *)"), "{reason}");
@@ -376,7 +389,7 @@ fn without_an_environment_file_the_hook_set_is_whole() {
     let started = launch(&sandbox, &["--host"], unchanged);
 
     assert_eq!(events(&started.settings_at(0)), EVENTS);
-    assert_eq!(started.capabilities(), Some("events"));
+    assert_eq!(started.capabilities(), Some("events,typing"));
 }
 
 #[test]
@@ -470,7 +483,7 @@ fn the_users_settings_file_is_found_from_the_directory_of_the_session() {
             started.args_without_settings_at(settings_at),
             [own, &["--continue", "--", "hello"]].concat()
         );
-        assert_eq!(started.capabilities(), Some("events"));
+        assert_eq!(started.capabilities(), Some("events,typing"));
     }
 }
 
@@ -524,7 +537,7 @@ fn capability_names_in_the_launchers_environment_do_not_reach_the_program() {
         ("none", &["hello"][..], None),
         ("unknown", &["hello"], None),
         ("whole", &["--settings", "{"], None),
-        ("whole", &["hello"], Some("events")),
+        ("whole", &["hello"], Some("events,typing")),
     ] {
         for location in ["--host", "--cage"] {
             let sandbox = with_hook_set(hook_set);

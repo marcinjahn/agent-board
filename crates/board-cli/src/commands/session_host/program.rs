@@ -1,5 +1,5 @@
 //! What `launch` gives the program besides what the user gave it: the hook set and the capability
-//! names.
+//! names, and what it tells the session host about them.
 
 use std::env;
 use std::ffi::OsString;
@@ -129,10 +129,10 @@ impl Hooked {
             args: self.arguments.with_hook_set(&hooks),
             capabilities: hooks
                 .capability_names()
-                .iter()
-                .map(ToString::to_string)
+                .into_iter()
+                .map(str::to_owned)
                 .collect(),
-            takes_deliveries: false,
+            takes_deliveries: hooks.takes_deliveries(),
         })
     }
 }

@@ -20,6 +20,10 @@ pub const SETTING_VARIABLE: &str = "SESSION_BOARD_HOOK_SET";
 pub(crate) const EVENTS_CAPABILITY: &str = "events";
 /// The capability a session has whose hook set reports further commands.
 pub(crate) const PR_COMMANDS_CAPABILITY: &str = "pr-commands";
+/// The capability a session has that the board can type the user's input into.
+pub(crate) const TYPING_CAPABILITY: &str = "typing";
+/// The event that reports a prompt, and with it that a typed input arrived.
+const SUBMITTED_PROMPT: &str = "UserPromptSubmit";
 /// Claude Code waits for an `Interrupt` hook even when it is `async`, so it gets a short limit.
 const INTERRUPT_TIMEOUT_SECONDS: u32 = 3;
 
@@ -244,7 +248,7 @@ const AFTER_A_CALL: [&str; 2] = ["PostToolUse", "PostToolUseFailure"];
 
 const ENTRIES: [Entry<'static>; 16] = [
     Entry::of("SessionStart"),
-    Entry::of("UserPromptSubmit"),
+    Entry::of(SUBMITTED_PROMPT),
     Entry::of("Stop"),
     Entry::of("StopFailure"),
     Entry::of("SessionEnd"),
@@ -326,14 +330,24 @@ impl HookSet {
         json!({"hooks": self.events})
     }
 
+    /// Whether the board may type inputs into a session with this hook set, which takes the
+    /// entry that reports their arrival.
+    #[must_use]
+    pub fn takes_deliveries(&self) -> bool {
+        self.events.contains_key(SUBMITTED_PROMPT)
+    }
+
     /// The names of what a session with this hook set can do.
     #[must_use]
-    pub fn capability_names(&self) -> &'static [&'static str] {
-        if self.reports_pr_commands {
-            &[EVENTS_CAPABILITY, PR_COMMANDS_CAPABILITY]
-        } else {
-            &[EVENTS_CAPABILITY]
-        }
+    pub fn capability_names(&self) -> Vec<&'static str> {
+        [
+            Some(EVENTS_CAPABILITY),
+            self.reports_pr_commands.then_some(PR_COMMANDS_CAPABILITY),
+            self.takes_deliveries().then_some(TYPING_CAPABILITY),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 
@@ -421,11 +435,16 @@ mod tests {
     }
 
     #[test]
-    fn a_hook_set_gives_the_events_capability_and_none_gives_no_hook_set() {
+    fn a_hook_set_takes_deliveries_and_says_so_and_none_gives_no_hook_set() {
         for setting in [HookSetting::Whole, HookSetting::WithoutCalls] {
             let hooks = hook_set(setting).unwrap();
 
-            assert_eq!(hooks.capability_names(), ["events"], "{setting:?}");
+            assert!(hooks.takes_deliveries(), "{setting:?}");
+            assert_eq!(
+                hooks.capability_names(),
+                ["events", "typing"],
+                "{setting:?}"
+            );
         }
         assert_eq!(hook_set(HookSetting::None), None);
     }
@@ -474,7 +493,10 @@ mod tests {
                         "{setting:?} {event}"
                     );
                 }
-                assert_eq!(hooks.capability_names(), ["events", "pr-commands"]);
+                assert_eq!(
+                    hooks.capability_names(),
+                    ["events", "pr-commands", "typing"]
+                );
                 assert_eq!(all_hooks(&hooks).len(), setting.events().count() + 4);
             }
             assert_eq!(HookSet::new(HookSetting::None, &command, &further), None);
