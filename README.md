@@ -1240,8 +1240,8 @@ for each session host. A file is named by the time it was taken (UTC) and a rand
 your user can read it. A session host keeps at most 20 images and the whole directory at most 200 MiB,
 the oldest going first. An image also goes once it is 24 hours old, or when its session host is gone.
 The server applies this with every image it takes, when it starts and once an hour, and removes only
-files it named itself. Claude Code keeps copies of its own of the images it attaches, which the board
-does not remove.
+files it named itself; [`cleanup`](#cleaning-up) removes the whole directory of a session host that is
+gone. Claude Code keeps copies of its own of the images it attaches, which the board does not remove.
 
 A cage can read the images only when the state directory is under `~/.claude`, as by default, or under
 a cage work root; otherwise a cage session takes no images. No session takes one when the path of the
@@ -1601,9 +1601,9 @@ from the last change of its board file, not from the moment the session ended:
 Whatever the age asked for, nothing changed within the last 60 seconds goes, as it may be being
 written.
 
-A dead session goes with its board, registration record and lifeline, so its ended tab disappears from
-the board. Leftovers of the same age go too: files and directories of the board that belong to nothing
-any more (the table below).
+A dead session goes with its board, registration record, lifeline and images, so its ended tab
+disappears from the board. Leftovers of the same age go too: files and directories of the board that
+belong to nothing any more (the table below).
 
 **With and without the board server.** When the server is running, the command asks it to list and to
 remove (`POST /api/cleanup`). A server older than the command does not know that request: nothing is
@@ -1626,10 +1626,11 @@ it needed `--yes`, or when it could not do its work at all (a cage, a server tha
 | Boards                | `<state>/boards/<sid>.json`                                                         | The server's start removes bare ones and those of sessions dead for 30 days.             | Yes, of dead sessions.                               |
 | Registration records  | `<state>/sessions/<sid>.json`                                                       | Writing a new one removes those older than 30 days.                                      | Yes, with a dead session, or when there is no board. |
 | Lifeline files        | `<state>/lifelines/<sid>`                                                           | They go with a board the server removes.                                                 | Yes, with a dead session, or when there is no board. |
+| Images                | `<state>/images/<session host>/`                                                    | See [Images](#images): 24 hours, 20 per session host, 200 MiB in all.                    | Yes, with a dead session, or when no board links it. |
 | Watcher directories   | `<state>/watchers/<watcher>/`                                                       | A watcher removes its own when it ends, and a new one those unmarked for over an hour.   | Yes, when unmarked for over an hour.                 |
 | Window layout notes   | `<state>/layouts/<window>.json`                                                     | Closing the board removes its note; writing a note removes those older than 30 days.     | Yes.                                                 |
 | Unfinished writes     | `*.tmp` in `boards`, `sessions` and `layouts`, and `<state>/recent-directories.tmp` | The server's start removes those of boards.                                              | Yes.                                                 |
-| Session host files    | `<runtime>/<name>.sock`, `.lock`, `.error`                                          | A session host removes its own when it ends; the runtime directory is emptied at logout. | Yes, when nothing holds or answers to the name.      |
+| Session host files    | `<runtime>/<name>.sock`, `.lock`, `.error`, and an unfinished `.<name>.error.<pid>` | A session host removes its own when it ends; the runtime directory is emptied at logout. | Yes, when nothing holds or answers to the name.      |
 | Event log             | `<state>/events.jsonl`, `events.jsonl.1`                                            | Rotated at 4 MiB, with one previous file.                                                | No.                                                  |
 | Recent directories    | `<state>/recent-directories.json`                                                   | The ten most recent.                                                                     | No.                                                  |
 | Server lock           | `<state>/server.lock`                                                               | One empty file.                                                                          | No.                                                  |

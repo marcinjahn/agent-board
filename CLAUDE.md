@@ -187,9 +187,10 @@ package, no `npm install`); CI runs it in the `page` job.
     A change of size ends the wait for a label, so while a line runs the page must not change the
     terminal's room by itself.
   - `POST /api/sessions/<sid>/images` runs outside the board-write lock (`handlers/images.rs`).
-    `crates/board-server/src/images/directory.rs` alone writes and removes in the images directory,
-    under a lock of its own and without following links. `readable_from` in `images.rs` decides both
-    what the route takes and `images` in the board payload.
+    `crates/board-server/src/images/directory.rs` alone writes in the images directory and keeps its
+    limits, under a lock of its own and without following links; beside it only
+    `board_server::cleanup` removes there, the directories of session hosts that are gone.
+    `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
 - `session-state.js` (global `SessionState`) holds the rule for what the page shows of
   `derivedState` and `derivedNow`: the state and its text, since when, the "now" line, and the time
   by which the session was last heard of (`freshAt()`). The page loads it before its own script, and

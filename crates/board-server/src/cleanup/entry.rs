@@ -16,6 +16,8 @@ impl Kind {
     pub const SESSION: Self = Self("session");
     /// A registration record without a board.
     pub const REGISTRATION_RECORD: Self = Self("registration-record");
+    /// The images of a session host that no board names.
+    pub const IMAGES: Self = Self("images");
     /// A lifeline file without a board.
     pub const LIFELINE: Self = Self("lifeline");
     /// The directory of a watcher that was killed.
@@ -30,11 +32,6 @@ impl Kind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         self.0
-    }
-
-    #[cfg(test)]
-    pub(super) const fn for_test(name: &'static str) -> Self {
-        Self(name)
     }
 }
 

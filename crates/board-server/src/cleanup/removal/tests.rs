@@ -13,11 +13,13 @@ use super::*;
 const RECENT: Duration = Duration::from_mins(5);
 
 /// Every kind of entry with everything that goes with it.
-const ENTRIES: [(&str, &[&str]); 7] = [
+const ENTRIES: [(&str, &[&str]); 8] = [
     (
         "session/s1",
         &[
             "state/sessions/s1.json",
+            "state/images/s1-host",
+            "state/images/s1-host/image",
             "state/boards/s1.json",
             "state/lifelines/s1",
         ],
@@ -25,6 +27,10 @@ const ENTRIES: [(&str, &[&str]); 7] = [
     (
         "registration-record/record",
         &["state/sessions/record.json"],
+    ),
+    (
+        "images/left",
+        &["state/images/left", "state/images/left/image"],
     ),
     ("lifeline/line", &["state/lifelines/line"]),
     (
@@ -45,6 +51,10 @@ fn everything() -> Fixture {
     fixture.session("s1", OLD);
     fixture.session("fresh", RECENT);
     fixture.file("state/sessions/record.json", "{}", OLD);
+    for host in ["s1-host", "fresh-host", "left"] {
+        fixture.file(format!("state/images/{host}/image"), "12345", OLD);
+        fixture.set_age(&format!("state/images/{host}"), OLD);
+    }
     fixture.file("state/lifelines/line", "", OLD);
     fixture.file("state/watchers/w1/mark", "", OLD);
     fixture.set_age("state/watchers/w1", OLD);
@@ -252,13 +262,26 @@ fn runtime_files_whose_name_is_claimed_by_now_stay() {
 }
 
 #[test]
-fn a_session_and_runtime_files_whose_name_is_being_started_stay() {
+fn images_whose_session_host_is_there_by_now_stay() {
+    let outcome = stays(&everything(), "images/left", |fixture| {
+        let directories = fixture.directories();
+        directories.runtime().unwrap().claim(&name("left"))
+    });
+    assert_eq!(
+        outcome.kept,
+        [kept("images/left", "session host left is there")]
+    );
+}
+
+#[test]
+fn what_is_kept_under_a_name_that_is_being_started_stays() {
     let fixture = everything();
     let selection = selected(&fixture);
     let before = fixture.tree();
 
     for (starting, id, reason) in [
         ("s1-host", "session/s1", "session host s1-host is starting"),
+        ("left", "images/left", "session host left is starting"),
         ("idle", "session-host/idle", "it is starting"),
     ] {
         let (outcome, told) =
@@ -290,8 +313,10 @@ fn an_entry_written_to_meanwhile_stays() {
     for (id, path) in [
         ("session/s1", "state/boards/s1.json"),
         ("session/s1", "state/sessions/s1.json"),
+        ("session/s1", "state/images/s1-host"),
         ("session/s1", "state/lifelines/s1"),
         ("registration-record/record", "state/sessions/record.json"),
+        ("images/left", "state/images/left"),
         ("watcher/w1", "state/watchers/w1"),
         ("layout/7", "state/layouts/7.json"),
     ] {

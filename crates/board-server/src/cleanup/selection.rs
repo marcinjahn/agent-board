@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use board_core::id::is_valid_id;
 use board_core::state_directory::{
-    BOARDS, LAYOUTS, LIFELINES, RECENT_DIRECTORIES, SESSIONS, UNFINISHED_EXTENSION,
+    BOARDS, IMAGES, LAYOUTS, LIFELINES, RECENT_DIRECTORIES, SESSIONS, UNFINISHED_EXTENSION,
     WATCHER_STALE_AFTER, WATCHERS,
 };
 use board_core::store::Store;
@@ -86,12 +86,20 @@ struct Owned {
 }
 
 /// What goes with a dead session before its board does, in this order.
-const OWNED: &[Owned] = &[Owned {
-    kind: Kind::REGISTRATION_RECORD,
-    directory: SESSIONS,
-    shape: Shape::File { suffix: ".json" },
-    key: Key::SessionId,
-}];
+const OWNED: [Owned; 2] = [
+    Owned {
+        kind: Kind::REGISTRATION_RECORD,
+        directory: SESSIONS,
+        shape: Shape::File { suffix: ".json" },
+        key: Key::SessionId,
+    },
+    Owned {
+        kind: Kind::IMAGES,
+        directory: IMAGES,
+        shape: Shape::Directory,
+        key: Key::LinkName,
+    },
+];
 
 /// The lifeline, which goes last.
 const LIFELINE: Owned = Owned {
@@ -258,15 +266,6 @@ pub fn select(
     criteria: &Criteria,
     present: &Present,
 ) -> Result<Selection, UnreadableDirectory> {
-    select_owning(OWNED, directories, criteria, present)
-}
-
-fn select_owning(
-    owned: &[Owned],
-    directories: &Directories,
-    criteria: &Criteria,
-    present: &Present,
-) -> Result<Selection, UnreadableDirectory> {
     let boards = match directories.subdirectory(BOARDS) {
         Contents::Unreadable(error) => return Err(error),
         boards => boards,
@@ -274,10 +273,7 @@ fn select_owning(
     let selector = Selector {
         criteria,
         present,
-        owned: owned
-            .iter()
-            .map(|&owned| (owned, look_into(directories, owned.directory)))
-            .collect(),
+        owned: OWNED.map(|owned| (owned, look_into(directories, owned.directory))),
         lifelines: look_into(directories, LIFELINE.directory),
         has_runtime_directory: directories.runtime().is_some(),
     };
@@ -423,7 +419,7 @@ struct Taken(BTreeSet<(&'static str, String)>);
 struct Selector<'a> {
     criteria: &'a Criteria,
     present: &'a Present,
-    owned: Vec<(Owned, Contents)>,
+    owned: [(Owned, Contents); OWNED.len()],
     lifelines: Contents,
     has_runtime_directory: bool,
 }
@@ -442,6 +438,10 @@ impl Selector<'_> {
         match &present.session_hosts {
             SessionHosts::There(names) => {
                 in_use.keys.extend(names.iter().map(ToString::to_string));
+                if !self.has_runtime_directory {
+                    in_use.held_back.session_hosts =
+                        Some("there is no runtime directory".to_owned());
+                }
             }
             SessionHosts::CannotTell(reason) => {
                 in_use.held_back.session_hosts = Some(reason.clone());
@@ -612,13 +612,13 @@ fn part<'a>(
     contents: &'a Contents,
     session: &Session,
 ) -> Result<Option<&'a Found>, String> {
+    let Some(key) = owned.key.of(session) else {
+        return Ok(None);
+    };
     let directory = owned.directory;
     let entries = contents
         .entries()
         .map_err(|reason| format!("the state directory's {directory} cannot be used: {reason}"))?;
-    let Some(key) = owned.key.of(session) else {
-        return Ok(None);
-    };
     let name = owned.shape.name(key);
     match entries.get(&name) {
         Some(found) if !owned.shape.fits(found) => {

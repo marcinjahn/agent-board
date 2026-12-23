@@ -177,6 +177,13 @@ impl World {
         self.age(&self.state(&format!("watchers/{name}")), age);
     }
 
+    /// The images directory of a session host. The name of the file in it is not one the board
+    /// gives, so that a running server does not remove it by itself.
+    pub fn images(&self, host: &str, age: Duration) {
+        self.state_entry(&format!("images/{host}/shot"), age);
+        self.age(&self.state(&format!("images/{host}")), age);
+    }
+
     /// The claim, the socket nothing listens on and the errors of a session host that is gone.
     pub fn leftover_host_files(&self, name: &str) {
         for file in [
@@ -197,6 +204,8 @@ impl World {
         self.session("dead", None, OLD);
         self.session("linked", Some("harbor-app-1"), OLD + DAY);
         self.leftover_host_files("harbor-app-1");
+        self.images("harbor-app-1", OLD);
+        self.images("gone-host", OLD);
         self.file(&self.socket_file("gone-host.error"), "made up", OLD);
         self.state_entry("sessions/orphan.json", OLD);
         self.state_entry("lifelines/orphan-line", OLD);
@@ -249,7 +258,7 @@ impl World {
 }
 
 /// What [`World::populate`] makes and a cleanup removes, as [`Snapshot::without`] takes it.
-pub const POPULATED_REMOVED: [&str; 18] = [
+pub const POPULATED_REMOVED: [&str; 20] = [
     "state/boards/dead.json",
     "state/sessions/dead.json",
     "state/lifelines/dead",
@@ -258,6 +267,8 @@ pub const POPULATED_REMOVED: [&str; 18] = [
     "state/lifelines/linked",
     "state/sessions/orphan.json",
     "state/lifelines/orphan-line",
+    "state/images/harbor-app-1",
+    "state/images/gone-host",
     "state/watchers/old-watcher",
     "state/layouts/window-1.json",
     "state/boards/x.json.tmp",

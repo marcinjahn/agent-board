@@ -43,8 +43,6 @@ fn command(state: &Path, port: u16, home: &Path) -> Command {
         .env("SESSION_BOARD_RUNTIME_DIR", home.join("run"))
         .env("SESSION_BOARD_PROJECTS_DIR", home.join(".claude/projects"))
         .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0")
-        // No server here gets to run another program, the desktop's and `gh` among them.
-        .env("PATH", home.join("no-programs"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

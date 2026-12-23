@@ -474,9 +474,10 @@ fn a_linked_subdirectory_is_not_followed() {
         "state/sessions/linked",
         "state/sessions/orphan",
         "state/lifelines/",
+        "state/images/",
         "runtime/",
     ];
-    let cases: [(&str, &[&str]); 4] = [
+    let cases: [(&str, &[&str]); 5] = [
         ("boards", kept_without_boards),
         (
             "sessions",
@@ -486,6 +487,7 @@ fn a_linked_subdirectory_is_not_followed() {
                 "state/sessions/",
                 "state/lifelines/dead",
                 "state/lifelines/linked",
+                "state/images/harbor-app-1",
                 "runtime/session-board/harbor-app-1",
                 "runtime/session-board/.harbor-app-1",
             ],
@@ -499,6 +501,18 @@ fn a_linked_subdirectory_is_not_followed() {
                 "state/sessions/linked",
                 "state/sessions/orphan",
                 "state/lifelines/",
+                "state/images/harbor-app-1",
+                "runtime/session-board/harbor-app-1",
+                "runtime/session-board/.harbor-app-1",
+            ],
+        ),
+        (
+            "images",
+            &[
+                "state/boards/linked",
+                "state/sessions/linked",
+                "state/lifelines/linked",
+                "state/images/",
                 "runtime/session-board/harbor-app-1",
                 "runtime/session-board/.harbor-app-1",
             ],
@@ -569,6 +583,7 @@ fn a_linked_entry_is_not_followed() {
             ("sessions/dead.json", "kept.json"),
             ("sessions/sym-orphan.json", "kept.json"),
             ("lifelines/sym-line", "kept.json"),
+            ("images/sym-host", "nested"),
             ("watchers/sym-watcher", "watcher"),
             ("layouts/sym.json", "kept.json"),
             // Inside a directory that is removed as a whole.
@@ -594,6 +609,7 @@ fn a_linked_entry_is_not_followed() {
             "state/boards/dead",
             "state/sessions/dead",
             "state/lifelines/dead",
+            "state/images/",
             "runtime/",
         ];
         world
@@ -620,13 +636,20 @@ fn a_name_with_the_characters_of_a_path_is_left_alone() {
             "sessions/a:b.json",
             "lifelines/..%2Foutside",
             "lifelines/a b",
+            "images/a b/shot",
+            "images/..%2Foutside/shot",
             "watchers/a b/pid",
             "watchers/..%2Foutside/pid",
             "layouts/a\\b.json",
         ] {
             world.file(&world.state(name), &board_content("odd", None), OLD);
         }
-        for name in ["watchers/a b", "watchers/..%2Foutside"] {
+        for name in [
+            "images/a b",
+            "images/..%2Foutside",
+            "watchers/a b",
+            "watchers/..%2Foutside",
+        ] {
             world.age(&world.state(name), OLD);
         }
         for name in ["a b.error", "..%2Foutside.lock", "a\\b.sock"] {

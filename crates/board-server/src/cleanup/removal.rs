@@ -145,6 +145,11 @@ where
             Target::Leftover(place) if entry.kind == Kind::LIFELINE => {
                 remove_leftover_lifeline(place)
             }
+            Target::Leftover(place) if entry.kind == Kind::IMAGES => {
+                let host = entry.name.parse().map_err(io::Error::other)?;
+                self.check_nothing_runs_as(&host)?;
+                remove_leftover(place)
+            }
             Target::Leftover(place) => remove_leftover(place),
             Target::HostFiles { host, files } => self.remove_host_files(host, files),
         }
@@ -195,7 +200,7 @@ where
         })
     }
 
-    /// Stops the removal of a session unless its session host is gone and is not being started.
+    /// Stops a removal unless the session host `name` is gone and is not being started.
     fn check_nothing_runs_as(&self, name: &SessionName) -> Result<(), Stays> {
         if (self.is_starting)(name) {
             return Err(Stays::kept(format!("session host {name} is starting")));

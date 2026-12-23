@@ -23,14 +23,13 @@ fn criteria(older_than: Duration) -> Criteria {
     }
 }
 
-/// Selects with the rule's own table, and asserts that this changed nothing.
+/// Selects, and asserts that this changed nothing.
 fn select_in(fixture: &Fixture, criteria: &Criteria, present: &Present) -> Selection {
-    select_from(fixture, OWNED, &fixture.directories(), criteria, present)
+    select_from(fixture, &fixture.directories(), criteria, present)
 }
 
 fn select_from(
     fixture: &Fixture,
-    owned: &[Owned],
     directories: &Directories,
     criteria: &Criteria,
     present: &Present,
@@ -43,7 +42,7 @@ fn select_from(
         assert_is_temporary(runtime.path());
     }
     let before = fixture.tree();
-    let selection = select_owning(owned, directories, criteria, present).unwrap();
+    let selection = select(directories, criteria, present).unwrap();
     assert_eq!(fixture.tree(), before);
     selection
 }
@@ -170,13 +169,7 @@ fn a_linked_session_stays_unclear_without_a_runtime_directory() {
     let fixture = Fixture::new();
     fixture.session("s1", OLD);
     let directories = fixture.directories_at("state", None);
-    let selection = select_from(
-        &fixture,
-        OWNED,
-        &directories,
-        &criteria(WEEK),
-        &nothing_present(),
-    );
+    let selection = select_from(&fixture, &directories, &criteria(WEEK), &nothing_present());
     assert_eq!(ids(&selection), [""; 0]);
     assert_eq!(unclear(&selection), ["s1"]);
 }
@@ -314,6 +307,8 @@ fn dead_sessions_come_oldest_first_and_then_the_leftovers() {
 fn leftovers(age: Duration) -> Fixture {
     let fixture = Fixture::new();
     fixture.file("state/sessions/record.json", "{}", age);
+    fixture.file("state/images/host/image", "12345", age);
+    fixture.set_age("state/images/host", age);
     fixture.file("state/lifelines/line", "", age);
     fixture.file("state/watchers/watcher/mark", "", age);
     fixture.set_age("state/watchers/watcher", age);
@@ -329,8 +324,9 @@ fn leftovers(age: Duration) -> Fixture {
     fixture
 }
 
-const LEFTOVERS: [&str; 9] = [
+const LEFTOVERS: [&str; 10] = [
     "registration-record/record",
+    "images/host",
     "lifeline/line",
     "watcher/watcher",
     "layout/7",
@@ -537,9 +533,9 @@ fn nothing_of_any_session_goes_when_the_boards_are_not_in_a_real_directory() {
 
 #[test]
 fn a_session_stays_unclear_while_a_directory_it_has_files_in_is_a_symlink() {
-    for directory in ["sessions", "lifelines"] {
+    for directory in ["sessions", "images", "lifelines"] {
         let fixture = Fixture::new();
-        fixture.board("s1", None, OLD);
+        fixture.board("s1", Some("host"), OLD);
         fixture.symlink(format!("state/{directory}"), "outside", OLD);
         let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
         assert_eq!(ids(&selection), [""; 0], "{directory}");
@@ -560,6 +556,7 @@ fn an_entry_that_is_a_symlink_stays() {
             format!("state/boards/{to}.tmp"),
             format!("state/sessions/{to}-record.json"),
             format!("state/lifelines/{to}-lifeline"),
+            format!("state/images/{to}"),
             format!("state/watchers/{to}"),
             format!("state/layouts/{to}.json"),
             format!("run/{to}.lock"),
@@ -595,13 +592,7 @@ fn both_directories_may_be_reached_through_a_symlink() {
     let real = fs::canonicalize(fixture.root()).unwrap();
     assert_eq!(directories.state(), real.join("state"));
     assert_eq!(directories.runtime().unwrap().path(), real.join("run"));
-    let selection = select_from(
-        &fixture,
-        OWNED,
-        &directories,
-        &criteria(WEEK),
-        &nothing_present(),
-    );
+    let selection = select_from(&fixture, &directories, &criteria(WEEK), &nothing_present());
     assert_eq!(ids(&selection), LEFTOVERS);
 }
 
@@ -633,10 +624,9 @@ fn names_the_board_never_gives_are_left_alone() {
                 .join(OsStr::from_bytes(&file));
             fixture.file(path, &board().to_string(), OLD);
         }
-        fixture.directory(
-            Path::new("state/watchers").join(OsStr::from_bytes(name)),
-            OLD,
-        );
+        for directory in ["state/watchers", "state/images"] {
+            fixture.directory(Path::new(directory).join(OsStr::from_bytes(name)), OLD);
+        }
         let lock = with(".lock");
         fixture.file(Path::new("run").join(OsStr::from_bytes(&lock)), "", OLD);
     }
@@ -658,6 +648,8 @@ fn an_entry_of_another_type_than_the_board_makes_stays() {
     }
     fixture.directory("state/boards/d.tmp", OLD);
     fixture.fifo("state/watchers/f", OLD);
+    fixture.fifo("state/images/f", OLD);
+    fixture.file("state/images/file", "", OLD);
     fixture.fifo("state/recent-directories.tmp", OLD);
     fixture.file("run/file.sock", "", OLD);
     fixture.fifo("run/fifo.lock", OLD);
@@ -684,32 +676,16 @@ fn a_size_is_that_of_the_regular_files_without_following_symlinks() {
     assert_eq!(selection.bytes(), 10);
 }
 
-/// A table with one more row: a directory for each session, kept under the name in its link.
-const WITH_FILES: [Owned; 2] = [
-    OWNED[0],
-    Owned {
-        kind: Kind::for_test("files"),
-        directory: "files",
-        shape: Shape::Directory,
-        key: Key::LinkName,
-    },
-];
-
-fn select_with_files(fixture: &Fixture, present: &Present) -> Selection {
-    let directories = fixture.directories();
-    select_from(fixture, &WITH_FILES, &directories, &criteria(WEEK), present)
-}
-
 #[test]
-fn a_directory_kept_under_the_name_in_the_link_goes_with_its_dead_session() {
+fn the_images_of_a_dead_session_go_with_it_and_count_in_its_size() {
     let fixture = Fixture::new();
     fixture.board("s1", Some("host"), OLD);
     fixture.board("s2", Some("host"), WEEK);
-    fixture.file("state/files/host/image", "12345", OLD);
-    fixture.set_age("state/files/host", OLD);
-    fixture.directory("state/files/left", OLD);
-    let selection = select_with_files(&fixture, &nothing_present());
-    assert_eq!(ids(&selection), ["session/s1", "session/s2", "files/left"]);
+    fixture.file("state/images/host/image", "12345", OLD);
+    fixture.set_age("state/images/host", OLD);
+    fixture.directory("state/images/left", OLD);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), ["session/s1", "session/s2", "images/left"]);
     let [first, second, _] = selection.entries() else {
         panic!("not three entries");
     };
@@ -717,33 +693,58 @@ fn a_directory_kept_under_the_name_in_the_link_goes_with_its_dead_session() {
 }
 
 #[test]
-fn a_directory_kept_under_a_name_is_held_back_while_a_link_is_unknown() {
+fn images_are_held_back_while_a_link_is_unknown() {
     let fixture = Fixture::new();
     fixture.board("s1", Some("host"), OLD);
-    fixture.directory("state/files/host", OLD);
-    fixture.directory("state/files/left", OLD);
+    fixture.directory("state/images/host", OLD);
+    fixture.directory("state/images/left", OLD);
     fixture.file("state/boards/broken.json", "", DAY);
-    let selection = select_with_files(&fixture, &nothing_present());
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
     assert_eq!(ids(&selection), ["session/s1"]);
     let held_back = selection.held_back().expect("the directories are due");
     assert_eq!(held_back.names, ["host", "left"].map(str::to_owned).into());
 }
 
 #[test]
-fn a_directory_kept_under_a_name_in_use_stays() {
+fn images_are_held_back_without_a_runtime_directory() {
     let fixture = Fixture::new();
-    for name in ["shared", "hosted", "starting"] {
-        fixture.directory(format!("state/files/{name}"), OLD);
+    fixture.directory("state/images/left", OLD);
+    let directories = fixture.directories_at("state", None);
+    let selection = select_from(&fixture, &directories, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), [""; 0]);
+    let held_back = selection.held_back().expect("the directory is due");
+    assert_eq!(held_back.names, ["left".to_owned()].into());
+    assert!(held_back.session_hosts.is_some());
+}
+
+#[test]
+fn images_stay_while_their_session_host_is_in_use() {
+    let fixture = Fixture::new();
+    for name in ["shared", "hosted", "starting", "live-host"] {
+        fixture.directory(format!("state/images/{name}"), OLD);
     }
     fixture.board("dead", Some("shared"), OLD);
     fixture.board("young", Some("shared"), DAY);
+    fixture.session("live", OLD);
     let mut present = nothing_present();
+    present.live.insert("live".to_owned());
     present.session_hosts = SessionHosts::There([name("hosted")].into());
     present.starting.insert(name("starting"));
-    let selection = select_with_files(&fixture, &present);
+    let selection = select_in(&fixture, &criteria(WEEK), &present);
     assert_eq!(ids(&selection), ["session/dead"]);
     let Target::Session { owned, .. } = &selection.entries()[0].target else {
         panic!("not a session");
     };
     assert!(!owned.iter().any(Place::holds_something));
+}
+
+#[test]
+fn a_session_stays_unclear_while_its_images_are_a_symlink() {
+    let fixture = Fixture::new();
+    fixture.board("s1", Some("host"), OLD);
+    fixture.file("outside/images/image", "12345", OLD);
+    fixture.symlink("state/images/host", "outside/images", OLD);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(unclear(&selection), ["s1"]);
 }
