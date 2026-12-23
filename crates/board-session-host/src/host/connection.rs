@@ -55,6 +55,10 @@ pub(super) enum Request {
     Deliver {
         text: String,
     },
+    /// A browser viewer asks to be told once its earlier requests are handled.
+    ConfirmHandled {
+        id: ViewerId,
+    },
     /// A control connection asks the session to let go of its desktop viewers.
     Detach {
         id: ViewerId,
@@ -173,6 +177,11 @@ async fn serve_role(stream: UnixStream, requests: mpsc::Sender<Request>, role: S
             }
             Ok(Some(Message::Deliver { text })) if !viewing && role == Served::Server => {
                 Request::Deliver { text }
+            }
+            // Answered by the event loop: only there do the requests of all connections have an
+            // order.
+            Ok(Some(Message::ConfirmHandled)) if viewing && role == Served::Server => {
+                Request::ConfirmHandled { id }
             }
             Ok(Some(Message::Join)) if role == Served::Server && !viewing => {
                 viewing = true;
@@ -457,6 +466,45 @@ mod tests {
                 }
             }
             assert_eq!(given_up, usize::from(gives_up), "{role:?} {join}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_browser_viewer_can_ask_what_is_handled_and_does_so_in_order() {
+        for (role, join, asks) in [
+            (Role::Server, true, true),
+            (Role::Server, false, false),
+            (Role::DesktopViewer, false, false),
+            (Role::Listing, false, false),
+            (Role::Detach, false, false),
+        ] {
+            let mut served = start();
+            open(&mut served, role, 6, Message::Size(SIZE)).await;
+
+            if join {
+                send(&mut served.peer, Message::Join).await;
+            }
+            send(&mut served.peer, Message::Input(b"before".to_vec())).await;
+            send(&mut served.peer, Message::ConfirmHandled).await;
+            send(&mut served.peer, Message::Input(b"after".to_vec())).await;
+            drop(served.peer);
+
+            let mut requests = Vec::new();
+            while let Some(request) = served.requests.recv().await {
+                match request {
+                    Request::Input { bytes, .. } => requests.push(bytes),
+                    Request::ConfirmHandled { id } => {
+                        assert_eq!(id, ViewerId(6));
+                        requests.push(b"confirm".to_vec());
+                    }
+                    _ => {}
+                }
+            }
+            let asked = requests.iter().any(|request| request == b"confirm");
+            assert_eq!(asked, asks, "{role:?} {join}");
+            if asks {
+                assert_eq!(requests, [&b"before"[..], b"confirm", b"after"]);
+            }
         }
     }
 

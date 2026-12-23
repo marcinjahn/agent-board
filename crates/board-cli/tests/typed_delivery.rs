@@ -441,6 +441,32 @@ mod the_prompt_a_page_holds {
     }
 
     #[test]
+    fn takes_an_answer_only_after_all_the_page_sent_however_much_is_unread() {
+        const FRAMES: usize = 400;
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let mut page = page_with_draft(&world, &session, PATH_PASTE);
+        page.discard_from_now_on();
+        session.print_without_pause();
+        let answer = answer(&world, &session.sid, "choice", "A");
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+        let backlog: Vec<String> = (0..FRAMES).map(|frame| format!("{frame} ")).collect();
+
+        for input in &backlog {
+            page.send_input(input.as_bytes());
+        }
+        page.send_message("Look at this picture.");
+        page.send_release_prompt();
+
+        session.expect_typed(&backlog.concat());
+        assert_eq!(session.next_prompt(), "Look at this picture.");
+        assert_eq!(session.next_prompt(), answer);
+        session.assert_nothing_more_typed();
+        session.quit();
+    }
+
+    #[test]
     fn takes_an_answer_once_the_page_is_gone() {
         let world = hooked_world();
         let session = launched(&world, Location::Host);

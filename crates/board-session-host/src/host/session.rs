@@ -338,8 +338,8 @@ impl<'fd> Session<'fd> {
         }
     }
 
-    /// Sends `message`, which tells viewer `id` of the session's current state, unless the viewer's
-    /// queue overflowed: the resynchronisation that follows tells it all already.
+    /// Sends `message` to viewer `id`. When the viewer's queue overflowed, the resynchronisation
+    /// that follows tells it all of the session's current state, and the queue keeps the rest.
     fn send_or_resynchronise(&mut self, id: ViewerId, message: Message) {
         if self.viewers.send(id, message) == Delivery::Overflowed {
             self.resynchronise(id);
@@ -560,6 +560,10 @@ impl<'fd> Session<'fd> {
             Request::Message { id, text } => self.on_message(id, &text),
             Request::Deliver { text } => {
                 self.on_deliver(&text);
+                Ok(())
+            }
+            Request::ConfirmHandled { id } => {
+                self.send_or_resynchronise(id, Message::Handled);
                 Ok(())
             }
             Request::Detach { id } => {
@@ -1112,6 +1116,48 @@ mod tests {
         tokio::select! {
             finished = session.run() => panic!("the session ended: {:?}", finished.ending),
             done = timeout(PATIENCE, deliveries) => done.unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_delivery_sent_after_the_reply_is_written_after_everything_sent_before_the_request() {
+        const FRAMES: usize = 400;
+        let launching = Terminal::open();
+        let Stage {
+            session,
+            mut input,
+            requests,
+            program: _program,
+            _program_terminal,
+        } = stage(&launching, true);
+        let exchange = async {
+            let mut page = connect(&requests).await;
+            protocol::write_message(&mut page, &Message::Join)
+                .await
+                .unwrap();
+            for _ in 0..FRAMES {
+                protocol::write_message(&mut page, &Message::Input(b"x".to_vec()))
+                    .await
+                    .unwrap();
+            }
+            protocol::write_message(&mut page, &Message::ConfirmHandled)
+                .await
+                .unwrap();
+            while protocol::read_message(&mut page).await.unwrap() != Some(Message::Handled) {}
+
+            let mut server = connect(&requests).await;
+            send_deliver(&mut server, "yes").await;
+
+            let mut written = Vec::new();
+            while !written.ends_with(b"\r") {
+                written.extend(input.recv().await.unwrap());
+            }
+            assert_eq!(written, [vec![b'x'; FRAMES], b"yes\r".to_vec()].concat());
+        };
+
+        tokio::select! {
+            finished = session.run() => panic!("the session ended: {:?}", finished.ending),
+            done = timeout(PATIENCE, exchange) => done.unwrap(),
         }
     }
 

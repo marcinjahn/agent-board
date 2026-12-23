@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 use super::frames::{PageFrame, ServerFrame};
 use super::outbox::{HostStep, Outbox, SizeRequest, TurnRequest};
 use super::queue::{Outgoing, PAGE_QUEUE_BYTES, PageQueue, Pushed};
+use super::release::PendingRelease;
 use crate::pipeline::remote_text;
 use crate::prompt_turns::PagePrompt;
 use crate::starting::HostIdentity;
@@ -211,13 +212,14 @@ impl Relay {
                         self.end(Some(exit_code));
                         host = Host::Ended;
                     }
-                    Change::Departed(Departure::Lost | Departure::Overflowed) => {
-                        host.join_again(look_again(
-                            Arc::clone(&self.target),
-                            self.queue.clone(),
-                            Arc::clone(&self.prompt),
-                            self.settings,
-                        ));
+                    Change::Departed(Departure::Lost) => host.join_again(self.look_again()),
+                    Change::Departed(Departure::Overflowed(left)) => {
+                        let look_again = self.look_again();
+                        let timeout = self.settings.host_close_timeout;
+                        host.join_again(async move {
+                            until_handled(left, timeout).await;
+                            look_again.await
+                        });
                     }
                     Change::NotFound => {
                         self.end(None);
@@ -237,6 +239,15 @@ impl Relay {
             let _ = writer.await;
         }
         self.events.finish().await;
+    }
+
+    fn look_again(&self) -> impl Future<Output = Option<Joined>> + Send + use<> {
+        look_again(
+            Arc::clone(&self.target),
+            self.queue.clone(),
+            Arc::clone(&self.prompt),
+            self.settings,
+        )
     }
 
     /// Passes what the page sent on to the session host, recording the input and messages that
@@ -422,15 +433,17 @@ struct Pending {
 #[derive(Debug, Default)]
 struct PendingState {
     outbox: Outbox,
+    release: PendingRelease,
     /// The writer task ends once the outbox is empty.
     closing: bool,
 }
 
 impl HostWriter {
-    fn spawn(writer: OwnedWriteHalf, prompt: Arc<PagePrompt>) -> Self {
+    /// `confirms` says whether the session host answers `ConfirmHandled`.
+    fn spawn(writer: OwnedWriteHalf, prompt: Arc<PagePrompt>, confirms: bool) -> Self {
         let pending = Arc::new(Pending::default());
         Self {
-            task: tokio::spawn(write_host(writer, Arc::clone(&pending), prompt)),
+            task: tokio::spawn(write_host(writer, Arc::clone(&pending), prompt, confirms)),
             pending,
         }
     }
@@ -467,11 +480,14 @@ impl HostWriter {
         self.pending.wake.notify_one();
     }
 
+    /// Takes out what the next connection is to be asked: the requests that still wait, and a
+    /// release this session host has not confirmed.
     fn take_held(&self) -> Held {
         let mut state = self.pending.state();
+        let unconfirmed = state.release.is_awaited().then_some(TurnRequest::Release);
         Held {
             size: state.outbox.take_size(),
-            turn: state.outbox.last_turn(),
+            turn: state.outbox.last_turn().or(unconfirmed),
         }
     }
 
@@ -499,22 +515,50 @@ impl Pending {
         // repair.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// The session host confirmed what it was asked to: ends the page's hold on `prompt`, unless
+    /// the page has asked for it again since.
+    fn confirmed(&self, prompt: &PagePrompt) {
+        let mut state = self.state();
+        if state.release.answered() {
+            // Under the lock, so that the writer cannot renew the hold in between.
+            prompt.release();
+        }
+    }
 }
 
 /// Writes what waits in the outbox to the session host, one message at a time, until it is
 /// closing and empty or the connection fails, which the reader notices. Where the page asks to
-/// hold the prompt, what it sent after that waits until it does.
-async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>, prompt: Arc<PagePrompt>) {
+/// hold the prompt, what it sent after that waits until it does. Where it gives the prompt back, a
+/// session host that `confirms` is asked to, and the reader ends the hold with the reply; nothing
+/// waits for that here.
+async fn write_host(
+    mut writer: OwnedWriteHalf,
+    pending: Arc<Pending>,
+    prompt: Arc<PagePrompt>,
+    confirms: bool,
+) {
     loop {
         // The request stays in the outbox while the turn is waited for, so that it is not lost
         // with the connection.
-        let holds_next = pending.state().outbox.holds_next();
+        let holds_next = {
+            let mut state = pending.state();
+            let holds_next = state.outbox.holds_next();
+            if holds_next {
+                state.release.withdraw();
+            }
+            holds_next
+        };
         if holds_next {
             prompt.hold().await;
         }
         let next = {
             let mut state = pending.state();
             match state.outbox.pop() {
+                Some(HostStep::Turn(TurnRequest::Release)) if confirms => {
+                    state.release.ask();
+                    Some(HostStep::Write(Message::ConfirmHandled))
+                }
                 Some(step) => Some(step),
                 None if state.closing => return,
                 None => None,
@@ -547,14 +591,23 @@ async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>, prompt: A
 }
 
 /// Why the reader stopped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 enum Departure {
     /// The program ended with this exit code.
     Exited(u8),
     /// The connection ended without telling why.
     Lost,
-    /// The page fell too far behind, and its queue was emptied.
-    Overflowed,
+    /// The page fell too far behind, and its queue was emptied. The connection still stands, and
+    /// this is its reading half.
+    Overflowed(OwnedReadHalf),
+}
+
+/// Waits, for at most `timeout`, until the session host has handled everything that was written to
+/// a connection whose writing half is closed: it closes the connection only then. So nothing sent
+/// on a later connection overtakes it.
+async fn until_handled(mut reader: OwnedReadHalf, timeout: Duration) {
+    let discarding = async { tokio::io::copy(&mut reader, &mut tokio::io::sink()).await };
+    let _ = tokio::time::timeout(timeout, discarding).await;
 }
 
 /// Joins on the connection the relay started with, or, when that fails, looks for the session
@@ -645,14 +698,22 @@ async fn join(
     protocol::write_message(&mut writer, &Message::Join)
         .await
         .map_err(|_| NotJoined::Failed)?;
+    let writer = HostWriter::spawn(writer, Arc::clone(&prompt), info.takes_deliveries);
+    let reader = read_host(reader, queue, Arc::clone(&writer.pending), prompt);
     Ok(Joined {
-        writer: HostWriter::spawn(writer, prompt),
-        reader: tokio::spawn(read_host(reader, queue)),
+        writer,
+        reader: tokio::spawn(reader),
     })
 }
 
-/// Queues what the session host sends for the page, without ever waiting for the page.
-async fn read_host(mut reader: OwnedReadHalf, queue: PageQueue) -> Departure {
+/// Queues what the session host sends for the page, without ever waiting for the page, and ends the
+/// page's hold on the prompt where the session host confirms a release.
+async fn read_host(
+    mut reader: OwnedReadHalf,
+    queue: PageQueue,
+    pending: Arc<Pending>,
+    prompt: Arc<PagePrompt>,
+) -> Departure {
     loop {
         let Ok(Some(message)) = protocol::read_message(&mut reader).await else {
             return Departure::Lost;
@@ -660,11 +721,12 @@ async fn read_host(mut reader: OwnedReadHalf, queue: PageQueue) -> Departure {
         match translate(message) {
             Some(Step::Show(item)) => match queue.push(item) {
                 Pushed::Queued => {}
-                Pushed::Overflowed => return Departure::Overflowed,
+                Pushed::Overflowed => return Departure::Overflowed(reader),
                 // The page is told the session ended already; nothing more is shown.
                 Pushed::Closed => return Departure::Lost,
             },
             Some(Step::Exit(exit_code)) => return Departure::Exited(exit_code),
+            Some(Step::Confirmed) => pending.confirmed(&prompt),
             None => {}
         }
     }
@@ -675,6 +737,8 @@ async fn read_host(mut reader: OwnedReadHalf, queue: PageQueue) -> Departure {
 enum Step {
     Show(Outgoing),
     Exit(u8),
+    /// What the page sent before it gave the prompt back is handled.
+    Confirmed,
 }
 
 fn translate(message: Message) -> Option<Step> {
@@ -684,6 +748,7 @@ fn translate(message: Message) -> Option<Step> {
         Message::Responder { responder } => Outgoing::Frame(ServerFrame::Responder { responder }),
         Message::Resync => Outgoing::Frame(ServerFrame::Reset),
         Message::Exit { exit_code } => return Some(Step::Exit(exit_code)),
+        Message::Handled => return Some(Step::Confirmed),
         _ => return None,
     };
     Some(Step::Show(item))
@@ -951,6 +1016,7 @@ mod tests {
             Message::TakeSize(Size { cols: 80, rows: 24 }),
             Message::ViewerSize(Size { cols: 80, rows: 24 }),
             Message::Detached { desktop_viewers: 1 },
+            Message::ConfirmHandled,
         ] {
             assert_eq!(translate(message), None);
         }
@@ -1073,7 +1139,17 @@ mod tests {
         program_pid: 5242,
     };
 
+    /// The session information of a session host that takes no deliveries and confirms nothing.
     fn session_info() -> Message {
+        described(false)
+    }
+
+    /// The session information of a session host that confirms what it handled.
+    fn confirming_session_info() -> Message {
+        described(true)
+    }
+
+    fn described(takes_deliveries: bool) -> Message {
         Message::SessionInfo(SessionInfo {
             name: "work".to_owned(),
             location: SessionLocation::Host,
@@ -1083,7 +1159,7 @@ mod tests {
             size: SIZE,
             viewers: Vec::new(),
             size_owner: None,
-            takes_deliveries: false,
+            takes_deliveries,
         })
     }
 
@@ -1196,7 +1272,7 @@ mod tests {
 
         let departure = timeout(SOON, joined.reader).await.unwrap().unwrap();
 
-        assert_eq!(departure, Departure::Exited(2));
+        assert!(matches!(departure, Departure::Exited(2)));
         assert_eq!(queued(&queue).await, Outgoing::Frame(ServerFrame::Reset));
         assert_eq!(queued(&queue).await, Outgoing::Bytes(b"bye".to_vec()));
     }
@@ -1209,7 +1285,7 @@ mod tests {
 
         let departure = timeout(SOON, joined.reader).await.unwrap().unwrap();
 
-        assert_eq!(departure, Departure::Lost);
+        assert!(matches!(departure, Departure::Lost));
     }
 
     #[tokio::test]
@@ -1221,7 +1297,7 @@ mod tests {
 
         let departure = timeout(SOON, joined.reader).await.unwrap().unwrap();
 
-        assert_eq!(departure, Departure::Overflowed);
+        assert!(matches!(departure, Departure::Overflowed(_)));
         queue.close();
         assert_eq!(timeout(SOON, queue.next()).await.unwrap(), None);
     }
@@ -1776,10 +1852,19 @@ mod tests {
     }
 
     async fn start(settings: Settings, page_capacity: usize) -> Running {
+        start_with(session_info(), settings, page_capacity).await
+    }
+
+    /// Like [`start`], with a session host that confirms what it handled.
+    async fn start_confirming() -> Running {
+        start_with(confirming_session_info(), Settings::default(), 4).await
+    }
+
+    async fn start_with(info: Message, settings: Settings, page_capacity: usize) -> Running {
         let (state, app) = app();
         let (page, page_handle) = StandInPage::new(page_capacity);
         let (connection, mut host) = connection();
-        send(&mut host, session_info()).await;
+        send(&mut host, info).await;
         let relay = spawn_relay(Arc::clone(&app), target(), settings, page, connection);
         assert_eq!(received(&mut host).await, Some(Message::Join));
         Running {
@@ -1850,7 +1935,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_page_holds_the_prompt_until_what_it_sent_before_the_release_is_written() {
+    async fn a_session_host_that_confirms_nothing_is_not_asked_and_the_prompt_is_given_back_at_once()
+     {
         let mut running = start(Settings::default(), 4).await;
         running.page.send(ws::Message::Text(HOLD.into())).await;
         running.page.send(input(b"path")).await;
@@ -1863,6 +1949,204 @@ mod tests {
         running.page.send(ws::Message::Text(RELEASE.into())).await;
 
         assert!(may_deliver(&running.app, SOON).await);
+        running.page.send(input(b"later")).await;
+        assert_eq!(
+            received(&mut running.host).await,
+            Some(Message::Input(b"later".to_vec()))
+        );
+    }
+
+    /// Lets the page hold the prompt, send input and give the prompt back, and takes all of it
+    /// from the session host's end, up to the request to confirm.
+    async fn hold_and_release(running: &mut Running) {
+        running.page.send(ws::Message::Text(HOLD.into())).await;
+        running.page.send(input(b"path")).await;
+        running.page.send(ws::Message::Text(RELEASE.into())).await;
+        assert_eq!(
+            received(&mut running.host).await,
+            Some(Message::Input(b"path".to_vec()))
+        );
+        assert_eq!(
+            received(&mut running.host).await,
+            Some(Message::ConfirmHandled)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_page_holds_the_prompt_until_what_it_sent_before_the_release_is_handled() {
+        let mut running = start_confirming().await;
+        hold_and_release(&mut running).await;
+        assert!(!may_deliver(&running.app, QUIET).await);
+
+        // What the page sends meanwhile goes on.
+        running.page.send(input(b"later")).await;
+        assert_eq!(
+            received(&mut running.host).await,
+            Some(Message::Input(b"later".to_vec()))
+        );
+        assert!(!may_deliver(&running.app, QUIET).await);
+        send(&mut running.host, Message::Handled).await;
+
+        assert!(may_deliver(&running.app, SOON).await);
+    }
+
+    #[tokio::test]
+    async fn a_reply_ends_no_hold_that_is_newer_than_its_release() {
+        let mut running = start_confirming().await;
+        hold_and_release(&mut running).await;
+        hold_and_release(&mut running).await;
+
+        send(&mut running.host, Message::Handled).await;
+        assert!(!may_deliver(&running.app, QUIET).await);
+
+        send(&mut running.host, Message::Handled).await;
+        assert!(may_deliver(&running.app, SOON).await);
+    }
+
+    #[tokio::test]
+    async fn a_reply_after_the_page_holds_the_prompt_again_leaves_the_hold() {
+        let mut running = start_confirming().await;
+        hold_and_release(&mut running).await;
+        running.page.send(ws::Message::Text(HOLD.into())).await;
+        running.page.send(input(b"again")).await;
+        assert_eq!(
+            received(&mut running.host).await,
+            Some(Message::Input(b"again".to_vec()))
+        );
+
+        send(&mut running.host, Message::Handled).await;
+
+        assert!(!may_deliver(&running.app, QUIET).await);
+    }
+
+    #[tokio::test]
+    async fn a_page_that_closes_before_the_reply_gives_the_prompt_back() {
+        let mut running = start_confirming().await;
+        hold_and_release(&mut running).await;
+        assert!(!may_deliver(&running.app, QUIET).await);
+
+        drop(running.page);
+
+        assert!(may_deliver(&running.app, SOON).await);
+        timeout(SOON, running.relay).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_release_without_a_reply_takes_effect_when_the_hold_reaches_its_limit() {
+        let turns = PromptTurns::default();
+        let name = target().name;
+        let page = Arc::new(turns.page(&name));
+        let (connection, mut session_host) = connection();
+        send(&mut session_host, confirming_session_info()).await;
+        let joined = join(connection, None, PageQueue::new(PAGE_QUEUE_BYTES), page)
+            .await
+            .unwrap();
+        joined.writer.pass_on(PageRequest::Turn(TurnRequest::Hold));
+        joined
+            .writer
+            .pass_on(PageRequest::Turn(TurnRequest::Release));
+        assert_eq!(received(&mut session_host).await, Some(Message::Join));
+        assert_eq!(
+            received(&mut session_host).await,
+            Some(Message::ConfirmHandled)
+        );
+        tokio::time::pause();
+        let asked = Instant::now();
+
+        let _turn = turns.deliver(&name).await;
+
+        let waited = asked.elapsed();
+        assert!(waited > Duration::from_secs(110), "{waited:?}");
+        assert!(waited <= Duration::from_secs(121), "{waited:?}");
+    }
+
+    /// Loses a connection whose session host has not confirmed the page's release, and gives the
+    /// prompts, the page's place at them and the relay's end.
+    async fn lost_before_the_reply(queue: &PageQueue) -> (PromptTurns, Arc<PagePrompt>, Host) {
+        let turns = PromptTurns::default();
+        let page = Arc::new(turns.page(&target().name));
+        let (connection, mut session_host) = connection();
+        send(&mut session_host, confirming_session_info()).await;
+        let joined = join(connection, None, queue.clone(), Arc::clone(&page))
+            .await
+            .unwrap();
+        joined.writer.pass_on(PageRequest::Turn(TurnRequest::Hold));
+        joined
+            .writer
+            .pass_on(PageRequest::Turn(TurnRequest::Release));
+        assert_eq!(received(&mut session_host).await, Some(Message::Join));
+        assert_eq!(
+            received(&mut session_host).await,
+            Some(Message::ConfirmHandled)
+        );
+        drop(session_host);
+        let mut host = Host::Joined(joined);
+        assert!(matches!(
+            timeout(SOON, host.changed()).await.unwrap(),
+            Change::Departed(Departure::Lost)
+        ));
+        (turns, page, host)
+    }
+
+    #[tokio::test]
+    async fn a_release_that_lost_its_connection_is_confirmed_on_the_next_one() {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (turns, page, mut host) = lost_before_the_reply(&queue).await;
+        let name = target().name;
+        let (connection, mut session_host) = connection();
+        host.join_again(join(connection, None, queue, page).map(Result::ok));
+        assert!(timeout(QUIET, turns.deliver(&name)).await.is_err());
+
+        send(&mut session_host, confirming_session_info()).await;
+        timeout(SOON, host.changed()).await.unwrap();
+
+        assert_eq!(received(&mut session_host).await, Some(Message::Join));
+        assert_eq!(
+            received(&mut session_host).await,
+            Some(Message::ConfirmHandled)
+        );
+        assert!(timeout(QUIET, turns.deliver(&name)).await.is_err());
+        send(&mut session_host, Message::Handled).await;
+        assert!(timeout(SOON, turns.deliver(&name)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_hold_asked_for_while_joining_again_outlives_the_release_that_lost_its_connection() {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (turns, page, mut host) = lost_before_the_reply(&queue).await;
+        let (connection, mut session_host) = connection();
+        host.join_again(join(connection, None, queue, page).map(Result::ok));
+
+        host.pass_on(PageRequest::Turn(TurnRequest::Hold));
+        send(&mut session_host, confirming_session_info()).await;
+        timeout(SOON, host.changed()).await.unwrap();
+
+        assert_eq!(received(&mut session_host).await, Some(Message::Join));
+        assert_nothing_received(&mut session_host).await;
+        let delivery = timeout(QUIET, turns.deliver(&target().name)).await;
+        assert!(delivery.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_connection_the_page_fell_behind_on_is_left_once_the_session_host_closes_it() {
+        let (ours, mut session_host) = UnixStream::pair().unwrap();
+        let (reader, writer) = ours.into_split();
+        drop(writer);
+        let mut leaving = tokio::spawn(until_handled(reader, SOON));
+        send(&mut session_host, Message::Output(vec![b'x'; 900])).await;
+        assert!(timeout(QUIET, &mut leaving).await.is_err());
+
+        drop(session_host);
+
+        timeout(QUIET, leaving).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_session_host_that_does_not_close_the_connection_is_joined_again_all_the_same() {
+        let (ours, _session_host) = UnixStream::pair().unwrap();
+        let (reader, _writer) = ours.into_split();
+
+        timeout(SOON, until_handled(reader, QUIET)).await.unwrap();
     }
 
     #[tokio::test]

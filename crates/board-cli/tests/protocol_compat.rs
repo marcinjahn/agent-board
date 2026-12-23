@@ -289,6 +289,25 @@ fn a_release_size_with_an_extra_field_gives_the_size_up() {
 }
 
 #[test]
+fn a_request_to_confirm_with_an_extra_field_is_answered() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let (_terminal, _launcher) = launch(
+        &sandbox,
+        "confirmed",
+        INPUT_RECORDER,
+        &[path_arg(reports.path())],
+    );
+    let mut client = client_as(&sandbox, "confirmed", "server");
+    client.write_frame(frame_type::JOIN, b"{}");
+
+    client.write_frame(frame_type::CONFIRM_HANDLED, br#"{"later":1}"#);
+
+    let reply = client.read_frame_of_type(frame_type::HANDLED);
+    assert_eq!(reply.payload, b"{}");
+}
+
+#[test]
 fn a_viewer_size_with_an_extra_field_sets_the_session_size() {
     let sandbox = Sandbox::new();
     let reports = report_dir();

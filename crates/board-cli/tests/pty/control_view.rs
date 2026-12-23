@@ -6,8 +6,9 @@
 //! for stay in the connection's buffers until then.
 
 use std::fmt;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read as _};
 use std::net::{Ipv4Addr, TcpStream};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -322,6 +323,25 @@ impl ControlView {
 
     pub fn resume_reading(&mut self) {
         self.reading = true;
+    }
+
+    /// Takes everything the server sends from now on off the connection and drops it, whatever the
+    /// test does meanwhile, as a page does that keeps up with a program that never stops printing.
+    /// The view can only send from then on.
+    pub fn discard_from_now_on(&mut self) {
+        self.reading = false;
+        let mut stream = self.socket.get_ref().try_clone().expect("a second handle");
+        thread::spawn(move || {
+            let mut buffer = vec![0; 64 * 1024];
+            loop {
+                match stream.read(&mut buffer) {
+                    Ok(0) => return,
+                    Ok(_) => {}
+                    Err(error) if error.kind() == ErrorKind::Interrupted || is_timeout(&error) => {}
+                    Err(_) => return,
+                }
+            }
+        });
     }
 
     fn send_json(&mut self, value: &Value) {

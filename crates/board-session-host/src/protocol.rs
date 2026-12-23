@@ -43,6 +43,8 @@ const DETACH: u16 = 17;
 const DETACHED: u16 = 18;
 const RELEASE_SIZE: u16 = 19;
 const DELIVER: u16 = 20;
+const CONFIRM_HANDLED: u16 = 21;
+const HANDLED: u16 = 22;
 
 /// What a peer is to the session host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,8 +160,9 @@ pub struct SessionInfo {
     pub viewers: Vec<ViewerInfo>,
     /// The id of the viewer whose terminal sets the session size.
     pub size_owner: Option<u64>,
-    /// Whether the session takes [`Message::Deliver`]. Left out when it does not, as by a session
-    /// host that does not know the message.
+    /// Whether the session takes [`Message::Deliver`], and its session host answers
+    /// [`Message::ConfirmHandled`]. Left out when it does not, as by a session host that does not
+    /// know the messages.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub takes_deliveries: bool,
 }
@@ -219,6 +222,13 @@ pub enum Message {
     Deliver {
         text: String,
     },
+    /// Asks for [`Message::Handled`]. Sent by the board server only, on a connection that has
+    /// joined.
+    ConfirmHandled,
+    /// Everything the receiving connection sent before its [`Message::ConfirmHandled`] is handled:
+    /// what any connection sends from now on reaches the program after it. Each request gets one
+    /// reply, in order.
+    Handled,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -469,6 +479,14 @@ fn decode(message_type: u16, payload: Vec<u8>) -> Result<Option<Message>, Protoc
         DELIVER => Message::Deliver {
             text: parse::<MessageBody>(message_type, &payload)?.text,
         },
+        CONFIRM_HANDLED => {
+            parse::<EmptyBody>(message_type, &payload)?;
+            Message::ConfirmHandled
+        }
+        HANDLED => {
+            parse::<EmptyBody>(message_type, &payload)?;
+            Message::Handled
+        }
         _ => return Ok(None),
     }))
 }
@@ -531,6 +549,8 @@ fn encode(message: &Message) -> Result<(u16, Vec<u8>), ProtocolError> {
             DELIVER,
             to_json(DELIVER, &MessageBody { text: text.clone() })?,
         ),
+        Message::ConfirmHandled => (CONFIRM_HANDLED, to_json(CONFIRM_HANDLED, &EmptyBody {})?),
+        Message::Handled => (HANDLED, to_json(HANDLED, &EmptyBody {})?),
     })
 }
 
@@ -639,6 +659,8 @@ mod tests {
             Message::Deliver {
                 text: "my answer\n\"yes\"".to_owned(),
             },
+            Message::ConfirmHandled,
+            Message::Handled,
         ];
         let (mut writer, mut reader) = duplex(64 * 1024);
 
@@ -717,6 +739,8 @@ mod tests {
                 },
                 frame(20, br#"{"text":"hi"}"#),
             ),
+            (Message::ConfirmHandled, frame(21, b"{}")),
+            (Message::Handled, frame(22, b"{}")),
         ];
 
         for (message, expected) in cases {

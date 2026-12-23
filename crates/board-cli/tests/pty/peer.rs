@@ -48,6 +48,8 @@ pub mod frame_type {
     pub const DETACH: u16 = 17;
     pub const DETACHED: u16 = 18;
     pub const RELEASE_SIZE: u16 = 19;
+    pub const CONFIRM_HANDLED: u16 = 21;
+    pub const HANDLED: u16 = 22;
 }
 
 /// How much of a long byte string a failure message shows: its end.

@@ -2,7 +2,7 @@
 //!
 //! The session pushes without ever waiting, so a viewer that reads slowly cannot hold the session
 //! up: when the queue would overflow it is emptied and reports it, and the session resynchronises
-//! that viewer alone.
+//! that viewer alone. Only replies, which no resynchronisation repeats, stay in an emptied queue.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -23,7 +23,8 @@ const SMALL_MESSAGE_COST: usize = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pushed {
     Queued,
-    /// The message did not fit: the queue was emptied and the message dropped with it.
+    /// The message did not fit: the queue was emptied and the message dropped with it, except for
+    /// replies.
     Overflowed,
     /// The queue no longer takes messages.
     Closed,
@@ -67,26 +68,34 @@ impl ViewerQueue {
     }
 
     /// Queues `message` unless it does not fit in the budget; then the queue is emptied instead
-    /// and the caller is expected to resynchronise the viewer.
+    /// and the caller is expected to resynchronise the viewer. A reply is queued even then, unless
+    /// replies alone fill the queue, which leaves no room for the resynchronisation either.
     pub(super) fn push(&self, message: Message) -> Pushed {
         let cost = cost(&message);
         let mut state = self.state();
         if state.closed {
             return Pushed::Closed;
         }
-        if cost > self.shared.budget - state.bytes {
-            state.clear();
-            return Pushed::Overflowed;
+        let fits = cost <= self.shared.budget - state.bytes;
+        if !fits {
+            state.keep_replies();
+            if !is_reply(&message) || cost > self.shared.budget - state.bytes {
+                return Pushed::Overflowed;
+            }
         }
         state.bytes += cost;
         state.messages.push_back(message);
         drop(state);
         self.shared.wake.notify_one();
-        Pushed::Queued
+        if fits {
+            Pushed::Queued
+        } else {
+            Pushed::Overflowed
+        }
     }
 
     /// Queues `messages` together, after what is queued; when they do not all fit there, in place
-    /// of it. Only messages that do not fit even in an empty queue overflow it: the queue is
+    /// of it. Only messages that do not fit even in an emptied queue overflow it: the queue is
     /// emptied and none is queued.
     pub(super) fn push_replacing(&self, messages: Vec<Message>) -> Pushed {
         let cost = messages.iter().map(cost).sum::<usize>();
@@ -95,8 +104,8 @@ impl ViewerQueue {
             return Pushed::Closed;
         }
         if cost > self.shared.budget - state.bytes {
-            state.clear();
-            if cost > self.shared.budget {
+            state.keep_replies();
+            if cost > self.shared.budget - state.bytes {
                 return Pushed::Overflowed;
             }
         }
@@ -165,6 +174,17 @@ impl State {
         self.messages.clear();
         self.bytes = 0;
     }
+
+    /// Drops everything a resynchronisation makes up for.
+    fn keep_replies(&mut self) {
+        self.messages.retain(is_reply);
+        self.bytes = self.messages.iter().map(cost).sum();
+    }
+}
+
+/// Whether the viewer waits for `message`, which tells it nothing of the session's state.
+fn is_reply(message: &Message) -> bool {
+    matches!(message, Message::Handled)
 }
 
 fn cost(message: &Message) -> usize {
@@ -439,6 +459,53 @@ mod tests {
             timeout(SOON, waiting).await.unwrap().unwrap(),
             Some(exit(5))
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_reply_stays_when_the_queue_overflows() {
+        let queue = ViewerQueue::with_budget(200);
+        queue.push(output(100));
+        queue.push(Message::Handled);
+
+        assert_eq!(queue.push(output(100)), Pushed::Overflowed);
+
+        assert_eq!(queue.len_bytes(), SMALL_MESSAGE_COST);
+        assert_eq!(queue.push_replacing(vec![output(136)]), Pushed::Queued);
+        assert_eq!(drain(&queue).await, [Message::Handled, output(136)]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_reply_that_overflows_the_queue_is_queued_in_the_emptied_one() {
+        let queue = ViewerQueue::with_budget(200);
+        queue.push(output(200));
+
+        assert_eq!(queue.push(Message::Handled), Pushed::Overflowed);
+
+        assert_eq!(queue.len_bytes(), SMALL_MESSAGE_COST);
+        assert_eq!(drain(&queue).await, [Message::Handled]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_reply_stays_when_messages_replace_the_backlog() {
+        let queue = ViewerQueue::with_budget(200);
+        queue.push(Message::Handled);
+        queue.push(output(100));
+
+        assert_eq!(queue.push_replacing(vec![output(130)]), Pushed::Queued);
+
+        assert_eq!(drain(&queue).await, [Message::Handled, output(130)]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn replies_that_nobody_reads_never_exceed_the_budget() {
+        let queue = ViewerQueue::with_budget(2 * SMALL_MESSAGE_COST);
+        queue.push(Message::Handled);
+        queue.push(Message::Handled);
+
+        assert_eq!(queue.push(Message::Handled), Pushed::Overflowed);
+
+        assert_eq!(queue.len_bytes(), 2 * SMALL_MESSAGE_COST);
+        assert_eq!(queue.push_replacing(vec![exit(1)]), Pushed::Overflowed);
     }
 
     async fn drain(queue: &ViewerQueue) -> Vec<Message> {

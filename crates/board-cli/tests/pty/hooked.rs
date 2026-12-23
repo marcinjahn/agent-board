@@ -191,7 +191,12 @@ impl<'a> HookedSession<'a> {
             PATIENCE,
             "the input to be typed",
         );
-        assert_eq!(&self.typed()[taken..], expected);
+        let typed = self.typed();
+        let typed = &typed[taken..];
+        assert!(
+            typed.starts_with(expected),
+            "{expected:?} was not typed next: {typed:?}"
+        );
         self.taken.set(taken + expected.len());
     }
 
@@ -264,6 +269,12 @@ impl<'a> HookedSession<'a> {
     pub fn start(&self) {
         self.fire(hook_sample("SessionStart--startup"));
         wait_until(|| self.has_lifeline(), PATIENCE, "the session's lifeline");
+    }
+
+    /// Makes the program print without pause until it ends.
+    pub fn print_without_pause(&self) {
+        self.tell("print");
+        self.terminal.wait_for(b"more output");
     }
 
     /// Ends the program, and returns once the launcher and the session's lifeline have ended.
@@ -413,15 +424,17 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
              stty raw -echo\n\
              {{ cat >>\"$dir/input\"; printf 'quit\\n' >&6; }} <&5 3>&- &\n\
              exec 5<&-\n\
+             printer=\n\
              printf '\\033[?2004h{READY}'\n\
              printf '%s\\000' \"$@\" >\"$dir/args.part\"\n\
              mv \"$dir/args.part\" \"$dir/args\"\n\
              while read -r who order <&6; do\n\
                case $who in\n\
+                 print) while printf 'more output\\r\\n'; do :; done 6>&- 3>&- & printer=$! ;;\n\
                  own) run_hooks \"$order\" ;;\n\
                  together) run_hooks_at_once \"$order\" ;;\n\
                  nested) \"$dir/nested/claude\" \"$order\" ;;\n\
-                 quit) exit 0 ;;\n\
+                 quit) [ -z \"$printer\" ] || kill \"$printer\"; exit 0 ;;\n\
                esac\n\
                printf '%s\\n' \"$order\" >>\"$dir/done\"\n\
              done\n"
