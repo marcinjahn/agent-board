@@ -96,6 +96,7 @@ fn board_with(session: &Value) -> Value {
             "programPid": std::process::id(),
             "location": "cage",
             "cwd": "/work",
+            "takesDeliveries": true,
         },
     })
 }
@@ -222,6 +223,30 @@ async fn the_excerpt_is_shown_until_the_next_prompt() {
 }
 
 #[tokio::test]
+async fn a_prompt_the_board_typed_changes_what_is_shown_as_any_other_does() {
+    let typed = json!({"marks": ["[[board:s-3]]"]});
+    for (before, stays_open) in [(asked(1), true), (prompted(1), true), (stopped(1), false)] {
+        let mut shown = Vec::new();
+        for more in [&json!({}), &typed] {
+            let board = harness();
+            take(&board, &before).await;
+            take(&board, &event("UserPromptSubmit", 2, more)).await;
+            let session = polled(&board).await;
+            shown.push(
+                ["derivedState", "mirroredItems", "excerpt"].map(|field| session[field].clone()),
+            );
+        }
+
+        assert_eq!(shown[0], shown[1], "{before}");
+        let [state, items, excerpt] = &shown[1];
+        assert_eq!(state["state"] == "blocked", stays_open, "{state}");
+        assert_eq!(items[0]["id"].is_string(), stays_open, "{items}");
+        assert!(items[0].get("ended").is_none(), "{items}");
+        assert!(excerpt.is_null(), "{excerpt}");
+    }
+}
+
+#[tokio::test]
 async fn dialogs_and_excerpt_are_in_the_board_poll_alone() {
     let board = harness();
     let before = polled(&board).await;
@@ -268,13 +293,19 @@ async fn nothing_can_be_handed_back_on_or_written_to_a_mirrored_item() {
 
     for item in [id.replace(':', "%3A"), id] {
         let path = format!("/api/sessions/s/items/{item}");
-        for reply in [
-            board
-                .post(&format!("{path}/user"), &json!({"done": true}))
-                .await,
+        let mut replies = vec![
             board.patch(&path, &json!({"status": "done"})).await,
             board.post(&format!("{path}/done"), &json!({})).await,
+        ];
+        for input in [
+            json!({"done": true}),
+            json!({"answer": ANSWER}),
+            json!({"close": true}),
+            json!({"sendAgain": true}),
         ] {
+            replies.push(board.post(&format!("{path}/user"), &input).await);
+        }
+        for reply in replies {
             assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.text());
         }
     }

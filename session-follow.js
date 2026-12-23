@@ -1,7 +1,7 @@
 /* The rule by which the page follows a session to its new sid: Claude Code gives a session a new sid
    after /clear or a resume, and the board reports the old sid's successor in `moved`. Also what
    happens to the terminal when the page replaces it, and where what the user does in a row on screen
-   goes, which never follows a session. */
+   goes, which never follows a session, and how long a press there holds a redraw back. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.SessionFollow = factory();
@@ -131,6 +131,25 @@
     return ids.length ? ids[0] : null;
   }
 
+  /* Whether the main mouse button is, after `event`, still pressed on the control its press began on.
+     A redraw waits for that: it could take the control off the page before the release, and the click
+     would be lost. `event` has the `type`, `button` and `buttons` of the browser's event, and whether
+     it is `onControl`. A press can end without a release the page is told of: the browser makes a drag
+     of it (`pointercancel`), the window loses the focus (`blur`), or the mouse comes back with the
+     button up. A touch holds nothing: its mouse events come at once, with the click. */
+  function pressed(before, event) {
+    switch (event.type) {
+      case "mousedown":
+        return event.button === 0 ? event.onControl : before;
+      case "mouseup":
+        return before && event.button !== 0;
+      case "mousemove":
+        return before && (event.buttons & 1) === 1;
+      default:
+        return false;
+    }
+  }
+
   return {
     MAX_STEPS: MAX_STEPS,
     WAIT_POLLS: WAIT_POLLS,
@@ -140,5 +159,6 @@
     itemKey: itemKey,
     itemPlace: itemPlace,
     focusAfter: focusAfter,
+    pressed: pressed,
   };
 });

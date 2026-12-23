@@ -8,6 +8,9 @@ const MirroredItems = require(
   path.join(__dirname, "..", "..", "mirrored-items.js"),
 );
 const { open, listed, lines, summary, searchText } = MirroredItems;
+const { answerDelivery, offersClose } = require(
+  path.join(__dirname, "..", "..", "item-rules.js"),
+);
 
 function item(kind, overrides) {
   return {
@@ -252,6 +255,46 @@ test("a malformed ending still ends the item", () => {
   const value = item("plan", { ended: "yes" });
   assert.deepStrictEqual(open({ mirroredItems: [value] }, false), []);
   assert.deepStrictEqual(lines(value).ending, ["Closed in the terminal"]);
+});
+
+test("no item has a delivery status or is closed or sent again from the page", () => {
+  const endings = [
+    undefined,
+    "answered",
+    "approved",
+    "dismissed",
+    "rejected",
+    "denied_or_dismissed",
+    "closed",
+  ];
+  const typedStates = [
+    undefined,
+    "sending",
+    "delivered",
+    "failed",
+    "unconfirmed",
+  ];
+  const typing = { live: true, unwatched: true, typedDelivery: true };
+  for (const kind of ["question", "plan", "permission"]) {
+    for (const how of endings) {
+      for (const typed of typedStates) {
+        const handedBack = {
+          typed,
+          status: how ? "done" : "open",
+          pending: true,
+          user: { answer: "Blue", done: true },
+        };
+        const value = how
+          ? ended(kind, how, handedBack)
+          : item(kind, handedBack);
+        const session = { ...typing, mirroredItems: [value] };
+        assert.deepStrictEqual(listed(session, false), [value]);
+        const said = `${kind} ${how} ${typed}`;
+        assert.strictEqual(answerDelivery(value, session), null, said);
+        assert.strictEqual(offersClose(value, null, true), false, said);
+      }
+    }
+  }
 });
 
 test("a summary is one line, of a question its first question", () => {

@@ -564,6 +564,58 @@ async fn the_state_of_the_session_does_not_matter() {
 }
 
 #[tokio::test]
+async fn a_dialog_or_an_ended_turn_neither_starts_a_delivery_nor_holds_one_up() {
+    let question = json!({"event": "PreToolUse", "tool": "AskUserQuestion", "callId": "c1"});
+    let mut answered_question = question.clone();
+    answered_question["event"] = json!("PostToolUse");
+    let cases = [
+        ("mirroredItems", vec![question.clone()]),
+        (
+            "mirroredItems",
+            vec![json!({"event": "PreToolUse", "tool": "ExitPlanMode", "callId": "c1"})],
+        ),
+        (
+            "mirroredItems",
+            vec![json!({"event": "PermissionRequest", "tool": "Bash"})],
+        ),
+        (
+            "mirroredItems",
+            vec![json!({"event": "PermissionRequest", "tool": "Bash", "agentId": "a1"})],
+        ),
+        ("mirroredItems", vec![question, answered_question]),
+        (
+            "excerpt",
+            vec![json!({"event": "Stop", "excerpt": "Done."})],
+        ),
+    ];
+    for (shown_as, events) in cases {
+        let desk = Desk::new();
+        let host = desk.host("work", Manner::Takes);
+        desk.board
+            .write_board("s", &linked("work", &json!({"pick": decision("Which?")})));
+        let _live = desk.live("s");
+        let start = jiff::Timestamp::now();
+        for (number, mut event) in (0..).zip(events) {
+            event["name"] = json!("work");
+            let at = start + jiff::SignedDuration::from_millis(number);
+            event["at"] = json!(board_core::time::format_millis(at));
+            let reply = desk.board.post("/api/sessions/s/events", &event).await;
+            assert_eq!(reply.json()["result"], "taken", "{event}");
+        }
+        let session = desk.board.get("/api/board").await.json()["sessions"][0].clone();
+        assert!(session.get(shown_as).is_some(), "{session}");
+        assert_eq!(session["typedDelivery"], true, "{session}");
+
+        tokio::time::sleep(QUIET).await;
+        assert_eq!(host.typed(), Vec::<String>::new(), "{session}");
+        assert_eq!(desk.told(), []);
+
+        desk.hand_back("s", "pick", &json!({"answer": "A"})).await;
+        until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
+    }
+}
+
+#[tokio::test]
 async fn several_inputs_are_typed_one_after_the_other_in_the_order_they_were_given() {
     let desk = Desk::new();
     let host = desk.host("work", Manner::ClosesWhenTold);

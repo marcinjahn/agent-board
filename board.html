@@ -1952,6 +1952,7 @@
       shownTabs: "",
       stripSid: null,
       renderDeferred: false,
+      pressed: false, // the mouse is pressed on a control, see SessionFollow.pressed()
       lastNotices: null,
       needed: null, // the window width the side-by-side layout needs
       wide: false, // the window is wide enough for the side-by-side layout
@@ -2728,11 +2729,32 @@
     }
 
     function requestRender() {
-      if (document.hidden || typingInApp()) {
+      if (document.hidden || typingInApp() || S.pressed) {
         S.renderDeferred = true;
         return;
       }
       render();
+    }
+
+    /* The timer lets the focus reach the next field, and the click that follows a release its
+       control, before the redraw. */
+    function drawDeferredSoon() {
+      setTimeout(function () {
+        if (S.renderDeferred) requestRender();
+      }, 0);
+    }
+
+    function followPress(e) {
+      var before = S.pressed;
+      S.pressed = SessionFollow.pressed(before, {
+        type: e.type,
+        button: e.button,
+        buttons: e.buttons,
+        onControl:
+          e.target instanceof Element &&
+          !!e.target.closest("button, a, input, textarea, select, label, summary"),
+      });
+      if (before && !S.pressed) drawDeferredSoon();
     }
 
     function rememberFocus() {
@@ -7128,11 +7150,12 @@
       render();
     });
 
-    document.addEventListener("focusout", function () {
-      setTimeout(function () {
-        if (S.renderDeferred) requestRender();
-      }, 0);
+    document.addEventListener("focusout", drawDeferredSoon);
+    ["mousedown", "mouseup", "mousemove", "pointercancel"].forEach(function (type) {
+      window.addEventListener(type, followPress, { capture: true, passive: true });
     });
+    /* Not captured: that would also bring the blur of every field. */
+    window.addEventListener("blur", followPress);
 
     window.addEventListener("hashchange", function () {
       if (S.phase !== "ready") return;

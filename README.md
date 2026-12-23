@@ -467,7 +467,7 @@ The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-
 under "Needs you", marked `•` instead of a number. While open they count like the items that need
 you: on the session's tab, on the "Decisions" button, in the needs-you count, on the badge and in the
 title. The session does not write them and they are not stored, so they are not in `sb show`. They
-have no answer field, no option button, no tick box, no id to copy and no command block.
+have none of the controls of the session's own items, and nothing is delivered for them.
 
 ### Answers from the page
 
@@ -2022,8 +2022,8 @@ holds only the session's name, the hook event's name and time and, where they ap
   call of a command in `SESSION_BOARD_PR_COMMANDS`, opened or found open;
 - of a submitted prompt, only the delivery marks in it.
 
-The rest of a prompt, the command or any other input of a call beyond what is listed here, the rest of a tool's
-output, the text of a plan and any other part of Claude's messages are never sent.
+The rest of a prompt, the command or any other input of a call beyond what is listed here, the rest
+of a tool's output, the text of a plan and any other part of Claude's messages are never sent.
 
 The questions, options, answers, the prompt's tool and description, the end of the message, the
 description and the subject are kept in the server's memory only, and so are the turn and the open

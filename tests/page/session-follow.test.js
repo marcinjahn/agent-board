@@ -421,3 +421,38 @@ test("the focus goes nowhere when what had it is gone", () => {
   assert.strictEqual(focused({}), null);
   assert.strictEqual(focused({}, { id: "", row: null, item: null }), null);
 });
+
+const PRESS = { type: "mousedown", button: 0, buttons: 1, onControl: true };
+
+function pressedAfter(...events) {
+  return events.reduce(SessionFollow.pressed, false);
+}
+
+test("a press on a control lasts until its button is released, wherever the mouse is", () => {
+  const away = { type: "mousemove", button: 0, buttons: 1, onControl: false };
+  const release = { type: "mouseup", button: 0, buttons: 0, onControl: false };
+  assert.strictEqual(pressedAfter(PRESS), true);
+  assert.strictEqual(pressedAfter(PRESS, away), true);
+  assert.strictEqual(pressedAfter(PRESS, away, release), false);
+});
+
+test("a press beside the controls or with another button holds nothing", () => {
+  assert.strictEqual(pressedAfter({ ...PRESS, onControl: false }), false);
+  assert.strictEqual(pressedAfter({ ...PRESS, button: 2, buttons: 2 }), false);
+});
+
+test("another button pressed and released meanwhile does not end the press", () => {
+  const second = { type: "mousedown", button: 2, buttons: 3, onControl: false };
+  const released = { type: "mouseup", button: 2, buttons: 1, onControl: true };
+  assert.strictEqual(pressedAfter(PRESS, second, released), true);
+});
+
+test("a press whose release the page is not told of still ends", () => {
+  for (const end of [
+    { type: "pointercancel", button: 0, buttons: 0, onControl: true },
+    { type: "blur", onControl: false },
+    { type: "mousemove", button: 0, buttons: 0, onControl: true },
+  ]) {
+    assert.strictEqual(pressedAfter(PRESS, end), false, end.type);
+  }
+});

@@ -53,13 +53,10 @@ program's one `--settings`.
 The facts of dialogs and ended turns are read in one place on each side: `SessionActivity::shown_at`
 in the server, `MirroredItems` and `SessionState.shown` on the page.
 
-Only reduced events leave the session: of the free text in a hook's input, `hook_event.rs` takes the
-description of a `Bash` or `Agent` call and the subject of a created task, each as one short line,
-the questions, options and answers of a question dialog, the end of the main session's last message
-when its turn ends with no background task running, of a `Bash` call's command and output only the
-address of a pull request it opened or found open, and of a submitted prompt only its delivery marks.
-Never add a prompt, a command, other tool input, other tool output or the text of a plan. Apart from the address, none of these is stored in a
-board file or logged: the server holds them in memory. The event log never holds the address.
+Only reduced events leave the session: the module doc of `hook_event.rs` lists all that is taken of
+the free text in a hook's input. Never add more of a prompt, a command, tool input or tool output, or
+the text of a plan. Of what is taken, only the address of a pull request is stored in a board file,
+and none of it is logged; the server holds the rest in memory at most.
 
 Lock order: the lock of the activities (`activity.rs`) is never held across an await and never takes
 the board-write lock, so it may be taken while the board-write lock is held, never the other way
@@ -87,6 +84,8 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   send failed.
 - A send is recorded before its first byte is written and is never retried, except when the user
   asks to send again.
+- A dialog or an ended turn neither starts a delivery nor holds one up, and a submitted prompt with
+  marks changes the derived state as any other prompt does.
 - Nothing about the session or its terminal is checked before typing. Only the board's own writes are
   ordered (`prompt_turns.rs`): an answer given while the page puts an image into the prompt is typed
   after that image's message. For that, `terminal/release.rs` lets a page's release count only once
@@ -317,11 +316,13 @@ package, no `npm install`); CI runs it in the `page` job.
   shows or uses is in its mark or among what is changed in place; `rowMark()` takes every field of
   the item except those `list-update.js` names as drawing nothing. Its handlers ask `itemAt()` or
   `placeOf()` when they are used, and never act on the item the row was built from, nor on `S.sid` or
-  `S.items`: while the user types the redraw waits, and another session may be selected by then.
+  `S.items`: while the user types, or presses a control with the mouse (`SessionFollow.pressed()`),
+  the redraw waits in `requestRender()`, and another session may be selected by then.
   Drafts, editing and writing are kept by `itemKey()`, the session and the item, and a draft goes
   only once its answer is saved.
   A mirrored item's row is keyed and marked the same way, but it is no item: `itemAt()` finds none
-  and it has none of an item's controls. Its button opens the Control view of the session the row was
+  and it has none of an item's controls and no delivery status: `answerDelivery()` and
+  `offersClose()` give none for its kinds. Its button opens the Control view of the session the row was
   drawn from (`openControlOf()`), and says so when that session is no longer on the board.
 - The browser's scroll anchoring stays on: nothing sets `overflow-anchor`, and an update sets no
   margin, padding, width, height or position on the lists' containers. `keepPlace()` runs a change
