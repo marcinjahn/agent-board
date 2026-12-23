@@ -1,19 +1,17 @@
 /* The page's rules for the initiative section: what its one line says, how the phases of a plan are
    grouped and counted, how a phase or a task is marked, which pull request item belongs to a phase,
-   which parts are unfolded, and the flat list of rows below the line.
+   and the flat list of rows below the line.
 
    A summary is the `initiative` field of a session, a plan the reply of
    `GET /api/sessions/<sid>/initiative`. Their texts come from files, so everything returned here is
    plain text, never markup. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports)
-    module.exports = factory(require("./item-rules.js"), require("./views.js"));
-  else root.InitiativeSection = factory(root.ItemRules, root.Views);
-})(this, function (ItemRules, Views) {
+    module.exports = factory(require("./item-rules.js"));
+  else root.InitiativeSection = factory(root.ItemRules);
+})(this, function (ItemRules) {
   "use strict";
 
-  /* The fold key of the section itself. A phase's and the completed group's are their rows' keys. */
-  var SECTION = "section";
   var COMPLETED = "completed";
 
   var SIGNS = {
@@ -326,10 +324,6 @@
     };
   }
 
-  function sectionOpen(chosen) {
-    return Views.folds(chosen).open(SECTION, false);
-  }
-
   function taskRows(phaseKey, tasks) {
     var keyPart = keyParts();
     var done = completedIds(tasks);
@@ -349,19 +343,13 @@
   }
 
   /* The rows below the section's line, in order, for an unfolded section: `plan` is null until it
-     has arrived, `chosen` the folds remembered for its slug, `items` the session's. A row holds all
-     it shows. A row that can be folded has `foldable`, `open` and `defaultOpen`, and its `key` is
-     its fold key. */
-  function rows(plan, chosen, items) {
+     has arrived, `folds` says what is unfolded (`folds.open(key, byDefault)`), `items` are the
+     session's. A row holds all it shows. A row that can be folded has `foldable`, `open` and
+     `defaultOpen`, and its `key` is its fold key. */
+  function rows(plan, folds, items) {
     if (!plan)
       return [{ key: "loading", kind: "loading", text: "Loading the plan" }];
-    if (!plan.phases.length) {
-      return plan.problem
-        ? []
-        : [{ key: "note", kind: "note", text: "No phases in the plan" }];
-    }
 
-    var folds = Views.folds(chosen);
     var keyPart = keyParts();
     var keys = new Map(
       plan.phases.map(function (phase) {
@@ -413,7 +401,6 @@
   }
 
   return {
-    SECTION: SECTION,
     isSummary: isSummary,
     isPlan: isPlan,
     lineOf: lineOf,
@@ -423,11 +410,6 @@
     phaseMark: phaseMark,
     taskMark: taskMark,
     prItem: prItem,
-    sectionOpen: sectionOpen,
-    readFolds: Views.readFolds,
-    foldsText: Views.foldsText,
-    chosenFolds: Views.chosenFolds,
-    toggled: Views.toggled,
     rows: rows,
   };
 });

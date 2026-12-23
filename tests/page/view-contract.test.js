@@ -82,6 +82,10 @@ function viewOf(module, session, detail, folds, where) {
     const rows = new Map();
     for (const row of model.rows) {
       assert.ok(row.key, `${where}: a row has no key`);
+      assert.ok(
+        !Object.values(Views.FRAME_KEYS).includes(row.key),
+        `${where}: the key '${row.key}' is the frame's`,
+      );
       assert.ok(!rows.has(row.key), `${where}: two rows have key '${row.key}'`);
       assert.strictEqual(
         typeof row.rowMark,
@@ -229,6 +233,17 @@ const BROKEN = [
       })),
     },
     /two rows have key 'a'/,
+  ],
+  [
+    "uses a key of the frame",
+    {
+      model: modelWith((model) => ({
+        ...model,
+        rows: [{ ...model.rows[0], key: Views.FRAME_KEYS.head }],
+      })),
+    },
+    /the key 'section' is the frame's/,
+    { ...goodSample, smallest: goodSample.session },
   ],
   [
     "cannot sum up the smallest session",

@@ -1,0 +1,155 @@
+{
+  "session": {
+    "id": "sample-session",
+    "title": "Made-up session",
+    "views": [
+      "initiative"
+    ],
+    "initiative": {
+      "slug": "made-up-plan",
+      "stamp": "7",
+      "total": 5,
+      "counts": {
+        "completed": 1,
+        "in_progress": 2,
+        "pending": 2
+      },
+      "current": {
+        "id": "2",
+        "title": "The Second Step",
+        "done": 1,
+        "total": 3,
+        "split": true
+      },
+      "currentCount": 2,
+      "problem": {
+        "reason": "The planning files could not be read.",
+        "since": "2026-01-01T10:00:00Z"
+      }
+    },
+    "items": [
+      {
+        "id": "pr-2",
+        "kind": "pr",
+        "status": "open",
+        "url": "https://github.com/example-org/example-repo/pull/2",
+        "prState": "ready",
+        "checks": "running"
+      }
+    ]
+  },
+  "detail": {
+    "slug": "made-up-plan",
+    "stamp": "7",
+    "problem": null,
+    "phases": [
+      {
+        "id": "1",
+        "title": "The First Step",
+        "status": "completed",
+        "blockedBy": [],
+        "upstreamGate": "none",
+        "branch": null,
+        "prUrl": "https://github.com/example-org/example-repo/pull/1",
+        "tasks": [
+          {
+            "id": "1",
+            "title": "Only Task",
+            "type": "implementation",
+            "model": "sonnet",
+            "status": "completed",
+            "blockedBy": [],
+            "outcome": null,
+            "decision": null
+          }
+        ],
+        "problem": null
+      },
+      {
+        "id": "2",
+        "title": "The Second Step",
+        "status": "in_progress",
+        "blockedBy": [],
+        "upstreamGate": "none",
+        "branch": null,
+        "prUrl": "https://github.com/example-org/example-repo/pull/2",
+        "tasks": [
+          {
+            "id": "1",
+            "title": "Build It",
+            "type": "implementation",
+            "model": "sonnet",
+            "status": "completed",
+            "blockedBy": [],
+            "outcome": null,
+            "decision": null
+          },
+          {
+            "id": "2",
+            "title": "Check It",
+            "type": "verification",
+            "model": "sonnet",
+            "status": "in_progress",
+            "blockedBy": [],
+            "outcome": "issues_found",
+            "decision": "approved"
+          },
+          {
+            "id": "3",
+            "title": "Describe It",
+            "type": "implementation",
+            "model": "sonnet",
+            "status": "pending",
+            "blockedBy": [
+              "2"
+            ],
+            "outcome": null,
+            "decision": null
+          }
+        ],
+        "problem": null
+      },
+      {
+        "id": "3",
+        "title": "The Third Step",
+        "status": "in_progress",
+        "blockedBy": [],
+        "upstreamGate": "none",
+        "branch": "third-step",
+        "prUrl": null,
+        "tasks": null,
+        "problem": null
+      },
+      {
+        "id": "4",
+        "title": "The Fourth Step",
+        "status": "pending",
+        "blockedBy": [
+          "2",
+          "3"
+        ],
+        "upstreamGate": "merged",
+        "branch": null,
+        "prUrl": null,
+        "tasks": null,
+        "problem": null
+      },
+      {
+        "id": "5",
+        "title": null,
+        "status": "pending",
+        "blockedBy": [],
+        "upstreamGate": "none",
+        "branch": null,
+        "prUrl": null,
+        "tasks": null,
+        "problem": "TASKS.json is not valid."
+      }
+    ]
+  },
+  "smallest": {
+    "id": "smallest-session",
+    "title": "Made-up session",
+    "items": []
+  }
+}

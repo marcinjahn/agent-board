@@ -1,6 +1,7 @@
 /* The page's rules for custom views, the named blocks of a session's Decisions view that only some
-   sessions have: which view modules there are and which of them a session draws, the mark of a
-   view's row, and which parts of a view are unfolded and what of that is remembered.
+   sessions have: which view modules there are and which of them a session draws, the rows of a view
+   in its frame, the mark of a row, and which parts of a view are unfolded and what of that is
+   remembered.
 
    A view module is a file of `views/`, which registers itself when the page loads it. */
 (function (root, factory) {
@@ -16,6 +17,14 @@
     draw: "function",
   };
   var REMEMBERED_SCOPES = 50;
+
+  /* The keys of the rows that the frame puts into every view, which no module may use. */
+  var FRAME_KEYS = { head: "section", empty: "empty" };
+  var ALL_OPEN = {
+    open: function () {
+      return true;
+    },
+  };
 
   var modules = [];
 
@@ -57,12 +66,68 @@
       .filter(Boolean);
   }
 
-  /* A row of a view's model holds exactly what is drawn of it, so all of it but the mark itself is
-     what the mark is made of. */
+  /* A row of a view's model holds exactly what is drawn of it, so the mark is made of all of it but
+     the mark itself and `defaultOpen`, which only says what folding the row is remembered as. */
   function rowMark(row) {
     var drawn = Object.assign({}, row);
     delete drawn.rowMark;
+    delete drawn.defaultOpen;
     return JSON.stringify(drawn);
+  }
+
+  function marked(row) {
+    row.rowMark = rowMark(row);
+    return row;
+  }
+
+  /* A view in its frame: its `rows` from top to bottom, the head first, and the `scope` its folds
+     are remembered under. Null where the view is not drawn: it does not know what the session holds,
+     or a search finds nothing in it. `shown` has the `session` with its items, the `detail` held (or
+     null), the view's `memory` of folds and the `terms` of the search. */
+  function framed(view, shown) {
+    var searching = shown.terms.length > 0;
+    if (searching && !view.search) return null;
+    var summary = view.summary(shown.session);
+    if (summary === null) return null;
+    var scope = view.foldScope ? view.foldScope(summary) : shown.session.id;
+    var unfolded = searching
+      ? ALL_OPEN
+      : folds(chosenFolds(shown.memory, scope));
+    var defaultOpen = !view.startsFolded;
+    var open = unfolded.open(FRAME_KEYS.head, defaultOpen);
+    var model = view.model(summary, shown.detail, unfolded);
+    var notes = (model.notes || []).map(noteOf);
+    var rows = open ? model.rows : [];
+    if (searching) {
+      rows = rows.filter(function (row) {
+        return view.search(row, shown.terms);
+      });
+      if (!rows.length) return null;
+    }
+    /* A note with a tone already says why there is nothing to show. */
+    if (open && !rows.length && !notes.some(hasTone))
+      rows = [marked({ key: FRAME_KEYS.empty, text: model.empty })];
+    var head = marked({
+      key: FRAME_KEYS.head,
+      foldable: true,
+      open: open,
+      defaultOpen: defaultOpen,
+      title: model.title,
+      count: model.count,
+      notes: notes,
+    });
+    return { scope: scope, rows: [head].concat(rows) };
+  }
+
+  /* A note is a text, or a text with a `tone` and the time it holds `since`. */
+  function noteOf(note) {
+    return typeof note === "string"
+      ? { text: note, tone: null, since: null }
+      : { text: note.text, tone: note.tone || null, since: note.since || null };
+  }
+
+  function hasTone(note) {
+    return note.tone !== null;
   }
 
   /* What was chosen against the default, else the default. */
@@ -132,15 +197,33 @@
     return others.slice(-REMEMBERED_SCOPES);
   }
 
+  /* The memory `stored`, which another tab may have written since, with `scope` as it is in
+     `memory`. */
+  function mergedFolds(stored, memory, scope) {
+    return stored
+      .filter(function (entry) {
+        return entry[0] !== scope;
+      })
+      .concat(
+        memory.filter(function (entry) {
+          return entry[0] === scope;
+        }),
+      )
+      .slice(-REMEMBERED_SCOPES);
+  }
+
   return {
     register: register,
     registered: registered,
     compose: compose,
+    FRAME_KEYS: FRAME_KEYS,
+    framed: framed,
     rowMark: rowMark,
     folds: folds,
     readFolds: readFolds,
     foldsText: foldsText,
     chosenFolds: chosenFolds,
     toggled: toggled,
+    mergedFolds: mergedFolds,
   };
 });

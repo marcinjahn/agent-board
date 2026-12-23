@@ -9,7 +9,6 @@ const section = require(
 );
 
 const {
-  SECTION,
   isSummary,
   isPlan,
   lineOf,
@@ -19,9 +18,11 @@ const {
   phaseMark,
   taskMark,
   prItem,
-  sectionOpen,
-  rows,
 } = section;
+
+const { folds } = require(path.join(__dirname, "..", "..", "views.js"));
+
+const rows = (plan, chosen, items) => section.rows(plan, folds(chosen), items);
 
 const URL = "https://github.com/example-owner/example-repo/pull/42";
 
@@ -341,9 +342,7 @@ test("a plan of one phase, and one that has not arrived or is empty", () => {
   assert.deepStrictEqual(rows(null, {}, []), [
     { key: "loading", kind: "loading", text: "Loading the plan" },
   ]);
-  assert.strictEqual(rows(plan(), {}, [])[0].kind, "note");
-  const failed = { ...plan(), problem: { reason: "Gone.", since: null } };
-  assert.deepStrictEqual(rows(failed, {}, []), []);
+  assert.deepStrictEqual(rows(plan(), {}, []), []);
 });
 
 test("a plan of 51 phases, none split", () => {
@@ -422,11 +421,6 @@ test("keys stay apart for repeated ids and ids with separators", () => {
     "phase/1%2Ftask%2Fa",
     "phase/__proto__",
   ]);
-});
-
-test("the section is folded until the user opens it", () => {
-  assert.strictEqual(sectionOpen({}), false);
-  assert.strictEqual(sectionOpen({ [SECTION]: true }), true);
 });
 
 test("a phase that completes while it was unfolded", () => {

@@ -107,10 +107,9 @@ directory to a session's new id. The stored path, `initiativeDir`, is in `SESSIO
 the board file and goes with it, so `board_server::cleanup` has nothing to decide about initiatives,
 and nothing ever deletes the planning files.
 
-On the page the initiative section is a part of the keyed lists whose rows are no items: they have no
-`item`, number or `data-item`, and the part shows no count, so code that walks the lists' parts and
-rows must not expect them. Their `data-session` names the session they were drawn from, and folding
-acts on that one. Its rules are in `initiative-section.js`.
+On the page the initiative section is the view module `views/initiative.js`, drawn by the view frame
+like every custom view. Its rules are in `initiative-section.js`; `board.html` has no code of its own
+for it.
 
 ## Custom views
 
@@ -124,6 +123,11 @@ to a session's new id as it does the initiative directory.
 The rows of a written view are items: a row of `deployments` is an item of kind `deploy`. The routes
 in `handlers/deployments.rs` (over `board_core::deployments`) and an item write store the same fields
 and share the step after a write, `board_core::item_write`, so there is no second path to keep alike.
+
+On the page the view frame in `board.html` draws every custom view as one part of the keyed lists and
+knows none by name: what a view shows is decided in its module alone. The rows of a read view are no
+items: they have no `item`, number or `data-item`, and the part shows no count, so code that walks the
+lists' parts and rows must not expect them.
 
 ## The live board
 
@@ -316,16 +320,22 @@ package, no `npm install`); CI runs it in the `page` job.
 - `initiative-section.js` (global `InitiativeSection`) holds the rules of the initiative section:
   which shapes of a session's `initiative` and of its plan the page knows, the section's line, the
   grouping, counting (the server's rule) and marks of phases and tasks, the `pr` item of a phase,
-  which of its parts are unfolded, and the flat list of rows below the line. It uses `ItemRules`
-  and `Views`, so it is loaded after `item-rules.js` and `views.js`, and the server sends it at
+  and the flat list of rows below the line. `views/initiative.js` draws from it. It uses
+  `ItemRules`, so it is loaded after `item-rules.js`, and the server sends it at
   `/initiative-section.js` with `no-store` through `fixed_page`. The plan's texts come from files,
   so they are inserted as text. A plan's pull request address may be `http`, which `safeUrl`
   refuses, so the row carries its own `href`.
 - `views.js` (global `Views`) holds the page's rules for custom views, the blocks of the Decisions
   view that only some sessions have: the registry of view modules, which of them a session draws
-  (`compose()`), the mark of a view's row (`rowMark()`) and the memory of folds. The page loads it
-  before every script that uses it, and the server sends it at `/views.js` with `no-store` through
-  `fixed_page`.
+  (`compose()`), the rows of a view with its head first, as they are now or in a search
+  (`framed()`), the mark of a view's row (`rowMark()`) and the memory of folds, also as several tabs
+  share it (`mergedFolds()`). The page loads it before every script that uses it, and the server
+  sends it at `/views.js` with `no-store` through `fixed_page`.
+- The view frame is the "custom views" block of `board.html`. It draws the head, asks for a module's
+  `detail`, keeps the folds, and hands `draw()` its `tools`, which are all a module may draw with.
+  A module's row without `itemId` is keyed `<sid>/view/<name>/<row key>` and rewritten in place; one
+  with `itemId` is that item's row, with the item's key and controls, drawn through
+  `tools.itemRow()`. The keys in `Views.FRAME_KEYS` are the frame's own.
 - A view module is `views/<name>.js`. It registers itself with `Views` when its `<script>` line in
   `board.html` loads it and exports its declaration to Node; it takes other page scripts as factory
   arguments and touches no global and no DOM of the page. The server serves every `.js` file that

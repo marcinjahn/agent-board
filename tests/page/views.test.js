@@ -8,12 +8,14 @@ const {
   register,
   registered,
   compose,
+  framed,
   rowMark,
   folds,
   readFolds,
   foldsText,
   chosenFolds,
   toggled,
+  mergedFolds,
 } = require(path.join(__dirname, "..", "..", "views.js"));
 
 function view(name, more = {}) {
@@ -85,11 +87,12 @@ test("a session without views has no modules", () => {
   }
 });
 
-test("a row's mark is of all its fields but the mark", () => {
+test("a row's mark is of all its fields but the mark and the default of its fold", () => {
   const row = { key: "a", title: "A", runs: [{ state: "queued" }] };
   const mark = rowMark(row);
 
   assert.strictEqual(rowMark({ ...row, rowMark: mark }), mark);
+  assert.strictEqual(rowMark({ ...row, defaultOpen: true }), mark);
   assert.notStrictEqual(rowMark({ ...row, title: "B" }), mark);
   assert.notStrictEqual(
     rowMark({ ...row, runs: [{ state: "running" }] }),
@@ -131,6 +134,127 @@ test("the 50 scopes used last are remembered", () => {
     completed: true,
   });
   assert.deepStrictEqual(readFolds(foldsText(memory)), memory);
+});
+
+test("folds another tab stored for other scopes are kept", () => {
+  const stored = [
+    ["theirs", { section: true }],
+    ["ours", { old: true }],
+  ];
+  const memory = [
+    ["theirs", { stale: true }],
+    ["ours", { section: true }],
+  ];
+
+  assert.deepStrictEqual(mergedFolds(stored, memory, "ours"), [
+    ["theirs", { section: true }],
+    ["ours", { section: true }],
+  ]);
+  assert.deepStrictEqual(mergedFolds(stored, [], "ours"), [
+    ["theirs", { section: true }],
+  ]);
+});
+
+/* A view that lists the session's words, one row each, below a row that folds them. */
+const listing = view("listing", {
+  summary: (session) => session.words || null,
+  model: (words, detail, unfolded) => {
+    const open = unfolded.open("group", false);
+    return {
+      title: "Words",
+      count: words.length,
+      empty: "No words",
+      rows: words.length
+        ? [{ key: "group", foldable: true, open, defaultOpen: false }].concat(
+            open ? words.map((word) => ({ key: `word/${word}`, word })) : [],
+          )
+        : [],
+    };
+  },
+  search: (row, terms) => terms.every((term) => (row.word || "").includes(term)),
+});
+
+function frameOf(module, more = {}) {
+  return framed(module, {
+    session: { id: "sid", words: ["one", "two"] },
+    detail: null,
+    memory: [],
+    terms: [],
+    ...more,
+  });
+}
+
+const rowKeys = (frame) => frame.rows.map((row) => row.key);
+
+test("a view's head is the first row of its frame", () => {
+  const frame = frameOf(listing);
+
+  assert.deepStrictEqual(rowKeys(frame), ["section", "group"]);
+  assert.strictEqual(frame.rows[0].title, "Words");
+  assert.strictEqual(frame.rows[0].count, 2);
+  assert.strictEqual(frame.rows[0].open, true);
+  assert.strictEqual(typeof frame.rows[0].rowMark, "string");
+});
+
+test("a view that does not know what the session holds has no frame", () => {
+  assert.strictEqual(frameOf(listing, { session: { id: "sid" } }), null);
+});
+
+test("a view that starts folded shows its head alone until it is opened", () => {
+  const folded = { ...listing, startsFolded: true };
+
+  assert.deepStrictEqual(rowKeys(frameOf(folded)), ["section"]);
+  const memory = toggled([], "sid", "section", false);
+  assert.deepStrictEqual(rowKeys(frameOf(folded, { memory })), [
+    "section",
+    "group",
+  ]);
+});
+
+test("folds are remembered under the view's scope, else the session", () => {
+  const scoped = { ...listing, foldScope: (words) => words[0] };
+  const memory = toggled([], "one", "group", false);
+
+  assert.strictEqual(frameOf(listing).scope, "sid");
+  assert.strictEqual(frameOf(listing, { memory }).rows.length, 2);
+  assert.strictEqual(frameOf(scoped, { memory }).scope, "one");
+  assert.strictEqual(frameOf(scoped, { memory }).rows.length, 4);
+});
+
+test("an open view without rows says so, unless a warning says why", () => {
+  const session = { id: "sid", words: [] };
+  const warned = {
+    ...listing,
+    model: (...args) => ({
+      ...listing.model(...args),
+      notes: ["plain", { text: "Gone.", tone: "warn" }],
+    }),
+  };
+
+  assert.strictEqual(frameOf(listing, { session }).rows[1].text, "No words");
+  const frame = frameOf(warned, { session });
+  assert.strictEqual(frame.rows.length, 1);
+  assert.deepStrictEqual(frame.rows[0].notes, [
+    { text: "plain", tone: null, since: null },
+    { text: "Gone.", tone: "warn", since: null },
+  ]);
+});
+
+test("a search opens every fold and shows the rows it finds", () => {
+  const memory = toggled([], "sid", "section", true);
+  const terms = ["tw"];
+
+  assert.deepStrictEqual(rowKeys(frameOf(listing, { memory, terms })), [
+    "section",
+    "word/two",
+  ]);
+  assert.strictEqual(frameOf(listing, { terms: ["three"] }), null);
+});
+
+test("a view without a search is hidden during one", () => {
+  const { search, ...plain } = listing;
+
+  assert.strictEqual(frameOf(plain, { terms: ["one"] }), null);
 });
 
 test("a stored value of an unknown shape is as none", () => {

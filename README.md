@@ -41,7 +41,10 @@ This repository is the `board` skill, and also the server and the tools that bui
   new image label is read from the terminal's screen, and the order in which images and a Send go into
   the prompt), served and loaded the same way.
 - `initiative-section.js`: the page's rules for the initiative section (its line, the grouping,
-  counting and marks of phases and tasks, the folds and the rows), served the same way.
+  counting and marks of phases and tasks, and the rows), served the same way.
+- `views.js`: the page's rules for custom views, the blocks of the Decisions view that only some
+  sessions have (which are drawn, their rows and their folds), served the same way.
+- `views/`: one file for each custom view, which says what the view shows and draws its rows.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
 - `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
   `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
