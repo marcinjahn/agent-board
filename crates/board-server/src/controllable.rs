@@ -199,6 +199,7 @@ mod tests {
                     program_pid: 42,
                     location: "host".to_owned(),
                     cwd: "/work".to_owned(),
+                    takes_deliveries: false,
                 });
             }
             self.store().save(sid, &board).unwrap();

@@ -5,7 +5,10 @@
 //! requested and ends at its first report, waking its session. The board keeps, for every input,
 //! how far it got as a [`Delivery`] filed under the input's key: `{ref, count, watcher,
 //! confirmed, at, outcome?, shown?}`. Input with another `ref` on the same item starts a fresh
-//! delivery. When a watcher asks, an input it has not confirmed is given to it as follows:
+//! delivery. An input may also reach the session as a typed message, which leaves its own fields
+//! there; see [`typed_delivery`](crate::typed_delivery). A watcher is never given an input that was
+//! sent so, and forgets a send that failed. When a watcher asks, an input the session has not
+//! confirmed is given to it as follows:
 //!
 //! 1. The input was reported to this same watcher, which asks again because it never got the
 //!    reply: it is given again, with `at` refreshed and `count` unchanged, as `delivered_again`.
@@ -34,7 +37,7 @@ use serde_json::{Number, Value};
 
 use crate::board::{
     Board, Delivery, Fields, Input, InputKind, Item, MAX_DELIVERIES, MalformedItem, NoSuchItem,
-    User, without,
+    TypedRecord, User, without,
 };
 use crate::events::{PendingEvent, PendingEvents};
 use crate::json::{is_truthy, python_repr};
@@ -58,11 +61,22 @@ pub struct Applied<T = ()> {
 }
 
 impl<T> Applied<T> {
-    const fn unchanged(value: T) -> Self {
+    pub(crate) const fn unchanged(value: T) -> Self {
         Self {
             value,
             changed: false,
             events: PendingEvents::new(),
+        }
+    }
+}
+
+impl Applied {
+    /// An operation that changed the board, which `event` tells of.
+    pub(crate) fn changed(event: PendingEvent) -> Self {
+        Self {
+            value: (),
+            changed: true,
+            events: event.into(),
         }
     }
 }
@@ -74,6 +88,8 @@ pub enum Seen {
     Watcher,
     /// `sb show` printed it.
     Show,
+    /// It was typed into the session as a message.
+    Typed,
 }
 
 impl Seen {
@@ -82,6 +98,7 @@ impl Seen {
         match self {
             Self::Watcher => "watcher",
             Self::Show => "show",
+            Self::Typed => "typed",
         }
     }
 }
@@ -105,6 +122,9 @@ impl<F: Borrow<Fields>> Delivery<F> {
         now: f64,
         redeliver_after: Duration,
     ) -> Option<Delivery> {
+        if self.typed() == Some(TypedRecord::Sent) {
+            return None;
+        }
         if self.count() != 0 && self.watcher() == Some(watcher) {
             let mut again = Delivery::new(self.fields().clone());
             again.set("at", now);
@@ -121,7 +141,8 @@ impl<F: Borrow<Fields>> Delivery<F> {
         {
             return None;
         }
-        let mut next = Delivery::new(without(delivered.fields(), &["outcome"]));
+        let mut next = delivered.untyped();
+        next.remove("outcome");
         next.set("count", delivered.count() + 1);
         next.set("watcher", watcher);
         next.set("at", now);
@@ -133,6 +154,8 @@ impl<F: Borrow<Fields>> Delivery<F> {
     pub fn how_seen(&self) -> Option<Seen> {
         if self.count() != 0 {
             Some(Seen::Watcher)
+        } else if self.typed() == Some(TypedRecord::Sent) {
+            Some(Seen::Typed)
         } else if self.shown() {
             Some(Seen::Show)
         } else {
@@ -148,14 +171,15 @@ impl<F: Borrow<Fields>> Delivery<F> {
     /// Whether the input may not have reached the session: no watcher and no `sb show` had it,
     /// or its only report went to a watcher that never said how it ended while the session has
     /// had no watcher for `remind_after` since, as when that watcher was killed with the reply
-    /// in hand. `unheard_for` tells how long that is, and is only asked when it matters.
+    /// in hand. `unheard_for` tells how long that is, and is only asked when it matters. An input
+    /// that was typed is not meant here: its item says what became of it.
     #[must_use]
     pub fn may_be_unseen(
         &self,
         remind_after: Duration,
         unheard_for: impl FnOnce() -> Duration,
     ) -> bool {
-        if self.shown() {
+        if self.shown() || self.typed().is_some() {
             return false;
         }
         if self.count() == 0 {
@@ -308,7 +332,7 @@ fn watching(board: &Board) -> usize {
     waiting_for_user + usize::from(board.session().accepts_deploy_requests())
 }
 
-fn reference(reference: Option<i64>) -> Value {
+pub(crate) fn reference(reference: Option<i64>) -> Value {
     reference.map_or(Value::Null, Value::from)
 }
 
@@ -559,39 +583,48 @@ pub fn settle_deliveries(board: &mut Board, watcher: &str, reason: EndReason) ->
 /// A write that ends the input confirms it: one that closes the item, or takes a deploy request
 /// out of `requested`. A write that leaves a hand-back in place, to say in a `note` why,
 /// confirms it only when the session can have seen it; otherwise the write is about something
-/// else, such as an answer the user has replaced since.
+/// else, such as an answer the user has replaced since. A message that was typed is no reason to
+/// take it as seen: the message may still wait behind other work, and its mark tells when it
+/// arrived.
 pub fn confirm(board: &mut Board, sid: &str, held: &Input, held_now: Option<&Input>) -> Applied {
     let delivered = board.delivery(held);
     if delivered.confirmed()
         || (held_now == Some(held)
-            && (held.kind == InputKind::Request || delivered.how_seen().is_none()))
+            && (held.kind == InputKind::Request || (delivered.count() == 0 && !delivered.shown())))
     {
         return Applied::unchanged(());
     }
+    let seen = delivered.how_seen();
+    Applied::changed(confirm_as_seen(board, sid, held, delivered, seen))
+}
+
+/// Files `delivered`, the delivery of `input`, as confirmed, and returns the event that tells of
+/// it.
+pub(crate) fn confirm_as_seen(
+    board: &mut Board,
+    sid: &str,
+    input: &Input,
+    delivered: Delivery,
+    seen: Option<Seen>,
+) -> PendingEvent {
     let mut confirmed = delivered;
     confirmed.set("confirmed", true);
     let event = PendingEvent::new(
         "confirmed",
         [
             ("session", sid.into()),
-            ("item", held.item.as_str().into()),
-            ("ref", reference(held.reference)),
-            ("input", held.kind.as_str().into()),
+            ("item", input.item.as_str().into()),
+            ("ref", reference(input.reference)),
+            ("input", input.kind.as_str().into()),
             ("deliveries", confirmed.count().into()),
             (
                 "seen",
-                confirmed
-                    .how_seen()
-                    .map_or(Value::Null, |seen| seen.as_str().into()),
+                seen.map_or(Value::Null, |seen| seen.as_str().into()),
             ),
         ],
     );
-    board.set_delivery(&held.key(), confirmed);
-    Applied {
-        value: (),
-        changed: true,
-        events: event.into(),
-    }
+    board.set_delivery(&input.key(), confirmed);
+    event
 }
 
 /// Stores what the user `given` back on an item, at `at`, the ISO time of the write, under `seq`,

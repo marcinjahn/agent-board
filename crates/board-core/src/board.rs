@@ -23,6 +23,7 @@ use serde_json::{Map, Value};
 
 use crate::json::is_truthy;
 use crate::pull_request::PullRequest;
+use crate::typed_delivery::TypedState;
 
 /// An open-ended JSON object whose keys keep the order they were stored in.
 pub type Fields = Map<String, Value>;
@@ -35,7 +36,7 @@ pub const UNNUMBERED: i64 = 0;
 pub const MAX_DELIVERIES: i64 = 3;
 
 /// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 18] = [
+pub const SESSION_DERIVED: [&str; 19] = [
     "id",
     "items",
     "needsYou",
@@ -48,6 +49,7 @@ pub const SESSION_DERIVED: [&str; 18] = [
     "controllable",
     "location",
     "cwd",
+    "typedDelivery",
     "ending",
     "displayedTitle",
     "derivedState",
@@ -63,7 +65,7 @@ const INITIATIVE_DIR: &str = "initiativeDir";
 pub const SESSION_PRIVATE: [&str; 1] = [INITIATIVE_DIR];
 
 /// Fields of an item the server derives, so a session may not write them.
-pub const ITEM_DERIVED: [&str; 11] = [
+pub const ITEM_DERIVED: [&str; 12] = [
     "id",
     "user",
     "updatedAt",
@@ -73,6 +75,7 @@ pub const ITEM_DERIVED: [&str; 11] = [
     "deliveries",
     "woken",
     "unconfirmed",
+    "typed",
     "automatic",
     "prStateRead",
 ];
@@ -428,6 +431,23 @@ impl Input {
     }
 }
 
+/// What a delivery keeps of the message its input was typed into the session as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypedRecord {
+    Sent,
+    Failed,
+}
+
+impl TypedRecord {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sent => "sent",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 impl Delivery {
     /// The delivery of an input that was never reported.
     #[must_use]
@@ -482,6 +502,21 @@ impl<F: Borrow<Fields>> Delivery<F> {
         self.fields().str_field("outcome")
     }
 
+    /// What became of the message the input was typed as, if it was typed.
+    #[must_use]
+    pub fn typed(&self) -> Option<TypedRecord> {
+        let stored = self.fields().str_field("typed")?;
+        [TypedRecord::Sent, TypedRecord::Failed]
+            .into_iter()
+            .find(|known| known.as_str() == stored)
+    }
+
+    /// When the input was typed last, in epoch seconds; 0 if it never was.
+    #[must_use]
+    pub fn typed_at(&self) -> f64 {
+        self.get("typedAt").and_then(Value::as_f64).unwrap_or(0.0)
+    }
+
     /// Whether the session was woken with the input: the watcher it was last reported to ended
     /// by reporting it.
     #[must_use]
@@ -529,6 +564,8 @@ pub struct Link {
     pub location: String,
     /// The working directory the controllable session reported.
     pub cwd: String,
+    /// Whether its session host types a delivery for the server.
+    pub takes_deliveries: bool,
 }
 
 impl Link {
@@ -541,6 +578,7 @@ impl Link {
                 .and_then(|pid| u32::try_from(pid).ok())?,
             location: fields.str_field("location")?.to_owned(),
             cwd: fields.str_field("cwd")?.to_owned(),
+            takes_deliveries: fields.get("takesDeliveries") == Some(&Value::Bool(true)),
         })
     }
 
@@ -550,6 +588,9 @@ impl Link {
         fields.insert("programPid".to_owned(), self.program_pid.into());
         fields.insert("location".to_owned(), self.location.into());
         fields.insert("cwd".to_owned(), self.cwd.into());
+        if self.takes_deliveries {
+            fields.insert("takesDeliveries".to_owned(), true.into());
+        }
         Value::Object(fields)
     }
 }
@@ -825,7 +866,8 @@ impl Board {
     }
 
     /// The item as the API shows it: its stored fields, its id and, while the session has not
-    /// confirmed the input it holds, how far that got. `None` if there is no such item.
+    /// confirmed the input it holds, how far that got, and how far the typed delivery of the input
+    /// got. `None` if there is no such item.
     ///
     /// `now` is in epoch seconds.
     ///
@@ -882,6 +924,9 @@ impl Board {
         if let Some(link) = link {
             view.insert("location".to_owned(), link.location.into());
             view.insert("cwd".to_owned(), link.cwd.into());
+            if link.takes_deliveries {
+                view.insert("typedDelivery".to_owned(), true.into());
+            }
         }
         view.insert(
             "items".to_owned(),
@@ -899,8 +944,9 @@ impl Board {
     ) -> Result<Fields, MalformedItem> {
         let mut view = item.fields().clone();
         view.insert("id".to_owned(), item_id.into());
-        if let Some(input) = item.held_input(item_id)? {
-            let delivery = self.delivery(&input);
+        let held = item.held_input(item_id)?;
+        if let Some(input) = &held {
+            let delivery = self.delivery(input);
             if !delivery.confirmed() {
                 view.insert("pending".to_owned(), true.into());
                 view.insert("deliveries".to_owned(), delivery.count().into());
@@ -911,7 +957,26 @@ impl Board {
                 );
             }
         }
+        // An item that holds no input any more, such as a closed one, still tells of a delivery
+        // that arrived.
+        let typed = self
+            .typed_state(item_id, item, now)
+            .filter(|state| held.is_some() || *state == TypedState::Delivered);
+        if let Some(state) = typed {
+            view.insert("typed".to_owned(), state.as_str().into());
+        }
         Ok(view)
+    }
+
+    /// How far the typed delivery of what the user handed back last on the item got, if that was
+    /// typed.
+    fn typed_state(&self, item_id: &str, item: &Item<&Fields>, now: f64) -> Option<TypedState> {
+        let handed_back = Input {
+            item: item_id.to_owned(),
+            kind: InputKind::HandBack,
+            reference: item.user()?.seq(),
+        };
+        self.delivery(&handed_back).typed_state(now)
     }
 
     // `from_value` and `insert_item` keep these two members objects, so they are always found.
@@ -1573,6 +1638,7 @@ mod tests {
             program_pid: 48211,
             location: "cage".into(),
             cwd: "/home/user/code/api".into(),
+            takes_deliveries: false,
         }
     }
 
@@ -1745,6 +1811,36 @@ mod tests {
         assert_eq!(view["controllable"], true);
         assert_eq!(view["location"], "cage");
         assert_eq!(view["cwd"], "/home/user/code/api");
+    }
+
+    #[test]
+    fn a_link_tells_whether_its_session_takes_deliveries() {
+        let link = Link {
+            takes_deliveries: true,
+            ..api_link()
+        };
+        let mut board = viewed_board();
+        board.set_link(&link);
+        assert_eq!(board.link(), Some(link));
+        assert_eq!(
+            serde_json::to_string(&board.get("link")).expect("serializes"),
+            r#"{"name":"api","programPid":48211,"location":"cage","cwd":"/home/user/code/api","takesDeliveries":true}"#
+        );
+        let view = board
+            .view("sid", idle(), 2000.0, REDELIVER_AFTER)
+            .expect("well-formed items");
+        assert_eq!(view["typedDelivery"], true);
+
+        for other in [json!("true"), json!(1), json!(null), json!(false)] {
+            let mut stored = board.clone();
+            let link = stored.0.get_mut("link").expect("linked");
+            link["takesDeliveries"] = other.clone();
+            assert_eq!(stored.link(), Some(api_link()), "{other}");
+            let view = stored
+                .view("sid", idle(), 2000.0, REDELIVER_AFTER)
+                .expect("well-formed items");
+            assert!(!view.contains_key("typedDelivery"), "{other}");
+        }
     }
 
     #[test]

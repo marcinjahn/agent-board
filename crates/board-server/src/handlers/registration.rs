@@ -99,6 +99,7 @@ pub(crate) async fn register(app: Arc<AppState>, sid: Id, body: &Fields) -> Resu
                         program_pid: info.program_pid,
                         location: info.location.to_string(),
                         cwd: registration.cwd,
+                        takes_deliveries: false,
                     },
                 )?;
                 // Under the board lock, so a poll never sees the old board gone without the move,
@@ -312,6 +313,7 @@ mod tests {
             program_pid: 5000,
             location: "host".to_owned(),
             cwd: "/work".to_owned(),
+            takes_deliveries: false,
         });
         board.set_seq(7);
         assert!(board.is_bare());

@@ -26,7 +26,8 @@ program's one `--settings`.
 - `board-core`: `session_event.rs` is the event as posted, which only ever gains fields;
   `derived_state.rs` holds the rules that turn a session's events into the derived state and "now",
   `pull_request.rs` the address of a pull request, `automatic_pr.rs` the `pr` items the server
-  makes from events, and `delivery_mark.rs` the mark a submitted prompt is searched for, all without
+  makes from events, `delivery_mark.rs` the mark a submitted prompt is searched for, and
+  `typed_delivery.rs` the rules of typing the user's input into the session as a message, all without
   I/O.
 - `board-cli`: `hook_set.rs` (the entries and the setting `SESSION_BOARD_HOOK_SET`),
   `claude_settings.rs` (merging with the user's `--settings`), `env_file.rs` (the board's environment

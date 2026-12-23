@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
+use crate::delivery::Seen;
 use crate::events::Event;
 use crate::json::to_compact_text;
 use crate::time::{self, InvalidTimestamp};
@@ -135,7 +136,8 @@ fn distribution(mut values: Vec<f64>) -> Value {
 }
 
 /// How long the user's input of one kind took from reaching the server to reaching a watcher, and
-/// from there to being confirmed by the session.
+/// from there to being confirmed by the session. Input that was typed into the session instead is
+/// counted under `typed`, which is there only when there is any.
 fn delivery_stats(
     entries: &[Entry],
     origin: &str,
@@ -145,6 +147,7 @@ fn delivery_stats(
     let mut arrived: HashMap<InputKey, &str> = HashMap::new();
     let mut deliveries: HashMap<InputKey, Vec<&str>> = HashMap::new();
     let mut confirmed: HashMap<InputKey, &str> = HashMap::new();
+    let mut typed: HashSet<InputKey> = HashSet::new();
     for entry in entries {
         if entry.name == origin
             && entry
@@ -156,8 +159,17 @@ fn delivery_stats(
             deliveries.entry(entry.input()).or_default().push(entry.at);
         } else if entry.name == "confirmed" && entry.text("input") == Some(input_kind) {
             confirmed.entry(entry.input()).or_insert(entry.at);
+            // Also input whose sending seemed to fail.
+            if entry.text("seen") == Some(Seen::Typed.as_str()) {
+                typed.insert(entry.input());
+            }
+        } else if entry.name == "typed_sent" {
+            typed.insert(entry.input());
+        } else if matches!(entry.name, "typed_failed" | "sent_again") {
+            typed.remove(&entry.input());
         }
     }
+    typed.retain(|key| arrived.contains_key(key) && !deliveries.contains_key(key));
 
     let first_delivery = |key: &InputKey| deliveries.get(key).and_then(|at| at.first().copied());
     let mut latencies = Vec::new();
@@ -187,7 +199,7 @@ fn delivery_stats(
     stats.insert("delivered".to_owned(), latencies.len().into());
     stats.insert(
         "notDelivered".to_owned(),
-        (arrived.len() - latencies.len()).into(),
+        (arrived.len() - latencies.len() - typed.len()).into(),
     );
     stats.insert(
         "deliveredMoreThanOnce".to_owned(),
@@ -207,6 +219,20 @@ fn delivery_stats(
         "confirmationLatencySeconds".to_owned(),
         distribution(confirmation_latencies),
     );
+    if !typed.is_empty() {
+        let confirmed = typed
+            .iter()
+            .filter(|key| confirmed.contains_key(*key))
+            .count();
+        stats.insert(
+            "typed".to_owned(),
+            json!({
+                "count": typed.len(),
+                "confirmed": confirmed,
+                "unconfirmed": typed.len() - confirmed,
+            }),
+        );
+    }
     Ok(stats)
 }
 
@@ -340,6 +366,67 @@ mod tests {
             text_of(Some("nobody")),
             r#"{"since": null, "handBacks": {"count": 0, "delivered": 0, "notDelivered": 0, "deliveredMoreThanOnce": 0, "latencySeconds": null, "confirmed": 0, "unconfirmed": 0, "confirmationLatencySeconds": null}, "deployRequests": {"count": 0, "delivered": 0, "notDelivered": 0, "deliveredMoreThanOnce": 0, "latencySeconds": null, "confirmed": 0, "unconfirmed": 0, "confirmationLatencySeconds": null, "outcomes": {}}, "watchers": {"started": 0, "endReasons": {}, "noEndRecorded": 0, "errors": {}, "signals": {}}}"#
         );
+    }
+
+    #[test]
+    fn typed_input_is_counted_apart_from_what_watchers_were_given() {
+        let log = [
+            ("handed_back", 1, json!({})),
+            ("typed_sent", 1, json!({})),
+            (
+                "confirmed",
+                1,
+                json!({"input": "hand_back", "deliveries": 0, "seen": "typed"}),
+            ),
+            ("handed_back", 2, json!({})),
+            ("typed_sent", 2, json!({})),
+            // The mark came back although the sending seemed to fail.
+            ("handed_back", 3, json!({})),
+            ("typed_sent", 3, json!({})),
+            ("typed_failed", 3, json!({})),
+            (
+                "confirmed",
+                3,
+                json!({"input": "hand_back", "deliveries": 0, "seen": "typed"}),
+            ),
+            // A watcher took over from a failed send.
+            ("handed_back", 4, json!({})),
+            ("typed_sent", 4, json!({})),
+            ("typed_failed", 4, json!({})),
+            ("delivered", 4, json!({"input": "hand_back"})),
+            // Nothing reached the session.
+            ("handed_back", 5, json!({})),
+            ("typed_sent", 5, json!({})),
+            ("sent_again", 5, json!({})),
+            ("typed_sent", 5, json!({})),
+            ("typed_failed", 5, json!({})),
+            ("closed_by_user", 6, json!({})),
+        ];
+        let events: Vec<Event> = log
+            .into_iter()
+            .map(|(name, reference, more)| {
+                let mut event = json!({
+                    "at": "2025-12-15T07:00:00.000Z", "event": name,
+                    "session": "s1", "item": "a", "ref": reference,
+                });
+                let event = event.as_object_mut().expect("an object");
+                event.extend(more.as_object().expect("an object").clone());
+                event.clone()
+            })
+            .collect();
+
+        let stats = report(&events, None).expect("valid timestamps");
+
+        assert_eq!(
+            stats["handBacks"],
+            json!({
+                "count": 5, "delivered": 1, "notDelivered": 1, "deliveredMoreThanOnce": 0,
+                "latencySeconds": {"p50": 0.0, "p90": 0.0, "max": 0.0},
+                "confirmed": 2, "unconfirmed": 1, "confirmationLatencySeconds": null,
+                "typed": {"count": 3, "confirmed": 2, "unconfirmed": 1},
+            })
+        );
+        assert!(stats["deployRequests"].get("typed").is_none());
     }
 
     #[test]

@@ -1,0 +1,974 @@
+//! Typed delivery: handing an input to its session as a message its session host types, for a
+//! session whose [`Link`](crate::board::Link) says it takes deliveries.
+//!
+//! What is kept of it stands in the input's [`Delivery`], next to what the watchers did:
+//! `{ref, count, watcher, confirmed, ..., typed?, typedAt?}`. `typed` is `sent` or `failed`, and
+//! `typedAt` when it was sent, in epoch seconds. `count` stays 0, since no watcher had the input.
+//!
+//! 1. Due is a hand-back that is unconfirmed, that no watcher was given and that was not typed.
+//!    Deploy requests are never typed. An input goes this way only while no watcher listens,
+//!    which the caller checks.
+//! 2. A send is recorded before its first byte is written, so that nothing is typed twice,
+//!    whatever stops in between. One that then fails is recorded as failed. Neither is sent again
+//!    unless the user asks for it.
+//! 3. The message ends in the input's [delivery mark](crate::delivery_mark). A prompt that holds
+//!    the mark confirms the input, however late and even if the send seemed to fail, and closes
+//!    the item. The mark of an input the item no longer holds does nothing.
+//! 4. A watcher is never given an input that was sent. It may be given one whose send failed,
+//!    which forgets the send.
+//!
+//! The operations follow the conventions of [`delivery`](crate::delivery): the caller holds the
+//! board-write lock, saves a changed board and only then records the events, and passes the time.
+
+use std::borrow::Borrow;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::board::{
+    Board, Delivery, Fields, Input, InputKind, MalformedItem, NoSuchItem, TypedRecord, without,
+};
+use crate::delivery::{Applied, Seen, confirm_as_seen, reference};
+use crate::delivery_mark::mark;
+use crate::events::PendingEvent;
+use crate::json::to_compact_text;
+
+/// How long a message may be on its way before it stands as unconfirmed.
+pub const CONFIRMED_WITHIN: Duration = Duration::from_secs(30);
+
+const CLOSED_BY_USER: &str = "closed by the user";
+
+/// The fields of a delivery that tell of its typed message.
+const RECORD: [&str; 2] = ["typed", "typedAt"];
+
+/// How far the typed delivery of an input got, as the API shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypedState {
+    Sending,
+    Delivered,
+    Failed,
+    /// Sent, and not confirmed within [`CONFIRMED_WITHIN`].
+    Unconfirmed,
+}
+
+impl TypedState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sending => "sending",
+            Self::Delivered => "delivered",
+            Self::Failed => "failed",
+            Self::Unconfirmed => "unconfirmed",
+        }
+    }
+}
+
+impl<F: Borrow<Fields>> Delivery<F> {
+    /// How far the input's typed delivery got at `now`, in epoch seconds, or `None` if it was
+    /// not typed.
+    #[must_use]
+    pub fn typed_state(&self, now: f64) -> Option<TypedState> {
+        let typed = self.typed()?;
+        Some(if self.confirmed() {
+            TypedState::Delivered
+        } else if typed == TypedRecord::Failed {
+            TypedState::Failed
+        } else if now - self.typed_at() < CONFIRMED_WITHIN.as_secs_f64() {
+            TypedState::Sending
+        } else {
+            TypedState::Unconfirmed
+        })
+    }
+
+    /// The delivery as if the input had not been typed.
+    #[must_use]
+    pub(crate) fn untyped(&self) -> Delivery {
+        Delivery::new(without(self.fields(), &RECORD))
+    }
+}
+
+/// The inputs due for typed delivery, in the order the user handed them back. None are while the
+/// session takes no deliveries.
+///
+/// # Errors
+///
+/// Returns [`MalformedItem`] when the input of an item cannot be told.
+pub fn due(board: &Board) -> Result<Vec<Input>, MalformedItem> {
+    if !board.link().is_some_and(|link| link.takes_deliveries) {
+        return Ok(Vec::new());
+    }
+    let mut due: Vec<Input> = board
+        .pending_inputs()?
+        .into_iter()
+        .filter(|(input, delivery)| {
+            input.kind == InputKind::HandBack
+                // Without a number the input has no mark that could confirm it.
+                && input.reference.is_some()
+                && delivery.count() == 0
+                && delivery.typed().is_none()
+        })
+        .map(|(input, _)| input)
+        .collect();
+    due.sort_by_key(|input| input.reference);
+    Ok(due)
+}
+
+/// The message that gives the session `sid` a hand-back its item holds, with the input's mark at
+/// the end. `None` for any other input.
+///
+/// # Errors
+///
+/// Returns [`MalformedItem`] when the input of the item cannot be told.
+pub fn message(board: &Board, sid: &str, input: &Input) -> Result<Option<String>, MalformedItem> {
+    let Some(item) = board.item(&input.item) else {
+        return Ok(None);
+    };
+    if input.kind != InputKind::HandBack || item.held_input(&input.item)?.as_ref() != Some(input) {
+        return Ok(None);
+    }
+    let (Some(user), Some(reference)) = (item.user(), input.reference) else {
+        return Ok(None);
+    };
+    let title = item
+        .title()
+        .map(one_line)
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| input.item.clone());
+    let text = if item.kind() == Some("decision") {
+        let answer = user.get("answer").map_or_default(typed_text);
+        format!("Board: my answer to \"{title}\": {answer}")
+    } else if user.get("by").and_then(Value::as_str) == Some("agent") {
+        let note = user.get("note").map_or_default(typed_text);
+        if note.trim().is_empty() {
+            format!("Board: an agent marked \"{title}\" as done.")
+        } else {
+            format!("Board: an agent marked \"{title}\" as done: {note}")
+        }
+    } else {
+        format!("Board: I have done \"{title}\".")
+    };
+    Ok(Some(format!("{text} {}", mark(sid, reference))))
+}
+
+/// The text of a value without the control characters that would end the paste it is typed as or
+/// act on the terminal.
+fn typed_text(value: &Value) -> String {
+    let text = value
+        .as_str()
+        .map_or_else(|| to_compact_text(value), str::to_owned);
+    text.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+
+fn one_line(text: &str) -> String {
+    let printable: String = text
+        .chars()
+        .filter(|c| !c.is_control() || c.is_whitespace())
+        .collect();
+    printable.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Records that `input` is sent at `now`, in epoch seconds, as `typed_sent`. The board is
+/// unchanged, and nothing may be sent, when the input is not [`due`] any more.
+///
+/// # Errors
+///
+/// Returns [`MalformedItem`] when the input of an item cannot be told.
+pub fn record_sent(
+    board: &mut Board,
+    sid: &str,
+    input: &Input,
+    now: f64,
+) -> Result<Applied, MalformedItem> {
+    if !due(board)?.contains(input) {
+        return Ok(Applied::unchanged(()));
+    }
+    let mut sent = board.delivery(input);
+    sent.set("typed", TypedRecord::Sent.as_str());
+    sent.set("typedAt", now);
+    board.set_delivery(&input.key(), sent);
+    Ok(Applied::changed(event("typed_sent", sid, input)))
+}
+
+/// Records that sending `input` failed, as `typed_failed`. The board is unchanged unless the
+/// input stands as sent and unconfirmed: its mark may have come back all the same.
+pub fn record_failed(board: &mut Board, sid: &str, input: &Input) -> Applied {
+    let mut failed = board.delivery(input);
+    if failed.typed() != Some(TypedRecord::Sent) || failed.confirmed() {
+        return Applied::unchanged(());
+    }
+    failed.set("typed", TypedRecord::Failed.as_str());
+    board.set_delivery(&input.key(), failed);
+    Applied::changed(event("typed_failed", sid, input))
+}
+
+/// Confirms the typed inputs whose mark is among `marks`, which a prompt of the session `sid`
+/// held, and closes their items. `at` is the ISO time of the write and `seq` the number
+/// `Store::touch` gave it. Each is recorded as `confirmed`.
+///
+/// # Errors
+///
+/// Returns [`MalformedItem`] when the input of an item cannot be told; the board is unchanged.
+pub fn confirm_by_marks(
+    board: &mut Board,
+    sid: &str,
+    marks: &[String],
+    at: &str,
+    seq: i64,
+) -> Result<Applied, MalformedItem> {
+    let marked: Vec<(Input, Delivery)> = board
+        .pending_inputs()?
+        .into_iter()
+        .filter(|(input, delivery)| {
+            delivery.typed().is_some()
+                && input
+                    .reference
+                    .is_some_and(|reference| marks.contains(&mark(sid, reference)))
+        })
+        .collect();
+    let mut applied = Applied::unchanged(());
+    for (input, delivery) in marked {
+        close(board, &input.item, at, seq);
+        applied.events.push(confirm_as_seen(
+            board,
+            sid,
+            &input,
+            delivery,
+            Some(Seen::Typed),
+        ));
+        applied.changed = true;
+    }
+    Ok(applied)
+}
+
+/// Marks an item done, if the board holds it.
+fn close(board: &mut Board, item_id: &str, at: &str, seq: i64) {
+    if let Some(mut item) = board.item_mut(item_id) {
+        item.set_status("done");
+        item.set("resolvedAt", at);
+        item.set_updated_at(at);
+        item.set_seq(seq);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CloseError {
+    #[error(transparent)]
+    NoSuchItem(#[from] NoSuchItem),
+    #[error("item {0} is no open decision, so it cannot be closed")]
+    NoOpenDecision(String),
+}
+
+/// Closes a decision for the user, who gives no answer: its session is told nothing. `at` is the
+/// ISO time of the write and `seq` the number `Store::touch` gave it. It is recorded as
+/// `closed_by_user`, with the `ref` of the answer the decision held, if any.
+///
+/// # Errors
+///
+/// Returns [`CloseError`] unless the board holds the item and it is an open decision.
+pub fn close_decision(
+    board: &mut Board,
+    sid: &str,
+    item_id: &str,
+    at: &str,
+    seq: i64,
+) -> Result<Applied, CloseError> {
+    let item = board
+        .item(item_id)
+        .ok_or_else(|| NoSuchItem(item_id.to_owned()))?;
+    if item.kind() != Some("decision") || !item.is_open() {
+        return Err(CloseError::NoOpenDecision(item_id.to_owned()));
+    }
+    let input = Input {
+        item: item_id.to_owned(),
+        kind: InputKind::HandBack,
+        reference: item.user().and_then(|user| user.seq()),
+    };
+    close(board, item_id, at, seq);
+    if let Some(mut item) = board.item_mut(item_id) {
+        item.set("note", CLOSED_BY_USER);
+    }
+    Ok(Applied::changed(event("closed_by_user", sid, &input)))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SendAgainError {
+    #[error(transparent)]
+    NoSuchItem(#[from] NoSuchItem),
+    #[error(transparent)]
+    Malformed(#[from] MalformedItem),
+    #[error("item {0} has no failed or unconfirmed message to send again")]
+    NothingToSendAgain(String),
+}
+
+/// Forgets that the input of an item was typed, so that it is due again under the same `ref`.
+/// `now` is in epoch seconds. It is recorded as `sent_again`.
+///
+/// # Errors
+///
+/// Returns [`SendAgainError`] unless the message with the item's input failed or is unconfirmed
+/// at `now`.
+pub fn send_again(
+    board: &mut Board,
+    sid: &str,
+    item_id: &str,
+    now: f64,
+) -> Result<Applied, SendAgainError> {
+    let input = board
+        .item(item_id)
+        .ok_or_else(|| NoSuchItem(item_id.to_owned()))?
+        .held_input(item_id)?
+        .ok_or_else(|| SendAgainError::NothingToSendAgain(item_id.to_owned()))?;
+    let delivery = board.delivery(&input);
+    if !matches!(
+        delivery.typed_state(now),
+        Some(TypedState::Failed | TypedState::Unconfirmed)
+    ) {
+        return Err(SendAgainError::NothingToSendAgain(item_id.to_owned()));
+    }
+    board.set_delivery(&input.key(), delivery.untyped());
+    Ok(Applied::changed(event("sent_again", sid, &input)))
+}
+
+fn event(name: &'static str, sid: &str, input: &Input) -> PendingEvent {
+    PendingEvent::new(
+        name,
+        [
+            ("session", sid.into()),
+            ("item", input.item.as_str().into()),
+            ("ref", reference(input.reference)),
+        ],
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::board::Link;
+    use crate::delivery::{confirm, hand_back, next_redelivery, report};
+    use crate::delivery_mark::find;
+
+    const SID: &str = "7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f";
+    const NOW: f64 = 1000.0;
+    const STAMP: &str = "2026-12-15T10:05:00Z";
+    const SEQ: i64 = 20;
+    const REDELIVER_AFTER: Duration = Duration::from_secs(300);
+
+    fn object(value: Value) -> Fields {
+        let Value::Object(fields) = value else {
+            panic!("test input is an object");
+        };
+        fields
+    }
+
+    fn hand_back_input(item: &str, reference: i64) -> Input {
+        Input {
+            item: item.to_owned(),
+            kind: InputKind::HandBack,
+            reference: Some(reference),
+        }
+    }
+
+    /// The board of a session that takes deliveries, with those items.
+    fn board_with(items: &Value) -> Board {
+        let mut board = Board::from_value(json!({
+            "version": 1, "seq": 9, "session": {"title": "S"}, "items": items, "deliveries": {},
+        }))
+        .expect("test input is a session board");
+        board.set_link(&Link {
+            name: "work".to_owned(),
+            program_pid: 1,
+            location: "host".to_owned(),
+            cwd: "/".to_owned(),
+            takes_deliveries: true,
+        });
+        board
+    }
+
+    /// An action handed back before the decision that stands first, a deploy request and an item
+    /// that still waits for the user.
+    fn board() -> Board {
+        board_with(&json!({
+            "pick": {
+                "kind": "decision", "status": "open", "title": "Which?",
+                "user": {"answer": "A", "at": "2026-12-15T10:00:00Z", "seq": 4},
+            },
+            "todo": {
+                "kind": "action", "status": "open", "title": "Log in",
+                "user": {"done": true, "at": "2026-12-15T10:00:00Z", "seq": 3},
+            },
+            "deploy": {
+                "kind": "deploy", "status": "open", "deployState": "requested", "requestSeq": 2,
+            },
+            "waiting": {"kind": "decision", "status": "open", "title": "Later?"},
+        }))
+    }
+
+    fn pick() -> Input {
+        hand_back_input("pick", 4)
+    }
+
+    fn send(board: &mut Board, input: &Input) {
+        let applied = record_sent(board, SID, input, NOW).expect("well-formed items");
+        assert!(applied.changed, "{input:?}");
+    }
+
+    fn give_mark(board: &mut Board, reference: i64) -> Applied {
+        confirm_by_marks(board, SID, &[mark(SID, reference)], STAMP, SEQ)
+            .expect("well-formed items")
+    }
+
+    fn typed(board: &Board, item: &str, now: f64) -> Option<String> {
+        board
+            .item_view(item, now, REDELIVER_AFTER)
+            .expect("a well-formed item")
+            .expect("item")
+            .get("typed")
+            .map(|state| state.as_str().expect("a text").to_owned())
+    }
+
+    fn stored(board: &Board, item: &str) -> Value {
+        Value::Object(
+            board
+                .stored_delivery(item)
+                .expect("stored")
+                .fields()
+                .clone(),
+        )
+    }
+
+    /// The name of each event and its fields as an object.
+    fn told(applied: &Applied) -> Vec<(&'static str, Value)> {
+        applied
+            .events
+            .iter()
+            .map(|event| {
+                let fields = event
+                    .fields()
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                    .collect();
+                (event.name(), Value::Object(fields))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hand_backs_are_due_in_the_order_of_their_reference() {
+        let mut board = board();
+        assert_eq!(
+            due(&board).expect("well-formed items"),
+            [hand_back_input("todo", 3), pick()]
+        );
+
+        send(&mut board, &hand_back_input("todo", 3));
+        assert_eq!(due(&board).expect("well-formed items"), [pick()]);
+        send(&mut board, &pick());
+        assert_eq!(due(&board).expect("well-formed items"), []);
+    }
+
+    #[test]
+    fn nothing_is_due_without_a_link_that_takes_deliveries() {
+        let mut unlinked = board();
+        let link = unlinked.link().expect("linked");
+        unlinked.remove_link();
+        let mut without = board();
+        without.set_link(&Link {
+            takes_deliveries: false,
+            ..link
+        });
+        for mut board in [unlinked, without] {
+            assert_eq!(due(&board).expect("well-formed items"), []);
+            let applied = record_sent(&mut board, SID, &pick(), NOW).expect("well-formed items");
+            assert!(!applied.changed);
+        }
+    }
+
+    #[test]
+    fn what_a_delivery_already_went_through_decides_whether_its_input_is_due() {
+        for (delivery, is_due) in [
+            (json!({"ref": 4, "count": 0, "confirmed": false}), true),
+            (
+                json!({"ref": 4, "count": 0, "watcher": "w", "outcome": "lost"}),
+                true,
+            ),
+            (json!({"ref": 4, "count": 0, "shown": true}), true),
+            (json!({"ref": 4, "count": 0, "typed": 7}), true),
+            (json!({"ref": 2, "count": 0, "typed": "sent"}), true),
+            (json!({"ref": 4, "count": 1, "watcher": "w"}), false),
+            (json!({"ref": 4, "count": 0, "confirmed": true}), false),
+            (json!({"ref": 4, "count": 0, "typed": "sent"}), false),
+            (json!({"ref": 4, "count": 0, "typed": "failed"}), false),
+        ] {
+            let mut board = board();
+            board.set_delivery("pick", Delivery::new(object(delivery.clone())));
+            let due = due(&board).expect("well-formed items");
+            assert_eq!(due.contains(&pick()), is_due, "{delivery}");
+        }
+    }
+
+    #[test]
+    fn an_input_without_a_reference_is_not_due() {
+        let board = board_with(&json!({
+            "old": {"kind": "action", "status": "open", "user": {"done": true}},
+        }));
+        assert_eq!(due(&board).expect("well-formed items"), []);
+    }
+
+    #[test]
+    fn a_send_is_recorded_next_to_what_the_delivery_holds() {
+        let mut board = board();
+
+        let applied = record_sent(&mut board, SID, &pick(), NOW).expect("well-formed items");
+
+        assert!(applied.changed);
+        assert_eq!(
+            stored(&board, "pick"),
+            json!({
+                "ref": 4, "count": 0, "watcher": null, "confirmed": false,
+                "typed": "sent", "typedAt": NOW,
+            })
+        );
+        let input = json!({"session": SID, "item": "pick", "ref": 4});
+        assert_eq!(told(&applied), [("typed_sent", input.clone())]);
+
+        let applied = record_failed(&mut board, SID, &pick());
+        assert!(applied.changed);
+        assert_eq!(stored(&board, "pick")["typed"], "failed");
+        assert_eq!(told(&applied), [("typed_failed", input)]);
+    }
+
+    #[test]
+    fn a_send_is_refused_once_the_input_is_not_the_items_or_not_due() {
+        let mut replaced = board();
+        let given = object(json!({"answer": "B"}));
+        let _ = hand_back(&mut replaced, SID, "pick", given, STAMP, 10).expect("an item");
+        let mut closed = board();
+        closed.item_mut("pick").expect("item").set_status("done");
+        let mut removed = board();
+        removed.remove_item("pick");
+        let mut sent = board();
+        send(&mut sent, &pick());
+
+        for mut board in [replaced, closed, removed, sent] {
+            let before = board.clone();
+            let applied = record_sent(&mut board, SID, &pick(), NOW + 1.0).expect("well-formed");
+            assert_eq!(applied, Applied::unchanged(()));
+            assert_eq!(board, before);
+        }
+    }
+
+    #[test]
+    fn a_failure_counts_only_while_the_input_stands_as_sent() {
+        let mut never_sent = board();
+        assert!(!record_failed(&mut never_sent, SID, &pick()).changed);
+        assert!(never_sent.stored_delivery("pick").is_none());
+
+        let mut confirmed = board();
+        send(&mut confirmed, &pick());
+        let _ = give_mark(&mut confirmed, 4);
+        assert!(!record_failed(&mut confirmed, SID, &pick()).changed);
+        assert_eq!(typed(&confirmed, "pick", NOW).as_deref(), Some("delivered"));
+    }
+
+    #[test]
+    fn an_item_says_how_far_its_message_got() {
+        let mut sent = board();
+        send(&mut sent, &pick());
+        let mut failed = sent.clone();
+        let _ = record_failed(&mut failed, SID, &pick());
+        let mut confirmed = sent.clone();
+        let _ = give_mark(&mut confirmed, 4);
+        let mut failed_and_confirmed = failed.clone();
+        let _ = give_mark(&mut failed_and_confirmed, 4);
+
+        for (board, after, expected) in [
+            (&sent, -5.0, "sending"),
+            (&sent, 0.0, "sending"),
+            (&sent, 29.0, "sending"),
+            (&sent, 30.0, "unconfirmed"),
+            (&sent, 86400.0, "unconfirmed"),
+            (&failed, 0.0, "failed"),
+            (&failed, 30.0, "failed"),
+            (&confirmed, 0.0, "delivered"),
+            (&confirmed, 30.0, "delivered"),
+            (&failed_and_confirmed, 86400.0, "delivered"),
+        ] {
+            let said = typed(board, "pick", NOW + after);
+            assert_eq!(said.as_deref(), Some(expected), "after {after} s");
+        }
+    }
+
+    #[test]
+    fn the_view_of_an_input_that_was_not_typed_is_unchanged() {
+        let view = board()
+            .item_view("todo", NOW, REDELIVER_AFTER)
+            .expect("a well-formed item")
+            .expect("item");
+        assert_eq!(
+            serde_json::to_string(&view).expect("serializes"),
+            concat!(
+                r#"{"kind":"action","status":"open","title":"Log in","#,
+                r#""user":{"done":true,"at":"2026-12-15T10:00:00Z","seq":3},"id":"todo","#,
+                r#""pending":true,"deliveries":0,"woken":false,"unconfirmed":false}"#
+            )
+        );
+    }
+
+    #[test]
+    fn a_closed_item_tells_only_of_a_message_that_arrived() {
+        let mut board = board();
+        send(&mut board, &pick());
+        let _ = close_decision(&mut board, SID, "pick", STAMP, SEQ).expect("an open decision");
+        assert_eq!(typed(&board, "pick", NOW), None);
+    }
+
+    #[test]
+    fn a_mark_confirms_its_input_and_closes_the_item_however_late() {
+        for (item, reference) in [("pick", 4), ("todo", 3)] {
+            for fails in [false, true] {
+                let mut board = board();
+                let input = hand_back_input(item, reference);
+                send(&mut board, &input);
+                if fails {
+                    let _ = record_failed(&mut board, SID, &input);
+                }
+
+                let twice = [mark(SID, reference), mark(SID, reference)];
+                let applied = confirm_by_marks(&mut board, SID, &twice, STAMP, SEQ)
+                    .expect("well-formed items");
+
+                assert!(applied.changed);
+                assert_eq!(
+                    told(&applied),
+                    [(
+                        "confirmed",
+                        json!({
+                            "session": SID, "item": item, "ref": reference,
+                            "input": "hand_back", "deliveries": 0, "seen": "typed",
+                        })
+                    )]
+                );
+                let closed = board.item(item).expect("item");
+                assert_eq!(closed.status(), Some("done"));
+                assert_eq!(closed.get("resolvedAt"), Some(&json!(STAMP)));
+                assert_eq!(closed.updated_at(), Some(STAMP));
+                assert_eq!(closed.seq(), SEQ);
+                assert_eq!(stored(&board, item)["confirmed"], true);
+
+                assert_eq!(give_mark(&mut board, reference), Applied::unchanged(()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_mark_of_anything_but_a_sent_input_changes_nothing() {
+        let mut sent = board();
+        send(&mut sent, &pick());
+        let mut replaced = sent.clone();
+        let given = object(json!({"answer": "B"}));
+        let _ = hand_back(&mut replaced, SID, "pick", given, STAMP, 10).expect("an item");
+        let mut closed = sent.clone();
+        closed.item_mut("pick").expect("item").set_status("dropped");
+
+        for (name, mut board, marks) in [
+            ("no mark", sent.clone(), vec![]),
+            (
+                "another session",
+                sent.clone(),
+                vec![mark("other-session", 4)],
+            ),
+            ("another input", sent.clone(), vec![mark(SID, 5)]),
+            ("an input not sent", sent.clone(), vec![mark(SID, 3)]),
+            ("a deploy request", sent.clone(), vec![mark(SID, 2)]),
+            (
+                "a part of the mark",
+                sent,
+                vec!["[[board:7d1f2c3e-4".to_owned()],
+            ),
+            ("a replaced input", replaced, vec![mark(SID, 4)]),
+            ("a closed item", closed, vec![mark(SID, 4)]),
+        ] {
+            let before = board.clone();
+            let applied =
+                confirm_by_marks(&mut board, SID, &marks, STAMP, SEQ).expect("well-formed items");
+            assert_eq!(applied, Applied::unchanged(()), "{name}");
+            assert_eq!(board, before, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_action_opened_again_stays_open_and_can_be_marked_done_anew() {
+        let mut board = board();
+        send(&mut board, &hand_back_input("todo", 3));
+        let _ = give_mark(&mut board, 3);
+
+        let mut item = board.item_mut("todo").expect("item");
+        item.set_status("open");
+        item.set("note", "not logged in yet");
+        assert!(!give_mark(&mut board, 3).changed);
+        assert!(board.item("todo").expect("item").is_open());
+        assert_eq!(due(&board).expect("well-formed items"), [pick()]);
+
+        let given = object(json!({"done": true}));
+        let _ = hand_back(&mut board, SID, "todo", given, STAMP, 10).expect("an item");
+        let anew = hand_back_input("todo", 10);
+        assert_eq!(typed(&board, "todo", NOW), None);
+        assert_eq!(
+            due(&board).expect("well-formed items"),
+            [pick(), anew.clone()]
+        );
+        send(&mut board, &anew);
+        assert!(give_mark(&mut board, 10).changed);
+        assert!(!board.item("todo").expect("item").is_open());
+    }
+
+    fn message_of(item: &Value) -> String {
+        let board = board_with(&json!({"it": item}));
+        message(&board, SID, &hand_back_input("it", 12))
+            .expect("a well-formed item")
+            .expect("a hand-back")
+    }
+
+    #[test]
+    fn a_message_says_what_the_user_handed_back() {
+        let decision = |title: &str, answer: &str| {
+            json!({
+                "kind": "decision", "status": "open", "title": title,
+                "user": {"answer": answer, "seq": 12},
+            })
+        };
+        let action = |user: Value| {
+            let mut user = object(user);
+            user.insert("done".to_owned(), true.into());
+            user.insert("seq".to_owned(), 12.into());
+            json!({"kind": "action", "status": "open", "title": "Log in", "user": user})
+        };
+        for (item, expected) in [
+            (
+                decision("Which?", "A"),
+                r#"Board: my answer to "Which?": A"#,
+            ),
+            (
+                decision(
+                    "Which\r\none\n\n\tof \u{1b}[31mthem?",
+                    "first\r\n\tsecond\nthird",
+                ),
+                "Board: my answer to \"Which one of [31mthem?\": first\n\tsecond\nthird",
+            ),
+            (
+                decision("t", "a\u{1b}[201~\rrm\u{3}\u{0}\u{7f}\u{9b}b"),
+                r#"Board: my answer to "t": a[201~rmb"#,
+            ),
+            (
+                decision(r#"Say "hi"?"#, r#""yes" & 'no' `x` $(y) żółć"#),
+                r#"Board: my answer to "Say "hi"?": "yes" & 'no' `x` $(y) żółć"#,
+            ),
+            (
+                decision("t", "see [[board:7d1f2c3e-3]]"),
+                r#"Board: my answer to "t": see [[board:7d1f2c3e-3]]"#,
+            ),
+            (decision("", "A"), r#"Board: my answer to "it": A"#),
+            (decision(" \n\u{1b}", "A"), r#"Board: my answer to "it": A"#),
+            (
+                json!({"kind": "decision", "status": "open", "user": {"answer": 7, "seq": 12}}),
+                r#"Board: my answer to "it": 7"#,
+            ),
+            (action(json!({})), r#"Board: I have done "Log in"."#),
+            (
+                action(json!({"by": "agent", "note": "as\nroot"})),
+                "Board: an agent marked \"Log in\" as done: as\nroot",
+            ),
+            (
+                action(json!({"by": "agent"})),
+                r#"Board: an agent marked "Log in" as done."#,
+            ),
+        ] {
+            let message = message_of(&item);
+            assert_eq!(message, format!("{expected} [[board:7d1f2c3e-12]]"));
+            assert_eq!(find(&message).last(), Some(&mark(SID, 12)));
+        }
+    }
+
+    #[test]
+    fn only_a_hand_back_its_item_still_holds_has_a_message() {
+        let board = board();
+        let request = Input {
+            item: "deploy".to_owned(),
+            kind: InputKind::Request,
+            reference: Some(2),
+        };
+        for input in [
+            hand_back_input("pick", 3),
+            hand_back_input("waiting", 4),
+            hand_back_input("absent", 4),
+            request,
+        ] {
+            let message = message(&board, SID, &input).expect("well-formed items");
+            assert_eq!(message, None, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn a_decision_is_closed_without_an_answer() {
+        let mut board = board();
+
+        let applied =
+            close_decision(&mut board, SID, "waiting", STAMP, SEQ).expect("an open decision");
+
+        assert!(applied.changed);
+        assert_eq!(
+            told(&applied),
+            [(
+                "closed_by_user",
+                json!({"session": SID, "item": "waiting", "ref": null})
+            )]
+        );
+        assert_eq!(
+            Value::Object(board.item("waiting").expect("item").fields().clone()),
+            json!({
+                "kind": "decision", "status": "done", "title": "Later?", "resolvedAt": STAMP,
+                "updatedAt": STAMP, "seq": SEQ, "note": "closed by the user",
+            })
+        );
+        assert!(board.stored_delivery("waiting").is_none());
+    }
+
+    #[test]
+    fn only_an_open_decision_can_be_closed() {
+        let mut board = board();
+        let _ = close_decision(&mut board, SID, "waiting", STAMP, SEQ).expect("an open decision");
+        let before = board.clone();
+        for item in ["waiting", "todo", "deploy"] {
+            assert_eq!(
+                close_decision(&mut board, SID, item, STAMP, SEQ),
+                Err(CloseError::NoOpenDecision(item.to_owned()))
+            );
+        }
+        assert_eq!(
+            close_decision(&mut board, SID, "absent", STAMP, SEQ),
+            Err(NoSuchItem("absent".to_owned()).into())
+        );
+        assert_eq!(board, before);
+    }
+
+    #[test]
+    fn a_failed_or_unconfirmed_message_can_be_sent_again() {
+        for (fails, now) in [(true, NOW), (false, NOW + 30.0)] {
+            let mut board = board();
+            send(&mut board, &pick());
+            if fails {
+                let _ = record_failed(&mut board, SID, &pick());
+            }
+
+            let applied = send_again(&mut board, SID, "pick", now).expect("can be sent again");
+
+            assert!(applied.changed);
+            assert_eq!(
+                told(&applied),
+                [(
+                    "sent_again",
+                    json!({"session": SID, "item": "pick", "ref": 4})
+                )]
+            );
+            assert_eq!(
+                stored(&board, "pick"),
+                json!({"ref": 4, "count": 0, "watcher": null, "confirmed": false})
+            );
+            assert!(due(&board).expect("well-formed items").contains(&pick()));
+        }
+    }
+
+    #[test]
+    fn nothing_else_can_be_sent_again() {
+        let nothing = |item: &str| SendAgainError::NothingToSendAgain(item.to_owned());
+        let mut board = board();
+        send(&mut board, &pick());
+        for (item, error) in [
+            ("pick", nothing("pick")),
+            ("todo", nothing("todo")),
+            ("waiting", nothing("waiting")),
+            ("absent", NoSuchItem("absent".to_owned()).into()),
+        ] {
+            assert_eq!(
+                send_again(&mut board, SID, item, NOW + 29.0),
+                Err(error),
+                "{item}"
+            );
+        }
+        let _ = give_mark(&mut board, 4);
+        assert_eq!(
+            send_again(&mut board, SID, "pick", NOW + 60.0),
+            Err(nothing("pick"))
+        );
+    }
+
+    #[test]
+    fn a_watcher_is_given_what_failed_and_never_what_was_sent() {
+        let mut board = board();
+        send(&mut board, &pick());
+        let todo = hand_back_input("todo", 3);
+        send(&mut board, &todo);
+        let _ = record_failed(&mut board, SID, &todo);
+        let sent = stored(&board, "pick");
+
+        let applied =
+            report(&mut board, SID, "w1", NOW + 60.0, REDELIVER_AFTER).expect("well-formed items");
+
+        let handed_back: Vec<_> = applied
+            .value
+            .handed_back
+            .iter()
+            .map(|entry| &entry["id"])
+            .collect();
+        assert_eq!(handed_back, ["todo"]);
+        assert_eq!(stored(&board, "pick"), sent);
+        assert_eq!(
+            stored(&board, "todo"),
+            json!({"ref": 3, "count": 1, "watcher": "w1", "confirmed": false, "at": NOW + 60.0})
+        );
+        assert_eq!(next_redelivery(&board, REDELIVER_AFTER), Ok(None));
+    }
+
+    #[test]
+    fn a_typed_input_raises_no_reminder_but_an_earlier_server_would_raise_one() {
+        let mut board = board();
+        send(&mut board, &pick());
+        let after = Duration::from_secs(120);
+        let unheard = || Duration::MAX;
+
+        let sent = board.delivery(&pick());
+        assert!(!sent.may_be_unseen(after, unheard));
+        assert!(sent.untyped().may_be_unseen(after, unheard));
+        assert_eq!(sent.count(), 0);
+        let _ = record_failed(&mut board, SID, &pick());
+        assert!(!board.delivery(&pick()).may_be_unseen(after, unheard));
+    }
+
+    #[test]
+    fn a_write_of_the_session_confirms_a_typed_input_only_by_closing_the_item() {
+        for (typed, seen) in [
+            (Some("sent"), json!("typed")),
+            (Some("failed"), json!(null)),
+            (None, json!(null)),
+        ] {
+            let mut board = board();
+            if typed.is_some() {
+                send(&mut board, &pick());
+            }
+            if typed == Some("failed") {
+                let _ = record_failed(&mut board, SID, &pick());
+            }
+
+            let noted = confirm(&mut board, SID, &pick(), Some(&pick()));
+            assert_eq!(noted, Applied::unchanged(()), "{typed:?}");
+
+            let closed = confirm(&mut board, SID, &pick(), None);
+            assert!(closed.changed);
+            assert_eq!(told(&closed)[0].1["seen"], seen, "{typed:?}");
+        }
+    }
+}

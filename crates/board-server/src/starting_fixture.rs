@@ -137,6 +137,7 @@ impl Fixture {
             program_pid: IDENTITY.program_pid,
             location: "cage".to_owned(),
             cwd: "/work/app".to_owned(),
+            takes_deliveries: false,
         });
         self.app.lock().store().save(sid, &board).unwrap();
     }

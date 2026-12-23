@@ -494,6 +494,7 @@ mod tests {
             program_pid: 1,
             location: "host".to_owned(),
             cwd: "/".to_owned(),
+            takes_deliveries: false,
         });
         store.save("linked", &linked).expect("saved");
         put_json(
