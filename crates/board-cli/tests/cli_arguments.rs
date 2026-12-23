@@ -18,13 +18,16 @@ Sessions you can leave and rejoin:
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
-See 'session-board <command> --help' for any of these six.
+See 'session-board <command> --help' for any of these six, and for initiative
+and deployment below.
 
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
   initiative <sid> <dir> | --none
       show the phases and tasks of the initiative in this directory on the
       session's tab
+  deployment <verb> <sid> ...
+      the rows of a deploy hub: hub, add, state, run, note, list
   done <sid> <id> [note]  watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event
 ";
@@ -87,4 +90,65 @@ fn a_bad_port_is_reported_before_the_command_runs() {
         "session-board: SESSION_BOARD_PORT must be a port number, got \"http\"\n"
     );
     assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn a_mistake_in_a_deployment_line_names_the_verb_its_usage_and_its_help() {
+    for (args, verb, reason) in [
+        (&["deployment"][..], "", "requires a subcommand"),
+        (&["deployment", "drop", "s1"], "", "unrecognized subcommand"),
+        (&["deployment", "hub"], " hub", "<SID>"),
+        (&["deployment", "hub", "s1", "--all"], " hub", "'--all'"),
+        (&["deployment", "add", "s1"], " add", "<URL>"),
+        (&["deployment", "add", "s1", "u", "more"], " add", "'more'"),
+        (&["deployment", "add", "..", "u"], " add", "'..'"),
+        (
+            &["deployment", "state", "s1", "a/b", "queued"],
+            " state",
+            "'a/b'",
+        ),
+        (&["deployment", "state", "s1", "row"], " state", "<STATE>"),
+        (&["deployment", "run", "s1", "row", "u"], " run", "<STATE>"),
+        (&["deployment", "note", "s1", "row"], " note", "<TEXT>"),
+        (
+            &["deployment", "note", "s1", "row", "a", "b"],
+            " note",
+            "'b'",
+        ),
+        (&["deployment", "list", "s1", "--none"], " list", "'--none'"),
+    ] {
+        let output = session_board(args, "47001");
+        let error = stderr(&output);
+
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let start = format!("session-board: deployment{verb}: ");
+        assert!(error.starts_with(&start), "{args:?}: {error}");
+        assert!(error.contains(reason), "{args:?}: {error}");
+        let usage = format!("\nUsage: session-board deployment{verb} ");
+        assert!(error.contains(&usage), "{args:?}: {error}");
+        let help = format!("see 'session-board deployment{verb} --help'\n");
+        assert!(error.ends_with(&help), "{args:?}: {error}");
+    }
+}
+
+#[test]
+fn a_wrong_state_is_refused_with_the_sentence_alone() {
+    for (args, sentence) in [
+        (
+            &["deployment", "state", "s1", "row", "needs-you"][..],
+            "'needs-you' is not a deployment state; use one of: queued, merging, deploying, \
+             needs_you, succeeded, failed, cancelled",
+        ),
+        (
+            &["deployment", "run", "s1", "row", "u", "requested"],
+            "'requested' is not a run state; use one of: queued, running, waiting_approval, \
+             succeeded, failed, cancelled",
+        ),
+    ] {
+        let output = session_board(args, "47001");
+
+        assert_eq!(stderr(&output), format!("session-board: {sentence}\n"));
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+    }
 }

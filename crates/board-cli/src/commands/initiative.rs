@@ -6,15 +6,14 @@ use std::process::ExitCode;
 use board_core::id::is_valid_id;
 use serde_json::{Value, json};
 
-use crate::client::{Client, RequestError};
-use crate::commands::Failure;
+use crate::client::Client;
+use crate::commands::{Failure, server_failure};
 use crate::context::Context;
 use crate::liveness;
 
 const USAGE: &str = "usage: session-board initiative <session-id> <absolute directory> | --none";
 /// Given in place of the directory to take it back.
 const NONE: &str = "--none";
-const OLDER_SERVER: &str = "the board server is older than this command and has to be restarted";
 
 /// Names `directory` as the initiative directory of session `sid`, or takes it back when
 /// `--none` is given in its place. The server alone looks at the directory, so it is sent as
@@ -43,15 +42,7 @@ pub fn run(
     let body = json!({ "directory": directory }).to_string();
     Client::new(ctx)
         .request("POST", &format!("sessions/{sid}/initiative"), Some(&body))
-        .map_err(|error| failure(&error))?;
+        .map_err(|error| server_failure(&error))?;
     liveness::keep_alive(ctx, &sid);
     Ok(ExitCode::SUCCESS)
-}
-
-fn failure(error: &RequestError) -> Failure {
-    if error.is_unknown_route() {
-        Failure::new(OLDER_SERVER)
-    } else {
-        Failure::new(error.to_string())
-    }
 }

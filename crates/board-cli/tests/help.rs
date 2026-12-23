@@ -7,7 +7,17 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-const COMMANDS_WITH_HELP: [&str; 6] = ["launch", "list", "attach", "detach", "kill", "cleanup"];
+const COMMANDS_WITH_HELP: [&str; 8] = [
+    "launch",
+    "list",
+    "attach",
+    "detach",
+    "kill",
+    "cleanup",
+    "initiative",
+    "deployment",
+];
+const VERBS: [&str; 6] = ["hub", "add", "state", "run", "note", "list"];
 
 fn session_board(args: &[&str], in_cage: bool) -> Output {
     let home = TempDir::new().expect("a temporary directory");
@@ -74,6 +84,36 @@ fn the_help_of_cleanup_is_what_was_decided() {
 }
 
 #[test]
+fn the_help_of_initiative_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["initiative", "--help"], false));
+}
+
+#[test]
+fn the_help_of_deployment_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["deployment", "--help"], false));
+}
+
+#[test]
+fn the_help_of_each_deployment_verb_is_what_was_decided() {
+    let texts: Vec<String> = VERBS
+        .iter()
+        .map(|verb| help_of(&["deployment", verb, "--help"], false))
+        .collect();
+    insta::assert_snapshot!(texts.join("----\n"));
+}
+
+#[test]
+fn the_help_of_deployment_fits_on_one_screen_and_names_every_verb() {
+    let help = help_of(&["deployment", "--help"], false);
+
+    assert!(help.lines().count() <= 45, "{help}");
+    for verb in VERBS {
+        let start = format!("  {verb} <SID>");
+        assert!(help.lines().any(|line| line.starts_with(&start)), "{verb}");
+    }
+}
+
+#[test]
 fn the_top_level_help_is_what_was_decided() {
     insta::assert_snapshot!(help_of(&["--help"], false));
 }
@@ -87,6 +127,9 @@ fn the_short_flag_is_the_same_help() {
         &["detach"],
         &["kill"],
         &["cleanup"],
+        &["initiative"],
+        &["deployment"],
+        &["deployment", "add"],
         &[],
     ] {
         let mut long = args.to_vec();
@@ -107,6 +150,9 @@ fn help_needs_no_terminal_no_server_and_works_inside_a_cage() {
         &["detach", "--help"],
         &["kill", "--help"],
         &["cleanup", "--help"],
+        &["initiative", "--help"],
+        &["deployment", "--help"],
+        &["deployment", "state", "--help"],
     ] {
         let outside = help_of(args, false);
         assert!(!outside.is_empty(), "{args:?}");
@@ -137,6 +183,11 @@ fn no_line_of_any_help_is_longer_than_80_columns() {
         COMMANDS_WITH_HELP
             .iter()
             .map(|name| help_of(&[name, "--help"], false)),
+    );
+    texts.extend(
+        VERBS
+            .iter()
+            .map(|verb| help_of(&["deployment", verb, "--help"], false)),
     );
     for text in texts {
         for line in text.lines() {
@@ -218,10 +269,6 @@ fn a_board_command_still_reads_help_as_an_argument() {
         (
             &["item", "--help"][..],
             "usage: session-board item <session-id> <item-id> [json]",
-        ),
-        (
-            &["initiative", "--help"],
-            "usage: session-board initiative <session-id> <absolute directory> | --none",
         ),
         (
             &["done", "-h"],

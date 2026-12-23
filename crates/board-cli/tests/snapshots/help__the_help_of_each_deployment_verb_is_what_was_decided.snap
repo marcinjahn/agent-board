@@ -1,0 +1,77 @@
+---
+source: crates/board-cli/tests/help.rs
+expression: "texts.join(\"----\\n\")"
+---
+Declare the session a deploy hub, which takes deploy requests
+
+Usage: session-board deployment hub [OPTIONS] <SID>
+
+Arguments:
+  <SID>  The session's id
+
+Options:
+      --none  Take the declaration back
+  -h, --help  Print this help
+----
+Add the row of a pull request or workflow run and print its id
+
+Usage: session-board deployment add [OPTIONS] <SID> <URL>
+
+Arguments:
+  <SID>  The session's id
+  <URL>  The address of the pull request or of the workflow run
+
+Options:
+      --title <TEXT>  The title; else <repo>#<number> or <repo> run <run id>
+  -h, --help          Print this help
+----
+Set the state of a row
+
+Usage: session-board deployment state [OPTIONS] <SID> <ID> <STATE>
+
+Arguments:
+  <SID>    The session's id
+  <ID>     The row's id, as add printed it
+  <STATE>  One of the states that 'session-board deployment --help' lists
+
+Options:
+      --note <TEXT>  The note; "" removes it, without --note it stays
+  -h, --help         Print this help
+----
+Add a workflow run to a row, or update the one with this address
+
+Usage: session-board deployment run [OPTIONS] <SID> <ID> <RUN_URL> <STATE>
+
+Arguments:
+  <SID>      The session's id
+  <ID>       The row's id, as add printed it
+  <RUN_URL>  The address of the workflow run
+  <STATE>    One of the run states that 'session-board deployment --help' lists
+
+Options:
+      --label <TEXT>  What the run is called; kept when not given
+      --stage <TEXT>  Where in the run it is; removed when not given
+  -h, --help          Print this help
+----
+Set the note of a row
+
+Usage: session-board deployment note <SID> <ID> <TEXT>
+
+Arguments:
+  <SID>   The session's id
+  <ID>    The row's id, as add printed it
+  <TEXT>  The note; "" removes it
+
+Options:
+  -h, --help  Print this help
+----
+List the unfinished rows: id, state, ended runs of all runs, title, note
+
+Usage: session-board deployment list [OPTIONS] <SID>
+
+Arguments:
+  <SID>  The session's id
+
+Options:
+      --all   List the finished rows too
+  -h, --help  Print this help

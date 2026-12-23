@@ -1,0 +1,37 @@
+---
+source: crates/board-cli/tests/help.rs
+expression: "help_of(&[\"deployment\", \"--help\"], false)"
+---
+The rows of a deploy hub: the deployments shown on the session's tab.
+
+Usage: session-board deployment <VERB> <SID> ...
+
+  hub <SID> [--none]     declare that you are the deploy hub; --none: no more
+  add <SID> <URL> [--title <TEXT>]
+                         add a queued row and print its id
+  state <SID> <ID> <STATE> [--note <TEXT>]
+                         set the state; without --note the note stays
+  run <SID> <ID> <RUN_URL> <RUN_STATE> [--label <TEXT>] [--stage <TEXT>]
+                         add or update a run; without --stage it has no stage
+  note <SID> <ID> <TEXT> set the note; "" removes it
+  list <SID> [--all]     unfinished rows (--all: every row), tab-separated:
+                         id, state, ended/all runs, title, note
+
+States:     queued, merging, deploying, needs_you, succeeded, failed, cancelled
+Run states: queued, running, waiting_approval, succeeded, failed, cancelled
+
+<SID> is your session id, <URL> a GitHub pull request or workflow run, <RUN_URL>
+a workflow run (https://github.com/<owner>/<repo>/actions/runs/<run id>).
+succeeded and cancelled finish a row, and a cancelled one is not shown.
+add of a finished row starts it anew; of a requested one (asked for by the user,
+set by the server only) takes it over; of any other leaves it as it is.
+Silent on success but for add and list. A refusal prints why and exits with 1.
+An agent that is handed a row writes only that row: its state, runs and note.
+
+Example:
+  session-board deployment hub <SID>
+  session-board deployment add <SID> https://github.com/example-org/shop/pull/12
+  session-board deployment state <SID> deploy-shop-12 deploying
+  session-board deployment run <SID> deploy-shop-12 \
+    https://github.com/example-org/shop/actions/runs/901 running --label build
+  session-board deployment state <SID> deploy-shop-12 succeeded

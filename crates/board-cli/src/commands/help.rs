@@ -4,6 +4,8 @@
 //! The help of a command is laid out by `clap`; what it cannot lay out itself is here, with the
 //! templates that order the sections.
 
+use board_core::deployments::{RowState, RunState};
+
 /// What a usage error prints, and what `session-board --help` prints.
 pub const USAGE: &str = "usage: session-board <command> [arguments]
 
@@ -16,13 +18,16 @@ Sessions you can leave and rejoin:
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
-See 'session-board <command> --help' for any of these six.
+See 'session-board <command> --help' for any of these six, and for initiative
+and deployment below.
 
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
   initiative <sid> <dir> | --none
       show the phases and tasks of the initiative in this directory on the
       session's tab
+  deployment <verb> <sid> ...
+      the rows of a deploy hub: hub, add, state, run, note, list
   done <sid> <id> [note]  watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event";
 
@@ -209,3 +214,76 @@ whole days (7d) or hours (36h)";
 pub const CLEANUP_DRY_RUN_HELP: &str = "List what would go, and remove nothing";
 
 pub const CLEANUP_YES_HELP: &str = "Remove what is listed without asking";
+
+pub const INITIATIVE_ABOUT: &str =
+    "Show the phases and tasks of an initiative on the session's tab.";
+
+pub const INITIATIVE_USAGE: &str = "session-board initiative <SID> <DIR>
+       session-board initiative <SID> --none";
+
+pub const INITIATIVE_TEMPLATE: &str = "{about}
+
+{usage-heading} {usage}{after-help}";
+
+pub const INITIATIVE_AFTER_HELP: &str =
+    "  <SID> <DIR>    name the initiative's directory, an absolute path
+  <SID> --none   take it back
+
+<SID> is your session id. The directory holds the initiative's PHASES.json.
+The board server reads it and each phase's TASKS.json itself and follows their
+changes, so one call is enough. It never writes to them.
+
+Silent on success. A refusal prints the reason and exits with status 1.
+
+Example:
+  session-board initiative <SID> /home/dev/initiatives/new-checkout
+
+Good to know:
+  From a cage, give the path the directory has on the host.
+  After /clear or a resume in a launched session the directory is kept.";
+
+pub const DEPLOYMENT_ABOUT: &str =
+    "The rows of a deploy hub: the deployments shown on the session's tab.";
+
+pub const DEPLOYMENT_USAGE: &str = "session-board deployment <VERB> <SID> ...";
+
+pub const DEPLOYMENT_TEMPLATE: &str = "{about}
+
+{usage-heading} {usage}{after-help}";
+
+/// The verbs, the states a session can write, as the server accepts them, and an example.
+pub fn deployment_after_help() -> String {
+    let row_states = RowState::words();
+    let run_states = RunState::words();
+    format!(
+        "  hub <SID> [--none]     declare that you are the deploy hub; --none: no more
+  add <SID> <URL> [--title <TEXT>]
+                         add a queued row and print its id
+  state <SID> <ID> <STATE> [--note <TEXT>]
+                         set the state; without --note the note stays
+  run <SID> <ID> <RUN_URL> <RUN_STATE> [--label <TEXT>] [--stage <TEXT>]
+                         add or update a run; without --stage it has no stage
+  note <SID> <ID> <TEXT> set the note; \"\" removes it
+  list <SID> [--all]     unfinished rows (--all: every row), tab-separated:
+                         id, state, ended/all runs, title, note
+
+States:     {row_states}
+Run states: {run_states}
+
+<SID> is your session id, <URL> a GitHub pull request or workflow run, <RUN_URL>
+a workflow run (https://github.com/<owner>/<repo>/actions/runs/<run id>).
+succeeded and cancelled finish a row, and a cancelled one is not shown.
+add of a finished row starts it anew; of a requested one (asked for by the user,
+set by the server only) takes it over; of any other leaves it as it is.
+Silent on success but for add and list. A refusal prints why and exits with 1.
+An agent that is handed a row writes only that row: its state, runs and note.
+
+Example:
+  session-board deployment hub <SID>
+  session-board deployment add <SID> https://github.com/example-org/shop/pull/12
+  session-board deployment state <SID> deploy-shop-12 deploying
+  session-board deployment run <SID> deploy-shop-12 \\
+    https://github.com/example-org/shop/actions/runs/901 running --label build
+  session-board deployment state <SID> deploy-shop-12 succeeded"
+    )
+}

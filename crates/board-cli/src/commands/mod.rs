@@ -2,9 +2,10 @@
 //!
 //! The arguments are read the way the shell launcher read them: every positional is optional and
 //! may start with a hyphen, a missing one is the same as an empty one, and what is left over is
-//! ignored.
+//! ignored. `deployment` alone is strict about its arguments.
 
 pub mod cleanup;
+pub mod deployment;
 pub mod done;
 pub mod ended;
 pub mod event;
@@ -32,11 +33,23 @@ use std::process::ExitCode;
 use clap::{ArgAction, ColorChoice, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::cage;
+use crate::client::RequestError;
 use crate::context::Context;
 use help::USAGE;
 
 /// The commands that have a `--help` and usage errors of their own.
-const COMMANDS_WITH_HELP: [&str; 6] = ["launch", "list", "attach", "detach", "kill", "cleanup"];
+const COMMANDS_WITH_HELP: [&str; 8] = [
+    "launch",
+    "list",
+    "attach",
+    "detach",
+    "kill",
+    "cleanup",
+    "initiative",
+    "deployment",
+];
+
+const OLDER_SERVER: &str = "the board server is older than this command and has to be restarted";
 
 /// Why a command failed, and with what exit status.
 ///
@@ -83,6 +96,15 @@ impl Failure {
     #[must_use]
     pub fn code(&self) -> u8 {
         self.code
+    }
+}
+
+/// What a command says of a request the server did not carry out.
+fn server_failure(error: &RequestError) -> Failure {
+    if error.is_unknown_route() {
+        Failure::new(OLDER_SERVER)
+    } else {
+        Failure::new(error.to_string())
     }
 }
 
@@ -246,7 +268,8 @@ pub enum Command {
 /// The commands that work on a board server through its endpoint, given by a [`Context`].
 ///
 /// Every positional is optional and takes hyphen values, and each variant ends in a hidden
-/// catch-all that takes the arguments the command does not use.
+/// catch-all that takes the arguments the command does not use. [`ClientCommand::Deployment`] is
+/// the exception: its verbs take exactly the arguments `clap` knows.
 #[derive(Debug, PartialEq, Eq, Subcommand)]
 pub enum ClientCommand {
     /// Create a session's board, or change fields of the session
@@ -258,7 +281,14 @@ pub enum ClientCommand {
         #[arg(hide = true, allow_hyphen_values = true)]
         _extra: Vec<String>,
     },
-    /// Show the phases and tasks of the initiative in this directory on the session's tab
+    #[command(
+        about = help::INITIATIVE_ABOUT,
+        override_usage = help::INITIATIVE_USAGE,
+        help_template = help::INITIATIVE_TEMPLATE,
+        after_help = help::INITIATIVE_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
     Initiative {
         #[arg(allow_hyphen_values = true)]
         sid: Option<String>,
@@ -268,6 +298,19 @@ pub enum ClientCommand {
         /// Refused, unlike the further arguments of the other commands
         #[arg(hide = true, allow_hyphen_values = true)]
         extra: Vec<OsString>,
+    },
+    #[command(
+        about = help::DEPLOYMENT_ABOUT,
+        override_usage = help::DEPLOYMENT_USAGE,
+        help_template = help::DEPLOYMENT_TEMPLATE,
+        after_help = help::deployment_after_help(),
+        arg_required_else_help = false,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Deployment {
+        #[command(subcommand)]
+        verb: deployment::Verb,
     },
     /// Add an item to a session's board, or change fields of the item
     Item {
@@ -358,21 +401,26 @@ pub enum Parsed {
     Help(String),
 }
 
-/// The command line as `clap` knows it: [`COMMANDS_WITH_HELP`] have the help flag that the
-/// board's commands, which read `--help` as an argument, do not.
+/// The command line as `clap` knows it: [`COMMANDS_WITH_HELP`] and their subcommands have the
+/// help flag that the other board commands, which read `--help` as an argument, do not.
 fn command() -> clap::Command {
-    let help = || {
-        clap::Arg::new("help")
-            .short('h')
-            .long("help")
-            .action(ArgAction::Help)
-            .help("Print this help")
-    };
     COMMANDS_WITH_HELP
         .into_iter()
         .fold(Cli::command(), |command, name| {
-            command.mut_subcommand(name, |subcommand| subcommand.arg(help()))
+            command.mut_subcommand(name, with_help)
         })
+}
+
+fn with_help(command: clap::Command) -> clap::Command {
+    command
+        .arg(
+            clap::Arg::new("help")
+                .short('h')
+                .long("help")
+                .action(ArgAction::Help)
+                .help("Print this help"),
+        )
+        .mut_subcommands(with_help)
 }
 
 /// Reads the command line, whose first element is the program's name.
@@ -399,8 +447,10 @@ where
         Err(error) if error.kind() == clap::error::ErrorKind::DisplayHelp => Ok(Parsed::Help(
             error.render().to_string().trim_end().to_owned(),
         )),
-        Err(error) => Err(command_with_help(&args)
-            .map_or_else(|| Failure::new(USAGE), |name| usage_failure(name, &error))),
+        Err(error) => Err(command_with_help(&args).map_or_else(
+            || Failure::new(USAGE),
+            |names| usage_failure(&names, &error),
+        )),
     }
 }
 
@@ -411,14 +461,29 @@ fn is_top_level_help(args: &[OsString]) -> bool {
 }
 
 /// The command with help that a command line is for, which `clap`'s error does not say: the first
-/// argument after the program's name, when it is exactly the name of one.
-fn command_with_help(args: &[OsString]) -> Option<&'static str> {
-    let word = args.get(1)?;
-    COMMANDS_WITH_HELP.into_iter().find(|name| word == name)
+/// argument after the program's name, when it is exactly the name of one, followed by the
+/// subcommands named after it.
+fn command_with_help(args: &[OsString]) -> Option<Vec<String>> {
+    let mut words = args.iter().skip(1).map(|word| word.to_str());
+    let first = words.next()??;
+    if !COMMANDS_WITH_HELP.contains(&first) {
+        return None;
+    }
+    let cli = command();
+    let mut current = cli.find_subcommand(first)?;
+    let mut names = vec![first.to_owned()];
+    for word in words.map_while(|word| word) {
+        let Some(next) = current.find_subcommand(word) else {
+            break;
+        };
+        names.push(word.to_owned());
+        current = next;
+    }
+    Some(names)
 }
 
-/// What is wrong with a line of the command `name`, its usage, and where to read more.
-fn usage_failure(name: &str, error: &clap::Error) -> Failure {
+/// What is wrong with a line of the command `names`, its usage, and where to read more.
+fn usage_failure(names: &[String], error: &clap::Error) -> Failure {
     let rendered = error.render().to_string();
     let reason = rendered
         .split("\n\n")
@@ -431,9 +496,11 @@ fn usage_failure(name: &str, error: &clap::Error) -> Failure {
         .join(" ");
     let mut full = command();
     full.build();
-    let usage = full
-        .find_subcommand_mut(name)
+    let usage = names
+        .iter()
+        .try_fold(&mut full, |command, name| command.find_subcommand_mut(name))
         .map_or_default(|subcommand| subcommand.render_usage().to_string());
+    let name = names.join(" ");
     Failure::new(format!(
         "{name}: {reason}\n{usage}\nsee 'session-board {name} --help'"
     ))
@@ -470,6 +537,7 @@ pub fn run(ctx: &Context, command: ClientCommand) -> Result<ExitCode, Failure> {
             directory.filter(|directory| !directory.is_empty()),
             &extra,
         ),
+        ClientCommand::Deployment { verb } => deployment::run(ctx, verb),
         ClientCommand::Item { sid, id, json, .. } => {
             item::run(ctx, non_empty(sid), non_empty(id), non_empty(json))
         }
@@ -566,13 +634,16 @@ Sessions you can leave and rejoin:
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
-See 'session-board <command> --help' for any of these six.
+See 'session-board <command> --help' for any of these six, and for initiative
+and deployment below.
 
 The board:
   session <sid> [json]    item <sid> <id> [json]    show <sid>
   initiative <sid> <dir> | --none
       show the phases and tasks of the initiative in this directory on the
       session's tab
+  deployment <verb> <sid> ...
+      the rows of a deploy hub: hub, add, state, run, note, list
   done <sid> <id> [note]  watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event"
         );
@@ -868,19 +939,8 @@ The board:
     #[test]
     fn help_is_a_value_to_every_subcommand() {
         for name in [
-            "session",
-            "initiative",
-            "item",
-            "show",
-            "done",
-            "watch",
-            "stats",
-            "start",
-            "stop",
-            "toggle",
-            "relink",
-            "ended",
-            "lifeline",
+            "session", "item", "show", "done", "watch", "stats", "start", "stop", "toggle",
+            "relink", "ended", "lifeline",
         ] {
             for flag in ["--help", "-h", "--version", "-V"] {
                 assert!(
@@ -1305,13 +1365,23 @@ The board:
         for name in COMMANDS_WITH_HELP {
             assert_eq!(
                 command_with_help(&words(&["session-board", name])),
-                Some(name)
+                Some(vec![name.to_owned()])
             );
             assert_eq!(
                 command_with_help(&words(&["session-board", name, "x", "--bogus"])),
-                Some(name)
+                Some(vec![name.to_owned()])
             );
         }
+        assert_eq!(
+            command_with_help(&words(&[
+                "session-board",
+                "deployment",
+                "state",
+                "s",
+                "add"
+            ])),
+            Some(vec!["deployment".to_owned(), "state".to_owned()])
+        );
         for line in [
             &["session-board"][..],
             &["session-board", ""],
