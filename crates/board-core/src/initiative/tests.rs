@@ -1,0 +1,1143 @@
+use std::fs::{self, File};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::os::unix::net::UnixListener;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use rustix::fs::{CWD, FileType, Mode, mknodat};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use super::*;
+
+const MIB: usize = 1024 * 1024;
+
+/// A made-up initiative directory, with room beside it for what lies outside.
+struct Fixture {
+    dir: TempDir,
+}
+
+impl Fixture {
+    /// An initiative directory without any file.
+    fn empty() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("made-up")).unwrap();
+        Self { dir }
+    }
+
+    fn with_phases(phases: &Value) -> Self {
+        let fixture = Self::empty();
+        fixture.write_phases(phases);
+        fixture
+    }
+
+    /// One phase `1` in the directory `one`, with one task.
+    fn with_one_task() -> Self {
+        let fixture = Self::with_phases(&json!([{"id": 1, "dir": "one"}]));
+        fixture.write_tasks("one", &json!([{"id": 1, "title": "first"}]));
+        fixture
+    }
+
+    fn root(&self) -> PathBuf {
+        self.dir.path().join("made-up")
+    }
+
+    fn outside(&self) -> PathBuf {
+        self.dir.path().join("outside")
+    }
+
+    fn write_phases(&self, phases: &Value) {
+        self.write("PHASES.json", &json!({"phases": phases}).to_string());
+    }
+
+    fn write_tasks(&self, dir: &str, tasks: &Value) {
+        self.write(
+            &format!("{dir}/TASKS.json"),
+            &json!({"tasks": tasks}).to_string(),
+        );
+    }
+
+    fn write(&self, name: &str, content: &str) {
+        let path = self.root().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    fn remove(&self, name: &str) {
+        fs::remove_file(self.root().join(name)).unwrap();
+    }
+
+    fn make_fifo(&self, name: &str) {
+        let mode = Mode::RUSR | Mode::WUSR;
+        mknodat(CWD, self.root().join(name), FileType::Fifo, mode, 0).unwrap();
+    }
+
+    fn check(&self) -> Result<String, Problem> {
+        check(self.root().to_str().unwrap())
+    }
+
+    /// A new reading after one look.
+    fn read(&self) -> Reading {
+        let mut reading = Reading::new(self.root());
+        reading.look(at(0));
+        reading
+    }
+}
+
+fn at(second: i64) -> Timestamp {
+    Timestamp::new(1_765_782_345 + second, 0).unwrap()
+}
+
+fn plan(reading: &Reading) -> Value {
+    serde_json::to_value(reading.plan()).unwrap()
+}
+
+fn summary(reading: &Reading) -> Value {
+    serde_json::to_value(reading.summary()).unwrap()
+}
+
+fn stamp(reading: &Reading) -> String {
+    plan(reading)["stamp"].as_str().unwrap().to_owned()
+}
+
+/// The plan's first phase as read from `phase`.
+fn reduced_phase(phase: &Value) -> Value {
+    plan(&Fixture::with_phases(&json!([phase])).read())["phases"][0].clone()
+}
+
+/// The first task as read from `task`.
+fn reduced_task(task: &Value) -> Value {
+    let fixture = Fixture::with_one_task();
+    fixture.write_tasks("one", &json!([task]));
+    plan(&fixture.read())["phases"][0]["tasks"][0].clone()
+}
+
+/// Runs `work` on a thread of its own and fails when it does not end.
+fn within_time_limit<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, finished) = mpsc::channel();
+    thread::spawn(move || done.send(work()));
+    finished
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the reader is not held")
+}
+
+/// `document` as JSON, filled up with spaces to `bytes`.
+fn filled_to(document: &Value, bytes: usize) -> String {
+    let mut text = document.to_string();
+    text.push_str(&" ".repeat(bytes - text.len()));
+    text
+}
+
+mod reduction {
+    use super::*;
+
+    #[test]
+    fn the_plan_has_the_shown_fields_of_phases_and_tasks() {
+        let fixture = Fixture::empty();
+        fixture.write(
+            "PHASES.json",
+            &json!({"initiative": "remote-control", "phases": [{
+                "id": 7, "title": "Seven", "dir": "seven", "status": "in_progress",
+                "blockedBy": [5, "6b"], "upstreamGate": "merged", "branch": "phase-7",
+                "prUrl": "https://example.org/pull/7",
+            }]})
+            .to_string(),
+        );
+        fixture.write_tasks(
+            "seven",
+            &json!([{
+                "id": 3, "title": "Check it", "type": "verification", "model": "opus",
+                "status": "completed", "blockedBy": [1, 2],
+                "review": {"outcome": "issues_found", "decision": "approved"},
+            }]),
+        );
+        let reading = fixture.read();
+        assert_eq!(
+            plan(&reading),
+            json!({
+                "slug": "remote-control", "stamp": stamp(&reading), "problem": null,
+                "phases": [{
+                    "id": "7", "title": "Seven", "status": "in_progress",
+                    "blockedBy": ["5", "6b"], "upstreamGate": "merged", "branch": "phase-7",
+                    "prUrl": "https://example.org/pull/7",
+                    "tasks": [{
+                        "id": "3", "title": "Check it", "type": "verification", "model": "opus",
+                        "status": "completed", "blockedBy": ["1", "2"],
+                        "outcome": "issues_found", "decision": "approved",
+                    }],
+                    "problem": null,
+                }],
+            })
+        );
+        assert_eq!(
+            summary(&reading),
+            json!({
+                "slug": "remote-control", "stamp": stamp(&reading), "total": 1,
+                "counts": {"in_progress": 1},
+                "current": {"id": "7", "title": "Seven", "done": 1, "total": 1, "split": true},
+                "currentCount": 1, "problem": null,
+            })
+        );
+    }
+
+    #[test]
+    fn missing_and_wrongly_typed_values_are_null() {
+        let empty = json!({
+            "id": "1", "title": null, "status": null, "blockedBy": [], "upstreamGate": null,
+            "branch": null, "prUrl": null, "tasks": null, "problem": null,
+        });
+        assert_eq!(reduced_phase(&json!({"id": 1, "dir": "one"})), empty);
+        assert_eq!(
+            reduced_phase(&json!({
+                "id": 1, "dir": "one", "title": 5, "status": ["completed"], "blockedBy": "2",
+                "upstreamGate": {}, "branch": true, "prUrl": 1,
+            })),
+            empty
+        );
+        let empty = json!({
+            "id": "1", "title": null, "type": null, "model": null, "status": null,
+            "blockedBy": [], "outcome": null, "decision": null,
+        });
+        assert_eq!(reduced_task(&json!({"id": 1})), empty);
+        assert_eq!(
+            reduced_task(&json!({
+                "id": 1, "title": [], "type": 1, "model": {}, "status": 0, "blockedBy": {"1": 2},
+                "review": "passed",
+            })),
+            empty
+        );
+        assert_eq!(
+            reduced_task(&json!({"id": 1, "review": {"outcome": 1, "decision": []}})),
+            empty
+        );
+    }
+
+    #[test]
+    fn what_is_no_object_or_has_no_id_is_left_out() {
+        let fixture = Fixture::with_phases(&json!([
+            null, 3, "4", [], {}, {"id": null}, {"id": ""}, {"id": true}, {"id": [1]},
+            {"id": "kept", "dir": "one", "blockedBy": [null, {}, "a", 1.5, ""]},
+        ]));
+        fixture.write_tasks("one", &json!([1, {"title": "none"}, {"id": 2}]));
+        let plan = plan(&fixture.read());
+        assert_eq!(plan["phases"].as_array().unwrap().len(), 1);
+        assert_eq!(plan["phases"][0]["id"], "kept");
+        assert_eq!(plan["phases"][0]["blockedBy"], json!(["a", "1.5"]));
+        assert_eq!(plan["phases"][0]["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(plan["phases"][0]["tasks"][0]["id"], "2");
+    }
+
+    #[test]
+    fn unknown_words_and_a_sentence_as_decision_are_kept_as_text() {
+        let phase = reduced_phase(
+            &json!({"id": 1, "dir": "one", "status": "on hold", "upstreamGate": "asked"}),
+        );
+        assert_eq!(phase["status"], "on hold");
+        assert_eq!(phase["upstreamGate"], "asked");
+        let task = reduced_task(&json!({
+            "id": 1, "status": "paused", "type": "spike",
+            "review": {"outcome": "unclear", "decision": "Approved, but rename the field."},
+        }));
+        assert_eq!(task["status"], "paused");
+        assert_eq!(task["type"], "spike");
+        assert_eq!(task["outcome"], "unclear");
+        assert_eq!(task["decision"], "Approved, but rename the field.");
+    }
+
+    #[test]
+    fn long_texts_are_cut_at_a_character() {
+        let long = "ż🚀".repeat(400);
+        let cut = |chars: usize| {
+            let kept: String = long.chars().take(chars - 1).collect();
+            format!("{kept}…")
+        };
+        let phase = reduced_phase(&json!({
+            "id": long, "dir": "one", "title": long, "status": long, "blockedBy": [long],
+            "upstreamGate": long, "branch": long,
+        }));
+        for (field, chars) in [
+            ("id", 80),
+            ("title", 300),
+            ("status", 80),
+            ("upstreamGate", 80),
+            ("branch", 300),
+        ] {
+            assert_eq!(phase[field], cut(chars), "{field}");
+        }
+        assert_eq!(phase["blockedBy"][0], cut(80));
+        let task = reduced_task(&json!({
+            "id": long, "title": long, "type": long, "model": long, "status": long,
+            "review": {"outcome": long, "decision": long},
+        }));
+        for (field, chars) in [
+            ("id", 80),
+            ("title", 300),
+            ("type", 80),
+            ("model", 80),
+            ("status", 80),
+            ("outcome", 80),
+            ("decision", 300),
+        ] {
+            assert_eq!(task[field], cut(chars), "{field}");
+        }
+
+        let whole = "ż".repeat(300);
+        assert_eq!(
+            reduced_phase(&json!({"id": 1, "title": whole}))["title"],
+            whole
+        );
+    }
+
+    #[test]
+    fn only_a_web_address_is_an_address_of_a_pull_request() {
+        let of_length = |chars: usize| {
+            let start = "https://example.org/";
+            format!("{start}{}", "a".repeat(chars - start.len()))
+        };
+        for address in [
+            "http://example.org/1",
+            "HTTPS://example.org/1",
+            &of_length(2048),
+        ] {
+            assert_eq!(
+                reduced_phase(&json!({"id": 1, "prUrl": address}))["prUrl"],
+                address
+            );
+        }
+        for address in [
+            "",
+            "javascript:alert(1)",
+            "javascript://example.org/%0aalert(1)",
+            "java\nscript://example.org",
+            " https://example.org/1",
+            "https://example.org/\u{0}",
+            "https://example.org/a\tb",
+            "https://example.org/\u{85}",
+            "https://",
+            "https:///1",
+            "https:example.org",
+            "//example.org/1",
+            "file:///etc/hosts",
+            "data:text/html,https://example.org",
+            &of_length(2049),
+        ] {
+            assert_eq!(
+                reduced_phase(&json!({"id": 1, "prUrl": address}))["prUrl"],
+                Value::Null,
+                "{address:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_other_field_of_the_files_is_shown() {
+        const MARKER: &str = "NOT-SHOWN";
+        let fixture = Fixture::empty();
+        fixture.write(
+            "PHASES.json",
+            &json!({
+                "initiative": "made-up", "prd": MARKER, MARKER: 1, "notes": [MARKER],
+                "phases": [{
+                    "id": 1, "dir": format!("dir-{MARKER}"), "status": "in_progress",
+                    "title": {"text": MARKER}, "repo": MARKER, "notes": MARKER,
+                    "deployability": {"why": MARKER}, "annotations": [MARKER], MARKER: MARKER,
+                }, {"id": 2, "dir": format!("../{MARKER}")}],
+            })
+            .to_string(),
+        );
+        fixture.write_tasks(
+            &format!("dir-{MARKER}"),
+            &json!([{
+                "id": 1, "file": MARKER, "notes": MARKER, "validation": [MARKER],
+                "deviations": MARKER, "commit": MARKER, MARKER: MARKER,
+                "review": {
+                    "outcome": "passed", "decisionNote": MARKER, "reportFile": MARKER,
+                    "findings": [MARKER],
+                },
+            }]),
+        );
+        let reading = fixture.read();
+        assert_eq!(plan(&reading)["phases"][0]["tasks"][0]["outcome"], "passed");
+        for shown in [plan(&reading), summary(&reading)] {
+            assert!(!shown.to_string().contains(MARKER), "{shown}");
+        }
+    }
+
+    #[test]
+    fn the_name_falls_back_to_the_last_part_of_the_directory() {
+        for document in [
+            json!({"phases": []}),
+            json!({"phases": [], "initiative": 5}),
+            json!({"phases": [], "initiative": " "}),
+            json!([]),
+        ] {
+            let fixture = Fixture::empty();
+            fixture.write("PHASES.json", &document.to_string());
+            assert_eq!(summary(&fixture.read())["slug"], "made-up", "{document}");
+        }
+        assert_eq!(
+            summary(&Reading::new(PathBuf::from("/made/up")))["slug"],
+            "up"
+        );
+    }
+
+    #[test]
+    fn repeated_keys_and_ids_are_harmless() {
+        let fixture = Fixture::empty();
+        fixture.write(
+            "PHASES.json",
+            r#"{"phases": 1, "phases": [
+                {"id": 1, "id": 2, "dir": "../x", "dir": "one"}, {"id": 2, "dir": "one"}]}"#,
+        );
+        fixture.write_tasks("one", &json!([{"id": 1}, {"id": 1}]));
+        let plan = plan(&fixture.read());
+        for index in [0, 1] {
+            assert_eq!(plan["phases"][index]["id"], "2");
+            assert_eq!(plan["phases"][index]["problem"], Value::Null);
+            assert_eq!(plan["phases"][index]["tasks"].as_array().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn blocking_ids_are_limited_to_what_can_block() {
+        let many: Vec<_> = (0..100_000).collect();
+        let phase = reduced_phase(&json!({"id": 1, "blockedBy": many}));
+        assert_eq!(phase["blockedBy"].as_array().unwrap().len(), 500);
+        let task = reduced_task(&json!({"id": 1, "blockedBy": many}));
+        assert_eq!(task["blockedBy"].as_array().unwrap().len(), 200);
+    }
+}
+
+mod counting {
+    use super::*;
+
+    fn summary_of(statuses: &[&str]) -> Value {
+        let phases: Vec<_> = statuses
+            .iter()
+            .enumerate()
+            .map(|(id, status)| json!({"id": id, "dir": "none", "status": status}))
+            .collect();
+        summary(&Fixture::with_phases(&json!(phases)).read())
+    }
+
+    #[test]
+    fn no_phases_count_as_nothing() {
+        let summary = summary_of(&[]);
+        assert_eq!(summary["total"], 0);
+        assert_eq!(summary["counts"], json!({}));
+        assert_eq!(summary["current"], Value::Null);
+        assert_eq!(summary["currentCount"], 0);
+        assert_eq!(summary["problem"], Value::Null);
+    }
+
+    #[test]
+    fn phases_taken_out_of_the_plan_are_not_in_the_total() {
+        let summary = summary_of(&["completed", "reverted", "dropped", "pending", "on hold"]);
+        assert_eq!(summary["total"], 3);
+        assert_eq!(
+            summary["counts"],
+            json!({"completed": 1, "reverted": 1, "dropped": 1, "pending": 1, "on hold": 1})
+        );
+        assert_eq!(summary["current"], Value::Null);
+        assert_eq!(summary["currentCount"], 0);
+    }
+
+    #[test]
+    fn the_first_phase_in_progress_is_the_current_one() {
+        let one = summary_of(&["completed", "in_progress"]);
+        assert_eq!(
+            one["current"],
+            json!({"id": "1", "title": null, "done": 0, "total": 0, "split": false})
+        );
+        assert_eq!(one["currentCount"], 1);
+
+        let four = summary_of(&[
+            "pending",
+            "in_progress",
+            "in_progress",
+            "completed",
+            "in_progress",
+            "in_progress",
+        ]);
+        assert_eq!(four["current"]["id"], "1");
+        assert_eq!(four["currentCount"], 4);
+        assert_eq!(four["total"], 6);
+    }
+
+    #[test]
+    fn only_completed_tasks_are_done() {
+        let fixture =
+            Fixture::with_phases(&json!([{"id": 1, "dir": "one", "status": "in_progress"}]));
+        fixture.write_tasks(
+            "one",
+            &json!([
+                {"id": 1, "status": "completed"}, {"id": 2, "status": "completed"},
+                {"id": 3, "status": "dropped"}, {"id": 4, "status": "reverted"},
+                {"id": 5, "status": "in_progress"}, {"id": 6, "status": "done"}, {"id": 7},
+            ]),
+        );
+        let current = &summary(&fixture.read())["current"];
+        assert_eq!(current["done"], 2);
+        assert_eq!(current["total"], 5);
+        assert_eq!(current["split"], true);
+    }
+
+    #[test]
+    fn any_text_can_be_a_counted_status() {
+        let long = "x".repeat(5000);
+        let summary = summary_of(&["__proto__", "constructor", "", "a\"b\u{0}", &long]);
+        assert_eq!(summary["total"], 5);
+        let counts = summary["counts"].as_object().unwrap();
+        assert_eq!(counts.len(), 5);
+        assert_eq!(counts["__proto__"], 1);
+        assert!(counts.keys().all(|status| status.chars().count() <= 80));
+    }
+}
+
+mod naming {
+    use super::*;
+
+    #[test]
+    fn a_named_directory_gives_its_canonical_path() {
+        let fixture = Fixture::with_phases(&json!([]));
+        let link = fixture.dir.path().join("link");
+        symlink(fixture.root(), &link).unwrap();
+        let canonical = fs::canonicalize(fixture.root()).unwrap();
+        for named in [
+            fixture.root(),
+            link,
+            fixture.dir.path().join("made-up/../made-up/."),
+        ] {
+            assert_eq!(
+                check(named.to_str().unwrap()).as_deref(),
+                Ok(canonical.to_str().unwrap())
+            );
+        }
+    }
+
+    #[test]
+    fn what_is_no_initiative_directory_is_refused() {
+        let fixture = Fixture::empty();
+        for path in ["", "relative/directory", ".", "~/made-up"] {
+            assert_eq!(check(path), Err(Problem::NotAbsolute), "{path:?}");
+        }
+        let missing = fixture.dir.path().join("missing");
+        assert_eq!(
+            check(missing.to_str().unwrap()),
+            Err(Problem::DirectoryMissing)
+        );
+        assert_eq!(check("/made\0up"), Err(Problem::DirectoryUnreadable));
+        assert_eq!(
+            check(&format!("/{}", "a/".repeat(5000))),
+            Err(Problem::DirectoryMissing)
+        );
+        assert_eq!(fixture.check(), Err(Problem::Missing(PlanningFile::Phases)));
+
+        fixture.write("PHASES.json", "{}");
+        let file = fixture.root().join("PHASES.json");
+        assert_eq!(check(file.to_str().unwrap()), Err(Problem::NotADirectory));
+        assert_eq!(fixture.check(), Err(Problem::NoList(PlanningFile::Phases)));
+        fixture.write("PHASES.json", r#"{"phases": {"1": {}}}"#);
+        assert_eq!(fixture.check(), Err(Problem::NoList(PlanningFile::Phases)));
+        fixture.write("PHASES.json", r#"{"phases": ["#);
+        assert_eq!(
+            fixture.check(),
+            Err(Problem::InvalidJson(PlanningFile::Phases))
+        );
+    }
+
+    #[test]
+    fn a_directory_whose_real_path_is_no_text_is_refused() {
+        let fixture = Fixture::empty();
+        let odd = fixture
+            .dir
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"odd-\xff"));
+        fs::create_dir(&odd).unwrap();
+        fs::write(odd.join("PHASES.json"), r#"{"phases": []}"#).unwrap();
+        let link = fixture.dir.path().join("link");
+        symlink(&odd, &link).unwrap();
+        assert_eq!(check(link.to_str().unwrap()), Err(Problem::PathNotText));
+    }
+}
+
+mod bounds {
+    use super::*;
+
+    /// The reason in the first phase's own row, with its tasks null.
+    fn problem_of_first_phase(fixture: &Fixture) -> Value {
+        let reading = fixture.read();
+        assert_eq!(summary(&reading)["problem"], Value::Null);
+        let phase = plan(&reading)["phases"][0].clone();
+        assert_eq!(phase["tasks"], Value::Null);
+        phase["problem"].clone()
+    }
+
+    #[test]
+    fn a_phases_file_is_read_up_to_its_size_limit() {
+        let fixture = Fixture::empty();
+        let document = json!({"phases": [{"id": 1, "dir": "one"}]});
+        fixture.write("PHASES.json", &filled_to(&document, 4 * MIB));
+        assert!(fixture.check().is_ok());
+        fixture.write("PHASES.json", &filled_to(&document, 4 * MIB + 1));
+        assert_eq!(
+            fixture.check(),
+            Err(Problem::TooLarge(PlanningFile::Phases))
+        );
+        let reading = fixture.read();
+        assert_eq!(
+            summary(&reading)["problem"]["reason"],
+            "PHASES.json is too large"
+        );
+        assert_eq!(plan(&reading)["phases"], json!([]));
+    }
+
+    #[test]
+    fn an_enormous_file_is_refused_unread() {
+        let fixture = Fixture::empty();
+        let file = File::create(fixture.root().join("PHASES.json")).unwrap();
+        file.set_len(1 << 40).unwrap();
+        let checked = within_time_limit(move || fixture.check());
+        assert_eq!(checked, Err(Problem::TooLarge(PlanningFile::Phases)));
+    }
+
+    #[test]
+    fn a_tasks_file_is_read_up_to_its_size_limit() {
+        let fixture = Fixture::with_one_task();
+        let document = json!({"tasks": [{"id": 1}]});
+        fixture.write("one/TASKS.json", &filled_to(&document, MIB));
+        let phase = plan(&fixture.read())["phases"][0].clone();
+        assert_eq!(phase["tasks"][0]["id"], "1");
+        assert_eq!(phase["problem"], Value::Null);
+        fixture.write("one/TASKS.json", &filled_to(&document, MIB + 1));
+        assert_eq!(problem_of_first_phase(&fixture), "TASKS.json is too large");
+    }
+
+    #[test]
+    fn all_tasks_files_together_are_read_up_to_their_size_limit() {
+        let phases: Vec<_> = (0..18)
+            .map(|id| json!({"id": id, "dir": format!("phase-{id}")}))
+            .collect();
+        let fixture = Fixture::with_phases(&json!(phases));
+        let full = filled_to(&json!({"tasks": []}), MIB);
+        for id in 0..16 {
+            fixture.write(&format!("phase-{id}/TASKS.json"), &full);
+        }
+        let mut reading = fixture.read();
+        assert!(
+            plan(&reading)["phases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|phase| phase["problem"] == Value::Null)
+        );
+
+        fixture.write_tasks("phase-16", &json!([]));
+        // Files that did not change count as well.
+        for _ in 0..2 {
+            reading.look(at(1));
+            let plan = plan(&reading);
+            assert_eq!(plan["phases"][15]["tasks"], json!([]));
+            assert_eq!(plan["phases"][16]["tasks"], Value::Null);
+            assert_eq!(
+                plan["phases"][16]["problem"],
+                "the TASKS.json files of the initiative are too large together"
+            );
+            assert_eq!(plan["phases"][17]["problem"], Value::Null);
+        }
+    }
+
+    #[test]
+    fn a_tasks_file_named_by_many_phases_counts_for_each() {
+        let phases: Vec<_> = (0..500).map(|id| json!({"id": id, "dir": "one"})).collect();
+        let fixture = Fixture::with_phases(&json!(phases));
+        fixture.write(
+            "one/TASKS.json",
+            &filled_to(&json!({"tasks": [{"id": 1}]}), MIB),
+        );
+        let mut reading = fixture.read();
+        for _ in 0..2 {
+            let plan = plan(&reading);
+            let phases = plan["phases"].as_array().unwrap();
+            let shown = phases
+                .iter()
+                .filter(|phase| phase["tasks"] != Value::Null)
+                .count();
+            assert_eq!(shown, 16);
+            reading.look(at(1));
+        }
+    }
+
+    #[test]
+    fn the_number_of_phases_and_of_tasks_is_limited() {
+        let entries = |count: usize| json!(vec![json!({"id": 1, "dir": "one"}); count]);
+        let fixture = Fixture::with_phases(&entries(500));
+        assert_eq!(
+            plan(&fixture.read())["phases"].as_array().unwrap().len(),
+            500
+        );
+        fixture.write_phases(&entries(501));
+        assert_eq!(fixture.check(), Err(Problem::TooMany(PlanningFile::Phases)));
+
+        let fixture = Fixture::with_one_task();
+        fixture.write_tasks("one", &entries(200));
+        let tasks = plan(&fixture.read())["phases"][0]["tasks"].clone();
+        assert_eq!(tasks.as_array().unwrap().len(), 200);
+        fixture.write_tasks("one", &entries(201));
+        assert_eq!(
+            problem_of_first_phase(&fixture),
+            "TASKS.json has too many tasks"
+        );
+    }
+
+    #[test]
+    fn deeply_nested_json_is_refused_wherever_it_is() {
+        let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        for document in [
+            "[".repeat(4 * MIB),
+            nested(2 * MIB),
+            format!(r#"{{"phases": [], "notes": {}}}"#, nested(MIB)),
+            format!(r#"{{"phases": [{{"id": 1, "notes": {}}}]}}"#, nested(MIB)),
+            format!(r#"{{"phases": [], "notes": {}"#, r#"{"a":"#.repeat(MIB / 2)),
+        ] {
+            let fixture = Fixture::empty();
+            fixture.write("PHASES.json", &document);
+            assert_eq!(
+                fixture.check(),
+                Err(Problem::InvalidJson(PlanningFile::Phases))
+            );
+        }
+    }
+
+    #[test]
+    fn a_phases_file_that_is_no_regular_file_is_refused() {
+        let refused = Err(Problem::NotAFile(PlanningFile::Phases));
+
+        let fixture = Fixture::empty();
+        fs::write(fixture.outside(), r#"{"phases": []}"#).unwrap();
+        symlink(fixture.outside(), fixture.root().join("PHASES.json")).unwrap();
+        assert_eq!(fixture.check(), refused);
+
+        let fixture = Fixture::empty();
+        fixture.write("real.json", r#"{"phases": []}"#);
+        symlink("real.json", fixture.root().join("PHASES.json")).unwrap();
+        assert_eq!(fixture.check(), refused);
+
+        let fixture = Fixture::empty();
+        fs::create_dir(fixture.root().join("PHASES.json")).unwrap();
+        assert_eq!(fixture.check(), refused);
+
+        let fixture = Fixture::empty();
+        let _listener = UnixListener::bind(fixture.root().join("PHASES.json")).unwrap();
+        assert_eq!(fixture.check(), refused);
+
+        let fixture = Fixture::empty();
+        fixture.make_fifo("PHASES.json");
+        assert_eq!(within_time_limit(move || fixture.check()), refused);
+    }
+
+    #[test]
+    fn a_tasks_file_that_is_no_regular_file_is_refused() {
+        let refused = "TASKS.json is not a regular file";
+        let fixture = Fixture::with_one_task();
+        fs::rename(
+            fixture.root().join("one/TASKS.json"),
+            fixture.root().join("one/real.json"),
+        )
+        .unwrap();
+        symlink("real.json", fixture.root().join("one/TASKS.json")).unwrap();
+        assert_eq!(problem_of_first_phase(&fixture), refused);
+
+        fixture.remove("one/TASKS.json");
+        fs::create_dir(fixture.root().join("one/TASKS.json")).unwrap();
+        assert_eq!(problem_of_first_phase(&fixture), refused);
+
+        fs::remove_dir(fixture.root().join("one/TASKS.json")).unwrap();
+        fixture.make_fifo("one/TASKS.json");
+        assert_eq!(
+            within_time_limit(move || problem_of_first_phase(&fixture)),
+            refused
+        );
+    }
+
+    #[test]
+    fn a_phase_directory_is_one_name_in_the_initiative_directory() {
+        let fixture = Fixture::with_one_task();
+        fixture.write("TASKS.json", r#"{"tasks": [{"id": "of the root"}]}"#);
+        fixture.write("a/b/TASKS.json", r#"{"tasks": [{"id": "nested"}]}"#);
+        fs::create_dir(fixture.outside()).unwrap();
+        fs::write(fixture.outside().join("TASKS.json"), r#"{"tasks": []}"#).unwrap();
+        let absolute = fixture.root().join("one");
+        for dir in [
+            json!(""),
+            json!("."),
+            json!(".."),
+            json!("../outside"),
+            json!("a/b"),
+            json!("one/"),
+            json!("one/."),
+            json!("./one"),
+            json!("/"),
+            json!(absolute.to_str().unwrap()),
+            json!("one\0"),
+            json!(null),
+            json!(1),
+            json!(["one"]),
+        ] {
+            fixture.write_phases(&json!([{"id": 1, "dir": dir}]));
+            assert_eq!(
+                problem_of_first_phase(&fixture),
+                "the phase does not name one directory in the initiative directory",
+                "{dir}"
+            );
+        }
+        fixture.write_phases(&json!([{"id": 1}]));
+        assert_eq!(
+            problem_of_first_phase(&fixture),
+            "the phase does not name one directory in the initiative directory"
+        );
+        fixture.write_phases(&json!([{"id": 1, "dir": "a".repeat(100_000)}]));
+        assert_eq!(
+            problem_of_first_phase(&fixture),
+            "the phase's directory cannot be opened"
+        );
+        fixture.write_phases(&json!([{"id": 1, "dir": "PHASES.json"}]));
+        assert_eq!(
+            problem_of_first_phase(&fixture),
+            "the phase's directory is not a directory"
+        );
+    }
+
+    #[test]
+    fn a_phase_directory_that_is_a_symlink_is_not_followed() {
+        let fixture = Fixture::with_one_task();
+        fs::create_dir(fixture.outside()).unwrap();
+        fs::write(fixture.outside().join("TASKS.json"), r#"{"tasks": []}"#).unwrap();
+        symlink(fixture.outside(), fixture.root().join("outward")).unwrap();
+        symlink("one", fixture.root().join("inward")).unwrap();
+        for dir in ["outward", "inward"] {
+            fixture.write_phases(&json!([{"id": 1, "dir": dir}, {"id": 2, "dir": "one"}]));
+            assert_eq!(
+                problem_of_first_phase(&fixture),
+                "the phase's directory is not a directory",
+                "{dir}"
+            );
+            assert_eq!(
+                plan(&fixture.read())["phases"][1]["tasks"][0]["title"],
+                "first"
+            );
+        }
+    }
+
+    #[test]
+    fn a_directory_replaced_by_a_symlink_is_no_longer_read() {
+        let fixture = Fixture::with_one_task();
+        let mut reading = fixture.read();
+        let moved = fixture.dir.path().join("moved");
+        fs::rename(fixture.root(), &moved).unwrap();
+        symlink(&moved, fixture.root()).unwrap();
+        fs::write(moved.join("PHASES.json"), r#"{"phases": []}"#).unwrap();
+
+        reading.look(at(1));
+        assert_eq!(
+            summary(&reading)["problem"]["reason"],
+            "the initiative directory is not a directory"
+        );
+        assert_eq!(plan(&reading)["phases"][0]["tasks"][0]["title"], "first");
+
+        for spelled in ["made-up/", "made-up/.", "./made-up//"] {
+            let mut reading = Reading::new(fixture.dir.path().join(spelled));
+            reading.look(at(1));
+            assert_eq!(
+                summary(&reading)["problem"]["reason"],
+                "the initiative directory is not a directory",
+                "{spelled}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reading_of_a_path_that_is_not_canonical_shows_nothing() {
+        let fixture = Fixture::with_one_task();
+        for path in [
+            PathBuf::from("made-up"),
+            PathBuf::new(),
+            fixture.root().join("../made-up"),
+        ] {
+            let mut reading = Reading::new(path);
+            reading.look(at(0));
+            assert_ne!(summary(&reading)["problem"], Value::Null);
+            assert_eq!(plan(&reading)["phases"], json!([]));
+        }
+    }
+}
+
+mod looks {
+    use super::*;
+
+    fn first_title(reading: &Reading) -> Value {
+        plan(reading)["phases"][0]["tasks"][0]["title"].clone()
+    }
+
+    #[test]
+    fn a_file_with_the_same_size_time_and_inode_is_not_read_again() {
+        let fixture = Fixture::with_one_task();
+        let path = fixture.root().join("one/TASKS.json");
+        let mut reading = fixture.read();
+        let before = fs::metadata(&path).unwrap();
+
+        fixture.write_tasks("one", &json!([{"id": 1, "title": "other"}]));
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_modified(before.modified().unwrap()).unwrap();
+        let after = fs::metadata(&path).unwrap();
+        assert_eq!((after.ino(), after.size()), (before.ino(), before.size()));
+        reading.look(at(1));
+        assert_eq!(first_title(&reading), "first");
+
+        let later = before.modified().unwrap() + Duration::from_secs(1);
+        file.set_modified(later).unwrap();
+        reading.look(at(2));
+        assert_eq!(first_title(&reading), "other");
+    }
+
+    #[test]
+    fn a_file_replaced_by_rename_is_read_again() {
+        let fixture = Fixture::with_one_task();
+        let path = fixture.root().join("one/TASKS.json");
+        let mut reading = fixture.read();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+
+        fixture.write("one/new", r#"{"tasks":[{"id":1,"title":"other"}]}"#);
+        let new = fixture.root().join("one/new");
+        let file = File::options().write(true).open(&new).unwrap();
+        file.set_modified(modified).unwrap();
+        fs::rename(&new, &path).unwrap();
+        reading.look(at(1));
+        assert_eq!(first_title(&reading), "other");
+    }
+
+    #[test]
+    fn a_half_written_phases_file_leaves_the_last_plan_with_the_problem() {
+        let fixture = Fixture::with_one_task();
+        let mut reading = fixture.read();
+        fixture.write("PHASES.json", r#"{"phases": [{"id": 2"#);
+        reading.look(at(10));
+        let since = |second| format_seconds(at(second));
+        assert_eq!(
+            summary(&reading)["problem"],
+            json!({"reason": "PHASES.json is not valid JSON", "since": since(10)})
+        );
+        assert_eq!(plan(&reading)["problem"], summary(&reading)["problem"]);
+        assert_eq!(plan(&reading)["phases"][0]["id"], "1");
+
+        // Another failure without a good reading between them is the same problem going on, and
+        // the tasks are still followed.
+        fixture.remove("PHASES.json");
+        fixture.write_tasks("one", &json!([{"id": 1, "title": "newer"}]));
+        reading.look(at(20));
+        assert_eq!(
+            summary(&reading)["problem"],
+            json!({"reason": "PHASES.json is missing", "since": since(10)})
+        );
+        assert_eq!(first_title(&reading), "newer");
+
+        fixture.write_phases(&json!([{"id": 2, "dir": "one"}]));
+        reading.look(at(30));
+        assert_eq!(summary(&reading)["problem"], Value::Null);
+        assert_eq!(plan(&reading)["phases"][0]["id"], "2");
+        assert_eq!(first_title(&reading), "newer");
+
+        fixture.remove("PHASES.json");
+        reading.look(at(40));
+        assert_eq!(summary(&reading)["problem"]["since"], since(40));
+    }
+
+    #[test]
+    fn a_directory_that_is_gone_leaves_the_last_plan() {
+        let fixture = Fixture::with_one_task();
+        let mut reading = fixture.read();
+        let away = fixture.dir.path().join("away");
+        fs::rename(fixture.root(), &away).unwrap();
+        reading.look(at(1));
+        assert_eq!(
+            summary(&reading)["problem"]["reason"],
+            "the initiative directory does not exist"
+        );
+        assert_eq!(first_title(&reading), "first");
+        assert_eq!(plan(&reading)["phases"][0]["problem"], Value::Null);
+
+        fs::rename(&away, fixture.root()).unwrap();
+        reading.look(at(2));
+        assert_eq!(summary(&reading)["problem"], Value::Null);
+    }
+
+    #[test]
+    fn tasks_that_can_no_longer_be_read_stay_with_the_problem() {
+        let fixture = Fixture::with_one_task();
+        let mut reading = fixture.read();
+        let away = fixture.root().join("one/away");
+        let path = fixture.root().join("one/TASKS.json");
+
+        fs::rename(&path, &away).unwrap();
+        reading.look(at(1));
+        assert_eq!(first_title(&reading), "first");
+        assert_eq!(
+            plan(&reading)["phases"][0]["problem"],
+            "TASKS.json is missing"
+        );
+        assert_eq!(summary(&reading)["problem"], Value::Null);
+
+        fs::rename(&away, &path).unwrap();
+        reading.look(at(2));
+        assert_eq!(plan(&reading)["phases"][0]["problem"], Value::Null);
+
+        fixture.write("one/TASKS.json", r#"{"tasks": ["#);
+        reading.look(at(3));
+        assert_eq!(first_title(&reading), "first");
+        assert_eq!(
+            plan(&reading)["phases"][0]["problem"],
+            "TASKS.json is not valid JSON"
+        );
+
+        fixture.write_tasks("one", &json!([{"id": 1, "title": "whole"}]));
+        reading.look(at(4));
+        assert_eq!(first_title(&reading), "whole");
+        assert_eq!(plan(&reading)["phases"][0]["problem"], Value::Null);
+    }
+
+    #[test]
+    fn a_file_that_could_not_be_read_is_tried_again_though_it_looks_the_same() {
+        let fixture = Fixture::with_one_task();
+        let path = fixture.root().join("one/TASKS.json");
+        let whole = fs::read_to_string(&path).unwrap();
+        fixture.write("one/TASKS.json", &whole.replace('}', " "));
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let mut reading = fixture.read();
+        assert_eq!(plan(&reading)["phases"][0]["tasks"], Value::Null);
+
+        fixture.write("one/TASKS.json", &whole);
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_modified(modified).unwrap();
+        reading.look(at(1));
+        assert_eq!(first_title(&reading), "first");
+    }
+
+    #[test]
+    fn a_phase_without_a_tasks_file_is_not_split_until_one_arrives() {
+        let fixture =
+            Fixture::with_phases(&json!([{"id": 1, "dir": "one", "status": "in_progress"}]));
+        let mut reading = fixture.read();
+        let is_not_split = |reading: &Reading| {
+            let phase = plan(reading)["phases"][0].clone();
+            phase["tasks"] == Value::Null
+                && phase["problem"] == Value::Null
+                && summary(reading)["current"]["split"] == false
+        };
+        assert!(is_not_split(&reading));
+        fs::create_dir(fixture.root().join("one")).unwrap();
+        reading.look(at(1));
+        assert!(is_not_split(&reading));
+        fixture.write_tasks("one", &json!([]));
+        reading.look(at(2));
+        assert_eq!(plan(&reading)["phases"][0]["tasks"], json!([]));
+        assert_eq!(summary(&reading)["current"]["split"], true);
+    }
+
+    #[test]
+    fn tasks_stay_with_their_phase_when_phases_move() {
+        let fixture = Fixture::with_one_task();
+        let mut reading = fixture.read();
+        fixture.write("one/TASKS.json", "half");
+        fixture.write_phases(&json!([{"id": 0, "dir": "zero"}, {"id": 1, "dir": "one"}]));
+        reading.look(at(1));
+        let plan = plan(&reading);
+        assert_eq!(plan["phases"][0]["tasks"], Value::Null);
+        assert_eq!(plan["phases"][0]["problem"], Value::Null);
+        assert_eq!(plan["phases"][1]["tasks"][0]["title"], "first");
+        assert_eq!(plan["phases"][1]["problem"], "TASKS.json is not valid JSON");
+    }
+}
+
+mod stamps {
+    use super::*;
+
+    #[test]
+    fn equal_plans_have_equal_stamps() {
+        let (one, other) = (Fixture::with_one_task(), Fixture::with_one_task());
+        let mut reading = one.read();
+        let stamped = stamp(&reading);
+        assert_eq!(stamped, stamp(&other.read()));
+        assert_eq!(summary(&reading)["stamp"], stamped);
+        reading.look(at(100));
+        assert_eq!(stamp(&reading), stamped);
+
+        one.write_phases(&json!([{"id": 1, "dir": "one", "notes": "not shown"}]));
+        reading.look(at(101));
+        assert_eq!(stamp(&reading), stamped);
+    }
+
+    #[test]
+    fn every_shown_change_changes_the_stamp() {
+        let phase = json!({"id": 1, "dir": "one"});
+        let task = json!({"id": 1});
+        let read = |phase: &Value, task: &Value| {
+            let fixture = Fixture::with_phases(&json!([phase]));
+            fixture.write_tasks("one", &json!([task]));
+            stamp(&fixture.read())
+        };
+        let with = |base: &Value, name: &str, value: Value| {
+            let mut changed = base.clone();
+            changed[name] = value;
+            changed
+        };
+        let mut stamps = vec![read(&phase, &task)];
+        for (name, value) in [
+            ("id", json!(2)),
+            ("title", json!("t")),
+            ("status", json!("s")),
+            ("blockedBy", json!([3])),
+            ("upstreamGate", json!("g")),
+            ("branch", json!("b")),
+            ("prUrl", json!("https://example.org/1")),
+            ("dir", json!("..")),
+            ("dir", json!("not-split")),
+        ] {
+            stamps.push(read(&with(&phase, name, value), &task));
+        }
+        for (name, value) in [
+            ("id", json!(2)),
+            ("title", json!("t")),
+            ("type", json!("y")),
+            ("model", json!("m")),
+            ("status", json!("s")),
+            ("blockedBy", json!([3])),
+            ("review", json!({"outcome": "o"})),
+            ("review", json!({"decision": "d"})),
+        ] {
+            stamps.push(read(&phase, &with(&task, name, value)));
+        }
+        let count = stamps.len();
+        stamps.sort();
+        stamps.dedup();
+        assert_eq!(stamps.len(), count);
+    }
+
+    #[test]
+    fn a_problem_and_its_end_change_the_stamp() {
+        let fixture = Fixture::with_one_task();
+        let mut reading = fixture.read();
+        let good = stamp(&reading);
+        let content = fs::read_to_string(fixture.root().join("PHASES.json")).unwrap();
+        fixture.remove("PHASES.json");
+        reading.look(at(1));
+        let failed = stamp(&reading);
+        assert_ne!(failed, good);
+        reading.look(at(2));
+        assert_eq!(stamp(&reading), failed);
+        fixture.write("PHASES.json", &content);
+        reading.look(at(3));
+        assert_eq!(stamp(&reading), good);
+    }
+}

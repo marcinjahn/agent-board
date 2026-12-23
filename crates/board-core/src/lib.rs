@@ -9,6 +9,7 @@ pub mod deploy;
 pub mod derived_state;
 pub mod events;
 pub mod id;
+pub mod initiative;
 pub mod json;
 pub mod lifeline;
 pub mod listen;
