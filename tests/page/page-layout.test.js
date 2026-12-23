@@ -24,7 +24,10 @@ const {
   views,
   keyboardOpen,
   nextKeyboard,
+  squeezed,
+  SQUEEZED_HEIGHT,
   controlParts,
+  terminalPlace,
   terminalFrame,
   messageBoxHeight,
   pendingRow,
@@ -528,6 +531,7 @@ const FINE_PARTS = {
   tabs: true,
   header: "full",
   bar: false,
+  frame: true,
   keyRow: false,
   messageBox: true,
   messageGrows: "focus-or-text",
@@ -557,6 +561,7 @@ test("with a fine pointer below the side-by-side width, the Control view has a o
     tabs: true,
     header: "line",
     bar: false,
+    frame: true,
     keyRow: false,
     messageBox: true,
     messageGrows: "focus-or-text",
@@ -570,6 +575,7 @@ test("with a fine pointer below the side-by-side width, the Decisions view has t
     tabs: true,
     header: "full",
     bar: false,
+    frame: true,
     keyRow: false,
     messageBox: false,
     messageGrows: "focus-or-text",
@@ -600,6 +606,7 @@ test("without a fine pointer, the Decisions view is unchanged whatever the windo
         tabs: true,
         header: "full",
         bar: false,
+        frame: true,
         keyRow: false,
         messageBox: false,
         messageGrows: "focus",
@@ -630,6 +637,7 @@ test("without a fine pointer, the Control view is compact with a bar, a key row 
         tabs: false,
         header: "none",
         bar: true,
+        frame: true,
         keyRow: true,
         messageBox: true,
         messageGrows: "focus",
@@ -654,6 +662,7 @@ test("without a fine pointer, an open keyboard drops the bar of the Control view
         tabs: false,
         header: "none",
         bar: false,
+        frame: true,
         keyRow: true,
         messageBox: true,
         messageGrows: "focus",
@@ -758,6 +767,7 @@ test("a starting session at a desk has the tab strip, the full header side by si
     tabs: true,
     header: "full",
     bar: false,
+    frame: true,
     keyRow: false,
     messageBox: false,
     messageGrows: "focus-or-text",
@@ -768,6 +778,7 @@ test("a starting session at a desk has the tab strip, the full header side by si
     tabs: true,
     header: "line",
     bar: false,
+    frame: true,
     keyRow: false,
     messageBox: false,
     messageGrows: "focus-or-text",
@@ -781,6 +792,7 @@ test("a starting session on a phone has the tab strip, the bar and the key row w
     tabs: true,
     header: "none",
     bar: true,
+    frame: true,
     keyRow: true,
     messageBox: false,
     messageGrows: "focus",
@@ -793,6 +805,7 @@ test("a starting session on a phone has the tab strip, the bar and the key row w
       tabs: false,
       header: "none",
       bar: false,
+      frame: true,
       keyRow: true,
       messageBox: false,
       messageGrows: "focus",
@@ -1544,4 +1557,230 @@ test("with images pending the inputs still end inside the visible viewport of a 
     const taken = PHONE.inputs + (placed.place === "room" ? 66 : 0);
     assert.ok(above + taken <= view.visible, `${name}: the inputs do not fit`);
   }
+});
+
+test("a view is squeezed only with the keyboard open and less height than the message box and the key row need", function () {
+  const view = (changes) =>
+    squeezed(
+      Object.assign({ keyboardOpen: true, visibleHeight: 37 }, changes),
+    );
+  assert.strictEqual(view({}), true);
+  assert.strictEqual(view({ visibleHeight: SQUEEZED_HEIGHT - 1 }), true);
+  assert.strictEqual(view({ visibleHeight: SQUEEZED_HEIGHT }), false);
+  assert.strictEqual(view({ keyboardOpen: false }), false);
+  assert.strictEqual(view({ visibleHeight: undefined }), false);
+});
+
+test("a squeezed compact view shows the part being typed in alone", function () {
+  const shown = (changes) => {
+    const result = parts(
+      Object.assign(
+        { finePointer: false, keyboardOpen: true, squeezed: true },
+        changes,
+      ),
+    );
+    return [result.bar, result.frame, result.keyRow, result.messageBox];
+  };
+  assert.deepStrictEqual(shown({ messageFocused: true }), [
+    false,
+    false,
+    false,
+    true,
+  ]);
+  assert.deepStrictEqual(shown({ messageFocused: false }), [
+    false,
+    true,
+    false,
+    false,
+  ]);
+  for (const messageFocused of [false, true]) {
+    assert.deepStrictEqual(shown({ messageFocused, starting: true }), [
+      false,
+      true,
+      false,
+      false,
+    ]);
+  }
+});
+
+test("a squeezed view changes nothing with the keyboard closed, a fine pointer or the Decisions view", function () {
+  for (const input of [
+    { finePointer: false, keyboardOpen: false },
+    { finePointer: true, keyboardOpen: true },
+    { finePointer: false, keyboardOpen: true, view: "decisions" },
+  ]) {
+    assert.deepStrictEqual(
+      parts(Object.assign({ squeezed: true, messageFocused: true }, input)),
+      parts(input),
+    );
+  }
+});
+
+/* A Control view on an iPhone SE in Safari, with heights measured on one. `row` is the height of a
+   terminal row at the scale it is shown at. */
+const IPHONE = {
+  upright: { width: 375, page: 495, visible: 273, pan: 222, row: 13.24 },
+  sideways: { width: 667, page: 311, visible: 37, pan: 216, row: 17 },
+};
+const INPUT_EDGE = 6;
+const INPUT_ROW = 44;
+
+/* The page as Safari lays it out: the compact view is fixed at the offset the page last read from the
+   visible viewport, and every box is counted from where Safari has moved the page to, which is `pan`
+   lower. The page works out its layout anew at each step. */
+function safariPage(phone) {
+  let keyboard = null;
+  let messageFocused = false;
+  let shown = null;
+
+  function step({ visible, offsetTop, pan, settled }) {
+    keyboard = nextKeyboard(keyboard, {
+      finePointer: false,
+      textFocused: messageFocused,
+      width: phone.width,
+      visibleHeight: visible,
+      settled,
+    });
+    const visibleParts = parts({
+      finePointer: false,
+      keyboardOpen: keyboard.open,
+      squeezed: squeezed({ keyboardOpen: keyboard.open, visibleHeight: visible }),
+      messageFocused,
+    });
+    const view = { top: offsetTop - pan, height: visible };
+    if (!visibleParts.frame) {
+      shown = { terminal: null, box: [view.top, view.top + visible], keys: null };
+      return;
+    }
+    const top = view.top + (visibleParts.bar ? PHONE.bar : 0);
+    const place = terminalPlace({
+      compact: true,
+      sideBySide: false,
+      visibleHeight: visible,
+      scrollY: pan,
+      view,
+      frame: { top, bottom: top },
+      inputsHeight: PHONE.inputs,
+      contentBottom: view.top + visible,
+      bottomGap: 0,
+    });
+    const room = TerminalSize.room({
+      width: phone.width,
+      ...place,
+      frameBorders: 2,
+      framePadding: PHONE.frameEdges - 2,
+    });
+    const drawn = Math.max(5, Math.floor(room.height / phone.row)) * phone.row;
+    const frame = terminalFrame({
+      room: room.height,
+      drawn,
+      cursorBottom: drawn,
+    });
+    const bottom = top + frame.height + PHONE.frameEdges;
+    const box = Math.max(bottom, view.top + visible - PHONE.inputs) + INPUT_EDGE;
+    const keys = box + INPUT_ROW + INPUT_EDGE;
+    shown = {
+      terminal: [top, bottom],
+      box: [box, box + INPUT_ROW],
+      keys: [keys, keys + INPUT_ROW],
+    };
+  }
+
+  return {
+    step,
+    focusMessage() {
+      messageFocused = true;
+    },
+    shown: () => shown,
+  };
+}
+
+/* What Safari reports, in either order in which it has been seen to resize and to move the visible
+   viewport. */
+const KEYBOARD_OPENS = {
+  "resized before it is moved": ({ visible, pan }) => [
+    { visible, offsetTop: 0, pan: 0, settled: false },
+    { visible, offsetTop: 0, pan, settled: false },
+    { visible, offsetTop: pan, pan, settled: false },
+    { visible, offsetTop: pan, pan, settled: true },
+  ],
+  "resized and moved at once": ({ visible, pan }) => [
+    { visible, offsetTop: pan, pan, settled: false },
+    { visible, offsetTop: pan, pan, settled: true },
+  ],
+};
+
+for (const [order, steps] of Object.entries(KEYBOARD_OPENS)) {
+  const opened = function (phone) {
+    const page = safariPage(phone);
+    page.step({ visible: phone.page, offsetTop: 0, pan: 0, settled: true });
+    const closed = page.shown();
+    page.focusMessage();
+    steps(phone).forEach(page.step);
+    return { closed, open: page.shown() };
+  };
+
+  test(`the message box and the key row stay above the keyboard of an upright iPhone, the viewport ${order}`, function () {
+    const { closed, open } = opened(IPHONE.upright);
+    assert.deepStrictEqual(closed, {
+      terminal: [48, 385],
+      box: [395, 439],
+      keys: [445, 489],
+    });
+    assert.deepStrictEqual(open, {
+      terminal: [0, 165],
+      box: [173, 217],
+      keys: [223, 267],
+    });
+  });
+
+  test(`the message box alone fills what the keyboard of an iPhone on its side leaves, the viewport ${order}`, function () {
+    const { closed, open } = opened(IPHONE.sideways);
+    assert.deepStrictEqual(closed, {
+      terminal: [48, 190],
+      box: [211, 255],
+      keys: [261, 305],
+    });
+    assert.deepStrictEqual(open, { terminal: null, box: [0, 37], keys: null });
+  });
+}
+
+test("the terminal's place in a compact view does not depend on how far the page is moved", function () {
+  const placed = (moved) =>
+    TerminalSize.room({
+      width: 667,
+      ...terminalPlace({
+        compact: true,
+        sideBySide: false,
+        visibleHeight: 37,
+        scrollY: moved,
+        view: { top: -moved, height: 37 },
+        frame: { top: -moved, bottom: 20 - moved },
+        inputsHeight: 10,
+        contentBottom: 37 - moved,
+        bottomGap: 0,
+      }),
+      frameBorders: 2,
+      framePadding: 4,
+    });
+  assert.deepStrictEqual(placed(216), placed(0));
+  assert.strictEqual(placed(0).height, 21);
+});
+
+test("outside the compact view the terminal is placed in the page, and side by side in the window", function () {
+  const place = (sideBySide) =>
+    terminalPlace({
+      compact: false,
+      sideBySide,
+      visibleHeight: 800,
+      scrollY: 50,
+      view: { top: 100, height: 600 },
+      frame: { top: 150, bottom: 640 },
+      inputsHeight: 44,
+      contentBottom: 700,
+      bottomGap: 16,
+    });
+  const window = { viewportTop: 0, viewportHeight: 800, below: 76 };
+  assert.deepStrictEqual(place(false), { ...window, frameTop: 200 });
+  assert.deepStrictEqual(place(true), { ...window, frameTop: 150 });
 });

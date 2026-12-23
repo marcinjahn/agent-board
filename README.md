@@ -1231,13 +1231,16 @@ viewport, the part of the window the on-screen keyboard does not cover:
   the keyboard, whether the terminal or the message box has the focus. Once the room has settled, the
   session gets the rows that fit above the message box; when the keyboard closes, it gets the larger
   size the same way. Each is a size change that the program redraws for.
-- **With very little room**, such as a phone on its side with the keyboard open, the terminal gives
+- **With little room**, such as a large phone on its side with the keyboard open, the terminal gives
   way and the message box and the key row stay in sight. The session keeps its 5 rows, and the
   terminal shows the part with the cursor's row. The focused message box grows, up to six lines, only
   as far as 5 rows of the terminal still fit; where they do not, it is one line and scrolls inside.
   On an emulated phone with a keyboard open (300, 260, 210 and 200 px high), a screen of 390x844 has
   28 rows and one of 375x548 has 12; on its side, 844x390 shows 3.78 of the 5 rows and 667x375 shows
   3.5.
+- **With less than 120 px above the keyboard**, such as a small phone on its side (an iPhone SE
+  leaves 37 px in Safari), only the part you type in shows: the message box with its buttons, or the
+  terminal. The rest is back when the keyboard closes.
 - **A keyboard you close while turning the phone**, to an orientation the page has not been in
   before and with the field keeping the focus, still counts as open (the bar stays away) until the
   focus leaves the field or you have opened and closed the keyboard again.
@@ -1367,8 +1370,8 @@ Known limits:
 - Files dropped anywhere but on the terminal or the message box are the browser's, which may open the
   file in place of the board.
 - In a phone view only 170 px high with the keyboard closed, the row of pending images also covers the
-  bar with the `⋯` menu button. At 120 px with the keyboard open, an image cannot be removed until the
-  keyboard closes.
+  bar with the `⋯` menu button. At 120 px or less with the keyboard open, an image cannot be removed
+  until the keyboard closes.
 - When the page follows the session to a new `sid` in the middle of a Send, its images stay pending,
   although the first may already be in the prompt.
 

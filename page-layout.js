@@ -27,6 +27,11 @@
      collapsing address bar is not. */
   var KEYBOARD_MIN_HEIGHT = 120;
 
+  /* The visible viewport's height, in CSS pixels, below which the message box and the key row do not
+     both fit in it: a small phone held sideways leaves less than one row of buttons above its
+     keyboard. */
+  var SQUEEZED_HEIGHT = 120;
+
   /* How long, in milliseconds, the window's width and the visible viewport's height must stay the same
      to count as settled. It is shorter than the settleMs of terminal-size.js, so that a bar that
      comes back when the keyboard is found closed restarts that wait, and the session is resized once
@@ -320,19 +325,30 @@
     };
   }
 
+  /* Whether the on-screen keyboard leaves so little that only the part being typed in fits. */
+  function squeezed(input) {
+    return (
+      input.keyboardOpen === true &&
+      finite(input.visibleHeight) &&
+      input.visibleHeight < SQUEEZED_HEIGHT
+    );
+  }
+
   /* Which parts of the page show with a session on screen. With a fine pointer the tab strip is
      always there, there is no key row and the message box is one line that grows while focused or
      holding text; side by side the header stays full, below that width the Control view has a
      one-line header and the Decisions view the full one and no message box. Without a fine pointer
      the Decisions view is unchanged, and the Control view drops the tab strip and the header for a
      compact bar, a key row and a message box; while the on-screen keyboard is open only the bar
-     goes.
+     goes, unless the view is `squeezed`: then the part being typed in is all there is, which is the
+     message box with `messageFocused` and the terminal otherwise.
      `start` says where the button that starts a new session goes: "bar", its own row above the
      tab strip; "tabs", the end of the tab strip, so that it costs the terminal no row; "none",
      nowhere. With a fine pointer it is in the strip while a terminal is on screen (`terminal`: side
      by side with a live session, or the Control view of one) and in the bar otherwise, whatever the
      window width; without one the Decisions view has the bar and the compact Control view no
      button.
+     `frame` says whether the terminal's frame shows.
      `form` says how the start form opens: "over" the page, taking no room from anything, with a fine
      pointer and a terminal on screen; "none" in the compact Control view, which has no button;
      "block", a part of the page, otherwise.
@@ -342,7 +358,11 @@
   function controlParts(input) {
     if (input.starting) {
       var parts = controlParts(
-        Object.assign({}, input, { starting: false, view: "control" }),
+        Object.assign({}, input, {
+          starting: false,
+          view: "control",
+          messageFocused: false,
+        }),
       );
       parts.messageBox = false;
       if (!input.finePointer) parts.tabs = !input.keyboardOpen;
@@ -354,6 +374,7 @@
         tabs: true,
         header: input.wide || !control ? "full" : "line",
         bar: false,
+        frame: true,
         keyRow: false,
         messageBox: input.wide || control,
         messageGrows: "focus-or-text",
@@ -366,6 +387,7 @@
         tabs: true,
         header: "full",
         bar: false,
+        frame: true,
         keyRow: false,
         messageBox: false,
         messageGrows: "focus",
@@ -373,15 +395,46 @@
         form: "block",
       };
     }
+    var squeezedOut = input.keyboardOpen && input.squeezed === true;
     return {
       tabs: false,
       header: "none",
       bar: !input.keyboardOpen,
-      keyRow: true,
-      messageBox: true,
+      frame: !(squeezedOut && input.messageFocused),
+      keyRow: !squeezedOut,
+      messageBox: !squeezedOut || input.messageFocused === true,
       messageGrows: "focus",
       start: "none",
       form: "none",
+    };
+  }
+
+  /* Where the terminal stands, as the measures of TerminalSize.room() that depend on the layout:
+     {viewportTop, viewportHeight, frameTop, below}. `input` holds, in CSS pixels, `visibleHeight`,
+     the visible viewport's height; `scrollY`; the boxes of the Control view (`view`) and of the
+     terminal's frame (`frame`) as getBoundingClientRect() gives them; `inputsHeight`, the height of
+     the message box and the key row together; `contentBottom`, the bottom of what the Control view
+     holds, and `bottomGap`, the gap kept under that.
+     The compact view fills the visible viewport, so its own box says where that is. The offset the
+     browser reports for the viewport does not: with the keyboard open, Safari on iOS moves the
+     visible viewport down the page and counts every box from there, so the offset would be counted
+     twice. All that stands under the frame there is the inputs.
+     The terminal half of the side-by-side layout is fixed to the window, so its place on screen is
+     its place; otherwise it is the frame's place in the page, however far that is scrolled. */
+  function terminalPlace(input) {
+    if (input.compact) {
+      return {
+        viewportTop: input.view.top,
+        viewportHeight: input.view.height,
+        frameTop: input.frame.top,
+        below: input.inputsHeight,
+      };
+    }
+    return {
+      viewportTop: 0,
+      viewportHeight: input.visibleHeight,
+      frameTop: input.sideBySide ? input.frame.top : input.frame.top + input.scrollY,
+      below: input.contentBottom - input.frame.bottom + input.bottomGap,
     };
   }
 
@@ -486,7 +539,10 @@
     KEYBOARD_SETTLE_MS: KEYBOARD_SETTLE_MS,
     keyboardOpen: keyboardOpen,
     nextKeyboard: nextKeyboard,
+    SQUEEZED_HEIGHT: SQUEEZED_HEIGHT,
+    squeezed: squeezed,
     controlParts: controlParts,
+    terminalPlace: terminalPlace,
     terminalFrame: terminalFrame,
     messageBoxHeight: messageBoxHeight,
     pendingRow: pendingRow,

@@ -1519,15 +1519,30 @@
   /* clip, unlike hidden, also keeps the browser from scrolling the frame to the emulator's hidden
      text field when that gets the focus. */
   .wrap.compact .terminal-frame {
-    flex: none;
+    /* Gives way to the inputs at once when the view gets lower, before the page has measured it. */
+    flex: 0 1 auto;
+    min-height: 0;
     overflow: clip;
   }
   .wrap.compact .control-input {
     position: relative;
     bottom: auto;
     gap: 6px;
+    flex: none;
     margin-top: auto;
     padding-block: 6px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  /* The message box alone, in a view that may be lower than one line of it. */
+  .wrap.compact.squeezed .control-input {
+    padding-block: 0;
+  }
+  .wrap.compact.squeezed .message-box .btn {
+    min-height: min(var(--control), var(--visible-height));
+  }
+  .wrap.compact.squeezed .message-box textarea {
+    min-height: 0;
+    max-height: var(--visible-height);
+    padding-block: 4px;
   }
   .compact-bar {
     display: flex;
@@ -1843,6 +1858,8 @@
       keyboard: null, // what PageLayout.nextKeyboard() returned last, see updateKeyboard()
       viewportSeen: null, // the {width, height} updateKeyboard() saw last
       viewportSettling: null, // the timer pending while those are still changing
+      squeezed: false, // whether the keyboard leaves room only for the part being typed in
+      messageFocused: false, // whether that part is the message box, see updateKeyboard()
       controlSid: null,
       controlState: null,
       terminal: null,
@@ -3272,8 +3289,11 @@
         view: view,
         terminal: S.shown.control && controlLive(),
         keyboardOpen: compact && S.keyboard.open,
+        squeezed: S.squeezed,
+        messageFocused: S.messageFocused,
       });
       showCompact(compact);
+      wrap().classList.toggle("squeezed", compact && S.squeezed);
       showDeskControl(fine && view === "control" && controlLive());
       var parts = S.parts;
       var strip = $("tabs");
@@ -3284,6 +3304,7 @@
       placeStartButton(parts.start);
       $("start-panel").classList.toggle("over", parts.form === "over");
       $("compact-bar").hidden = !parts.bar;
+      $("terminal-frame").hidden = !parts.frame;
       $("message-box").hidden = !parts.messageBox;
       $("key-row").hidden = !parts.keyRow;
     }
@@ -4793,7 +4814,6 @@
       var inputs = row.parentNode;
       var frame = $("terminal-frame");
       var style = getComputedStyle(frame);
-      var viewport = window.visualViewport;
       var gap = parseFloat(getComputedStyle(inputs).rowGap) || 0;
       var inFlow = !row.hidden && !row.classList.contains("over");
       return PageLayout.pendingRow(S.pendingPlacement, {
@@ -4804,7 +4824,8 @@
         height: visibleHeight(),
         above:
           frame.getBoundingClientRect().top -
-          (viewport ? viewport.offsetTop : 0) +
+          $("control").getBoundingClientRect().top +
+          $("tabs").offsetHeight +
           (frame.offsetHeight - frame.clientHeight) +
           parseFloat(style.paddingTop) +
           parseFloat(style.paddingBottom),
@@ -4901,26 +4922,28 @@
       });
     }
 
-    /* The room between the frame's top and the window's bottom, less what sits under the frame in
-       the Control view and a gap kept at the bottom. The compact view is the visible viewport, and
-       the message box and the key row at its bottom are all that sits under the frame. */
+    /* The room PageLayout.terminalPlace() leaves the terminal. */
     function terminalRoom() {
       var frame = $("terminal-frame");
       var box = frame.getBoundingClientRect();
       var style = getComputedStyle(frame);
-      var viewport = window.visualViewport;
-      var below = S.compact
-        ? document.querySelector(".control-input").getBoundingClientRect().height
-        : $("control-live").getBoundingClientRect().bottom - box.bottom + CONTROL_BOTTOM_GAP;
+      var place = PageLayout.terminalPlace({
+        compact: S.compact,
+        sideBySide: S.sideBySide,
+        visibleHeight: visibleHeight(),
+        scrollY: window.scrollY,
+        view: $("control").getBoundingClientRect(),
+        frame: box,
+        inputsHeight: document.querySelector(".control-input").getBoundingClientRect().height,
+        contentBottom: $("control-live").getBoundingClientRect().bottom,
+        bottomGap: CONTROL_BOTTOM_GAP,
+      });
       return TerminalSize.room({
         width: frame.clientWidth,
-        viewportTop: S.compact && viewport ? viewport.offsetTop : 0,
-        viewportHeight: viewport ? viewport.height : window.innerHeight,
-        /* The compact view and the terminal half of the side-by-side layout are fixed to the
-           window, so their place on screen is their place; otherwise the frame's place in the
-           page, however far it is scrolled. */
-        frameTop: S.compact || S.sideBySide ? box.top : box.top + window.scrollY,
-        below: below,
+        viewportTop: place.viewportTop,
+        viewportHeight: place.viewportHeight,
+        frameTop: place.frameTop,
+        below: place.below,
         frameBorders: frame.offsetHeight - frame.clientHeight,
         framePadding: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
       });
@@ -6519,13 +6542,16 @@
 
     /* Works out again whether the on-screen keyboard is open. When that changes, the compact view
        takes the parts it shows with or without the keyboard, and the session is resized to the
-       room left once that has settled. */
+       room left once that has settled. The same goes for a keyboard that leaves room for the part
+       being typed in only, and for which part that is. */
     function updateKeyboard() {
       var width = window.innerWidth;
-      var height = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      var height = visibleHeight();
       followViewportSize(width, height);
       var field = document.activeElement;
       var wasOpen = !!S.keyboard && S.keyboard.open;
+      var wasSqueezed = S.squeezed;
+      var hadMessageFocus = S.messageFocused;
       S.keyboard = PageLayout.nextKeyboard(S.keyboard, {
         finePointer: finePointer.matches,
         textFocused:
@@ -6535,7 +6561,14 @@
         visibleHeight: height,
         settled: S.viewportSettling === null,
       });
-      if (S.keyboard.open === wasOpen) return;
+      S.squeezed = PageLayout.squeezed({ keyboardOpen: S.keyboard.open, visibleHeight: height });
+      S.messageFocused = field === $("message-text");
+      if (
+        S.keyboard.open === wasOpen &&
+        S.squeezed === wasSqueezed &&
+        !(S.squeezed && S.messageFocused !== hadMessageFocus)
+      )
+        return;
       showControlMenu(false);
       applyControlParts();
       placeByMeasures();

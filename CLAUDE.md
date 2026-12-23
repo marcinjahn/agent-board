@@ -168,10 +168,14 @@ package, no `npm install`); CI runs it in the `page` job.
   `fixed_page`. It is a top-level file for the same reason as `terminal-queue.js`.
 - `page-layout.js` (global `PageLayout`) holds the page's layout rules: the window width at which the
   side-by-side layout applies, the choice of what to show for a session, which parts of the page
-  surround the terminal (`controlParts()`: tab strip, header, compact bar, key row, message box, by
-  pointer and view, and where the start button goes: its own bar, the end of the tab strip, or
-  nowhere; its `form` field says whether the start form opens over the page, is a part of it or does
-  not show), how high the terminal's frame is and which part of a frame lower than the terminal shows
+  surround the terminal (`controlParts()`: tab strip, header, compact bar, terminal frame, key row,
+  message box, by pointer and view, and where the start button goes: its own bar, the end of the tab
+  strip, or nowhere; its `form` field says whether the start form opens over the page, is a part of it or does
+  not show), when a phone's keyboard leaves room only for the part being typed in (`squeezed()`, under
+  `SQUEEZED_HEIGHT`), where the terminal stands (`terminalPlace()`, the measures `terminalRoom()`
+  gives to `terminal-size.js`; the compact view is measured by its own box and never by
+  `visualViewport.offsetTop`, which Safari on iOS has already taken off every box), how high the
+  terminal's frame is and which part of a frame lower than the terminal shows
   (`terminalFrame()`, the cursor's row), how high the message box's field is on a phone or tablet,
   where it grows only while the terminal keeps its fewest rows (`messageBoxHeight()`), what a wheel
   does over the tab strip (`stripWheel()`) and whether the start form's boxes can still scroll under
@@ -181,7 +185,7 @@ package, no `npm install`); CI runs it in the `page` job.
   `terminal-size.js` so that the session is resized once), and the
   recognition of the Alt+` chord. The page loads it before its own script, and the server sends it at `/page-layout.js`
   with `no-store` through `fixed_page`, like `terminal-size.js`. The side-by-side layout's CSS is
-  keyed on the `side-by-side` class of `.wrap`. The terminal half is fixed, so `terminalRoom()`
+  keyed on the `side-by-side` class of `.wrap`. The terminal half is fixed, so `terminalPlace()`
   measures it from the window, not from the page's flow.
   It also holds the rule of the split, the Decisions half's share of the width of the two halves,
   which the divider sets (`halves()`, `readSplit()`, `splitText()`, `decisionsWidth()`): without one
