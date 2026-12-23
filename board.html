@@ -810,6 +810,58 @@
   .gone .title {
     color: var(--muted);
   }
+
+  /* The initiative section: rows of steps, folded by the button that names them. */
+  .initiative {
+    overflow-wrap: anywhere;
+  }
+  .initiative .list > li {
+    display: flex;
+    flex-direction: column;
+    padding-block: 10px;
+  }
+  .initiative .list > li[data-kind="task"] {
+    padding-left: 34px;
+  }
+  .fold {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    text-align: left;
+    scroll-margin: 84px 0 24px;
+  }
+  .fold > * {
+    min-width: 0;
+  }
+  button.fold {
+    cursor: pointer;
+  }
+  .fold::before {
+    content: "";
+    flex: none;
+    width: 14px;
+    font-family: var(--mono);
+    color: var(--muted);
+  }
+  .fold[aria-expanded="false"]::before {
+    content: "+";
+  }
+  .fold[aria-expanded="true"]::before {
+    content: "\2212";
+  }
+  .fold + .row {
+    padding-left: 22px;
+  }
+  .initiative .chip {
+    white-space: normal;
+  }
+
   .runs {
     margin: 0;
     padding: 0;
@@ -1391,6 +1443,10 @@
     .control-actions {
       margin-inline-start: auto;
     }
+    button.fold {
+      min-height: 44px;
+      padding-block: 10px;
+    }
     details > summary {
       display: flex;
       align-items: center;
@@ -1688,6 +1744,7 @@
 <script src="session-state.js"></script>
 <script src="list-update.js"></script>
 <script src="image-attach.js"></script>
+<script src="initiative-section.js"></script>
 <script>
   (function () {
     "use strict";
@@ -1708,6 +1765,7 @@
     var NOTIFIED_KEY = "session-board.notified";
     var VIEWS_KEY = "session-board.views";
     var SPLIT_KEY = "session-board.split";
+    var FOLDS_KEY = "session-board.initiative-folds";
     var DIVIDER_KEYS_END_MS = 250;
     var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
     var TERMINAL_SILENT_MS = 10000;
@@ -1796,6 +1854,10 @@
       drawnSid: null, // the sid the page was last drawn for
       placeSteps: null, // the steps of rows taken within keepPlace(); null outside of it
       placeRest: { distance: 0, scroll: 0, lists: null }, // what the last correction left, and where
+      folds: [], // what the user folded and unfolded in initiative sections, see changeFold()
+      plans: Object.create(null), // sid to {plan, askedFor}, see askForPlan()
+      planRequest: null, // {sid, askedFor}: the request for a plan that is on its way
+      planFailed: false, // whether a request for a plan failed since the last poll
       writing: {}, // by SessionFollow.itemKey(), like the next two
       drafts: {},
       editing: {},
@@ -1871,12 +1933,17 @@
 
     function link(url, label) {
       var safe = safeUrl(url);
-      if (!safe) return null;
+      return safe ? outsideLink(safe, label || "Open") : null;
+    }
+
+    /* `href` is known to be a web address. */
+    function outsideLink(href, label, id) {
       return h("a", {
-        href: safe,
+        id: id,
+        href: href,
         target: "_blank",
         rel: "noopener noreferrer",
-        text: label || "Open",
+        text: label,
       });
     }
 
@@ -2458,7 +2525,7 @@
       keepPlace(function () {
         S.lists.parts.forEach(function (part) {
           part.rows.forEach(function (row) {
-            writeCopyLabels(row.item);
+            if (row.item) writeCopyLabels(row.item);
           });
         });
       });
@@ -2659,10 +2726,15 @@
        is clamped to the shorter range. The scroll is put back once the page is complete, and the
        strip moves only to show the tab of a newly selected session. */
     function render() {
+      draw(keepPlace);
+    }
+
+    /* `run` calls the change it is given, which draws the page. */
+    function draw(run) {
       var strip = $("tabs");
       var scrolled = strip.scrollLeft;
       var lists = S.lists;
-      keepPlace(renderPage);
+      run(renderPage);
       startAtTop(lists);
       strip.scrollLeft = scrolled;
       revealNewCurrentTab();
@@ -2721,6 +2793,7 @@
       }
       var steps = updateLists();
       markCursor();
+      askForPlan();
       return steps;
     }
 
@@ -5119,6 +5192,265 @@
       );
     }
 
+    /* ---------- initiative section ---------- */
+
+    /* What the board says of the initiative a session names, or null without one the page can
+       show. */
+    function initiativeOf(session) {
+      var summary = session ? session.initiative : null;
+      return InitiativeSection.isSummary(summary) ? summary : null;
+    }
+
+    function foldsOf(summary) {
+      return InitiativeSection.chosenFolds(S.folds, summary.slug);
+    }
+
+    /* The rows of the section of session `sid` from top to bottom: its line and, while it is unfolded,
+       the plan's. */
+    function initiativeRows(sid, summary) {
+      var chosen = foldsOf(summary);
+      var open = InitiativeSection.sectionOpen(chosen);
+      var line = {
+        key: InitiativeSection.SECTION,
+        kind: "section",
+        foldable: true,
+        open: open,
+        defaultOpen: false,
+        line: InitiativeSection.lineOf(summary),
+      };
+      if (!open) return [line];
+      var held = S.plans[sid];
+      /* A plan of another slug is that of a directory the session named before. */
+      var plan = held && held.plan.slug === summary.slug ? held.plan : null;
+      return [line].concat(InitiativeSection.rows(plan, chosen, S.itemsBy[sid] || []));
+    }
+
+    /* The initiative section as a part of the Decisions view, or null where there is none. */
+    function initiativePart() {
+      var sid = S.sid;
+      var summary = initiativeOf(currentSession());
+      if (!summary) return null;
+      return {
+        key: "initiative",
+        mark: "",
+        rows: initiativeRows(sid, summary).map(function (row) {
+          return {
+            key: sid + "/initiative/" + row.key,
+            mark: JSON.stringify(row),
+            build: function () {
+              return renderInitiativeRow(sid, row);
+            },
+            rewrite: function (el) {
+              writeInitiativeRow(el, row);
+            },
+          };
+        }),
+        build: function () {
+          return h(
+            "section",
+            { class: "initiative", "aria-label": "Initiative" },
+            h("ul", { class: "list track" }),
+          );
+        },
+      };
+    }
+
+    function renderInitiativeRow(sid, row) {
+      var el = h(
+        "li",
+        { id: "initiative/" + row.key, "data-kind": row.kind, "data-session": sid },
+        foldHead(row),
+        h("div", { class: "row" }),
+      );
+      writeInitiativeRow(el, row);
+      return el;
+    }
+
+    /* What names a row: the button that folds it, where there is something to fold. */
+    function foldHead(row) {
+      if (!row.foldable) return h("div", { class: "fold" });
+      return h("button", {
+        class: "fold",
+        type: "button",
+        id: "initiative-fold/" + row.key,
+        onclick: function (e) {
+          var button = e.currentTarget;
+          changeFold(
+            button.closest("[data-session]").getAttribute("data-session"),
+            row.key,
+            button.getAttribute("aria-expanded") !== "true",
+          );
+        },
+      });
+    }
+
+    /* Writes all that `row` shows into its element. The button stays, and with it the focus and a
+       press that has begun. */
+    function writeInitiativeRow(el, row) {
+      var head = el.firstChild;
+      if ((head.tagName === "BUTTON") !== !!row.foldable) {
+        head.replaceWith(foldHead(row));
+        head = el.firstChild;
+      }
+      if (row.foldable) writeAttribute(head, "aria-expanded", String(row.open));
+      head.replaceChildren(initiativeRowName(row));
+      var facts = head.nextSibling;
+      facts.replaceChildren();
+      append(facts, initiativeRowFacts(row));
+      facts.hidden = !facts.firstChild;
+    }
+
+    function initiativeRowName(row) {
+      if (row.kind === "loading" || row.kind === "note")
+        return h("span", { class: "empty", text: row.text });
+      if (row.kind === "completed") return h("span", { class: "title", text: row.label });
+      if (row.kind === "section") {
+        var line = row.line;
+        return h(
+          "span",
+          { class: "row" },
+          h("span", { class: "title", text: line.slug }),
+          [line.phases, line.current, line.more].filter(Boolean).map(function (text) {
+            /* The space parts the texts where the button's name is read. */
+            return [" ", h("span", { class: "hint", text: text })];
+          }),
+        );
+      }
+      var label = row.kind === "task" ? "Task " + row.id : row.label;
+      return h("span", { class: "title", text: label + (row.title ? ": " + row.title : "") });
+    }
+
+    /* What stands below a row's name. */
+    function initiativeRowFacts(row) {
+      if (row.kind === "section") return row.line.problem ? problemHints(row.line.problem) : null;
+      if (row.kind === "phase")
+        return [
+          stepChip(row.mark),
+          row.tasks ? h("span", { class: "hint", text: row.tasks }) : null,
+          row.pr ? phasePullRequest(row) : null,
+          row.branch ? h("span", { class: "ref", text: row.branch }) : null,
+          row.problem ? h("span", { class: "hint warn", text: row.problem }) : null,
+        ];
+      if (row.kind === "task") {
+        var about = [row.type, row.model, row.outcome, row.decision].filter(Boolean).join(", ");
+        return [stepChip(row.mark), about ? h("span", { class: "hint", text: about }) : null];
+      }
+      return null;
+    }
+
+    function problemHints(problem) {
+      return [
+        h("span", { class: "hint warn", text: problem.reason }),
+        ago(problem.since)
+          ? timeLabel(problem.since, {
+              class: "since",
+              title: new Date(problem.since).toLocaleString(),
+            })
+          : null,
+      ];
+    }
+
+    var STEP_CHIP = { done: "ok", running: "accent", waiting: "warn" };
+
+    function stepChip(mark) {
+      return h(
+        "span",
+        { class: "chip " + (STEP_CHIP[mark.kind] || "") },
+        h("span", { "aria-hidden": "true", text: mark.sign }),
+        " " + mark.text,
+      );
+    }
+
+    function phasePullRequest(row) {
+      var pr = row.pr;
+      return [
+        h(
+          "span",
+          { class: "ref" },
+          /* The id keeps the focus on the link when the row is written anew. */
+          pr.href ? outsideLink(pr.href, pr.label, "initiative-pr/" + row.key) : pr.label,
+        ),
+        pr.prState ? pullRequestChips(pr.prState, pr.checks, pr.finished) : null,
+      ];
+    }
+
+    /* The user's own folding: the pressed row stays and what is below it moves, so the place is not
+       kept. `sid` is the session the row was drawn from, which may no longer be the selected one, and
+       `open` the opposite of what the button showed. */
+    function changeFold(sid, key, open) {
+      var summary = initiativeOf(sessionOf(sid));
+      var row =
+        summary &&
+        initiativeRows(sid, summary).filter(function (candidate) {
+          return candidate.key === key;
+        })[0];
+      if (row && row.open !== open) {
+        S.folds = InitiativeSection.toggled(S.folds, summary.slug, key, row.defaultOpen);
+        storeFolds(summary.slug);
+      }
+      draw(function (change) {
+        change();
+      });
+    }
+
+    /* Another tab may have stored folds of other initiatives since this one read them. */
+    function storeFolds(slug) {
+      var stored = storedValue(FOLDS_KEY);
+      if (stored !== null)
+        S.folds = InitiativeSection.readFolds(stored)
+          .filter(function (entry) {
+            return entry[0] !== slug;
+          })
+          .concat(
+            S.folds.filter(function (entry) {
+              return entry[0] === slug;
+            }),
+          );
+      storeValue(FOLDS_KEY, InitiativeSection.foldsText(S.folds));
+    }
+
+    /* Asks for the plan of the session on screen while its section is unfolded and the plan held is
+       not the one the board speaks of. One request is on its way at a time, and after a failed one
+       the next poll asks again. */
+    function askForPlan() {
+      var summary = initiativeOf(currentSession());
+      if (!summary || !S.lists || document.hidden || S.query.trim()) return;
+      if (!InitiativeSection.sectionOpen(foldsOf(summary))) return;
+      if (S.planRequest || S.planFailed) return;
+      var held = S.plans[S.sid];
+      if (held && (held.plan.stamp === summary.stamp || held.askedFor === summary.stamp)) return;
+      var request = { sid: S.sid, askedFor: summary.stamp };
+      S.planRequest = request;
+      getJson("api/" + sessionPath(request.sid) + "/initiative")
+        .then(function (plan) {
+          if (!InitiativeSection.isPlan(plan)) throw new Error("not a plan");
+          S.plans[request.sid] = { plan: plan, askedFor: request.askedFor };
+        })
+        .catch(function () {
+          S.planFailed = true;
+        })
+        .then(function () {
+          S.planRequest = null;
+          if (request.sid === S.sid && !S.planFailed) requestRender();
+          askForPlan();
+        });
+    }
+
+    /* A plan can be newer than the summary it was asked for. It then counts as the summary's until
+       that changes: `askedFor` is the stamp of the summary while it does, else null. */
+    function reviewPlans() {
+      Object.keys(S.plans).forEach(function (sid) {
+        if (!initiativeOf(sessionOf(sid))) delete S.plans[sid];
+        else reviewAskedFor(S.plans[sid], sid);
+      });
+      if (S.planRequest) reviewAskedFor(S.planRequest, S.planRequest.sid);
+    }
+
+    function reviewAskedFor(asked, sid) {
+      var summary = initiativeOf(sessionOf(sid));
+      if (!summary || summary.stamp !== asked.askedFor) asked.askedFor = null;
+    }
+
     /* The rows wanted for `entries`, each an item with its number. */
     function wantedRows(entries, renderEntry) {
       return entries.map(function (entry) {
@@ -5142,8 +5474,8 @@
     }
 
     /* The parts the Decisions view is to have, from top to bottom. A part is `{ key, mark, build }`
-       like a row; one with a list also has the `rows` wanted in it and, where it can be closed,
-       whether it is to be `open`. */
+       like a row; one with a list also has the `rows` wanted in it, where it shows how many they are
+       their `count`, and where it can be closed, whether it is to be `open`. */
     function wantedParts() {
       var queue = ItemRules.numbered(openActionsAndDecisions(), matches);
       var prs = ItemRules.pullRequests(S.items, matches);
@@ -5190,6 +5522,8 @@
         });
       var searching = !!S.query.trim();
       var parts = [];
+      var initiative = searching ? null : initiativePart();
+      if (initiative) parts.push(initiative);
 
       function addList(key, entries, renderEntry, build, openKey) {
         if (!entries.length) return;
@@ -5197,6 +5531,7 @@
           key: key,
           mark: "",
           rows: wantedRows(entries, renderEntry),
+          count: entries.length,
           build: build,
         };
         if (openKey) part.open = S[openKey] || searching;
@@ -5263,7 +5598,8 @@
     }
 
     /* Turns the children of `parent`, recorded in `drawn`, into the `wanted` ones. A child that stays
-       as it is keeps its element and is not touched. Gives the new record and the steps taken. */
+       as it is keeps its element and is not touched; one with a `rewrite` keeps it also when its mark
+       changes, and is written anew. Gives the new record and the steps taken. */
     function updateChildren(parent, drawn, wanted) {
       var children = Object.create(null);
       var goal = Object.create(null);
@@ -5280,8 +5616,13 @@
           old.el.remove();
           return;
         }
+        var next = goal[step.key];
+        if (step.type === "replace" && next.rewrite) {
+          next.rewrite(old.el);
+          old.mark = next.mark;
+          return;
+        }
         if (step.type !== "move") {
-          var next = goal[step.key];
           children[step.key] = {
             key: next.key,
             mark: next.mark,
@@ -5325,11 +5666,13 @@
       wanted.forEach(function (want, index) {
         if (!want.rows) return;
         var part = parts[index];
-        writeText(part.el.querySelector(".n"), want.rows.length);
+        if ("count" in want) writeText(part.el.querySelector(".n"), want.count);
         if ("open" in want && part.el.open !== want.open) part.el.open = want.open;
         part.rows.forEach(function (row, at) {
-          writeNumber(row.el, want.rows[at].number);
-          writeCopyLabels(row.item);
+          if (row.item) {
+            writeNumber(row.el, want.rows[at].number);
+            writeCopyLabels(row.item);
+          }
           row.el.querySelectorAll("[data-ts]").forEach(writeTimeLabel);
         });
       });
@@ -5774,13 +6117,19 @@
       running: ["warn", "Checks running"],
     };
 
+    function pullRequestChips(prState, checksState, finished) {
+      var state = PR_STATE[prState] || ["", str(prState) || "Unknown"];
+      var checks = CHECKS[checksState];
+      return [
+        h("span", { class: "chip " + state[0], text: state[1] }),
+        checks && !finished
+          ? h("span", { class: "chip " + checks[0], text: checks[1] })
+          : null,
+      ];
+    }
+
     function renderPr(entry) {
       var item = entry.item;
-      var state = PR_STATE[item.prState] || [
-        "",
-        str(item.prState) || "Unknown",
-      ];
-      var checks = CHECKS[item.checks];
       var ref = pullRef(item);
       var finished = ItemRules.isFinishedPr(item);
       return row(
@@ -5794,10 +6143,7 @@
             "div",
             { class: "row" },
             h("span", { class: "ref" }, link(item.url, ref) || ref),
-            h("span", { class: "chip " + state[0], text: state[1] }),
-            checks && !finished
-              ? h("span", { class: "chip " + checks[0], text: checks[1] })
-              : null,
+            pullRequestChips(item.prState, item.checks, finished),
           ),
           item.title
             ? h("span", { class: "title", text: str(item.title) })
@@ -6533,6 +6879,7 @@
       forgetStartsMade();
       chooseSession();
       S.items = S.itemsBy[S.sid] || [];
+      reviewPlans();
     }
 
     /* A board the server could not read stays in view as a session of its own, which says so. */
@@ -7321,6 +7668,8 @@
         })
         .then(function () {
           S.polling = false;
+          S.planFailed = false;
+          if (!S.offline) askForPlan();
           showNotificationControl();
         });
     }
@@ -7441,6 +7790,7 @@
     window.addEventListener("online", wakeTerminal);
 
     readStoredSplit();
+    S.folds = InitiativeSection.readFolds(storedValue(FOLDS_KEY));
     render();
     updateLayout();
     showNotificationControl();
