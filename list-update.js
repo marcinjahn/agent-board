@@ -22,6 +22,7 @@
     "deliveries",
     "woken",
     "unconfirmed",
+    "typed",
     "automatic",
     "prStateRead",
   ];

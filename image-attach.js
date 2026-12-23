@@ -455,6 +455,9 @@
      - `read()`: the reading of readPrompt(); not called while the page says "wait";
      - `upload(image, done)`, which calls `done(refusal, path)` with one of the two;
      - `paste(path)`, `sendMessage(text)` and `pressEnter()`;
+     - `hold()`: nothing else is to be written into the prompt from now on; called again for each
+       further step, which renews it. `release()`: the line that held has ended, once for all its
+       calls of `hold()`;
      - `taken(image)`: its label has shown; answers whether the image was at the message box;
      - `kept(images, reason)`: these are pending images now, the first failed with the reason;
      - `status(sentence, underWay)`, or null when there is nothing more to say; `underWay` when the
@@ -475,6 +478,9 @@
     this.progress = null;
     /* Whether the line has pasted an image since it was last idle. */
     this.pasted = false;
+    /* Whether the line holds the prompt, from before it reads it for a path to paste until it
+       ends. */
+    this.holding = false;
     /* The last image whose wait ended without a label, until the page's next write:
        `{image, before, searching}`. */
     this.missed = null;
@@ -604,6 +610,8 @@
   };
 
   ImageLine.prototype.enter = function (phase) {
+    if (phase.path) this.holding = true;
+    if (this.holding) this.page.hold();
     this.phase = phase;
     this.wakeAt(phase.due);
   };
@@ -773,6 +781,8 @@
       if (step.send) step.send.taken += 1;
       return false;
     });
+    /* A label that shows late finds the line released, and what it writes next goes with it. */
+    if (this.steps.length) this.holding = true;
     this.enter({
       name: "settling",
       due: this.clock.now() + AFTER_LABEL_MS,
@@ -820,6 +830,10 @@
     this.phase = null;
     this.pasted = false;
     this.wakeAt();
+    if (this.holding) {
+      this.holding = false;
+      this.page.release();
+    }
     return steps;
   };
 

@@ -1,6 +1,7 @@
 /* The page's rules on items: which command blocks and answer options an item shows, what its copy
-   controls copy and are called, what a search looks through, and how the pull requests divide into those still to merge and those
-   finished. An item is whatever a stored board holds, so no field is taken to be well formed. */
+   controls copy and are called, what a search looks through, how the pull requests divide into those
+   still to merge and those finished, and what became of the answer the user gave on an item. An item
+   is whatever a stored board holds, so no field is taken to be well formed. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.ItemRules = factory();
@@ -219,7 +220,110 @@
     return str(value).trim();
   }
 
+  /* What the server says of a typed delivery, in an item's `typed`. A value that is not here reads
+     as none. */
+  var TYPED = {
+    sending: { tone: "", text: "Sending." },
+    delivered: { tone: "", text: "Delivered." },
+    failed: { tone: "bad", text: "Could not deliver.", sendAgain: true },
+    unconfirmed: { tone: "warn", text: "Sent, not confirmed.", sendAgain: true },
+  };
+
+  function typedState(item) {
+    return Object.prototype.hasOwnProperty.call(TYPED, str(item.typed))
+      ? str(item.typed)
+      : null;
+  }
+
+  function takesAnswer(item) {
+    return item.kind === "action" || item.kind === "decision";
+  }
+
+  function handedBack(item) {
+    var user = record(item.user);
+    return item.kind === "decision" ? !!str(user.answer) : !!user.done;
+  }
+
+  /* How far the server got in handing an answer to the session, where typed delivery has not
+     said. */
+  function waiting(item, session) {
+    var deliveries = Number(str(item.deliveries)) || 0;
+    if (!item.pending) return { tone: "", text: "Claude has seen it." };
+    if (session.typedDelivery === true && !deliveries) return TYPED.sending;
+    if (item.unconfirmed)
+      return {
+        tone: "bad",
+        text:
+          "Claude was told " +
+          deliveries +
+          " times and has not responded. Tell it in its terminal.",
+      };
+    if (!session.live)
+      return {
+        tone: "warn",
+        text: "The session has ended. Claude sees this only when it is resumed.",
+      };
+    if (item.woken)
+      return { tone: "", text: "Delivered. Waiting for Claude to confirm." };
+    /* Not yet with Claude: no watcher has it, or one has it and has not ended with it. A
+       session without a watcher is between two for a moment after every report, so this
+       warns only when the tab says "Not watching the board" too. */
+    if (!session.unwatched)
+      return { tone: "", text: "Claude gets it in a moment." };
+    if (deliveries > 0)
+      return {
+        tone: "warn",
+        text: "Claude's watcher took this and stopped before telling Claude. Tell it in its terminal.",
+      };
+    return {
+      tone: "warn",
+      text: "Claude is working but not watching the board. It sees this when it next checks.",
+    };
+  }
+
+  /* What became of the user's answer on the item, or null when there is nothing to say of one:
+     `typed` is the state of its typed delivery or null, `tone` and `text` are what is said,
+     `trouble` whether that warns, and `sendAgain` whether the user may have it sent once more.
+     Of a closed item only that its typed delivery arrived is said. */
+  function answerDelivery(item, session) {
+    var it = record(item);
+    if (!takesAnswer(it)) return null;
+    var typed = typedState(it);
+    if (isClosed(it) ? typed !== "delivered" : !handedBack(it)) return null;
+    var said = typed ? TYPED[typed] : waiting(it, record(session));
+    return {
+      typed: typed,
+      tone: said.tone,
+      text: said.text,
+      trouble: said.tone !== "",
+      sendAgain: !!said.sendAgain,
+    };
+  }
+
+  /* Whether the user may close the decision without answering it. `shown` is the answerDelivery()
+     the row shows, or null while it shows the answer controls. An earlier server would take the
+     call for an empty answer, so `closesDecisions` is the board payload's word that it does not. */
+  function offersClose(item, shown, closesDecisions) {
+    var it = record(item);
+    return (
+      closesDecisions === true &&
+      it.kind === "decision" &&
+      !isClosed(it) &&
+      (!shown || shown.sendAgain)
+    );
+  }
+
+  /* Whether the session is one that does not watch its board. With typed delivery no answer waits
+     for a watcher. */
+  function isNotWatching(session) {
+    var s = record(session);
+    return !!s.live && !!s.unwatched && s.typedDelivery !== true;
+  }
+
   return {
+    answerDelivery: answerDelivery,
+    offersClose: offersClose,
+    isNotWatching: isNotWatching,
     commandBlocks: commandBlocks,
     shownBlocks: shownBlocks,
     options: options,

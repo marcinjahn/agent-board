@@ -22,6 +22,9 @@ const {
   byOrder,
   finishedAt,
   numbered,
+  answerDelivery,
+  offersClose,
+  isNotWatching,
 } = ItemRules;
 
 const SENTENCE =
@@ -494,4 +497,230 @@ test("the list helpers order, date and number items", () => {
       ["b", 3],
     ],
   );
+});
+
+const WATCHED = { live: true, unwatched: false };
+const UNWATCHED = { live: true, unwatched: true };
+const ENDED = { live: false, unwatched: true };
+const TYPING = { live: true, unwatched: true, typedDelivery: true };
+
+function answered(overrides) {
+  return {
+    id: "d",
+    kind: "decision",
+    status: "open",
+    user: { answer: "Yes" },
+    pending: true,
+    deliveries: 0,
+    ...overrides,
+  };
+}
+
+function ticked(overrides) {
+  return answered({ kind: "action", user: { done: true }, ...overrides });
+}
+
+function said(typed, tone, text) {
+  return {
+    typed,
+    tone,
+    text,
+    trouble: tone !== "",
+    sendAgain: typed === "failed" || typed === "unconfirmed",
+  };
+}
+
+const TYPED_STATES = [
+  ["sending", "", "Sending."],
+  ["delivered", "", "Delivered."],
+  ["failed", "bad", "Could not deliver."],
+  ["unconfirmed", "warn", "Sent, not confirmed."],
+];
+
+test("with a typed delivery its state alone decides what is said", () => {
+  const rest = [
+    {},
+    { pending: false },
+    { unconfirmed: true, woken: true, deliveries: 3 },
+  ];
+  for (const [typed, tone, text] of TYPED_STATES) {
+    for (const item of [answered, ticked]) {
+      for (const session of [TYPING, ENDED, WATCHED, UNWATCHED]) {
+        for (const overrides of rest) {
+          assert.deepStrictEqual(
+            answerDelivery(item({ typed, ...overrides }), session),
+            said(typed, tone, text),
+          );
+        }
+      }
+    }
+  }
+});
+
+test("with typed delivery an answer no watcher was given reads as sending", () => {
+  for (const item of [answered, ticked]) {
+    for (const session of [TYPING, { ...TYPING, live: false }]) {
+      for (const deliveries of [0, undefined]) {
+        assert.deepStrictEqual(
+          answerDelivery(item({ deliveries }), session),
+          said(null, "", "Sending."),
+        );
+      }
+    }
+  }
+  assert.strictEqual(
+    answerDelivery(answered({ deliveries: 1 }), TYPING).text,
+    "Claude's watcher took this and stopped before telling Claude. Tell it in its terminal.",
+  );
+  assert.strictEqual(
+    answerDelivery(answered({ pending: false }), TYPING).text,
+    "Claude has seen it.",
+  );
+});
+
+test("without typed delivery the texts follow how far a watcher got", () => {
+  for (const [overrides, session, tone, text] of [
+    [{ pending: false }, ENDED, "", "Claude has seen it."],
+    [{ pending: undefined }, WATCHED, "", "Claude has seen it."],
+    [
+      { unconfirmed: true, deliveries: 3, woken: true },
+      ENDED,
+      "bad",
+      "Claude was told 3 times and has not responded. Tell it in its terminal.",
+    ],
+    [
+      { woken: true, deliveries: 1 },
+      ENDED,
+      "warn",
+      "The session has ended. Claude sees this only when it is resumed.",
+    ],
+    [
+      { woken: true, deliveries: 1 },
+      UNWATCHED,
+      "",
+      "Delivered. Waiting for Claude to confirm.",
+    ],
+    [{}, WATCHED, "", "Claude gets it in a moment."],
+    [{ deliveries: 1 }, WATCHED, "", "Claude gets it in a moment."],
+    [
+      { deliveries: 1 },
+      UNWATCHED,
+      "warn",
+      "Claude's watcher took this and stopped before telling Claude. Tell it in its terminal.",
+    ],
+    [
+      {},
+      UNWATCHED,
+      "warn",
+      "Claude is working but not watching the board. It sees this when it next checks.",
+    ],
+  ]) {
+    for (const item of [answered, ticked]) {
+      assert.deepStrictEqual(
+        answerDelivery(item(overrides), session),
+        said(null, tone, text),
+      );
+    }
+  }
+});
+
+test("an unknown typed state reads as none", () => {
+  for (const typed of ["queued", "", null, 1, {}, "toString", "__proto__"]) {
+    for (const session of [TYPING, UNWATCHED]) {
+      assert.deepStrictEqual(
+        answerDelivery(answered({ typed }), session),
+        answerDelivery(answered(), session),
+      );
+    }
+    assert.strictEqual(
+      answerDelivery(answered({ status: "done", typed }), TYPING),
+      null,
+    );
+  }
+});
+
+test("of a closed item only an arrived typed delivery is said", () => {
+  for (const item of [answered, ticked]) {
+    for (const status of ["done", "dropped"]) {
+      const closed = { status, pending: undefined };
+      assert.deepStrictEqual(
+        answerDelivery(item({ ...closed, typed: "delivered" }), ENDED),
+        said("delivered", "", "Delivered."),
+      );
+      for (const typed of ["sending", "failed", "unconfirmed", undefined]) {
+        assert.strictEqual(
+          answerDelivery(item({ ...closed, typed }), TYPING),
+          null,
+        );
+      }
+    }
+  }
+});
+
+test("there is nothing to say without an answer", () => {
+  for (const item of [
+    answered({ user: undefined }),
+    answered({ user: { answer: "" }, typed: "failed" }),
+    ticked({ user: { done: false }, typed: "unconfirmed" }),
+    answered({ kind: "deploy", typed: "failed" }),
+    answered({ kind: "waiting" }),
+    null,
+    "item",
+  ]) {
+    assert.strictEqual(answerDelivery(item, TYPING), null);
+  }
+});
+
+test("a decision is closed only where the server knows how", () => {
+  const open = { id: "d", kind: "decision", status: "open" };
+  assert.strictEqual(offersClose(open, null, true), true);
+  for (const closesDecisions of [undefined, false, "true"]) {
+    assert.strictEqual(offersClose(open, null, closesDecisions), false);
+  }
+  for (const item of [
+    { ...open, kind: "action" },
+    { ...open, status: "done" },
+    { ...open, status: "dropped" },
+    null,
+  ]) {
+    assert.strictEqual(offersClose(item, null, true), false);
+  }
+});
+
+test("an answered decision is closed only while its answer did not arrive", () => {
+  for (const [typed, offered] of [
+    ["sending", false],
+    ["delivered", false],
+    ["failed", true],
+    ["unconfirmed", true],
+    [undefined, false],
+  ]) {
+    const item = answered({ typed });
+    const shown = answerDelivery(item, TYPING);
+    assert.strictEqual(offersClose(item, shown, true), offered, typed);
+    assert.strictEqual(offersClose(item, null, true), true, typed);
+  }
+});
+
+test("a session with typed delivery is never one that does not watch", () => {
+  assert.strictEqual(isNotWatching(UNWATCHED), true);
+  assert.strictEqual(isNotWatching(TYPING), false);
+  assert.strictEqual(isNotWatching(WATCHED), false);
+  assert.strictEqual(isNotWatching(ENDED), false);
+  assert.strictEqual(isNotWatching(undefined), false);
+});
+
+test("nothing a stored board can hold makes the delivery rules throw", () => {
+  const hostile = { toString: 1, valueOf: 1 };
+  const item = answered({
+    typed: hostile,
+    deliveries: hostile,
+    user: { answer: hostile, done: hostile },
+    status: hostile,
+  });
+  for (const value of [item, answered({ deliveries: hostile }), 4, null]) {
+    answerDelivery(value, UNWATCHED);
+    answerDelivery(value, hostile);
+    offersClose(value, null, true);
+  }
 });

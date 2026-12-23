@@ -230,7 +230,9 @@ package, no `npm install`); CI runs it in the `page` job.
   answer options an item shows (`options()`), whether it still has an option as the user was shown it
   (`hasOption()`), what each copy control copies and its button id (the id, a block, "Copy for
   agent"), what that button reads and is named (`copyLabel()`), what the search looks through, which
-  pull requests are finished, and the order and numbering of list rows. A stored item is not taken to
+  pull requests are finished, and the order and numbering of list rows. `answerDelivery()` alone says
+  what became of an answer on an item; whatever shows that reads it and not the item's delivery
+  fields. A stored item is not taken to
   be well formed. The page loads it before its own script, and the server sends it at
   `/item-rules.js` with `no-store` through `fixed_page`, like `session-follow.js`. Which `commands`
   the server accepts is `board_core::commands`.

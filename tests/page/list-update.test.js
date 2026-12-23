@@ -227,6 +227,7 @@ test("fields that draw nothing leave the mark as it is", () => {
     "deliveries",
     "woken",
     "unconfirmed",
+    "typed",
     "automatic",
     "prStateRead",
   ])

@@ -801,12 +801,15 @@ const [A, B, C, D] = ["a", "b", "c", "d"].map((image, index) => ({ id: index + 1
 
 /* An image line on a fake page, clock and session. The session shows a label 40 ms after a paste,
    or after `labelAfter` ms, or never when that is null. `calls` holds all that the line did, except
-   that `reads` only counts the readings. */
+   that `reads` only counts the readings and that `hold` and `release` are only in `log`, which holds
+   them among the calls. */
 function newWorld() {
   const clock = newClock();
   const world = {
     clock: clock,
     calls: [],
+    log: [],
+    held: false,
     readiness: "ready",
     screen: promptScreen(""),
     prompt: "",
@@ -825,9 +828,10 @@ function newWorld() {
 
   function record(call) {
     world.calls.push(call);
+    world.log.push(call);
   }
   function write(kind, image) {
-    world.writes.push({ kind: kind, image: image, at: clock.now() });
+    world.writes.push({ kind: kind, image: image, at: clock.now(), held: world.held });
   }
 
   const page = {
@@ -836,6 +840,15 @@ function newWorld() {
       assert.notStrictEqual(world.readiness, "wait", "read while the screen cannot be read");
       world.reads += 1;
       return read(world.screen);
+    },
+    hold: function () {
+      world.held = true;
+      world.log.push("hold");
+    },
+    release: function () {
+      assert.ok(world.held, "a release without a hold");
+      world.held = false;
+      world.log.push("release");
     },
     upload: function (image, done) {
       record("upload " + image.image);
@@ -914,8 +927,10 @@ function newWorld() {
 }
 
 /* What holds in every case: a message or Enter only with all labels of its Send there and at least
-   500 ms after the last one, and no paste while another image waits for its label. */
+   500 ms after the last one, and no paste while another image waits for its label. A paste is
+   written while the prompt is held, and no idle line holds it. */
 function checkWrites(world) {
+  if (!world.line.phase) assert.strictEqual(world.held, false, "an idle line holds the prompt");
   let waiting = null;
   let lastLabel = -Infinity;
   const taken = new Set();
@@ -926,6 +941,7 @@ function checkWrites(world) {
       waiting = null;
     } else if (write.kind === "paste") {
       assert.ok(!waiting || write.at >= waiting.at + 10000, "a paste while an image waits");
+      assert.ok(write.held, "a paste without a hold");
       waiting = write;
     } else {
       assert.ok(write.at >= lastLabel + 500, "a message too soon after a label");
@@ -947,6 +963,10 @@ function lineTest(name, run) {
 }
 
 const status = (sentence) => "status: " + sentence;
+/* The log without the renewals of a hold. */
+const turns = (world) =>
+  world.log.filter((call, at, log) => call !== "hold" || log[at - 1] !== "hold");
+const count = (world, call) => world.log.filter((one) => one === call).length;
 const SENDING = status(SENTENCES.sending);
 const DONE = [status(null), "idle"];
 /* From the start of a paste to its path in the prompt: two pairs of readings. */
@@ -2007,4 +2027,177 @@ lineTest("the page drops the line when the Send has ended", function (world, lin
   line.pasteImages([B]);
   clock.advance(60000);
   assert.deepStrictEqual(world.take().slice(-2), ["message look", "sent"]);
+});
+
+lineTest("the prompt is held from before the first paste to after the message", function (world, line, clock) {
+  world.uploads = [];
+  world.send([A], "look");
+  clock.advance(5000);
+  assert.strictEqual(count(world, "hold"), 0);
+  world.uploads.shift()();
+  assert.deepStrictEqual(world.log.slice(-1), ["hold"]);
+  const reads = world.reads;
+  clock.advance(60000);
+  assert.ok(world.reads > reads);
+  assert.deepStrictEqual(turns(world), [
+    status("Sending image 1 of 1…"),
+    "upload a",
+    "hold",
+    "paste a",
+    "hold",
+    "taken a",
+    "hold",
+    "message look",
+    "sent",
+    "release",
+    status(null),
+    "idle",
+  ]);
+});
+
+lineTest("the hold is renewed for each further step", function (world, line, clock) {
+  world.uploads = [];
+  world.send([A, B], "");
+  clock.advance(100);
+  world.uploads.shift()();
+  clock.advance(100 + 40 + 499);
+  world.log.length = 0;
+  clock.advance(1);
+  assert.deepStrictEqual(turns(world), ["hold", status("Sending image 2 of 2…")]);
+  clock.advance(100);
+  assert.deepStrictEqual(world.log.slice(-2), ["hold", "upload b"]);
+  world.log.length = 0;
+  world.uploads.shift()();
+  clock.advance(60000);
+  assert.deepStrictEqual(turns(world), [
+    "hold",
+    "paste b",
+    "hold",
+    "taken b",
+    "hold",
+    "enter",
+    "sent",
+    "release",
+    status(null),
+    "idle",
+  ]);
+});
+
+lineTest("images appended while the line runs are held until the last", function (world, line, clock) {
+  world.send([A], "look");
+  clock.advance(TO_PASTE);
+  line.pasteImages([B]);
+  clock.advance(60000);
+  assert.strictEqual(count(world, "release"), 1);
+  assert.deepStrictEqual(world.log.slice(-3), ["release", ...DONE]);
+});
+
+lineTest("a Send with text only holds nothing", function (world, line, clock) {
+  world.send([], "look");
+  clock.advance(60000);
+  assert.strictEqual(count(world, "hold") + count(world, "release"), 0);
+});
+
+lineTest("a second line holds and releases anew", function (world, line, clock) {
+  line.pasteImages([A]);
+  clock.advance(60000);
+  line.pasteImages([B]);
+  clock.advance(60000);
+  assert.strictEqual(count(world, "release"), 2);
+});
+
+for (const [name, end] of [
+  ["interrupted during the first upload", (line) => line.interrupted()],
+  ["dropped during the first upload", (line) => line.drop()],
+]) {
+  lineTest("a line " + name + " never held", function (world, line, clock) {
+    world.uploads = [];
+    world.send([A], "look");
+    clock.advance(100);
+    end(line);
+    world.uploads.shift()();
+    clock.advance(60000);
+    assert.strictEqual(count(world, "hold") + count(world, "release"), 0);
+  });
+}
+
+for (const [name, end] of [
+  ["interrupted during the next upload", (world, line) => line.interrupted()],
+  ["dropped during the next upload", (world, line) => line.drop()],
+  ["refused the next image", (world) => world.uploads.shift()()],
+]) {
+  lineTest("a line " + name + " releases once", function (world, line, clock) {
+    world.uploads = [];
+    world.refusals.b = REFUSAL;
+    world.send([A, B], "look");
+    clock.advance(100);
+    world.uploads.shift()();
+    clock.advance(100 + 40 + 500 + 100);
+    assert.strictEqual(world.held, true);
+    end(world, line);
+    assert.strictEqual(world.held, false);
+    world.uploads.forEach((answer) => answer());
+    line.drop();
+    line.interrupted();
+    clock.advance(60000);
+    assert.strictEqual(count(world, "release"), 1);
+  });
+}
+
+for (const [name, after] of [
+  ["reading for the paste", 100],
+  ["waiting for the label", 100 + 100],
+  ["pausing after the label", 100 + 100 + 40],
+]) {
+  for (const [how, end] of [
+    ["interrupted", (line) => line.interrupted()],
+    ["dropped", (line) => line.drop()],
+  ]) {
+    lineTest("a line " + how + " while " + name + " releases once", function (world, line, clock) {
+      world.send([A, B], "look");
+      clock.advance(after);
+      assert.strictEqual(world.held, true);
+      end(line);
+      assert.strictEqual(world.held, false);
+      clock.advance(60000);
+      assert.strictEqual(count(world, "release"), 1);
+    });
+  }
+}
+
+lineTest("a line that gets no label releases once", function (world, line, clock) {
+  world.labelAfter = null;
+  world.send([A], "look");
+  clock.advance(60000);
+  assert.strictEqual(count(world, "release"), 1);
+});
+
+lineTest("a label that shows late holds again for the message that waits", function (world, line, clock) {
+  world.labelAfter = null;
+  world.send([A], "look");
+  clock.advance(TO_PASTE + 1000);
+  line.interrupted();
+  world.send([A], "look");
+  assert.strictEqual(world.held, false);
+  world.log.length = 0;
+  world.showLabel();
+  clock.advance(500);
+  assert.deepStrictEqual(turns(world), [
+    "hold",
+    "taken a",
+    status(SENTENCES.lateLabel),
+    "hold",
+    "message look",
+    "sent",
+    "release",
+    "idle",
+  ]);
+});
+
+lineTest("a label that shows late with nothing to write holds nothing", function (world, line, clock) {
+  missOne(world);
+  world.log.length = 0;
+  world.showLabel();
+  clock.advance(60000);
+  assert.strictEqual(count(world, "hold") + count(world, "release"), 0);
 });
