@@ -1156,12 +1156,18 @@
   }
   .notify {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 12px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
     margin: 0;
     font-size: 13px;
     color: var(--muted);
+  }
+  .notify > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
   }
   .notify[hidden] {
     display: none;
@@ -1803,7 +1809,24 @@
     var UNSAFE_FOR_CLAUDE =
       /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
     var NOTIFY_PREF_KEY = "session-board.browser-notifications";
+    var TURN_NOTIFY_PREF_KEY = "session-board.turn-notifications";
     var NOTIFIED_KEY = "session-board.notified";
+    /* `name` is the switch as NotificationRules.kindsOn() takes it, `subject` what the button of
+       the line switches. */
+    var NOTIFY_SWITCHES = [
+      {
+        name: "needsYou",
+        key: NOTIFY_PREF_KEY,
+        label: "Browser notifications are ",
+        subject: "browser notifications",
+      },
+      {
+        name: "turnEnded",
+        key: TURN_NOTIFY_PREF_KEY,
+        label: "When a turn ends: ",
+        subject: "notifications when a turn ends",
+      },
+    ];
     var VIEWS_KEY = "session-board.views";
     var SPLIT_KEY = "session-board.split";
     var FOLDS_KEY = "session-board.initiative-folds";
@@ -1927,7 +1950,7 @@
       shownTabs: "",
       stripSid: null,
       renderDeferred: false,
-      lastNeedsYou: null,
+      lastNotices: null,
       needed: null, // the window width the side-by-side layout needs
       wide: false, // the window is wide enough for the side-by-side layout
       sideBySide: false, // both views of the session are shown
@@ -6899,17 +6922,20 @@
       return "";
     }
 
-    function notificationsOn() {
-      return (
-        !notificationsUnavailable() &&
-        storedValue(NOTIFY_PREF_KEY) === "on" &&
-        Notification.permission === "granted"
-      );
+    /* Which switches are on, by name. */
+    function notificationSwitches() {
+      var allowed = !notificationsUnavailable() && Notification.permission === "granted";
+      var on = {};
+      NOTIFY_SWITCHES.forEach(function (toggle) {
+        on[toggle.name] = allowed && storedValue(toggle.key) === "on";
+      });
+      return on;
     }
 
     function showNotificationControl() {
       var reason = notificationsUnavailable();
-      var state = reason || (S.notifyAsking ? "asking" : notificationsOn() ? "on" : "off");
+      var on = notificationSwitches();
+      var state = reason || JSON.stringify([S.notifyAsking, on]);
       if (state === S.shownNotify) return;
       S.shownNotify = state;
       var box = $("notify");
@@ -6919,31 +6945,43 @@
         box.append(reason);
         return;
       }
-      var on = state === "on";
-      box.append(
-        h("span", { text: "Browser notifications are " + (on ? "on." : "off.") }),
+      NOTIFY_SWITCHES.forEach(function (toggle) {
+        box.append(notificationLine(toggle, on[toggle.name]));
+      });
+    }
+
+    function notificationLine(toggle, on) {
+      var action = on ? "Turn off" : "Turn on";
+      return h(
+        "div",
+        {},
+        h("span", { text: toggle.label + (on ? "on." : "off.") }),
         h("button", {
           type: "button",
           class: "btn quiet",
-          disabled: state === "asking",
-          text: on ? "Turn off" : "Turn on",
+          disabled: S.notifyAsking,
+          "aria-label": action + " " + toggle.subject,
+          text: action,
           onclick: function () {
-            switchNotifications(!on);
+            switchNotifications(toggle, !on);
           },
         }),
       );
     }
 
     /* Only switching on asks the browser; switching off leaves its permission alone. */
-    function switchNotifications(on) {
+    function switchNotifications(toggle, on) {
       if (!on) {
-        storeValue(NOTIFY_PREF_KEY, null);
-        storeValue(NOTIFIED_KEY, null);
+        storeValue(toggle.key, null);
+        var allOff = NOTIFY_SWITCHES.every(function (other) {
+          return storedValue(other.key) !== "on";
+        });
+        if (allOff) storeValue(NOTIFIED_KEY, null);
         showNotificationControl();
         return;
       }
       if (Notification.permission === "granted") {
-        storeValue(NOTIFY_PREF_KEY, "on");
+        storeValue(toggle.key, "on");
         showNotificationControl();
         return;
       }
@@ -6953,7 +6991,7 @@
         resolve(Notification.requestPermission());
       })
         .then(function (result) {
-          if (result === "granted") storeValue(NOTIFY_PREF_KEY, "on");
+          if (result === "granted") storeValue(toggle.key, "on");
         })
         .catch(function () {})
         .then(function () {
@@ -6963,7 +7001,10 @@
     }
 
     window.addEventListener("storage", function (e) {
-      if (e.key === NOTIFY_PREF_KEY || e.key === null) showNotificationControl();
+      var switched = NOTIFY_SWITCHES.some(function (toggle) {
+        return e.key === toggle.key;
+      });
+      if (switched || e.key === null) showNotificationControl();
       if (e.key === SPLIT_KEY || e.key === null) {
         if (S.adjustment) {
           S.adjustment.storedMeanwhile = true;
@@ -6974,21 +7015,7 @@
       }
     });
 
-    function itemKey(sid, itemId) {
-      return sid + "/" + itemId;
-    }
-
-    function needsYouKeys() {
-      var keys = Object.create(null);
-      S.sessions.filter(onBoard).forEach(function (s) {
-        needsYou(s).forEach(function (i) {
-          keys[itemKey(s.id, i.id)] = true;
-        });
-      });
-      return keys;
-    }
-
-    /* Item key -> when a tab entered it, shared by every tab of the origin. */
+    /* Key of a notice -> when a tab entered it, shared by every tab of the origin. */
     function readNotified() {
       var record = Object.create(null);
       try {
@@ -7002,106 +7029,77 @@
       return record;
     }
 
+    /* NotificationRules gives no record where there is nothing to write. */
     function writeNotified(record) {
-      storeValue(NOTIFIED_KEY, JSON.stringify(record));
+      if (record) storeValue(NOTIFIED_KEY, JSON.stringify(record));
     }
 
-    function noticeNeedsYou(startedAt) {
-      var current = needsYouKeys();
-      var previous = S.lastNeedsYou;
-      S.lastNeedsYou = current;
-      if (!notificationsOn()) return;
-      var record = readNotified();
-      /* Only entries older than this board can be judged by it: a newer one may be for an item
-         another tab saw after this board was fetched. */
-      Object.keys(record).forEach(function (key) {
-        if (!current[key] && !(record[key] >= startedAt)) delete record[key];
+    /* A session as NotificationRules.notices() takes it. */
+    function noticeInput(session) {
+      var ended = !onBoard(session);
+      return {
+        id: session.id,
+        title: displayedTitle(session),
+        ended: ended,
+        items: needsYou(session).map(function (item) {
+          return { id: item.id, title: str(item.title) };
+        }),
+        derivedState: session.derivedState,
+        mirrored: MirroredItems.open(session, ended).map(function (item) {
+          return { id: item.id, text: MirroredItems.summary(item) };
+        }),
+      };
+    }
+
+    /* `startedAt` is when the fetch of the board on screen began. */
+    function notifyOfBoard(startedAt) {
+      var current = NotificationRules.notices(S.sessions.map(noticeInput));
+      var step = NotificationRules.poll({
+        previous: S.lastNotices,
+        current: current,
+        record: readNotified(),
+        kinds: NotificationRules.kindsOn(notificationSwitches()),
+        hidden: document.hidden,
+        startedAt: startedAt,
+        now: Date.now(),
       });
-      if (!document.hidden) {
-        var now = Date.now();
-        Object.keys(current).forEach(function (key) {
-          if (!(key in record)) record[key] = now;
-        });
-        writeNotified(record);
-        return;
-      }
-      writeNotified(record);
-      if (!previous) return;
-      var fresh = freshNeedsYou(function (key) {
-        return !previous[key] && !(key in record);
-      });
-      if (fresh.length) {
+      S.lastNotices = current;
+      writeNotified(step.record);
+      if (step.settle.length) {
         setTimeout(function () {
-          settleNotices(fresh);
+          settleNotices(step.settle);
         }, SETTLE_MS);
       }
     }
 
-    /* The board's needs-you items picked by isFresh, grouped per session in board order. */
-    function freshNeedsYou(isFresh) {
-      return S.sessions
-        .filter(onBoard)
-        .map(function (s) {
-          return {
-            sid: s.id,
-            title: displayedTitle(s),
-            items: needsYou(s)
-              .filter(function (i) {
-                return isFresh(itemKey(s.id, i.id));
-              })
-              .map(function (i) {
-                return { id: i.id, title: str(i.title) || "Untitled item" };
-              }),
-          };
-        })
-        .filter(function (group) {
-          return group.items.length;
-        });
+    function settleNotices(waiting) {
+      var step = NotificationRules.settle({
+        waiting: waiting,
+        current: S.lastNotices,
+        record: readNotified(),
+        kinds: NotificationRules.kindsOn(notificationSwitches()),
+        hidden: document.hidden,
+        now: Date.now(),
+      });
+      writeNotified(step.record);
+      step.raise.map(NotificationRules.shown).forEach(raiseNotification);
     }
 
-    /* A hidden tab can poll before a visible tab in another window has entered a new item, so it
-       waits a poll interval and notifies only what nobody has entered by then. */
-    function settleNotices(groups) {
-      if (!notificationsOn() || !document.hidden) return;
-      var record = readNotified();
-      var now = Date.now();
-      var due = groups
-        .map(function (group) {
-          var items = group.items.filter(function (i) {
-            var key = itemKey(group.sid, i.id);
-            return !(key in record) && S.lastNeedsYou[key];
-          });
-          items.forEach(function (i) {
-            record[itemKey(group.sid, i.id)] = now;
-          });
-          return { sid: group.sid, title: group.title, items: items };
-        })
-        .filter(function (group) {
-          return group.items.length;
-        });
-      writeNotified(record);
-      due.forEach(raiseNotification);
-    }
-
-    /* The tag lets a second tab raising the same notification replace the first one. Some
-       browsers only allow notifications from a service worker and throw here. */
-    function raiseNotification(group) {
-      var ids = group.items
-        .map(function (i) {
-          return String(i.id);
-        })
-        .sort();
+    /* Some browsers only allow notifications from a service worker and throw here. */
+    function raiseNotification(notice) {
       try {
-        var notice = new Notification(group.title, {
-          body:
-            group.items.length === 1 ? group.items[0].title : group.items.length + " items need you",
-          tag: "session-board " + group.sid + " " + ids.join(","),
+        var notification = new Notification(notice.title, {
+          body: notice.body,
+          tag: notice.tag,
           silent: true,
         });
-        notice.onclick = function () {
+        notification.onclick = function () {
           window.focus();
-          openSession(group.sid);
-          notice.close();
+          var session = sessionOf(notice.sid);
+          /* A session that cannot be controlled has no Control view to go to. */
+          var controllable = session && controlState(session) === "live";
+          openSession(notice.sid, controllable ? notice.view : null);
+          notification.close();
         };
       } catch (e) {}
     }
@@ -7196,7 +7194,7 @@
           showBoard(text, settle);
           followStarting(null);
           showNeedsYouCount(needsYouCount());
-          noticeNeedsYou(startedAt);
+          notifyOfBoard(startedAt);
         });
     }
 
