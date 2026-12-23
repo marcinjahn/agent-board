@@ -7,8 +7,16 @@ const path = require("node:path");
 const SessionFollow = require(
   path.join(__dirname, "..", "..", "session-follow.js"),
 );
-const { MAX_STEPS, WAIT_POLLS, target, decide, terminalSwitch } =
-  SessionFollow;
+const {
+  MAX_STEPS,
+  WAIT_POLLS,
+  target,
+  decide,
+  terminalSwitch,
+  itemKey,
+  itemPlace,
+  focusAfter,
+} = SessionFollow;
 
 const LIVE = { live: true, controllable: true };
 const ENDING = { live: false, controllable: true };
@@ -300,3 +308,116 @@ for (const [name, overrides] of [
     });
   });
 }
+
+/* Where the answer goes that was typed in the row of item "first", drawn from session A. */
+function placed(overrides) {
+  return itemPlace({
+    sid: "A",
+    itemId: "first",
+    sessions: [session("A", LIVE), session("B", LIVE)],
+    itemsBy: {
+      A: [{ id: "first", title: "of A" }],
+      B: [{ id: "first", title: "of B" }],
+    },
+    ...overrides,
+  });
+}
+
+test("a row's answer is for the item of the session the row was drawn from", () => {
+  assert.deepStrictEqual(placed({}), {
+    item: { id: "first", title: "of A" },
+    missing: null,
+  });
+});
+
+test("a row's answer is for the item of its session when that is archived or has ended", () => {
+  for (const state of [{ ...LIVE, archived: true }, ENDING, KEPT]) {
+    const sessions = [session("A", state), session("B", LIVE)];
+    assert.strictEqual(placed({ sessions }).item.title, "of A");
+  }
+});
+
+test("a row's answer goes nowhere when its session is gone, whatever items others have", () => {
+  assert.deepStrictEqual(
+    placed({
+      sessions: [session("B", LIVE)],
+      itemsBy: { B: [{ id: "first" }] },
+    }),
+    { item: null, missing: "session" },
+  );
+});
+
+test("a row's answer goes nowhere when its session no longer has the item", () => {
+  for (const itemsBy of [{ A: [], B: [{ id: "first" }] }, {}]) {
+    assert.deepStrictEqual(placed({ itemsBy }), {
+      item: null,
+      missing: "item",
+    });
+  }
+});
+
+test("a row's answer goes nowhere when its session is gone, also when the page has a successor for the sid", () => {
+  const sessions = [session("B", LIVE)];
+  const moved = { A: "B" };
+  assert.strictEqual(target("A", sessions, moved), "B");
+  assert.deepStrictEqual(
+    placed({ sessions, itemsBy: { B: [{ id: "first" }] }, moved }),
+    { item: null, missing: "session" },
+  );
+});
+
+test("items of the same id in two sessions have different keys", () => {
+  assert.notStrictEqual(itemKey("A", "first"), itemKey("B", "first"));
+});
+
+/* Which element gets the focus back that was on the checkbox of item "first" of session A, on a page
+   that now holds `elements`. */
+function focused(elements, overrides) {
+  return focusAfter(
+    { id: "chk-first", row: "it-first", item: itemKey("A", "first"), ...overrides },
+    (id) => elements[id] || null,
+  );
+}
+
+function rowElements(sid, disabled) {
+  const item = itemKey(sid, "first");
+  return {
+    "chk-first": { item, disabled },
+    "it-first": { item, disabled: false },
+  };
+}
+
+test("the focus goes back to the same control of the same item", () => {
+  assert.strictEqual(focused(rowElements("A", false)), "chk-first");
+});
+
+test("the focus goes to the item's row when its control is gone or disabled", () => {
+  assert.strictEqual(focused(rowElements("A", true)), "it-first");
+  const { "it-first": row } = rowElements("A", false);
+  assert.strictEqual(focused({ "it-first": row }), "it-first");
+});
+
+test("the focus never goes to an item of the same id in another session", () => {
+  for (const disabled of [false, true]) {
+    assert.strictEqual(focused(rowElements("B", disabled)), null);
+  }
+  assert.strictEqual(
+    focused(rowElements("B", false), { id: "it-first" }),
+    null,
+  );
+});
+
+test("the focus goes back to what belongs to no item, whichever session is shown", () => {
+  const memo = { id: "ended-toggle", row: null, item: null };
+  const toggle = { item: null, disabled: false };
+  assert.strictEqual(focused({ "ended-toggle": toggle }, memo), "ended-toggle");
+  assert.strictEqual(
+    focused({ "ended-toggle": { ...toggle, disabled: true } }, memo),
+    null,
+  );
+});
+
+test("the focus goes nowhere when what had it is gone", () => {
+  assert.strictEqual(focused({}), null);
+  assert.strictEqual(focused({}, { id: "", row: null, item: null }), null);
+});

@@ -1,6 +1,7 @@
 /* The rule by which the page follows a session to its new sid: Claude Code gives a session a new sid
    after /clear or a resume, and the board reports the old sid's successor in `moved`. Also what
-   happens to the terminal when the page replaces it. */
+   happens to the terminal when the page replaces it, and where what the user does in a row on screen
+   goes, which never follows a session. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.SessionFollow = factory();
@@ -102,11 +103,42 @@
     };
   }
 
+  /* The key of an item among those of every session: an item's id is unique only in its session. */
+  function itemKey(sid, itemId) {
+    return sid + "/" + itemId;
+  }
+
+  /* The `item` of a row as the board has it now, given the `sid` and `itemId` the row was drawn from,
+     or null. `missing` says what the board no longer has, "session" or "item", or is null; with
+     either missing nothing may be written. `moved` has no say: a move takes only the link to the new
+     sid, never the items, so an item of the same id there is another one. */
+  function itemPlace(input) {
+    if (!find(input.sessions, input.sid)) return { item: null, missing: "session" };
+    var items = own(input.itemsBy, input.sid) ? input.itemsBy[input.sid] : [];
+    var item = find(items, input.itemId);
+    return { item: item, missing: item ? null : "item" };
+  }
+
+  /* The id of the element that gets the focus back after a redraw, or null. `had` is what had it: its
+     `id`, and the `row` id and the itemKey() (`item`) of the row it was in, both null outside of
+     one. `at` gives the element an id has now as `{ item, disabled }`, or null. The ids hold no sid,
+     so after another session is drawn they may name an item of that one. */
+  function focusAfter(had, at) {
+    var ids = [had.id, had.row].filter(function (id) {
+      var now = id ? at(id) : null;
+      return !!now && !now.disabled && now.item === had.item;
+    });
+    return ids.length ? ids[0] : null;
+  }
+
   return {
     MAX_STEPS: MAX_STEPS,
     WAIT_POLLS: WAIT_POLLS,
     target: target,
     decide: decide,
     terminalSwitch: terminalSwitch,
+    itemKey: itemKey,
+    itemPlace: itemPlace,
+    focusAfter: focusAfter,
   };
 });

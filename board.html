@@ -643,6 +643,9 @@
     gap: 8px;
     margin: 0;
   }
+  .answer .unsaved {
+    flex: 1 1 100%;
+  }
   .answer input {
     flex: 1 1 200px;
     min-width: 0;
@@ -1793,15 +1796,16 @@
       drawnSid: null, // the sid the page was last drawn for
       placeSteps: null, // the steps of rows taken within keepPlace(); null outside of it
       placeRest: { distance: 0, scroll: 0, lists: null }, // what the last correction left, and where
-      writing: {},
+      writing: {}, // by SessionFollow.itemKey(), like the next two
       drafts: {},
       editing: {},
-      copied: null,
+      copied: null, // the copy control used last as {sid, key}, while it reads "Copied"
+      copyAdvice: null, // the advice to copy an answer as {form, text}, see dropCopyAdvice()
       query: "",
-      cursor: null,
+      cursor: null, // the row the keyboard cursor is on, by rowKey()
       doneOpen: false,
       finishedPrsOpen: false,
-      confirmArchive: false,
+      confirmArchive: null, // the sid whose archiving asks to be confirmed
       endConfirm: null, // the sid whose End session control asks to be confirmed
       endConfirmTimer: 0,
       endRequests: {}, // the ids whose end request is on its way, or accepted for a starting session
@@ -2154,7 +2158,7 @@
       S.cursor = null;
       S.doneOpen = false;
       S.finishedPrsOpen = false;
-      S.confirmArchive = false;
+      S.confirmArchive = null;
     }
 
     /* Takes the session on screen to its new sid after /clear or a resume, or holds its terminal
@@ -2320,7 +2324,11 @@
     /* `settle` is handed to refresh(). */
     function send(path, body, settle) {
       return postJson(path, body).then(function (response) {
-        if (!response.ok) throw new Error("HTTP " + response.status);
+        if (!response.ok) {
+          var refusal = new Error("HTTP " + response.status);
+          refusal.status = response.status;
+          throw refusal;
+        }
         return refresh(settle);
       });
     }
@@ -2339,32 +2347,72 @@
       });
     }
 
-    function save(item, patch) {
-      if (S.writing[item.id]) return;
-      S.writing[item.id] = true;
+    /* Writes what the user handed back in a row. `saved`, if given, is run once it is written. */
+    function save(rowEl, patch, saved) {
+      var place = placeOf(rowEl);
+      if (place.missing) {
+        showGone(rowEl, place.missing);
+        return;
+      }
+      var sid = rowEl.getAttribute("data-session");
+      var key = rowKey(rowEl);
+      if (S.writing[key]) return;
+      S.writing[key] = true;
       requestRender();
-      send("sessions/" + S.sid + "/items/" + item.id + "/user", patch, function () {
-        delete S.writing[item.id];
+      send("sessions/" + sid + "/items/" + place.item.id + "/user", patch, function () {
+        delete S.writing[key];
         setNote("");
-      }).catch(function () {
+        if (saved) saved();
+      }).catch(function (error) {
         keepPlace(function () {
-          delete S.writing[item.id];
-          setNote("That change was not saved. Try again.");
-          resetInputs(item.id);
+          delete S.writing[key];
+          if (error.status === 404) showGone(rowEl, "session or item");
+          else showUnsaved(rowEl, "That change was not saved. Try again.");
           requestRender();
         });
       });
     }
 
-    /* The browser changes a checkbox or a field before anything is written. Where no draw replaced
-       the row since, a refused change would still show in them. */
-    function resetInputs(itemId) {
-      var checkbox = $("chk-" + itemId);
-      var item = checkbox && itemAt(checkbox);
-      if (item) checkbox.checked = !!user(item).done;
-      var answer = $("ans-" + itemId);
-      var draft = str(S.drafts[itemId]);
-      if (answer && answer.value !== draft) answer.value = draft;
+    /* `what` the board no longer has. The redraw that waits for the focus to leave the answer's form
+       takes the row away, and with it what was typed. */
+    function showGone(rowEl, what) {
+      var form = rowEl.querySelector(".answer");
+      var typing =
+        !!form &&
+        form.contains(document.activeElement) &&
+        !!form.querySelector("input").value.trim();
+      var text =
+        "Not saved: this " +
+        what +
+        " is no longer on the board." +
+        (typing ? " Copy your text before you leave this field." : "");
+      showUnsaved(rowEl, text);
+      if (typing) S.copyAdvice = { form: form, text: text };
+    }
+
+    /* Takes the advice to copy an answer away once its field is left, or gone with its session. */
+    function dropCopyAdvice() {
+      var advice = S.copyAdvice;
+      if (!advice || advice.form.contains(document.activeElement)) return;
+      S.copyAdvice = null;
+      advice.form.querySelector(".unsaved").hidden = true;
+      if ($("note").textContent === advice.text) setNote("");
+    }
+
+    /* Says why a change was not saved, also at the answer field where the row has one, since the
+       note may be out of sight. The browser ticks a checkbox before anything is written, and where
+       no draw replaces the row the tick would stay. */
+    function showUnsaved(rowEl, text) {
+      keepPlace(function () {
+        setNote(text);
+        var line = rowEl.querySelector(".unsaved");
+        if (line) {
+          line.textContent = text;
+          line.hidden = false;
+        }
+      });
+      var checkbox = rowEl.querySelector('input[type="checkbox"]');
+      if (checkbox) checkbox.checked = checkbox.defaultChecked;
     }
 
     /* `navigator.clipboard` exists only on secure origins, and the board is also opened over
@@ -2404,8 +2452,8 @@
     }
 
     /* Only the control copied last reads "Copied"; null for none. */
-    function showCopied(key) {
-      S.copied = key;
+    function showCopied(copied) {
+      S.copied = copied;
       if (!S.lists) return;
       keepPlace(function () {
         S.lists.parts.forEach(function (part) {
@@ -2416,16 +2464,17 @@
       });
     }
 
-    /* Copies what one copy control stands for. */
-    function copyControl(control, failure) {
+    /* Copies what one copy control of a row stands for. */
+    function copyControl(rowEl, control, failure) {
+      var copied = { sid: rowEl.getAttribute("data-session"), key: control.key };
       copyText(control.text)
         .then(function () {
           keepPlace(function () {
             setNote("");
-            showCopied(control.key);
+            showCopied(copied);
           });
           setTimeout(function () {
-            if (S.copied === control.key) showCopied(null);
+            if (S.copied === copied) showCopied(null);
           }, COPIED_MS);
         })
         .catch(function () {
@@ -2482,9 +2531,11 @@
       );
     }
 
+    /* The button of an answer's form counts: a redraw between the press and the click could take
+       the form away with what was typed in it. */
     function typingInApp() {
       var a = document.activeElement;
-      return isTextField(a) && $("app").contains(a);
+      return !!a && $("app").contains(a) && (isTextField(a) || !!a.closest("form.answer"));
     }
 
     function requestRender() {
@@ -2500,14 +2551,22 @@
       if (!a || !($("app").contains(a) || $("session").contains(a) || a === startButton))
         return null;
       var row = a.closest("[data-item]");
-      return { el: a, id: a.id, row: row ? row.id : "" };
+      return {
+        el: a,
+        id: a.id,
+        row: row ? row.id : null,
+        item: row ? rowKey(row) : null,
+      };
     }
 
     function restoreFocus(memo) {
       if (!memo || document.activeElement === memo.el) return;
-      var el = memo.id ? $(memo.id) : null;
-      if (!el || el.disabled) el = memo.row ? $(memo.row) : null;
-      if (el) el.focus({ preventScroll: true });
+      var id = SessionFollow.focusAfter(memo, function (id) {
+        var el = $(id);
+        var row = el && rowOf(el);
+        return el && { item: row ? rowKey(row) : null, disabled: !!el.disabled };
+      });
+      if (id) $(id).focus({ preventScroll: true });
     }
 
     function blank() {
@@ -2636,6 +2695,7 @@
       $("app").hidden = !shown.decisions;
       var layoutChanged = showSideBySide(shown.decisions && shown.control);
       var steps = updateApp(session, listed);
+      dropCopyAdvice();
       if (placeByMeasures() || layoutChanged) rescaleTerminalSoon();
       showControl(shown.control ? session : null);
       renderImageButton(shown.control ? session : null);
@@ -4968,11 +5028,12 @@
     /* A section that is closed until the user opens it, which is remembered under `openKey` of the
        state. A search opens it without that being remembered. */
     function collapsed(toggleId, label, openKey, list) {
+      var sid = S.sid;
       return h(
         "details",
         {
           ontoggle: function (e) {
-            if (!S.query.trim()) S[openKey] = e.target.open;
+            if (!S.query.trim() && S.sid === sid) S[openKey] = e.target.open;
             markCursor();
           },
         },
@@ -5001,7 +5062,10 @@
       });
     }
 
+    /* Its buttons are for the session it was drawn for: while a redraw is held back another one may
+       be selected. */
     function renderFoot() {
+      var sid = S.sid;
       return h(
         "div",
         { class: "foot" },
@@ -5018,7 +5082,7 @@
         h(
           "div",
           { class: "acts" },
-          S.confirmArchive
+          S.confirmArchive === sid
             ? [
                 h("button", {
                   class: "btn quiet",
@@ -5026,7 +5090,7 @@
                   id: "archive-keep",
                   text: "Keep",
                   onclick: function () {
-                    S.confirmArchive = false;
+                    S.confirmArchive = null;
                     render();
                   },
                 }),
@@ -5036,7 +5100,7 @@
                   id: "archive-confirm",
                   text: "Archive this session",
                   onclick: function () {
-                    var session = currentSession();
+                    var session = sessionOf(sid);
                     if (session) archive(session);
                   },
                 }),
@@ -5047,7 +5111,7 @@
                 id: "archive",
                 text: "Archive session",
                 onclick: function () {
-                  S.confirmArchive = true;
+                  S.confirmArchive = sid;
                   render();
                 },
               }),
@@ -5059,13 +5123,14 @@
     function wantedRows(entries, renderEntry) {
       return entries.map(function (entry) {
         var item = entry.item;
+        var key = SessionFollow.itemKey(S.sid, item.id);
         return {
-          key: S.sid + "/" + item.id,
+          key: key,
           mark: ListUpdate.rowMark({
             item: item,
             delivery: deliveryShown(item),
-            writing: S.writing[item.id],
-            editing: S.editing[item.id],
+            writing: S.writing[key],
+            editing: S.editing[key],
           }),
           number: entry.n,
           item: item,
@@ -5191,7 +5256,7 @@
         parts.push({ key: "no-match", mark: S.query.trim(), build: noMatch });
       parts.push({
         key: "foot",
-        mark: JSON.stringify([S.sideBySide, S.confirmArchive]),
+        mark: JSON.stringify([S.sideBySide, S.confirmArchive === S.sid]),
         build: renderFoot,
       });
       return parts;
@@ -5324,14 +5389,15 @@
     }
 
     function writeCopyLabel(button, control) {
-      var label = ItemRules.copyLabel(S.copied, control);
+      var copied = S.copied && S.copied.sid === S.lists.sid ? S.copied.key : null;
+      var label = ItemRules.copyLabel(copied, control);
       writeText(button.querySelector(".idc-text") || button, label.text);
       if (label.name) writeAttribute(button, "aria-label", label.name);
     }
 
     /* `item` is the one the row was built from, so that the labels fit what the row shows. */
     function writeCopyLabels(item) {
-      [ItemRules.idControl(item), agentControlOf(item)]
+      [ItemRules.idControl(item), agentControlOf(S.sid, item)]
         .concat(ItemRules.blockControls(item))
         .forEach(function (control) {
           var button = $(control.key);
@@ -5346,6 +5412,7 @@
         {
           id: "it-" + item.id,
           "data-item": item.id,
+          "data-session": S.sid,
           class: cls,
           tabindex: "-1",
         },
@@ -5394,6 +5461,7 @@
             var current = itemAt(e.currentTarget);
             if (current)
               copyControl(
+                rowOf(e.currentTarget),
                 ItemRules.idControl(current),
                 "The id could not be copied to the clipboard.",
               );
@@ -5406,26 +5474,28 @@
       return button;
     }
 
-    function agentControlOf(item) {
+    function agentControlOf(sid, item) {
       return ItemRules.agentControl(item, {
         link: safeUrl(item.url),
         doneCommand:
-          SESSION_BOARD + " done " + S.sid + " " + item.id + " '<what you did>'",
+          SESSION_BOARD + " done " + sid + " " + item.id + " '<what you did>'",
       });
     }
 
     function agentButton(item) {
-      var control = agentControlOf(item);
+      var control = agentControlOf(S.sid, item);
       var button = h("button", {
         class: "btn quiet",
         type: "button",
         id: control.key,
         title: "Copy this task as a prompt for an agent, which then marks it done here",
         onclick: function (e) {
-          var current = itemAt(e.currentTarget);
+          var rowEl = rowOf(e.currentTarget);
+          var current = itemAt(rowEl);
           if (current)
             copyControl(
-              agentControlOf(current),
+              rowEl,
+              agentControlOf(rowEl.getAttribute("data-session"), current),
               "The task could not be copied to the clipboard.",
             );
         },
@@ -5444,7 +5514,11 @@
             var current = itemAt(e.currentTarget);
             var block = current && ItemRules.blockControls(current)[index];
             if (block)
-              copyControl(block, "The command could not be copied to the clipboard.");
+              copyControl(
+                rowOf(e.currentTarget),
+                block,
+                "The command could not be copied to the clipboard.",
+              );
           },
         });
         writeCopyLabel(button, control);
@@ -5474,7 +5548,8 @@
 
     /* The delivery state the item's row shows, or null where it shows none. */
     function deliveryShown(item) {
-      return isOpenActionOrDecision(item) && handedBack(item) && !S.editing[item.id]
+      var editing = S.editing[SessionFollow.itemKey(S.sid, item.id)];
+      return isOpenActionOrDecision(item) && handedBack(item) && !editing
         ? deliveryState(item)
         : null;
     }
@@ -5514,7 +5589,7 @@
 
     function renderQueueItem(entry) {
       var item = entry.item;
-      var busy = !!S.writing[item.id];
+      var busy = !!S.writing[SessionFollow.itemKey(S.sid, item.id)];
       var u = user(item);
       var delivery = deliveryShown(item);
       if (item.kind === "decision")
@@ -5535,8 +5610,7 @@
               checked: !!u.done,
               disabled: busy,
               onchange: function (e) {
-                var current = itemAt(e.currentTarget);
-                if (current) save(current, { done: e.currentTarget.checked });
+                save(rowOf(e.currentTarget), { done: e.currentTarget.checked });
               },
             }),
             h("span", { class: "title", text: str(item.title) }),
@@ -5591,9 +5665,7 @@
               "data-choice": true,
               text: "Change",
               onclick: function (e) {
-                var current = itemAt(e.currentTarget);
-                if (!current) return;
-                S.editing[current.id] = true;
+                S.editing[rowKey(rowOf(e.currentTarget))] = true;
                 render();
               },
             }),
@@ -5618,9 +5690,10 @@
                     "data-choice": true,
                     disabled: busy,
                     onclick: function (e) {
-                      var current = itemAt(e.currentTarget);
-                      if (current && ItemRules.hasOption(current, index, option))
-                        saveAnswer(current, option.label);
+                      var rowEl = rowOf(e.currentTarget);
+                      var place = placeOf(rowEl);
+                      if (place.missing || ItemRules.hasOption(place.item, index, option))
+                        saveAnswer(rowEl, option.label);
                     },
                   },
                   h("span", { class: "lab", text: option.label }),
@@ -5643,15 +5716,8 @@
             class: "answer",
             onsubmit: function (e) {
               e.preventDefault();
-              var current = itemAt(e.currentTarget);
-              if (!current) return;
-              var text = str(S.drafts[current.id]).trim();
-              if (text) {
-                e.currentTarget
-                  .closest("[data-item]")
-                  .focus({ preventScroll: true });
-                saveAnswer(current, text);
-              }
+              var text = e.currentTarget.querySelector("input").value.trim();
+              if (text) saveAnswer(rowOf(e.currentTarget), text);
             },
           },
           h("input", {
@@ -5662,11 +5728,10 @@
               ? "Or type a different answer"
               : "Type your answer",
             "aria-label": "Your answer",
-            value: str(S.drafts[item.id]),
+            value: str(S.drafts[SessionFollow.itemKey(S.sid, item.id)]),
             disabled: busy,
             oninput: function (e) {
-              var current = itemAt(e.currentTarget);
-              if (current) S.drafts[current.id] = e.currentTarget.value;
+              S.drafts[rowKey(rowOf(e.currentTarget))] = e.currentTarget.value;
             },
           }),
           h("button", {
@@ -5676,16 +5741,23 @@
             disabled: busy,
             text: "Save answer",
           }),
+          h("span", { class: "hint bad unsaved", hidden: true }),
         ),
         idButton(item),
       ]);
       return body;
     }
 
-    function saveAnswer(item, text) {
-      delete S.editing[item.id];
-      delete S.drafts[item.id];
-      save(item, { answer: text });
+    /* Until the answer is saved the draft is kept and the focus stays in the form, which holds the
+       redraw back, so a refused answer is still there to be sent again or copied. */
+    function saveAnswer(rowEl, text) {
+      var key = rowKey(rowEl);
+      var draft = S.drafts[key];
+      save(rowEl, { answer: text }, function () {
+        delete S.editing[key];
+        if (S.drafts[key] === draft) delete S.drafts[key];
+        if (rowEl.contains(document.activeElement)) rowEl.focus({ preventScroll: true });
+      });
     }
 
     var PR_STATE = {
@@ -5871,7 +5943,7 @@
     function markCursor() {
       var list = rows();
       var current = list.filter(function (el) {
-        return el.getAttribute("data-item") === S.cursor;
+        return rowKey(el) === S.cursor;
       })[0];
       var stop = current || list[0];
       $("app").querySelectorAll("[data-item]").forEach(function (el) {
@@ -5896,26 +5968,42 @@
       if (next) next.focus();
     }
 
-    function itemOf(rowEl) {
-      var id = rowEl.getAttribute("data-item");
-      return S.items.filter(function (i) {
-        return i.id === id;
-      })[0];
+    function rowOf(el) {
+      return el.closest("[data-item]");
     }
 
-    /* The item of the row an element is in, as the board has it now. A row's handlers ask when
-       they are used, so none acts on the item its row was built from. */
+    /* Where the item of a row is on the board now. While a redraw is held back, the session
+       selected may no longer be the one whose rows are on screen, so this goes by the session the
+       row was drawn from. */
+    function placeOf(rowEl) {
+      return SessionFollow.itemPlace({
+        sid: rowEl.getAttribute("data-session"),
+        itemId: rowEl.getAttribute("data-item"),
+        sessions: S.sessions,
+        itemsBy: S.itemsBy,
+      });
+    }
+
+    /* The item of the row an element is in, as the board has it now, or null. A row's handlers ask
+       when they are used, so none acts on the item its row was built from. */
     function itemAt(el) {
-      var rowEl = el.closest("[data-item]");
-      return rowEl ? itemOf(rowEl) : undefined;
+      return placeOf(rowOf(el)).item;
+    }
+
+    /* The row's key in `S.drafts`, `S.editing` and `S.writing`, and as `S.cursor`. */
+    function rowKey(rowEl) {
+      return SessionFollow.itemKey(
+        rowEl.getAttribute("data-session"),
+        rowEl.getAttribute("data-item"),
+      );
     }
 
     /* Space on a row: tick an action, or step into a decision's choices. */
     function activate(rowEl) {
-      var item = itemOf(rowEl);
+      var item = placeOf(rowEl).item;
       if (!item || !isOpen(item)) return false;
       if (item.kind === "action") {
-        save(item, { done: !user(item).done });
+        save(rowEl, { done: !user(item).done });
         return true;
       }
       if (item.kind === "decision") {
@@ -5929,7 +6017,7 @@
     document.addEventListener("focusin", function (e) {
       var rowEl = e.target.closest ? e.target.closest("[data-item]") : null;
       if (!rowEl || !$("app").contains(rowEl)) return;
-      S.cursor = rowEl.getAttribute("data-item");
+      S.cursor = rowKey(rowEl);
       markCursor();
     });
 

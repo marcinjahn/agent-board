@@ -159,10 +159,11 @@ package, no `npm install`); CI runs it in the `page` job.
   followed, and when to hold the terminal during the gap between the old session's end and the new
   one's start. `terminalSwitch()` says what a replacing terminal takes over from the one on screen:
   the session size, only if it was in that terminal, the focus, and whether the message box keeps what
-  it holds. The page loads it before its own script, and the server sends it at
-  `/session-follow.js` with `no-store` through `fixed_page`, like `page-layout.js`. The server only
-  remembers the moves; the link stays in the board file, and `moved` decides nothing but where a
-  page looks.
+  it holds. `itemPlace()` finds the item a row's input is for, or says that its session or item is
+  gone; it never follows `moved`, since items stay under the old `sid`. The page loads it before its
+  own script, and the server sends it at `/session-follow.js` with `no-store` through `fixed_page`,
+  like `page-layout.js`. The server only remembers the moves; the link stays in the board file, and
+  `moved` decides nothing but where a page looks.
 - `session-starting.js` (global `SessionStarting`) holds the rule for a starting session on screen,
   a session host the board server started through `POST /api/start` to which no live session is
   linked yet: what the page does after a start (`afterStart()`) and, on each poll, whether it stays
@@ -229,8 +230,11 @@ package, no `npm install`); CI runs it in the `page` job.
   `writeHeaderValues()` writes the count and the times in place.
 - A new kind of row needs a stable key (`wantedRows()`: the `sid` and the item's id). Everything it
   shows or uses is in its mark or among what is changed in place; `rowMark()` takes every field of
-  the item except those `list-update.js` names as drawing nothing. Its handlers ask `itemAt()`, which
-  is `itemOf()` of the row, when they are used, and never act on the item the row was built from.
+  the item except those `list-update.js` names as drawing nothing. Its handlers ask `itemAt()` or
+  `placeOf()` when they are used, and never act on the item the row was built from, nor on `S.sid` or
+  `S.items`: while the user types the redraw waits, and another session may be selected by then.
+  Drafts, editing and writing are kept by `itemKey()`, the session and the item, and a draft goes
+  only once its answer is saved.
 - The browser's scroll anchoring stays on: nothing sets `overflow-anchor`, and an update sets no
   margin, padding, width, height or position on the lists' containers. `keepPlace()` runs a change
   and then corrects what anchoring left. A change made outside `render()` that can change a height
