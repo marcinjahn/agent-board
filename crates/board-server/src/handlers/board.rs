@@ -1,6 +1,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use board_core::board::Fields;
+use board_core::derived_state::ShownActivity;
 use board_session_host::socket_dir::SocketDirectory;
 use serde_json::{Value, json};
 
@@ -38,7 +40,9 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
     for (sid, board) in locked.all_boards()? {
         let reason = match board {
             Ok(board) => match locked.view(&sid, &board) {
-                Ok(view) => {
+                Ok(mut view) => {
+                    let shown = locked.activities().shown(&sid, locked.at());
+                    show_dialogs_and_excerpt(&mut view, shown)?;
                     locked.forget_unreadable(&sid);
                     sessions.push(Value::Object(view));
                     continue;
@@ -66,6 +70,30 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
         // the request for an empty answer.
         "closesDecisions": true,
     }))
+}
+
+/// Gives a session of the payload its mirrored items and excerpt, each only when there is one.
+/// They come from memory alone, so a field of either name stored in the board file is taken off.
+fn show_dialogs_and_excerpt(
+    view: &mut Fields,
+    shown: Option<ShownActivity>,
+) -> Result<(), serde_json::Error> {
+    const MIRRORED_ITEMS: &str = "mirroredItems";
+    const EXCERPT: &str = "excerpt";
+
+    view.remove(MIRRORED_ITEMS);
+    view.remove(EXCERPT);
+    let Some(shown) = shown else {
+        return Ok(());
+    };
+    if !shown.mirrored_items.is_empty() {
+        let items = serde_json::to_value(shown.mirrored_items)?;
+        view.insert(MIRRORED_ITEMS.to_owned(), items);
+    }
+    if let Some(excerpt) = shown.excerpt {
+        view.insert(EXCERPT.to_owned(), serde_json::to_value(excerpt)?);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

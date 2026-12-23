@@ -1,13 +1,15 @@
 //! What each session's events say it is doing, by session id.
 //!
 //! The derived state is also in the board file, from which a restarted server takes it up again.
-//! What the session is doing "now" is here only, so a restart forgets it.
+//! What the session is doing "now", its mirrored items and its excerpt are held in memory only,
+//! so a restart forgets them.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use board_core::derived_state::{DerivedState, Now, SessionActivity};
+use board_core::derived_state::{DerivedState, Now, SessionActivity, ShownActivity};
 use board_core::session_event::SessionEvent;
+use jiff::Timestamp;
 use serde_json::Value;
 
 /// The activities, behind a lock of its own. It is never held across an await and never takes the
@@ -45,6 +47,11 @@ impl Activities {
         self.sessions().get(sid)?.now().cloned()
     }
 
+    /// What the board shows of the session at the time `at`, if any of its events were taken in.
+    pub fn shown(&self, sid: &str, at: Timestamp) -> Option<ShownActivity> {
+        Some(self.sessions().get(sid)?.shown_at(at))
+    }
+
     pub fn forget(&self, sid: &str) {
         self.sessions().remove(sid);
     }
@@ -53,7 +60,6 @@ impl Activities {
 #[cfg(test)]
 mod tests {
     use board_core::session_event::Line;
-    use jiff::Timestamp;
     use serde_json::json;
 
     use super::*;

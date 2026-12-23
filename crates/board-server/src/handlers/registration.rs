@@ -239,6 +239,8 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
 /// lifeline, any other is kept and has its lifeline ended. A failure is logged and does not
 /// stop the link from moving; a bare board that could not be deleted is still there.
 fn release(locked: &Locked<'_>, sid: &str, board: &Board) -> BoardFate {
+    // The dialogs and the message its events told of went with the session.
+    locked.activities().forget(sid);
     let deleting = board.is_bare();
     let released = if deleting {
         locked.delete(sid)

@@ -731,6 +731,28 @@ async fn a_board_with_an_item_or_a_title_is_kept_when_its_link_moves_and_takes_n
     }
 }
 
+#[tokio::test]
+async fn a_session_whose_link_moved_leaves_no_dialog_behind() {
+    let kept = json!({"todo": {"kind": "action", "status": "open", "title": "T", "seq": 2}});
+    for items in [json!({}), kept] {
+        let hosted = Hosted::new();
+        hosted
+            .board
+            .write_board("old", &linked(&json!({"archived": false}), &items));
+        assert_eq!(hosted.result("old", &question(1)).await, "taken");
+        let shown = hosted.board.get("/api/board").await.json();
+        assert!(shown["sessions"][0]["mirroredItems"].is_array(), "{shown}");
+
+        hosted.register("new").await;
+        hosted.register("old").await;
+
+        let shown = hosted.board.get("/api/board").await.json();
+        for session in shown["sessions"].as_array().expect("sessions") {
+            assert!(session.get("mirroredItems").is_none(), "{session}");
+        }
+    }
+}
+
 const PULL_URL: &str = "https://github.com/example-owner/example-repo/pull/42";
 const PULL_ITEM: &str = "pr-example-owner-example-repo-42";
 
