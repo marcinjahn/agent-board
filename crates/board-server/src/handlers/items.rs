@@ -211,7 +211,7 @@ fn hand_back(
     item_view(locked, board, item_id)
 }
 
-fn item_view(locked: &Locked<'_>, board: &Board, item_id: &Id) -> Result<Value, Error> {
+pub(super) fn item_view(locked: &Locked<'_>, board: &Board, item_id: &Id) -> Result<Value, Error> {
     locked
         .item_view(board, item_id.as_str())?
         .map(Value::Object)

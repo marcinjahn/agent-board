@@ -91,6 +91,12 @@ pub(crate) enum LockedRoute {
     WatcherEnded(Id, Id),
     GetDeployRequest,
     RequestDeploy,
+    DeclareDeployments(Id),
+    Deployments(Id),
+    AddDeployment(Id),
+    SetDeploymentState(Id, Id),
+    ReportDeploymentRun(Id, Id),
+    SetDeploymentNote(Id, Id),
     Shutdown,
     TakeEvent(Id),
     /// Where the session host of this name, as the request gave it, stands.
@@ -146,6 +152,22 @@ impl Route {
                 LockedRoute::WatcherEnded(Id::parse(sid)?, Id::parse(watcher)?)
             }
             ("POST", ["sessions", sid, "events"]) => LockedRoute::TakeEvent(Id::parse(sid)?),
+            ("GET", ["sessions", sid, "deployments"]) => LockedRoute::Deployments(Id::parse(sid)?),
+            ("POST", ["sessions", sid, "deployments"]) => {
+                LockedRoute::AddDeployment(Id::parse(sid)?)
+            }
+            ("POST", ["sessions", sid, "deployments", "hub"]) => {
+                LockedRoute::DeclareDeployments(Id::parse(sid)?)
+            }
+            ("POST", ["sessions", sid, "deployments", row, "state"]) => {
+                LockedRoute::SetDeploymentState(Id::parse(sid)?, Id::parse(row)?)
+            }
+            ("POST", ["sessions", sid, "deployments", row, "run"]) => {
+                LockedRoute::ReportDeploymentRun(Id::parse(sid)?, Id::parse(row)?)
+            }
+            ("POST", ["sessions", sid, "deployments", row, "note"]) => {
+                LockedRoute::SetDeploymentNote(Id::parse(sid)?, Id::parse(row)?)
+            }
             ("GET", ["deploy-requests"]) => LockedRoute::GetDeployRequest,
             ("POST", ["deploy-requests"]) => LockedRoute::RequestDeploy,
             ("POST", ["shutdown"]) => LockedRoute::Shutdown,
@@ -227,6 +249,18 @@ impl LockedRoute {
             }
             Self::GetDeployRequest => handlers::deploy::get(locked, input),
             Self::RequestDeploy => handlers::deploy::request(locked, input),
+            Self::DeclareDeployments(sid) => handlers::deployments::declare(locked, &sid, input),
+            Self::Deployments(sid) => handlers::deployments::list(locked, &sid),
+            Self::AddDeployment(sid) => handlers::deployments::add(locked, &sid, input),
+            Self::SetDeploymentState(sid, row) => {
+                handlers::deployments::set_state(locked, &sid, &row, input)
+            }
+            Self::ReportDeploymentRun(sid, row) => {
+                handlers::deployments::report_run(locked, &sid, &row, input)
+            }
+            Self::SetDeploymentNote(sid, row) => {
+                handlers::deployments::set_note(locked, &sid, &row, input)
+            }
             Self::Shutdown => Ok(handlers::shutdown::stop(locked)),
             Self::TakeEvent(sid) => handlers::events::take(locked, &sid, input),
             Self::StartedSession(name) => handlers::start::started_session(locked, &name),
@@ -409,6 +443,48 @@ mod tests {
             "/api/sessions/%2E%2E/images",
             "/api/sessions/s/../images",
             "/api/start/app/images",
+        ] {
+            assert_eq!(parse(&Method::POST, path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_deployments_of_a_session_have_a_route_for_each_operation() {
+        let row = || (id("s.1"), id("deploy-shop.api-42"));
+        for (path, route) in [
+            ("hub", LockedRoute::DeclareDeployments(id("s.1"))),
+            (
+                "deploy-shop.api-42/state",
+                LockedRoute::SetDeploymentState(row().0, row().1),
+            ),
+            (
+                "deploy-shop.api-42/run",
+                LockedRoute::ReportDeploymentRun(row().0, row().1),
+            ),
+            (
+                "deploy-shop.api-42/note",
+                LockedRoute::SetDeploymentNote(row().0, row().1),
+            ),
+        ] {
+            let path = format!("/api/sessions/s.1/deployments/{path}");
+            assert_eq!(parse(&Method::POST, &path), Some(Route::Locked(route)));
+            assert_eq!(parse(&Method::GET, &path), None, "{path}");
+        }
+        let path = "/api/sessions/s.1/deployments";
+        assert_eq!(
+            parse(&Method::GET, path),
+            Some(Route::Locked(LockedRoute::Deployments(id("s.1"))))
+        );
+        assert_eq!(
+            parse(&Method::POST, path),
+            Some(Route::Locked(LockedRoute::AddDeployment(id("s.1"))))
+        );
+        for path in [
+            "/api/sessions/s/deployments/",
+            "/api/sessions/s/deployments/d",
+            "/api/sessions/s/deployments/d/title",
+            "/api/sessions/s/deployments/a%20b/state",
+            "/api/sessions/s%20x/deployments",
         ] {
             assert_eq!(parse(&Method::POST, path), None, "{path}");
         }

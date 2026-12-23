@@ -6,6 +6,7 @@ use std::time::Instant;
 use board_core::board::{Board, Fields, Link};
 use board_core::events::{PendingEvent, PendingEvents};
 use board_core::store::LoadError;
+use board_core::views::{self, VIEWS, ViewKind};
 use board_session_host::protocol::{SessionInfo, SessionLocation};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -41,6 +42,46 @@ impl Registration {
 }
 
 const EVENT: &str = "registration";
+
+/// What a session goes on with under its new id.
+struct Carried {
+    initiative_dir: Option<String>,
+    /// The written views it declared, however it did.
+    views: Vec<&'static str>,
+}
+
+impl Carried {
+    fn of(board: &Board) -> Self {
+        let declared = views::declared(&board.session());
+        Self {
+            initiative_dir: board.initiative_dir().map(str::to_owned),
+            views: VIEWS
+                .iter()
+                .filter(|view| view.kind == ViewKind::Written && declared.contains(&view.name))
+                .map(|view| view.name)
+                .collect(),
+        }
+    }
+
+    /// Gives the board what it has not decided on itself, and tells whether that was anything.
+    fn give_to(self, board: &mut Board) -> bool {
+        let directory = self
+            .initiative_dir
+            .filter(|_| !board.has_decided_on_initiative());
+        let views = if board.has_decided_on_views() {
+            Vec::new()
+        } else {
+            self.views
+        };
+        if let Some(directory) = &directory {
+            board.set_initiative_dir(Some(directory));
+        }
+        for view in &views {
+            board.declare_view(view);
+        }
+        directory.is_some() || !views.is_empty()
+    }
+}
 
 /// What a registration report came to.
 enum Outcome {
@@ -186,8 +227,8 @@ fn is_nested_run(session_host: &SessionInfo, host_pid: u32) -> bool {
 /// board, since a session host runs one session at a time. The boards that lose the link are
 /// released, and returned in the order they were.
 ///
-/// The session goes on under the new id, so it is given the initiative directory of the board that
-/// loses the link, unless it has decided on one itself.
+/// The session goes on under the new id, so it is given the initiative directory and the declared
+/// views of the board that loses the link, each unless it has decided on that itself.
 fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>, Error> {
     let mut board = match locked.load(sid) {
         Ok(board) => board,
@@ -204,10 +245,7 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
             .link()
             .is_some_and(|held| held.name == link.name && held.program_pid == link.program_pid);
         if other != sid.as_str() && same_program {
-            left_behind.push((
-                other_board.seq(),
-                other_board.initiative_dir().map(str::to_owned),
-            ));
+            left_behind.push((other_board.seq(), Carried::of(&other_board)));
             other_board.remove_link();
             locked.store().touch(&mut other_board)?;
             locked.save(&other, &other_board)?;
@@ -219,15 +257,11 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
         }
     }
     // Of several boards that lose the link, the one written last is the session's latest.
-    let carried = left_behind
+    let given = left_behind
         .into_iter()
         .max_by_key(|(seq, _)| *seq)
-        .and_then(|(_, directory)| directory)
-        .filter(|_| !board.has_decided_on_initiative());
-    if carried.is_some() || board.link().as_ref() != Some(link) {
-        if let Some(directory) = &carried {
-            board.set_initiative_dir(Some(directory));
-        }
+        .is_some_and(|(_, carried)| carried.give_to(&mut board));
+    if given || board.link().as_ref() != Some(link) {
         board.set_link(link);
         locked.store().touch(&mut board)?;
         locked.save(sid.as_str(), &board)?;

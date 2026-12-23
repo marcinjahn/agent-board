@@ -109,6 +109,19 @@ On the page the initiative section is a part of the keyed lists whose rows are n
 rows must not expect them. Their `data-session` names the session they were drawn from, and folding
 acts on that one. Its rules are in `initiative-section.js`.
 
+## Custom views
+
+A custom view is a named block of a session's Decisions view that only some sessions have:
+`initiative`, which the server reads, and `deployments`, which sessions write. Views are registered in
+`board_core::views`, in the order they are shown in, with the rules for which ones a session declared
+and which are drawn. `Locked::view` sends those as `declaredViews` and `views`, each left out when
+empty; what a board file stores as `views` is only the declared written views. `link()` carries them
+to a session's new id as it does the initiative directory.
+
+The rows of a written view are items: a row of `deployments` is an item of kind `deploy`. The routes
+in `handlers/deployments.rs` (over `board_core::deployments`) and an item write store the same fields
+and share the step after a write, `board_core::item_write`, so there is no second path to keep alike.
+
 ## The live board
 
 The repository's default checkout is the board running on the user's machine: the `board` skill

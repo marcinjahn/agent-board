@@ -1,6 +1,7 @@
 use board_core::board::{Board, Fields, SESSION_DERIVED, SESSION_PRIVATE, without};
 use board_core::json::is_truthy;
 use board_core::store::LoadError;
+use board_core::views::DEPLOYMENTS;
 use serde_json::Value;
 
 use crate::error::Error;
@@ -41,6 +42,15 @@ pub(crate) fn patch(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Result<
         Err(LoadError::NoBoard { .. }) => new_board(),
         Err(error) => return Err(error.into()),
     };
+    // A hub may have been declared by the view's name, also by its session under an earlier id. The
+    // field alone could not take that back.
+    if body
+        .get("acceptsDeployRequests")
+        .is_some_and(|accepts| !is_truthy(accepts))
+        && board.session().lists_view(DEPLOYMENTS.name)
+    {
+        board.take_back_view(DEPLOYMENTS.name);
+    }
     let mut session = board.session_mut();
     for (key, value) in without(&without(body, &SESSION_DERIVED), &SESSION_PRIVATE) {
         session.set(&key, value);

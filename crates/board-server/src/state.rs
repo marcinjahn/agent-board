@@ -12,6 +12,7 @@ use board_core::deploy::{Deploys, HubPresence};
 use board_core::events::{EventLog, PendingEvents};
 use board_core::store::{ListedBoard, LoadError, Store, StoreError, UnreadableBoard};
 use board_core::time::{epoch_seconds, format_seconds};
+use board_core::views;
 use board_session_host::socket_dir::SessionName;
 use jiff::Timestamp;
 use serde_json::Value;
@@ -364,6 +365,19 @@ impl<'a> Locked<'a> {
         let initiative = board
             .initiative_dir()
             .and_then(|directory| self.app.initiatives.summary(directory));
+        let session = board.session();
+        let items = board.items().map(|(_, item)| item);
+        let to_draw = views::to_draw(&session, items, initiative.is_some());
+        for (key, names) in [
+            ("views", to_draw),
+            ("declaredViews", views::declared(&session)),
+        ] {
+            if names.is_empty() {
+                view.shift_remove(key);
+            } else {
+                view.insert(key.to_owned(), names.into());
+            }
+        }
         match initiative {
             Some(summary) => view.insert("initiative".to_owned(), serde_json::to_value(summary)?),
             None => view.shift_remove("initiative"),

@@ -6,6 +6,7 @@ use axum::http::StatusCode;
 use board_core::board::{MalformedItem, NoSuchItem};
 use board_core::delivery::WatcherEndError;
 use board_core::deploy::DeployError;
+use board_core::deployments::{DeploymentError, UnknownState};
 use board_core::events::ReadError;
 use board_core::store::{LoadError, StoreError};
 use board_core::time::InvalidTimestamp;
@@ -33,6 +34,10 @@ pub(crate) enum Error {
     WatcherEnd(#[from] WatcherEndError),
     #[error(transparent)]
     Deploy(#[from] DeployError),
+    #[error(transparent)]
+    Deployment(#[from] DeploymentError),
+    #[error(transparent)]
+    UnknownState(#[from] UnknownState),
     #[error(transparent)]
     Close(#[from] CloseError),
     #[error(transparent)]
@@ -90,14 +95,20 @@ impl Error {
             Self::Load(LoadError::NoBoard { .. })
             | Self::NoSuchItem(_)
             | Self::Close(CloseError::NoSuchItem(_))
+            | Self::Deployment(DeploymentError::NoSuchRow(_))
             | Self::SendAgain(SendAgainError::NoSuchItem(_)) => {
                 Some((StatusCode::NOT_FOUND, self.to_string()))
             }
             Self::Close(CloseError::NoOpenDecision(_))
+            | Self::Deployment(DeploymentError::IdTaken(_))
             | Self::SendAgain(SendAgainError::NothingToSendAgain(_)) => {
                 Some((StatusCode::CONFLICT, self.to_string()))
             }
-            Self::WatcherEnd(_) => Some((StatusCode::BAD_REQUEST, self.to_string())),
+            Self::WatcherEnd(_)
+            | Self::UnknownState(_)
+            | Self::Deployment(DeploymentError::NotDeployable | DeploymentError::NotARun) => {
+                Some((StatusCode::BAD_REQUEST, self.to_string()))
+            }
             Self::Start(_) => Some((StatusCode::SERVICE_UNAVAILABLE, self.to_string())),
             Self::Load(LoadError::Unreadable(_)) => {
                 Some((StatusCode::INTERNAL_SERVER_ERROR, self.to_string()))
@@ -107,6 +118,7 @@ impl Error {
                 refusal.to_string(),
             )),
             Self::Deploy(DeployError::Store(_) | DeployError::Malformed(_))
+            | Self::Deployment(DeploymentError::Malformed(_))
             | Self::SendAgain(SendAgainError::Malformed(_))
             | Self::Malformed(_)
             | Self::Store(_)
