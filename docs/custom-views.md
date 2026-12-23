@@ -189,7 +189,12 @@ A complete module of a written view, `views/reviews.js`:
     return tools.itemRow(
       row.itemId,
       { number: row.number, gone: row.gone },
-      tools.element("span", { class: "title", text: row.title }),
+      tools.element(
+        "div",
+        { class: "row" },
+        tools.element("span", { class: "title", text: row.title }),
+        tools.chip(row.gone ? "ok" : "accent", row.gone ? "Done" : "Open"),
+      ),
     );
   }
 
@@ -283,6 +288,10 @@ lose the focus when the row is drawn anew. Use `tools.link` for links.
 
 Classes that already have a style inside a view: `title`, `ref`, `hint`, `hint warn`, `hint bad`,
 `chip`, `why`, `runs`, `stage`, `empty` and `row`.
+
+The parts of an item row stand below each other, each as wide as the row. An element of class `row`
+puts its children side by side. A chip belongs in one, with the text it stands next to; else it is
+as wide as the row.
 
 ### The frame's part
 
