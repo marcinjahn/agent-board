@@ -228,8 +228,9 @@ package, no `npm install`); CI runs it in the `page` job.
   margin, padding, width, height or position on the lists' containers. `keepPlace()` runs a change
   and then corrects what anchoring left. A change made outside `render()` that can change a height
   above or in the lists goes through it: `setNote()`, `showCopied()`, `showBoard()`, the rewrite of
-  the time labels every 30 seconds, and `sizeHalves()`, through which every change of the halves'
-  widths by the divider passes. The user's own opening of a closed section or of the start form does
+  the time labels every 30 seconds, `sizeHalves()`, through which every change of the halves'
+  widths by the divider passes, and `showPendingRow()`, when the row of pending images comes, goes
+  or moves. The user's own opening of a closed section or of the start form does
   not. At its very top and end the page does what every web page does, on purpose: there is no
   correction at the top, and what the end of the page leaves of one is dropped. `startAtTop()` goes
   to the top when another session comes on screen or the lists are shown again.

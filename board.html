@@ -4038,11 +4038,20 @@
         return;
       }
       var field = $("message-text");
-      var grows = S.parts.messageGrows;
-      var focused = document.activeElement === field;
+      var shown = field.style.height;
       /* One line, which is where the row of pending images is placed from. */
       field.style.height = "";
-      placePendingImages();
+      var placement = pendingPlacement();
+      /* As it was on screen: showPendingRow() may measure the page before it changes anything. */
+      field.style.height = shown;
+      showPendingRow(placement, fitMessageText);
+    }
+
+    function fitMessageText() {
+      var field = $("message-text");
+      var grows = S.parts.messageGrows;
+      var focused = document.activeElement === field;
+      field.style.height = "";
       if (focused || (grows === "focus-or-text" && field.value !== "")) {
         field.style.height = "auto";
         var borders = field.offsetHeight - field.clientHeight;
@@ -4598,9 +4607,30 @@
       return !!placed && placed.width === window.innerWidth && placed.height === visibleHeight();
     }
 
-    /* Shows the row where PageLayout.pendingRow() says. In the compact view the message box must
-       be one line high here. */
     function placePendingImages() {
+      showPendingRow(pendingPlacement());
+    }
+
+    /* Shows the row where `placement` says and then runs `sizeInputs`, if given. A row that comes,
+       goes or moves can change the page's height. One that stays does not, so the lists are not
+       measured at every key typed. */
+    function showPendingRow(placement, sizeInputs) {
+      var row = $("pending-images");
+      var hidden = placement.place === "none";
+      var over = placement.place === "over";
+      S.pendingPlacement = placement;
+      function show() {
+        row.hidden = hidden;
+        row.classList.toggle("over", over);
+        if (sizeInputs) sizeInputs();
+      }
+      if (row.hidden === hidden && row.classList.contains("over") === over) show();
+      else keepPlace(show);
+    }
+
+    /* Where PageLayout.pendingRow() puts the row. In the compact view the message box must be one
+       line high here. */
+    function pendingPlacement() {
       var row = $("pending-images");
       var inputs = row.parentNode;
       var frame = $("terminal-frame");
@@ -4608,7 +4638,7 @@
       var viewport = window.visualViewport;
       var gap = parseFloat(getComputedStyle(inputs).rowGap) || 0;
       var inFlow = !row.hidden && !row.classList.contains("over");
-      S.pendingPlacement = PageLayout.pendingRow(S.pendingPlacement, {
+      return PageLayout.pendingRow(S.pendingPlacement, {
         images: S.pending.list().length,
         held: S.pendingHeld,
         compact: S.compact,
@@ -4623,8 +4653,6 @@
         inputs: inputs.getBoundingClientRect().height - (inFlow ? row.offsetHeight + gap : 0),
         row: parseFloat(cssValue("--pending-height")) + gap,
       });
-      row.hidden = S.pendingPlacement.place === "none";
-      row.classList.toggle("over", S.pendingPlacement.place === "over");
     }
 
     function terminalMessage(t, text) {
