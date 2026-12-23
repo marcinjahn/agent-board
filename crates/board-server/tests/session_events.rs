@@ -753,6 +753,68 @@ async fn a_session_whose_link_moved_leaves_no_dialog_behind() {
     }
 }
 
+#[tokio::test]
+async fn a_session_whose_link_moved_takes_its_initiative_along_and_no_dialog_or_excerpt() {
+    let initiatives = tempfile::tempdir().expect("a directory for initiatives");
+    fs::write(
+        initiatives.path().join("PHASES.json"),
+        json!({"initiative": "walk", "phases": []}).to_string(),
+    )
+    .expect("the phases");
+    let asked = json!({
+        "tool": "AskUserQuestion",
+        "questions": [{"question": "Which numbat?", "options": []}],
+    });
+    for (told, field) in [
+        (event_with("PreToolUse", 1, &asked), "mirroredItems"),
+        (
+            event_with("Stop", 1, &json!({"excerpt": "All wombats are parsed."})),
+            "excerpt",
+        ),
+    ] {
+        let hosted = Hosted::new();
+        hosted
+            .board
+            .write_board("old", &linked(&json!({"title": "Work"}), &json!({})));
+        let named = hosted
+            .board
+            .post(
+                "/api/sessions/old/initiative",
+                &json!({"directory": initiatives.path()}),
+            )
+            .await;
+        assert_eq!(named.status, StatusCode::OK);
+        assert_eq!(hosted.result("old", &told).await, "taken");
+        let shown = hosted.board.get("/api/board").await.json();
+        assert!(shown["sessions"][0].get(field).is_some(), "{shown}");
+
+        hosted.register("new").await;
+
+        let shown = hosted.board.get("/api/board").await.json();
+        let sessions = shown["sessions"].as_array().expect("sessions");
+        assert_eq!(sessions.len(), 2, "{shown}");
+        for session in sessions {
+            assert_eq!(session["initiative"]["slug"], "walk", "{session}");
+            assert!(session.get(field).is_none(), "{session}");
+        }
+        for sid in ["old", "new"] {
+            let stored = hosted.board.read_board(sid)["session"].clone();
+            assert!(stored["initiativeDir"].is_string(), "{stored}");
+            assert!(stored.get(field).is_none(), "{stored}");
+        }
+
+        assert_eq!(hosted.result("new", &told).await, "taken");
+        let shown = hosted.board.get("/api/board").await.json();
+        for session in shown["sessions"].as_array().expect("sessions") {
+            assert_eq!(
+                session.get(field).is_some(),
+                session["id"] == "new",
+                "{session}"
+            );
+        }
+    }
+}
+
 const PULL_URL: &str = "https://github.com/example-owner/example-repo/pull/42";
 const PULL_ITEM: &str = "pr-example-owner-example-repo-42";
 

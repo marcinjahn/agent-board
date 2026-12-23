@@ -811,6 +811,30 @@
   .gone .title {
     color: var(--muted);
   }
+  .queue > li.gone {
+    color: var(--muted);
+  }
+  /* A question a dialog in the terminal asks, with its options. */
+  .asked {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .asked .title {
+    white-space: pre-wrap;
+  }
+  .choices {
+    margin: 0;
+    padding-left: 20px;
+    overflow-wrap: anywhere;
+  }
+  .choices .det {
+    display: block;
+    color: var(--muted);
+    font-size: 14px;
+    white-space: pre-wrap;
+  }
 
   /* The initiative section: rows of steps, folded by the button that names them. */
   .initiative {
@@ -862,30 +886,7 @@
   .initiative .chip {
     white-space: normal;
   }
-  .queue > li.gone {
-    color: var(--muted);
-  }
-  /* A question a dialog in the terminal asks, with its options. */
-  .asked {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-  }
-  .asked .title {
-    white-space: pre-wrap;
-  }
-  .choices {
-    margin: 0;
-    padding-left: 20px;
-    overflow-wrap: anywhere;
-  }
-  .choices .det {
-    display: block;
-    color: var(--muted);
-    font-size: 14px;
-    white-space: pre-wrap;
-  }
+
   .runs {
     margin: 0;
     padding: 0;
@@ -5639,8 +5640,8 @@
     }
 
     /* The parts the Decisions view is to have, from top to bottom. A part is `{ key, mark, build }`
-       like a row; one with a list also has the `rows` wanted in it, where it shows how many they are
-       their `count`, and where it can be closed, whether it is to be `open`. */
+       like a row; one with a list also has the `rows` wanted in it, where its heading shows a number
+       that `count`, and where it can be closed, whether it is to be `open`. */
     function wantedParts() {
       var numbered = ItemRules.numbered(openActionsAndDecisions(), matches);
       var mirrored = mirroredEntries();

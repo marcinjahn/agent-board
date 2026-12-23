@@ -1927,9 +1927,9 @@ The Node tests run the page's terminal queue (against the vendored xterm.js), it
 its layout rules, its rule for following a moved session, its rule for a starting session, its rules
 on items (command blocks, what the copy controls copy, the search and the finished pull requests), its
 rule for the shown state, its rules for dialogs open in a terminal, its rules for browser
-notifications, its rules for updating its lists in place and its rules for giving a session an image
-(against screens of Claude Code kept in `tests/page/fixtures/`), with no server and no browser; they
-need Node and nothing installed.
+notifications, its rules for updating its lists in place, its rules for giving a session an image
+(against screens of Claude Code kept in `tests/page/fixtures/`) and its rules for the initiative
+section, with no server and no browser; they need Node and nothing installed.
 
 ## Security
 
