@@ -34,7 +34,7 @@ const REPORTING_CAGE: &str = "#!/bin/sh\n\
     sid=$1\n\
     binary=$2\n\
     shift 2\n\
-    printf '{\\\"session_id\\\": \\\"%s\\\", \\\"cwd\\\": \\\"%s\\\"}' \"$sid\" \"$(pwd)\" |\n\
+    printf '{\"session_id\": \"%s\", \"cwd\": \"%s\"}' \"$sid\" \"$(pwd)\" |\n\
       CLAUDE_PID=$$ AGENT_CAGE=1 AGENT_CAGE_HOST_PID=$$ setsid -f \"$binary\" register >/dev/null 2>&1\n\
     exec stand-in-program \"$@\"\n";
 
