@@ -2,7 +2,7 @@
 // @name        Send to deploy-hub
 // @namespace   session-board
 // @description Adds a button to GitHub pull requests that hands the PR to the running deploy hub.
-// @version     1.2.0
+// @version     1.3.0
 // @match       https://github.com/*
 // @grant       GM_xmlhttpRequest
 // @connect     127.0.0.1
@@ -44,7 +44,21 @@
     },
   };
 
-  var shown = null; // {url, status, error} of the pull request the button is drawn for
+  // What a request the hub has not acted on yet says instead, by how typing it into the hub
+  // went. The reply says nothing about that when nothing was typed.
+  var TYPED = {
+    sending: { label: "Sending to the hub", short: "Sending to hub" },
+    delivered: { label: "The hub has it", short: "Hub has it" },
+    unconfirmed: {
+      label: "Sent, not confirmed. Send again on the board",
+      short: "Unconfirmed",
+    },
+    failed: { label: "Not sent. Send again on the board", short: "Not sent" },
+  };
+
+  // {url, status, error, refusal, sending} of the pull request the button is drawn for. An
+  // error lasts until a call succeeds, a refusal of this pull request until it is sent again.
+  var shown = null;
 
   function pullUrl() {
     var match = PULL_PATH.exec(location.pathname);
@@ -71,12 +85,13 @@
             // handled below as a failed call
           }
           if (response.status === 200) resolve(reply);
-          else
-            reject(
-              new Error(
-                reply.error || "the board server answered " + response.status,
-              ),
+          else {
+            var error = new Error(
+              reply.error || "the board server answered " + response.status,
             );
+            error.status = response.status;
+            reject(error);
+          }
         },
         onerror: function () {
           reject(
@@ -107,6 +122,13 @@
     return STATES[item.deployState] ? item.deployState : "none";
   }
 
+  function wording() {
+    var name = deployState();
+    return (
+      (name === "requested" && TYPED[shown.status.item.typed]) || STATES[name]
+    );
+  }
+
   function element(tag, style, text) {
     var node = document.createElement(tag);
     node.style.cssText = style;
@@ -117,7 +139,7 @@
   // A button that cannot send shows a deployment that already has a board item, so it opens the board.
   function draw(container) {
     var name = deployState();
-    var state = STATES[name];
+    var state = wording();
     var item = shown.status && shown.status.item;
     var inMergeRow = container.dataset.placement === "mergeRow";
     var button = element(
@@ -140,9 +162,11 @@
     }
 
     var progress = (name !== "none" && item && item.note) || "";
-    var problem = shown.error;
+    var failure =
+      shown.error || (shown.refusal && "Not sent: " + shown.refusal + ".");
+    var problem = failure;
     if (!problem && shown.status && !shown.status.hubListening && state.sends) {
-      problem = "No deploy hub is listening. Start one with /deploy-hub.";
+      problem = "No deploy hub can be reached. Start one with /deploy-hub.";
     }
     // The merge row has room for a few words only, so there the rest goes into the tooltip.
     var note = inMergeRow ? "" : problem || progress;
@@ -159,7 +183,7 @@
         element(
           "span",
           "color: var(" +
-            (shown.error
+            (failure
               ? "--fgColor-danger, #d1242f"
               : "--fgColor-muted, #59636e") +
             ");",
@@ -268,7 +292,13 @@
       return;
     }
     if (!shown || shown.url !== url) {
-      shown = { url: url, status: null, error: "", sending: false };
+      shown = {
+        url: url,
+        status: null,
+        error: "",
+        refusal: "",
+        sending: false,
+      };
       if (container) container.remove();
       container = null;
       refresh();
@@ -292,10 +322,13 @@
         if (!shown || shown.url !== forUrl) return;
         shown.status = status;
         shown.error = "";
+        if (status.item) shown.refusal = "";
       })
       .catch(function (error) {
         if (!shown || shown.url !== forUrl) return;
-        shown.error = error.message;
+        // A 409 is about this pull request, so the next successful poll must not clear it.
+        if (error.status === 409) shown.refusal = error.message;
+        else shown.error = error.message;
       })
       .then(function () {
         if (!shown || shown.url !== forUrl) return;
@@ -315,6 +348,8 @@
   function send() {
     if (!shown || shown.sending) return;
     shown.sending = true;
+    shown.error = "";
+    shown.refusal = "";
     redraw();
     settle(call("POST", "/api/deploy-requests", { url: shown.url }), shown.url);
   }
