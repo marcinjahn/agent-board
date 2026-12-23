@@ -33,7 +33,8 @@ The board:
   --session <SID>, with any of these six:
       another session than the one this runs in
   session <sid> [json]    watch <sid>               stats [sid]
-  start  stop  serve  toggle  relink  ended  register  instruction  event";
+  start  stop  serve  toggle  relink  ended  register  instruction  event
+  start-note";
 
 pub const LAUNCH_ABOUT: &str =
     "Start Claude Code in this terminal as a session you can leave and rejoin.";

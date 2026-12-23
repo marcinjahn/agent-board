@@ -25,6 +25,7 @@ pub mod session;
 pub mod session_host;
 pub mod show;
 pub mod start;
+pub mod start_note;
 pub mod stats;
 pub mod stop;
 pub mod toggle;
@@ -257,6 +258,11 @@ pub enum Command {
     },
     /// `SessionStart` hook: tells the session how to use the board
     Instruction {
+        #[arg(hide = true, allow_hyphen_values = true)]
+        _extra: Vec<String>,
+    },
+    /// `SessionStart` hook of a launched session: gives the session its start note
+    StartNote {
         #[arg(hide = true, allow_hyphen_values = true)]
         _extra: Vec<String>,
     },
@@ -732,7 +738,8 @@ The board:
   --session <SID>, with any of these six:
       another session than the one this runs in
   session <sid> [json]    watch <sid>               stats [sid]
-  start  stop  serve  toggle  relink  ended  register  instruction  event"
+  start  stop  serve  toggle  relink  ended  register  instruction  event
+  start-note"
         );
         assert!(USAGE.lines().all(|line| line.len() <= 80));
     }
@@ -818,6 +825,20 @@ The board:
                 "instruction {flag}"
             );
         }
+    }
+
+    #[test]
+    fn start_note_is_a_command_of_its_own_that_ignores_its_arguments() {
+        assert_eq!(
+            parse_line(&["start-note"]).expect("a command"),
+            Command::StartNote { _extra: vec![] }
+        );
+        assert_eq!(
+            parse_line(&["start-note", "a", "--b", "--help"]).expect("a command"),
+            Command::StartNote {
+                _extra: extra(&["a", "--b", "--help"])
+            }
+        );
     }
 
     #[test]

@@ -75,6 +75,7 @@ fn main() -> ExitCode {
         Command::TerminalGuard => session_host::run_terminal_guard(),
         Command::Register { .. } => commands::register::run(),
         Command::Instruction { .. } => commands::instruction::run(),
+        Command::StartNote { .. } => commands::start_note::run(),
         Command::Event {
             name,
             further_command,

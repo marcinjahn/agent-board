@@ -1,5 +1,5 @@
 //! The hook set: the hook entries a launched session is given so that Claude Code reports its
-//! session events to the board.
+//! session events to the board and gives the session its start note.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,10 +22,14 @@ pub(crate) const EVENTS_CAPABILITY: &str = "events";
 pub(crate) const PR_COMMANDS_CAPABILITY: &str = "pr-commands";
 /// The capability a session has that the board can type the user's input into.
 pub(crate) const TYPING_CAPABILITY: &str = "typing";
+/// The capability a session has whose hook set gives it the start note.
+pub(crate) const START_NOTE_CAPABILITY: &str = "start-note";
 /// The event that reports a prompt, and with it that a typed input arrived.
 const SUBMITTED_PROMPT: &str = "UserPromptSubmit";
 /// Claude Code waits for an `Interrupt` hook even when it is `async`, so it gets a short limit.
 const INTERRUPT_TIMEOUT_SECONDS: u32 = 3;
+/// How long a session's start may wait for its start note.
+const START_NOTE_TIMEOUT_SECONDS: u32 = 10;
 
 /// Which hook set the launcher gives a session.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -118,12 +122,13 @@ pub enum HookPlace<'a> {
     },
 }
 
-/// The shell command of the entries of a session's hook set: it posts a session event through
-/// `session_board` and never fails or prints.
+/// The shell commands of the entries of a session's hook set. None of them ever fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookCommand {
-    /// The command up to the session's name.
-    call: String,
+    /// The launcher, behind the variables the command carries.
+    launcher: String,
+    /// The session's name.
+    session: String,
 }
 
 impl HookCommand {
@@ -143,34 +148,54 @@ impl HookCommand {
             }
         };
         Self {
-            call: format!(
-                "{environment}{} event {}",
-                quote_path(session_board),
-                shell_quote(session.as_str()),
-            ),
+            launcher: format!("{environment}{}", quote_path(session_board)),
+            session: shell_quote(session.as_str()),
         }
     }
 
-    /// The command of the entries every hook set has.
+    /// The command that posts a session event and prints nothing.
     #[must_use]
     pub fn plain(&self) -> String {
-        self.with_arguments("")
+        self.event_with("")
     }
 
-    /// The command of the entries of a further command, which it names so that the event tells
-    /// a call of it from one the entry's condition let through by mistake.
+    /// The [`plain`](Self::plain) command for the calls of a further command, which it names so
+    /// that the event tells a call of it from one the entry's condition let through by mistake.
     #[must_use]
     pub fn naming(&self, command: &str) -> String {
-        self.with_arguments(&format!(" {}", shell_quote(command)))
+        self.event_with(&format!(" {}", shell_quote(command)))
     }
 
-    fn with_arguments(&self, arguments: &str) -> String {
-        format!("{}{arguments} >/dev/null 2>&1 || true", self.call)
+    fn event_with(&self, arguments: &str) -> String {
+        let Self { launcher, session } = self;
+        format!("{launcher} event {session}{arguments} >/dev/null 2>&1 || true")
+    }
+
+    /// The command whose standard output gives the session its start note.
+    #[must_use]
+    pub fn start_note(&self) -> String {
+        format!("{} start-note 2>/dev/null || true", self.launcher)
+    }
+
+    fn running(&self, runs: Runs<'_>) -> String {
+        match runs {
+            Runs::Event => self.plain(),
+            Runs::EventNaming(command) => self.naming(command),
+            Runs::StartNote => self.start_note(),
+        }
     }
 }
 
 fn quote_path(path: &Path) -> String {
     shell_quote(&path.to_string_lossy())
+}
+
+/// Which command of a [`HookCommand`] an entry runs.
+#[derive(Debug, Clone, Copy)]
+enum Runs<'a> {
+    Event,
+    EventNaming(&'a str),
+    StartNote,
 }
 
 /// One entry of the hook set.
@@ -182,6 +207,9 @@ struct Entry<'a> {
     timeout_seconds: Option<u32>,
     /// Whether the entry runs all the time while a session works, rather than now and then.
     at_every_step: bool,
+    runs: Runs<'a>,
+    /// Whether Claude Code waits for the hook and reads what it prints.
+    waited_for: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -192,6 +220,8 @@ impl<'a> Entry<'a> {
             condition: None,
             timeout_seconds: None,
             at_every_step: false,
+            runs: Runs::Event,
+            waited_for: false,
         }
     }
 
@@ -223,10 +253,24 @@ impl<'a> Entry<'a> {
         }
     }
 
+    const fn running(self, runs: Runs<'a>) -> Self {
+        Self { runs, ..self }
+    }
+
+    const fn waited_for(self) -> Self {
+        Self {
+            waited_for: true,
+            ..self
+        }
+    }
+
     /// The entry as Claude Code's settings hold it. The hook is in the shell form, because the
     /// exec form prints its failures in the terminal.
-    fn group(&self, command: &str) -> Value {
-        let mut hook = json!({"type": "command", "command": command, "async": true});
+    fn group(&self, command: &HookCommand) -> Value {
+        let mut hook = json!({"type": "command", "command": command.running(self.runs)});
+        if !self.waited_for {
+            hook["async"] = true.into();
+        }
         if let Some(seconds) = self.timeout_seconds {
             hook["timeout"] = seconds.into();
         }
@@ -247,8 +291,12 @@ const WAITING_TOOLS: &str = "AskUserQuestion|ExitPlanMode";
 /// The events that follow a call, whether it succeeded or not.
 const AFTER_A_CALL: [&str; 2] = ["PostToolUse", "PostToolUseFailure"];
 
-const ENTRIES: [Entry<'static>; 17] = [
+const ENTRIES: [Entry<'static>; 18] = [
     Entry::of("SessionStart"),
+    Entry::of("SessionStart")
+        .running(Runs::StartNote)
+        .waited_for()
+        .with_timeout(START_NOTE_TIMEOUT_SECONDS),
     Entry::of(SUBMITTED_PROMPT),
     Entry::of("Stop"),
     Entry::of("StopFailure"),
@@ -281,8 +329,8 @@ pub struct HookSet {
 }
 
 impl HookSet {
-    /// The hook set `setting` chooses, with entries for each of `pr_commands` besides, each
-    /// entry running `command`, or `None` when the setting gives no hook set.
+    /// The hook set `setting` chooses, with entries for each of `pr_commands` besides, whose
+    /// commands `command` gives, or `None` when the setting gives no hook set.
     #[must_use]
     pub fn new(
         setting: HookSetting,
@@ -296,21 +344,22 @@ impl HookSet {
             events: Map::new(),
             reports_pr_commands: !pr_commands.is_empty(),
         };
-        let plain = command.plain();
         for entry in setting.entries() {
-            hooks.add(entry, &plain);
+            hooks.add(entry, command);
         }
         for further in pr_commands.iter() {
-            let naming = command.naming(further.command());
             for event in AFTER_A_CALL {
-                let entry = Entry::of(event).matching("Bash").only_if(further.pattern());
-                hooks.add(&entry, &naming);
+                let entry = Entry::of(event)
+                    .matching("Bash")
+                    .only_if(further.pattern())
+                    .running(Runs::EventNaming(further.command()));
+                hooks.add(&entry, command);
             }
         }
         Some(hooks)
     }
 
-    fn add(&mut self, entry: &Entry<'_>, command: &str) {
+    fn add(&mut self, entry: &Entry<'_>, command: &HookCommand) {
         if let Value::Array(groups) = self
             .events
             .entry(entry.event)
@@ -346,6 +395,7 @@ impl HookSet {
             Some(EVENTS_CAPABILITY),
             self.reports_pr_commands.then_some(PR_COMMANDS_CAPABILITY),
             self.takes_deliveries().then_some(TYPING_CAPABILITY),
+            Some(START_NOTE_CAPABILITY),
         ]
         .into_iter()
         .flatten()
@@ -446,7 +496,7 @@ mod tests {
             assert!(hooks.takes_deliveries(), "{setting:?}");
             assert_eq!(
                 hooks.capability_names(),
-                ["events", "typing"],
+                ["events", "typing", "start-note"],
                 "{setting:?}"
             );
         }
@@ -499,7 +549,7 @@ mod tests {
                 }
                 assert_eq!(
                     hooks.capability_names(),
-                    ["events", "pr-commands", "typing"]
+                    ["events", "pr-commands", "typing", "start-note"]
                 );
                 assert_eq!(all_hooks(&hooks).len(), setting.events().count() + 4);
             }
@@ -522,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn only_interrupt_has_a_timeout() {
+    fn only_interrupt_and_the_start_note_have_a_timeout() {
         let hooks = hook_set(HookSetting::Whole).unwrap();
 
         let timeouts: Vec<(&str, &Value)> = all_hooks(&hooks)
@@ -530,17 +580,44 @@ mod tests {
             .filter_map(|(event, hook)| hook.get("timeout").map(|timeout| (event, timeout)))
             .collect();
 
-        assert_eq!(timeouts, [("Interrupt", &json!(3))]);
+        assert_eq!(
+            timeouts,
+            [("SessionStart", &json!(10)), ("Interrupt", &json!(3))]
+        );
     }
 
     #[test]
-    fn every_hook_is_asynchronous_and_in_the_shell_form() {
-        let hooks = hook_set(HookSetting::Whole).unwrap();
+    fn every_hook_but_the_start_note_is_asynchronous_and_all_are_in_the_shell_form() {
+        for command in [host_command(), cage_command()] {
+            for setting in [HookSetting::Whole, HookSetting::WithoutCalls] {
+                let hooks = HookSet::new(setting, &command, &PrCommands::default()).unwrap();
+                let mut waited_for = Vec::new();
 
-        for (event, hook) in all_hooks(&hooks) {
-            assert_eq!(hook["type"], "command", "{event}");
-            assert_eq!(hook["async"], true, "{event}");
-            assert!(!hook.contains_key("args"), "{event}");
+                for (event, hook) in all_hooks(&hooks) {
+                    assert_eq!(hook["type"], "command", "{event}");
+                    assert!(!hook.contains_key("args"), "{event}");
+                    match hook.get("async") {
+                        Some(value) => assert_eq!(value, true, "{event}"),
+                        None => waited_for.push((event, hook["command"].as_str().unwrap())),
+                    }
+                }
+
+                let start_note = command.start_note();
+                assert_eq!(waited_for, [("SessionStart", start_note.as_str())]);
+            }
+        }
+    }
+
+    #[test]
+    fn the_start_note_is_run_as_an_event_is_and_keeps_its_output() {
+        for command in [host_command(), cage_command()] {
+            let plain = command.plain();
+            let (launcher, _) = plain.split_once(" event ").unwrap();
+
+            assert_eq!(
+                command.start_note(),
+                format!("{launcher} start-note 2>/dev/null || true")
+            );
         }
     }
 
@@ -552,11 +629,13 @@ mod tests {
         let launcher = checkout.join("session-board");
         std::os::unix::fs::symlink("/bin/sh", &launcher).unwrap();
         // The stand-in is `sh`, so it reads the script named after its first argument.
-        std::fs::write(
-            scratch.path().join("event"),
-            "printf '%s|%s|%s|%s' \"$#\" \"$1\" \"$2\" \"$SESSION_BOARD_STATE\" > ran\n",
-        )
-        .unwrap();
+        for command in ["event", "start-note"] {
+            std::fs::write(
+                scratch.path().join(command),
+                "printf '%s|%s|%s|%s' \"$#\" \"$1\" \"$2\" \"$SESSION_BOARD_STATE\" > ran\n",
+            )
+            .unwrap();
+        }
         let endpoint = Endpoint {
             state_dir: scratch.path().join("state of 'mine'"),
             port: 7500,
@@ -578,6 +657,7 @@ mod tests {
                 command.naming(further),
                 format!("2|work-1|{further}|{state}"),
             ),
+            (command.start_note(), format!("0|||{state}")),
         ] {
             let status = Command::new("/bin/sh")
                 .args(["-c", &command])

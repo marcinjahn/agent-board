@@ -1,6 +1,7 @@
 //! Command-line interface of the session board.
 
 pub mod availability;
+mod bash_environment;
 pub mod cage;
 pub mod checkout;
 pub mod claude_settings;
@@ -21,6 +22,7 @@ mod refusing_listener;
 pub mod registry;
 pub mod serve;
 pub mod service;
+mod session_start;
 mod skill_backup;
 mod sockets;
 pub mod state_lock;

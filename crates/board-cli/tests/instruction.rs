@@ -641,6 +641,32 @@ fn the_call_the_instruction_gives_records_a_decision() {
 }
 
 #[test]
+fn a_session_with_a_start_note_is_given_nothing() {
+    let board = Board::without_service();
+    let claudes = Claudes::new();
+
+    for env in [&[][..], &IN_A_CAGE] {
+        for names in [
+            "start-note",
+            "events,typing,start-note",
+            "start-note,events,pr-commands,typing",
+            " events , start-note , unknown ",
+        ] {
+            let env = with(env, (CAPABILITIES, names));
+            let output = launched(&board, &claudes, &input("startup"), &env);
+
+            assert_eq!(output, Output::of(0, ""), "{names:?}");
+        }
+        for names in ["start-notes", "START-NOTE", "start note"] {
+            let env = with(env, (CAPABILITIES, names));
+            let output = launched(&board, &claudes, &input("startup"), &env);
+
+            assert_instructed(&board, &output);
+        }
+    }
+}
+
+#[test]
 fn capabilities_give_nothing_to_a_run_that_gets_no_instruction() {
     let board = Board::without_service();
     let claudes = Claudes::new();

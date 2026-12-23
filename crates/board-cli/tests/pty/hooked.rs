@@ -17,6 +17,7 @@ use super::{
     LinkedWorld, Location, PATIENCE, Running, Terminal, report_dir, shell_quote, wait_for_line,
     wait_until,
 };
+use crate::common::Output;
 
 /// What stands around a prompt that is typed with bracketed paste on: a paste, then Enter.
 const PASTE_START: &str = "\u{1b}[200~";
@@ -48,6 +49,13 @@ run_hooks_at_once() {\n\
   for pid in $running; do\n\
     wait \"$pid\" || printf 'order %s failed\\n' \"$1\" >>\"$dir/output\"\n\
   done\n\
+}\n";
+
+/// The shell function that runs the script of one order and keeps all it leaves.
+const OBSERVE: &str = "\
+observe() {\n\
+  sh -c \"$(cat \"$dir/$1.script\")\" <\"$dir/$1.stdin\" >\"$dir/$1.stdout\" 2>\"$dir/$1.stderr\"\n\
+  printf '%s' \"$?\" >\"$dir/$1.status\"\n\
 }\n";
 
 /// A board whose sessions are launched with the whole hook set, from a checkout the hook commands
@@ -102,7 +110,7 @@ pub struct HookedSession<'a> {
     world: &'a LinkedWorld,
     /// Where the stand-in takes its orders' files from and reports to.
     dir: TempDir,
-    /// The `hooks` of the `--settings` the program was started with.
+    /// The `hooks` of the `--settings` the program was started with, `null` without them.
     hooks: Value,
     orders: Cell<u32>,
     /// How many of the bytes typed into the program the test has taken.
@@ -115,23 +123,40 @@ pub struct HookedSession<'a> {
 impl<'a> HookedSession<'a> {
     /// Launches the session `name`. Nothing is reported to the board until a hook runs.
     pub fn launch(world: &'a LinkedWorld, name: &str, location: Location) -> Self {
+        let session = Self::launch_with(world, name, location, &[]);
+        assert!(session.hooks.is_object(), "the program is given --settings");
+        session
+    }
+
+    /// Like [`launch`](Self::launch), with `launch_args` behind the `--` of the launcher's own
+    /// arguments. The program may be given no hook set.
+    pub fn launch_with(
+        world: &'a LinkedWorld,
+        name: &str,
+        location: Location,
+        launch_args: &[&str],
+    ) -> Self {
         let dir = report_dir();
         stand_ins(world, dir.path());
-        let (terminal, launcher) = world.start(name, location, world.board.home(), &[], true);
+        let (terminal, launcher) =
+            world.start(name, location, world.board.home(), launch_args, true);
         let args = dir.path().join("args");
         wait_until(|| args.exists(), PATIENCE, "the program to start");
         terminal.wait_for(READY.as_bytes());
         let args = fs::read_to_string(args).expect("the arguments");
-        let settings = args
+        let hooks = args
             .split_terminator('\0')
             .skip_while(|&argument| argument != "--settings")
             .nth(1)
-            .expect("the program is given --settings");
-        let mut settings: Value = serde_json::from_str(settings).expect("the settings are JSON");
+            .map_or(Value::Null, |settings| {
+                let mut settings: Value =
+                    serde_json::from_str(settings).expect("the settings are JSON");
+                settings["hooks"].take()
+            });
         Self {
             sid: format!("{:08x}-9b1d-4e6a-8c3f-2a7d5e0b4c19", std::process::id()),
             world,
-            hooks: settings["hooks"].take(),
+            hooks,
             dir,
             orders: Cell::new(0),
             taken: Cell::new(0),
@@ -293,6 +318,31 @@ impl<'a> HookedSession<'a> {
         is_live(&file).expect("the lifeline is probed")
     }
 
+    /// The commands of the entries for `event` that Claude Code waits for, in order.
+    pub fn waited_for_commands(&self, event: &str) -> Vec<&str> {
+        self.entries_of(event)
+            .flat_map(hooks_of)
+            .filter(|hook| hook["async"] != true)
+            .map(command_of)
+            .collect()
+    }
+
+    /// What `script` leaves when the program runs it through `sh -c` with `stdin`, as Claude Code
+    /// runs a hook it waits for and a Bash command.
+    pub fn observe(&self, script: &str, stdin: &str) -> Output {
+        let order = self.next_order();
+        let file = |suffix: &str| self.dir.path().join(format!("{order}.{suffix}"));
+        fs::write(file("script"), script).expect("the script");
+        fs::write(file("stdin"), stdin).expect("the standard input");
+        self.carry_out("observed", order);
+        let read = |suffix: &str| fs::read_to_string(file(suffix)).expect("what the script left");
+        Output {
+            code: Some(read("status").parse().expect("an exit status")),
+            stdout: read("stdout"),
+            stderr: read("stderr"),
+        }
+    }
+
     /// The hooks that hear `input` in session `sid`.
     fn hooks_for(&self, input: Value, sid: &str) -> Vec<Hook> {
         let input = with_sid(input, sid);
@@ -308,8 +358,7 @@ impl<'a> HookedSession<'a> {
     }
 
     fn order(&self, runner: Runner, hooks: Vec<Hook>) {
-        let order = self.orders.get() + 1;
-        self.orders.set(order);
+        let order = self.next_order();
         for (number, hook) in hooks.into_iter().enumerate() {
             let file = |suffix: &str| self.dir.path().join(format!("{order}.{number}.{suffix}"));
             fs::write(file("input"), hook.input.to_string()).expect("the hook input");
@@ -320,10 +369,21 @@ impl<'a> HookedSession<'a> {
             Runner::AtOnce => "together",
             Runner::Nested => "nested",
         };
-        self.tell(&format!("{who} {order}"));
-        wait_for_line(&self.dir.path().join("done"), &order.to_string());
+        self.carry_out(who, order);
         let printed = fs::read_to_string(self.dir.path().join("output")).unwrap_or_default();
         assert_eq!(printed, "", "a hook said something or failed");
+    }
+
+    fn next_order(&self) -> u32 {
+        let order = self.orders.get() + 1;
+        self.orders.set(order);
+        order
+    }
+
+    /// Has the program carry out `order` in the way `how` names, and returns once it has.
+    fn carry_out(&self, how: &str, order: u32) {
+        self.tell(&format!("{how} {order}"));
+        wait_for_line(&self.dir.path().join("done"), &order.to_string());
     }
 
     /// Gives the program one line of its orders.
@@ -337,27 +397,38 @@ impl<'a> HookedSession<'a> {
         writeln!(orders, "{line}").expect("an order is given");
     }
 
-    /// The commands of the entries that Claude Code would run for `input`.
+    fn entries_of(&self, event: &str) -> impl Iterator<Item = &Value> {
+        self.hooks[event].as_array().into_iter().flatten()
+    }
+
+    /// The commands of the entries that Claude Code would run for `input` without waiting for
+    /// them.
     fn commands_for(&self, input: &Value) -> Vec<&str> {
         let event = input["hook_event_name"].as_str().expect("an event name");
-        self.hooks[event]
-            .as_array()
-            .into_iter()
-            .flatten()
+        self.entries_of(event)
             .filter(|group| match group["matcher"].as_str() {
                 None => true,
                 Some(matcher) => matcher.split('|').any(|tool| input["tool_name"] == tool),
             })
-            .flat_map(|group| group["hooks"].as_array().expect("the hooks of an entry"))
+            .flat_map(hooks_of)
+            .filter(|hook| hook["async"] == true)
             .filter(|hook| match hook["if"].as_str() {
                 None => true,
                 Some(condition) => input["tool_input"]["command"]
                     .as_str()
                     .is_some_and(|command| matches_condition(condition, command)),
             })
-            .map(|hook| hook["command"].as_str().expect("a command"))
+            .map(command_of)
             .collect()
     }
+}
+
+fn hooks_of(entry: &Value) -> &Vec<Value> {
+    entry["hooks"].as_array().expect("the hooks of an entry")
+}
+
+fn command_of(hook: &Value) -> &str {
+    hook["command"].as_str().expect("a command")
 }
 
 /// Whether `command` matches the permission rule `condition`, of the form `Bash(<command> *)`.
@@ -418,6 +489,7 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
              dir={quoted}\n\
              {RUN_HOOKS}\
              {RUN_HOOKS_AT_ONCE}\
+             {OBSERVE}\
              env >\"$dir/environment\"\n\
              mkfifo \"$dir/orders\"\n\
              exec 5<&0 6<>\"$dir/orders\"\n\
@@ -433,6 +505,7 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
                  print) while printf 'more output\\r\\n'; do :; done 6>&- 3>&- & printer=$! ;;\n\
                  own) run_hooks \"$order\" ;;\n\
                  together) run_hooks_at_once \"$order\" ;;\n\
+                 observed) observe \"$order\" ;;\n\
                  nested) \"$dir/nested/claude\" \"$order\" ;;\n\
                  quit) [ -z \"$printer\" ] || kill \"$printer\"; exit 0 ;;\n\
                esac\n\

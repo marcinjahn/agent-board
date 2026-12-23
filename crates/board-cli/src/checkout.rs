@@ -39,10 +39,16 @@ impl Checkout {
         &self.root
     }
 
+    /// The directory that holds the launcher and nothing else.
+    #[must_use]
+    pub fn bin(&self) -> PathBuf {
+        self.root.join("bin")
+    }
+
     /// The `session-board` launcher the skill and the hooks call.
     #[must_use]
     pub fn session_board(&self) -> PathBuf {
-        self.root.join("bin/session-board")
+        self.bin().join("session-board")
     }
 }
 
@@ -64,6 +70,7 @@ mod tests {
     #[test]
     fn the_launcher_is_found_below_the_root() {
         let checkout = Checkout::of_binary(Path::new("/opt/board/.bin/session-board"));
+        assert_eq!(checkout.bin(), PathBuf::from("/opt/board/bin"));
         assert_eq!(
             checkout.session_board(),
             PathBuf::from("/opt/board/bin/session-board")

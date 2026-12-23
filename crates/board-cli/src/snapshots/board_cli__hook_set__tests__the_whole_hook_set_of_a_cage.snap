@@ -13,6 +13,15 @@ expression: "pretty(HookSetting::Whole, &cage_command())"
             "async": true
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SESSION_BOARD_PORT='7500' SESSION_BOARD_STATE='/home/user/.claude/session-board' SESSION_BOARD_RUNTIME_DIR='/run/user/1000' '/opt/board/bin/session-board' start-note 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

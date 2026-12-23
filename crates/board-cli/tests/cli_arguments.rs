@@ -34,6 +34,7 @@ The board:
       another session than the one this runs in
   session <sid> [json]    watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event
+  start-note
 ";
 
 fn session_board(args: &[&str], port: &str) -> Output {

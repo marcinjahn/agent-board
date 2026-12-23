@@ -13,6 +13,15 @@ expression: "pretty(HookSetting::Whole, &host_command())"
             "async": true
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/opt/board/bin/session-board' start-note 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

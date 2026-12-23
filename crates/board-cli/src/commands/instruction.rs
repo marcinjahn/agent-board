@@ -4,12 +4,14 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use board_session_host::pty::{CAPABILITIES_VARIABLE, PROGRAM_PID_VARIABLE};
-use serde_json::json;
 
 use crate::checkout::Checkout;
 use crate::hook_input::read_valid_session_id;
-use crate::hook_set::{EVENTS_CAPABILITY, PR_COMMANDS_CAPABILITY, TYPING_CAPABILITY};
+use crate::hook_set::{
+    EVENTS_CAPABILITY, PR_COMMANDS_CAPABILITY, START_NOTE_CAPABILITY, TYPING_CAPABILITY,
+};
 use crate::liveness;
+use crate::session_start::{adding_context, entrypoint, is_headless};
 
 /// The first paragraph of the board instruction. In it and in the lines below it, `{sid}` stands
 /// for the session's id and `{sb}` for the launcher's path.
@@ -128,23 +130,20 @@ const CHANGES: [(&str, &[Change]); 3] = [
     ),
 ];
 
-/// The environment variable in which Claude Code names how it was started.
-const ENTRYPOINT_VAR: &str = "CLAUDE_CODE_ENTRYPOINT";
-
-/// The value of [`ENTRYPOINT_VAR`] under `claude -p`, which is a headless run.
-const HEADLESS_ENTRYPOINT: &str = "sdk-cli";
-
 /// Prints the board instruction for the session the hook input is about, in the form a
 /// `SessionStart` hook adds to the session's context, when the session was started by
-/// `session-board launch`.
+/// `session-board launch` and gets no start note, which takes the instruction's place.
 ///
 /// A hook must not disturb its session: this prints nothing, never contacts the board server or
 /// its service and exits successfully whatever goes wrong.
 pub fn run() -> ExitCode {
-    let entrypoint = std::env::var(ENTRYPOINT_VAR).ok();
     let program_pid = std::env::var(PROGRAM_PID_VARIABLE).ok();
     let capabilities = std::env::var(CAPABILITIES_VARIABLE).unwrap_or_default();
-    if let Some(output) = output(entrypoint.as_deref(), program_pid.as_deref(), &capabilities) {
+    if let Some(output) = output(
+        entrypoint().as_deref(),
+        program_pid.as_deref(),
+        &capabilities,
+    ) {
         // A closed standard output leaves the session without the note, nothing more.
         let _ = io::stdout().lock().write_all(output.as_bytes());
     }
@@ -160,7 +159,9 @@ fn output(
     capabilities: &str,
 ) -> Option<String> {
     let sid = read_valid_session_id(io::stdin().lock())?;
-    if !gets_instruction(entrypoint, program_pid, liveness::session_pid_on_host) {
+    if names(capabilities).any(|name| name == START_NOTE_CAPABILITY)
+        || !gets_instruction(entrypoint, program_pid, liveness::session_pid_on_host)
+    {
         return None;
     }
     let launcher = Checkout::from_current_exe()
@@ -169,7 +170,7 @@ fn output(
         .into_os_string()
         .into_string()
         .ok()?;
-    Some(hook_output(&filled(
+    Some(adding_context(&filled(
         &composed(capabilities),
         &sid,
         &launcher,
@@ -179,23 +180,23 @@ fn output(
 /// Whether a run of Claude Code started as `entrypoint` is given the instruction: only the main
 /// run of a session started by `session-board launch` is ([`liveness::own_session_pid`]). A
 /// headless run (`claude -p`) has no user to owe anything to.
-///
-/// The entrypoint variable is not documented. Should a later Claude Code drop or rename it, a
-/// headless run that is the session's own program is given the instruction again and nothing else
-/// breaks.
 fn gets_instruction(
     entrypoint: Option<&str>,
     program_pid: Option<&str>,
     session_pid: impl FnOnce() -> Option<u32>,
 ) -> bool {
-    entrypoint != Some(HEADLESS_ENTRYPOINT)
-        && liveness::own_session_pid(program_pid, session_pid).is_some()
+    !is_headless(entrypoint) && liveness::own_session_pid(program_pid, session_pid).is_some()
+}
+
+/// The comma-separated capability names of `capabilities`.
+fn names(capabilities: &str) -> impl Iterator<Item = &str> {
+    capabilities.split(',').map(str::trim)
 }
 
 /// The instruction, not yet filled in, for a session with the comma-separated capability names of
 /// `capabilities`. A name that changes nothing is ignored.
 fn composed(capabilities: &str) -> String {
-    let names: Vec<&str> = capabilities.split(',').map(str::trim).collect();
+    let names: Vec<&str> = names(capabilities).collect();
     let mut lines = LINES.to_vec();
     for (_, changes) in CHANGES.iter().filter(|(name, _)| names.contains(name)) {
         for change in *changes {
@@ -211,19 +212,6 @@ fn composed(capabilities: &str) -> String {
 /// in last, so that nothing in it is read as a placeholder.
 fn filled(instruction: &str, sid: &str, launcher: &str) -> String {
     instruction.replace("{sid}", sid).replace("{sb}", launcher)
-}
-
-/// What the hook prints: the JSON that adds `text` to the session's context, ending with a newline.
-fn hook_output(text: &str) -> String {
-    let mut output = json!({
-        "hookSpecificOutput": {
-            "hookEventName": "SessionStart",
-            "additionalContext": text,
-        }
-    })
-    .to_string();
-    output.push('\n');
-    output
 }
 
 #[cfg(test)]

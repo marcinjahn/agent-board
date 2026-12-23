@@ -193,14 +193,25 @@ fn matchers<'a>(settings: &'a Value, event: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The command every entry of the hook set runs.
+/// The command every entry of the hook set runs but the one of the start note.
 fn hook_command(settings: &Value) -> &str {
+    the_command(settings, |hook| hook["async"] == true)
+}
+
+/// The command of the entry Claude Code waits for.
+fn start_note_command(settings: &Value) -> &str {
+    the_command(settings, |hook| hook["async"] != true)
+}
+
+/// The one command of all the hooks that `wanted` picks.
+fn the_command(settings: &Value, wanted: impl Fn(&Value) -> bool) -> &str {
     let mut commands: Vec<&str> = settings["hooks"]
         .as_object()
         .expect("the hooks")
         .values()
         .flat_map(|groups| groups.as_array().expect("the entries of an event"))
         .flat_map(|group| group["hooks"].as_array().expect("the hooks of an entry"))
+        .filter(|hook| wanted(hook))
         .map(|hook| hook["command"].as_str().expect("a command"))
         .collect();
     commands.dedup();
@@ -227,7 +238,7 @@ fn a_host_session_started_with_a_prompt_gets_the_hook_set_before_everything_else
     let settings: Value = serde_json::from_str(&started.args[1]).expect("the settings are JSON");
     assert_eq!(events(&settings), EVENTS);
     assert!(hook_command(&settings).contains("event 'api' "));
-    assert_eq!(started.capabilities(), Some("events,typing"));
+    assert_eq!(started.capabilities(), Some("events,typing,start-note"));
     assert_eq!(started.shown_before, "");
 }
 
@@ -252,7 +263,7 @@ fn a_cage_session_started_with_a_prompt_gets_the_hook_set_behind_the_options_of_
             started.args_without_settings_at(settings_at),
             [own, &["--", "--", "hello"]].concat()
         );
-        assert_eq!(started.capabilities(), Some("events,typing"));
+        assert_eq!(started.capabilities(), Some("events,typing,start-note"));
         assert_eq!(started.shown_before, "");
     }
 }
@@ -302,7 +313,7 @@ fn the_setting_chooses_the_entries_and_the_capability_names() {
                 before_calls,
                 "{env_file:?} {location}"
             );
-            assert_eq!(started.capabilities(), Some("events,typing"));
+            assert_eq!(started.capabilities(), Some("events,typing,start-note"));
             assert!(started.takes_deliveries, "{env_file:?} {location}");
             assert_eq!(started.shown_before, "");
         }
@@ -360,7 +371,10 @@ fn further_commands_get_their_entries_and_the_session_the_capability() {
                     "{hook_set} {location} {event}"
                 );
             }
-            assert_eq!(started.capabilities(), Some("events,pr-commands,typing"));
+            assert_eq!(
+                started.capabilities(),
+                Some("events,pr-commands,typing,start-note")
+            );
             assert_eq!(started.shown_before, "");
         }
     }
@@ -378,7 +392,7 @@ fn further_commands_of_another_form_are_left_out_behind_one_line() {
         assert_eq!(events(&settings), EVENTS, "{location}");
         assert!(hook_command(&settings).contains("event 'api' "));
         assert_eq!(bash_entries(&settings, "PostToolUse").len(), 1);
-        assert_eq!(started.capabilities(), Some("events,typing"));
+        assert_eq!(started.capabilities(), Some("events,typing,start-note"));
         let reason = started.reason_after(NO_PR_COMMANDS);
         assert!(reason.starts_with("SESSION_BOARD_PR_COMMANDS "), "{reason}");
         assert!(reason.contains("Bash(<command> *)"), "{reason}");
@@ -409,7 +423,7 @@ fn without_an_environment_file_the_hook_set_is_whole() {
     let started = launch(&sandbox, &["--host"], unchanged);
 
     assert_eq!(events(&started.settings_at(0)), EVENTS);
-    assert_eq!(started.capabilities(), Some("events,typing"));
+    assert_eq!(started.capabilities(), Some("events,typing,start-note"));
 }
 
 #[test]
@@ -503,7 +517,7 @@ fn the_users_settings_file_is_found_from_the_directory_of_the_session() {
             started.args_without_settings_at(settings_at),
             [own, &["--continue", "--", "hello"]].concat()
         );
-        assert_eq!(started.capabilities(), Some("events,typing"));
+        assert_eq!(started.capabilities(), Some("events,typing,start-note"));
     }
 }
 
@@ -557,7 +571,7 @@ fn capability_names_in_the_launchers_environment_do_not_reach_the_program() {
         ("none", &["hello"][..], None),
         ("unknown", &["hello"], None),
         ("whole", &["--settings", "{"], None),
-        ("whole", &["hello"], Some("events,typing")),
+        ("whole", &["hello"], Some("events,typing,start-note")),
     ] {
         for location in ["--host", "--cage"] {
             let sandbox = with_hook_set(hook_set);
@@ -654,6 +668,7 @@ fn a_hook_ends_quietly_and_successfully_without_its_binary_and_with_one_that_doe
 
         checkout.remove_binary();
         assert_quiet_success(&run_hook(command, scratch.path()));
+        assert_quiet_success(&run_hook(start_note_command(&settings), scratch.path()));
         checkout.add_binary_that_refuses(&called);
         assert_quiet_success(&run_hook(command, scratch.path()));
 
@@ -676,6 +691,17 @@ fn a_hook_ends_quietly_and_successfully_without_its_binary_and_with_one_that_doe
         assert_eq!(
             fs::read_to_string(&called).expect("the binary was called"),
             format!("event api\n{}\n", board.join("\n")),
+            "{location}"
+        );
+
+        fs::remove_file(&called).expect("the record is removed");
+        let start_note = run_hook(start_note_command(&settings), scratch.path());
+        assert_eq!(start_note.status.code(), Some(0), "{start_note:?}");
+        assert_eq!(start_note.stdout, b"to stdout\n");
+        assert!(start_note.stderr.is_empty(), "{start_note:?}");
+        assert_eq!(
+            fs::read_to_string(&called).expect("the binary was called"),
+            format!("start-note\n{}\n", board.join("\n")),
             "{location}"
         );
     }
