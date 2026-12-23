@@ -7,15 +7,14 @@
    plain text, never markup. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports)
-    module.exports = factory(require("./item-rules.js"));
-  else root.InitiativeSection = factory(root.ItemRules);
-})(this, function (ItemRules) {
+    module.exports = factory(require("./item-rules.js"), require("./views.js"));
+  else root.InitiativeSection = factory(root.ItemRules, root.Views);
+})(this, function (ItemRules, Views) {
   "use strict";
 
   /* The fold key of the section itself. A phase's and the completed group's are their rows' keys. */
   var SECTION = "section";
   var COMPLETED = "completed";
-  var REMEMBERED_SLUGS = 50;
 
   var SIGNS = {
     done: "✓",
@@ -327,63 +326,8 @@
     };
   }
 
-  /* What was chosen against the default, else the default. */
-  function isOpen(chosen, fold, defaultOpen) {
-    return typeof chosen[fold] === "boolean" ? chosen[fold] : defaultOpen;
-  }
-
   function sectionOpen(chosen) {
-    return isOpen(chosen, SECTION, false);
-  }
-
-  function isFolds(value) {
-    return (
-      isRecord(value) &&
-      Object.keys(value).every(function (fold) {
-        return typeof value[fold] === "boolean";
-      })
-    );
-  }
-
-  /* The memory of folds is a list of `[slug, chosen]`, the slug used last at its end. */
-  function readFolds(stored) {
-    var value;
-    try {
-      value = JSON.parse(stored);
-    } catch (error) {
-      return [];
-    }
-    var known =
-      Array.isArray(value) &&
-      value.every(function (entry) {
-        return Array.isArray(entry) && isText(entry[0]) && isFolds(entry[1]);
-      });
-    return known ? value.slice(-REMEMBERED_SLUGS) : [];
-  }
-
-  function foldsText(memory) {
-    return JSON.stringify(memory);
-  }
-
-  function chosenFolds(memory, slug) {
-    var entry = memory.find(function (candidate) {
-      return candidate[0] === slug;
-    });
-    return entry ? entry[1] : {};
-  }
-
-  /* The memory after the user folded or unfolded `fold`: only what differs from the default is
-     kept, for the slugs used last. */
-  function toggled(memory, slug, fold, defaultOpen) {
-    var chosen = Object.assign({}, chosenFolds(memory, slug));
-    var open = !isOpen(chosen, fold, defaultOpen);
-    if (open === defaultOpen) delete chosen[fold];
-    else chosen[fold] = open;
-    var others = memory.filter(function (entry) {
-      return entry[0] !== slug;
-    });
-    if (Object.keys(chosen).length) others.push([slug, chosen]);
-    return others.slice(-REMEMBERED_SLUGS);
+    return Views.folds(chosen).open(SECTION, false);
   }
 
   function taskRows(phaseKey, tasks) {
@@ -417,6 +361,7 @@
         : [{ key: "note", kind: "note", text: "No phases in the plan" }];
     }
 
+    var folds = Views.folds(chosen);
     var keyPart = keyParts();
     var keys = new Map(
       plan.phases.map(function (phase) {
@@ -433,7 +378,7 @@
       var tasks = phase.tasks || [];
       var foldable = tasks.length > 0;
       var defaultOpen = phase === first;
-      var open = foldable && isOpen(chosen, key, defaultOpen);
+      var open = foldable && folds.open(key, defaultOpen);
       var pr = pullRequest(phase, items);
       var row = {
         key: key,
@@ -455,7 +400,7 @@
     var grouped = groups(plan);
     var result = grouped.open.flatMap(phaseRows);
     if (!grouped.completed.length) return result;
-    var open = isOpen(chosen, COMPLETED, false);
+    var open = folds.open(COMPLETED, false);
     result.push({
       key: COMPLETED,
       kind: "completed",
@@ -479,10 +424,10 @@
     taskMark: taskMark,
     prItem: prItem,
     sectionOpen: sectionOpen,
-    readFolds: readFolds,
-    foldsText: foldsText,
-    chosenFolds: chosenFolds,
-    toggled: toggled,
+    readFolds: Views.readFolds,
+    foldsText: Views.foldsText,
+    chosenFolds: Views.chosenFolds,
+    toggled: Views.toggled,
     rows: rows,
   };
 });

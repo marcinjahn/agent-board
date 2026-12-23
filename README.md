@@ -76,8 +76,10 @@ This repository is the `board` skill, and also the server and the tools that bui
   runs against the vendored xterm.js itself; `terminal-size.test.js`, `page-layout.test.js`,
   `session-follow.test.js`, `session-starting.test.js`, `item-rules.test.js`,
   `session-state.test.js`, `mirrored-items.test.js`, `notification-rules.test.js`,
-  `list-update.test.js`, `image-attach.test.js` and `initiative-section.test.js` test the eleven other
-  scripts; the screens `image-attach.test.js` reads are in `tests/page/fixtures/`).
+  `list-update.test.js`, `image-attach.test.js`, `initiative-section.test.js` and `views.test.js`
+  test the twelve other scripts; `view-contract.test.js` runs every view module of `views/` through
+  the same checks; the screens `image-attach.test.js` reads and the samples of the view modules are
+  in `tests/page/fixtures/`).
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -1915,7 +1917,7 @@ with it. Go back to the previous Rust release instead.
 
 ```sh
 cargo nextest run --workspace
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/mirrored-items.test.js tests/page/notification-rules.test.js tests/page/list-update.test.js tests/page/image-attach.test.js tests/page/initiative-section.test.js
+node --test tests/page/*.test.js
 ```
 
 Every Rust test runs its own server on a free port with a temporary state directory and home, so none
@@ -1928,8 +1930,9 @@ its layout rules, its rule for following a moved session, its rule for a startin
 on items (command blocks, what the copy controls copy, the search and the finished pull requests), its
 rule for the shown state, its rules for dialogs open in a terminal, its rules for browser
 notifications, its rules for updating its lists in place, its rules for giving a session an image
-(against screens of Claude Code kept in `tests/page/fixtures/`) and its rules for the initiative
-section, with no server and no browser; they need Node and nothing installed.
+(against screens of Claude Code kept in `tests/page/fixtures/`), its rules for the initiative
+section and its rules for custom views, with no server and no browser; they need Node and nothing
+installed.
 
 ## Security
 

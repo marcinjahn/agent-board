@@ -20,10 +20,6 @@ const {
   taskMark,
   prItem,
   sectionOpen,
-  readFolds,
-  foldsText,
-  chosenFolds,
-  toggled,
   rows,
 } = section;
 
@@ -428,48 +424,9 @@ test("keys stay apart for repeated ids and ids with separators", () => {
   ]);
 });
 
-test("folds are closed by default, and only what differs is remembered", () => {
+test("the section is folded until the user opens it", () => {
   assert.strictEqual(sectionOpen({}), false);
-  const opened = toggled([], "slug", SECTION, false);
-  assert.strictEqual(sectionOpen(chosenFolds(opened, "slug")), true);
-  assert.deepStrictEqual(chosenFolds(opened, "other"), {});
-  assert.deepStrictEqual(toggled(opened, "slug", SECTION, false), []);
-
-  const folded = toggled([], "slug", "phase/1", true);
-  assert.deepStrictEqual(chosenFolds(folded, "slug"), { "phase/1": false });
-  assert.deepStrictEqual(toggled(folded, "slug", "phase/1", true), []);
-});
-
-test("the 50 slugs used last are remembered", () => {
-  let memory = [];
-  for (let n = 1; n <= 50; n++) {
-    memory = toggled(memory, `s${n}`, SECTION, false);
-  }
-  memory = toggled(memory, "s1", "completed", false);
-  memory = toggled(memory, "s51", SECTION, false);
-  assert.strictEqual(memory.length, 50);
-  assert.deepStrictEqual(chosenFolds(memory, "s2"), {});
-  assert.deepStrictEqual(chosenFolds(memory, "s1"), {
-    section: true,
-    completed: true,
-  });
-  assert.deepStrictEqual(readFolds(foldsText(memory)), memory);
-});
-
-test("a stored value of an unknown shape is as none", () => {
-  for (const stored of [
-    null,
-    "",
-    "{",
-    '"text"',
-    "{}",
-    "[1]",
-    '[["slug"]]',
-    '[["slug",{"section":"yes"}]]',
-    '[[1,{"section":true}]]',
-  ]) {
-    assert.deepStrictEqual(readFolds(stored), [], String(stored));
-  }
+  assert.strictEqual(sectionOpen({ [SECTION]: true }), true);
 });
 
 test("a phase that completes while it was unfolded", () => {

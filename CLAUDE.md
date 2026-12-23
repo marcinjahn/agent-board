@@ -139,7 +139,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/mirrored-items.test.js tests/page/notification-rules.test.js tests/page/list-update.test.js tests/page/image-attach.test.js tests/page/initiative-section.test.js
+node --test tests/page/*.test.js
 ```
 
 `cargo test --doc` is separate because nextest does not run doc tests. `cargo-nextest` and
@@ -159,7 +159,8 @@ package, no `npm install`); CI runs it in the `page` job.
 - `board.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
   you meant to change.
 - `crates/board-server/src/assets.rs` embeds each asset by name (`#[include = ...]`); a new asset
-  needs its own line there. Debug builds read the files from disk, release builds embed them.
+  needs its own line there, a view module in `views/` none. Debug builds read the files from disk,
+  release builds embed them.
 - `terminal-queue.js` is the page's ordered queue of the terminal WebSocket's frames. The page loads
   it before its own script, and the server sends it with `no-store` through `fixed_page`. It is a
   top-level file because `vendor/` holds only unmodified third-party files. Anything that reacts to
@@ -299,11 +300,23 @@ package, no `npm install`); CI runs it in the `page` job.
 - `initiative-section.js` (global `InitiativeSection`) holds the rules of the initiative section:
   which shapes of a session's `initiative` and of its plan the page knows, the section's line, the
   grouping, counting (the server's rule) and marks of phases and tasks, the `pr` item of a phase,
-  the folds and what of them is remembered, and the flat list of rows below the line. It uses
-  `ItemRules`, so it is loaded after `item-rules.js`, and the server sends it at
+  which of its parts are unfolded, and the flat list of rows below the line. It uses `ItemRules`
+  and `Views`, so it is loaded after `item-rules.js` and `views.js`, and the server sends it at
   `/initiative-section.js` with `no-store` through `fixed_page`. The plan's texts come from files,
   so they are inserted as text. A plan's pull request address may be `http`, which `safeUrl`
   refuses, so the row carries its own `href`.
+- `views.js` (global `Views`) holds the page's rules for custom views, the blocks of the Decisions
+  view that only some sessions have: the registry of view modules, which of them a session draws
+  (`compose()`), the mark of a view's row (`rowMark()`) and the memory of folds. The page loads it
+  before every script that uses it, and the server sends it at `/views.js` with `no-store` through
+  `fixed_page`.
+- A view module is `views/<name>.js`. It registers itself with `Views` when its `<script>` line in
+  `board.html` loads it and exports its declaration to Node; it takes other page scripts as factory
+  arguments and touches no global and no DOM of the page. The server serves every `.js` file that
+  lies in `views/` at `/views/<name>.js`, so a new module needs no line there.
+  `tests/page/view-contract.test.js` runs each one against its sample,
+  `tests/page/fixtures/views/<name>.json`: `session`, `detail` where the module has one, and
+  `smallest`, the smallest session.
 - The lists are never emptied and filled while they stay on screen: `wantedParts()` says which
   sections and rows there are to be, and `updateLists()` alone, by key (`updateChildren()`), puts
   them on the page and takes them off. A row whose key and mark stay keeps its element; its number,

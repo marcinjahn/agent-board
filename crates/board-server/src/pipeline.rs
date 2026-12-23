@@ -157,6 +157,7 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             }
             "/list-update.js" => return fixed_page(assets::LIST_UPDATE, JAVASCRIPT),
             "/image-attach.js" => return fixed_page(assets::IMAGE_ATTACH, JAVASCRIPT),
+            "/views.js" => return fixed_page(assets::VIEWS, JAVASCRIPT),
             "/initiative-section.js" => {
                 return fixed_page(assets::INITIATIVE_SECTION, JAVASCRIPT);
             }
@@ -174,7 +175,11 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
                     &json!({"service": "session-board"}),
                 ));
             }
-            _ => {}
+            _ => {
+                if let Some(module) = path.strip_prefix("/views/").and_then(assets::view_module) {
+                    return Ok(page(JAVASCRIPT, module.into_owned()));
+                }
+            }
         }
     }
     let route = Route::parse(method, path).ok_or_else(|| unknown_path(parts))?;
@@ -212,12 +217,17 @@ fn qr_code(app: &AppState, input: &Fields) -> Result<Reply, Error> {
 }
 
 fn fixed_page(name: &'static str, content_type: &'static str) -> Result<Reply, Error> {
-    Ok(Reply {
+    Ok(page(content_type, assets::get(name)?.data.into_owned()))
+}
+
+/// A file that is fetched again every time.
+fn page(content_type: &'static str, body: Vec<u8>) -> Reply {
+    Reply {
         status: StatusCode::OK,
         content_type,
-        body: assets::get(name)?.data.into_owned(),
+        body,
         etag: None,
-    })
+    }
 }
 
 /// A vendored file. It is never replaced without a new build, but a device keeps no copy it has not
