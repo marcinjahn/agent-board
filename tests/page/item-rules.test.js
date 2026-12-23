@@ -673,6 +673,19 @@ test("there is nothing to say without an answer", () => {
   }
 });
 
+test("an item opened again asks anew once the answer it was closed with is gone", () => {
+  for (const item of [answered, ticked]) {
+    const closed = { status: "done", pending: undefined, typed: "delivered" };
+    assert.strictEqual(
+      answerDelivery(item(closed), TYPING).text,
+      "Delivered.",
+    );
+    const reopened = item({ user: undefined, pending: undefined, note: "no" });
+    assert.strictEqual(handedBack(reopened), false);
+    assert.strictEqual(answerDelivery(reopened, TYPING), null);
+  }
+});
+
 test("a decision is closed only where the server knows how", () => {
   const open = { id: "d", kind: "decision", status: "open" };
   assert.strictEqual(offersClose(open, null, true), true);

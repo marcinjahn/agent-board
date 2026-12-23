@@ -89,6 +89,29 @@ async fn closing_an_item_stamps_it_and_reopening_clears_the_stamp() {
 }
 
 #[tokio::test]
+async fn only_an_item_opened_again_loses_what_the_user_handed_back() {
+    let tick = json!({"done": true, "seq": 4});
+    for (status, change, kept) in [
+        ("done", json!({"status": "open", "note": "not yet"}), false),
+        ("dropped", json!({"status": "open"}), false),
+        ("open", json!({"status": "open", "note": "not yet"}), true),
+        ("open", json!({"note": "not yet"}), true),
+        ("done", json!({"note": "all good"}), true),
+        ("open", json!({"status": "done"}), true),
+    ] {
+        let board = harness_with(&json!({
+            "i": {"kind": "action", "status": status, "title": "Log in", "user": tick},
+        }));
+        let reply = board.patch("/api/sessions/s/items/i", &change).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        let expected = kept.then_some(&tick);
+        assert_eq!(reply.json().get("user"), expected, "{status} {change}");
+        let stored = board.read_board("s");
+        assert_eq!(stored["items"]["i"].get("user"), expected);
+    }
+}
+
+#[tokio::test]
 async fn an_item_on_a_session_without_a_board_is_a_404() {
     let board = Harness::new();
     let reply = board.patch("/api/sessions/none/items/i", &json!({})).await;

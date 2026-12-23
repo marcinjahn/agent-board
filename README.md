@@ -453,7 +453,8 @@ message, as if you had sent it from the message box. An answer to a decision, yo
 and an agent's "done" on an action arrive as `Board: ...` with a short `[[board:...]]` mark at the
 end. The session needs no watcher for them, and no reminder is sent about them. When the prompt
 with the mark reaches Claude Code, the item closes by itself, however late that is. A session that
-finds an action not done opens it again with a note.
+finds an action not done opens it again with a note: the tick is gone, and ticking it again sends a
+new message.
 
 Everything else keeps the watcher and the reminders: sessions launched before the board could type
 answers, sessions without the hook set, items under a session whose session host is older, and

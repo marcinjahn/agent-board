@@ -43,6 +43,10 @@ pub(crate) fn patch(
         item.set("resolvedAt", stamp.as_str());
     } else if item.is_open() {
         item.remove("resolvedAt");
+        if !was_open {
+            // The hand-back was dealt with when the item closed. Open again, it asks anew.
+            item.remove("user");
+        }
     }
     item.set_updated_at(&stamp);
     let held_now = item.held_input(item_id.as_str())?;

@@ -942,6 +942,44 @@ async fn a_reported_mark_confirms_its_input_and_closes_the_item() {
 }
 
 #[tokio::test]
+async fn an_action_the_session_opens_again_shows_no_tick_and_one_tick_is_typed_anew() {
+    let desk = Desk::new();
+    let host = desk.host("work", Manner::Takes);
+    let items = json!({"todo": action("Log in")});
+    desk.board.write_board("s", &linked("work", &items));
+    let _live = desk.live("s");
+    desk.hand_back("s", "todo", &json!({"done": true})).await;
+    host.until_typed(&["Board: I have done \"Log in\". [[board:s-11]]"])
+        .await;
+    desk.prompt("s", "work", &["[[board:s-11]]"]).await;
+    assert_eq!(desk.shown("s", "todo").await["typed"], "delivered");
+
+    let change = json!({"status": "open", "note": "not logged in yet"});
+    let reply = desk
+        .board
+        .patch("/api/sessions/s/items/todo", &change)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+
+    let shown = desk.shown("s", "todo").await;
+    assert_eq!(shown["status"], "open");
+    assert_eq!(shown["note"], "not logged in yet");
+    for gone in ["user", "typed", "pending", "resolvedAt"] {
+        assert!(shown.get(gone).is_none(), "{gone}");
+    }
+
+    desk.hand_back("s", "todo", &json!({"done": true})).await;
+    until("typed again", || host.typed().len() == 2).await;
+    let seq = desk.shown("s", "todo").await["user"]["seq"].clone();
+    let mark = format!("[[board:s-{seq}]]");
+    assert!(host.typed()[1].ends_with(&mark));
+    desk.prompt("s", "work", &[&mark]).await;
+    let shown = desk.shown("s", "todo").await;
+    assert_eq!(shown["status"], "done");
+    assert_eq!(shown["typed"], "delivered");
+}
+
+#[tokio::test]
 async fn a_late_mark_confirms_an_input_that_stood_as_unconfirmed_or_failed() {
     for (typed, stood) in [("sent", "unconfirmed"), ("failed", "failed")] {
         let desk = Desk::new();
