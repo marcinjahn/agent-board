@@ -274,7 +274,7 @@ impl<'a> HookedSession<'a> {
     pub fn register(&self) {
         let registration = self.registration(hook_sample("SessionStart--startup"));
         self.order(Runner::Program, vec![registration]);
-        wait_until(|| self.has_lifeline(), PATIENCE, "the session's lifeline");
+        self.wait_for_lifeline();
     }
 
     fn registration(&self, input: Value) -> Hook {
@@ -293,6 +293,13 @@ impl<'a> HookedSession<'a> {
     /// Fires the start of the session, which links it, and waits for its lifeline to hold.
     pub fn start(&self) {
         self.fire(hook_sample("SessionStart--startup"));
+        self.wait_for_lifeline();
+    }
+
+    /// Waits until the lifeline of the session holds. A hook that links the session starts it and
+    /// does not wait for it, and until then the server takes the session for one that is not
+    /// running.
+    pub fn wait_for_lifeline(&self) {
         wait_until(|| self.has_lifeline(), PATIENCE, "the session's lifeline");
     }
 

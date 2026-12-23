@@ -180,6 +180,7 @@ mod a_hub_that_uses_the_verbs {
         );
 
         session.fire_with_register(hook_sample("SessionStart--clear"));
+        session.wait_for_lifeline();
 
         assert!(
             wait_until(REPORT_TIMEOUT, || {
