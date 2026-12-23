@@ -25,8 +25,9 @@ program's one `--settings`.
 
 - `board-core`: `session_event.rs` is the event as posted, which only ever gains fields;
   `derived_state.rs` holds the rules that turn a session's events into the derived state and "now",
-  `pull_request.rs` the address of a pull request, and `automatic_pr.rs` the `pr` items the server
-  makes from events, all without I/O.
+  `pull_request.rs` the address of a pull request, `automatic_pr.rs` the `pr` items the server
+  makes from events, and `delivery_mark.rs` the mark a submitted prompt is searched for, all without
+  I/O.
 - `board-cli`: `hook_set.rs` (the entries and the setting `SESSION_BOARD_HOOK_SET`),
   `claude_settings.rs` (merging with the user's `--settings`), `env_file.rs` (the board's environment
   file), `pr_commands.rs` (the setting `SESSION_BOARD_PR_COMMANDS`),
@@ -42,8 +43,9 @@ program's one `--settings`.
 
 Only reduced events leave the session: of the free text in a hook's input, `hook_event.rs` takes the
 description of a `Bash` or `Agent` call and the subject of a created task, each as one short line,
-and of a `Bash` call's command and output only the address of a pull request it opened or found
-open. Never add a prompt, a command, other tool input, other tool output or an answer. The
+of a `Bash` call's command and output only the address of a pull request it opened or found open,
+and of a submitted prompt only its delivery marks. Never add a prompt, a command, other tool input,
+other tool output or an answer. The
 description and the subject are not stored or logged, and the event log never holds the address.
 
 Lock order: the lock of the activities (`activity.rs`) is never held across an await and never takes

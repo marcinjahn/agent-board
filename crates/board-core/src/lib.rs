@@ -5,6 +5,7 @@ pub mod board;
 pub mod commands;
 pub mod config;
 pub mod delivery;
+pub mod delivery_mark;
 pub mod deploy;
 pub mod derived_state;
 pub mod events;

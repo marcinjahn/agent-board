@@ -387,3 +387,46 @@ fn collect_strings<'a>(value: &'a Value, strings: &mut Vec<&'a str>) {
         _ => {}
     }
 }
+
+#[test]
+fn of_a_submitted_prompt_only_its_delivery_marks_are_sent() {
+    let first = "[[board:7d1f2c3e-4]]";
+    let second = "[[board:7d1f2c3e-5]]";
+    for (prompt, marks) in [
+        (
+            format!("Board: my answer to \"A private title\": a private answer {first}"),
+            vec![first],
+        ),
+        (
+            format!("a private draft Board: I have done \"A private title\". {first}"),
+            vec![first],
+        ),
+        (
+            format!("A private answer {first}A private answer\nof two lines\n{second}"),
+            vec![first, second],
+        ),
+        ("A private prompt without a mark".to_owned(), vec![]),
+        (
+            "A private [[board:7d1f2c3e-4 and [[board:a private one]]".to_owned(),
+            vec![],
+        ),
+    ] {
+        let input = json!({
+            "session_id": "7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": prompt,
+        });
+
+        let sent = reduced(&input, None);
+
+        assert_eq!(
+            sent,
+            SessionEvent {
+                report: Some(false),
+                marks: marks.into_iter().map(str::to_owned).collect(),
+                ..event("UserPromptSubmit")
+            },
+            "{prompt}"
+        );
+    }
+}

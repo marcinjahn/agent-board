@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::pull_request::PullRequest;
-use crate::time;
+use crate::{delivery_mark, time};
 
 /// The longest [`Line`], in characters.
 pub const LINE_MAX_CHARS: usize = 200;
@@ -153,6 +153,13 @@ pub struct SessionEvent {
         skip_serializing_if = "Option::is_none"
     )]
     pub pull_request: Option<PullRequest>,
+    /// The delivery marks in a submitted prompt.
+    #[serde(
+        default,
+        deserialize_with = "delivery_mark::deserialize_marks",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub marks: Vec<String>,
 }
 
 impl SessionEvent {
@@ -171,6 +178,7 @@ impl SessionEvent {
             description: None,
             subject: None,
             pull_request: None,
+            marks: Vec::new(),
         }
     }
 

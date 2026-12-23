@@ -1,10 +1,12 @@
 //! Reducing the JSON a hook receives on stdin to the session event posted to the server, which
 //! holds nothing private: of the free text in an input only what a tool call says it is for and
-//! the subject of a created task are taken, each as one short line, and of a command and its
-//! output only the address of a pull request it opened or found open.
+//! the subject of a created task are taken, each as one short line, of a command and its output
+//! only the address of a pull request it opened or found open, and of a submitted prompt only
+//! the delivery marks in it.
 
 use std::io::Read;
 
+use board_core::delivery_mark;
 use board_core::session_event::{HookEvent, Line, SessionEvent};
 use jiff::Timestamp;
 use serde_json::{Map, Value};
@@ -85,8 +87,9 @@ fn reduce(
             event.pull_request = pull_request_call::of_a_failed_call(fields, further_command);
         }
         Some(HookEvent::UserPromptSubmit) => {
-            event.report =
-                Some(text("prompt").is_some_and(|prompt| prompt.starts_with(TASK_REPORT_PREFIX)));
+            let prompt = text("prompt").unwrap_or_default();
+            event.report = Some(prompt.starts_with(TASK_REPORT_PREFIX));
+            event.marks = delivery_mark::find(prompt);
         }
         Some(HookEvent::Stop) => {
             event.background_running = Some(has_running_task(fields.get("background_tasks")));
