@@ -61,6 +61,16 @@ class FixtureTest(board_support.BoardTestCase):
         self.assertIn(f"/{board_support.DEPLOY_OWNER}/", board_support.pull_url())
         self.assertEqual(self.request_deploy(board_support.pull_url())[0], 503)
 
+    def test_rows_made_by_the_verbs_are_on_the_board(self):
+        self.session("hub", title="deploy hub")
+        self.sb_ok("deployment", "hub", "hub")
+        url = board_support.pull_url("shop", 42, "example-org")
+        row = self.sb_ok("deployment", "add", "hub", url).strip()
+        self.sb_ok("deployment", "state", "hub", row, "deploying")
+        items = {item["id"]: item for item in self.show("hub")["items"]}
+        self.assertEqual(items["deploy-shop-42"]["deployState"], "deploying")
+        self.assertIn(row, self.board_file("hub").read_text())
+
     def test_a_free_port_can_be_bound(self):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", board_support.free_port()))
@@ -148,7 +158,7 @@ fn the_fixture_runs_a_real_board_for_the_tests_that_load_it() {
     );
     assert_eq!(
         run.ports.len(),
-        5,
+        6,
         "every test printed its port: {:?}",
         run.output
     );
