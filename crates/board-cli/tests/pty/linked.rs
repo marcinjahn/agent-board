@@ -19,8 +19,9 @@ pub const LAUNCH_SIZE: Size = Size { cols: 80, rows: 24 };
 const BEHAVIOUR: &str = "stand-in-program";
 /// What `claude` does in a launched session: it reports the session as Claude Code's hook does,
 /// given the session id and the binary to report with, and then becomes the program of the test
-/// with the rest of its arguments.
+/// with the rest of its arguments. A launch with the hook set puts its settings first.
 const REPORTING_CLAUDE: &str = "#!/bin/sh\n\
+    [ \"$1\" = --settings ] && shift 2\n\
     sid=$1\n\
     binary=$2\n\
     shift 2\n\

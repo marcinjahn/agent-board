@@ -30,10 +30,12 @@ use crate::moves::Moves;
 use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
 use crate::presence::Listeners;
+use crate::prompt_turns::PromptTurns;
 use crate::routes::Id;
 use crate::start::StartTimings;
 use crate::starting::StartingSessions;
 use crate::titles::Titles;
+use crate::typed_delivery::TypedDeliveries;
 
 pub(crate) struct AppState {
     pub config: Config,
@@ -52,6 +54,8 @@ pub(crate) struct AppState {
     /// The relays of the pages' terminals, each counted from its upgrade request until it has
     /// closed its page.
     pub page_relays: TaskTracker,
+    pub prompt_turns: PromptTurns,
+    pub typed_deliveries: TypedDeliveries,
     /// The starts that succeeded, from which the starting sessions are worked out.
     pub starting: StartingSessions,
     /// Told whenever an automatic PR item was made. It keeps the news for one who is not waiting
@@ -99,6 +103,8 @@ impl AppState {
             start_timings: StartTimings::default(),
             starts: tokio::sync::Mutex::new(()),
             page_relays: TaskTracker::new(),
+            prompt_turns: PromptTurns::default(),
+            typed_deliveries: TypedDeliveries::default(),
             starting: StartingSessions::default(),
             automatic_pr_listed: Notify::new(),
             images: Arc::new(ImagesDirectory::new(&config.state_dir)),

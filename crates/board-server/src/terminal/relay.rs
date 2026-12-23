@@ -28,9 +28,10 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
 use super::frames::{PageFrame, ServerFrame};
-use super::outbox::{Outbox, SizeRequest};
+use super::outbox::{HostStep, Outbox, SizeRequest, TurnRequest};
 use super::queue::{Outgoing, PAGE_QUEUE_BYTES, PageQueue, Pushed};
 use crate::pipeline::remote_text;
+use crate::prompt_turns::PagePrompt;
 use crate::starting::HostIdentity;
 use crate::state::AppState;
 
@@ -113,6 +114,9 @@ struct Relay {
     shutdown: CancellationToken,
     target: Arc<Target>,
     queue: PageQueue,
+    /// Outlives the connections to the session host, so that a page that holds the prompt still
+    /// does after the session is joined again.
+    prompt: Arc<PagePrompt>,
     events: TerminalEvents,
     settings: Settings,
 }
@@ -128,6 +132,7 @@ impl Relay {
         let target = Arc::new(target);
         Self {
             shutdown: app.shutdown.clone(),
+            prompt: Arc::new(app.prompt_turns.page(&target.name)),
             events: TerminalEvents::new(
                 app,
                 &target,
@@ -160,6 +165,7 @@ impl Relay {
             host,
             Arc::clone(&self.target),
             self.queue.clone(),
+            Arc::clone(&self.prompt),
             self.settings,
         ));
         let silence = tokio::time::sleep(self.settings.page_silence_limit);
@@ -209,6 +215,7 @@ impl Relay {
                         host.join_again(look_again(
                             Arc::clone(&self.target),
                             self.queue.clone(),
+                            Arc::clone(&self.prompt),
                             self.settings,
                         ));
                     }
@@ -241,7 +248,7 @@ impl Relay {
                     self.events.key_input(Instant::now());
                 }
                 PageRequest::Message(text) => self.events.message(text),
-                PageRequest::Input(_) | PageRequest::Fit(_) | PageRequest::Release => {}
+                PageRequest::Input(_) | PageRequest::Size(_) | PageRequest::Turn(_) => {}
             }
         }
         host.pass_on(request);
@@ -264,13 +271,19 @@ enum Host {
     /// Joining, on the connection the relay started with or on a new one.
     Joining {
         joining: Pin<Box<dyn Future<Output = Option<Joined>> + Send>>,
-        /// The latest size request the page sent since the last connection, passed on right
-        /// after the join.
-        held: Option<SizeRequest>,
+        held: Held,
     },
     Joined(Joined),
     /// The session ended, or its session host could not be found again.
     Ended,
+}
+
+/// The latest requests of the page that no session host connection took yet, passed on right after
+/// the join.
+#[derive(Debug, Default)]
+struct Held {
+    size: Option<SizeRequest>,
+    turn: Option<TurnRequest>,
 }
 
 /// What became of the connection to the session host.
@@ -285,17 +298,18 @@ impl Host {
     fn joining(joining: impl Future<Output = Option<Joined>> + Send + 'static) -> Self {
         Self::Joining {
             joining: Box::pin(joining),
-            held: None,
+            held: Held::default(),
         }
     }
 
-    /// Replaces the connection that departed with `joining`. A size request that still waited
-    /// for it is held for the new one; input and messages that waited are dropped.
+    /// Replaces the connection that departed with `joining`. The latest requests about the size
+    /// and the prompt that still waited for it are held for the new one; input and messages that
+    /// waited are dropped.
     fn join_again(&mut self, joining: impl Future<Output = Option<Joined>> + Send + 'static) {
         let held = match std::mem::replace(self, Self::Ended) {
             Self::Joining { held, .. } => held,
-            Self::Joined(joined) => joined.writer.take_size(),
-            Self::Ended => None,
+            Self::Joined(joined) => joined.writer.take_held(),
+            Self::Ended => Held::default(),
         };
         *self = Self::Joining {
             joining: Box::pin(joining),
@@ -309,12 +323,13 @@ impl Host {
             Self::Joined(joined) => joined.writer.pass_on(request),
             // Input and messages the page sends while the relay joins again are dropped: they
             // were sent without the session's current screen in sight. The latest size request
-            // is held: it still says what size the page's terminal fits.
-            Self::Joining { held, .. } => {
-                if let Some(size) = request.size() {
-                    *held = Some(size);
-                }
-            }
+            // is held: it still says what size the page's terminal fits. So is the latest about
+            // the prompt, for the input that follows the join.
+            Self::Joining { held, .. } => match request {
+                PageRequest::Size(request) => held.size = Some(request),
+                PageRequest::Turn(request) => held.turn = Some(request),
+                PageRequest::Input(_) | PageRequest::Message(_) => {}
+            },
             Self::Ended => {}
         }
     }
@@ -346,9 +361,7 @@ impl Host {
         match self {
             Self::Joining { joining, held } => {
                 if let Some(joined) = joining.await {
-                    if let Some(size) = held.take() {
-                        joined.writer.push_size(size);
-                    }
+                    joined.writer.push_held(std::mem::take(held));
                     *self = Self::Joined(joined);
                     Change::Joined
                 } else {
@@ -414,10 +427,10 @@ struct PendingState {
 }
 
 impl HostWriter {
-    fn spawn(writer: OwnedWriteHalf) -> Self {
+    fn spawn(writer: OwnedWriteHalf, prompt: Arc<PagePrompt>) -> Self {
         let pending = Arc::new(Pending::default());
         Self {
-            task: tokio::spawn(write_host(writer, Arc::clone(&pending))),
+            task: tokio::spawn(write_host(writer, Arc::clone(&pending), prompt)),
             pending,
         }
     }
@@ -435,20 +448,31 @@ impl HostWriter {
                 }
             }
             PageRequest::Message(text) => state.outbox.push_message(text),
-            PageRequest::Fit(size) => state.outbox.push_size(SizeRequest::Take(size)),
-            PageRequest::Release => state.outbox.push_size(SizeRequest::Release),
+            PageRequest::Size(request) => state.outbox.push_size(request),
+            PageRequest::Turn(request) => state.outbox.push_turn(request),
         }
         drop(state);
         self.pending.wake.notify_one();
     }
 
-    fn push_size(&self, request: SizeRequest) {
-        self.pending.state().outbox.push_size(request);
+    fn push_held(&self, Held { size, turn }: Held) {
+        let mut state = self.pending.state();
+        if let Some(request) = size {
+            state.outbox.push_size(request);
+        }
+        if let Some(request) = turn {
+            state.outbox.push_turn(request);
+        }
+        drop(state);
         self.pending.wake.notify_one();
     }
 
-    fn take_size(&self) -> Option<SizeRequest> {
-        self.pending.state().outbox.take_size()
+    fn take_held(&self) -> Held {
+        let mut state = self.pending.state();
+        Held {
+            size: state.outbox.take_size(),
+            turn: state.outbox.last_turn(),
+        }
     }
 
     fn is_full(&self) -> bool {
@@ -478,20 +502,35 @@ impl Pending {
 }
 
 /// Writes what waits in the outbox to the session host, one message at a time, until it is
-/// closing and empty or the connection fails, which the reader notices.
-async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>) {
+/// closing and empty or the connection fails, which the reader notices. Where the page asks to
+/// hold the prompt, what it sent after that waits until it does.
+async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>, prompt: Arc<PagePrompt>) {
     loop {
+        // The request stays in the outbox while the turn is waited for, so that it is not lost
+        // with the connection.
+        let holds_next = pending.state().outbox.holds_next();
+        if holds_next {
+            prompt.hold().await;
+        }
         let next = {
             let mut state = pending.state();
             match state.outbox.pop() {
-                Some(message) => Some(message),
+                Some(step) => Some(step),
                 None if state.closing => return,
                 None => None,
             }
         };
-        let Some(message) = next else {
-            pending.wake.notified().await;
-            continue;
+        let message = match next {
+            Some(HostStep::Write(message)) => message,
+            Some(HostStep::Turn(TurnRequest::Hold)) => continue,
+            Some(HostStep::Turn(TurnRequest::Release)) => {
+                prompt.release();
+                continue;
+            }
+            None => {
+                pending.wake.notified().await;
+                continue;
+            }
         };
         pending.room.notify_one();
         match protocol::write_message(&mut writer, &message).await {
@@ -524,24 +563,44 @@ async fn join_or_look_again(
     connection: Connection,
     target: Arc<Target>,
     queue: PageQueue,
+    prompt: Arc<PagePrompt>,
     settings: Settings,
 ) -> Option<Joined> {
-    match join(connection, target.identity, queue.clone()).await {
+    match join(
+        connection,
+        target.identity,
+        queue.clone(),
+        Arc::clone(&prompt),
+    )
+    .await
+    {
         Ok(joined) => Some(joined),
         Err(NotJoined::AnotherSessionHost) => None,
-        Err(NotJoined::Failed) => look_again(target, queue, settings).await,
+        Err(NotJoined::Failed) => look_again(target, queue, prompt, settings).await,
     }
 }
 
 /// Opens new connections to the session host and joins on the first that works, giving up once
 /// the session host is gone, another one has its name, or after the attempts the settings allow.
-async fn look_again(target: Arc<Target>, queue: PageQueue, settings: Settings) -> Option<Joined> {
+async fn look_again(
+    target: Arc<Target>,
+    queue: PageQueue,
+    prompt: Arc<PagePrompt>,
+    settings: Settings,
+) -> Option<Joined> {
     for attempt in 0..settings.lookup_attempts {
         if attempt > 0 {
             tokio::time::sleep(settings.lookup_interval).await;
         }
         match client::connect(&target.directory, &target.name, Role::Server).await {
-            Ok(connection) => match join(connection, target.identity, queue.clone()).await {
+            Ok(connection) => match join(
+                connection,
+                target.identity,
+                queue.clone(),
+                Arc::clone(&prompt),
+            )
+            .await
+            {
                 Ok(joined) => return Some(joined),
                 Err(NotJoined::AnotherSessionHost) => return None,
                 Err(NotJoined::Failed) => {}
@@ -571,6 +630,7 @@ async fn join(
     connection: Connection,
     expected: Option<HostIdentity>,
     queue: PageQueue,
+    prompt: Arc<PagePrompt>,
 ) -> Result<Joined, NotJoined> {
     let (mut reader, mut writer) = connection.stream.into_split();
     let Ok(Some(Message::SessionInfo(info))) = protocol::read_message(&mut reader).await else {
@@ -586,7 +646,7 @@ async fn join(
         .await
         .map_err(|_| NotJoined::Failed)?;
     Ok(Joined {
-        writer: HostWriter::spawn(writer),
+        writer: HostWriter::spawn(writer, prompt),
         reader: tokio::spawn(read_host(reader, queue)),
     })
 }
@@ -634,18 +694,8 @@ fn translate(message: Message) -> Option<Step> {
 enum PageRequest {
     Input(Vec<u8>),
     Message(String),
-    Fit(Size),
-    Release,
-}
-
-impl PageRequest {
-    fn size(&self) -> Option<SizeRequest> {
-        match self {
-            Self::Fit(size) => Some(SizeRequest::Take(*size)),
-            Self::Release => Some(SizeRequest::Release),
-            Self::Input(_) | Self::Message(_) => None,
-        }
-    }
+    Size(SizeRequest),
+    Turn(TurnRequest),
 }
 
 /// What the page's `frame` asks for, if anything. Pings are answered by the WebSocket itself.
@@ -654,8 +704,12 @@ fn page_request(frame: ws::Message) -> Option<PageRequest> {
         ws::Message::Binary(bytes) => Some(PageRequest::Input(bytes.into())),
         ws::Message::Text(text) => match PageFrame::parse(text.as_str())? {
             PageFrame::Message { text } => Some(PageRequest::Message(text)),
-            PageFrame::Fit { cols, rows } => Some(PageRequest::Fit(Size { cols, rows })),
-            PageFrame::Release => Some(PageRequest::Release),
+            PageFrame::Fit { cols, rows } => {
+                Some(PageRequest::Size(SizeRequest::Take(Size { cols, rows })))
+            }
+            PageFrame::Release => Some(PageRequest::Size(SizeRequest::Release)),
+            PageFrame::HoldPrompt => Some(PageRequest::Turn(TurnRequest::Hold)),
+            PageFrame::ReleasePrompt => Some(PageRequest::Turn(TurnRequest::Release)),
         },
         ws::Message::Ping(_) | ws::Message::Pong(_) | ws::Message::Close(_) => None,
     }
@@ -831,6 +885,7 @@ mod tests {
 
     use super::*;
     use crate::name_check::NameCheckSettings;
+    use crate::prompt_turns::PromptTurns;
 
     #[test]
     fn output_and_snapshots_are_shown_as_terminal_bytes() {
@@ -927,10 +982,10 @@ mod tests {
             page_request(ws::Message::Text(
                 r#"{"type":"fit","cols":100,"rows":30}"#.into()
             )),
-            Some(PageRequest::Fit(Size {
+            Some(PageRequest::Size(SizeRequest::Take(Size {
                 cols: 100,
                 rows: 30
-            }))
+            })))
         );
     }
 
@@ -938,7 +993,7 @@ mod tests {
     fn a_release_frame_gives_the_size_up() {
         assert_eq!(
             page_request(ws::Message::Text(r#"{"type":"release"}"#.into())),
-            Some(PageRequest::Release)
+            Some(PageRequest::Size(SizeRequest::Release))
         );
     }
 
@@ -1001,6 +1056,11 @@ mod tests {
         (connection, theirs)
     }
 
+    /// The prompt as a page without other company has it.
+    fn prompt() -> Arc<PagePrompt> {
+        Arc::new(PromptTurns::default().page(&target().name))
+    }
+
     /// The identity `session_info` announces.
     const IDENTITY: HostIdentity = HostIdentity {
         session_host_pid: 4240,
@@ -1045,7 +1105,7 @@ mod tests {
     async fn joined(queue: &PageQueue) -> (Joined, UnixStream) {
         let (connection, mut host) = connection();
         send(&mut host, session_info()).await;
-        let joined = timeout(SOON, join(connection, None, queue.clone()))
+        let joined = timeout(SOON, join(connection, None, queue.clone(), prompt()))
             .await
             .unwrap()
             .unwrap();
@@ -1083,7 +1143,7 @@ mod tests {
         let (connection, mut host) = connection();
         send(&mut host, Message::Output(b"x".to_vec())).await;
 
-        let joined = timeout(SOON, join(connection, None, queue.clone()))
+        let joined = timeout(SOON, join(connection, None, queue.clone(), prompt()))
             .await
             .unwrap();
 
@@ -1096,9 +1156,12 @@ mod tests {
         let (connection, mut host) = connection();
         send(&mut host, session_info()).await;
 
-        let joined = timeout(SOON, join(connection, Some(IDENTITY), queue.clone()))
-            .await
-            .unwrap();
+        let joined = timeout(
+            SOON,
+            join(connection, Some(IDENTITY), queue.clone(), prompt()),
+        )
+        .await
+        .unwrap();
 
         assert!(joined.is_ok());
         assert_eq!(received(&mut host).await, Some(Message::Join));
@@ -1113,7 +1176,7 @@ mod tests {
 
         let joined = timeout(
             SOON,
-            join(connection, Some(ANOTHER_IDENTITY), queue.clone()),
+            join(connection, Some(ANOTHER_IDENTITY), queue.clone(), prompt()),
         )
         .await
         .unwrap();
@@ -1184,9 +1247,13 @@ mod tests {
         joined
             .writer
             .pass_on(PageRequest::Message(" two\nlines ".into()));
-        joined.writer.pass_on(PageRequest::Fit(SIZE));
+        joined
+            .writer
+            .pass_on(PageRequest::Size(SizeRequest::Take(SIZE)));
         tokio::task::yield_now().await;
-        joined.writer.pass_on(PageRequest::Release);
+        joined
+            .writer
+            .pass_on(PageRequest::Size(SizeRequest::Release));
 
         assert_eq!(
             received(&mut host).await,
@@ -1253,13 +1320,13 @@ mod tests {
         fill(&joined, &filler).await;
 
         for request in [
-            PageRequest::Fit(SIZE),
+            PageRequest::Size(SizeRequest::Take(SIZE)),
             PageRequest::Input(b"x".to_vec()),
-            PageRequest::Fit(Size {
+            PageRequest::Size(SizeRequest::Take(Size {
                 cols: 200,
                 rows: 60,
-            }),
-            PageRequest::Release,
+            })),
+            PageRequest::Size(SizeRequest::Release),
             PageRequest::Input(b"y".to_vec()),
         ] {
             joined.writer.pass_on(request);
@@ -1287,7 +1354,9 @@ mod tests {
         let filler = filler();
         fill(&joined, &filler).await;
 
-        joined.writer.pass_on(PageRequest::Release);
+        joined
+            .writer
+            .pass_on(PageRequest::Size(SizeRequest::Release));
         let closing = tokio::spawn(joined.close(SOON));
 
         read_filler(&mut host, filler).await;
@@ -1313,7 +1382,9 @@ mod tests {
         let queue = PageQueue::new(PAGE_QUEUE_BYTES);
         let (joined, mut host) = joined(&queue).await;
 
-        joined.writer.pass_on(PageRequest::Release);
+        joined
+            .writer
+            .pass_on(PageRequest::Size(SizeRequest::Release));
         joined.writer.pass_on(PageRequest::Input(b"a".to_vec()));
         assert_eq!(received(&mut host).await, Some(Message::ReleaseSize));
         assert_eq!(
@@ -1339,12 +1410,13 @@ mod tests {
     async fn a_size_request_sent_while_joining_is_passed_on_after_the_join() {
         let queue = PageQueue::new(PAGE_QUEUE_BYTES);
         let (connection, mut session_host) = connection();
-        let mut host = Host::joining(join(connection, None, queue.clone()).map(Result::ok));
+        let mut host =
+            Host::joining(join(connection, None, queue.clone(), prompt()).map(Result::ok));
 
-        host.pass_on(PageRequest::Fit(SIZE));
+        host.pass_on(PageRequest::Size(SizeRequest::Take(SIZE)));
         host.pass_on(PageRequest::Input(b"dropped".to_vec()));
         host.pass_on(PageRequest::Message("dropped".into()));
-        host.pass_on(PageRequest::Release);
+        host.pass_on(PageRequest::Size(SizeRequest::Release));
         send(&mut session_host, session_info()).await;
 
         assert!(matches!(
@@ -1366,7 +1438,9 @@ mod tests {
         let queue = PageQueue::new(PAGE_QUEUE_BYTES);
         let (joined, lost) = joined(&queue).await;
         fill(&joined, &filler()).await;
-        joined.writer.pass_on(PageRequest::Fit(SIZE));
+        joined
+            .writer
+            .pass_on(PageRequest::Size(SizeRequest::Take(SIZE)));
         joined
             .writer
             .pass_on(PageRequest::Input(b"dropped".to_vec()));
@@ -1378,7 +1452,7 @@ mod tests {
             Change::Departed(Departure::Lost)
         ));
         let (connection, mut session_host) = connection();
-        host.join_again(join(connection, None, queue.clone()).map(Result::ok));
+        host.join_again(join(connection, None, queue.clone(), prompt()).map(Result::ok));
         send(&mut session_host, session_info()).await;
 
         assert!(matches!(
@@ -1408,7 +1482,12 @@ mod tests {
 
         let joined = timeout(
             SOON,
-            look_again(Arc::new(target), PageQueue::new(PAGE_QUEUE_BYTES), settings),
+            look_again(
+                Arc::new(target),
+                PageQueue::new(PAGE_QUEUE_BYTES),
+                prompt(),
+                settings,
+            ),
         )
         .await
         .unwrap();
@@ -1690,6 +1769,7 @@ mod tests {
     /// A relay running between a stand-in page and a session host it joined.
     struct Running {
         _state: tempfile::TempDir,
+        app: Arc<AppState>,
         relay: JoinHandle<()>,
         page: PageHandle,
         host: UnixStream,
@@ -1700,14 +1780,150 @@ mod tests {
         let (page, page_handle) = StandInPage::new(page_capacity);
         let (connection, mut host) = connection();
         send(&mut host, session_info()).await;
-        let relay = spawn_relay(app, target(), settings, page, connection);
+        let relay = spawn_relay(Arc::clone(&app), target(), settings, page, connection);
         assert_eq!(received(&mut host).await, Some(Message::Join));
         Running {
             _state: state,
+            app,
             relay,
             page: page_handle,
             host,
         }
+    }
+
+    const HOLD: &str = r#"{"type":"holdPrompt"}"#;
+    const RELEASE: &str = r#"{"type":"releasePrompt"}"#;
+    /// How long a test waits to see that something does not happen.
+    const QUIET: Duration = Duration::from_millis(200);
+
+    fn input(bytes: &'static [u8]) -> ws::Message {
+        ws::Message::Binary(Bytes::from_static(bytes))
+    }
+
+    async fn assert_nothing_received(host: &mut UnixStream) {
+        let received = timeout(QUIET, protocol::read_message(host)).await;
+        assert!(received.is_err(), "the relay wrote {received:?}");
+    }
+
+    /// Whether a delivery to the relay's session gets its turn, which it gives back, in `within`.
+    async fn may_deliver(app: &AppState, within: Duration) -> bool {
+        timeout(within, app.prompt_turns.deliver(&target().name))
+            .await
+            .is_ok()
+    }
+
+    #[tokio::test]
+    async fn a_page_that_asks_to_hold_the_prompt_during_a_delivery_is_kept_in_order_until_its_turn()
+    {
+        let mut running = start(Settings::default(), 4).await;
+        let delivery = running.app.prompt_turns.deliver(&target().name).await;
+        running.page.send(input(b"before")).await;
+        running.page.send(ws::Message::Text(HOLD.into())).await;
+        running.page.send(input(b"path")).await;
+        running
+            .page
+            .send(ws::Message::Text(
+                r#"{"type":"message","text":"look"}"#.into(),
+            ))
+            .await;
+
+        assert_eq!(
+            received(&mut running.host).await,
+            Some(Message::Input(b"before".to_vec()))
+        );
+        assert_nothing_received(&mut running.host).await;
+        send(&mut running.host, Message::Output(b"output".to_vec())).await;
+        running.page.take_until(&input(b"output")).await;
+        drop(delivery);
+
+        assert_eq!(
+            received(&mut running.host).await,
+            Some(Message::Input(b"path".to_vec()))
+        );
+        assert_eq!(
+            received(&mut running.host).await,
+            Some(Message::Message {
+                text: "look".into()
+            })
+        );
+        assert!(!may_deliver(&running.app, QUIET).await);
+    }
+
+    #[tokio::test]
+    async fn a_page_holds_the_prompt_until_what_it_sent_before_the_release_is_written() {
+        let mut running = start(Settings::default(), 4).await;
+        running.page.send(ws::Message::Text(HOLD.into())).await;
+        running.page.send(input(b"path")).await;
+        assert_eq!(
+            received(&mut running.host).await,
+            Some(Message::Input(b"path".to_vec()))
+        );
+        assert!(!may_deliver(&running.app, QUIET).await);
+
+        running.page.send(ws::Message::Text(RELEASE.into())).await;
+
+        assert!(may_deliver(&running.app, SOON).await);
+    }
+
+    #[tokio::test]
+    async fn a_page_that_closes_gives_the_prompt_back() {
+        let mut running = start(Settings::default(), 4).await;
+        running.page.send(ws::Message::Text(HOLD.into())).await;
+        running.page.send(input(b"path")).await;
+        received(&mut running.host).await;
+        assert!(!may_deliver(&running.app, QUIET).await);
+
+        drop(running.page);
+
+        assert!(may_deliver(&running.app, SOON).await);
+        timeout(SOON, running.relay).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_page_keeps_its_place_at_the_prompt_when_the_session_is_joined_again() {
+        let turns = PromptTurns::default();
+        let name = target().name;
+        let delivery = turns.deliver(&name).await;
+        let page = Arc::new(turns.page(&name));
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let mut host = Host::Ended;
+        for asks in [true, false] {
+            // The hold is asked for while joining, and still waits for the delivery both times
+            // the connection is lost.
+            let (connection, mut session_host) = connection();
+            host.join_again(
+                join(connection, None, queue.clone(), Arc::clone(&page)).map(Result::ok),
+            );
+            if asks {
+                host.pass_on(PageRequest::Turn(TurnRequest::Hold));
+            }
+            send(&mut session_host, session_info()).await;
+            assert!(matches!(
+                timeout(SOON, host.changed()).await.unwrap(),
+                Change::Joined
+            ));
+            tokio::task::yield_now().await;
+            drop(session_host);
+            assert!(matches!(
+                timeout(SOON, host.changed()).await.unwrap(),
+                Change::Departed(Departure::Lost)
+            ));
+        }
+        let (connection, mut session_host) = connection();
+        host.join_again(join(connection, None, queue, page).map(Result::ok));
+        send(&mut session_host, session_info()).await;
+        timeout(SOON, host.changed()).await.unwrap();
+        host.pass_on(PageRequest::Input(b"path".to_vec()));
+        assert_eq!(received(&mut session_host).await, Some(Message::Join));
+        assert_nothing_received(&mut session_host).await;
+
+        drop(delivery);
+
+        assert_eq!(
+            received(&mut session_host).await,
+            Some(Message::Input(b"path".to_vec()))
+        );
+        assert!(timeout(QUIET, turns.deliver(&name)).await.is_err());
     }
 
     /// Makes the session host send output every millisecond, faster than a page that takes a
@@ -1755,6 +1971,7 @@ mod tests {
             relay,
             mut host,
             page: _page,
+            ..
         } = start(short_timings(), 1).await;
 
         timeout(LIMIT + MARGIN, relay).await.unwrap().unwrap();
@@ -1774,6 +1991,7 @@ mod tests {
             relay,
             page,
             host,
+            ..
         } = start(short_timings(), 2).await;
         let mut page = page.answering_pings();
         let output = keep_sending_output(host);
@@ -1809,6 +2027,7 @@ mod tests {
             relay: _relay,
             mut page,
             host,
+            ..
         } = start(settings, 2).await;
         let output = keep_sending_output(host);
 
@@ -1825,6 +2044,7 @@ mod tests {
             relay,
             page,
             mut host,
+            ..
         } = start(short_timings(), 64).await;
         let mut page = page.answering_pings();
         let input = more_input_than_the_outbox_holds();
@@ -1854,6 +2074,7 @@ mod tests {
             relay,
             page,
             mut host,
+            ..
         } = start(short_timings(), 64).await;
         let input = more_input_than_the_outbox_holds();
         send_input(&page, &input).await;

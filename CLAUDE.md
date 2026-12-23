@@ -41,6 +41,10 @@ program's one `--settings`.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
   activity in memory, `github.rs` runs `gh`, and `pull_request_refresh.rs` is the background task
   that keeps `prState` and `checks` of open `pr` items current.
+- `board-server`, typed delivery: `typed_delivery.rs` types what is due into the sessions, one run per
+  session, whatever the session is doing. `prompt_turns.rs` lets either one delivery or the pages
+  that hold the prompt write to a session, so everything new that types a message takes a turn there
+  before it connects.
 
 Only reduced events leave the session: of the free text in a hook's input, `hook_event.rs` takes the
 description of a `Bash` or `Agent` call and the subject of a created task, each as one short line,
@@ -347,6 +351,8 @@ package, no `npm install`); CI runs it in the `page` job.
   sessions with a real board server) and `pty/control_view.rs` (a page client), and in process
   through `Harness::serve` in `crates/board-server/tests/common/mod.rs`. A test that opens a
   WebSocket sends an `Origin` the board accepts, because the handshake refuses any other.
+- Typed delivery is tested in `crates/board-server/tests/typed_delivery.rs` (in process, with sockets
+  that play session hosts) and `crates/board-cli/tests/typed_delivery.rs` (real session hosts).
 - The hand-over of the session size is tested in `crates/board-cli/tests/viewers.rs` (session hosts
   and their viewers) and `crates/board-cli/tests/control_view.rs` (a page through a real board
   server). The 5-second wait before a gone page's size is handed over is real time in those tests.

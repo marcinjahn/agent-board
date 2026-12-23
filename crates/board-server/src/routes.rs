@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::error::Error;
 use crate::handlers;
 use crate::state::{AppState, Locked};
+use crate::typed_delivery;
 use board_core::board::Fields;
 use board_core::id::is_valid_id;
 use board_session_host::socket_dir::SessionName;
@@ -182,12 +183,32 @@ impl Route {
             }
             Self::Board => handlers::board::get(app).await,
             Self::Cleanup => handlers::cleanup::post(app, input, remote).await,
-            Self::Locked(route) => app.with_lock(move |locked| route.run(locked, &input)).await,
+            Self::Locked(route) => {
+                let handed_to = route.may_make_due().cloned();
+                let reply = app
+                    .with_lock(move |locked| route.run(locked, &input))
+                    .await?;
+                if let Some(sid) = handed_to {
+                    typed_delivery::start(&app, sid);
+                }
+                Ok(reply)
+            }
         }
     }
 }
 
 impl LockedRoute {
+    /// The session that may have input due for typed delivery once the request is served: it was
+    /// given some, or lost the watcher that would have taken it.
+    const fn may_make_due(&self) -> Option<&Id> {
+        match self {
+            Self::SetUserInput(sid, _)
+            | Self::MarkDoneByAgent(sid, _)
+            | Self::WatcherEnded(sid, _) => Some(sid),
+            _ => None,
+        }
+    }
+
     fn run(self, locked: &mut Locked<'_>, input: &Fields) -> Result<Value, Error> {
         match self {
             Self::Session(sid) => handlers::sessions::get(locked, &sid),

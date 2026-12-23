@@ -198,6 +198,13 @@ impl<'a> HookedSession<'a> {
         wait_until(|| self.has_lifeline(), PATIENCE, "the session's lifeline");
     }
 
+    /// Waits until the program was typed `line`, which is no order to it. Its first word is not
+    /// looked at.
+    pub fn wait_until_typed(&self, line: &str) {
+        let (_, rest) = line.split_once(' ').expect("a line of several words");
+        wait_for_line(&self.dir.path().join("done"), rest);
+    }
+
     /// Ends the program, and returns once the launcher and the session's lifeline have ended.
     pub fn quit(mut self) {
         self.terminal.write(b"quit\r");

@@ -48,6 +48,10 @@ pub(super) enum PageFrame {
     Fit { cols: u16, rows: u16 },
     /// The page gives the size up, when its browser viewer is the size owner.
     Release,
+    /// The page starts to write into the prompt in several steps, or is still at it.
+    HoldPrompt,
+    /// The page is done with that.
+    ReleasePrompt,
 }
 
 impl PageFrame {
@@ -225,6 +229,18 @@ mod tests {
         assert_eq!(
             PageFrame::parse(r#"{"type":"release"}"#),
             Some(PageFrame::Release)
+        );
+    }
+
+    #[test]
+    fn holding_and_releasing_the_prompt_are_parsed() {
+        assert_eq!(
+            PageFrame::parse(r#"{"type":"holdPrompt"}"#),
+            Some(PageFrame::HoldPrompt)
+        );
+        assert_eq!(
+            PageFrame::parse(r#"{"type":"releasePrompt"}"#),
+            Some(PageFrame::ReleasePrompt)
         );
     }
 

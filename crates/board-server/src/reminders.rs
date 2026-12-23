@@ -1,7 +1,9 @@
-//! Reminds the user on the desktop of input that its session has not picked up.
+//! Checks the boards for input that its session has not picked up, and reminds the user of it on
+//! the desktop.
 //!
 //! A hand-back that no watcher is known to have taken, on a session that runs, is announced once
-//! it has waited for `remind_after`, so the user can tell the session in its terminal.
+//! it has waited for `remind_after`, so the user can tell the session in its terminal. One that is
+//! due for typed delivery is typed instead, which covers a watcher that vanished without a word.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,11 +12,14 @@ use board_core::board::{Board, Input, InputKind, MalformedItem};
 use board_core::delivery::reminded;
 use board_core::store::StoreError;
 use board_core::time::{InvalidTimestamp, epoch_seconds, parse};
+use board_core::typed_delivery::due;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{Error, chain};
 use crate::notify::Notifier;
+use crate::routes::Id;
 use crate::state::{AppState, Locked};
+use crate::typed_delivery;
 
 /// How often the boards are checked at most; a short `remind_after` is checked more often.
 const CHECK_INTERVAL: Duration = Duration::from_secs(15);
@@ -59,81 +64,105 @@ enum CheckError {
     Malformed(#[from] MalformedItem),
 }
 
-/// Checks the boards every so often until the server stops, and notifies of what is overdue.
-pub(crate) async fn remind_forever(
+/// What one check of the boards found.
+#[derive(Debug, Default)]
+struct Found {
+    reminders: Vec<Reminder>,
+    /// The sessions with input due for typed delivery.
+    to_type_into: Vec<Id>,
+}
+
+/// Checks the boards every so often until the server stops. It has what is due for typed delivery
+/// typed, and notifies of what else is overdue, unless `remind_after` is `None`.
+pub(crate) async fn check_forever(
     state: Arc<AppState>,
     notifier: Notifier,
-    remind_after: Duration,
+    remind_after: Option<Duration>,
     shutdown: CancellationToken,
 ) {
-    let interval = CHECK_INTERVAL.min(remind_after / CHECKS_PER_REMIND_AFTER);
+    let interval = remind_after.map_or(CHECK_INTERVAL, |remind_after| {
+        CHECK_INTERVAL.min(remind_after / CHECKS_PER_REMIND_AFTER)
+    });
     loop {
         tokio::select! {
             () = shutdown.cancelled() => return,
             () = tokio::time::sleep(interval) => {}
         }
-        if let Err(error) = remind(&state, &notifier, remind_after).await {
-            tracing::error!("reminding of overdue input failed:\n{}", chain(&error));
+        if let Err(error) = check(&state, &notifier, remind_after).await {
+            tracing::error!("checking for overdue input failed:\n{}", chain(&error));
         }
     }
 }
 
 /// One check of the boards. The notifications are shown after the board lock is released, as
 /// `notify-send` may take as long as its time limit.
-async fn remind(
+async fn check(
     state: &Arc<AppState>,
     notifier: &Notifier,
-    remind_after: Duration,
+    remind_after: Option<Duration>,
 ) -> Result<(), Error> {
-    let due = state
-        .with_lock(move |locked| overdue_hand_backs(locked, remind_after))
+    let found = state
+        .with_lock(move |locked| look(locked, remind_after))
         .await?;
-    for reminder in due {
+    for sid in found.to_type_into {
+        typed_delivery::start(state, sid);
+    }
+    for reminder in found.reminders {
         notifier.notify(&reminder.summary(), &reminder.body()).await;
     }
     Ok(())
 }
 
-/// The hand-backs on live sessions that did not reach the session within `remind_after` and
-/// were not announced yet, which are now noted as announced. A board that cannot be checked is
-/// logged and gives none.
-fn overdue_hand_backs(
-    locked: &mut Locked<'_>,
-    remind_after: Duration,
-) -> Result<Vec<Reminder>, Error> {
-    let mut due = Vec::new();
+/// The sessions with input to type, and the hand-backs on live sessions that did not reach the
+/// session within `remind_after` and were not announced yet, which are now noted as announced. A
+/// board that cannot be checked is logged and gives neither.
+fn look(locked: &mut Locked<'_>, remind_after: Option<Duration>) -> Result<Found, Error> {
+    let mut found = Found::default();
     for (sid, board) in locked.all_boards()? {
         // One that cannot be read is logged as it is listed.
         let Ok(board) = board else { continue };
-        match overdue_on(locked, &sid, &board, remind_after) {
-            Ok(overdue) => {
+        if board.session().is_archived() {
+            continue;
+        }
+        let checked = due(&board).map_err(CheckError::from).and_then(|to_type| {
+            let overdue = remind_after.map_or_else(
+                || Ok(Vec::new()),
+                |remind_after| overdue_on(locked, &sid, &board, &to_type, remind_after),
+            )?;
+            Ok((to_type, overdue))
+        });
+        match checked {
+            Ok((to_type, overdue)) => {
                 locked.forget_uncheckable(&sid);
+                if !to_type.is_empty() {
+                    found.to_type_into.extend(Id::parse(&sid));
+                }
                 for (input, reminder) in overdue {
                     locked.record(reminded(&sid, &input).into());
                     locked.note_reminded(&sid, input);
-                    due.push(reminder);
+                    found.reminders.push(reminder);
                 }
             }
             Err(error) => locked.report_uncheckable(&sid, &error),
         }
     }
-    Ok(due)
+    Ok(found)
 }
 
+/// The overdue hand-backs of a board, apart from those in `to_type`, which are typed.
 fn overdue_on(
     locked: &Locked<'_>,
     sid: &str,
     board: &Board,
+    to_type: &[Input],
     remind_after: Duration,
 ) -> Result<Vec<(Input, Reminder)>, CheckError> {
-    if board.session().is_archived() {
-        return Ok(Vec::new());
-    }
     let now = epoch_seconds(locked.at());
     let due = now - remind_after.as_secs_f64();
     let mut overdue = Vec::new();
     for (input, delivery) in board.pending_inputs()? {
         if input.kind != InputKind::HandBack
+            || to_type.contains(&input)
             || !delivery.may_be_unseen(remind_after, || locked.app().listeners().unheard_for(sid))
             || locked.was_reminded(sid, &input)
         {

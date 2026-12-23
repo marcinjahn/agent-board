@@ -1,4 +1,5 @@
-//! What waits to be written to one session host connection, in the order the page sent it.
+//! What waits to be written to one session host connection, in the order the page sent it, with
+//! the page's turns at the prompt in between.
 //!
 //! Input and messages are only ever appended. At most one size request waits: a newer one
 //! replaces it and goes to the end, so only the latest size request is passed on, and never
@@ -30,6 +31,21 @@ impl From<SizeRequest> for Message {
     }
 }
 
+/// What the page asks about its turn at the prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TurnRequest {
+    /// Hold the prompt, or hold it anew.
+    Hold,
+    Release,
+}
+
+/// What the writer does next.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum HostStep {
+    Write(Message),
+    Turn(TurnRequest),
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Outbox {
     waiting: VecDeque<Waiting>,
@@ -44,6 +60,7 @@ enum Waiting {
     Input(Vec<u8>),
     Message(String),
     Size(SizeRequest),
+    Turn(TurnRequest),
 }
 
 impl Outbox {
@@ -73,20 +90,41 @@ impl Outbox {
         }
     }
 
-    /// The message to write next.
-    pub(super) fn pop(&mut self) -> Option<Message> {
+    /// Appends `request`, unless it repeats the one it would directly follow.
+    pub(super) fn push_turn(&mut self, request: TurnRequest) {
+        if !matches!(self.waiting.back(), Some(Waiting::Turn(last)) if *last == request) {
+            self.waiting.push_back(Waiting::Turn(request));
+        }
+    }
+
+    /// The latest request about the prompt that still waits.
+    pub(super) fn last_turn(&self) -> Option<TurnRequest> {
+        self.waiting.iter().rev().find_map(|waiting| match waiting {
+            Waiting::Turn(request) => Some(*request),
+            Waiting::Input(_) | Waiting::Message(_) | Waiting::Size(_) => None,
+        })
+    }
+
+    /// Whether the next step is to hold the prompt.
+    pub(super) fn holds_next(&self) -> bool {
+        matches!(self.waiting.front(), Some(Waiting::Turn(TurnRequest::Hold)))
+    }
+
+    /// Takes out what is to be done next.
+    pub(super) fn pop(&mut self) -> Option<HostStep> {
         let next = self.waiting.pop_front()?;
         self.size_at = self.size_at.and_then(|at| at.checked_sub(1));
         Some(match next {
             Waiting::Input(bytes) => {
                 self.bytes -= bytes.len();
-                Message::Input(bytes)
+                HostStep::Write(Message::Input(bytes))
             }
             Waiting::Message(text) => {
                 self.bytes -= text.len();
-                Message::Message { text }
+                HostStep::Write(Message::Message { text })
             }
-            Waiting::Size(request) => request.into(),
+            Waiting::Size(request) => HostStep::Write(request.into()),
+            Waiting::Turn(request) => HostStep::Turn(request),
         })
     }
 
@@ -111,8 +149,60 @@ mod tests {
         rows: 60,
     };
 
-    fn drained(outbox: &mut Outbox) -> Vec<Message> {
+    fn steps(outbox: &mut Outbox) -> Vec<HostStep> {
         std::iter::from_fn(|| outbox.pop()).collect()
+    }
+
+    fn drained(outbox: &mut Outbox) -> Vec<Message> {
+        steps(outbox)
+            .into_iter()
+            .map(|step| match step {
+                HostStep::Write(message) => message,
+                HostStep::Turn(request) => panic!("no message: {request:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn turns_at_the_prompt_keep_their_place_among_the_input() {
+        let mut outbox = Outbox::default();
+        outbox.push_size(SizeRequest::Take(SMALL));
+        outbox.push_turn(TurnRequest::Hold);
+        outbox.push_input(b"path".to_vec());
+        outbox.push_size(SizeRequest::Release);
+        outbox.push_turn(TurnRequest::Release);
+
+        assert_eq!(
+            steps(&mut outbox),
+            [
+                HostStep::Turn(TurnRequest::Hold),
+                HostStep::Write(Message::Input(b"path".to_vec())),
+                HostStep::Write(Message::ReleaseSize),
+                HostStep::Turn(TurnRequest::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_repeated_hold_that_still_waits_is_kept_once() {
+        let mut outbox = Outbox::default();
+        outbox.push_turn(TurnRequest::Hold);
+        outbox.push_turn(TurnRequest::Hold);
+        assert!(outbox.holds_next());
+        assert_eq!(outbox.last_turn(), Some(TurnRequest::Hold));
+
+        outbox.push_turn(TurnRequest::Release);
+
+        assert_eq!(outbox.last_turn(), Some(TurnRequest::Release));
+        assert_eq!(
+            steps(&mut outbox),
+            [
+                HostStep::Turn(TurnRequest::Hold),
+                HostStep::Turn(TurnRequest::Release)
+            ]
+        );
+        assert_eq!(outbox.last_turn(), None);
+        assert!(!outbox.holds_next());
     }
 
     #[test]
@@ -171,7 +261,10 @@ mod tests {
         let mut outbox = Outbox::default();
         outbox.push_size(SizeRequest::Take(SMALL));
         outbox.push_input(b"x".to_vec());
-        assert_eq!(outbox.pop(), Some(Message::TakeSize(SMALL)));
+        assert_eq!(
+            outbox.pop(),
+            Some(HostStep::Write(Message::TakeSize(SMALL)))
+        );
 
         outbox.push_size(SizeRequest::Release);
 

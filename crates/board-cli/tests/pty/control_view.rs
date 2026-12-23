@@ -290,6 +290,11 @@ impl ControlView {
         self.send_json(&json!({"type": "release"}));
     }
 
+    /// Asks for the prompt to be kept for this page.
+    pub fn send_hold_prompt(&mut self) {
+        self.send_json(&json!({"type": "holdPrompt"}));
+    }
+
     /// Sends an unsolicited Pong, which the server counts as a sign of life.
     pub fn send_pong(&mut self) {
         self.send(Message::Pong(Vec::new().into()));

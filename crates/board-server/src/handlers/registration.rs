@@ -99,7 +99,7 @@ pub(crate) async fn register(app: Arc<AppState>, sid: Id, body: &Fields) -> Resu
                         program_pid: info.program_pid,
                         location: info.location.to_string(),
                         cwd: registration.cwd,
-                        takes_deliveries: false,
+                        takes_deliveries: info.takes_deliveries,
                     },
                 )?;
                 // Under the board lock, so a poll never sees the old board gone without the move,

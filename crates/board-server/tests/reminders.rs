@@ -55,7 +55,7 @@ impl Desk {
         }
     }
 
-    /// Starts what the server does in the background, which is nothing if reminders are off.
+    /// Starts what the server does in the background.
     fn start(&self) -> Option<JoinHandle<()>> {
         self.board.app.spawn_background()
     }
@@ -395,4 +395,29 @@ async fn the_background_task_ends_when_the_server_is_asked_to_stop() {
         .await
         .expect("the task stops")
         .expect("without a panic");
+}
+
+#[tokio::test]
+async fn input_for_typed_delivery_is_not_announced_while_that_of_another_session_is() {
+    let desk = Desk::new();
+    let mut sent = waiting("Sent");
+    sent["deliveries"] = delivery(&json!({"typed": "sent", "typedAt": 1.0}));
+    let mut boards = [("due", waiting("Due")), ("sent", sent)];
+    for (sid, board) in &mut boards {
+        board["link"] = json!({
+            "name": *sid, "programPid": 48211, "location": "host", "cwd": "/work",
+            "takesDeliveries": true,
+        });
+        desk.board.write_board(sid, board);
+    }
+    desk.board.write_board("other", &waiting("Other"));
+    let _live = ["due", "sent", "other"].map(|sid| desk.live(sid));
+    drop(desk.start());
+
+    desk.until_announced(1).await;
+    tokio::time::sleep(SEVERAL_CHECKS).await;
+
+    assert_eq!(desk.announced(), ["Other"]);
+    let typed = desk.board.read_board("due")["deliveries"]["pick"]["typed"].clone();
+    assert_eq!(typed, "failed", "its session host does not exist");
 }

@@ -28,9 +28,10 @@ const BOARD_MAX_AGE: Duration = Duration::from_hours(30 * 24);
 /// holds open are not waited for; they are dropped with the process.
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 
-/// How long a stop request waits for the open pages to be closed: the page's closing frame and
-/// what still waits for the session host may take up to a second each.
-const PAGE_CLOSE_DRAIN: Duration = Duration::from_secs(2);
+/// How long a stop request waits for the open pages to be closed and for the typed deliveries
+/// under way: the page's closing frame and what still waits for the session host may take up to a
+/// second each.
+const CONNECTIONS_CLOSE_DRAIN: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
@@ -144,8 +145,8 @@ async fn serve(config: Config) -> Result<(), ServeError> {
     }
     // A page's WebSocket does not hold the graceful shutdown, and the runtime is shut down right
     // after this returns: a page whose closing frame was not yet written would only see its
-    // connection drop.
-    let _ = tokio::time::timeout(PAGE_CLOSE_DRAIN, app.pages_closed()).await;
+    // connection drop, and a message that was being sent would not reach its session.
+    let _ = tokio::time::timeout(CONNECTIONS_CLOSE_DRAIN, app.connections_closed()).await;
 
     if let Some(background) = background {
         // A background task that panicked has reported that already.

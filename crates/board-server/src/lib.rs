@@ -16,6 +16,7 @@ mod name_check;
 mod notify;
 mod pipeline;
 mod presence;
+mod prompt_turns;
 mod pull_request_refresh;
 mod python;
 mod reminders;
@@ -28,6 +29,7 @@ mod starting_fixture;
 mod state;
 mod terminal;
 mod titles;
+mod typed_delivery;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -190,18 +192,23 @@ impl App {
         &self.shutdown
     }
 
-    /// Finishes once the terminal relay of every page has ended, at once when no page is
-    /// connected. Once the shutdown handle is cancelled, each relay ends after closing its page as
-    /// going away.
-    pub async fn pages_closed(&self) {
+    /// Finishes once the terminal relay of every page and every typed delivery has ended, at once
+    /// when there is none. Once the shutdown handle is cancelled, each relay ends after closing
+    /// its page as going away, each typed delivery after the message it is sending, and no new one
+    /// starts.
+    pub async fn connections_closed(&self) {
         self.state.page_relays.close();
-        self.state.page_relays.wait().await;
+        tokio::join!(
+            self.state.page_relays.wait(),
+            self.state.typed_deliveries.finished()
+        );
     }
 
     /// Starts what the server does on its own, apart from answering requests: keeping the titles
     /// that Claude Code gives the sessions, keeping the state and checks of open pull requests,
-    /// keeping the images directory within its limits, reminding the user of input that nobody has
-    /// picked up, unless the configuration turns that off, and checking that the local name is
+    /// keeping the images directory within its limits, typing the input that is due into the
+    /// sessions that take it that way, reminding the user of other input that nobody has picked up,
+    /// unless the configuration turns that off, and checking that the local name is
     /// answered with the board's addresses, when the machine has a local name. They run on the
     /// current Tokio runtime until the shutdown handle is cancelled, and the handle returned
     /// finishes once all of them have.
@@ -221,14 +228,16 @@ impl App {
             Arc::clone(&self.state),
             self.shutdown.clone(),
         ));
-        if let Some(remind_after) = self.state.config.remind_after {
-            tasks.spawn(reminders::remind_forever(
-                Arc::clone(&self.state),
-                self.notifier.clone(),
-                remind_after,
-                self.shutdown.clone(),
-            ));
-        }
+        tasks.spawn(typed_delivery::resume(
+            Arc::clone(&self.state),
+            self.shutdown.clone(),
+        ));
+        tasks.spawn(reminders::check_forever(
+            Arc::clone(&self.state),
+            self.notifier.clone(),
+            self.state.config.remind_after,
+            self.shutdown.clone(),
+        ));
         if self.state.config.listen.local_name().is_some() {
             tasks.spawn(name_check::schedule::run(
                 Arc::clone(&self.state),
