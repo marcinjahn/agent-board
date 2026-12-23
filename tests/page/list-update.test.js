@@ -459,3 +459,29 @@ test("what the page's end or top cut off is not paid back by the next update", (
   atTop.update(100);
   assert.strictEqual(atTop.scroll(), 0);
 });
+
+test("a mirrored row is inserted, replaced and removed beside stored ones by its key", () => {
+  const item = { id: "dialog:1000-1", kind: "plan", openable: true };
+  const mirrored = (over) => ({
+    key: "sid/" + item.id,
+    mark: rowMark({ item: { ...item, ...over }, delivery: null }),
+  });
+  const stored = { key: "sid/dialog", mark: "1" };
+  const open = [mirrored(), stored];
+  const ended = [
+    mirrored({ openable: false, ended: { how: "approved" } }),
+    stored,
+  ];
+
+  assert.deepStrictEqual(steps([stored], open), [
+    { type: "insert", key: "sid/dialog:1000-1", before: "sid/dialog" },
+  ]);
+  assert.deepStrictEqual(steps(open, [mirrored(), stored]), []);
+  assert.deepStrictEqual(steps(open, ended), [
+    { type: "replace", key: "sid/dialog:1000-1" },
+  ]);
+  assert.deepStrictEqual(steps(ended, [stored]), [
+    { type: "remove", key: "sid/dialog:1000-1" },
+  ]);
+  assert.notStrictEqual(mirrored().mark, mirrored({ openable: false }).mark);
+});

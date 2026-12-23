@@ -862,7 +862,30 @@
   .initiative .chip {
     white-space: normal;
   }
-
+  .queue > li.gone {
+    color: var(--muted);
+  }
+  /* A question a dialog in the terminal asks, with its options. */
+  .asked {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .asked .title {
+    white-space: pre-wrap;
+  }
+  .choices {
+    margin: 0;
+    padding-left: 20px;
+    overflow-wrap: anywhere;
+  }
+  .choices .det {
+    display: block;
+    color: var(--muted);
+    font-size: 14px;
+    white-space: pre-wrap;
+  }
   .runs {
     margin: 0;
     padding: 0;
@@ -2385,6 +2408,20 @@
       render();
     }
 
+    /* Gives the keyboard to the terminal shown beside the Decisions view; false when there is
+       none there. */
+    function focusBesideTerminal() {
+      if (!S.sideBySide || !S.terminal) return false;
+      S.terminal.term.focus();
+      return true;
+    }
+
+    /* Beside the Decisions view the terminal is in view already, so opening it means going there. */
+    function openControlView(sid) {
+      openSession(sid, "control");
+      focusBesideTerminal();
+    }
+
     function stepSession(delta) {
       var list = tabbedSessions();
       if (list.length < 2) return;
@@ -2600,20 +2637,25 @@
 
     /* ---------- search ---------- */
 
-    function matches(item) {
+    /* Whether every term of the search is in `text`, which is in lower case. */
+    function found(text) {
       var terms = S.query.toLowerCase().split(/\s+/).filter(Boolean);
-      if (!terms.length) return true;
-      var text = ItemRules.searchText(
-        item,
-        [pullRef(item)].concat(
-          runsOf(item).map(function (run) {
-            return str(run.label) + " " + str(run.stage);
-          }),
-        ),
-      );
       return terms.every(function (t) {
         return text.indexOf(t) >= 0;
       });
+    }
+
+    function matches(item) {
+      return found(
+        ItemRules.searchText(
+          item,
+          [pullRef(item)].concat(
+            runsOf(item).map(function (run) {
+              return str(run.label) + " " + str(run.stage);
+            }),
+          ),
+        ),
+      );
     }
 
     function runsOf(item) {
@@ -2880,7 +2922,7 @@
         if (child !== end) child.remove();
       });
       list.forEach(function (s) {
-        var n = needsYou(s).length;
+        var n = waitingCount(s);
         var flag = deliveryTrouble(s);
         var state = derivedShown(s);
         nav.insertBefore(
@@ -2999,9 +3041,15 @@
       );
     }
 
+    /* How much of `session` waits for the user, as the counts show it: the stored items of
+       needsYou(), which alone are handed back and delivered, and the open mirrored items. */
+    function waitingCount(session) {
+      return needsYou(session).length + MirroredItems.open(session, isEnded(session)).length;
+    }
+
     function needsYouCount() {
       return S.sessions.filter(onBoard).reduce(function (sum, s) {
-        return sum + needsYou(s).length;
+        return sum + waitingCount(s);
       }, 0);
     }
 
@@ -3082,7 +3130,7 @@
       var title = displayedTitle(session);
       if (session.starting) return { drawn: { form: "name", sid: session.id, title: title } };
       var view = switcher ? S.view : null;
-      var count = needsYou(session).length;
+      var count = waitingCount(session);
       if (form === "line")
         return {
           drawn: { form: form, sid: session.id, title: title, view: view },
@@ -3107,6 +3155,8 @@
           since: !!ago(since),
           trouble: deliveryTrouble(session),
           now: derived ? derived.now : str(session.now),
+          /* The Control view shows the message itself. */
+          excerpt: derived && S.shown.decisions ? derived.excerpt : "",
         },
         count: count,
         since: since,
@@ -3180,6 +3230,7 @@
           drawn.now ? h("span", { class: "now", text: drawn.now }) : null,
           h("span", { class: "ago" }),
         ),
+        drawn.excerpt ? h("p", { class: "why excerpt", text: drawn.excerpt }) : null,
       ];
     }
 
@@ -3382,7 +3433,7 @@
        replaces a button under a finger. */
     function renderCompactBar(session) {
       var switcher = S.compact && S.shown.switcher;
-      var count = switcher ? needsYou(session).length : 0;
+      var count = switcher ? waitingCount(session) : 0;
       var key = switcher ? JSON.stringify([session.id, S.view, count]) : "";
       if (key !== S.compactShown) {
         S.compactShown = key;
@@ -5523,11 +5574,41 @@
       });
     }
 
+    /* The mirrored items of the session on screen that the search finds, as entries of "Needs
+       you". `openable` is whether the row has the button to the Control view. */
+    function mirroredEntries() {
+      var session = currentSession();
+      var ended = isEnded(session);
+      var open = MirroredItems.open(session, ended);
+      var live = controlState(session) === "live";
+      return MirroredItems.listed(session, ended)
+        .filter(function (item) {
+          return found(MirroredItems.searchText(item));
+        })
+        .map(function (item) {
+          var waits = open.indexOf(item) >= 0;
+          return {
+            item: Object.assign({}, item, { openable: waits && live }),
+            n: "•",
+            mirrored: true,
+            waits: waits,
+          };
+        });
+    }
+
     /* The parts the Decisions view is to have, from top to bottom. A part is `{ key, mark, build }`
        like a row; one with a list also has the `rows` wanted in it, where it shows how many they are
        their `count`, and where it can be closed, whether it is to be `open`. */
     function wantedParts() {
-      var queue = ItemRules.numbered(openActionsAndDecisions(), matches);
+      var numbered = ItemRules.numbered(openActionsAndDecisions(), matches);
+      var mirrored = mirroredEntries();
+      var queue = mirrored.concat(numbered);
+      /* An ended mirrored item stays in the list for a while and no longer counts. */
+      var queueCount =
+        numbered.length +
+        mirrored.filter(function (entry) {
+          return entry.waits;
+        }).length;
       var prs = ItemRules.pullRequests(S.items, matches);
       var allDeploys = S.items.filter(function (i) {
         return i.kind === "deploy" && i.status !== "dropped";
@@ -5575,22 +5656,30 @@
       var initiative = searching ? null : initiativePart();
       if (initiative) parts.push(initiative);
 
-      function addList(key, entries, renderEntry, build, openKey) {
+      /* `count` is what the heading shows, when that is not every row. */
+      function addList(key, entries, renderEntry, build, openKey, count) {
         if (!entries.length) return;
         var part = {
           key: key,
           mark: "",
           rows: wantedRows(entries, renderEntry),
-          count: entries.length,
+          count: count === undefined ? entries.length : count,
           build: build,
         };
         if (openKey) part.open = S[openKey] || searching;
         parts.push(part);
       }
 
-      addList("queue", queue, renderQueueItem, function () {
-        return section("h-queue", "Needs you", h("ol", { class: "list queue" }));
-      });
+      addList(
+        "queue",
+        queue,
+        renderNeedsYou,
+        function () {
+          return section("h-queue", "Needs you", h("ol", { class: "list queue" }));
+        },
+        undefined,
+        queueCount,
+      );
       if (!queue.length && !searching)
         parts.push({ key: "queue-empty", mark: "", build: emptyQueue });
       addList("prs", prs.toMerge, renderPr, function () {
@@ -6010,6 +6099,75 @@
       });
       writeCopyLabel(button, control);
       return button;
+    }
+
+    function renderNeedsYou(entry) {
+      return entry.mirrored ? renderMirrored(entry) : renderQueueItem(entry);
+    }
+
+    /* A dialog open in the session's terminal, or one that just ended. It is answered there, so the
+       row has no controls of a stored item. */
+    function renderMirrored(entry) {
+      var item = entry.item;
+      var shown = MirroredItems.lines(item);
+      return row(
+        item,
+        entry.n,
+        shown.ending.length ? "gone" : null,
+        h(
+          "div",
+          { class: "body" },
+          shown.title ? h("span", { class: "title", text: shown.title }) : null,
+          shown.questions.map(askedQuestion),
+          shown.subagent ? h("p", { class: "hint", text: shown.subagent }) : null,
+          shown.ending.map(function (line) {
+            return h("p", { class: "why", text: line });
+          }),
+          item.openable ? openControlButton(item) : null,
+        ),
+      );
+    }
+
+    function askedQuestion(asked) {
+      return h(
+        "div",
+        { class: "asked" },
+        h("span", { class: "title", text: asked.question }),
+        asked.options.length
+          ? h(
+              "ul",
+              { class: "choices" },
+              asked.options.map(function (option) {
+                return h(
+                  "li",
+                  null,
+                  h("span", { text: option.label }),
+                  option.description
+                    ? h("span", { class: "det", text: option.description })
+                    : null,
+                );
+              }),
+            )
+          : null,
+      );
+    }
+
+    function openControlButton(item) {
+      return h(
+        "div",
+        { class: "row" },
+        h("button", {
+          class: "btn",
+          type: "button",
+          /* The id keeps the focus on the button across a render. */
+          id: "open-control-" + item.id,
+          "data-open-control": true,
+          text: "Open Control view",
+          onclick: function () {
+            openControlView(S.sid);
+          },
+        }),
+      );
     }
 
     function renderQueueItem(entry) {
@@ -6457,8 +6615,14 @@
       );
     }
 
-    /* Space on a row: tick an action, or step into a decision's choices. */
+    /* Space on a row: tick an action, step into a decision's choices, or open the Control view from
+       a mirrored item. */
     function activate(rowEl) {
+      var control = rowEl.querySelector("[data-open-control]");
+      if (control) {
+        control.click();
+        return true;
+      }
       var item = placeOf(rowEl).item;
       if (!item || !isOpen(item)) return false;
       if (item.kind === "action") {
@@ -6692,10 +6856,7 @@
           if (t === rowEl && activate(rowEl)) e.preventDefault();
           break;
         case "i":
-          if (S.sideBySide && S.terminal) {
-            e.preventDefault();
-            S.terminal.term.focus();
-          }
+          if (focusBesideTerminal()) e.preventDefault();
           break;
         case "Enter":
           if (t === rowEl) {
