@@ -5,10 +5,12 @@ use std::time::Instant;
 
 use board_core::automatic_pr;
 use board_core::board::{Board, Fields};
+use board_core::delivery::Applied;
 use board_core::events::{PendingEvent, PendingEvents};
 use board_core::pull_request::PullRequest;
 use board_core::session_event::{EventResult, SessionEvent, SessionEventReply};
 use board_core::store::LoadError;
+use board_core::typed_delivery;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -67,13 +69,17 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Even
         Some(pull_request) => list(locked, &mut board, pull_request)?,
         None => false,
     };
-    if state_changed || listed {
+    let confirmed = confirm(locked, sid, &mut board, &event.marks)?;
+    if state_changed || listed || confirmed.as_ref().is_some_and(|applied| applied.changed) {
         locked.save(sid.as_str(), &board)?;
     }
     if listed {
         locked.app().automatic_pr_listed.notify_one();
     }
     locked.record(PendingEvents::from(log_entry(sid, event)));
+    if let Some(confirmed) = confirmed {
+        locked.record(confirmed.events);
+    }
     Ok(EventResult::Taken)
 }
 
@@ -89,6 +95,23 @@ fn list(locked: &Locked<'_>, board: &mut Board, pull_request: &PullRequest) -> R
         item.set_seq(seq);
     }
     Ok(true)
+}
+
+/// Confirms the typed inputs whose mark the submitted prompt held, and closes their items.
+/// `None` for an event without marks.
+fn confirm(
+    locked: &Locked<'_>,
+    sid: &Id,
+    board: &mut Board,
+    marks: &[String],
+) -> Result<Option<Applied>, Error> {
+    if marks.is_empty() {
+        return Ok(None);
+    }
+    let seq = locked.store().touch(board)?;
+    let confirmed =
+        typed_delivery::confirm_by_marks(board, sid.as_str(), marks, &locked.stamp(), seq)?;
+    Ok(Some(confirmed))
 }
 
 /// The entry of a taken event, without the texts it carries: those are in memory only.

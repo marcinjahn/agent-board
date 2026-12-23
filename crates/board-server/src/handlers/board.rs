@@ -62,6 +62,9 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
         "moved": locked.moves().moved(Instant::now()),
         "starting": starting,
         "images": images::accepted(),
+        // Tells the page that it may offer to close a decision: a server without this would take
+        // the request for an empty answer.
+        "closesDecisions": true,
     }))
 }
 

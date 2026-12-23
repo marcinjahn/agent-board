@@ -9,6 +9,7 @@ use board_core::deploy::DeployError;
 use board_core::events::ReadError;
 use board_core::store::{LoadError, StoreError};
 use board_core::time::InvalidTimestamp;
+use board_core::typed_delivery::{CloseError, SendAgainError};
 use tokio::task::JoinError;
 
 use crate::cleanup::UnreadableDirectory;
@@ -32,6 +33,10 @@ pub(crate) enum Error {
     WatcherEnd(#[from] WatcherEndError),
     #[error(transparent)]
     Deploy(#[from] DeployError),
+    #[error(transparent)]
+    Close(#[from] CloseError),
+    #[error(transparent)]
+    SendAgain(#[from] SendAgainError),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
@@ -82,8 +87,15 @@ impl Error {
         match self {
             Self::Rejected { status, message } => Some((*status, message.clone())),
             Self::Registered { .. } => Some((StatusCode::CONFLICT, self.to_string())),
-            Self::Load(LoadError::NoBoard { .. }) | Self::NoSuchItem(_) => {
+            Self::Load(LoadError::NoBoard { .. })
+            | Self::NoSuchItem(_)
+            | Self::Close(CloseError::NoSuchItem(_))
+            | Self::SendAgain(SendAgainError::NoSuchItem(_)) => {
                 Some((StatusCode::NOT_FOUND, self.to_string()))
+            }
+            Self::Close(CloseError::NoOpenDecision(_))
+            | Self::SendAgain(SendAgainError::NothingToSendAgain(_)) => {
+                Some((StatusCode::CONFLICT, self.to_string()))
             }
             Self::WatcherEnd(_) => Some((StatusCode::BAD_REQUEST, self.to_string())),
             Self::Start(_) => Some((StatusCode::SERVICE_UNAVAILABLE, self.to_string())),
@@ -95,6 +107,7 @@ impl Error {
                 refusal.to_string(),
             )),
             Self::Deploy(DeployError::Store(_) | DeployError::Malformed(_))
+            | Self::SendAgain(SendAgainError::Malformed(_))
             | Self::Malformed(_)
             | Self::Store(_)
             | Self::Events(_)

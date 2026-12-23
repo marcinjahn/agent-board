@@ -3,6 +3,8 @@ use board_core::board::{Board, Fields, ITEM_DERIVED, Item, NoSuchItem, without};
 use board_core::commands;
 use board_core::delivery;
 use board_core::json::{is_truthy, python_repr};
+use board_core::time::epoch_seconds;
+use board_core::typed_delivery;
 use serde_json::Value;
 
 use crate::error::Error;
@@ -58,21 +60,101 @@ pub(crate) fn patch(
     item_view(locked, &board, item_id)
 }
 
-/// Stores what the user handed back on an item, an answer to a decision or a done mark on an
-/// action.
+/// What the user asks of an item on their route.
+enum UserRequest {
+    /// An answer to a decision or a done mark on an action, or either taken back.
+    HandBack(Fields),
+    /// To close a decision without answering it.
+    Close,
+    /// To type an input again whose message failed or was not confirmed.
+    SendAgain,
+}
+
+impl UserRequest {
+    fn from_body(body: &Fields) -> Result<Self, Error> {
+        const HAND_BACK: [&str; 2] = ["done", "answer"];
+        const CALLS: [&str; 2] = ["close", "sendAgain"];
+
+        let Some((call, value)) = CALLS
+            .into_iter()
+            .find_map(|call| Some((call, body.get(call)?)))
+        else {
+            let given = HAND_BACK
+                .into_iter()
+                .filter_map(|key| Some((key.to_owned(), body.get(key)?.clone())))
+                .collect();
+            return Ok(Self::HandBack(given));
+        };
+        if HAND_BACK
+            .into_iter()
+            .chain(CALLS)
+            .any(|key| key != call && body.contains_key(key))
+        {
+            return Err(Error::bad_request(format!(
+                "{call} stands alone, so send it without done, answer, close or sendAgain"
+            )));
+        }
+        if *value != Value::Bool(true) {
+            return Err(Error::bad_request(format!("{call} can only be true")));
+        }
+        Ok(if call == "close" {
+            Self::Close
+        } else {
+            Self::SendAgain
+        })
+    }
+}
+
+/// Takes what the user asks of an item: what they hand back on it, the closing of a decision, or
+/// that its input be typed again.
 pub(crate) fn set_user_input(
     locked: &mut Locked<'_>,
     sid: &Id,
     item_id: &Id,
     body: &Fields,
 ) -> Result<Value, Error> {
+    let request = UserRequest::from_body(body)?;
     let mut board = locked.load(sid)?;
     ensure_item(&board, item_id)?;
-    let given: Fields = ["done", "answer"]
-        .into_iter()
-        .filter_map(|key| Some((key.to_owned(), body.get(key)?.clone())))
-        .collect();
-    hand_back(locked, sid, &mut board, item_id, given)
+    match request {
+        UserRequest::HandBack(given) => hand_back(locked, sid, &mut board, item_id, given),
+        UserRequest::Close => close(locked, sid, &mut board, item_id),
+        UserRequest::SendAgain => send_again(locked, sid, &mut board, item_id),
+    }
+}
+
+fn close(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    board: &mut Board,
+    item_id: &Id,
+) -> Result<Value, Error> {
+    let seq = locked.store().touch(board)?;
+    let closed = typed_delivery::close_decision(
+        board,
+        sid.as_str(),
+        item_id.as_str(),
+        &locked.stamp(),
+        seq,
+    )?;
+    locked.save(sid.as_str(), board)?;
+    locked.record(closed.events);
+    item_view(locked, board, item_id)
+}
+
+/// Makes the item's input due again. It is typed once the request is served, unless a watcher
+/// takes it by then.
+fn send_again(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    board: &mut Board,
+    item_id: &Id,
+) -> Result<Value, Error> {
+    let now = epoch_seconds(locked.at());
+    let again = typed_delivery::send_again(board, sid.as_str(), item_id.as_str(), now)?;
+    locked.save(sid.as_str(), board)?;
+    locked.record(again.events);
+    item_view(locked, board, item_id)
 }
 
 /// Hands an action back as done for the user, on the word of an agent they gave the task to.

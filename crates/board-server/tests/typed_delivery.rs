@@ -15,7 +15,7 @@ use axum::http::header::{HOST, ORIGIN};
 use board_session_host::Size;
 use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
 use board_session_host::socket_dir::{NameClaim, SessionName, SocketDirectory};
-use common::{Harness, PORT, Served};
+use common::{Harness, PORT, Reply, Served};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -848,4 +848,293 @@ async fn a_delivery_that_waits_for_the_prompt_is_not_recorded_when_the_server_st
     assert_eq!(host.typed(), ["draft"]);
     assert_eq!(desk.recorded("s", "pick"), json!(null));
     assert_eq!(desk.told(), []);
+}
+
+const SUBMITTED_AT: &str = "2025-12-15T11:00:00.000Z";
+
+impl Desk {
+    /// The session reports a submitted prompt that held `marks`, from session host `name`.
+    async fn prompt(&self, sid: &str, name: &str, marks: &[&str]) -> Value {
+        let mut event = json!({"name": name, "event": "UserPromptSubmit", "at": SUBMITTED_AT});
+        if !marks.is_empty() {
+            event["marks"] = json!(marks);
+        }
+        let reply = self
+            .board
+            .post(&format!("/api/sessions/{sid}/events"), &event)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        reply.json()["result"].clone()
+    }
+
+    async fn call(&self, sid: &str, item: &str, body: &Value) -> Reply {
+        let path = format!("/api/sessions/{sid}/items/{item}/user");
+        self.board.post(&path, body).await
+    }
+
+    async fn shown(&self, sid: &str, item: &str) -> Value {
+        let session = self.board.get(&format!("/api/sessions/{sid}")).await.json();
+        session["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|shown| shown["id"] == item)
+            .expect("the item is shown")
+            .clone()
+    }
+
+    /// What a watcher that starts now is given of what the user handed back.
+    async fn watch(&self, sid: &str) -> Value {
+        let path = format!("/api/sessions/{sid}/input");
+        let request = json!({"watcher": "w1", "start": true});
+        let reply = self.board.post(&path, &request).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        reply.json()["handedBack"].clone()
+    }
+}
+
+/// The delivery of an answer with the number `reference` that was typed long ago.
+fn typed_long_ago(reference: u32, typed: &str) -> Value {
+    json!({
+        "ref": reference, "count": 0, "watcher": null, "confirmed": false,
+        "typed": typed, "typedAt": 1.0,
+    })
+}
+
+/// A linked board whose answered decision `pick` was typed long ago.
+fn board_with_typed_answer(typed: &str) -> Value {
+    let mut board = linked("work", &json!({"pick": answered("Which?", 4)}));
+    board["deliveries"]["pick"] = typed_long_ago(4, typed);
+    board
+}
+
+#[tokio::test]
+async fn a_reported_mark_confirms_its_input_and_closes_the_item() {
+    let desk = Desk::new();
+    let host = desk.host("work", Manner::Takes);
+    let items = json!({"pick": decision("Which?"), "todo": action("Log in")});
+    desk.board.write_board("s", &linked("work", &items));
+    let _live = desk.live("s");
+    desk.hand_back("s", "pick", &json!({"answer": "A"})).await;
+    desk.hand_back("s", "todo", &json!({"done": true})).await;
+    until("typed both", || host.typed().len() == 2).await;
+    let marks = ["[[board:s-11]]", "[[board:s-12]]", "[[board:s-11]]"];
+
+    assert_eq!(desk.prompt("s", "work", &marks).await, "taken");
+
+    let board = desk.board.read_board("s");
+    assert_eq!(board["session"]["derivedState"]["state"], "working");
+    for item in ["pick", "todo"] {
+        let shown = desk.shown("s", item).await;
+        assert_eq!(shown["status"], "done", "{item}");
+        assert_eq!(shown["typed"], "delivered", "{item}");
+        assert!(shown["resolvedAt"].is_string(), "{item}");
+        assert_eq!(board["deliveries"][item]["confirmed"], true, "{item}");
+    }
+    assert_eq!(desk.prompt("s", "work", &marks).await, "taken");
+    assert_eq!(desk.board.read_board("s")["items"], board["items"]);
+
+    let events = desk.board.events();
+    let named = |name: &str| events.iter().filter(|event| event["event"] == name).count();
+    assert_eq!(named("confirmed"), 2);
+    assert_eq!(named("session_event"), 2);
+    assert!(events.iter().all(|event| event.get("marks").is_none()));
+}
+
+#[tokio::test]
+async fn a_late_mark_confirms_an_input_that_stood_as_unconfirmed_or_failed() {
+    for (typed, stood) in [("sent", "unconfirmed"), ("failed", "failed")] {
+        let desk = Desk::new();
+        desk.board.write_board("s", &board_with_typed_answer(typed));
+        assert_eq!(desk.shown("s", "pick").await["typed"], stood);
+
+        desk.prompt("s", "work", &["[[board:s-4]]"]).await;
+
+        let shown = desk.shown("s", "pick").await;
+        assert_eq!(shown["status"], "done", "{typed}");
+        assert_eq!(shown["typed"], "delivered", "{typed}");
+    }
+}
+
+#[tokio::test]
+async fn a_prompt_without_the_mark_of_an_input_of_its_session_changes_no_item() {
+    for (way, name, marks, result) in [
+        ("unknown input", "work", &["[[board:s-9]]"][..], "taken"),
+        ("another session", "work", &["[[board:t-4]]"][..], "taken"),
+        (
+            "another session host",
+            "other",
+            &["[[board:s-4]]"][..],
+            "dropped",
+        ),
+        ("no mark", "work", &[][..], "taken"),
+    ] {
+        let desk = Desk::new();
+        desk.board
+            .write_board("s", &board_with_typed_answer("sent"));
+        let before = desk.board.read_board("s");
+
+        assert_eq!(desk.prompt("s", name, marks).await, result, "{way}");
+
+        let after = desk.board.read_board("s");
+        assert_eq!(after["items"], before["items"], "{way}");
+        assert_eq!(after["deliveries"], before["deliveries"], "{way}");
+    }
+}
+
+#[tokio::test]
+async fn closing_a_decision_gives_no_answer_to_a_session_of_either_kind() {
+    for takes_deliveries in [true, false] {
+        let desk = Desk::new();
+        let host = desk.host("work", Manner::Takes);
+        let items = json!({"pick": decision("Which?")});
+        let board = if takes_deliveries {
+            linked("work", &items)
+        } else {
+            linked_without_the_flag("work", &items)
+        };
+        desk.board.write_board("s", &board);
+        let _live = desk.live("s");
+        if !takes_deliveries {
+            assert_eq!(desk.watch("s").await, json!([]));
+        }
+
+        let reply = desk.call("s", "pick", &json!({"close": true})).await;
+        tokio::time::sleep(QUIET).await;
+
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let closed = reply.json();
+        assert_eq!(closed["status"], "done");
+        assert_eq!(closed["note"], "closed by the user");
+        assert!(closed["resolvedAt"].is_string());
+        assert_eq!(closed.get("user"), None);
+        assert_eq!(host.typed(), Vec::<String>::new());
+        assert_eq!(desk.watch("s").await, json!([]));
+        let polled = desk.board.get("/api/board").await.json();
+        assert_eq!(polled["closesDecisions"], true);
+    }
+}
+
+#[tokio::test]
+async fn an_answered_decision_that_was_not_confirmed_can_be_closed() {
+    let desk = Desk::new();
+    desk.board
+        .write_board("s", &board_with_typed_answer("sent"));
+
+    let reply = desk.call("s", "pick", &json!({"close": true})).await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(reply.json()["status"], "done");
+    assert_eq!(reply.json().get("typed"), None);
+    assert_eq!(desk.watch("s").await, json!([]));
+}
+
+#[tokio::test]
+async fn a_call_that_is_refused_leaves_the_board_as_it_was() {
+    let desk = Desk::new();
+    let mut items = json!({
+        "open": decision("Open"),
+        "todo": action("Log in"),
+        "closed": decision("Closed"),
+        "sending": answered("Sending", 4),
+        "delivered": answered("Delivered", 5),
+        "watched": answered("Watched", 6),
+    });
+    items["closed"]["status"] = json!("done");
+    let mut board = linked("work", &items);
+    board["deliveries"]["sending"] = typed_long_ago(4, "sent");
+    board["deliveries"]["sending"]["typedAt"] = json!(4e9);
+    board["deliveries"]["delivered"] = typed_long_ago(5, "sent");
+    board["deliveries"]["delivered"]["confirmed"] = json!(true);
+    desk.board.write_board("s", &board);
+    let before = desk.board.read_board("s");
+
+    let bad = [
+        json!({"close": false}),
+        json!({"sendAgain": 1}),
+        json!({"close": true, "done": true}),
+        json!({"close": true, "answer": "A"}),
+        json!({"close": true, "sendAgain": true}),
+        json!({"sendAgain": true, "done": false}),
+        json!({"sendAgain": true, "answer": "A"}),
+    ];
+    for body in bad {
+        let reply = desk.call("s", "open", &body).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    for (call, item, status) in [
+        ("close", "todo", StatusCode::CONFLICT),
+        ("close", "closed", StatusCode::CONFLICT),
+        ("close", "absent", StatusCode::NOT_FOUND),
+        ("sendAgain", "open", StatusCode::CONFLICT),
+        ("sendAgain", "closed", StatusCode::CONFLICT),
+        ("sendAgain", "sending", StatusCode::CONFLICT),
+        ("sendAgain", "delivered", StatusCode::CONFLICT),
+        ("sendAgain", "watched", StatusCode::CONFLICT),
+        ("sendAgain", "absent", StatusCode::NOT_FOUND),
+    ] {
+        let reply = desk.call("s", item, &json!({call: true})).await;
+        assert_eq!(reply.status, status, "{call} {item}: {}", reply.text());
+    }
+
+    assert_eq!(desk.board.read_board("s"), before);
+}
+
+#[tokio::test]
+async fn a_failed_or_unconfirmed_message_is_typed_again_under_the_same_number() {
+    for typed in ["failed", "sent"] {
+        let desk = Desk::new();
+        let host = desk.host("work", Manner::Takes);
+        desk.board.write_board("s", &board_with_typed_answer(typed));
+        let _live = desk.live("s");
+
+        let reply = desk.call("s", "pick", &json!({"sendAgain": true})).await;
+
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        host.until_typed(&["Board: my answer to \"Which?\": A [[board:s-4]]"])
+            .await;
+        assert_eq!(desk.recorded("s", "pick"), "sent", "{typed}");
+        assert_eq!(desk.shown("s", "pick").await["typed"], "sending");
+    }
+}
+
+#[tokio::test]
+async fn an_input_to_send_again_goes_to_a_watcher_that_listens_by_then() {
+    for typed in ["failed", "sent"] {
+        let desk = Desk::new();
+        let host = desk.host("work", Manner::Takes);
+        desk.board
+            .write_board("s", &linked("work", &json!({"pick": decision("Which?")})));
+        let _live = desk.live("s");
+        assert_eq!(desk.watch("s").await, json!([]));
+        desk.board.write_board("s", &board_with_typed_answer(typed));
+
+        let reply = desk.call("s", "pick", &json!({"sendAgain": true})).await;
+        tokio::time::sleep(QUIET).await;
+
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        assert_eq!(host.typed(), Vec::<String>::new(), "{typed}");
+        assert_eq!(desk.recorded("s", "pick"), json!(null), "{typed}");
+        assert_eq!(desk.watch("s").await[0]["id"], "pick", "{typed}");
+    }
+}
+
+#[tokio::test]
+async fn an_input_sent_again_twice_at_once_is_typed_once() {
+    let desk = Desk::new();
+    let host = desk.host("work", Manner::Takes);
+    desk.board
+        .write_board("s", &board_with_typed_answer("failed"));
+    let _live = desk.live("s");
+    let body = json!({"sendAgain": true});
+
+    let (first, second) =
+        tokio::join!(desk.call("s", "pick", &body), desk.call("s", "pick", &body));
+    until("typed", || !host.typed().is_empty()).await;
+    tokio::time::sleep(QUIET).await;
+
+    let mut statuses = [first.status, second.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::CONFLICT]);
+    assert_eq!(host.typed().len(), 1);
 }
