@@ -1,0 +1,450 @@
+# Custom views
+
+A custom view is a named block of a session's Decisions view that only some sessions have. It has its
+own rows. The board has two: `initiative`, the plan a session works through, and `deployments`, the
+rows of a deploy hub.
+
+A custom view has up to four parts:
+
+- a registration in the server,
+- a group of `session-board` subcommands,
+- a view module on the page,
+- a chapter in this document.
+
+This document is the only definition of the view contract.
+
+## The two kinds
+
+| Kind      | The session               | The rows                             | Example       |
+| --------- | ------------------------- | ------------------------------------ | ------------- |
+| `read`    | names a source once       | come from the server, which reads it | `initiative`  |
+| `written` | and its agents write them | are items on the session's board     | `deployments` |
+
+Choose `read` when the truth already stands somewhere the server can read, such as files. The session
+then has nothing to keep current.
+
+Choose `written` when only the session knows what happens. It is much less work: its rows are items,
+so storing, commands on a row, the id button and the keyboard cursor are there already.
+
+## The files to add
+
+### A written view
+
+The first five steps give a view that works. Its rows are written with `session-board item`.
+
+1. `crates/board-core/src/views.rs`: add a `CustomView` and put it in `VIEWS`. The order of `VIEWS`
+   is the order on the page. Set `name`, `kind: ViewKind::Written`, `label` (what the header of a
+   session that declared the view says of it, or `None`) and `item_kind` (the `kind` of the items
+   that are its rows). Change the length in the type of `VIEWS`.
+2. `views/<name>.js`: the view module. The file name is the view's name. Its `itemKind` is the same
+   word as `item_kind`: the page leaves items of that kind out of its own lists, such as "Done".
+3. `board.html`: a `<script src="views/<name>.js"></script>` line after the other view modules. The
+   server embeds and serves every `.js` file of `views/` by itself. A top-level script with rules of
+   the view would need an `#[include]` line in `crates/board-server/src/assets.rs` and a route in
+   `crates/board-server/src/pipeline.rs`.
+4. `tests/page/fixtures/views/<name>.json`: the sample of the module, see [Tests](#tests).
+5. `docs/custom-views.md`: a chapter headed ``## The `<name>` view``.
+
+Then, as far as the view needs them:
+
+6. A declaration, so that the view shows before it has a row. `Board::declare_view` and
+   `Board::take_back_view` (`crates/board-core/src/board.rs`) store it in the session's `views`. It
+   needs a route in `crates/board-server/src/routes.rs` and a handler in
+   `crates/board-server/src/handlers/`.
+7. Subcommands of its own, when `session-board item` is too loose: the rules in `board-core` (write
+   each item through `board_core::item_write::write`), the routes and handler as in step 6, a module
+   in `crates/board-cli/src/commands/`, the command and its dispatch in `commands/mod.rs` (also
+   `COMMANDS_WITH_HELP`), the help texts in `crates/board-cli/src/commands/help.rs` and the help
+   snapshots in `crates/board-cli/tests/help.rs`.
+8. `board.html`: CSS under `.custom-view`, only if the classes listed in
+   [The view contract](#the-view-contract) are not enough.
+
+`link()` in `crates/board-server/src/handlers/registration.rs` carries every declared written view to
+a session's new id. Nothing has to be added there.
+
+### A read view
+
+1. `crates/board-core/src/views.rs`: add the registration with `kind: ViewKind::Read` and
+   `item_kind: None`. Two functions there know only one read view, `initiative`. `is_declared()`
+   asks `session.names_initiative()` for every read view: make it ask for the source of the view it
+   is given, by its name. `to_draw()` takes one `has_summary`: give it the names of the read views
+   that have a summary instead, and change its caller, `Locked::view` in
+   `crates/board-server/src/state.rs`.
+2. `crates/board-core/src/`: a module that reads the source. It holds the bounds, reduces the content
+   to named fields and counts. `initiative.rs` is the example.
+3. `crates/board-server/src/`: readings kept in memory and read on blocking threads, never under the
+   board-write lock (`initiative_readings.rs`). A handler and routes to name the source and to serve
+   the detail (`handlers/initiative.rs`, `routes.rs`). `Locked::view` in `state.rs` adds the summary
+   to the session.
+4. `crates/board-core/src/board.rs`: the stored source goes into `SESSION_PRIVATE` when no reply may
+   carry it, and the summary's field into `SESSION_DERIVED`, so that no write can set it.
+5. `crates/board-server/src/handlers/registration.rs`: `Carried` takes the source to a new session id.
+6. The subcommand that names the source (`crates/board-cli/src/commands/initiative.rs`), registered
+   as in step 7 above.
+7. The module, the script line, the sample and the chapter, as in steps 2 to 5 above, without `itemKind`.
+
+## The data contract
+
+### Declaring a view
+
+A session declares a view with a field of its own. Naming an initiative directory declares
+`initiative`. A written view is declared by its name in the session's stored `views`.
+`acceptsDeployRequests: true` declares `deployments` too.
+
+The API derives two fields of a session. Each is left out when it would be empty.
+
+- `views`: the names of the views to draw, in the order of `VIEWS`. A read view is drawn when the
+  server has a summary of its source. A written view is drawn when it is declared, or when the board
+  has an item of its `item_kind` that is not `dropped`.
+- `declaredViews`: the names of the views the session declared. Their `label`s are added to the
+  header of the session.
+
+The page ignores a name it has no module for.
+
+### Summary and detail
+
+The page reads the session from the poll of `GET /api/board`, which must stay small. A read view puts
+only a summary there. `initiative` puts it in the session's `initiative` field.
+
+What is larger is the detail. The module says where it is (`detail.url`) and which one the summary
+speaks of (`detail.stamp`). The reply must be a JSON object with a text `stamp`. The page asks for it
+only while the view is unfolded, the page is visible and nothing is searched, one request at a time.
+It asks again when the summary's stamp changes, and after a failed request with the next poll. So a
+stamp has to change exactly when the content of the detail does.
+
+A written view usually has no detail: its items come with the board.
+
+### Rows
+
+A row of a view is an item or it is not.
+
+- An item row stands for one item. It has a number or a mark in front, the item's id button, its
+  commands and `data-item`, and the keyboard cursor stops on it. The rows of a written view are items.
+- Any other row (a group, a phase of a plan) has none of these, and the cursor passes it.
+
+Every row has a `key` that is unique in the view and stays the same from poll to poll. The page
+updates its lists by these keys. The keys `section` and `empty` are the frame's.
+
+An item's id is its row's identity. A command that makes ids makes them from what the row is about,
+so that adding the same thing twice finds the same row.
+
+### States
+
+A state is a closed set of words. The server refuses a word that is not in the set. The page may read
+a board written by a newer server, so a module shows an unknown word as it is written and does not
+fail on it.
+
+A module says which rows are finished, and typically folds them into a group or marks them `gone`.
+A row with the status `dropped` is not shown.
+
+### "Needs you"
+
+Only open `action` and `decision` items, and dialogs open in a terminal, count in "needs you". No row
+of a custom view counts, whatever its chip says. To ask the user for something, add an `action` or
+`decision` item beside the view.
+
+## The view contract
+
+A view module is a file of `views/`. It calls `root.Views.register` with an object when the page
+loads it. Under Node it exports the same object, for the tests. It uses no browser global: no `window`,
+`document`, `localStorage`, `fetch` or timer. All it draws with is `tools`.
+
+A complete module of a written view, `views/reviews.js`:
+
+```js
+(function (root, factory) {
+  if (typeof module === "object" && module.exports)
+    module.exports = factory(require("../views.js"));
+  else root.Views.register(factory(root.Views));
+})(this, function (Views) {
+  "use strict";
+
+  function summary(session) {
+    if (!Array.isArray(session.items)) return null;
+    return session.items.filter(function (item) {
+      return item.kind === "review" && item.status !== "dropped";
+    });
+  }
+
+  function model(items) {
+    return {
+      title: "Reviews",
+      count: items.length,
+      empty: "No reviews yet",
+      rows: items.map(function (item, index) {
+        var row = {
+          key: "item/" + item.id,
+          itemId: item.id,
+          number: index + 1,
+          gone: item.status === "done",
+          title: String(item.title || ""),
+        };
+        row.rowMark = Views.rowMark(row);
+        return row;
+      }),
+    };
+  }
+
+  function draw(row, tools) {
+    return tools.itemRow(
+      row.itemId,
+      { number: row.number, gone: row.gone },
+      tools.element("span", { class: "title", text: row.title }),
+    );
+  }
+
+  return {
+    name: "reviews",
+    itemKind: "review",
+    summary: summary,
+    model: model,
+    draw: draw,
+  };
+});
+```
+
+Its sample, `tests/page/fixtures/views/reviews.json`:
+
+```json
+{
+  "session": {
+    "id": "sample-session",
+    "items": [
+      { "id": "review-12", "kind": "review", "status": "open", "title": "Check the parser" }
+    ]
+  },
+  "smallest": { "id": "sample-session" }
+}
+```
+
+To see it, run the build with `session-board serve` on a temporary board: set `SESSION_BOARD_STATE`,
+`SESSION_BOARD_PORT`, `SESSION_BOARD_RUNTIME_DIR` (a short path), `SESSION_BOARD_PROJECTS_DIR` and
+`HOME` to temporary values, for the server and for every command. Never try a view on the live board.
+A debug build reads the page's files from disk. Then give a session its tab and a row:
+
+```sh
+session-board session <session-id> '{"title": "Trial", "state": "working"}'
+session-board item <session-id> review-12 '{"kind": "review", "title": "Check the parser"}'
+```
+
+### Members
+
+`session` below is the polled session with its items in `session.items`.
+
+| Member                          | Needed | What it is                                                                                                                                                                                                     |
+| ------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                          | yes    | Text. The registered name and the file's name. Two modules may not share one.                                                                                                                                  |
+| `summary(session)`              | yes    | What the view knows of the session, or `null` where it cannot be drawn. It is what `model`, `foldScope` and `detail.stamp` are given.                                                                          |
+| `model(summary, detail, folds)` | yes    | What is drawn, see below. `detail` is `null` until it has arrived, and always without `detail`. It is called for a folded view too.                                                                            |
+| `draw(row, tools)`              | yes    | The element of one row of the model. Returns what `tools.row` or `tools.itemRow` gave.                                                                                                                         |
+| `label`                         | no     | Text added to the header of a session that declared the view. Give it the same words as `label` in `views.rs`.                                                                                                 |
+| `search(row, terms)`            | no     | Whether a row of the model matches all the search words. `ItemRules.found(text, terms)` does this. Without `search` the view is hidden while the user searches. A view in which nothing matches is hidden too. |
+| `folds`                         | no     | The `localStorage` key under which the page remembers what was folded, such as `session-board.reviews-folds`. Without it the choice lasts until the page is loaded again.                                      |
+| `foldScope(summary)`            | no     | What the folds are remembered for. Without it, the session's id. The last 50 scopes are kept.                                                                                                                  |
+| `itemKind`                      | no     | The `kind` of the items that are the view's rows, the same word as `item_kind` in `views.rs`. The page's own lists leave these items out. Needed when a row has an `itemId`. |
+| `takesRequests`                 | no     | `true` for a view that takes requests from outside. A session that declared it waits on input, so the page says when it is not watching the board. |
+| `startsFolded`                  | no     | `true` for a view that is one line until the user unfolds it.                                                                                                                                                  |
+| `detail.url(session)`           | no     | With `detail`: the path of the detail below `api/`.                                                                                                                                                            |
+| `detail.stamp(summary)`         | no     | With `detail`: the stamp of the detail that the summary speaks of.                                                                                                                                             |
+
+### The model
+
+| Field   | What it is                                                                                                                                                                        |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `title` | The view's heading.                                                                                                                                                               |
+| `count` | A number or text on the title line, or `null`.                                                                                                                                    |
+| `empty` | The sentence shown when there is no row. It must not be empty.                                                                                                                    |
+| `notes` | Optional. Each is a text, or `{text, tone, since}`. A note without a tone stands on the title line. One with a tone (`warn`, `bad`) stands below it, with the time since `since`. |
+| `rows`  | The rows, from top to bottom.                                                                                                                                                     |
+
+A row holds `key`, `rowMark` and whatever `draw` needs. The frame and the page read these:
+
+- `itemId`: the row is an item row. Its `number` is also read, by the keyboard cursor.
+- `foldable`, `open`, `defaultOpen`: a row that folds. `open` is `folds.open(row.key, byDefault)`,
+  and `defaultOpen` is that `byDefault`. The model leaves out the rows of a folded group itself.
+- `rowMark`: a text that changes exactly when what is drawn of the row changes. The page draws a row
+  anew only then. Build the row from what is drawn and use `Views.rowMark(row)`, which takes every
+  field but `rowMark` and `defaultOpen`. Set a field that is not drawn, such as a text for the
+  search, after the mark.
+
+A link, a button or a field that a module builds with `tools.element` alone gets no id, so it may
+lose the focus when the row is drawn anew. Use `tools.link` for links.
+
+### The tools
+
+| Tool                                                | What it makes                                                                                                                                                                                                                                                                      |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tools.element(tag, props, ...children)`            | An element. `props` are attributes, with `class` and `text`. A child is an element, a text, an array or `null`.                                                                                                                                                                    |
+| `tools.link(url, text)`                             | A link that opens in a new tab, or the text alone when `url` is no `http` or `https` address.                                                                                                                                                                                      |
+| `tools.chip(tone, text, sign)`                      | A chip. Tones: `""`, `accent`, `ok`, `warn`, `bad`, `merged`. `sign` is a mark for the eye only.                                                                                                                                                                                   |
+| `tools.pullRequestChips(prState, checks, finished)` | The chips of a pull request.                                                                                                                                                                                                                                                       |
+| `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name` is the button that folds the row when it is `foldable`. `facts` stand below the name.                                                                                                                       |
+| `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
+
+Classes that already have a style inside a view: `title`, `ref`, `hint`, `hint warn`, `hint bad`,
+`chip`, `why`, `runs`, `stage`, `empty` and `row`.
+
+### The frame's part
+
+The frame is `framed()` in `views.js` with the custom views block of `board.html`. Every view gets
+from it, without a line in the module:
+
+- a part of its own above the items, with a head row (`section`) that folds the whole view,
+- a row with `model.empty` (`empty`) when there is no row and no note with a tone,
+- the folds and their memory, which a search opens without changing,
+- the hiding of rows that do not match a search,
+- the loading of the detail,
+- the label in the header,
+- its items left out of the page's own lists, and the "Not watching the board" warning of a view
+  that takes requests,
+- updates of single rows by key, which keep the reader's place and focus.
+
+## Tests
+
+| Part                       | Test                                                                                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Registration               | A unit test in `crates/board-core/src/views.rs`: when the view is declared and drawn.                                                                   |
+| Rules of rows and commands | Unit tests in `board-core`, route tests in `crates/board-server/tests/`, command tests in `crates/board-cli/tests/`.                                    |
+| View module                | `tests/page/view-contract.test.js`, which runs by itself for every file of `views/`, and a test of its own, `tests/page/<name>-view.test.js`.           |
+| Chapter                    | A test in `views.rs` wants a chapter for every registered view. `tests/page/view-document.test.js` wants every member of the contract in this document. |
+
+The contract test demands of a module:
+
+- `name` is the file's name.
+- There is a sample, `tests/page/fixtures/views/<name>.json`, with `session` (a polled session with
+  its `items`) and `smallest` (a session with as little as the board sends). It has `detail` exactly
+  when the module has `detail`.
+- `summary`, `model` and `draw` work with no browser global, for `smallest`, for `session` without its
+  detail, and for the whole sample, with the folds as by default and with all of them open.
+- The sample draws at least one row.
+- A row with an `itemId` stands for an item of `session.items` whose `kind` is the module's
+  `itemKind`.
+- Every row has a key that is unique, is not `section` or `empty`, and a text `rowMark`.
+- `empty` is a text that is not empty.
+- Each value of `session` and `detail` is changed in turn. For a row with the same key, the `rowMark`
+  changes exactly when the drawing does.
+
+`tools` in this test only records the calls, so `draw` must not read what a tool returns.
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo nextest run --locked --workspace
+cargo test --doc --locked
+cargo deny check advisories bans licenses sources
+node --test tests/page/*.test.js
+```
+
+A new or changed help text fails its snapshot in `crates/board-cli/tests/help.rs`. Read the
+`.snap.new` file beside the snapshot and rename it over the old one if it is right.
+
+## Requests from outside
+
+Only `deployments` takes requests. What follows is server code of that view alone, and the stored
+`acceptsDeployRequests` declares no other view. Another view that takes requests needs its own, and
+sets `takesRequests` in its module.
+
+A userscript on GitHub's pull request pages sends `POST /api/deploy-requests` with `{"url": ...}`,
+and reads with `GET /api/deploy-requests?url=...`. The server takes only pull request addresses of the
+owners in `SESSION_BOARD_DEPLOY_OWNERS` (403 otherwise). It answers 503 when no deploy hub can be
+reached, and 409 when the row's id belongs to another address.
+
+The request puts a row on the hub's board with `deployState: "requested"`. A hub is a session that
+declared the view, is not archived and can be reached: a watcher is connected, or it was a moment
+ago, or its session host takes typed messages. A hub with a connected watcher is preferred.
+
+- With a listening watcher, the watcher is given the request (`<id>: requested <PR URL>`) and nothing
+  is typed.
+- Otherwise the server types a message into the session: `Board: deploy requested: <PR URL>
+  (deployment <row id>)`, followed by the delivery mark. The message is made only from the address as
+  the server parsed it and the row's id.
+
+The send is recorded before the first byte is written, so nothing is typed twice. The prompt with the
+mark confirms it. A confirmed request leaves the row open and `requested` until a write moves it on.
+
+A `requested` row shows how far the request got. For a typed message that is: sending, delivered,
+"Could not deliver." or "Sent, not confirmed." (after 30 seconds). The last two have "Send again",
+and only the user sends again. A second request for a pull request that is under way or deployed
+changes nothing.
+
+## What the owning skill must carry
+
+The skill that drives a view holds no copy of this document. It needs to say only what to run and
+when. For a deploy hub:
+
+```markdown
+- `session-board deployment --help` lists the verbs.
+- Declare yourself the hub once: `session-board deployment hub <your session id>`.
+- A message `Board: deploy requested: <PR URL> (deployment <row id>)`, or a watcher line
+  `<row id>: requested <PR URL>`, asks for the deployment of that one pull request.
+- Write the row's state, runs and note as they change.
+- An agent you hand a row writes only that row: its state, runs and note. Give it your session id and
+  the row's id.
+```
+
+## The `initiative` view
+
+A `read` view. A session that carries out an initiative (work planned as phases with tasks in files)
+runs `session-board initiative <session-id> <absolute directory>` once, and `--none` takes it back.
+
+- Source: the planning files, `PHASES.json` and each phase's `TASKS.json`. Only
+  `board_core::initiative` reads them. The stored path, `initiativeDir`, is in `SESSION_PRIVATE`.
+- Summary: the session's `initiative`: `slug`, `stamp`, `total`, `counts`, `current`, `currentCount`
+  and `problem`.
+- Detail: `GET /api/sessions/<sid>/initiative`: `slug`, `stamp`, `problem` and `phases`.
+- Module: `views/initiative.js`. Its rules (counting, marks, rows) are in `initiative-section.js`.
+
+How it uses the contract:
+
+- `startsFolded` is true: the view is one line, the initiative's name, its count of phases and, as
+  notes, the phase in progress.
+- `foldScope` is the slug, so the folds survive a new session id.
+- `summary` returns `null` until there is a valid summary.
+- A detail with another slug is of a directory named before, and is ignored. Until the detail is
+  there, the one row says that the plan is loading.
+- A problem with the files is a note with the tone `warn` and the time `since`.
+- No row is an item: there is no `search`, so a search hides the view, and there is no `label`.
+- Its rows are built with `tools.row`: phases fold their tasks, completed phases fold into one row,
+  and tasks are `nested`.
+
+## The `deployments` view
+
+A `written` view. Its rows are items of kind `deploy`, one for each pull request or workflow run a
+deploy hub takes through a deployment.
+
+- Declaration: `session-board deployment hub <session-id>`, `--none` takes it back. Its `label` is
+  "Deploy hub". A hub that was taken back stays taken back after `/clear`.
+- Commands: `session-board deployment` with `hub`, `add`, `state`, `run`, `note` and `list`.
+  `session-board deployment --help` prints them with their arguments.
+- Rules: `crates/board-core/src/deployments.rs`. Routes: `handlers/deployments.rs`, below
+  `/api/sessions/<sid>/deployments`.
+- Ids: `deploy-<repo>-<number>` for a pull request, `deploy-<repo>-run-<run id>` for a workflow run.
+- States of a row: `queued`, `merging`, `deploying`, `needs_you`, `succeeded`, `failed`, `cancelled`,
+  and `requested`, which only the server sets. States of a run: `queued`, `running`,
+  `waiting_approval`, `succeeded`, `failed`, `cancelled`.
+- `succeeded` makes the item `done`, `cancelled` makes it `dropped`, every other state leaves it
+  `open`. A `failed` row is not finished.
+
+What a write leaves alone or removes:
+
+- `add` of a finished row starts it anew. Of a `requested` row it takes it over. Of any other row,
+  `failed` included, it changes nothing.
+- `state` without `--note` keeps the note. `--note ''` removes it.
+- `run` without `--stage` removes the run's stage. Without `--label` the label stays.
+- `note` with `""` removes the note.
+
+How `views/deployments.js` uses the contract:
+
+- `itemKind` is `deploy` and `takesRequests` is true.
+- `summary` takes the items of kind `deploy` that are not `dropped`.
+- Unfinished rows stand first, numbered in their `order`. The count on the title line is theirs.
+- Finished rows (`succeeded`, or `done`) stand newest first under one group row, `<n> deployed`,
+  which is open until the user folds it. It is the only row that is no item.
+- A row shows the pull request, a chip for its state, the title, its runs and the note. An unknown
+  state is shown as it is written.
+- `search` looks through the item's texts. The group row matches nothing, so a search leaves only
+  rows.
+- A `requested` row has a `delivery`, from `ItemRules.requestDelivery()`, which gives the words and
+  "Send again" of [Requests from outside](#requests-from-outside).
+- There is no `detail`, `foldScope` or `startsFolded`: the view is open, and its folds are remembered
+  for the session.

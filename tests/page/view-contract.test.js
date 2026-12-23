@@ -93,6 +93,7 @@ function viewOf(module, session, detail, folds, where) {
         `${where}: row '${row.key}' has no rowMark`,
       );
       rows.set(row.key, {
+        itemId: row.itemId,
         mark: row.rowMark,
         drawing: recorded(module.draw(row, tools)),
       });
@@ -128,6 +129,22 @@ function withLeafChanged(input, at) {
   return copy;
 }
 
+/* The page leaves the items of a module's `itemKind` out of its own lists, so a row may stand for
+   an item of that kind only, or the item would be listed twice. */
+function checkItemRows(name, module, session, rows) {
+  const items = session.items ?? [];
+  for (const [key, { itemId }] of rows) {
+    if (itemId === undefined) continue;
+    const item = items.find((candidate) => candidate.id === itemId);
+    assert.ok(item, `${name}: the item of row '${key}' is not in the sample`);
+    assert.strictEqual(
+      item.kind,
+      module.itemKind,
+      `${name}: row '${key}' is an item of a kind the module does not declare`,
+    );
+  }
+}
+
 function checkViewContract(name, module, sample) {
   assert.strictEqual(module.name, name, "the module is not named as its file");
   assert.ok(sample, `${name} has no sample`);
@@ -144,6 +161,7 @@ function checkViewContract(name, module, sample) {
     viewOf(module, sample.session, null, folds, `without detail, ${folding}`);
     const before = viewOf(module, input.session, input.detail, folds, folding);
     assert.ok(before && before.rows.size, `${name}: the sample draws no rows`);
+    checkItemRows(name, module, input.session, before.rows);
 
     for (const at of leafPaths(input)) {
       const changed = withLeafChanged(input, at);
@@ -218,6 +236,19 @@ function modelWith(change) {
   return (summary) => change(good.model(summary));
 }
 
+const rowsOfItems = modelWith((model) => ({
+  ...model,
+  rows: model.rows.map((row) => ({ ...row, itemId: row.key })),
+}));
+
+const itemSample = {
+  ...goodSample,
+  session: {
+    ...goodSample.session,
+    items: goodSample.session.entries.map(({ id }) => ({ id, kind: "entry" })),
+  },
+};
+
 test("a module that holds to the contract passes", () => {
   checkViewContract("made-up", good, goodSample);
 });
@@ -285,6 +316,23 @@ const BROKEN = [
     /session\.entries\.0\.unread changed.*do not change together/,
   ],
   [
+    "has item rows and declares no kind",
+    { model: rowsOfItems },
+    /row 'a' is an item of a kind the module does not declare/,
+    itemSample,
+  ],
+  [
+    "has item rows of another kind",
+    { itemKind: "other", model: rowsOfItems },
+    /row 'a' is an item of a kind the module does not declare/,
+    itemSample,
+  ],
+  [
+    "has an item row for no item of the sample",
+    { itemKind: "entry", model: rowsOfItems },
+    /the item of row 'a' is not in the sample/,
+  ],
+  [
     "draws what it does not mark",
     {
       model: modelWith((model) => ({
@@ -303,6 +351,12 @@ for (const [flaw, broken, failure, sample = goodSample] of BROKEN) {
     assert.throws(() => checkViewContract("made-up", module, sample), failure);
   });
 }
+
+test("a module with item rows of the kind it declares passes", () => {
+  const module = { ...good, itemKind: "entry", model: rowsOfItems };
+
+  checkViewContract("made-up", module, itemSample);
+});
 
 test("a module without a sample fails", () => {
   assert.throws(

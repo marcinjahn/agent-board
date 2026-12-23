@@ -29,6 +29,7 @@
     cancelled: ["", "Cancelled"],
   };
   var FINISHED_KEY = "finished";
+  var ITEM_KIND = "deploy";
 
   function isRecord(value) {
     return !!value && typeof value === "object";
@@ -61,7 +62,7 @@
       session: session,
       items: session.items.filter(function (item) {
         return (
-          isRecord(item) && item.kind === "deploy" && item.status !== "dropped"
+          isRecord(item) && item.kind === ITEM_KIND && item.status !== "dropped"
         );
       }),
     };
@@ -204,6 +205,8 @@
   return {
     name: "deployments",
     label: "Deploy hub",
+    itemKind: ITEM_KIND,
+    takesRequests: true,
     folds: "session-board.deployments-folds",
     summary: summary,
     model: model,

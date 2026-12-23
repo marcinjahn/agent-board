@@ -110,6 +110,9 @@ Session
 | `archived`              | Set by the user from the page; never write it                                                                            |
 | `acceptsDeployRequests` | `true` only in a deploy hub: the session takes deploy requests from the browser (see "Deploy requests from the browser") |
 
+A deploy hub writes its `deploy` items more shortly with `sb deployment`;
+`session-board deployment --help` lists its verbs.
+
 A session that carries out an initiative (a directory with a `PHASES.json`) runs
 `sb initiative <sid> <absolute directory>` once, when that file exists. The board then follows the
 planning files by itself, so do not repeat phases or tasks as items or in `now`; `pr`, `decision`
@@ -223,8 +226,8 @@ which asks for the deployment of the one PR it names and for nothing more.
 ## Watch for the user's input
 
 When the session-start note says that answers arrive as messages, do none of this section and start
-no watcher, also after `/board`. Only a deploy hub (`acceptsDeployRequests`) still keeps one, since
-deploy requests are never typed.
+no watcher, also after `/board`. A deploy hub (`acceptsDeployRequests`) still keeps one; while it
+listens, a deploy request is given to it and not typed.
 
 The user answers on the page while you work or sit idle, and nothing tells you when they do. The
 watcher does: `sb watch <sid>`, run with the Bash tool and `run_in_background: true`. It costs
@@ -282,13 +285,16 @@ it from there. The script is `deploy-hub.user.js` in this skill, and a change to
 browser only when its `@version` goes up.
 
 A request is taken only for a pull request of the owners in `SESSION_BOARD_DEPLOY_OWNERS`
-(comma-separated, `acmegroup` by default), and only while a session with `acceptsDeployRequests`
-has a watcher connected, or is running and had one in the last five minutes that was not stopped:
-a hub has none for a moment each time it handles what its watcher reported. It goes to a session
-whose watcher is connected before one that is between two watchers, and among those to the one
-that was written to last, as a `deploy` item with `deployState: "requested"`. That session's
-watcher reports it, and a later watcher reports it again, as it does a hand-back, while the
-item's `deployState` has not moved on. A second request for a PR whose deployment is under way or
+(comma-separated, `acmegroup` by default), and only while a deploy hub can be reached. A hub is a
+session with `acceptsDeployRequests`, or declared with `sb deployment <sid> hub`. It can be reached
+when it has a watcher connected, is running and had one in the last five minutes that was not stopped
+(a hub has none for a moment each time it handles what its watcher reported), or is running and takes
+typed messages. A request goes to a hub whose watcher is connected before any other, and among those
+alike to the one that was written to last, as a `deploy` item with `deployState: "requested"`. That
+session's watcher reports it, and a later watcher reports it again, as it does a hand-back, while the
+item's `deployState` has not moved on. With no watcher connected, the request is instead typed into
+the session as a message, `Board: deploy requested: <PR URL> (deployment <id>)`, where the session
+takes such messages. It asks for the same, and is sent again only when the user asks. A second request for a PR whose deployment is under way or
 done changes nothing. One exception: a request still `requested` on the board of a hub that has
 ended, or that stopped taking requests before it was told of this one, is called off there
 (`cancelled`, `dropped`) and placed on the hub that takes requests now.

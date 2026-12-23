@@ -25,8 +25,6 @@ pub struct CustomView {
     pub kind: ViewKind,
     /// What the header of a session that declared the view says of it.
     pub label: Option<&'static str>,
-    /// Whether a session that declared the view takes requests from outside.
-    pub takes_requests: bool,
     /// The kind of the items that are its rows; a read view has none.
     pub item_kind: Option<&'static str>,
 }
@@ -35,7 +33,6 @@ pub const INITIATIVE: CustomView = CustomView {
     name: "initiative",
     kind: ViewKind::Read,
     label: None,
-    takes_requests: false,
     item_kind: None,
 };
 
@@ -43,7 +40,6 @@ pub const DEPLOYMENTS: CustomView = CustomView {
     name: "deployments",
     kind: ViewKind::Written,
     label: Some("Deploy hub"),
-    takes_requests: true,
     item_kind: Some("deploy"),
 };
 
@@ -84,7 +80,7 @@ fn is_declared<F: Borrow<Fields>>(session: &Session<F>, view: &CustomView) -> bo
         ViewKind::Read => session.names_initiative(),
         ViewKind::Written => {
             session.lists_view(view.name)
-                || (view.takes_requests && session.accepts_deploy_requests())
+                || (view.name == DEPLOYMENTS.name && session.accepts_deploy_requests())
         }
     }
 }
@@ -105,6 +101,15 @@ mod tests {
     use crate::board::Board;
 
     const NONE: [&str; 0] = [];
+
+    #[test]
+    fn every_registered_view_has_a_chapter_in_the_document() {
+        let document = include_str!("../../../docs/custom-views.md");
+        for view in VIEWS {
+            let heading = format!("\n## The `{}` view\n", view.name);
+            assert!(document.contains(&heading), "{} has no chapter", view.name);
+        }
+    }
 
     fn board(session: &Value, items: &Value) -> Board {
         Board::from_value(json!({"session": session, "items": items})).expect("a session board")
@@ -143,6 +148,18 @@ mod tests {
         ] {
             assert_eq!(declared_by(&session), expected, "{session}");
         }
+    }
+
+    #[test]
+    fn accepting_deploy_requests_declares_no_other_view() {
+        let other = CustomView {
+            name: "reviews",
+            item_kind: Some("review"),
+            ..DEPLOYMENTS
+        };
+        let board = board(&json!({"acceptsDeployRequests": true}), &json!({}));
+
+        assert!(!is_declared(&board.session(), &other));
     }
 
     #[test]

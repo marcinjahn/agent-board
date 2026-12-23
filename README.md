@@ -45,6 +45,7 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `views.js`: the page's rules for custom views, the blocks of the Decisions view that only some
   sessions have (which are drawn, their rows and their folds), served the same way.
 - `views/`: one file for each custom view, which says what the view shows and draws its rows.
+- `docs/custom-views.md`: how a custom view is made and the only definition of the view contract.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
 - `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
   `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
@@ -81,7 +82,8 @@ This repository is the `board` skill, and also the server and the tools that bui
   `session-state.test.js`, `mirrored-items.test.js`, `notification-rules.test.js`,
   `list-update.test.js`, `image-attach.test.js`, `initiative-section.test.js` and `views.test.js`
   test the twelve other scripts; `view-contract.test.js` runs every view module of `views/` through
-  the same checks; the screens `image-attach.test.js` reads and the samples of the view modules are
+  the same checks and `view-document.test.js` checks that `docs/custom-views.md` names every member of a
+  view module; the screens `image-attach.test.js` reads and the samples of the view modules are
   in `tests/page/fixtures/`).
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
@@ -486,9 +488,9 @@ finds an action not done opens it again with a note: the tick is gone, and ticki
 new message.
 
 Everything else keeps the watcher and the reminders: sessions launched before the board could type
-answers, sessions without the hook set, items under a session whose session host is older, and
-deploy requests in a deploy hub. While a watcher of a session is connected, it is given the answer
-and nothing is typed.
+answers, sessions without the hook set, and items under a session whose session host is older. While
+a watcher of a session is connected, it is given the answer and nothing is typed. A deploy request is
+typed into a deploy hub in the same way, and its row stays open until the hub takes it up.
 
 The item shows how far your answer got, with "Copy answer" to copy it:
 
@@ -614,7 +616,10 @@ session-board initiative <session-id> --none
 ```
 
 The first form names the directory, which must hold a readable `PHASES.json`; the second takes it
-back. Both are silent on success. A refusal prints the server's reason and exits with status 1. A
+back. The section is one of the board's custom views, the blocks of the Decisions view that only some
+sessions have; [docs/custom-views.md](docs/custom-views.md) describes them and how to add one.
+
+Both forms are silent on success. A refusal prints the server's reason and exits with status 1. A
 board server older than the command has to be restarted first, which the command says. The server
 checks the path on the host, so a session in a cage has to give a directory by the path it has there:
 one that exists only in the cage is refused.
@@ -675,6 +680,18 @@ missing`, `PHASES.json is too large` or `TASKS.json is not valid JSON`, which ho
 nothing from the file. A problem with `PHASES.json` refuses the naming, or later shows on the
 section's line; one with a phase's directory or `TASKS.json` shows in that phase's row, and the rest
 of the plan is shown.
+
+### The deploy hub's view
+
+A session that drives deployments for others, a deploy hub, has a view of its own under its header:
+one row for each pull request or workflow run, with its state, its workflow runs and a note. The rows
+are items of kind `deploy`, and finished ones are grouped below the others.
+
+The hub writes them with `session-board deployment`: `hub` declares the session a deploy hub (with
+`--none`, no more), `add` puts a row in the queue, `state` sets how far it is, `run` adds or updates a
+workflow run, `note` says what is happening and `list` prints the rows. `session-board deployment
+--help` gives the arguments and the states. [docs/custom-views.md](docs/custom-views.md#the-deployments-view)
+says what each write leaves alone.
 
 ## Sessions you can leave and rejoin
 

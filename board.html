@@ -3113,7 +3113,8 @@
     }
 
     /* Why the user's input may not reach the session, for a session that waits on it at all:
-       one with open actions or decisions, or a deploy hub. An ended session says so already.
+       one with open actions or decisions, or one that takes requests from outside. An ended
+       session says so already.
        `unwatched` rather than `!listening`: a session is without a watcher for a moment each
        time one has reported, and only one that stays without is not watching. */
     function deliveryTrouble(session) {
@@ -3122,7 +3123,7 @@
       if (unconfirmed > 0)
         return ["bad", unconfirmed + " not confirmed by Claude"];
       var waitsOnInput =
-        (session.declaredViews || []).indexOf("deployments") >= 0 ||
+        Views.takesRequests(session, Views.registered()) ||
         openActionsAndDecisions(S.itemsBy[session.id] || []).length > 0;
       if (ItemRules.isNotWatching(session) && waitsOnInput)
         return ["warn", "Not watching the board"];
@@ -5772,10 +5773,14 @@
         .map(function (item) {
           return { item: item, n: "•" };
         });
+      var rowsOfViews = Views.itemKinds(Views.registered());
       var done = S.items
         .filter(function (i) {
           return (
-            i.kind !== "pr" && i.kind !== "deploy" && !isOpen(i) && matches(i)
+            i.kind !== "pr" &&
+            rowsOfViews.indexOf(i.kind) < 0 &&
+            !isOpen(i) &&
+            matches(i)
           );
         })
         .sort(function (a, b) {

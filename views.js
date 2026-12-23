@@ -1,10 +1,10 @@
 /* The page's rules for custom views, the named blocks of a session's Decisions view that only some
    sessions have: which view modules there are, which of them a session draws and what they add to
-   its title, the rows of a view
-   in its frame, the mark of a row, and which parts of a view are unfolded and what of that is
-   remembered.
+   its title, the rows of a view in its frame, the mark of a row, and which parts of a view are
+   unfolded and what of that is remembered.
 
-   A view module is a file of `views/`, which registers itself when the page loads it. */
+   The view contract, what a module of `views/` gives and is given, is defined in
+   `docs/custom-views.md`. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.Views = factory();
@@ -67,13 +67,38 @@
       .filter(Boolean);
   }
 
-  /* The words that the views the session declared add to its title, in the order it names them. */
-  function labels(session, views) {
+  /* The modules among `views` that the session declared, in the order it names them. */
+  function declared(session, views) {
     var names = Array.isArray(session.declaredViews) ? session.declaredViews : [];
     return names
       .map(function (name) {
-        var view = named(views, name);
-        return view && view.label;
+        return named(views, name);
+      })
+      .filter(Boolean);
+  }
+
+  /* The words that the views the session declared add to its title. */
+  function labels(session, views) {
+    return declared(session, views)
+      .map(function (view) {
+        return view.label;
+      })
+      .filter(Boolean);
+  }
+
+  /* Whether the session declared a view that takes requests from outside, so that it waits on
+     input. */
+  function takesRequests(session, views) {
+    return declared(session, views).some(function (view) {
+      return !!view.takesRequests;
+    });
+  }
+
+  /* The kinds of the items that are rows of a view, which the page's own lists leave out. */
+  function itemKinds(views) {
+    return views
+      .map(function (view) {
+        return view.itemKind;
       })
       .filter(Boolean);
   }
@@ -229,6 +254,8 @@
     registered: registered,
     compose: compose,
     labels: labels,
+    takesRequests: takesRequests,
+    itemKinds: itemKinds,
     FRAME_KEYS: FRAME_KEYS,
     framed: framed,
     rowMark: rowMark,

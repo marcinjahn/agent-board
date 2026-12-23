@@ -109,9 +109,11 @@ and nothing ever deletes the planning files.
 
 On the page the initiative section is the view module `views/initiative.js`, drawn by the view frame
 like every custom view. Its rules are in `initiative-section.js`; `board.html` has no code of its own
-for it.
+for it. `docs/custom-views.md` has its chapter.
 
 ## Custom views
+
+`docs/custom-views.md` says how to add one and is the only definition of the view contract.
 
 A custom view is a named block of a session's Decisions view that only some sessions have:
 `initiative`, which the server reads, and `deployments`, which sessions write. Views are registered in
@@ -162,6 +164,9 @@ cargo deny check advisories bans licenses sources
 node --test tests/page/*.test.js
 ```
 
+A registered view without a chapter in `docs/custom-views.md` fails a test of `board-core`, a member
+of a view module missing there fails `tests/page/view-document.test.js`.
+
 `cargo test --doc` is separate because nextest does not run doc tests. `cargo-nextest` and
 `cargo-deny` are not part of the toolchain and may need installing. The last command needs Node (no
 package, no `npm install`); CI runs it in the `page` job.
@@ -179,7 +184,7 @@ package, no `npm install`); CI runs it in the `page` job.
 - `board.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
   you meant to change.
 - `crates/board-server/src/assets.rs` embeds each asset by name (`#[include = ...]`); a new asset
-  needs its own line there, a view module in `views/` none. Debug builds read the files from disk,
+  needs its own line there, a view module in `views/` none (see `docs/custom-views.md`). Debug builds read the files from disk,
   release builds embed them.
 - `terminal-queue.js` is the page's ordered queue of the terminal WebSocket's frames. The page loads
   it before its own script, and the server sends it with `no-store` through `fixed_page`. It is a
