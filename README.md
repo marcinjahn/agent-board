@@ -400,16 +400,28 @@ the listed one is served, which is the setup to use.
 
 ### Browser notifications
 
-The board page can raise a browser notification when an item starts needing you: an open action or
-decision that is not handed back, in a live session. They are off until you switch them on with the
-control at the foot of the page, which is when the browser asks for permission. The choice is
-remembered in that browser. Switching off stops them without changing the browser's permission.
+The board page can raise a browser notification about a live session that is not archived, for three
+things:
 
-- Items already waiting when the page loads do not notify. Each item notifies once, and again if it
+- an item starts needing you: an open action or decision that is not handed back;
+- a session is blocked in the terminal: a dialog is open there (see [Dialogs on the
+  board](#dialogs-on-the-board)). One notification for one dialog, with the question, the plan or the
+  tool it is about, or "Blocked in the terminal" when the board does not know what it asks. A click
+  opens the session's Control view when it has one;
+- a turn ends: "Its turn ended", or "Its turn stopped on an error". Not for a turn you interrupted or
+  a session that has just started.
+
+The last two need the [hook set](#what-a-launched-session-reports). There are two switches at the
+foot of the page, both off until you turn them on: "Browser notifications" for items and blocked
+sessions, and "When a turn ends" for ended turns. The browser asks for permission when a switch needs
+it. The choices are remembered in that browser. Switching off stops them without changing the
+browser's permission.
+
+- What was already so when the page loads does not notify. Each item notifies once, and again if it
   is done and later opened again. Several items of one session arriving together give one
   notification with their number.
 - Nothing is notified while a board tab is visible, in any window. With several board tabs open,
-  each item notifies once. Clicking a notification brings up the board on that session. There is no
+  each thing notifies once. Clicking a notification brings up the board on that session. There is no
   sound.
 - They need a secure origin: they work at `http://127.0.0.1:7433/` or `http://localhost:7433/` on the
   computer that runs the board, not on a phone or over the LAN, where the control says why. The two
@@ -450,6 +462,12 @@ The Decisions view has three copy controls, which work over plain HTTP too:
 
 Pull requests that are merged, closed, done or dropped are under "Merged and closed", which is
 collapsed until you open it.
+
+The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
+under "Needs you", marked `•` instead of a number. While open they count like the items that need
+you: on the session's tab, on the "Decisions" button, in the needs-you count, on the badge and in the
+title. The session does not write them and they are not stored, so they are not in `sb show`. They
+have no answer field, no option button, no tick box, no id to copy and no command block.
 
 ### Answers from the page
 
@@ -943,6 +961,38 @@ all the same. A session that has ended, or has reported nothing yet, is shown as
   Claude Code says nothing at the moment you allow a prompt, so the tab may still say blocked while
   the allowed command runs;
 - any of them: when you interrupt, when the session ends, and at a `/clear` or a resume.
+
+#### Dialogs on the board
+
+A dialog open in the terminal of a session or of one of its subagents also shows on the page, as an
+item under "Needs you". It is answered in the terminal, so its one control is "Open Control view",
+which an open item has when the session has a [Control view](#the-control-view).
+
+| Dialog              | What the item says                                                        | How it can end                                       |
+| ------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------- |
+| A question          | The questions with their options and the options' descriptions            | "Answered: …", "Dismissed", "Closed in the terminal" |
+| A plan              | "A plan waits for approval"; the plan itself is not on the board          | "Approved", "Rejected", "Closed in the terminal"     |
+| A permission prompt | "`<tool>` wants to run", with the description of a `Bash` or `Agent` call | "Denied or dismissed", "Closed in the terminal"      |
+
+An item of a subagent's dialog says "Asked by a subagent.", and one whose question the board did not
+get says "A question waits in the terminal". The answers to several questions are listed each with
+its question, and a question answered with no answer reported says "Answered in the terminal".
+
+An item ends when its dialog is seen to be over, by the rules of [when "Blocked in the terminal"
+ends](#the-states). Claude Code says nothing at the moment you allow a permission prompt, so an
+allowed prompt can stay listed until the next such step of the session or subagent that asked, and it
+then says "Closed in the terminal". So does a dialog that gave way to another one of the same session
+or subagent. An ended item counts nowhere and stays for a minute, at most the latest five of a
+session. After a restart of the board server the items are gone, though the session still shows as
+blocked.
+
+#### The end of the last message
+
+When a turn has finished, the Decisions view shows the end of Claude's last message below the state:
+its last 5 lines that are not blank, at most 400 characters, with `…` in front when something was
+cut. It goes when the next turn starts. A turn that stopped on an error, one that you interrupted and
+one that ended while a background task still runs show none. A restart of the board server forgets
+it.
 
 #### The "now" line
 
@@ -1947,26 +1997,42 @@ decision and checks of a pull request). Which pull requests it reads follows fro
 any pull request your login can see, in private repositories too. The server's log names the
 address of a pull request that cannot be read, never what `gh` printed.
 
-They can see what each launched session is doing: its state, and the description of its latest
-`Bash` or `Agent` call or the subject of its latest task, which are Claude's own words and can
-mention anything it works on.
+They can see what each launched session is doing: its state, the description of its latest `Bash`
+or `Agent` call or the subject of its latest task, the questions and options of its open question
+dialogs and the answers they got, the tool and description of a permission prompt, and the end of
+its last message. The texts among these are yours or Claude's, and can mention anything the session
+works on, quoting files and command output included.
 
 That comes from session events (see [What a launched session
 reports](#what-a-launched-session-reports)), posted to `POST /api/sessions/<sid>/events`. An event
-holds only the session's name, the hook event's name and time and, where they apply, the subagent's
-id, the tool's name, whether a prompt is the report of a background task, whether a background task
-still runs, how the session started, the description or the subject as one line of at most 200
-characters, and the address of a pull request (its URL, repository and number) that a `gh pr create`
-call, or a call of a command in `SESSION_BOARD_PR_COMMANDS`, opened or found open, and of a
-submitted prompt only the delivery marks in it. Prompts, commands and other tool input, the rest of
-a tool's output, your answers, Claude's messages and file contents are never sent. The turn, the
-open dialogs and "now" are kept in memory. The board file stores the derived state only (the state,
-its reason, when it began and when the turn started). The event log records each event taken as a
-`session_event` with the `session`, the `hook_event` and, when there is one, the `tool`, never the
-description, the subject or the address. These entries are frequent, so the log moves to
-`events.jsonl.1` sooner and the statistics reach less far back. An event is accepted only for a
-session that is linked, under the name in its link, and with no authentication, like everything
-else: whoever can reach the board can post one and change what is shown.
+holds only the session's name, the hook event's name and time and, where they apply:
+
+- the subagent's id, the tool's name, whether a prompt is the report of a background task, whether a
+  background task still runs, how the session started and why a turn was interrupted;
+- the id of a question's or a plan's call;
+- the description of a `Bash` or `Agent` call, also when it asks for permission, or the subject of a
+  created task, as one line of at most 200 characters;
+- of a question dialog, at most 8 questions (1000 characters each) with at most 8 options each (a
+  label of one line and a description of at most 500 characters), and, once answered, the answers
+  (500 characters each);
+- when the main session's turn ends with no background task running, the end of its last message (at
+  most 5 lines and 400 characters);
+- the address of a pull request (its URL, repository and number) that a `gh pr create` call, or a
+  call of a command in `SESSION_BOARD_PR_COMMANDS`, opened or found open;
+- of a submitted prompt, only the delivery marks in it.
+
+The rest of a prompt, the command or any other input of a call beyond what is listed here, the rest of a tool's
+output, the text of a plan and any other part of Claude's messages are never sent.
+
+The questions, options, answers, the prompt's tool and description, the end of the message, the
+description and the subject are kept in the server's memory only, and so are the turn and the open
+dialogs. None of those texts is stored in a board file or written to a log. The board file stores the
+derived state (the state, its reason, when it began and when the turn started) and, from the address
+of a pull request, its `pr` item. The event log records each event taken as a `session_event` with
+the `session`, the `hook_event` and, when there is one, the `tool`. These entries are frequent, so
+the log moves to `events.jsonl.1` sooner and the statistics reach less far back. An event is accepted
+only for a session that is linked, under the name in its link, and with no authentication, like
+everything else: whoever can reach the board can post one and change what is shown.
 
 Who can reach it:
 

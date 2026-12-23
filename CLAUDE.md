@@ -23,10 +23,12 @@ breaks.
 A launched session reports what it is doing through the hook set, hooks the launcher gives it in the
 program's one `--settings`.
 
-- `board-core`: `session_event.rs` is the event as posted, which only ever gains fields;
-  `derived_state.rs` holds the rules that turn a session's events into the derived state and "now",
-  `pull_request.rs` the address of a pull request, `automatic_pr.rs` the `pr` items the server
-  makes from events, `delivery_mark.rs` the mark a submitted prompt is searched for, and
+- `board-core`: `session_event.rs` is the event as posted, which only ever gains fields, with the
+  limits of its texts (`Line`, `Passage`); `dialog.rs` the questions and answers of a question
+  dialog; `derived_state.rs` the rules that turn a session's events into the derived state, "now",
+  the excerpt and the open dialogs; `mirrored_item.rs` the item that stands for a dialog and how it
+  ends; `pull_request.rs` the address of a pull request, `automatic_pr.rs` the `pr` items the
+  server makes from events, `delivery_mark.rs` the mark a submitted prompt is searched for, and
   `typed_delivery.rs` the rules of typing the user's input into the session as a message, all without
   I/O.
 - `board-cli`: `hook_set.rs` (the entries and the setting `SESSION_BOARD_HOOK_SET`),
@@ -39,19 +41,25 @@ program's one `--settings`.
 - `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments and capability names to the
   program, and whether the session takes `Deliver` messages.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
-  activity in memory, `github.rs` runs `gh`, and `pull_request_refresh.rs` is the background task
-  that keeps `prState` and `checks` of open `pr` items current.
+  activity in memory, `handlers/board.rs` puts `mirroredItems` and `excerpt` into the payload (not
+  into the session route, so not into `sb show`), `github.rs` runs `gh`, and
+  `pull_request_refresh.rs` is the background task that keeps `prState` and `checks` of open `pr`
+  items current.
 - `board-server`, typed delivery: `typed_delivery.rs` types what is due into the sessions, one run per
   session, whatever the session is doing. `prompt_turns.rs` lets either one delivery or the pages
   that hold the prompt write to a session, so everything new that types a message takes a turn there
   before it connects.
 
+The facts of dialogs and ended turns are read in one place on each side: `SessionActivity::shown_at`
+in the server, `MirroredItems` and `SessionState.shown` on the page.
+
 Only reduced events leave the session: of the free text in a hook's input, `hook_event.rs` takes the
 description of a `Bash` or `Agent` call and the subject of a created task, each as one short line,
-of a `Bash` call's command and output only the address of a pull request it opened or found open,
-and of a submitted prompt only its delivery marks. Never add a prompt, a command, other tool input,
-other tool output or an answer. The
-description and the subject are not stored or logged, and the event log never holds the address.
+the questions, options and answers of a question dialog, the end of the main session's last message
+when its turn ends with no background task running, of a `Bash` call's command and output only the
+address of a pull request it opened or found open, and of a submitted prompt only its delivery marks.
+Never add a prompt, a command, other tool input, other tool output or the text of a plan. Apart from the address, none of these is stored in a
+board file or logged: the server holds them in memory. The event log never holds the address.
 
 Lock order: the lock of the activities (`activity.rs`) is never held across an await and never takes
 the board-write lock, so it may be taken while the board-write lock is held, never the other way
@@ -244,20 +252,24 @@ package, no `npm install`); CI runs it in the `page` job.
   by which the session was last heard of (`freshAt()`). The page loads it before its own script, and
   the server sends it at `/session-state.js` with `no-store` through `fixed_page`, like
   `session-follow.js`. `derivedNow` can hold a tool call's words and `excerpt` is Claude's, so both
-  are inserted as text.
+  are inserted as text. No other code reads `session.excerpt`.
 - `mirrored-items.js` (global `MirroredItems`) holds the page's rules on the `mirroredItems` of a
   session: which are open or just ended (`open()`, `listed()`), what a row shows of one (`lines()`),
   its one line for a notification (`summary()`) and what the search looks through (`searchText()`).
-  No field is taken to be well formed, and every text is inserted as text. The page loads it before
-  its own script, and the server sends it at `/mirrored-items.js` with `no-store` through
+  No field is taken to be well formed, and every text is inserted as text. No other code reads
+  `session.mirroredItems`. Open ones count with the items that need the user in what the page shows
+  (`waitingCount()`), never in what is handed back or delivered (`needsYou()`). The page loads it
+  before its own script, and the server sends it at `/mirrored-items.js` with `no-store` through
   `fixed_page`, like `session-follow.js`.
 - `notification-rules.js` (global `NotificationRules`) holds the rules of which browser notifications
   are due, in three kinds: items that need the user, a blocked session and an ended turn. It gives
   the `notices` of a board with the keys the shared record knows them by (`notices()`), what one poll
   leads to (`poll()`), what is left to raise after the settle time (`settle()`), and the title, body,
   tag and view of one (`shown()`). It touches no storage, timer or clock: the record and the times
-  come in and a new record goes out. The page loads it before its own script, and the server sends it
-  at `/notification-rules.js` with `no-store` through `fixed_page`, like `session-follow.js`.
+  come in and a new record goes out. The page keeps the record (`session-board.notified`) and the two
+  switches (`NOTIFY_SWITCHES`), and forgets the record only when both are off. The page loads it
+  before its own script, and the server sends it at `/notification-rules.js` with `no-store` through
+  `fixed_page`, like `session-follow.js`.
 - The server remembers each start that succeeded (`crates/board-server/src/starting.rs`): the
   identity of its session host (its own pid and the program's), location and directory, in memory
   only, so a restart forgets them. Which of them are starting sessions is worked out at each use and
@@ -308,6 +320,8 @@ package, no `npm install`); CI runs it in the `page` job.
   `S.items`: while the user types the redraw waits, and another session may be selected by then.
   Drafts, editing and writing are kept by `itemKey()`, the session and the item, and a draft goes
   only once its answer is saved.
+  A mirrored item's row is keyed and marked the same way, but it is no item: `itemAt()` finds none
+  and it has none of an item's controls.
 - The browser's scroll anchoring stays on: nothing sets `overflow-anchor`, and an update sets no
   margin, padding, width, height or position on the lists' containers. `keepPlace()` runs a change
   and then corrects what anchoring left. A change made outside `render()` that can change a height
