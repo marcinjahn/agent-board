@@ -91,6 +91,7 @@ pub(crate) enum LockedRoute {
     SetUserInput(Id, Id),
     MarkDoneByAgent(Id, Id),
     SetArchived(Id),
+    Finish(Id),
     WatcherEnded(Id, Id),
     GetDeployRequest,
     DeclareDeployments(Id),
@@ -151,6 +152,7 @@ impl Route {
                 LockedRoute::MarkDoneByAgent(Id::parse(sid)?, Id::parse(item)?)
             }
             ("POST", ["sessions", sid, "archived"]) => LockedRoute::SetArchived(Id::parse(sid)?),
+            ("POST", ["sessions", sid, "finished"]) => LockedRoute::Finish(Id::parse(sid)?),
             ("POST", ["sessions", sid, "watchers", watcher, "ended"]) => {
                 LockedRoute::WatcherEnded(Id::parse(sid)?, Id::parse(watcher)?)
             }
@@ -240,6 +242,7 @@ impl LockedRoute {
             Self::ShowSession(sid) => handlers::sessions::show(locked, &sid),
             Self::PatchSession(sid) => handlers::sessions::patch(locked, &sid, input),
             Self::SetArchived(sid) => handlers::sessions::set_archived(locked, &sid, input),
+            Self::Finish(sid) => handlers::sessions::finish(locked, &sid, input),
             Self::WatcherEnded(sid, watcher) => {
                 handlers::watcher::watcher_ended(locked, &sid, &watcher, input)
             }

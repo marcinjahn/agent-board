@@ -11,7 +11,7 @@ use board_core::config::Config;
 use board_core::deploy::{Deploys, HubPresence};
 use board_core::events::{EventLog, PendingEvents};
 use board_core::store::{ListedBoard, LoadError, Store, StoreError, UnreadableBoard};
-use board_core::time::{epoch_seconds, format_seconds};
+use board_core::time::{epoch_seconds, format_millis, format_seconds};
 use board_core::views;
 use board_session_host::socket_dir::SessionName;
 use jiff::Timestamp;
@@ -188,6 +188,11 @@ impl<'a> Locked<'a> {
     /// The moment as the boards store it.
     pub fn stamp(&self) -> String {
         format_seconds(self.at)
+    }
+
+    /// Like [`stamp`](Self::stamp), for a time that is compared with those of session events.
+    pub fn stamp_millis(&self) -> String {
+        format_millis(self.at)
     }
 
     pub fn store(&self) -> &Store {

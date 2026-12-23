@@ -38,7 +38,7 @@ pub const UNNUMBERED: i64 = 0;
 pub const MAX_DELIVERIES: i64 = 3;
 
 /// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 23] = [
+pub const SESSION_DERIVED: [&str; 25] = [
     "id",
     "items",
     "needsYou",
@@ -62,8 +62,12 @@ pub const SESSION_DERIVED: [&str; 23] = [
     "excerpt",
     VIEWS,
     "declaredViews",
+    FINISHED_AT,
+    FINISHED_NOTE,
 ];
 
+const FINISHED_AT: &str = "finishedAt";
+const FINISHED_NOTE: &str = "finishedNote";
 const INITIATIVE_DIR: &str = "initiativeDir";
 /// Stored as the written views the session declared; a view of the session holds under the same
 /// name those to draw.
@@ -232,11 +236,32 @@ impl<F: Borrow<Fields>> Session<F> {
     pub fn is_archived(&self) -> bool {
         self.fields().is_set("archived")
     }
+
+    /// When the session said that its work is complete, in the millisecond form, while it has had
+    /// no new turn since.
+    #[must_use]
+    pub fn finished_at(&self) -> Option<&str> {
+        self.fields().str_field(FINISHED_AT)
+    }
 }
 
 impl<F: BorrowMut<Fields>> Session<F> {
     pub fn set_updated_at(&mut self, at: &str) {
         self.set("updatedAt", at);
+    }
+
+    /// Stores that the session's work was complete at `at`. The note of an earlier time goes.
+    pub fn set_finished(&mut self, at: &str, note: Option<&str>) {
+        self.set(FINISHED_AT, at);
+        match note {
+            Some(note) => self.set(FINISHED_NOTE, note),
+            None => self.remove(FINISHED_NOTE),
+        }
+    }
+
+    pub fn clear_finished(&mut self) {
+        self.remove(FINISHED_AT);
+        self.remove(FINISHED_NOTE);
     }
 }
 

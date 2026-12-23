@@ -52,6 +52,10 @@ program's one `--settings`.
   that hold the prompt write to a session, so everything new that types a message takes a turn there
   before it connects.
 
+`finishedAt` and `finishedNote` on a session are what `session-board finished` says, kept until an
+event moves the start of the main turn (`derived_state::begins_turn`); a session write cannot set
+them.
+
 The facts of dialogs and ended turns are read in one place on each side: `SessionActivity::shown_at`
 in the server, `MirroredItems` and `SessionState.shown` on the page.
 

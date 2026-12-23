@@ -120,6 +120,20 @@ fn item_show_and_done_act_on_the_session_however_it_is_named() {
     }
 }
 
+/// `finished` came after the older form and does not have it.
+#[test]
+fn finished_acts_on_the_session_it_runs_in_or_the_named_one() {
+    for naming in [Naming::Environment, Naming::Option] {
+        let board = board_with_both_sessions();
+
+        naming.run(&board, CURRENT, &["finished"], &["shipped"]);
+
+        let note = |sid: &str| board.page_session(sid)["finishedNote"].clone();
+        assert_eq!(note(CURRENT), "shipped", "{naming:?}");
+        assert_eq!(note(OTHER), Value::Null, "{naming:?}");
+    }
+}
+
 #[test]
 fn initiative_acts_on_the_session_however_it_is_named() {
     let directory = initiative_directory();
@@ -203,10 +217,11 @@ fn whole_lines_of_the_older_form_still_work() {
 }
 
 /// One line of every command and verb, without a session.
-const LINES: [&[&str]; 10] = [
+const LINES: [&[&str]; 11] = [
     &["item", "a", "{}"],
     &["show"],
     &["done", "a"],
+    &["finished", "shipped"],
     &["initiative", "/plan"],
     &["deployment", "hub"],
     &["deployment", "add", PULL],

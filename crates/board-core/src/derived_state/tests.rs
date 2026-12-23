@@ -867,3 +867,15 @@ fn now_is_shown_with_its_time() {
         json!({"text": "Write the parser", "at": "2025-12-15T07:05:45.010Z"})
     );
 }
+
+#[test]
+fn a_turn_begins_when_the_start_of_the_main_turn_moves() {
+    let of = |started: &str| json!({"state": "working", "turnStartedAt": started});
+    let (first, second) = (of("first"), of("second"));
+
+    assert!(begins_turn(None, Some(&first)));
+    assert!(begins_turn(Some(&first), Some(&second)));
+    assert!(!begins_turn(Some(&first), Some(&first)));
+    assert!(!begins_turn(Some(&first), None));
+    assert!(!begins_turn(None, Some(&json!({"state": "idle"}))));
+}

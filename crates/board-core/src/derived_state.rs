@@ -108,6 +108,15 @@ pub struct DerivedState {
     pub turn_started_at: Option<Timestamp>,
 }
 
+/// Whether the turn that the stored derived state `after` tells of started later than what
+/// `before` knows: the main turn's next one has begun.
+#[must_use]
+pub fn begins_turn(before: Option<&Value>, after: Option<&Value>) -> bool {
+    // As stored, since the start loses what is finer than a millisecond there.
+    let start = |state: Option<&Value>| state.and_then(|state| state.get("turnStartedAt").cloned());
+    start(after).is_some_and(|after| start(before) != Some(after))
+}
+
 /// What a session is doing "now", in its own words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Now {

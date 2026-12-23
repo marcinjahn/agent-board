@@ -23,12 +23,14 @@ and deployment below.
 
 The board:
   item <id> [json]        show                      done <id> [note]
+  finished [<one line>]
+      say that the session's work is complete, until its next turn
   initiative <dir> | --none
       show the phases and tasks of the initiative in this directory on the
       session's tab
   deployment <verb> ...
       the rows of a deploy hub: hub, add, state, run, note, list
-  --session <SID>, with any of these five:
+  --session <SID>, with any of these six:
       another session than the one this runs in
   session <sid> [json]    watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event";

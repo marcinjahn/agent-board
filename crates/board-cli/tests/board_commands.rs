@@ -490,6 +490,23 @@ fn a_server_without_the_route_is_said_to_be_older() {
 }
 
 #[test]
+fn finished_says_of_a_server_without_the_route_that_it_is_older() {
+    let board = Board::without_service();
+    let listener =
+        TcpListener::bind((Ipv4Addr::LOCALHOST, board.port)).expect("the board's port is free");
+    let server = spawn(move || serve_as_an_older_server(&listener));
+
+    let output = board.sb(&["finished", "--session", "s1", "shipped"]);
+
+    assert_eq!(output.code, Some(1));
+    assert_eq!(
+        output.stderr,
+        "session-board: the board server is older than this command and has to be restarted\n"
+    );
+    server.join().expect("the stand-in server ends");
+}
+
+#[test]
 fn naming_an_initiative_keeps_the_session_live() {
     let board = Board::new();
     let directory = initiative_directory();

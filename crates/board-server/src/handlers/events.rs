@@ -6,6 +6,7 @@ use std::time::Instant;
 use board_core::automatic_pr;
 use board_core::board::{Board, Fields};
 use board_core::delivery::Applied;
+use board_core::derived_state::begins_turn;
 use board_core::events::{PendingEvent, PendingEvents};
 use board_core::pull_request::PullRequest;
 use board_core::session_event::{EventResult, SessionEvent, SessionEventReply};
@@ -57,7 +58,11 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Even
     // failed is saved with the next event.
     let state_changed = derived != stored;
     if state_changed {
+        let new_turn = begins_turn(stored.as_ref(), derived.as_ref());
         let mut session = board.session_mut();
+        if new_turn {
+            session.clear_finished();
+        }
         match derived {
             Some(derived) => session.set(DERIVED_STATE, derived),
             None => {

@@ -11,6 +11,7 @@ pub mod deployment;
 pub mod done;
 pub mod ended;
 pub mod event;
+pub mod finished;
 mod help;
 pub mod initiative;
 pub mod instruction;
@@ -345,6 +346,16 @@ pub enum ClientCommand {
         #[arg(hide = true, allow_hyphen_values = true, value_parser = ignored_argument)]
         _extra: Vec<String>,
     },
+    /// Say that the session's work is complete
+    Finished {
+        #[command(flatten)]
+        session: SessionOption,
+        #[arg(allow_hyphen_values = true)]
+        note: Option<String>,
+        /// Refused, as a line that was not quoted
+        #[arg(hide = true, allow_hyphen_values = true)]
+        extra: Vec<String>,
+    },
     /// Block until the user hands something back or requests a deployment
     Watch {
         #[arg(allow_hyphen_values = true)]
@@ -567,6 +578,16 @@ pub fn run(
             non_empty(id),
             non_empty(note),
         ),
+        ClientCommand::Finished {
+            session,
+            note,
+            extra,
+        } => finished::run(
+            ctx,
+            &session.resolve(environment)?,
+            non_empty(note).as_deref(),
+            &extra,
+        ),
         ClientCommand::Watch { sid, .. } => watch::run(ctx, non_empty(sid)),
         ClientCommand::Stats { sid, .. } => stats::run(ctx, non_empty(sid)),
         ClientCommand::Start { .. } => start::run(ctx),
@@ -661,12 +682,14 @@ and deployment below.
 
 The board:
   item <id> [json]        show                      done <id> [note]
+  finished [<one line>]
+      say that the session's work is complete, until its next turn
   initiative <dir> | --none
       show the phases and tasks of the initiative in this directory on the
       session's tab
   deployment <verb> ...
       the rows of a deploy hub: hub, add, state, run, note, list
-  --session <SID>, with any of these five:
+  --session <SID>, with any of these six:
       another session than the one this runs in
   session <sid> [json]    watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event"
