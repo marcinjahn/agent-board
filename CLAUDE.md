@@ -92,7 +92,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/list-update.test.js tests/page/image-attach.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/list-update.test.js tests/page/image-attach.test.js tests/page/initiative-section.test.js
 ```
 
 `cargo test --doc` is separate because nextest does not run doc tests. `cargo-nextest` and
@@ -221,6 +221,14 @@ package, no `npm install`); CI runs it in the `page` job.
   shifted (`lookedAt()`) and the `correction`, the one scroll by a difference after an update
   (`correction()`, `restAfter()`). The page loads it before its own script, and the server sends it
   at `/list-update.js` with `no-store` through `fixed_page`, like `session-follow.js`.
+- `initiative-section.js` (global `InitiativeSection`) holds the rules of the initiative section:
+  which shapes of a session's `initiative` and of its plan the page knows, the section's line, the
+  grouping, counting (the server's rule) and marks of phases and tasks, the `pr` item of a phase,
+  the folds and what of them is remembered, and the flat list of rows below the line. It uses
+  `ItemRules`, so it is loaded after `item-rules.js`, and the server sends it at
+  `/initiative-section.js` with `no-store` through `fixed_page`. The plan's texts come from files,
+  so they are inserted as text. A plan's pull request address may be `http`, which `safeUrl`
+  refuses, so the row carries its own `href`.
 - The lists are never emptied and filled while they stay on screen: `wantedParts()` says which
   sections and rows there are to be, and `updateLists()` alone, by key (`updateChildren()`), puts
   them on the page and takes them off. A row whose key and mark stay keeps its element; its number,

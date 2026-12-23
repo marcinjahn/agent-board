@@ -34,6 +34,8 @@ This repository is the `board` skill, and also the server and the tools that bui
   where an image goes and in what form, which wait at the message box, what becomes of Ctrl+V, how a
   new image label is read from the terminal's screen, and the order in which images and a Send go into
   the prompt), served and loaded the same way.
+- `initiative-section.js`: the page's rules for the initiative section (its line, the grouping,
+  counting and marks of phases and tasks, the folds and the rows), served the same way.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
 - `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
   `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
@@ -67,8 +69,9 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `tests/page/`: the Node tests of page logic that lives outside `board.html` (`terminal-queue.test.js`
   runs against the vendored xterm.js itself; `terminal-size.test.js`, `page-layout.test.js`,
   `session-follow.test.js`, `session-starting.test.js`, `item-rules.test.js`,
-  `session-state.test.js`, `list-update.test.js` and `image-attach.test.js` test the eight other
-  scripts; the screens the last one reads are in `tests/page/fixtures/`).
+  `session-state.test.js`, `list-update.test.js`, `image-attach.test.js` and
+  `initiative-section.test.js` test the nine other scripts; the screens `image-attach.test.js` reads
+  are in `tests/page/fixtures/`).
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -1718,7 +1721,7 @@ with it. Go back to the previous Rust release instead.
 
 ```sh
 cargo nextest run --workspace
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/list-update.test.js tests/page/image-attach.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/list-update.test.js tests/page/image-attach.test.js tests/page/initiative-section.test.js
 ```
 
 Every Rust test runs its own server on a free port with a temporary state directory and home, so none

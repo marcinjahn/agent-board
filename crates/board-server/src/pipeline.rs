@@ -153,6 +153,9 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             "/session-state.js" => return fixed_page(assets::SESSION_STATE, JAVASCRIPT),
             "/list-update.js" => return fixed_page(assets::LIST_UPDATE, JAVASCRIPT),
             "/image-attach.js" => return fixed_page(assets::IMAGE_ATTACH, JAVASCRIPT),
+            "/initiative-section.js" => {
+                return fixed_page(assets::INITIATIVE_SECTION, JAVASCRIPT);
+            }
             "/favicon.svg" => return fixed_page(assets::FAVICON, SVG),
             "/favicon-badge.svg" => return fixed_page(assets::FAVICON_BADGE, SVG),
             "/favicon.ico" => return fixed_page(assets::FAVICON_ICO, ICO),

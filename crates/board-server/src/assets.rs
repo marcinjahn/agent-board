@@ -1,6 +1,7 @@
 //! The page, its terminal queue, size, layout, session-follow, session-starting, item-rules,
-//! session-state, list-update and image-attach scripts, the userscript, the icons, the terminal
-//! emulator and the symbols font, which the server serves from the repository root.
+//! session-state, list-update, image-attach and initiative-section scripts, the userscript, the
+//! icons, the terminal emulator and the symbols font, which the server serves from the repository
+//! root.
 
 use std::borrow::Cow;
 
@@ -23,6 +24,7 @@ use crate::error::Error;
 #[include = "session-state.js"]
 #[include = "list-update.js"]
 #[include = "image-attach.js"]
+#[include = "initiative-section.js"]
 #[include = "icons/favicon.svg"]
 #[include = "icons/favicon-badge.svg"]
 #[include = "icons/favicon.ico"]
@@ -43,6 +45,7 @@ pub(crate) const ITEM_RULES: &str = "item-rules.js";
 pub(crate) const SESSION_STATE: &str = "session-state.js";
 pub(crate) const LIST_UPDATE: &str = "list-update.js";
 pub(crate) const IMAGE_ATTACH: &str = "image-attach.js";
+pub(crate) const INITIATIVE_SECTION: &str = "initiative-section.js";
 pub(crate) const FAVICON: &str = "icons/favicon.svg";
 pub(crate) const FAVICON_BADGE: &str = "icons/favicon-badge.svg";
 pub(crate) const FAVICON_ICO: &str = "icons/favicon.ico";
