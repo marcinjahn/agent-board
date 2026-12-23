@@ -3,7 +3,8 @@
 //! run the real `event` command against a real board server.
 
 use std::cell::Cell;
-use std::fs::{self, Permissions};
+use std::fs::{self, OpenOptions, Permissions};
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -17,13 +18,9 @@ use super::{
     wait_until,
 };
 
-/// The variables a session in a cage does not get from the launcher.
-const BOARD_VARIABLES: [&str; 4] = [
-    "SESSION_BOARD_PORT",
-    "SESSION_BOARD_STATE",
-    "SESSION_BOARD_RUNTIME_DIR",
-    "SESSION_BOARD_PROJECTS_DIR",
-];
+/// What stands around a prompt that is typed with bracketed paste on: a paste, then Enter.
+const PASTE_START: &str = "\u{1b}[200~";
+const PASTE_END_AND_ENTER: &str = "\u{1b}[201~\r";
 
 /// The shell function both stand-ins run their hooks with: the commands of one order in turn,
 /// each through `sh -c` with its own hook input. A hook has to end successfully and without a
@@ -108,7 +105,10 @@ pub struct HookedSession<'a> {
     /// The `hooks` of the `--settings` the program was started with.
     hooks: Value,
     orders: Cell<u32>,
-    terminal: Terminal,
+    /// How many of the bytes typed into the program the test has taken.
+    taken: Cell<usize>,
+    /// The terminal the session was launched on, which stays attached to it.
+    pub terminal: Terminal,
     launcher: Running,
 }
 
@@ -120,6 +120,7 @@ impl<'a> HookedSession<'a> {
         let (terminal, launcher) = world.start(name, location, world.board.home(), &[], true);
         let args = dir.path().join("args");
         wait_until(|| args.exists(), PATIENCE, "the program to start");
+        terminal.wait_for(READY.as_bytes());
         let args = fs::read_to_string(args).expect("the arguments");
         let settings = args
             .split_terminator('\0')
@@ -133,20 +134,75 @@ impl<'a> HookedSession<'a> {
             hooks: settings["hooks"].take(),
             dir,
             orders: Cell::new(0),
+            taken: Cell::new(0),
             terminal,
             launcher,
         }
     }
 
-    /// The names of the `SESSION_BOARD_*` variables in the program's environment.
-    pub fn board_variables(&self) -> Vec<String> {
-        fs::read_to_string(self.dir.path().join("environment"))
-            .expect("the environment")
-            .lines()
-            .filter_map(|line| line.split_once('='))
-            .filter(|(name, _)| name.starts_with("SESSION_BOARD_"))
-            .map(|(name, _)| name.to_owned())
-            .collect()
+    /// Whether the program's own environment leads to the board, by its state or its port.
+    pub fn environment_names_the_board(&self) -> bool {
+        let environment =
+            fs::read_to_string(self.dir.path().join("environment")).expect("the environment");
+        let value = |name: &str| {
+            environment
+                .lines()
+                .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+                .unwrap_or_else(|| panic!("the program has no {name}"))
+        };
+        Path::new(value("SESSION_BOARD_STATE")) == self.world.board.state()
+            || value("SESSION_BOARD_PORT") == self.world.board.port.to_string()
+    }
+
+    /// Everything typed into the program's terminal so far, byte for byte.
+    pub fn typed(&self) -> String {
+        let bytes = fs::read(self.dir.path().join("input")).unwrap_or_default();
+        String::from_utf8(bytes).expect("UTF-8 input")
+    }
+
+    /// Waits for the next prompt typed into the program, and returns its text: what follows the
+    /// prompts taken before has to be one paste and Enter. Taking it runs no hook, so a prompt
+    /// that is not [submitted](Self::submit) is one the program swallowed.
+    pub fn next_prompt(&self) -> String {
+        let taken = self.taken.get();
+        let mut typed = String::new();
+        wait_until(
+            || {
+                typed = self.typed();
+                typed[taken..].contains(PASTE_END_AND_ENTER)
+            },
+            PATIENCE,
+            "a prompt to be typed",
+        );
+        let (prompt, _) = typed[taken..]
+            .strip_prefix(PASTE_START)
+            .and_then(|rest| rest.split_once(PASTE_END_AND_ENTER))
+            .unwrap_or_else(|| panic!("not one paste and Enter: {:?}", &typed[taken..]));
+        self.taken
+            .set(taken + PASTE_START.len() + prompt.len() + PASTE_END_AND_ENTER.len());
+        prompt.to_owned()
+    }
+
+    /// Waits until `expected` follows what was taken before, byte for byte, and takes it.
+    pub fn expect_typed(&self, expected: &str) {
+        let taken = self.taken.get();
+        wait_until(
+            || self.typed().len() >= taken + expected.len(),
+            PATIENCE,
+            "the input to be typed",
+        );
+        assert_eq!(&self.typed()[taken..], expected);
+        self.taken.set(taken + expected.len());
+    }
+
+    /// Runs the hooks of a submitted prompt that reads `prompt`.
+    pub fn submit(&self, prompt: &str) {
+        self.fire(submitted(prompt));
+    }
+
+    /// Asserts that nothing was typed after what was taken so far.
+    pub fn assert_nothing_more_typed(&self) {
+        assert_eq!(&self.typed()[self.taken.get()..], "");
     }
 
     /// Whether any entry of the session's hook set hears `input`.
@@ -179,12 +235,24 @@ impl<'a> HookedSession<'a> {
     /// the variables of the program.
     pub fn fire_with_register(&self, input: Value) {
         let mut hooks = self.hooks_for(input.clone(), &self.sid);
+        hooks.push(self.registration(input));
+        self.order(Runner::AtOnce, hooks);
+    }
+
+    /// Links the session with `register` alone, so that the board knows it before any event of
+    /// it. Only for a session on the host, as [`fire_with_register`](Self::fire_with_register).
+    pub fn register(&self) {
+        let registration = self.registration(hook_sample("SessionStart--startup"));
+        self.order(Runner::Program, vec![registration]);
+        wait_until(|| self.has_lifeline(), PATIENCE, "the session's lifeline");
+    }
+
+    fn registration(&self, input: Value) -> Hook {
         let binary = self.world.board.checkout().join(".bin/session-board");
-        hooks.push(Hook {
+        Hook {
             command: format!("{} register >/dev/null 2>&1 || true", shell_quote(&binary)),
             input: with_sid(input, &self.sid),
-        });
-        self.order(Runner::AtOnce, hooks);
+        }
     }
 
     /// Runs the same hooks for `input` as a `claude` of session `sid` that the program started.
@@ -198,16 +266,9 @@ impl<'a> HookedSession<'a> {
         wait_until(|| self.has_lifeline(), PATIENCE, "the session's lifeline");
     }
 
-    /// Waits until the program was typed `line`, which is no order to it. Its first word is not
-    /// looked at.
-    pub fn wait_until_typed(&self, line: &str) {
-        let (_, rest) = line.split_once(' ').expect("a line of several words");
-        wait_for_line(&self.dir.path().join("done"), rest);
-    }
-
     /// Ends the program, and returns once the launcher and the session's lifeline have ended.
     pub fn quit(mut self) {
-        self.terminal.write(b"quit\r");
+        self.tell("quit");
         assert_eq!(self.launcher.wait().code(), Some(0));
         wait_until(
             || !self.has_lifeline(),
@@ -248,10 +309,21 @@ impl<'a> HookedSession<'a> {
             Runner::AtOnce => "together",
             Runner::Nested => "nested",
         };
-        self.terminal.write(format!("{who} {order}\r").as_bytes());
+        self.tell(&format!("{who} {order}"));
         wait_for_line(&self.dir.path().join("done"), &order.to_string());
         let printed = fs::read_to_string(self.dir.path().join("output")).unwrap_or_default();
         assert_eq!(printed, "", "a hook said something or failed");
+    }
+
+    /// Gives the program one line of its orders.
+    fn tell(&self, line: &str) {
+        // Opened for reading as well, a named pipe never waits for its other end.
+        let mut orders = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(self.dir.path().join("orders"))
+            .expect("the pipe of the orders");
+        writeln!(orders, "{line}").expect("an order is given");
     }
 
     /// The commands of the entries that Claude Code would run for `input`.
@@ -299,14 +371,25 @@ fn matches_condition(condition: &str, command: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
+/// The hook input of a submitted prompt that reads `prompt`.
+pub fn submitted(prompt: &str) -> Value {
+    let mut input = hook_sample("UserPromptSubmit--plain");
+    input["prompt"] = json!(prompt);
+    input
+}
+
 fn with_sid(mut input: Value, sid: &str) -> Value {
     input["session_id"] = json!(sid);
     input
 }
 
+/// What the program shows once its terminal takes prompts.
+const READY: &str = "READY";
+
 /// Writes the programs of a hooked session: a `claude` that records what it was started with and
-/// then does what it is told on its standard input, the `claude` it can start itself, and a
-/// `claude-cage` that runs `claude` as agent-cage does, without the board's variables.
+/// everything it is typed, and does what the lines of the pipe `orders` tell it; the `claude` it
+/// can start itself; and a `claude-cage` that runs `claude` as agent-cage does, in an environment
+/// that does not lead to the board.
 fn stand_ins(world: &LinkedWorld, dir: &Path) {
     let quoted = shell_quote(dir);
     let nested: PathBuf = dir.join("nested/claude");
@@ -325,9 +408,15 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
              {RUN_HOOKS}\
              {RUN_HOOKS_AT_ONCE}\
              env >\"$dir/environment\"\n\
+             mkfifo \"$dir/orders\"\n\
+             exec 5<&0 6<>\"$dir/orders\"\n\
+             stty raw -echo\n\
+             {{ cat >>\"$dir/input\"; printf 'quit\\n' >&6; }} <&5 3>&- &\n\
+             exec 5<&-\n\
+             printf '\\033[?2004h{READY}'\n\
              printf '%s\\000' \"$@\" >\"$dir/args.part\"\n\
              mv \"$dir/args.part\" \"$dir/args\"\n\
-             while read -r who order; do\n\
+             while read -r who order <&6; do\n\
                case $who in\n\
                  own) run_hooks \"$order\" ;;\n\
                  together) run_hooks_at_once \"$order\" ;;\n\
@@ -338,6 +427,15 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
              done\n"
         ),
     );
+    let elsewhere = shell_quote(&dir.join("elsewhere"));
+    let port = world
+        .sandbox
+        .env()
+        .into_iter()
+        .find_map(|(name, value)| (name == "SESSION_BOARD_PORT").then_some(value))
+        .expect("the sandbox has a port")
+        .into_string()
+        .expect("a port is text");
     // The wrapper stays, and the process id it gives the cage is its own. A cage's process tree
     // ends at its container, so `claude` is detached from whatever runs the tests, which may
     // itself be a `claude`; the wrapper waits until nothing holds the pipe to `cat`.
@@ -345,9 +443,10 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
         "claude-cage",
         &format!(
             "#!/bin/sh\n\
-             unset {}\n\
-             {{ AGENT_CAGE=1 AGENT_CAGE_HOST_PID=$$ setsid -f claude \"$@\" 3>&1 >&4 | cat; }} 4>&1\n",
-            BOARD_VARIABLES.join(" ")
+             export SESSION_BOARD_STATE={elsewhere}/state SESSION_BOARD_PORT={port}\n\
+             export SESSION_BOARD_RUNTIME_DIR={elsewhere}/runtime\n\
+             export SESSION_BOARD_PROJECTS_DIR={elsewhere}/projects\n\
+             {{ AGENT_CAGE=1 AGENT_CAGE_HOST_PID=$$ setsid -f claude \"$@\" 3>&1 >&4 | cat; }} 4>&1\n"
         ),
     );
 }

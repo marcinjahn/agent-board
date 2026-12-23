@@ -1,5 +1,5 @@
 //! Typed delivery end to end: what the user hands back on a real board server reaches the program
-//! of a real session host.
+//! of a real session host, and the mark the program's hook reports closes the item.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -7,134 +7,602 @@ mod common;
 mod pty;
 
 use std::fs;
-use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
+use board_session_host::Size;
+use board_session_host::protocol::{Role, SessionInfo};
 use pty::{
-    ControlView, HookedSession, LINE_PROGRAM, LinkedSession, LinkedWorld, Location, PATIENCE,
-    hook_sample, hooked_world, path_arg, report_dir, wait_until,
+    ControlView, FakeSessionHost, HookedSession, LINE_PROGRAM, LinkedWorld, Location, PATIENCE,
+    Peer, Terminal, hook_sample, hooked_world, hooked_world_with, path_arg, report_dir, wait_until,
 };
 use serde_json::{Value, json};
 
-/// How long a test waits to see that nothing is typed.
+/// How long a test waits to see that nothing happens.
 const QUIET: Duration = Duration::from_millis(500);
+/// How long before now an unconfirmed message was sent, in seconds.
+const LONG_AGO: f64 = 60.0;
+const REMIND_AFTER: &str = "SESSION_BOARD_REMIND_AFTER_SECONDS";
 
-/// A board whose sessions take deliveries.
-fn world() -> LinkedWorld {
-    let world = LinkedWorld::new();
-    world.sandbox.choose_hook_set("whole");
-    world
-}
-
-fn launch(world: &LinkedWorld, reports: &Path) -> LinkedSession {
-    let session = world.launch("work", LINE_PROGRAM, &[path_arg(reports)]);
-    session.terminal.wait_for(b"READY");
+fn launched(world: &LinkedWorld, location: Location) -> HookedSession<'_> {
+    let session = HookedSession::launch(world, "work", location);
+    session.start();
     session
 }
 
-/// Adds the decision `item`, titled as its id, and answers it. Returns its message.
-fn answer(world: &LinkedWorld, sid: &str, item: &str) -> String {
+fn add(world: &LinkedWorld, sid: &str, item: &str, kind: &str) {
     world.board.item(
         sid,
         item,
-        &json!({"kind": "decision", "status": "open", "title": item}),
+        &json!({"kind": kind, "status": "open", "title": format!("The {item}")}),
     );
-    world.board.hand_back(sid, item, &json!({"answer": "A"}));
-    let shown: Value = world.board.page_item(sid, item);
-    let reference = &shown["user"]["seq"];
-    format!(
-        "Board: my answer to \"{item}\": A [[board:{}-{reference}]]",
-        &sid[..8]
-    )
 }
 
-fn typed(reports: &Path) -> Vec<String> {
-    fs::read_to_string(reports.join("input"))
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_owned)
-        .collect()
+/// Adds the decision `item` and answers it. Returns the message that gives the session `answer`.
+fn answer(world: &LinkedWorld, sid: &str, item: &str, answer: &str) -> String {
+    add(world, sid, item, "decision");
+    answer_again(world, sid, item, answer)
 }
 
-/// `message` as [`LINE_PROGRAM`] records it, which turns bracketed paste on.
-fn pasted(message: &str) -> String {
-    format!("\u{1b}[200~{message}\u{1b}[201~")
+/// Answers the decision `item` that is on the board. Returns the message.
+fn answer_again(world: &LinkedWorld, sid: &str, item: &str, answer: &str) -> String {
+    world.board.hand_back(sid, item, &json!({"answer": answer}));
+    let mark = mark(sid, &reference(world, sid, item));
+    format!("Board: my answer to \"The {item}\": {answer} {mark}")
 }
 
-fn until_typed(reports: &Path, expected: &[String]) {
+/// The number of the input that `item` holds.
+fn reference(world: &LinkedWorld, sid: &str, item: &str) -> Value {
+    world.board.page_item(sid, item)["user"]["seq"].take()
+}
+
+fn mark(sid: &str, reference: &Value) -> String {
+    format!("[[board:{}-{reference}]]", &sid[..8])
+}
+
+fn assert_open(world: &LinkedWorld, sid: &str, item: &str) {
+    let shown = world.board.page_item(sid, item);
+    assert_eq!(shown["status"], "open", "{shown}");
+}
+
+fn assert_delivered(world: &LinkedWorld, sid: &str, item: &str) {
+    let shown = world.board.page_item(sid, item);
+    assert_eq!(shown["typed"], "delivered", "{shown}");
+    assert_eq!(shown["status"], "done", "{shown}");
+    assert!(shown["resolvedAt"].is_string(), "{shown}");
+}
+
+fn until_shown_as(world: &LinkedWorld, sid: &str, item: &str, typed: &str) {
     wait_until(
-        || typed(reports).len() >= expected.len(),
+        || world.board.page_item(sid, item)["typed"] == typed,
         PATIENCE,
-        "the messages to be typed",
+        &format!("{item} to be {typed}"),
     );
-    assert_eq!(typed(reports), expected);
 }
 
-#[test]
-fn the_answers_of_the_user_reach_the_program_in_order_before_any_session_event() {
-    let world = world();
-    let reports = report_dir();
-    let session = launch(&world, reports.path());
-
-    let expected: Vec<String> = ["first", "second", "third"]
-        .iter()
-        .map(|item| pasted(&answer(&world, &session.sid, item)))
-        .collect();
-
-    until_typed(reports.path(), &expected);
-    assert_eq!(world.board.events(Some("typed_sent")).len(), 3);
-    assert_eq!(world.board.events(Some("typed_failed")).len(), 0);
+/// Changes the stored board of the session while its server is stopped.
+fn rewrite_board(world: &LinkedWorld, sid: &str, change: impl FnOnce(&mut Value)) {
+    let file = world.board.board_file(sid);
+    let mut board: Value =
+        serde_json::from_slice(&fs::read(&file).expect("the stored board")).expect("JSON");
+    change(&mut board);
+    fs::write(&file, board.to_string()).expect("the board is stored");
 }
 
-#[test]
-fn an_answer_is_typed_whatever_the_session_is_doing() {
-    let world = hooked_world();
-    let session = HookedSession::launch(&world, "work", Location::Host);
-    session.start();
-    for (number, (sample, state)) in [
-        (None, "your_turn"),
-        (Some("UserPromptSubmit--plain"), "working"),
-        (Some("PreToolUse--ask-user-question"), "blocked"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if let Some(sample) = sample {
-            session.fire(hook_sample(sample));
+/// Restarts the server with the message of `item` sent so long ago that it is unconfirmed.
+fn let_the_confirmation_time_pass(world: &LinkedWorld, sid: &str, item: &str) {
+    world.board.stop_serving();
+    rewrite_board(world, sid, |board| {
+        let sent = &mut board["deliveries"][item]["typedAt"];
+        *sent = json!(sent.as_f64().expect("the time of the send") - LONG_AGO);
+    });
+    world.board.start_serving();
+    assert_eq!(world.board.page_item(sid, item)["typed"], "unconfirmed");
+}
+
+/// Asks for the message of `item` to be sent again. Returns the status of the reply.
+fn send_again(world: &LinkedWorld, sid: &str, item: &str) -> u16 {
+    let path = format!("/api/sessions/{sid}/items/{item}/user");
+    let reply = world
+        .board
+        .http("POST", &path, Some(&json!({"sendAgain": true})));
+    reply.expect("the server answers").0
+}
+
+fn session_info(world: &LinkedWorld) -> SessionInfo {
+    Peer::connect(&world.sandbox, "work", Role::Listing).info()
+}
+
+/// A page that holds the prompt of `session` and has typed `draft` there.
+fn page_with_draft(world: &LinkedWorld, session: &HookedSession<'_>, draft: &str) -> ControlView {
+    let mut page = ControlView::connect(world.board.port, &session.sid);
+    page.wait_for(|frame| frame.is("responder"));
+    page.send_hold_prompt();
+    page.send_input(draft.as_bytes());
+    session.expect_typed(draft);
+    page
+}
+
+mod a_hand_back {
+    use super::*;
+
+    #[test]
+    fn is_typed_as_one_prompt_whose_mark_closes_the_item() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let sid = session.sid.as_str();
+        let user = |item: &str, input: Value| {
+            world.board.hand_back(sid, item, &input);
+        };
+        let agent = |item: &str, note: &[&str]| {
+            world.board.sb_ok(&[&["done", sid, item], note].concat());
+        };
+        for (item, kind) in [
+            ("choice", "decision"),
+            ("list", "decision"),
+            ("login", "action"),
+            ("cleanup", "action"),
+            ("backup", "action"),
+        ] {
+            add(&world, sid, item, kind);
         }
-        let shown = world.board.page_session(&session.sid);
-        assert_eq!(shown["derivedState"]["state"], state);
 
-        let line = answer(&world, &session.sid, &format!("item{number}"));
+        for (item, hand_back, text) in [
+            (
+                "choice",
+                &(|| user("choice", json!({"answer": "A"}))) as &dyn Fn(),
+                "Board: my answer to \"The choice\": A",
+            ),
+            (
+                "list",
+                &|| user("list", json!({"answer": "first\n\n  second\tcolumn\nżółw"})),
+                "Board: my answer to \"The list\": first\n\n  second\tcolumn\nżółw",
+            ),
+            (
+                "login",
+                &|| user("login", json!({"done": true})),
+                "Board: I have done \"The login\".",
+            ),
+            (
+                "cleanup",
+                &|| agent("cleanup", &["removed 3 files"]),
+                "Board: an agent marked \"The cleanup\" as done: removed 3 files",
+            ),
+            (
+                "backup",
+                &|| agent("backup", &[]),
+                "Board: an agent marked \"The backup\" as done.",
+            ),
+        ] {
+            hand_back();
 
-        session.wait_until_typed(&line);
+            let prompt = session.next_prompt();
+            let mark = mark(sid, &reference(&world, sid, item));
+            assert_eq!(prompt, format!("{text} {mark}"));
+            assert_eq!(world.board.page_item(sid, item)["typed"], "sending");
+            session.submit(&prompt);
+            assert_delivered(&world, sid, item);
+        }
+        session.assert_nothing_more_typed();
+        session.quit();
     }
+
+    #[test]
+    fn is_delivered_whatever_the_session_is_doing() {
+        let world = hooked_world();
+        let session = HookedSession::launch(&world, "work", Location::Host);
+        session.register();
+        for (item, sample, state) in [
+            ("before-any-event", None, None),
+            ("on-your-turn", Some("Stop--plain"), Some("your_turn")),
+            ("at-work", Some("UserPromptSubmit--plain"), Some("working")),
+            (
+                "at-a-question",
+                Some("PreToolUse--ask-user-question"),
+                Some("blocked"),
+            ),
+        ] {
+            if let Some(sample) = sample {
+                session.fire(hook_sample(sample));
+            }
+            let shown = world.board.page_session(&session.sid);
+            assert_eq!(shown["derivedState"]["state"].as_str(), state, "{item}");
+
+            let message = answer(&world, &session.sid, item, "A");
+
+            assert_eq!(session.next_prompt(), message);
+            session.submit(&message);
+            assert_delivered(&world, &session.sid, item);
+        }
+        session.quit();
+    }
+
+    #[test]
+    fn is_delivered_to_a_session_in_a_cage() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Cage);
+
+        let message = answer(&world, &session.sid, "choice", "A");
+
+        assert_eq!(session.next_prompt(), message);
+        session.submit(&message);
+        assert_delivered(&world, &session.sid, "choice");
+        session.quit();
+    }
+
+    #[test]
+    fn is_delivered_when_it_joined_a_draft() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+
+        let message = answer(&world, &session.sid, "choice", "A");
+
+        assert_eq!(session.next_prompt(), message);
+        session.submit(&format!("and also {message}"));
+        assert_delivered(&world, &session.sid, "choice");
+        session.quit();
+    }
+
+    #[test]
+    fn leaves_the_size_its_owner_and_the_viewers_as_they_are() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let seen = || {
+            let info = session_info(&world);
+            (info.size, info.size_owner, info.viewers)
+        };
+        let deliver = |item: &str| {
+            let message = answer(&world, &session.sid, item, "A");
+            assert_eq!(session.next_prompt(), message);
+            session.submit(&message);
+        };
+        let desk_size = Size {
+            cols: 101,
+            rows: 31,
+        };
+        let desk = Terminal::new(desk_size);
+        let _attached = world.sandbox.attach(&desk, "work");
+        desk.write(b"k");
+        session.expect_typed("k");
+        wait_until(|| seen().0 == desk_size, PATIENCE, "the desk's size");
+
+        let before = seen();
+        deliver("at-the-desk");
+        assert_eq!(seen(), before);
+
+        let mut page = ControlView::connect(world.board.port, &session.sid);
+        page.wait_for(|frame| frame.is("responder"));
+        page.send_fit(90, 20);
+        page.wait_for(|frame| frame.is_size(90, 20));
+        while page.next(QUIET).is_some() {}
+
+        let before = seen();
+        assert_eq!(before.0, Size { cols: 90, rows: 20 });
+        deliver("on-the-page");
+        assert_eq!(seen(), before);
+        while let Some(frame) = page.next(QUIET) {
+            assert!(!frame.is("size") && !frame.is("responder"), "{frame}");
+        }
+    }
+
+    #[test]
+    fn is_typed_in_the_order_the_user_gave_it() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let items = ["first", "second", "third"];
+
+        let messages = items.map(|item| answer(&world, &session.sid, item, "A"));
+
+        assert_eq!(items.map(|_| session.next_prompt()), messages);
+        assert_eq!(world.board.events(Some("typed_sent")).len(), 3);
+        assert_eq!(world.board.events(Some("typed_failed")).len(), 0);
+        session.quit();
+    }
+}
+
+mod a_message_that_is_not_confirmed {
+    use super::*;
+
+    #[test]
+    fn stands_as_unconfirmed_and_is_not_repeated_until_its_late_mark_closes_the_item() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let message = answer(&world, &session.sid, "choice", "A");
+        assert_eq!(session.next_prompt(), message);
+
+        let_the_confirmation_time_pass(&world, &session.sid, "choice");
+
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+        assert_open(&world, &session.sid, "choice");
+        session.submit(&message);
+        assert_delivered(&world, &session.sid, "choice");
+        session.quit();
+    }
+
+    #[test]
+    fn is_typed_again_when_the_user_asks_and_is_confirmed_only_once_it_is_sent() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let sid = session.sid.as_str();
+        let message = answer(&world, sid, "choice", "A");
+        assert_eq!(session.next_prompt(), message);
+        assert_eq!(send_again(&world, sid, "choice"), 409);
+        let_the_confirmation_time_pass(&world, sid, "choice");
+        let mut page = page_with_draft(&world, &session, "draft");
+
+        assert_eq!(send_again(&world, sid, "choice"), 200);
+        session.submit(&message);
+        assert_open(&world, sid, "choice");
+        session.assert_nothing_more_typed();
+
+        page.send_release_prompt();
+        assert_eq!(session.next_prompt(), message);
+        session.submit(&message);
+        assert_delivered(&world, sid, "choice");
+        session.quit();
+    }
+
+    #[test]
+    fn leaves_the_decision_open_for_a_later_answer() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let first = answer(&world, &session.sid, "choice", "A");
+        assert_eq!(session.next_prompt(), first);
+
+        session.submit("Something else.");
+        assert_open(&world, &session.sid, "choice");
+
+        let second = answer_again(&world, &session.sid, "choice", "B");
+        assert_eq!(session.next_prompt(), second);
+        session.submit(&first);
+        assert_open(&world, &session.sid, "choice");
+        session.submit(&second);
+        assert_delivered(&world, &session.sid, "choice");
+        session.quit();
+    }
+}
+
+#[test]
+fn an_answer_to_an_ended_session_fails_and_goes_to_the_watcher_that_takes_it() {
+    let world = hooked_world();
+    let session = launched(&world, Location::Host);
+    let sid = session.sid.clone();
+    session.quit();
+
+    answer(&world, &sid, "choice", "A");
+
+    until_shown_as(&world, &sid, "choice", "failed");
+    assert_eq!(world.board.events(Some("typed_sent")).len(), 1);
+    assert_eq!(world.board.events(Some("typed_failed")).len(), 1);
+    assert_open(&world, &sid, "choice");
+
+    let taken = world.board.claim(&sid, None);
+    assert!(taken.to_string().contains("choice"), "{taken}");
+    assert_eq!(send_again(&world, &sid, "choice"), 409);
+}
+
+mod a_server_that_restarts {
+    use super::*;
+
+    #[test]
+    fn types_an_answer_that_was_not_sent_and_none_that_was() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let sent = answer(&world, &session.sid, "sent", "A");
+        assert_eq!(session.next_prompt(), sent);
+        let _page = page_with_draft(&world, &session, "draft");
+        let waiting = answer(&world, &session.sid, "waiting", "A");
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+
+        world.board.stop_serving();
+        session.assert_nothing_more_typed();
+        world.board.start_serving();
+        assert_eq!(session.next_prompt(), waiting);
+
+        world.board.stop_serving();
+        world.board.start_serving();
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+        session.quit();
+    }
+}
+
+mod the_prompt_a_page_holds {
+    use super::*;
+
+    const PATH_PASTE: &str = "\u{1b}[200~/tmp/picture.png\u{1b}[201~";
+
+    #[test]
+    fn takes_an_answer_only_after_the_message_of_the_page() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let mut page = ControlView::connect(world.board.port, &session.sid);
+        page.wait_for(|frame| frame.is("responder"));
+        for round in 0..20 {
+            page.send_hold_prompt();
+            page.send_input(PATH_PASTE.as_bytes());
+            session.expect_typed(PATH_PASTE);
+            let answer = answer(&world, &session.sid, &format!("choice-{round}"), "A");
+            if round == 0 {
+                thread::sleep(QUIET);
+            }
+            session.assert_nothing_more_typed();
+
+            page.send_message("Look at this picture.");
+            page.send_release_prompt();
+
+            assert_eq!(session.next_prompt(), "Look at this picture.");
+            assert_eq!(session.next_prompt(), answer);
+        }
+        session.assert_nothing_more_typed();
+        session.quit();
+    }
+
+    #[test]
+    fn takes_an_answer_once_the_page_is_gone() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let page = page_with_draft(&world, &session, PATH_PASTE);
+        let answer = answer(&world, &session.sid, "choice", "A");
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+
+        drop(page);
+
+        assert_eq!(session.next_prompt(), answer);
+        session.quit();
+    }
+}
+
+mod a_watcher {
+    use super::*;
+
+    #[test]
+    fn that_listens_takes_the_answer_and_nothing_is_typed() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        add(&world, &session.sid, "choice", "decision");
+        let mut watcher = world.board.start_listening_watcher(&session.sid);
+
+        answer_again(&world, &session.sid, "choice", "A");
+
+        let report = watcher.result(PATIENCE).expect("the watcher reports");
+        assert!(report.stdout.contains("choice"), "{report:?}");
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+        assert_eq!(world.board.events(Some("typed_sent")).len(), 0);
+        session.quit();
+    }
+
+    /// Asserts that an answer to session `sid` is not typed, that the user is reminded of it and
+    /// that a watcher is given it.
+    fn assert_it_is_the_only_way(world: &LinkedWorld, sid: &str) {
+        let shown = world.board.page_session(sid);
+        assert_eq!(shown.get("typedDelivery"), None, "{shown}");
+
+        answer(world, sid, "choice", "A");
+
+        assert_eq!(
+            world.board.wait_for_events("reminded", 1, PATIENCE).len(),
+            1
+        );
+        assert_eq!(world.board.events(Some("typed_sent")).len(), 0);
+        let mut watcher = world.board.start_watcher(sid);
+        let report = watcher.result(PATIENCE).expect("the watcher reports");
+        assert!(report.stdout.contains("choice"), "{report:?}");
+    }
+
+    #[test]
+    fn is_the_only_way_to_a_session_without_the_hook_set() {
+        let world = LinkedWorld::with_env(&[(REMIND_AFTER, "1")]);
+        world.sandbox.stand_in("notify-send", "#!/bin/sh\nexit 0\n");
+        let reports = report_dir();
+        let session = world.launch("work", LINE_PROGRAM, &[path_arg(reports.path())]);
+        session.terminal.wait_for(b"READY");
+
+        assert_it_is_the_only_way(&world, &session.sid);
+
+        assert!(!reports.path().join("input").exists());
+    }
+
+    #[test]
+    fn is_the_only_way_to_a_session_whose_session_host_does_not_announce_typed_delivery() {
+        let world = hooked_world_with(&[(REMIND_AFTER, "1")]);
+        world.sandbox.stand_in("notify-send", "#!/bin/sh\nexit 0\n");
+        let session = launched(&world, Location::Host);
+        let sid = session.sid.clone();
+        let mut info = session_info(&world);
+        assert!(info.takes_deliveries);
+        world.board.stop_serving();
+        session.quit();
+        info.takes_deliveries = false;
+        let _host = FakeSessionHost::answering_listings(&world.sandbox, info);
+        rewrite_board(&world, &sid, |board| {
+            let link = board["link"].as_object_mut();
+            let link = link.expect("the session is linked");
+            assert_eq!(link.remove("takesDeliveries"), Some(json!(true)));
+        });
+        world.board.make_live(&sid);
+        world.board.start_serving();
+
+        assert_it_is_the_only_way(&world, &sid);
+    }
+}
+
+#[test]
+fn closing_a_decision_tells_neither_a_program_nor_a_watcher() {
+    let world = hooked_world();
+    let session = launched(&world, Location::Host);
+    world.board.session("watched", &json!({"title": "watched"}));
+    add(&world, "watched", "other", "decision");
+    let mut watcher = world.board.start_listening_watcher("watched");
+    add(&world, &session.sid, "choice", "decision");
+
+    for (sid, item) in [(session.sid.as_str(), "choice"), ("watched", "other")] {
+        world.board.hand_back(sid, item, &json!({"close": true}));
+
+        let shown = world.board.page_item(sid, item);
+        assert_eq!(shown["status"], "done", "{shown}");
+        assert_eq!(shown["note"], "closed by the user", "{shown}");
+        assert_eq!(shown.get("user"), None, "{shown}");
+    }
+    thread::sleep(QUIET);
+    session.assert_nothing_more_typed();
+    let report = watcher.result(Duration::ZERO);
+    assert!(
+        report.is_none_or(|report| !report.stdout.contains("other")),
+        "the watcher reports the closed decision"
+    );
     session.quit();
 }
 
 #[test]
-fn an_answer_left_by_a_stopped_server_is_typed_once_by_the_next() {
-    let world = world();
-    let reports = report_dir();
-    let session = launch(&world, reports.path());
-    let mut page = ControlView::connect(world.board.port, &session.sid);
-    page.wait_for(|frame| frame.is("responder"));
-    page.send_hold_prompt();
-    page.send_input(b"draft\r");
-    until_typed(reports.path(), &["draft".to_owned()]);
-    let message = answer(&world, &session.sid, "pick");
-    thread::sleep(QUIET);
-    assert_eq!(typed(reports.path()), ["draft"]);
+fn the_user_is_not_reminded_of_an_answer_that_was_typed() {
+    let world = hooked_world_with(&[(REMIND_AFTER, "1")]);
+    world.sandbox.stand_in("notify-send", "#!/bin/sh\nexit 0\n");
+    let session = launched(&world, Location::Host);
+    world
+        .board
+        .session("without-typing", &json!({"title": "without-typing"}));
+    world.board.make_live("without-typing");
 
-    world.board.stop_serving();
-    assert_eq!(typed(reports.path()), ["draft"]);
-    world.board.start_serving();
-    let expected = ["draft".to_owned(), pasted(&message)];
-    until_typed(reports.path(), &expected);
+    let message = answer(&world, &session.sid, "choice", "A");
+    assert_eq!(session.next_prompt(), message);
+    answer(&world, "without-typing", "other", "A");
 
-    world.board.stop_serving();
-    world.board.start_serving();
+    let reminded = world.board.wait_for_events("reminded", 1, PATIENCE);
     thread::sleep(QUIET);
-    assert_eq!(typed(reports.path()), expected);
+    assert_eq!(world.board.events(Some("reminded")), reminded);
+    let [only] = reminded.as_slice() else {
+        panic!("one reminder: {reminded:?}");
+    };
+    assert_eq!(only["session"], "without-typing", "{only}");
+    session.quit();
+}
+
+#[test]
+fn a_cleared_session_takes_answers_on_its_new_board_and_only_marks_of_that_board() {
+    let world = hooked_world();
+    let mut session = launched(&world, Location::Host);
+    let old = answer(&world, &session.sid, "old", "A");
+    assert_eq!(session.next_prompt(), old);
+    session.fire(hook_sample("SessionEnd--clear"));
+    let old_sid = std::mem::replace(
+        &mut session.sid,
+        "7c1f4e2a-5b8d-4f30-9a6e-1d2c3b4a5f60".to_owned(),
+    );
+    session.fire_with_register(hook_sample("SessionStart--clear"));
+
+    let message = answer(&world, &session.sid, "choice", "A");
+    assert_eq!(session.next_prompt(), message);
+
+    let reference = reference(&world, &session.sid, "choice");
+    session.submit(&mark(&old_sid, &reference));
+    session.submit(&old);
+    assert_open(&world, &session.sid, "choice");
+    session.submit(&message);
+    assert_delivered(&world, &session.sid, "choice");
+    session.quit();
 }

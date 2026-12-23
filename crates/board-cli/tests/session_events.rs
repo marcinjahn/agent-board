@@ -114,7 +114,7 @@ fn a_host_session_shows_its_turns_with_nothing_written_by_the_session() {
 fn a_cage_session_reports_with_nothing_but_the_values_on_its_hook_commands() {
     let world = hooked_world();
     let session = HookedSession::launch(&world, "caged", Location::Cage);
-    assert_eq!(session.board_variables(), Vec::<String>::new());
+    assert!(!session.environment_names_the_board());
 
     run_a_turn(&world, &session);
 

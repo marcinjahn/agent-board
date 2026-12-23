@@ -65,9 +65,11 @@ pub use desktop::{
 };
 #[allow(
     unused_imports,
-    reason = "only the tests of session events need a program that runs hooks"
+    reason = "each test file uses its own part of the support"
 )]
-pub use hooked::{HookedSession, by_agent, hook_sample, hooked_world, hooked_world_with};
+pub use hooked::{
+    HookedSession, by_agent, hook_sample, hooked_world, hooked_world_with, submitted,
+};
 #[allow(
     unused_imports,
     reason = "each test file uses its own part of the support"
