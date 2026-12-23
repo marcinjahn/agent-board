@@ -3,6 +3,7 @@
 
 mod age;
 mod cleaner;
+mod layout;
 mod output;
 
 use std::collections::BTreeSet;
@@ -187,6 +188,7 @@ mod tests {
                 kind: "session".to_owned(),
                 name: "a".to_owned(),
                 title: None,
+                archived: false,
                 last_changed: "2026-12-01T10:00:00Z".to_owned(),
                 bytes: 1,
             }],

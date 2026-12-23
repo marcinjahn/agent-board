@@ -1571,8 +1571,9 @@ Every start is also recorded in the event log (see [Security](#security)).
 ## Cleaning up
 
 `session-board cleanup` removes what the board keeps for sessions that are gone. It lists what it
-would remove, with sizes and a total, and asks before it removes exactly that. Run it on the host; it
-refuses inside a cage, which cannot tell which of the host's sessions are running.
+would remove, with sizes and a total, and asks before it removes exactly that. Each session is listed
+with its title, last change, size and id, and with "archived" when it is archived on the board. Run
+it on the host; it refuses inside a cage, which cannot tell which of the host's sessions are running.
 
 ```sh
 session-board cleanup --dry-run          # list only, remove nothing
@@ -1586,7 +1587,10 @@ session-board cleanup --older-than 36h   # a lower age than the default of 7 day
 host that is there, and the board server remembers no start of it. A session that is not dead is never
 touched, however old it is. Where this cannot be told (a board or its link cannot be read, the
 lifeline cannot be probed, or there is no telling whether the session host is there), everything of
-the session stays, and the listing names it under "Staying".
+the session stays, and the listing names it under "Staying". A board whose link cannot be read may
+link any session host, so the files of all session hosts stay as well, as they do when there is no
+telling which session hosts are there. The listing says so when that keeps files that are old enough
+to go, and names the boards that cause it.
 
 **Age.** `--older-than` takes days or hours (`7d`, the default, or `36h`). A session's age is measured
 from the last change of its board file, not from the moment the session ended:

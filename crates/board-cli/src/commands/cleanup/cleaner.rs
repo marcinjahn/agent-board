@@ -112,11 +112,7 @@ struct NoStateDirectory;
 
 impl Cleaner for NoStateDirectory {
     fn list(&mut self) -> Result<Listing, Failure> {
-        Ok(Listing {
-            entries: Vec::new(),
-            bytes: 0,
-            unclear: Vec::new(),
-        })
+        Ok(Listing::default())
     }
 
     fn remove(&mut self, _ids: &[String]) -> Result<RemovalReport, Failure> {

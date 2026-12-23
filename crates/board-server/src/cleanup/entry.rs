@@ -70,6 +70,7 @@ pub struct Entry {
     pub(super) kind: Kind,
     pub(super) name: String,
     pub(super) title: Option<String>,
+    pub(super) archived: bool,
     pub(super) last_changed: SystemTime,
     pub(super) target: Target,
 }
@@ -80,6 +81,7 @@ impl Entry {
             kind,
             name: name.into(),
             title: None,
+            archived: false,
             last_changed: found.modified(),
             target: Target::Leftover(Place::of(found.measured())),
         }
@@ -106,6 +108,12 @@ impl Entry {
     #[must_use]
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
+    }
+
+    /// Whether it is a session that was archived on the board.
+    #[must_use]
+    pub const fn is_archived(&self) -> bool {
+        self.archived
     }
 
     /// When a session's board, or the leftover, was last written.

@@ -22,5 +22,7 @@ pub use containment::{Directories, UnreadableDirectory};
 pub use entry::{Entry, Kind};
 pub use gathering::{ask_session_hosts, gather};
 pub use removal::{Failed, Kept, Outcome, remove};
-pub use selection::{Criteria, Extent, Present, Selection, SessionHosts, Unclear, select};
+pub use selection::{
+    Criteria, Extent, HeldBack, Present, Selection, SessionHosts, Unclear, select,
+};
 pub use wire::{CleanupRequest, ListedEntry, Listing, RemovalReport};

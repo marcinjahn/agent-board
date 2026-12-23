@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::entry::Entry;
 use super::removal::{Failed, Kept, Outcome};
-use super::selection::{Selection, Unclear};
+use super::selection::{HeldBack, Selection, Unclear};
 
 /// Asks what can go or, with `remove`, removes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +45,9 @@ pub struct ListedEntry {
     /// Only a session has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Only a session can be.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
     /// In the form of the times on a board.
     pub last_changed: String,
     pub bytes: u64,
@@ -57,6 +60,7 @@ impl From<&Entry> for ListedEntry {
             kind: entry.kind().to_string(),
             name: entry.name().to_owned(),
             title: entry.title().map(str::to_owned),
+            archived: entry.is_archived(),
             last_changed: stamp(entry.last_changed()),
             bytes: entry.bytes(),
         }
@@ -70,12 +74,15 @@ fn stamp(time: SystemTime) -> String {
 }
 
 /// What can go.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Listing {
     pub entries: Vec<ListedEntry>,
     /// The size of all entries together.
     pub bytes: u64,
     pub unclear: Vec<Unclear>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_back: Option<HeldBack>,
 }
 
 impl From<&Selection> for Listing {
@@ -84,6 +91,7 @@ impl From<&Selection> for Listing {
             entries: selection.entries().iter().map(ListedEntry::from).collect(),
             bytes: selection.bytes(),
             unclear: selection.unclear().to_vec(),
+            held_back: selection.held_back().cloned(),
         }
     }
 }

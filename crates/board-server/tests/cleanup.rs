@@ -152,9 +152,15 @@ fn size_of(value: &Value) -> u64 {
 }
 
 #[tokio::test]
-async fn a_listing_has_exactly_the_entries_their_size_and_the_unclear_boards() {
+async fn a_listing_has_exactly_the_entries_their_size_and_what_stays_in_doubt() {
     let desk = Desk::new();
     desk.dead("s1");
+    let mut archived = board_titled("s1");
+    archived["session"]["archived"] = json!(true);
+    desk.board_of("s1", &archived);
+    let host_file = desk.runtime.path().join("gone.error");
+    fs::write(&host_file, "failed").expect("a file");
+    age(&host_file);
     desk.file("layouts/7.json", "abc");
     desk.file("boards/broken.json", "not a board");
     let board_bytes = fs::metadata(desk.board.path("boards/s1.json"))
@@ -174,6 +180,7 @@ async fn a_listing_has_exactly_the_entries_their_size_and_the_unclear_boards() {
                     "kind": "session",
                     "name": "s1",
                     "title": "s1",
+                    "archived": true,
                     "lastChanged": "2023-11-14T22:13:20Z",
                     "bytes": board_bytes + size_of(&json!({})),
                 },
@@ -187,6 +194,10 @@ async fn a_listing_has_exactly_the_entries_their_size_and_the_unclear_boards() {
             ],
             "bytes": board_bytes + size_of(&json!({})) + 3,
             "unclear": [{"name": "broken", "reason": unclear}],
+            "heldBack": {
+                "names": ["gone"],
+                "boards": [{"name": "broken", "reason": unclear}],
+            },
         })
     );
 }

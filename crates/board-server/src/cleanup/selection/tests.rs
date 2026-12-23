@@ -110,7 +110,11 @@ fn an_archived_dead_session_goes_like_any_other() {
     let mut archived = board();
     archived["session"]["archived"] = json!(true);
     fixture.board_of("s1", &archived, OLD);
-    assert_eq!(ids_after_a_week(&fixture), ["session/s1"]);
+    fixture.board("s2", None, WEEK);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), ["session/s1", "session/s2"]);
+    let archived: Vec<_> = selection.entries().iter().map(Entry::is_archived).collect();
+    assert_eq!(archived, [true, false]);
 }
 
 #[test]
@@ -409,10 +413,33 @@ fn runtime_files_stay_while_their_name_is_in_use() {
     present.starting.insert(name("starting"));
     let selection = select_in(&fixture, &criteria(WEEK), &present);
     assert_eq!(ids(&selection), ["session-host/free"]);
+    assert_eq!(selection.held_back(), None);
 
     present.session_hosts = SessionHosts::CannotTell("no answer".to_owned());
     let selection = select_in(&fixture, &criteria(WEEK), &present);
     assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(
+        selection.held_back(),
+        Some(&HeldBack {
+            names: ["free", "hosted"].map(str::to_owned).into(),
+            session_hosts: Some("no answer".to_owned()),
+            ..HeldBack::default()
+        })
+    );
+}
+
+#[test]
+fn the_files_of_a_host_that_only_an_unclear_session_links_are_held_back() {
+    let fixture = Fixture::new();
+    fixture.file("run/host.lock", "", OLD);
+    fixture.board("s1", Some("host"), OLD);
+    let mut present = nothing_present();
+    present.session_hosts = SessionHosts::CannotTell("no answer".to_owned());
+    let selection = select_in(&fixture, &criteria(WEEK), &present);
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(unclear(&selection), ["s1"]);
+    let held_back = selection.held_back().expect("the files are due");
+    assert_eq!(held_back.names, ["host".to_owned()].into());
 }
 
 #[test]
@@ -431,7 +458,29 @@ fn a_board_whose_link_is_unknown_holds_back_the_files_of_every_session_host() {
     let fixture = Fixture::new();
     fixture.file("run/host.lock", "", OLD);
     fixture.file("state/boards/s1.json", "", DAY);
-    assert_eq!(ids_after_a_week(&fixture), [""; 0]);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(unclear(&selection), [""; 0]);
+    let held_back = selection.held_back().expect("the files are due");
+    assert_eq!(held_back.names, ["host".to_owned()].into());
+    let [cause] = held_back.boards.as_slice() else {
+        panic!("not one board: {held_back:?}");
+    };
+    assert_eq!(cause.name, "s1");
+    assert_ne!(cause.reason, "");
+}
+
+#[test]
+fn a_board_whose_link_is_unknown_holds_nothing_back_when_nothing_else_would_go() {
+    let fixture = Fixture::new();
+    fixture.file("state/boards/s1.json", "", OLD);
+    fixture.file("run/young.lock", "", DAY);
+    fixture.file("run/linked.lock", "", OLD);
+    fixture.board("s2", Some("linked"), DAY);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), [""; 0]);
+    assert_eq!(unclear(&selection), ["s1"]);
+    assert_eq!(selection.held_back(), None);
 }
 
 #[test]
@@ -479,7 +528,11 @@ fn nothing_of_any_session_goes_when_the_boards_are_not_in_a_real_directory() {
     fixture.file("state/lifelines/s1", "", OLD);
     fixture.file("run/host.lock", "", OLD);
     fixture.file("state/layouts/7.json", "{}", OLD);
-    assert_eq!(ids_after_a_week(&fixture), ["layout/7"]);
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+    assert_eq!(ids(&selection), ["layout/7"]);
+    let held_back = selection.held_back().expect("the files are due");
+    assert_eq!(held_back.names, ["host".to_owned()].into());
+    assert!(held_back.boards_directory.is_some());
 }
 
 #[test]
@@ -661,6 +714,19 @@ fn a_directory_kept_under_the_name_in_the_link_goes_with_its_dead_session() {
         panic!("not three entries");
     };
     assert_eq!(first.bytes(), second.bytes() + 5);
+}
+
+#[test]
+fn a_directory_kept_under_a_name_is_held_back_while_a_link_is_unknown() {
+    let fixture = Fixture::new();
+    fixture.board("s1", Some("host"), OLD);
+    fixture.directory("state/files/host", OLD);
+    fixture.directory("state/files/left", OLD);
+    fixture.file("state/boards/broken.json", "", DAY);
+    let selection = select_with_files(&fixture, &nothing_present());
+    assert_eq!(ids(&selection), ["session/s1"]);
+    let held_back = selection.held_back().expect("the directories are due");
+    assert_eq!(held_back.names, ["host", "left"].map(str::to_owned).into());
 }
 
 #[test]

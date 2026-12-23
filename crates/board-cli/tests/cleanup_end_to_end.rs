@@ -106,7 +106,7 @@ fn the_same_fixture_gives_the_same_listing_and_result_with_and_without_a_server(
     for said in [
         "Made up dead",
         "Made up linked",
-        "\nStaying, as it cannot be told whether they are in use:\n  unclear: ",
+        "\nStaying, as it cannot be told whether they are in use:\n  unclear\n    ",
         "\nRemoved:\n",
     ] {
         assert!(served.contains(said), "{said:?} is not in: {served}");
@@ -386,7 +386,7 @@ fn what_comes_into_use_while_the_command_waits_is_kept() {
             "session/written",
             "session-host/harbor-app-4",
         ] {
-            let kept = format!("  {id}: in use now, or no longer there");
+            let kept = format!("  {id}\r\n    in use now, or no longer there");
             terminal.wait_for(kept.as_bytes());
         }
         world.assert_names_backups(&shown.replace("\r\n", "\n"));
@@ -582,8 +582,10 @@ fn a_linked_entry_is_not_followed() {
         let output = cleaned(&board, &world, &YES);
 
         for unclear in [
-            "  sym: its board is no regular file\n",
-            "  dead: sessions/dead.json is not what the board makes\n",
+            "  sym\n    its board is no regular file\n",
+            "  dead\n    sessions/dead.json is not what the board makes\n",
+            "\nStaying, as they may be in use: the files of 2 session hosts old enough to go\n  sym\n    \
+             its board may link any of them: its board is no regular file\n",
         ] {
             assert!(output.stdout.contains(unclear), "{}", output.stdout);
         }
@@ -665,7 +667,7 @@ fn a_link_that_names_a_place_outside_removes_nothing_there() {
 
         let output = cleaned(&board, &world, &YES);
 
-        for unclear in ["  relative: its link", "  absolute: its link"] {
+        for unclear in ["  relative\n    its link", "  absolute\n    its link"] {
             assert!(output.stdout.contains(unclear), "{}", output.stdout);
         }
         world

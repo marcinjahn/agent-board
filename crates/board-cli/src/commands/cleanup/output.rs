@@ -4,15 +4,14 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use board_core::time;
-use board_server::cleanup::{Kind, ListedEntry, Listing, RemovalReport};
+use board_server::cleanup::{HeldBack, Kind, ListedEntry, Listing, RemovalReport};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
+use super::layout::{Align, INDENT, aligned, item, shortened, wrapped};
 use crate::skill_backup::Backup;
 
-/// The longest title written whole.
-const TITLE_WIDTH: usize = 60;
-const UNITS: [&str; 3] = ["KB", "MB", "GB"];
+const UNITS: [&str; 6] = ["KB", "MB", "GB", "TB", "PB", "EB"];
 
 /// What can go, what stays because it cannot be told, and the skill backups.
 pub(super) fn listing(listing: &Listing, backups: &[Backup], zone: &TimeZone) -> String {
@@ -24,26 +23,64 @@ pub(super) fn listing(listing: &Listing, backups: &[Backup], zone: &TimeZone) ->
     if !listing.unclear.is_empty() {
         text.push_str("\nStaying, as it cannot be told whether they are in use:\n");
         for unclear in &listing.unclear {
-            let _ = writeln!(
-                text,
-                "  {}: {}",
-                printable(&unclear.name),
-                printable(&unclear.reason)
-            );
+            text.push_str(&item(
+                &printable(&unclear.name),
+                &printable(&unclear.reason),
+            ));
         }
+    }
+    if let Some(held) = &listing.held_back {
+        text.push_str(&held_back(held));
     }
     if !backups.is_empty() {
         text.push_str("\nNot removed (skill backups, which you can delete by hand):\n");
-        let rows: Vec<[String; 2]> = backups
-            .iter()
-            .map(|backup| {
-                [
-                    printable(&backup.path.display().to_string()),
-                    backup.bytes.map_or_else(|| "size unknown".to_owned(), size),
-                ]
-            })
-            .collect();
-        table(&mut text, &rows, [Align::Left, Align::Right]);
+        for backup in backups {
+            text.push_str(&item(
+                &printable(&backup.path.display().to_string()),
+                &backup.bytes.map_or_else(|| "size unknown".to_owned(), size),
+            ));
+        }
+    }
+    text
+}
+
+/// That the files of session hosts stay, and everything that is to blame for it.
+fn held_back(held: &HeldBack) -> String {
+    let count = held.names.len();
+    let hosts = if count == 1 {
+        "session host"
+    } else {
+        "session hosts"
+    };
+    let heading =
+        format!("Staying, as they may be in use: the files of {count} {hosts} old enough to go");
+    let mut text = format!("\n{}", wrapped(&heading, 0));
+    for board in &held.boards {
+        text.push_str(&item(
+            &printable(&board.name),
+            &format!(
+                "its board may link any of them: {}",
+                printable(&board.reason)
+            ),
+        ));
+    }
+    if let Some(reason) = &held.session_hosts {
+        text.push_str(&wrapped(
+            &format!(
+                "it cannot be told which session hosts are there: {}",
+                printable(reason)
+            ),
+            INDENT,
+        ));
+    }
+    if let Some(reason) = &held.boards_directory {
+        text.push_str(&wrapped(
+            &format!(
+                "it cannot be told which boards link them: {}",
+                printable(reason)
+            ),
+            INDENT,
+        ));
     }
     text
 }
@@ -58,12 +95,7 @@ pub(super) fn removal(report: &RemovalReport, zone: &TimeZone) -> String {
     if !report.kept.is_empty() {
         text.push_str("\nKept:\n");
         for kept in &report.kept {
-            let _ = writeln!(
-                text,
-                "  {}: {}",
-                printable(&kept.id),
-                printable(&kept.reason)
-            );
+            text.push_str(&item(&printable(&kept.id), &printable(&kept.reason)));
         }
     }
     text
@@ -104,12 +136,12 @@ fn entries(entries: &[ListedEntry], bytes: u64, zone: &TimeZone) -> String {
     if !sessions.is_empty() {
         text.push_str("Dead sessions:\n");
         let rows: Vec<[String; 3]> = sessions
-            .into_iter()
+            .iter()
             .map(|(changed, entry)| {
+                let archived = if entry.archived { "  archived" } else { "" };
                 [
-                    shortened(&printable(entry.title.as_deref().unwrap_or(&entry.name))),
                     changed.map_or_else(
-                        || printable(&entry.last_changed),
+                        || "time unknown".to_owned(),
                         |changed| {
                             changed
                                 .to_zoned_datetime(zone.clone())
@@ -118,10 +150,14 @@ fn entries(entries: &[ListedEntry], bytes: u64, zone: &TimeZone) -> String {
                         },
                     ),
                     size(entry.bytes),
+                    format!("{}{archived}", printable(&entry.name)),
                 ]
             })
             .collect();
-        table(&mut text, &rows, [Align::Left, Align::Left, Align::Right]);
+        let details = aligned(&rows, [Align::Left, Align::Right, Align::Left]);
+        for ((_, entry), details) in sessions.iter().zip(details) {
+            let _ = writeln!(text, "  {}\n    {details}", title(entry));
+        }
     }
     if !leftovers.is_empty() {
         text.push_str("Leftovers:\n");
@@ -135,7 +171,9 @@ fn entries(entries: &[ListedEntry], bytes: u64, zone: &TimeZone) -> String {
                 ]
             })
             .collect();
-        table(&mut text, &rows, [Align::Left, Align::Right, Align::Right]);
+        for row in aligned(&rows, [Align::Left, Align::Right, Align::Right]) {
+            let _ = writeln!(text, "  {row}");
+        }
     }
     let noun = if entries.len() == 1 {
         "entry"
@@ -146,13 +184,13 @@ fn entries(entries: &[ListedEntry], bytes: u64, zone: &TimeZone) -> String {
     text
 }
 
-fn shortened(title: &str) -> String {
-    const ELLIPSIS: &str = "...";
-    if title.chars().count() <= TITLE_WIDTH {
-        return title.to_owned();
+fn title(session: &ListedEntry) -> String {
+    let title = printable(session.title.as_deref().unwrap_or_default().trim());
+    if title.is_empty() {
+        "(no title)".to_owned()
+    } else {
+        shortened(&title, INDENT)
     }
-    let kept: String = title.chars().take(TITLE_WIDTH - ELLIPSIS.len()).collect();
-    format!("{kept}{ELLIPSIS}")
 }
 
 /// A size in steps of 1024, with one decimal from `KB` on.
@@ -173,40 +211,9 @@ fn size(bytes: u64) -> String {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Align {
-    Left,
-    Right,
-}
-
-/// Appends the rows, indented, in columns as wide as their widest cell.
-fn table<const COLUMNS: usize>(
-    text: &mut String,
-    rows: &[[String; COLUMNS]],
-    alignment: [Align; COLUMNS],
-) {
-    let widths: [usize; COLUMNS] = std::array::from_fn(|column| {
-        rows.iter()
-            .map(|row| row[column].chars().count())
-            .max()
-            .unwrap_or_default()
-    });
-    for row in rows {
-        let cells: Vec<String> = row
-            .iter()
-            .zip(widths)
-            .zip(alignment)
-            .map(|((cell, width), align)| match align {
-                Align::Left => format!("{cell:<width$}"),
-                Align::Right => format!("{cell:>width$}"),
-            })
-            .collect();
-        let _ = writeln!(text, "  {}", cells.join("  ").trim_end());
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::path::PathBuf;
 
     use board_server::cleanup::{Failed, Kept, Unclear};
@@ -230,6 +237,7 @@ mod tests {
             kind: kind.to_owned(),
             name: name.to_owned(),
             title: title.map(str::to_owned),
+            archived: false,
             last_changed: changed.to_owned(),
             bytes,
         }
@@ -238,7 +246,18 @@ mod tests {
     fn made_up_entries() -> Vec<ListedEntry> {
         let long =
             "A very long title that goes on and on about everything the session did ".repeat(3);
+        let archived = ListedEntry {
+            archived: true,
+            ..entry(
+                "session",
+                "0b7f3c1e-6a52-4a8e-9d43-5f1c2e8a7b90",
+                Some("Tidy up the release notes"),
+                "2026-11-28T14:20:00Z",
+                48 << 10,
+            )
+        };
         vec![
+            archived,
             entry(
                 "session",
                 "newer",
@@ -291,15 +310,33 @@ mod tests {
         ]
     }
 
+    fn names<const COUNT: usize>(names: [&str; COUNT]) -> BTreeSet<String> {
+        names.map(str::to_owned).into()
+    }
+
+    fn assert_fits(text: &str) {
+        for line in text.lines() {
+            assert!(line.chars().count() <= 80, "{line:?} in:\n{text}");
+        }
+    }
+
     #[test]
     fn a_listing_of_everything() {
         let listed = Listing {
             entries: made_up_entries(),
-            bytes: (3 << 20) + 2658,
+            bytes: (3 << 20) + (48 << 10) + 2658,
             unclear: vec![Unclear {
                 name: "odd".to_owned(),
                 reason: "its board cannot be read".to_owned(),
             }],
+            held_back: Some(HeldBack {
+                names: names(["harbor-app-1", "harbor-app-2"]),
+                boards: vec![Unclear {
+                    name: "odd".to_owned(),
+                    reason: "its board cannot be read".to_owned(),
+                }],
+                ..HeldBack::default()
+            }),
         };
 
         insta::assert_snapshot!(listing(&listed, &made_up_backups(), &two_hours_east()));
@@ -307,11 +344,7 @@ mod tests {
 
     #[test]
     fn a_listing_of_nothing_still_names_the_backups() {
-        let listed = Listing {
-            entries: Vec::new(),
-            bytes: 0,
-            unclear: Vec::new(),
-        };
+        let listed = Listing::default();
 
         assert_eq!(
             listing(&listed, &[], &two_hours_east()),
@@ -321,10 +354,94 @@ mod tests {
     }
 
     #[test]
+    fn everything_that_holds_back_the_files_of_session_hosts_is_named() {
+        let listed = Listing {
+            held_back: Some(HeldBack {
+                names: names(["harbor-app-1"]),
+                boards: vec![Unclear {
+                    name: "odd".to_owned(),
+                    reason: "its link cannot be read".to_owned(),
+                }],
+                session_hosts: Some("the runtime directory cannot be listed".to_owned()),
+                boards_directory: Some("boards is no directory".to_owned()),
+            }),
+            ..Listing::default()
+        };
+
+        insta::assert_snapshot!(listing(&listed, &[], &two_hours_east()));
+    }
+
+    #[test]
+    fn no_line_is_wider_than_a_terminal_of_80_columns() {
+        const SID: &str = "0b7f3c1e-6a52-4a8e-9d43-5f1c2e8a7b90";
+        let reason = "a reason that needs quite some words to be told in full ".repeat(4);
+        let in_doubt = vec![Unclear {
+            name: SID.to_owned(),
+            reason: reason.clone(),
+        }];
+        let widest = ListedEntry {
+            archived: true,
+            // The widest size there is.
+            ..entry(
+                "session",
+                SID,
+                Some(&"Wide ".repeat(40)),
+                "2026-11-28T14:20:00Z",
+                1_048_524,
+            )
+        };
+        let mut entries = made_up_entries();
+        entries.push(widest);
+        let listed = Listing {
+            entries: entries.clone(),
+            bytes: u64::MAX,
+            unclear: in_doubt.clone(),
+            held_back: Some(HeldBack {
+                names: names(["harbor-app-1"]),
+                boards: in_doubt,
+                session_hosts: Some(reason.clone()),
+                boards_directory: Some(reason.clone()),
+            }),
+        };
+        let report = RemovalReport {
+            removed: entries,
+            bytes: u64::MAX,
+            kept: vec![Kept {
+                id: format!("session/{SID}"),
+                reason,
+            }],
+            failed: Vec::new(),
+        };
+
+        let listing = listing(&listed, &made_up_backups(), &two_hours_east());
+        let removal = removal(&report, &two_hours_east());
+
+        assert_fits(&listing);
+        assert_fits(&removal);
+        let row = format!("    2026-11-28 16:20  1023.9 KB  {SID}  archived\n");
+        assert!(listing.contains(&row), "{listing}");
+        assert!(removal.contains(&row), "{removal}");
+    }
+
+    #[test]
+    fn a_time_that_is_none_is_said_to_be_unknown() {
+        let listed = Listing {
+            entries: vec![entry("session", "s1", None, &"x".repeat(100), 1)],
+            bytes: 1,
+            ..Listing::default()
+        };
+
+        assert_eq!(
+            listing(&listed, &[], &two_hours_east()),
+            "Dead sessions:\n  (no title)\n    time unknown  1 B  s1\nTotal: 1 entry, 1 B\n"
+        );
+    }
+
+    #[test]
     fn a_removal_with_something_kept() {
         let report = RemovalReport {
             removed: made_up_entries(),
-            bytes: (3 << 20) + 2658,
+            bytes: (3 << 20) + (48 << 10) + 2658,
             kept: vec![Kept {
                 id: "session/back".to_owned(),
                 reason: "its lifeline is held".to_owned(),
@@ -350,7 +467,8 @@ mod tests {
             (1 << 20, "1.0 MB"),
             ((1 << 30) - 1, "1.0 GB"),
             (1 << 30, "1.0 GB"),
-            (5000 << 30, "5000.0 GB"),
+            (5000 << 30, "4.9 TB"),
+            (u64::MAX, "16.0 EB"),
         ] {
             assert_eq!(size(bytes), written, "{bytes}");
         }

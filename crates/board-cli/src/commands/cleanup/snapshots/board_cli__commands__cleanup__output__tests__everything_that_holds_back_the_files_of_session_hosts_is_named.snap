@@ -1,0 +1,12 @@
+---
+source: crates/board-cli/src/commands/cleanup/output.rs
+expression: "listing(&listed, &[], &two_hours_east())"
+---
+Nothing to remove.
+
+Staying, as they may be in use: the files of 1 session host old enough to go
+  odd
+    its board may link any of them: its link cannot be read
+  it cannot be told which session hosts are there: the runtime directory cannot
+  be listed
+  it cannot be told which boards link them: boards is no directory

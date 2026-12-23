@@ -379,7 +379,7 @@ fn what_the_server_keeps_and_fails_to_remove_is_said() {
     assert!(
         output
             .stdout
-            .ends_with("\nKept:\n  session/b: in use now, or no longer there\n"),
+            .ends_with("\nKept:\n  session/b\n    in use now, or no longer there\n"),
         "{output:?}"
     );
     let state = board.state().to_str().expect("UTF-8");
@@ -511,7 +511,7 @@ fn skill_backups(home: &Path) -> TempDir {
 fn not_removed(home: &Path) -> String {
     let claude = home.join(".claude");
     format!(
-        "\nNot removed (skill backups, which you can delete by hand):\n  {}    10 B\n  {}  2.0 KB\n",
+        "\nNot removed (skill backups, which you can delete by hand):\n  {}\n    10 B\n  {}\n    2.0 KB\n",
         claude.join(OLDER_BACKUP).display(),
         claude.join(NEWER_BACKUP).display()
     )
@@ -565,7 +565,7 @@ fn a_skill_backup_that_cannot_be_read_has_no_size() {
         assert!(
             output
                 .stdout
-                .ends_with(&format!("{}  size unknown\n", backup.display())),
+                .ends_with(&format!("{}\n    size unknown\n", backup.display())),
             "{output:?}"
         );
     }

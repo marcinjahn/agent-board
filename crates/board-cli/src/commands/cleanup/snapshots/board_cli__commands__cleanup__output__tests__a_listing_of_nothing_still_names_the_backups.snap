@@ -5,5 +5,7 @@ expression: "listing(&listed, &made_up_backups(), &two_hours_east())"
 Nothing to remove.
 
 Not removed (skill backups, which you can delete by hand):
-  /home/u/.claude/board-skill-backup-20231114T221320Z        2.0 KB
-  /home/u/.claude/board-skill-backup-20260101T000000Z  size unknown
+  /home/u/.claude/board-skill-backup-20231114T221320Z
+    2.0 KB
+  /home/u/.claude/board-skill-backup-20260101T000000Z
+    size unknown

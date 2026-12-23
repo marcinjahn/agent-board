@@ -181,12 +181,36 @@ pub struct Present {
     pub starting: BTreeSet<SessionName>,
 }
 
-/// A board that is old enough to go and stays because something could not be told.
+/// A board of which something could not be told.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unclear {
     /// The session's id.
     pub name: String,
     pub reason: String,
+}
+
+/// What is kept under the names of session hosts and would go, if it could be told that nothing
+/// uses those names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldBack {
+    pub names: BTreeSet<String>,
+    /// The boards that may link any session host, as their links cannot be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boards: Vec<Unclear>,
+    /// Why it cannot be told which session hosts are there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_hosts: Option<String>,
+    /// Why it cannot be told which boards there are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boards_directory: Option<String>,
+}
+
+impl HeldBack {
+    /// Whether anything stands in the way of telling which names are in use.
+    fn has_cause(&self) -> bool {
+        !self.boards.is_empty() || self.session_hosts.is_some() || self.boards_directory.is_some()
+    }
 }
 
 /// What can go: the dead sessions, the one changed longest ago first, and then the leftovers by
@@ -195,6 +219,7 @@ pub struct Unclear {
 pub struct Selection {
     entries: Vec<Entry>,
     unclear: Vec<Unclear>,
+    held_back: Option<HeldBack>,
 }
 
 impl Selection {
@@ -203,9 +228,16 @@ impl Selection {
         &self.entries
     }
 
+    /// The boards that are old enough to go and stay because something could not be told.
     #[must_use]
     pub fn unclear(&self) -> &[Unclear] {
         &self.unclear
+    }
+
+    /// `None` when nothing stays for such a reason.
+    #[must_use]
+    pub const fn held_back(&self) -> Option<&HeldBack> {
+        self.held_back.as_ref()
     }
 
     /// The size of all entries together.
@@ -259,12 +291,16 @@ fn select_owning(
             Verdict::Dead(session) => dead.push(session),
             Verdict::Stays => in_use.add_board(sid, link),
             Verdict::Unclear(reason) => {
+                let board_in_doubt = Unclear {
+                    name: sid.to_owned(),
+                    reason,
+                };
+                if matches!(link, LinkedName::Unknown) {
+                    in_use.held_back.boards.push(board_in_doubt.clone());
+                }
                 in_use.add_board(sid, link);
                 if criteria.is_due(board.modified()) {
-                    unclear.push(Unclear {
-                        name: sid.to_owned(),
-                        reason,
-                    });
+                    unclear.push(board_in_doubt);
                 }
             }
         }
@@ -274,15 +310,19 @@ fn select_owning(
     let mut taken = Taken::default();
     let mut entries: Vec<_> = dead
         .into_iter()
-        .filter_map(|session| selector.session_entry(session, &in_use, &mut taken))
+        .filter_map(|session| selector.session_entry(session, &mut in_use, &mut taken))
         .collect();
     if criteria.extent == Extent::Everything {
-        entries.extend(selector.without_a_board(&in_use, &taken));
+        entries.extend(selector.without_a_board(&mut in_use, &taken));
         entries.extend(unowned(directories, criteria));
         entries.extend(unfinished_writes(directories, criteria));
-        entries.extend(host_files(directories, criteria, &in_use));
+        entries.extend(host_files(directories, criteria, &mut in_use));
     }
-    Ok(Selection { entries, unclear })
+    Ok(Selection {
+        entries,
+        unclear,
+        held_back: in_use.into_held_back(),
+    })
 }
 
 fn look_into(directories: &Directories, name: &str) -> Contents {
@@ -309,6 +349,7 @@ fn keyed(contents: &Contents, shape: Shape, key: Key) -> impl Iterator<Item = (&
 struct Session {
     sid: String,
     title: Option<String>,
+    archived: bool,
     link: Option<SessionName>,
     board: Found,
 }
@@ -317,6 +358,8 @@ struct Session {
 enum LinkedName {
     Nothing,
     Name(SessionName),
+    /// The session would go, if it could be told that this session host is not there.
+    InDoubt(SessionName),
     /// The board could not be read, or its link could not.
     Unknown,
 }
@@ -332,26 +375,43 @@ enum Verdict {
 struct InUse {
     keys: BTreeSet<String>,
     any_session: bool,
-    any_name: bool,
+    /// The names that only [`LinkedName::InDoubt`] links.
+    names_in_doubt: BTreeSet<String>,
+    /// Any name may be in use while this has a cause.
+    held_back: HeldBack,
 }
 
 impl InUse {
-    fn holds(&self, key: Key, value: &str) -> bool {
-        let any = match key {
-            Key::SessionId => self.any_session,
-            Key::LinkName => self.any_name,
-        };
-        any || self.keys.contains(value)
+    /// Whether what is kept under `value` can go. To be asked only of what goes otherwise, as a
+    /// name that stays merely because its use cannot be told is noted as held back.
+    fn lets_go(&mut self, key: Key, value: &str) -> bool {
+        if self.keys.contains(value) {
+            return false;
+        }
+        match key {
+            Key::SessionId => !self.any_session && !self.names_in_doubt.contains(value),
+            Key::LinkName if self.held_back.has_cause() => {
+                self.held_back.names.insert(value.to_owned());
+                false
+            }
+            Key::LinkName => true,
+        }
+    }
+
+    fn into_held_back(self) -> Option<HeldBack> {
+        Some(self.held_back).filter(|held_back| !held_back.names.is_empty())
     }
 
     fn add_board(&mut self, sid: &str, link: LinkedName) {
         self.keys.insert(sid.to_owned());
         match link {
-            LinkedName::Nothing => {}
+            LinkedName::Nothing | LinkedName::Unknown => {}
             LinkedName::Name(name) => {
                 self.keys.insert(name.into());
             }
-            LinkedName::Unknown => self.any_name = true,
+            LinkedName::InDoubt(name) => {
+                self.names_in_doubt.insert(name.into());
+            }
         }
     }
 }
@@ -383,12 +443,14 @@ impl Selector<'_> {
             SessionHosts::There(names) => {
                 in_use.keys.extend(names.iter().map(ToString::to_string));
             }
-            SessionHosts::CannotTell(_) => in_use.any_name = true,
+            SessionHosts::CannotTell(reason) => {
+                in_use.held_back.session_hosts = Some(reason.clone());
+            }
         }
         if let Err(reason) = boards.entries() {
             tracing::warn!("nothing of any session is cleaned up without the boards: {reason}");
             in_use.any_session = true;
-            in_use.any_name = true;
+            in_use.held_back.boards_directory = Some(reason);
         }
         in_use.any_session |= self.lifelines.entries().is_err();
         in_use
@@ -419,6 +481,7 @@ impl Selector<'_> {
         let session = Session {
             sid: sid.to_owned(),
             title: content.session().title().map(str::to_owned),
+            archived: content.session().is_archived(),
             link: link.clone(),
             board: board.clone(),
         };
@@ -427,7 +490,14 @@ impl Selector<'_> {
             Ok(false) => Verdict::Stays,
             Err(reason) => Verdict::Unclear(reason),
         };
-        (link.map_or(LinkedName::Nothing, LinkedName::Name), verdict)
+        let link = match (link, &verdict, &self.present.session_hosts) {
+            (None, ..) => LinkedName::Nothing,
+            (Some(name), Verdict::Unclear(_), SessionHosts::CannotTell(_)) => {
+                LinkedName::InDoubt(name)
+            }
+            (Some(name), ..) => LinkedName::Name(name),
+        };
+        (link, verdict)
     }
 
     /// Whether the session goes, or why there is no telling.
@@ -476,13 +546,18 @@ impl Selector<'_> {
 
     /// The entry of a dead session. What is kept under its link's name stays while something else
     /// uses that name, and goes with the first of several dead sessions that name it.
-    fn session_entry(&self, session: Session, in_use: &InUse, taken: &mut Taken) -> Option<Entry> {
+    fn session_entry(
+        &self,
+        session: Session,
+        in_use: &mut InUse,
+        taken: &mut Taken,
+    ) -> Option<Entry> {
         let mut take = |owned: Owned, contents: &Contents| {
             let key = owned.key.of(&session)?;
             // The link's name is content of a file, so it names no place unless something is there.
             if matches!(owned.key, Key::LinkName)
-                && (in_use.holds(owned.key, key)
-                    || part(owned, contents, &session).ok().flatten().is_none())
+                && (part(owned, contents, &session).ok().flatten().is_none()
+                    || !in_use.lets_go(owned.key, key))
             {
                 return None;
             }
@@ -503,6 +578,7 @@ impl Selector<'_> {
             last_changed: session.board.modified(),
             name: session.sid,
             title: session.title,
+            archived: session.archived,
             target: Target::Session {
                 link: session.link,
                 owned,
@@ -513,19 +589,20 @@ impl Selector<'_> {
     }
 
     /// What is kept for sessions that have no board.
-    fn without_a_board(&self, in_use: &InUse, taken: &Taken) -> Vec<Entry> {
-        self.everything_owned()
-            .flat_map(|(owned, contents)| {
-                keyed(contents, owned.shape, owned.key)
-                    .filter(move |(key, found)| {
-                        owned.shape.fits(found)
-                            && self.criteria.is_due(found.modified())
-                            && !in_use.holds(owned.key, key)
-                            && !taken.0.contains(&(owned.directory, (*key).to_owned()))
-                    })
-                    .map(move |(key, found)| Entry::leftover(owned.kind, key, found.clone()))
-            })
-            .collect()
+    fn without_a_board(&self, in_use: &mut InUse, taken: &Taken) -> Vec<Entry> {
+        let mut entries = Vec::new();
+        for (owned, contents) in self.everything_owned() {
+            for (key, found) in keyed(contents, owned.shape, owned.key) {
+                if owned.shape.fits(found)
+                    && self.criteria.is_due(found.modified())
+                    && !taken.0.contains(&(owned.directory, key.to_owned()))
+                    && in_use.lets_go(owned.key, key)
+                {
+                    entries.push(Entry::leftover(owned.kind, key, found.clone()));
+                }
+            }
+        }
+        entries
     }
 }
 
@@ -594,18 +671,19 @@ fn unfinished_writes(directories: &Directories, criteria: &Criteria) -> Vec<Entr
     entries
 }
 
-fn host_files(directories: &Directories, criteria: &Criteria, in_use: &InUse) -> Vec<Entry> {
+fn host_files(directories: &Directories, criteria: &Criteria, in_use: &mut InUse) -> Vec<Entry> {
     directories
         .host_files()
         .into_iter()
-        .filter(|(name, _)| !in_use.holds(Key::LinkName, name.as_str()))
         .filter_map(|(name, mut files)| {
             files.retain(|file| criteria.is_due(file.modified));
-            Some(Entry {
+            let last_changed = files.iter().map(|file| file.modified).max()?;
+            in_use.lets_go(Key::LinkName, name.as_str()).then(|| Entry {
                 kind: Kind::SESSION_HOST,
                 name: name.to_string(),
                 title: None,
-                last_changed: files.iter().map(|file| file.modified).max()?,
+                archived: false,
+                last_changed,
                 target: Target::HostFiles { host: name, files },
             })
         })
