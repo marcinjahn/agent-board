@@ -374,6 +374,7 @@ impl ReusedPidHost {
             size: SIZE,
             viewers: Vec::new(),
             size_owner: None,
+            takes_deliveries: false,
         };
 
         let (stop, stopped) = oneshot::channel();

@@ -129,6 +129,7 @@ pub fn session_info(name: &SessionName) -> SessionInfo {
             launching: true,
         }],
         size_owner: Some(0),
+        takes_deliveries: false,
     }
 }
 

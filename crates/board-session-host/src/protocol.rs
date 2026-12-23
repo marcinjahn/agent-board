@@ -42,6 +42,7 @@ const JOIN: u16 = 16;
 const DETACH: u16 = 17;
 const DETACHED: u16 = 18;
 const RELEASE_SIZE: u16 = 19;
+const DELIVER: u16 = 20;
 
 /// What a peer is to the session host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +158,10 @@ pub struct SessionInfo {
     pub viewers: Vec<ViewerInfo>,
     /// The id of the viewer whose terminal sets the session size.
     pub size_owner: Option<u64>,
+    /// Whether the session takes [`Message::Deliver`]. Left out when it does not, as by a session
+    /// host that does not know the message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takes_deliveries: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,6 +212,13 @@ pub enum Message {
     /// Gives the size up, when the sending browser viewer is the size owner. Sent by the board
     /// server only; a session host that does not know it ignores it.
     ReleaseSize,
+    /// A whole message for the program from the board server itself, sent on a connection that has
+    /// not joined. It reaches the program as [`Message::Message`] does, but is no viewer's input: it
+    /// takes neither the session size nor the responder's role. There is no reply, and a session
+    /// that does not [take deliveries](SessionInfo::takes_deliveries) ignores it.
+    Deliver {
+        text: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -454,6 +466,9 @@ fn decode(message_type: u16, payload: Vec<u8>) -> Result<Option<Message>, Protoc
             parse::<EmptyBody>(message_type, &payload)?;
             Message::ReleaseSize
         }
+        DELIVER => Message::Deliver {
+            text: parse::<MessageBody>(message_type, &payload)?.text,
+        },
         _ => return Ok(None),
     }))
 }
@@ -512,6 +527,10 @@ fn encode(message: &Message) -> Result<(u16, Vec<u8>), ProtocolError> {
             )?,
         ),
         Message::ReleaseSize => (RELEASE_SIZE, to_json(RELEASE_SIZE, &EmptyBody {})?),
+        Message::Deliver { text } => (
+            DELIVER,
+            to_json(DELIVER, &MessageBody { text: text.clone() })?,
+        ),
     })
 }
 
@@ -577,6 +596,7 @@ mod tests {
                 },
             ],
             size_owner: Some(0),
+            takes_deliveries: false,
         }
     }
 
@@ -599,6 +619,10 @@ mod tests {
                 viewers: Vec::new(),
                 ..session_info()
             }),
+            Message::SessionInfo(SessionInfo {
+                takes_deliveries: true,
+                ..session_info()
+            }),
             Message::ViewerSize(size(80, 24)),
             Message::Snapshot(b"\x1b[?1049h".to_vec()),
             Message::TakeSize(size(46, 30)),
@@ -612,6 +636,9 @@ mod tests {
             Message::Detach,
             Message::Detached { desktop_viewers: 2 },
             Message::ReleaseSize,
+            Message::Deliver {
+                text: "my answer\n\"yes\"".to_owned(),
+            },
         ];
         let (mut writer, mut reader) = duplex(64 * 1024);
 
@@ -684,6 +711,12 @@ mod tests {
                 frame(18, br#"{"desktop_viewers":1}"#),
             ),
             (Message::ReleaseSize, frame(19, b"{}")),
+            (
+                Message::Deliver {
+                    text: "hi".to_owned(),
+                },
+                frame(20, br#"{"text":"hi"}"#),
+            ),
         ];
 
         for (message, expected) in cases {
@@ -747,6 +780,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_session_that_takes_deliveries_says_so_and_any_other_leaves_it_out() {
+        for (takes_deliveries, ending) in [
+            (true, &br#""size_owner":0,"takes_deliveries":true}"#[..]),
+            (false, &br#""size_owner":0}"#[..]),
+        ] {
+            let info = SessionInfo {
+                takes_deliveries,
+                ..session_info()
+            };
+            let mut written = Vec::new();
+
+            write_message(&mut written, &Message::SessionInfo(info.clone()))
+                .await
+                .unwrap();
+
+            assert!(written.ends_with(ending), "{takes_deliveries}");
+            assert_eq!(
+                read_all(&written).await.unwrap(),
+                [Message::SessionInfo(info)]
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn an_unknown_type_between_two_known_ones_is_skipped() {
         let mut bytes = frame(4, b"before");
         bytes.extend(frame(999, b"from a later version"));
@@ -799,6 +856,7 @@ mod tests {
             frame(16, br#"{"token":"x"}"#),
             frame(17, br#"{"force":true}"#),
             frame(18, br#"{"desktop_viewers":2,"browser_viewers":1}"#),
+            frame(20, br#"{"text":"yes","mark":"x"}"#),
         ];
 
         let messages = read_all(&frames.concat()).await.unwrap();
@@ -828,6 +886,7 @@ mod tests {
                         launching: true
                     }],
                     size_owner: None,
+                    takes_deliveries: false,
                 }),
                 Message::ViewerSize(size(90, 30)),
                 Message::TakeSize(size(46, 30)),
@@ -839,6 +898,9 @@ mod tests {
                 Message::Join,
                 Message::Detach,
                 Message::Detached { desktop_viewers: 2 },
+                Message::Deliver {
+                    text: "yes".to_owned()
+                },
             ]
         );
     }

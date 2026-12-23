@@ -647,6 +647,7 @@ mod tests {
                 size: TERMINAL_SIZE,
                 viewers: Vec::new(),
                 size_owner: None,
+                takes_deliveries: false,
             }),
             Message::Size(TERMINAL_SIZE),
             Message::Responder { responder: false },

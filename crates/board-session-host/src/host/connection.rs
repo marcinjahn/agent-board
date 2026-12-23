@@ -51,6 +51,10 @@ pub(super) enum Request {
         id: ViewerId,
         text: String,
     },
+    /// The board server's own message for the program, which is no viewer's.
+    Deliver {
+        text: String,
+    },
     /// A control connection asks the session to let go of its desktop viewers.
     Detach {
         id: ViewerId,
@@ -103,7 +107,8 @@ pub(super) async fn accept_connections(listener: UnixListener, requests: mpsc::S
     }
 }
 
-async fn serve(mut stream: UnixStream, requests: mpsc::Sender<Request>) {
+/// Serves one connection until it ends.
+pub(super) async fn serve(mut stream: UnixStream, requests: mpsc::Sender<Request>) {
     let ours = Hello::new(Role::SessionHost);
     let handshake = timeout(HANDSHAKE_TIMEOUT, protocol::accept(&mut stream, &ours));
     let Ok(Ok(opened)) = handshake.await else {
@@ -165,6 +170,9 @@ async fn serve_role(stream: UnixStream, requests: mpsc::Sender<Request>, role: S
             }
             Ok(Some(Message::Message { text })) if viewing && role == Served::Server => {
                 Request::Message { id, text }
+            }
+            Ok(Some(Message::Deliver { text })) if !viewing && role == Served::Server => {
+                Request::Deliver { text }
             }
             Ok(Some(Message::Join)) if role == Served::Server && !viewing => {
                 viewing = true;
@@ -384,6 +392,43 @@ mod tests {
             }
             let expected: &[&str] = if browser { &["hello"] } else { &[] };
             assert_eq!(texts, expected, "{role:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_server_connection_that_has_not_joined_can_deliver() {
+        for (role, join, delivers) in [
+            (Role::Server, false, true),
+            (Role::Server, true, false),
+            (Role::DesktopViewer, false, false),
+            (Role::Listing, false, false),
+            (Role::Detach, false, false),
+        ] {
+            let mut served = start();
+            open(&mut served, role, 7, Message::Size(SIZE)).await;
+
+            if join {
+                send(&mut served.peer, Message::Join).await;
+            }
+            for text in ["first", "second"] {
+                send(
+                    &mut served.peer,
+                    Message::Deliver {
+                        text: text.to_owned(),
+                    },
+                )
+                .await;
+            }
+            drop(served.peer);
+
+            let mut texts = Vec::new();
+            while let Some(request) = served.requests.recv().await {
+                if let Request::Deliver { text } = request {
+                    texts.push(text);
+                }
+            }
+            let expected: &[&str] = if delivers { &["first", "second"] } else { &[] };
+            assert_eq!(texts, expected, "{role:?} {join}");
         }
     }
 

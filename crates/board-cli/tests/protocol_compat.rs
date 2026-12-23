@@ -407,6 +407,7 @@ fn attach_ignores_what_it_does_not_know_and_leaves_with_the_exit_status() {
             launching: true,
         }],
         size_owner: Some(0),
+        takes_deliveries: false,
     };
     let _host = ScriptedSessionHost::start(
         &sandbox,

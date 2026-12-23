@@ -507,6 +507,7 @@ mod tests {
                     })
                     .collect(),
                 size_owner: Some(0),
+                takes_deliveries: false,
             }),
         }
     }

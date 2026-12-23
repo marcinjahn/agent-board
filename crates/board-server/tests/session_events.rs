@@ -673,6 +673,7 @@ fn session_info() -> SessionInfo {
         size: Size { cols: 80, rows: 24 },
         viewers: Vec::new(),
         size_owner: None,
+        takes_deliveries: false,
     }
 }
 

@@ -62,16 +62,17 @@ pub(super) struct Finished {
     pub(super) ending: Ending,
     /// The end of the program's raw output.
     output_tail: OutputTail,
-    /// Whether a board server completed the handshake with the session.
-    server_connected: bool,
+    /// Whether a board server ever joined the session. One that only connected may have come to
+    /// deliver a message, and shows nobody how the program ended.
+    server_joined: bool,
 }
 
 impl Finished {
     /// What the launcher of session `name` leaves for the board server that asked for it, when the
-    /// program ended before any board server connected.
+    /// program ended before any board server joined the session.
     pub(super) fn report(&self, name: &SessionName) -> Option<ErrorReport> {
         match self.ending {
-            Ending::Exited(code) if !self.server_connected => {
+            Ending::Exited(code) if !self.server_joined => {
                 Some(ErrorReport::ended(name, code, self.output_tail.as_bytes()))
             }
             _ => None,
@@ -111,6 +112,7 @@ pub(super) struct Identity {
     pub(super) program_pid: u32,
     /// The session host's own process id followed by its ancestors, nearest first.
     pub(super) session_host_pids: Vec<u32>,
+    pub(super) takes_deliveries: bool,
 }
 
 impl Identity {
@@ -129,6 +131,7 @@ impl Identity {
             size,
             viewers,
             size_owner: size_owner.map(|id| id.0),
+            takes_deliveries: self.takes_deliveries,
         }
     }
 }
@@ -180,7 +183,7 @@ pub(super) struct Session<'fd> {
     filter: QueryFilter,
     recorder: Option<Recorder>,
     output_tail: OutputTail,
-    server_connected: bool,
+    server_joined: bool,
     /// The size every viewer is told about.
     size: Size,
 }
@@ -206,7 +209,7 @@ impl<'fd> Session<'fd> {
             filter: QueryFilter::new(),
             recorder: parts.recorder,
             output_tail: OutputTail::new(),
-            server_connected: false,
+            server_joined: false,
             size: parts.size,
         }
     }
@@ -227,7 +230,7 @@ impl<'fd> Session<'fd> {
         Finished {
             ending,
             output_tail: self.output_tail,
-            server_connected: self.server_connected,
+            server_joined: self.server_joined,
         }
     }
 
@@ -555,6 +558,10 @@ impl<'fd> Session<'fd> {
                 None => Ok(()),
             },
             Request::Message { id, text } => self.on_message(id, &text),
+            Request::Deliver { text } => {
+                self.on_deliver(&text);
+                Ok(())
+            }
             Request::Detach { id } => {
                 self.detach(id).await;
                 Ok(())
@@ -588,8 +595,7 @@ impl<'fd> Session<'fd> {
         match role {
             Served::DesktopViewer => self.join(id, ViewerKind::Desktop),
             Served::Listing => self.viewers.let_go(id, None),
-            Served::Server => self.server_connected = true,
-            Served::Detach => {}
+            Served::Server | Served::Detach => {}
         }
     }
 
@@ -599,13 +605,26 @@ impl<'fd> Session<'fd> {
             return Ok(());
         }
         self.on_browser_input(id)?;
+        self.write_message(text);
+        Ok(())
+    }
+
+    /// Delivers the board server's own message as a viewer's is, on nobody's behalf: the size and
+    /// the responder stay as they are.
+    fn on_deliver(&self, text: &str) {
+        if self.identity.takes_deliveries {
+            self.write_message(text);
+        }
+    }
+
+    /// Writes `text` to the program as one paste, followed by Enter.
+    fn write_message(&self, text: &str) {
         let input = message_box::encode(
             text,
             self.snapshotter.ledger().bracketed_paste(),
             self.snapshotter.ledger().kitty_flags(),
         );
         let _ = self.input.send(input);
-        Ok(())
     }
 
     /// Lets go of every desktop viewer, the launching terminal included, and tells the connection
@@ -643,6 +662,7 @@ impl<'fd> Session<'fd> {
         if !self.viewers.join(id, kind) {
             return;
         }
+        self.server_joined |= kind == ViewerKind::Browser;
         if kind == ViewerKind::Desktop
             && let Some(handover) = self.viewers.owner_mut().desktop_joined(id)
         {
@@ -840,8 +860,307 @@ async fn elapsed(timer: &mut Option<Pin<Box<Sleep>>>) {
 
 #[cfg(test)]
 mod tests {
+    use std::os::fd::{AsFd, OwnedFd};
+    use std::process::Stdio;
+
+    use rustix::fs::{Mode, OFlags};
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::UnixStream;
+    use tokio::process::{ChildStdin, Command};
+    use tokio::sync::oneshot;
+
     use super::*;
     use crate::error_file::Outcome;
+    use crate::host::connection;
+    use crate::host::viewer_queue::ViewerQueue;
+    use crate::protocol::{self, Hello, Role};
+    use crate::pty::Pty;
+
+    const SIZE: Size = Size { cols: 80, rows: 24 };
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// A pseudo-terminal with its slave side held open.
+    struct Terminal {
+        pty: Pty,
+        slave: OwnedFd,
+    }
+
+    impl Terminal {
+        fn open() -> Self {
+            let pty = Pty::open(SIZE).unwrap();
+            let slave = rustix::fs::open(
+                pty.slave_path(),
+                OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .unwrap();
+            Self { pty, slave }
+        }
+    }
+
+    /// A session whose input for the program goes to the test, and what the test needs to drive it.
+    struct Stage<'fd> {
+        session: Session<'fd>,
+        input: mpsc::UnboundedReceiver<Vec<u8>>,
+        requests: mpsc::Sender<Request>,
+        /// The program exits with code 3 when this closes.
+        program: ChildStdin,
+        _program_terminal: OwnedFd,
+    }
+
+    fn stage(launching: &Terminal, takes_deliveries: bool) -> Stage<'_> {
+        let program_terminal = Terminal::open();
+        let mut child = Command::new("sh")
+            .args(["-c", "read -r line; exit 3"])
+            .stdin(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let program = child.stdin.take().unwrap();
+        let (input, written) = mpsc::unbounded_channel();
+        let (requests, requests_queue) = mpsc::channel(8);
+        let terminal = launching.slave.as_fd();
+        let session = Session::new(Parts {
+            identity: Identity {
+                name: "api".parse().unwrap(),
+                location: SessionLocation::Cage,
+                directory: PathBuf::from("/home/user/code/api"),
+                program_pid: 4242,
+                session_host_pids: vec![4240],
+                takes_deliveries,
+            },
+            terminal,
+            raw_mode: RawMode::enter(terminal).unwrap(),
+            link: TerminalLink::new(terminal, terminal).unwrap(),
+            master: Arc::new(Master::new(program_terminal.pty.into_master()).unwrap()),
+            input,
+            requests: requests_queue,
+            child,
+            signals: Signals::install().unwrap(),
+            recorder: None,
+            size: SIZE,
+        });
+        Stage {
+            session,
+            input: written,
+            requests,
+            program,
+            _program_terminal: program_terminal.slave,
+        }
+    }
+
+    impl Stage<'_> {
+        async fn request(&mut self, request: Request) {
+            assert!(self.session.on_request(request).await.is_none());
+        }
+
+        async fn deliver(&mut self, text: &str) {
+            self.request(Request::Deliver {
+                text: text.to_owned(),
+            })
+            .await;
+        }
+
+        /// Opens a server connection that has not joined.
+        async fn connect_server(&mut self) -> ViewerId {
+            let (reply, id) = oneshot::channel();
+            self.request(Request::Open(Opening {
+                role: Served::Server,
+                queue: ViewerQueue::new(),
+                writer: tokio::spawn(async {}),
+                reply,
+            }))
+            .await;
+            id.await.unwrap()
+        }
+
+        async fn join_browser(&mut self) -> ViewerId {
+            let id = self.connect_server().await;
+            self.request(Request::Join { id }).await;
+            id
+        }
+
+        fn info(&self) -> SessionInfo {
+            let viewers = &self.session.viewers;
+            self.session
+                .identity
+                .info(self.session.size, viewers.info(), viewers.responder())
+        }
+
+        /// Everything written to the program since the last call.
+        fn written(&mut self) -> Vec<u8> {
+            let mut written = Vec::new();
+            while let Ok(bytes) = self.input.try_recv() {
+                written.extend(bytes);
+            }
+            written
+        }
+    }
+
+    /// Opens a server connection to the session behind `requests`, past the session information.
+    async fn connect(requests: &mpsc::Sender<Request>) -> UnixStream {
+        let (mut peer, host) = UnixStream::pair().unwrap();
+        tokio::spawn(connection::serve(host, requests.clone()));
+        protocol::open(&mut peer, &Hello::new(Role::Server))
+            .await
+            .unwrap();
+        assert!(matches!(
+            protocol::read_message(&mut peer).await.unwrap(),
+            Some(Message::SessionInfo(_))
+        ));
+        peer
+    }
+
+    async fn send_deliver(peer: &mut UnixStream, text: &str) {
+        let message = Message::Deliver {
+            text: text.to_owned(),
+        };
+        protocol::write_message(peer, &message).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_delivery_reaches_the_program_as_a_message_from_the_message_box_does() {
+        for (modes, expected) in [
+            ("", "yes\r"),
+            ("\x1b[?2004h", "\x1b[200~yes\x1b[201~\r"),
+            ("\x1b[>8u", "yes\x1b[13u"),
+            ("\x1b[?2004h\x1b[>8u", "\x1b[200~yes\x1b[201~\x1b[13u"),
+        ] {
+            let launching = Terminal::open();
+            let mut stage = stage(&launching, true);
+            stage.session.snapshotter.feed(modes.as_bytes());
+
+            stage.deliver("yes").await;
+            let delivered = stage.written();
+            let id = stage.join_browser().await;
+            stage
+                .request(Request::Message {
+                    id,
+                    text: "yes".to_owned(),
+                })
+                .await;
+
+            assert_eq!(
+                delivered.escape_ascii().to_string(),
+                expected.as_bytes().escape_ascii().to_string()
+            );
+            assert_eq!(stage.written(), delivered, "{}", modes.escape_debug());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_delivery_changes_neither_the_size_nor_its_owner_nor_the_viewers() {
+        for (desktop, browser) in [(false, false), (true, false), (false, true), (true, true)] {
+            let launching = Terminal::open();
+            let mut stage = stage(&launching, true);
+            if !desktop {
+                stage.session.hang_up().await;
+            }
+            if browser {
+                stage.join_browser().await;
+            }
+            let before = (stage.info(), stage.session.viewers.owner());
+
+            stage.connect_server().await;
+            stage.deliver("yes").await;
+
+            let after = (stage.info(), stage.session.viewers.owner());
+            assert_eq!(after, before, "desktop {desktop}, browser {browser}");
+            assert_eq!(
+                after.0.viewers.len(),
+                usize::from(desktop) + usize::from(browser)
+            );
+            assert_eq!(stage.written(), b"yes\r");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_does_not_take_deliveries_writes_none() {
+        let launching = Terminal::open();
+        let mut stage = stage(&launching, false);
+
+        stage.deliver("yes").await;
+
+        assert_eq!(stage.written(), b"");
+    }
+
+    #[tokio::test]
+    async fn deliveries_are_written_in_order_and_each_connection_closes_once_its_own_are() {
+        let launching = Terminal::open();
+        let Stage {
+            session,
+            mut input,
+            requests,
+            program: _program,
+            _program_terminal,
+        } = stage(&launching, true);
+        let deliveries = async {
+            for texts in [["one", "two"], ["three", "four"]] {
+                let mut peer = connect(&requests).await;
+                for text in texts {
+                    send_deliver(&mut peer, text).await;
+                }
+                peer.shutdown().await.unwrap();
+
+                assert_eq!(protocol::read_message(&mut peer).await.unwrap(), None);
+                for text in texts {
+                    assert_eq!(input.try_recv().unwrap(), format!("{text}\r").into_bytes());
+                }
+            }
+        };
+
+        tokio::select! {
+            finished = session.run() => panic!("the session ended: {:?}", finished.ending),
+            done = timeout(PATIENCE, deliveries) => done.unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_end_of_the_program_is_reported_unless_a_server_joined() {
+        let name: SessionName = "api".parse().unwrap();
+        for (joins, stays_connected) in [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let launching = Terminal::open();
+            let Stage {
+                session,
+                input: _input,
+                requests,
+                program,
+                _program_terminal,
+            } = stage(&launching, true);
+            let server = async move {
+                let mut peer = connect(&requests).await;
+                send_deliver(&mut peer, "yes").await;
+                if joins {
+                    protocol::write_message(&mut peer, &Message::Join)
+                        .await
+                        .unwrap();
+                    while !matches!(
+                        protocol::read_message(&mut peer).await.unwrap().unwrap(),
+                        Message::Responder { .. }
+                    ) {}
+                }
+                if !stays_connected {
+                    peer.shutdown().await.unwrap();
+                    while protocol::read_message(&mut peer).await.unwrap().is_some() {}
+                }
+                drop(program);
+                peer
+            };
+
+            let (finished, _peer) =
+                timeout(PATIENCE, async { tokio::join!(session.run(), server) })
+                    .await
+                    .unwrap();
+
+            assert!(matches!(finished.ending, Ending::Exited(3)));
+            assert_eq!(
+                finished.report(&name).is_some(),
+                !joins,
+                "joins {joins}, stays connected {stays_connected}"
+            );
+        }
+    }
 
     #[test]
     fn the_farewell_resets_the_terminal_and_tells_how_to_rejoin() {
@@ -862,6 +1181,7 @@ mod tests {
             directory: PathBuf::from("/home/user/code/api"),
             program_pid: 4242,
             session_host_pids: vec![4240, 4100, 1],
+            takes_deliveries: true,
         };
         let size = Size {
             cols: 113,
@@ -884,22 +1204,23 @@ mod tests {
                 size,
                 viewers,
                 size_owner: Some(0),
+                takes_deliveries: true,
             }
         );
     }
 
-    fn finished(ending: Ending, server_connected: bool) -> Finished {
+    fn finished(ending: Ending, server_joined: bool) -> Finished {
         let mut output_tail = OutputTail::new();
         output_tail.push(b"\x1b[31mboom\x1b[0m\r\n");
         Finished {
             ending,
             output_tail,
-            server_connected,
+            server_joined,
         }
     }
 
     #[test]
-    fn a_program_that_ends_before_a_server_connected_is_reported_with_its_plain_output() {
+    fn a_program_that_ends_before_a_server_joined_is_reported_with_its_plain_output() {
         let name: SessionName = "api".parse().unwrap();
 
         let report = finished(Ending::Exited(3), false).report(&name).unwrap();
@@ -915,7 +1236,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_reported_once_a_server_connected_or_when_the_program_did_not_end_by_itself() {
+    fn nothing_is_reported_once_a_server_joined_or_when_the_program_did_not_end_by_itself() {
         let name: SessionName = "api".parse().unwrap();
         let endings = [
             (Ending::Exited(0), true),
@@ -924,10 +1245,10 @@ mod tests {
             (Ending::Failed(io::Error::other("x")), false),
         ];
 
-        for (ending, server_connected) in endings {
-            let described = format!("{ending:?}, server connected: {server_connected}");
+        for (ending, server_joined) in endings {
+            let described = format!("{ending:?}, server joined: {server_joined}");
 
-            let report = finished(ending, server_connected).report(&name);
+            let report = finished(ending, server_joined).report(&name);
 
             assert_eq!(report, None, "{described}");
         }

@@ -18,7 +18,7 @@ const TAIL_CAPACITY: usize = 64 * 1024;
 const OUTPUT_LIMIT: usize = 8192;
 
 /// What a launcher reports: why it failed, or how its program ended before a board server
-/// connected. Readers ignore fields they do not know.
+/// joined the session. Readers ignore fields they do not know.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorReport {
     pub name: SessionName,

@@ -48,6 +48,9 @@ pub struct ProgramSetup {
     pub args: Vec<OsString>,
     /// Given to the program in [`CAPABILITIES_VARIABLE`].
     pub capabilities: Vec<String>,
+    /// Whether the session takes the board server's [`Deliver`](crate::protocol::Message::Deliver)
+    /// messages.
+    pub takes_deliveries: bool,
 }
 
 /// Prepares what the program is given, once the session's name is claimed and so final. The
@@ -56,7 +59,7 @@ pub type PrepareProgram = Box<dyn FnOnce(&SessionName) -> ProgramSetup>;
 
 pub struct LaunchOptions {
     /// Where the session's name comes from. A session whose name was given leaves an error file
-    /// when its program ends before a board server connected.
+    /// when its program ends before a board server joined it.
     pub naming: SessionNaming,
     pub socket_dir: SocketDirectory,
     /// `claude` or `claude-cage`, or a stand-in in tests; resolved on PATH by the trampoline.
@@ -177,6 +180,7 @@ async fn run(
                 directory: options.directory,
                 program_pid,
                 session_host_pids: options.session_host_pids,
+                takes_deliveries: setup.takes_deliveries,
             },
             terminal: stdin,
             raw_mode,

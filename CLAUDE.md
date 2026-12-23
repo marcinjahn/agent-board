@@ -35,7 +35,7 @@ program's one `--settings`.
   `commands/event.rs` (the `event` hook, which prints nothing, never starts the server and always
   exits successfully).
 - `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments and capability names to the
-  program.
+  program, and whether the session takes `Deliver` messages.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
   activity in memory, `github.rs` runs `gh`, and `pull_request_refresh.rs` is the background task
   that keeps `prState` and `checks` of open `pr` items current.

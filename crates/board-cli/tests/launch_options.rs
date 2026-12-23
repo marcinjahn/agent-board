@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use board_session_host::Size;
 use board_session_host::ledger::FIXED_RESET;
-use board_session_host::protocol::{Role, SessionInfo};
+use board_session_host::protocol::{Message, Role, SessionInfo};
 use rustix::fs::{Mode, OFlags};
 use rustix::process::Signal;
 use rustix::termios::{InputModes, OptionalActions, Termios};
@@ -458,7 +458,7 @@ fn a_named_launcher_with_a_missing_cwd_leaves_the_reason() {
 }
 
 #[test]
-fn a_program_that_ends_before_a_server_connected_leaves_its_plain_output() {
+fn a_program_that_ends_before_a_server_joined_leaves_its_plain_output() {
     let sandbox = Sandbox::new();
     sandbox.stand_in(
         "claude",
@@ -485,7 +485,7 @@ fn a_program_that_ends_before_a_server_connected_leaves_its_plain_output() {
 }
 
 #[test]
-fn a_program_that_ends_after_a_server_connected_leaves_nothing() {
+fn a_program_that_ends_after_a_server_joined_leaves_nothing() {
     let sandbox = Sandbox::new();
     sandbox.stand_in("claude", "#!/bin/sh\nprintf READY\nread -r line\nexit 3\n");
     let terminal = Terminal::new(SIZE);
@@ -493,11 +493,33 @@ fn a_program_that_ends_after_a_server_connected_leaves_nothing() {
     terminal.wait_for(b"READY");
     let mut server = Peer::connect(&sandbox, "served", Role::Server);
     server.info();
+    server.join();
+    server.wait_for(
+        |message| matches!(message, Message::Responder { .. }),
+        PATIENCE,
+    );
 
     terminal.write(b"\r");
 
     assert_eq!(launcher.wait().code(), Some(3));
     assert_eq!(entries(&sandbox), Vec::<String>::new());
+}
+
+#[test]
+fn a_program_that_ends_with_a_server_connected_that_never_joined_leaves_its_output() {
+    let sandbox = Sandbox::new();
+    sandbox.stand_in("claude", "#!/bin/sh\nprintf READY\nread -r line\nexit 3\n");
+    let terminal = Terminal::new(SIZE);
+    let mut launcher = sandbox.start(&terminal, launch_args("unwatched", &[]));
+    terminal.wait_for(b"READY");
+    let mut server = Peer::connect(&sandbox, "unwatched", Role::Server);
+    server.info();
+
+    terminal.write(b"\r");
+
+    assert_eq!(launcher.wait().code(), Some(3));
+    let report = error_file(&sandbox, "unwatched");
+    assert_eq!(report["exit_code"], 3);
 }
 
 #[test]

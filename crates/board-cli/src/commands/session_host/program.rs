@@ -39,6 +39,7 @@ pub(super) fn prepare(
             .unwrap_or(ProgramSetup {
                 args,
                 capabilities: Vec::new(),
+                takes_deliveries: false,
             })
     })
 }
@@ -131,6 +132,7 @@ impl Hooked {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
+            takes_deliveries: false,
         })
     }
 }

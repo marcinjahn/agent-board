@@ -463,7 +463,7 @@ fn a_running_session_holds_a_private_socket_and_lock_and_an_unnamed_one_leaves_n
 }
 
 #[test]
-fn a_named_session_whose_program_ended_before_a_server_connected_leaves_only_its_error_file() {
+fn a_named_session_whose_program_ended_before_a_server_joined_leaves_only_its_error_file() {
     let sandbox = sandbox();
     let session = launch(&sandbox, launch_args("named", &[]), SIZE);
     assert_eq!(entries(&sandbox), ["named.lock", "named.sock"]);

@@ -1,4 +1,5 @@
-//! How a browser viewer's whole message reaches the program: as one paste, then Enter.
+//! How a whole message, a browser viewer's or the board server's own, reaches the program: as one
+//! paste, then Enter.
 
 const PASTE_START: &str = "\x1b[200~";
 const PASTE_END: &str = "\x1b[201~";
