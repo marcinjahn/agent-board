@@ -22,7 +22,9 @@ const {
   byOrder,
   finishedAt,
   numbered,
+  answerControl,
   answerDelivery,
+  handedBack,
   offersClose,
   isNotWatching,
 } = ItemRules;
@@ -723,4 +725,20 @@ test("nothing a stored board can hold makes the delivery rules throw", () => {
     answerDelivery(value, hostile);
     offersClose(value, null, true);
   }
+});
+
+test("the answer's copy control copies the answer as it was given", () => {
+  assert.deepStrictEqual(answerControl({ id: "pick", user: { answer: " Yes, both " } }), {
+    key: "cpa-pick",
+    text: " Yes, both ",
+    idle: { text: "Copy answer", name: null },
+  });
+  assert.strictEqual(answerControl({ id: "pick" }).text, "");
+});
+
+test("a decision is handed back with an answer, an action with its tick", () => {
+  assert.strictEqual(handedBack({ kind: "decision", user: { answer: "Yes" } }), true);
+  assert.strictEqual(handedBack({ kind: "decision", user: { done: true } }), false);
+  assert.strictEqual(handedBack({ kind: "action", user: { done: true } }), true);
+  assert.strictEqual(handedBack({ kind: "action" }), false);
 });

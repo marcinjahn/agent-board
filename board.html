@@ -643,7 +643,8 @@
     gap: 8px;
     margin: 0;
   }
-  .answer .unsaved {
+  .answer .unsaved,
+  .row .unsaved {
     flex: 1 1 100%;
   }
   .answer input {
@@ -1810,6 +1811,7 @@
       phoneOpen: false,
       phoneSelected: "",
       images: null, // the board's {maxBytes, types} for images, if it takes any
+      closesDecisions: false, // whether the server takes the closing of a decision
       intake: new ImageAttach.ImageIntake(prepareImage), // the shown session's, too
       pending: new ImageAttach.PendingImages(), // the shown session's, like the message box's text
       sending: false, // a Send is putting images into the prompt
@@ -1987,11 +1989,6 @@
 
     function isOpen(item) {
       return item.status !== "done" && item.status !== "dropped";
-    }
-
-    function handedBack(item) {
-      var u = user(item);
-      return item.kind === "decision" ? !!str(u.answer) : !!u.done;
     }
 
     function setNote(text) {
@@ -2391,12 +2388,18 @@
     /* `settle` is handed to refresh(). */
     function send(path, body, settle) {
       return postJson(path, body).then(function (response) {
-        if (!response.ok) {
-          var refusal = new Error("HTTP " + response.status);
-          refusal.status = response.status;
-          throw refusal;
-        }
-        return refresh(settle);
+        if (response.ok) return refresh(settle);
+        return response
+          .json()
+          .catch(function () {
+            return null;
+          })
+          .then(function (body) {
+            var refusal = new Error("HTTP " + response.status);
+            refusal.status = response.status;
+            refusal.sentence = str(body && body.error);
+            throw refusal;
+          });
       });
     }
 
@@ -2414,11 +2417,13 @@
       });
     }
 
-    /* Writes what the user handed back in a row. `saved`, if given, is run once it is written. */
+    /* Writes what the user asks of a row's item. `saved`, if given, is run once it is written. */
     function save(rowEl, patch, saved) {
+      /* Where the row says why it was not: beside the button pressed, or at the answer field. */
+      var at = patch.close || patch.sendAgain ? ".unsaved.beside" : ".unsaved";
       var place = placeOf(rowEl);
       if (place.missing) {
-        showGone(rowEl, place.missing);
+        showGone(rowEl, place.missing, at);
         return;
       }
       var sid = rowEl.getAttribute("data-session");
@@ -2433,16 +2438,29 @@
       }).catch(function (error) {
         keepPlace(function () {
           delete S.writing[key];
-          if (error.status === 404) showGone(rowEl, "session or item");
-          else showUnsaved(rowEl, "That change was not saved. Try again.");
           requestRender();
+          var row = rowNow(rowEl);
+          if (error.status === 404) showGone(row, "session or item", at);
+          else
+            showUnsaved(
+              row,
+              (error.status === 409 && error.sentence) ||
+                "That change was not saved. Try again.",
+              at,
+            );
         });
       });
     }
 
+    /* The row on the page for the item of `rowEl`, which a redraw may have replaced. */
+    function rowNow(rowEl) {
+      var row = $(rowEl.id);
+      return row && rowKey(row) === rowKey(rowEl) ? row : rowEl;
+    }
+
     /* `what` the board no longer has. The redraw that waits for the focus to leave the answer's form
        takes the row away, and with it what was typed. */
-    function showGone(rowEl, what) {
+    function showGone(rowEl, what, at) {
       var form = rowEl.querySelector(".answer");
       var typing =
         !!form &&
@@ -2453,7 +2471,7 @@
         what +
         " is no longer on the board." +
         (typing ? " Copy your text before you leave this field." : "");
-      showUnsaved(rowEl, text);
+      showUnsaved(rowEl, text, at);
       if (typing) S.copyAdvice = { form: form, text: text };
     }
 
@@ -2466,13 +2484,13 @@
       if ($("note").textContent === advice.text) setNote("");
     }
 
-    /* Says why a change was not saved, also at the answer field where the row has one, since the
+    /* Says why a change was not saved, also in the row's line `at` where it has one, since the
        note may be out of sight. The browser ticks a checkbox before anything is written, and where
        no draw replaces the row the tick would stay. */
-    function showUnsaved(rowEl, text) {
+    function showUnsaved(rowEl, text, at) {
       keepPlace(function () {
         setNote(text);
-        var line = rowEl.querySelector(".unsaved");
+        var line = rowEl.querySelector(at);
         if (line) {
           line.textContent = text;
           line.hidden = false;
@@ -2957,7 +2975,7 @@
     function needsYou(session) {
       return openActionsAndDecisions(S.itemsBy[session.id] || []).filter(
         function (i) {
-          return !handedBack(i);
+          return !ItemRules.handedBack(i);
         },
       );
     }
@@ -2996,7 +3014,7 @@
       var waitsOnInput =
         !!session.acceptsDeployRequests ||
         openActionsAndDecisions(S.itemsBy[session.id] || []).length > 0;
-      if (session.live && session.unwatched && waitsOnInput)
+      if (ItemRules.isNotWatching(session) && waitsOnInput)
         return ["warn", "Not watching the board"];
       return null;
     }
@@ -4403,6 +4421,13 @@
               t.pastingPath = false;
             }
           },
+          /* Not sendInput(): neither changes the prompt. */
+          hold: function () {
+            sendTerminal(t, JSON.stringify({ type: "holdPrompt" }));
+          },
+          release: function () {
+            sendTerminal(t, JSON.stringify({ type: "releasePrompt" }));
+          },
           sendMessage: function (text) {
             sendText(t, text);
           },
@@ -5460,7 +5485,7 @@
           key: key,
           mark: ListUpdate.rowMark({
             item: item,
-            delivery: deliveryShown(item),
+            delivery: answerShown(item),
             writing: S.writing[key],
             editing: S.editing[key],
           }),
@@ -5740,7 +5765,11 @@
 
     /* `item` is the one the row was built from, so that the labels fit what the row shows. */
     function writeCopyLabels(item) {
-      [ItemRules.idControl(item), agentControlOf(S.sid, item)]
+      [
+        ItemRules.idControl(item),
+        ItemRules.answerControl(item),
+        agentControlOf(S.sid, item),
+      ]
         .concat(ItemRules.blockControls(item))
         .forEach(function (control) {
           var button = $(control.key);
@@ -5884,59 +5913,87 @@
 
     function deliveryHint(delivery, given) {
       return h("span", {
-        class: "hint " + delivery[0],
-        text: given + " " + delivery[1],
+        class: "hint " + delivery.tone,
+        text: given ? given + " " + delivery.text : delivery.text,
       });
     }
 
-    /* The delivery state the item's row shows, or null where it shows none. */
-    function deliveryShown(item) {
-      var editing = S.editing[SessionFollow.itemKey(S.sid, item.id)];
-      return isOpenActionOrDecision(item) && handedBack(item) && !editing
-        ? deliveryState(item)
-        : null;
+    /* What the item's row shows of the user's answer: the delivery, null where it shows the answer
+       controls or has nothing to say, and whether it offers to close the decision. */
+    function answerShown(item) {
+      var changing = isOpen(item) && S.editing[SessionFollow.itemKey(S.sid, item.id)];
+      var delivery = changing
+        ? null
+        : ItemRules.answerDelivery(item, currentSession());
+      return {
+        delivery: delivery,
+        close: ItemRules.offersClose(item, delivery, S.closesDecisions),
+      };
     }
 
-    /* What becomes of input the user handed back on an open item, from how far the server got
-       in delivering it. */
-    function deliveryState(item) {
-      var session = currentSession();
-      if (!item.pending) return ["", "Claude has seen it."];
-      if (item.unconfirmed)
-        return [
-          "bad",
-          "Claude was told " +
-            item.deliveries +
-            " times and has not responded. Tell it in its terminal.",
-        ];
-      if (isEnded(session))
-        return [
-          "warn",
-          "The session has ended. Claude sees this only when it is resumed.",
-        ];
-      if (item.woken) return ["", "Delivered. Waiting for Claude to confirm."];
-      /* Not yet with Claude: no watcher has it, or one has it and has not ended with it. A
-         session without a watcher is between two for a moment after every report, so this
-         warns only when the tab says "Not watching the board" too. */
-      if (!session.unwatched) return ["", "Claude gets it in a moment."];
-      if (item.deliveries > 0)
-        return [
-          "warn",
-          "Claude's watcher took this and stopped before telling Claude. Tell it in its terminal.",
-        ];
-      return [
-        "warn",
-        "Claude is working but not watching the board. It sees this when it next checks.",
-      ];
+    function sendAgainButton(item, delivery, busy) {
+      if (!delivery.sendAgain) return null;
+      return h("button", {
+        class: "btn quiet",
+        type: "button",
+        id: "rsnd-" + item.id,
+        disabled: busy,
+        text: "Send again",
+        onclick: function (e) {
+          save(rowOf(e.currentTarget), { sendAgain: true });
+        },
+      });
+    }
+
+    function closeButton(item, busy) {
+      return h("button", {
+        class: "btn quiet",
+        type: "button",
+        id: "cls-" + item.id,
+        disabled: busy,
+        text: "Close",
+        "aria-label": "Close without answering",
+        onclick: function (e) {
+          var rowEl = rowOf(e.currentTarget);
+          save(rowEl, { close: true }, function () {
+            delete S.editing[rowKey(rowEl)];
+          });
+        },
+      });
+    }
+
+    /* Where a row says why what its button asked for was refused. */
+    function refusalLine() {
+      return h("span", { class: "hint bad unsaved beside", hidden: true });
+    }
+
+    function answerButton(item) {
+      var control = ItemRules.answerControl(item);
+      var button = h("button", {
+        class: "btn quiet",
+        type: "button",
+        id: control.key,
+        onclick: function (e) {
+          var current = itemAt(e.currentTarget);
+          if (current)
+            copyControl(
+              rowOf(e.currentTarget),
+              ItemRules.answerControl(current),
+              "The answer could not be copied to the clipboard.",
+            );
+        },
+      });
+      writeCopyLabel(button, control);
+      return button;
     }
 
     function renderQueueItem(entry) {
       var item = entry.item;
       var busy = !!S.writing[SessionFollow.itemKey(S.sid, item.id)];
       var u = user(item);
-      var delivery = deliveryShown(item);
+      var shown = answerShown(item);
       if (item.kind === "decision")
-        return row(item, entry.n, null, renderDecision(item, delivery, busy));
+        return row(item, entry.n, null, renderDecision(item, shown, busy));
       return row(
         item,
         entry.n,
@@ -5962,11 +6019,17 @@
           claudeNote(item),
           agentNote(u),
           commandBlockElements(item),
-          delivery
+          shown.delivery
             ? [
-                deliveryHint(
-                  delivery,
-                  u.by === "agent" ? "Marked done by an agent." : "Marked done.",
+                h(
+                  "div",
+                  { class: "row" },
+                  deliveryHint(
+                    shown.delivery,
+                    u.by === "agent" ? "Marked done by an agent." : "Marked done.",
+                  ),
+                  sendAgainButton(item, shown.delivery, busy),
+                  refusalLine(),
                 ),
                 idButton(item),
               ]
@@ -5975,7 +6038,8 @@
       );
     }
 
-    function renderDecision(item, delivery, busy) {
+    function renderDecision(item, shown, busy) {
+      var delivery = shown.delivery;
       var body = h(
         "div",
         { class: "body" },
@@ -6001,6 +6065,7 @@
             "div",
             { class: "row" },
             deliveryHint(delivery, "Saved."),
+            answerButton(item),
             h("button", {
               class: "btn quiet",
               type: "button",
@@ -6012,7 +6077,10 @@
                 render();
               },
             }),
+            sendAgainButton(item, delivery, busy),
+            shown.close ? closeButton(item, busy) : null,
             idButton(item),
+            refusalLine(),
           ),
         ]);
         return body;
@@ -6086,7 +6154,15 @@
           }),
           h("span", { class: "hint bad unsaved", hidden: true }),
         ),
-        idButton(item),
+        shown.close
+          ? h(
+              "div",
+              { class: "row" },
+              closeButton(item, busy),
+              idButton(item),
+              refusalLine(),
+            )
+          : idButton(item),
       ]);
       return body;
     }
@@ -6255,6 +6331,9 @@
     function renderDone(entry) {
       var item = entry.item;
       var u = user(item);
+      var delivery = answerShown(item).delivery;
+      var answer =
+        item.kind === "decision" ? freeParagraph(u.answer, "Decided: ") : null;
       return row(
         item,
         entry.n,
@@ -6263,7 +6342,16 @@
           "div",
           { class: "body" },
           h("span", { class: "title", text: str(item.title) }),
-          item.kind === "decision" ? freeParagraph(u.answer, "Decided: ") : null,
+          answer,
+          item.kind === "decision" ? freeParagraph(item.note) : null,
+          delivery || answer
+            ? h(
+                "div",
+                { class: "row" },
+                delivery ? deliveryHint(delivery) : null,
+                answer ? answerButton(item) : null,
+              )
+            : null,
           item.resolvedAt
             ? timeLabel(item.resolvedAt, { class: "hint" })
             : null,
@@ -6868,6 +6956,7 @@
       if (S.startingShown) S.startingShown.session = sessionOf(S.startingShown.session.id);
       S.phase = "ready";
       S.images = board.images || null;
+      S.closesDecisions = board.closesDecisions === true;
       S.moved =
         board.moved && typeof board.moved === "object" && !Array.isArray(board.moved)
           ? board.moved

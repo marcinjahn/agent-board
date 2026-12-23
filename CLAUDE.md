@@ -211,6 +211,9 @@ package, no `npm install`); CI runs it in the `page` job.
     `board.html`, which tells the line, so that a label showing later is not taken for its image's.
     A change of size ends the wait for a label, so while a line runs the page must not change the
     terminal's room by itself.
+  - While the line holds the prompt, `board.html` tells the server with `holdPrompt` and
+    `releasePrompt` frames over the terminal's WebSocket, so that no typed delivery lands between
+    its steps.
   - `POST /api/sessions/<sid>/images` runs outside the board-write lock (`handlers/images.rs`).
     `crates/board-server/src/images/directory.rs` alone writes in the images directory and keeps its
     limits, under a lock of its own and without following links; beside it only
@@ -234,7 +237,7 @@ package, no `npm install`); CI runs it in the `page` job.
   folder-trust question. Only what the user types or presses on the key row reaches it.
 - `item-rules.js` (global `ItemRules`) holds the page's rules on items: which command blocks and
   answer options an item shows (`options()`), whether it still has an option as the user was shown it
-  (`hasOption()`), what each copy control copies and its button id (the id, a block, "Copy for
+  (`hasOption()`), what each copy control copies and its button id (the id, a block, the answer, "Copy for
   agent"), what that button reads and is named (`copyLabel()`), what the search looks through, which
   pull requests are finished, and the order and numbering of list rows. `answerDelivery()` alone says
   what became of an answer on an item; whatever shows that reads it and not the item's delivery

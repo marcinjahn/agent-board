@@ -62,7 +62,7 @@
     return sorted;
   }
 
-  /* `delivery` is the delivery hint the row shows, or null where it shows none. While the row's item
+  /* `delivery` is what the row shows of the user's answer, its buttons included. While the row's item
      is being written the mark stays the same whatever the item holds, so the row is replaced only
      when the writing starts and when it ends. */
   function rowMark(row) {

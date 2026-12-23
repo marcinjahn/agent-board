@@ -159,6 +159,15 @@
     });
   }
 
+  function answerControl(item) {
+    var it = record(item);
+    return {
+      key: "cpa-" + str(it.id),
+      text: str(record(it.user).answer),
+      idle: { text: "Copy answer", name: null },
+    };
+  }
+
   /* The item as a prompt for any agent, whether or not it knows this board: the last lines tell it
      how to hand the item back once it has done the task. `link` is the item's URL if it is safe to
      open, else null. */
@@ -329,6 +338,8 @@
     options: options,
     hasOption: hasOption,
     idControl: idControl,
+    answerControl: answerControl,
+    handedBack: handedBack,
     blockControls: blockControls,
     agentControl: agentControl,
     isCopied: isCopied,
