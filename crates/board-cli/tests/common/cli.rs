@@ -21,11 +21,11 @@ impl Board {
     }
 
     pub fn item(&self, sid: &str, item_id: &str, fields: &Value) {
-        self.sb_ok(&["item", sid, item_id, &fields.to_string()]);
+        self.sb_ok(&["item", "--session", sid, item_id, &fields.to_string()]);
     }
 
     pub fn show(&self, sid: &str) -> Value {
-        let text = self.sb_ok(&["show", sid]);
+        let text = self.sb_ok(&["show", "--session", sid]);
         serde_json::from_str(&text).unwrap_or_else(|error| panic!("JSON ({error}): {text}"))
     }
 

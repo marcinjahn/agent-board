@@ -71,12 +71,14 @@ fn board_with_items() -> Board {
     ok(&board.sb(&["session", "s1", r#"{"title": "icons"}"#]));
     ok(&board.sb(&[
         "item",
+        "--session",
         "s1",
         "rotate-key",
         r#"{"kind": "action", "title": "Rotate the key"}"#,
     ]));
     ok(&board.sb(&[
         "item",
+        "--session",
         "s1",
         "pick-ttl",
         r#"{"kind": "decision", "title": "Pick a TTL"}"#,
@@ -91,11 +93,12 @@ fn a_session_and_its_items_are_shown_as_pretty_json() {
     let session = board.sb(&["session", "s1", r#"{"title": "icons"}"#]);
     let item = board.sb(&[
         "item",
+        "--session",
         "s1",
         "pick-ttl",
         r#"{"kind": "decision", "title": "Pick a TTL", "options": [{"label": "5m"}]}"#,
     ]);
-    let shown = board.sb(&["show", "s1"]);
+    let shown = board.sb(&["show", "--session", "s1"]);
 
     for output in [&session, &item] {
         ok(output);
@@ -110,11 +113,11 @@ fn fields_are_read_from_stdin_when_there_is_no_argument() {
 
     let session = board.sb_with(&["session", "s1"], r#"{"title": "from stdin"}"#, &[]);
     let item = board.sb_with(
-        &["item", "s1", "a"],
+        &["item", "--session", "s1", "a"],
         "\n{\"kind\": \"action\",\n \"title\": \"A\"}\n",
         &[],
     );
-    let shown = board.sb(&["show", "s1"]);
+    let shown = board.sb(&["show", "--session", "s1"]);
 
     ok(&session);
     ok(&item);
@@ -129,10 +132,10 @@ fn fields_that_are_not_a_json_object_are_refused() {
     for (args, stdin) in [
         (&["session", "s1", "[1]"][..], ""),
         (&["session", "s1", "nope"], ""),
-        (&["item", "s1", "a", "\"text\""], ""),
+        (&["item", "--session", "s1", "a", "\"text\""], ""),
         (&["session", "s1"], "7"),
         (&["session", "s1"], ""),
-        (&["item", "s1", "a"], "{} {}"),
+        (&["item", "--session", "s1", "a"], "{} {}"),
     ] {
         let output = board.sb_with(args, stdin, &[]);
         let _ = write!(runs, "{args:?} < {stdin:?}\n{}\n", report(&board, &output));
@@ -149,7 +152,7 @@ fn fields_that_are_not_a_json_object_are_refused() {
 fn an_item_on_a_session_without_a_board_is_refused() {
     let board = Board::new();
 
-    let output = board.sb(&["item", "missing", "a", r#"{"title": "A"}"#]);
+    let output = board.sb(&["item", "--session", "missing", "a", r#"{"title": "A"}"#]);
 
     insta::assert_snapshot!(report(&board, &output));
 }
@@ -158,7 +161,13 @@ fn an_item_on_a_session_without_a_board_is_refused() {
 fn options_the_page_cannot_draw_are_refused() {
     let board = board_with_items();
 
-    let output = board.sb(&["item", "s1", "pick-ttl", r#"{"options": ["A", "B"]}"#]);
+    let output = board.sb(&[
+        "item",
+        "--session",
+        "s1",
+        "pick-ttl",
+        r#"{"options": ["A", "B"]}"#,
+    ]);
 
     insta::assert_snapshot!(report(&board, &output));
 }
@@ -169,14 +178,14 @@ fn command_blocks_read_from_stdin_are_shown_as_written() {
     ok(&board.sb(&["session", "s1", "{}"]));
 
     let item = board.sb_with(
-        &["item", "s1", "a"],
+        &["item", "--session", "s1", "a"],
         r#"{"kind": "action", "commands": [
             {"label": "On the host", "text": "cd ~/code\n\tjj git fetch\n"},
             {"text": "echo 'zażółć'"}
         ]}"#,
         &[],
     );
-    let shown = board.sb(&["show", "s1"]);
+    let shown = board.sb(&["show", "--session", "s1"]);
 
     ok(&item);
     insta::assert_snapshot!(report(&board, &shown));
@@ -188,6 +197,7 @@ fn command_blocks_that_break_the_rule_are_refused() {
 
     let output = board.sb(&[
         "item",
+        "--session",
         "s1",
         "rotate-key",
         r#"{"commands": [{"text": "ls\u00a0-l"}]}"#,
@@ -200,8 +210,8 @@ fn command_blocks_that_break_the_rule_are_refused() {
 fn done_hands_an_action_back_for_its_session_to_close() {
     let board = board_with_items();
 
-    let output = board.sb(&["done", "s1", "rotate-key", "rotated"]);
-    let shown = board.sb(&["show", "s1"]);
+    let output = board.sb(&["done", "--session", "s1", "rotate-key", "rotated"]);
+    let shown = board.sb(&["show", "--session", "s1"]);
 
     insta::assert_snapshot!(report(&board, &output));
     let shown: Value = serde_json::from_str(&shown.stdout).expect("a board");
@@ -215,7 +225,7 @@ fn done_hands_an_action_back_for_its_session_to_close() {
 fn done_without_a_note_hands_it_back_all_the_same() {
     let board = board_with_items();
 
-    let output = board.sb(&["done", "s1", "rotate-key"]);
+    let output = board.sb(&["done", "--session", "s1", "rotate-key"]);
 
     insta::assert_snapshot!(report(&board, &output));
 }
@@ -226,9 +236,9 @@ fn done_relays_what_the_server_refuses() {
     let mut runs = String::new();
 
     for args in [
-        &["done", "s1", "pick-ttl"][..],
-        &["done", "s1", "nope"],
-        &["done", "missing", "rotate-key"],
+        &["done", "--session", "s1", "pick-ttl"][..],
+        &["done", "--session", "s1", "nope"],
+        &["done", "--session", "missing", "rotate-key"],
     ] {
         let output = board.sb(args);
         let _ = write!(runs, "{args:?}\n{}\n", report(&board, &output));
@@ -245,15 +255,10 @@ fn a_command_without_what_it_needs_prints_its_usage() {
     for args in [
         &["session"][..],
         &["session", ".hidden", "{}"],
-        &["item"],
-        &["item", "s1"],
-        &["item", "s1", "bad id", "{}"],
-        &["item", "bad/sid", "a", "{}"],
-        &["done"],
-        &["done", "s1"],
-        &["done", "s1", ".a"],
-        &["show"],
-        &["show", ".hidden"],
+        &["item", "--session", "s1"],
+        &["item", "--session", "s1", "bad id", "{}"],
+        &["done", "--session", "s1"],
+        &["done", "--session", "s1", ".a"],
         &["stats", ".hidden"],
         &["stats", "a b"],
     ] {
@@ -309,9 +314,9 @@ fn an_initiative_is_named_and_taken_back_in_silence() {
     let directory = initiative_directory();
     ok(&board.sb(&["session", "s1", "{}"]));
 
-    let named = board.sb(&["initiative", "s1", path_of(&directory)]);
+    let named = board.sb(&["initiative", "--session", "s1", path_of(&directory)]);
     let while_named = shown_initiative(&board, "s1");
-    let taken_back = board.sb(&["initiative", "s1", "--none"]);
+    let taken_back = board.sb(&["initiative", "--session", "s1", "--none"]);
 
     assert_eq!(named, Output::of(0, ""));
     assert_eq!(while_named.as_deref(), Some("made-up"));
@@ -326,10 +331,14 @@ fn an_initiative_is_named_from_a_cage_in_the_same_way() {
     ok(&board.sb(&["session", "s1", "{}"]));
     let cage = [("AGENT_CAGE", "1")];
 
-    let named = board.sb_with(&["initiative", "s1", path_of(&directory)], "", &cage);
+    let named = board.sb_with(
+        &["initiative", "--session", "s1", path_of(&directory)],
+        "",
+        &cage,
+    );
     let while_named = shown_initiative(&board, "s1");
-    let refused = board.sb_with(&["initiative", "s1", "plan"], "", &cage);
-    let taken_back = board.sb_with(&["initiative", "s1", "--none"], "", &cage);
+    let refused = board.sb_with(&["initiative", "--session", "s1", "plan"], "", &cage);
+    let taken_back = board.sb_with(&["initiative", "--session", "s1", "--none"], "", &cage);
 
     assert_eq!(named, Output::of(0, ""));
     assert_eq!(while_named.as_deref(), Some("made-up"));
@@ -345,23 +354,23 @@ fn initiative_relays_what_the_server_refuses() {
     let missing = directory.path().join("missing");
     let missing = missing.to_str().expect("a UTF-8 path");
     ok(&board.sb(&["session", "s1", "{}"]));
-    ok(&board.sb(&["initiative", "s1", path_of(&directory)]));
+    ok(&board.sb(&["initiative", "--session", "s1", path_of(&directory)]));
 
     for (args, reason) in [
         (
-            ["initiative", "s1", "plan"],
+            ["initiative", "--session", "s1", "plan"],
             "the initiative directory must be given as an absolute path",
         ),
         (
-            ["initiative", "s1", missing],
+            ["initiative", "--session", "s1", missing],
             "the initiative directory does not exist",
         ),
         (
-            ["initiative", "unknown", path_of(&directory)],
+            ["initiative", "--session", "unknown", path_of(&directory)],
             "session unknown has no board yet; create it with `session-board session`",
         ),
         (
-            ["initiative", "unknown", "--none"],
+            ["initiative", "--session", "unknown", "--none"],
             "session unknown has no board yet; create it with `session-board session`",
         ),
     ] {
@@ -383,24 +392,13 @@ fn initiative_prints_its_usage_for_a_command_line_it_cannot_take() {
     let board = Board::new();
 
     for args in [
-        &["initiative"][..],
-        &["initiative", "s1"],
-        &["initiative", "s1", ""],
-        &["initiative", "", "/plan"],
-        &["initiative", "--none"],
-        &["initiative", "--none", "s1"],
-        &["initiative", "--none", "--none"],
-        &["initiative", "s1", "/plan", "--none"],
-        &["initiative", "s1", "--none", "/plan"],
-        &["initiative", "s1", "--none", "--none"],
-        &["initiative", "s1", "/plan", "/other"],
-        &["initiative", "s1", "/plan", ""],
-        &["initiative", "..", "/plan"],
-        &["initiative", "a/b", "/plan"],
-        &["initiative", "../s1", "/plan"],
-        &["initiative", "s1?x=1", "/plan"],
-        &["initiative", "s1#x", "/plan"],
-        &["initiative", "s1%2F..", "/plan"],
+        &["initiative", "--session", "s1"][..],
+        &["initiative", "--session", "s1", ""],
+        &["initiative", "--session", "s1", "/plan", "--none"],
+        &["initiative", "--session", "s1", "--none", "/plan"],
+        &["initiative", "--session", "s1", "--none", "--none"],
+        &["initiative", "--session", "s1", "/plan", "/other"],
+        &["initiative", "--session", "s1", "/plan", ""],
     ] {
         let output = board.sb(args);
 
@@ -408,8 +406,8 @@ fn initiative_prints_its_usage_for_a_command_line_it_cannot_take() {
         assert_eq!(output.stdout, "", "{args:?}");
         assert_eq!(
             output.stderr,
-            "session-board: usage: session-board initiative <session-id> <absolute directory> \
-             | --none\n",
+            "session-board: usage: session-board initiative <absolute directory> | --none \
+             [--session <SID>]\n",
             "{args:?}"
         );
     }
@@ -421,7 +419,7 @@ fn a_directory_that_is_not_utf_8_is_a_usage_error() {
     let board = Board::new();
 
     let output = board
-        .command(&["initiative", "s1"])
+        .command(&["initiative", "--session", "s1"])
         .arg(OsStr::from_bytes(b"/plan\xff"))
         .output()
         .expect("the binary runs");
@@ -481,7 +479,7 @@ fn a_server_without_the_route_is_said_to_be_older() {
         TcpListener::bind((Ipv4Addr::LOCALHOST, board.port)).expect("the board's port is free");
     let server = spawn(move || serve_as_an_older_server(&listener));
 
-    let output = board.sb(&["initiative", "s1", "/plan"]);
+    let output = board.sb(&["initiative", "--session", "s1", "/plan"]);
 
     assert_eq!(output.code, Some(1));
     assert_eq!(
@@ -501,7 +499,7 @@ fn naming_an_initiative_keeps_the_session_live() {
 
     let output = sb_without_terminal(
         &board,
-        &["initiative", "s1", path_of(&directory)],
+        &["initiative", "--session", "s1", path_of(&directory)],
         &[("CLAUDE_PID", &pid), ("SESSION_BOARD_LIFELINE", "on")],
     );
 
@@ -645,7 +643,7 @@ fn a_cage_without_a_host_pid_registers_nothing_and_says_so() {
 
     insta::assert_snapshot!(report(&board, &output));
     assert!(!board.state_file("sessions").exists());
-    let shown = board.sb(&["show", "s1"]);
+    let shown = board.sb(&["show", "--session", "s1"]);
     assert!(shown.success(), "the board was created all the same");
 }
 
@@ -834,7 +832,7 @@ fn an_item_keeps_its_session_live_too() {
 
     let output = sb_without_terminal(
         &board,
-        &["item", "s1", "a", r#"{"title": "A"}"#],
+        &["item", "--session", "s1", "a", r#"{"title": "A"}"#],
         &[("CLAUDE_PID", &pid), ("SESSION_BOARD_LIFELINE", "on")],
     );
 

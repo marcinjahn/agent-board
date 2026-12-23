@@ -6099,7 +6099,7 @@
       return ItemRules.agentControl(item, {
         link: safeUrl(item.url),
         doneCommand:
-          SESSION_BOARD + " done " + sid + " " + item.id + " '<what you did>'",
+          SESSION_BOARD + " done --session " + sid + " " + item.id + " '<what you did>'",
       });
     }
 

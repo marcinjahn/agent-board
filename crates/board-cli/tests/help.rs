@@ -108,7 +108,7 @@ fn the_help_of_deployment_fits_on_one_screen_and_names_every_verb() {
 
     assert!(help.lines().count() <= 45, "{help}");
     for verb in VERBS {
-        let start = format!("  {verb} <SID>");
+        let start = format!("  {verb} ");
         assert!(help.lines().any(|line| line.starts_with(&start)), "{verb}");
     }
 }
@@ -265,22 +265,13 @@ fn a_mistake_in_a_launcher_command_names_the_command_its_usage_and_its_help() {
 
 #[test]
 fn a_board_command_still_reads_help_as_an_argument() {
-    for (args, usage) in [
-        (
-            &["item", "--help"][..],
-            "usage: session-board item <session-id> <item-id> [json]",
-        ),
-        (
-            &["done", "-h"],
-            "usage: session-board done <session-id> <item-id> [note]",
-        ),
-    ] {
+    for args in [&["item", "--help"], &["show", "--help"], &["done", "-h"]] {
         let output = session_board(args, false);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
         assert_eq!(
             stderr(&output),
-            format!("session-board: {usage}\n"),
+            "session-board: this runs outside a session; --session <SID> names one\n",
             "{args:?}"
         );
     }

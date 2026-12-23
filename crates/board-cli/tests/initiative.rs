@@ -127,7 +127,9 @@ impl Initiative {
 impl Desk {
     fn name(&self, sid: &str, initiative: &Initiative) {
         let directory = initiative.directory();
-        let output = self.board.sb(&["initiative", sid, text_of(&directory)]);
+        let output = self
+            .board
+            .sb(&["initiative", "--session", sid, text_of(&directory)]);
         assert_eq!(output, Output::of(0, ""));
     }
 
@@ -297,7 +299,7 @@ fn a_session_that_takes_its_initiative_back_leaves_it_to_the_others() {
     desk.name("two", &initiative);
     let summary = desk.summary("two");
 
-    let taken_back = desk.board.sb(&["initiative", "one", "--none"]);
+    let taken_back = desk.board.sb(&["initiative", "--session", "one", "--none"]);
 
     assert_eq!(taken_back, Output::of(0, ""));
     assert_eq!(desk.summary("one"), Value::Null);

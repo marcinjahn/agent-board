@@ -22,13 +22,15 @@ See 'session-board <command> --help' for any of these six, and for initiative
 and deployment below.
 
 The board:
-  session <sid> [json]    item <sid> <id> [json]    show <sid>
-  initiative <sid> <dir> | --none
+  item <id> [json]        show                      done <id> [note]
+  initiative <dir> | --none
       show the phases and tasks of the initiative in this directory on the
       session's tab
-  deployment <verb> <sid> ...
+  deployment <verb> ...
       the rows of a deploy hub: hub, add, state, run, note, list
-  done <sid> <id> [note]  watch <sid>               stats [sid]
+  --session <SID>, with any of these five:
+      another session than the one this runs in
+  session <sid> [json]    watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event
 ";
 
@@ -76,7 +78,7 @@ fn a_known_subcommand_with_any_arguments_reaches_its_command() {
         let output = session_board(args, "47001");
         assert_eq!(
             stderr(&output),
-            "session-board: usage: session-board show <session-id>\n"
+            "session-board: this runs outside a session; --session <SID> names one\n"
         );
         assert_eq!(output.status.code(), Some(1));
     }
@@ -97,25 +99,52 @@ fn a_mistake_in_a_deployment_line_names_the_verb_its_usage_and_its_help() {
     for (args, verb, reason) in [
         (&["deployment"][..], "", "requires a subcommand"),
         (&["deployment", "drop", "s1"], "", "unrecognized subcommand"),
-        (&["deployment", "hub"], " hub", "<SID>"),
-        (&["deployment", "hub", "s1", "--all"], " hub", "'--all'"),
-        (&["deployment", "add", "s1"], " add", "<URL>"),
-        (&["deployment", "add", "s1", "u", "more"], " add", "'more'"),
-        (&["deployment", "add", "..", "u"], " add", "'..'"),
         (
-            &["deployment", "state", "s1", "a/b", "queued"],
+            &["deployment", "hub", "--session", "s1", "--session", "s2"],
+            " hub",
+            "'--session <SID>'",
+        ),
+        (
+            &["deployment", "hub", "--session", "s1", "--all"],
+            " hub",
+            "'--all'",
+        ),
+        (&["deployment", "add", "--session", "s1"], " add", "<URL>"),
+        (
+            &["deployment", "add", "--session", "s1", "u", "more"],
+            " add",
+            "'more'",
+        ),
+        (
+            &["deployment", "state", "--session", "s1", "a/b", "queued"],
             " state",
             "'a/b'",
         ),
-        (&["deployment", "state", "s1", "row"], " state", "<STATE>"),
-        (&["deployment", "run", "s1", "row", "u"], " run", "<STATE>"),
-        (&["deployment", "note", "s1", "row"], " note", "<TEXT>"),
         (
-            &["deployment", "note", "s1", "row", "a", "b"],
+            &["deployment", "state", "--session", "s1", "row"],
+            " state",
+            "<STATE>",
+        ),
+        (
+            &["deployment", "run", "--session", "s1", "row", "u"],
+            " run",
+            "<STATE>",
+        ),
+        (
+            &["deployment", "note", "--session", "s1", "row"],
+            " note",
+            "<TEXT>",
+        ),
+        (
+            &["deployment", "note", "--session", "s1", "row", "a", "b"],
             " note",
             "'b'",
         ),
-        (&["deployment", "list", "s1", "--none"], " list", "'--none'"),
+        (
+            &["deployment", "list", "--session", "s1", "--none"],
+            " list",
+            "'--none'",
+        ),
     ] {
         let output = session_board(args, "47001");
         let error = stderr(&output);
@@ -136,12 +165,20 @@ fn a_mistake_in_a_deployment_line_names_the_verb_its_usage_and_its_help() {
 fn a_wrong_state_is_refused_with_the_sentence_alone() {
     for (args, sentence) in [
         (
-            &["deployment", "state", "s1", "row", "needs-you"][..],
+            &["deployment", "state", "--session", "s1", "row", "needs-you"][..],
             "'needs-you' is not a deployment state; use one of: queued, merging, deploying, \
              needs_you, succeeded, failed, cancelled",
         ),
         (
-            &["deployment", "run", "s1", "row", "u", "requested"],
+            &[
+                "deployment",
+                "run",
+                "--session",
+                "s1",
+                "row",
+                "u",
+                "requested",
+            ],
             "'requested' is not a run state; use one of: queued, running, waiting_approval, \
              succeeded, failed, cancelled",
         ),

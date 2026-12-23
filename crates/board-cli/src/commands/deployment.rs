@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client::Client;
+use crate::commands::current_session::SessionOption;
 use crate::commands::{Failure, server_failure};
 use crate::context::Context;
 use crate::liveness;
@@ -21,18 +22,16 @@ use crate::liveness;
 pub enum Verb {
     /// Declare the session a deploy hub, which takes deploy requests
     Hub {
-        /// The session's id
-        #[arg(value_parser = id)]
-        sid: String,
+        #[command(flatten)]
+        session: SessionOption,
         /// Take the declaration back
         #[arg(long)]
         none: bool,
     },
     /// Add the row of a pull request or workflow run and print its id
     Add {
-        /// The session's id
-        #[arg(value_parser = id)]
-        sid: String,
+        #[command(flatten)]
+        session: SessionOption,
         /// The address of the pull request or of the workflow run
         url: String,
         /// The title; else <repo>#<number> or <repo> run <run id>
@@ -41,9 +40,8 @@ pub enum Verb {
     },
     /// Set the state of a row
     State {
-        /// The session's id
-        #[arg(value_parser = id)]
-        sid: String,
+        #[command(flatten)]
+        session: SessionOption,
         /// The row's id, as add printed it
         #[arg(value_parser = id)]
         id: String,
@@ -55,9 +53,8 @@ pub enum Verb {
     },
     /// Add a workflow run to a row, or update the one with this address
     Run {
-        /// The session's id
-        #[arg(value_parser = id)]
-        sid: String,
+        #[command(flatten)]
+        session: SessionOption,
         /// The row's id, as add printed it
         #[arg(value_parser = id)]
         id: String,
@@ -75,9 +72,8 @@ pub enum Verb {
     },
     /// Set the note of a row
     Note {
-        /// The session's id
-        #[arg(value_parser = id)]
-        sid: String,
+        #[command(flatten)]
+        session: SessionOption,
         /// The row's id, as add printed it
         #[arg(value_parser = id)]
         id: String,
@@ -87,13 +83,27 @@ pub enum Verb {
     },
     /// List the unfinished rows: id, state, ended runs of all runs, title, note
     List {
-        /// The session's id
-        #[arg(value_parser = id)]
-        sid: String,
+        #[command(flatten)]
+        session: SessionOption,
         /// List the finished rows too
         #[arg(long)]
         all: bool,
     },
+}
+
+impl Verb {
+    /// The option that names the session, which every verb has.
+    #[must_use]
+    pub fn session(&self) -> &SessionOption {
+        match self {
+            Self::Hub { session, .. }
+            | Self::Add { session, .. }
+            | Self::State { session, .. }
+            | Self::Run { session, .. }
+            | Self::Note { session, .. }
+            | Self::List { session, .. } => session,
+        }
+    }
 }
 
 /// A row as the server lists it.
@@ -119,47 +129,44 @@ struct Added {
     id: String,
 }
 
-/// Runs one verb. Only `add` and `list` print anything.
+/// Runs one verb for session `sid`. Only `add` and `list` print anything.
 ///
 /// # Errors
 ///
 /// Fails for a word that is no state, before anything is asked of the server, and with the
 /// server's error when it rejects the request.
-pub fn run(ctx: &Context, verb: Verb) -> Result<ExitCode, Failure> {
+pub fn run(ctx: &Context, sid: &str, verb: Verb) -> Result<ExitCode, Failure> {
     match verb {
-        Verb::Hub { sid, none } => {
-            write(ctx, &sid, "hub", &json!({"declared": !none}))?;
+        Verb::Hub { none, .. } => {
+            write(ctx, sid, "hub", &json!({"declared": !none}))?;
         }
-        Verb::Add { sid, url, title } => {
-            let reply = write(ctx, &sid, "", &json!({"url": url, "title": title}))?;
+        Verb::Add { url, title, .. } => {
+            let reply = write(ctx, sid, "", &json!({"url": url, "title": title}))?;
             println!("{}", read::<Added>(&reply)?.id);
         }
         Verb::State {
-            sid,
-            id,
-            state,
-            note,
+            id, state, note, ..
         } => {
             let state = word::<RowState>(&state)?;
             let body = json!({"state": state.as_str(), "note": note});
-            write(ctx, &sid, &format!("{id}/state"), &body)?;
+            write(ctx, sid, &format!("{id}/state"), &body)?;
         }
         Verb::Run {
-            sid,
             id,
             url,
             state,
             label,
             stage,
+            ..
         } => {
             let state = word::<RunState>(&state)?;
             let body = json!({"url": url, "state": state.as_str(), "label": label, "stage": stage});
-            write(ctx, &sid, &format!("{id}/run"), &body)?;
+            write(ctx, sid, &format!("{id}/run"), &body)?;
         }
-        Verb::Note { sid, id, text } => {
-            write(ctx, &sid, &format!("{id}/note"), &json!({"note": text}))?;
+        Verb::Note { id, text, .. } => {
+            write(ctx, sid, &format!("{id}/note"), &json!({"note": text}))?;
         }
-        Verb::List { sid, all } => list(ctx, &sid, all)?,
+        Verb::List { all, .. } => list(ctx, sid, all)?,
     }
     Ok(ExitCode::SUCCESS)
 }

@@ -25,12 +25,12 @@ fn deployment(board: &Board, args: &[&str]) {
 }
 
 fn add(board: &Board, sid: &str) {
-    let added = board.sb(&["deployment", "add", sid, PULL]);
+    let added = board.sb(&["deployment", "add", "--session", sid, PULL]);
     assert_eq!(added, Output::of(0, &format!("{ROW}\n")));
 }
 
 fn listed(board: &Board, sid: &str, all: bool) -> Output {
-    let mut args = vec!["deployment", "list", sid];
+    let mut args = vec!["deployment", "list", "--session", sid];
     if all {
         args.push("--all");
     }
@@ -82,7 +82,7 @@ mod a_hub_that_uses_the_verbs {
     fn launched_hub(world: &LinkedWorld) -> HookedSession<'_> {
         let session = HookedSession::launch(world, "work", Location::Host);
         session.start();
-        deployment(&world.board, &["hub", &session.sid]);
+        deployment(&world.board, &["hub", "--session", &session.sid]);
         session
     }
 
@@ -121,18 +121,38 @@ mod a_hub_that_uses_the_verbs {
         assert_eq!(taken_over["deployState"], "queued", "{taken_over}");
         assert_eq!(taken_over.get("note"), None, "{taken_over}");
 
-        deployment(board, &["state", sid, ROW, "merging"]);
-        deployment(board, &["state", sid, ROW, "deploying"]);
+        deployment(board, &["state", "--session", sid, ROW, "merging"]);
+        deployment(board, &["state", "--session", sid, ROW, "deploying"]);
         deployment(
             board,
-            &["run", sid, ROW, RUN, "running", "--label", "Deploy"],
+            &[
+                "run",
+                "--session",
+                sid,
+                ROW,
+                RUN,
+                "running",
+                "--label",
+                "Deploy",
+            ],
         );
         assert_eq!(
             listed(board, sid, false),
             Output::of(0, &format!("{ROW}\tdeploying\t0/1\tshop#42\t\n"))
         );
-        deployment(board, &["run", sid, ROW, RUN, "succeeded"]);
-        deployment(board, &["state", sid, ROW, "succeeded", "--note", "Live"]);
+        deployment(board, &["run", "--session", sid, ROW, RUN, "succeeded"]);
+        deployment(
+            board,
+            &[
+                "state",
+                "--session",
+                sid,
+                ROW,
+                "succeeded",
+                "--note",
+                "Live",
+            ],
+        );
 
         let finished = board.page_item(sid, ROW);
         assert_eq!(finished["status"], "done", "{finished}");
@@ -176,9 +196,24 @@ mod a_hub_that_uses_the_verbs {
     /// A subagent is told no more than the session's id and the row's.
     fn report_as_subagent(board: &Board, sid: &str, row: &str) {
         for args in [
-            ["deployment", "state", sid, row, "deploying"].as_slice(),
-            &["deployment", "run", sid, row, RUN, "waiting_approval"],
-            &["deployment", "note", sid, row, "Waits for an approval"],
+            ["deployment", "state", "--session", sid, row, "deploying"].as_slice(),
+            &[
+                "deployment",
+                "run",
+                "--session",
+                sid,
+                row,
+                RUN,
+                "waiting_approval",
+            ],
+            &[
+                "deployment",
+                "note",
+                "--session",
+                sid,
+                row,
+                "Waits for an approval",
+            ],
         ] {
             assert_eq!(board.sb_detached(args, "", &[]), Output::of(0, ""));
         }
@@ -188,7 +223,7 @@ mod a_hub_that_uses_the_verbs {
     fn hands_a_row_to_a_subagent_that_writes_it_from_a_process_of_its_own() {
         let board = Board::serving();
         board.session("hub", &json!({"title": "deploy hub"}));
-        deployment(&board, &["hub", "hub"]);
+        deployment(&board, &["hub", "--session", "hub"]);
         add(&board, "hub");
 
         report_as_subagent(&board, "hub", ROW);
@@ -208,7 +243,7 @@ mod a_hub_that_writes_items {
 
     /// Writes the fields to the row as the session does, and returns what is stored after it.
     fn written(board: &Board, fields: &Value) -> Value {
-        let reply = board.sb(&["item", "hub", ROW, &fields.to_string()]);
+        let reply = board.sb(&["item", "--session", "hub", ROW, &fields.to_string()]);
         assert_eq!(reply, Output::of(0, ""), "{fields}");
         settled(stored_row(board, "hub"))
     }
@@ -341,9 +376,29 @@ mod a_row_written_both_ways {
             Way::Verbs => {
                 deployment(
                     board,
-                    &["run", sid, ROW, RUN, "succeeded", "--label", "Deploy"],
+                    &[
+                        "run",
+                        "--session",
+                        sid,
+                        ROW,
+                        RUN,
+                        "succeeded",
+                        "--label",
+                        "Deploy",
+                    ],
                 );
-                deployment(board, &["state", sid, ROW, "succeeded", "--note", "Live"]);
+                deployment(
+                    board,
+                    &[
+                        "state",
+                        "--session",
+                        sid,
+                        ROW,
+                        "succeeded",
+                        "--note",
+                        "Live",
+                    ],
+                );
             }
         }
     }
@@ -386,12 +441,12 @@ fn an_initiative_and_deployments_on_one_session_are_both_shown_in_their_order() 
     });
     fs::write(initiative.path().join("PHASES.json"), phases.to_string()).expect("the phases");
     board.session("both", &json!({"title": "Plan and deploy"}));
-    deployment(&board, &["hub", "both"]);
+    deployment(&board, &["hub", "--session", "both"]);
     add(&board, "both");
 
     let directory = initiative.path().to_str().expect("a UTF-8 path");
     assert_eq!(
-        board.sb(&["initiative", "both", directory]),
+        board.sb(&["initiative", "--session", "both", directory]),
         Output::of(0, "")
     );
 
@@ -414,7 +469,7 @@ mod a_board_file {
     fn keeps_its_version_number_when_the_views_are_written() {
         let board = Board::serving();
         board.session("hub", &json!({"title": "deploy hub"}));
-        deployment(&board, &["hub", "hub"]);
+        deployment(&board, &["hub", "--session", "hub"]);
         add(&board, "hub");
 
         let stored = stored_board(&board, "hub");

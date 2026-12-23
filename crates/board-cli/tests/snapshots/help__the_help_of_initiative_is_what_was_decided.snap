@@ -4,20 +4,21 @@ expression: "help_of(&[\"initiative\", \"--help\"], false)"
 ---
 Show the phases and tasks of an initiative on the session's tab.
 
-Usage: session-board initiative <SID> <DIR>
-       session-board initiative <SID> --none
+Usage: session-board initiative <DIR>
+       session-board initiative --none
 
-  <SID> <DIR>    name the initiative's directory, an absolute path
-  <SID> --none   take it back
+  <DIR>            name the initiative's directory, an absolute path
+  --none           take it back
+  --session <SID>  another session than the one this runs in
 
-<SID> is your session id. The directory holds the initiative's PHASES.json.
-The board server reads it and each phase's TASKS.json itself and follows their
-changes, so one call is enough. It never writes to them.
+The directory holds the initiative's PHASES.json. The board server reads it and
+each phase's TASKS.json itself and follows their changes, so one call is enough.
+It never writes to them.
 
 Silent on success. A refusal prints the reason and exits with status 1.
 
 Example:
-  session-board initiative <SID> /home/dev/initiatives/new-checkout
+  session-board initiative /home/dev/initiatives/new-checkout
 
 Good to know:
   From a cage, give the path the directory has on the host.

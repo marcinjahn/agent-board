@@ -17,11 +17,13 @@ See 'session-board <command> --help' for any of these six, and for initiative
 and deployment below.
 
 The board:
-  session <sid> [json]    item <sid> <id> [json]    show <sid>
-  initiative <sid> <dir> | --none
+  item <id> [json]        show                      done <id> [note]
+  initiative <dir> | --none
       show the phases and tasks of the initiative in this directory on the
       session's tab
-  deployment <verb> <sid> ...
+  deployment <verb> ...
       the rows of a deploy hub: hub, add, state, run, note, list
-  done <sid> <id> [note]  watch <sid>               stats [sid]
+  --session <SID>, with any of these five:
+      another session than the one this runs in
+  session <sid> [json]    watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event

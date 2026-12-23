@@ -22,13 +22,15 @@ See 'session-board <command> --help' for any of these six, and for initiative
 and deployment below.
 
 The board:
-  session <sid> [json]    item <sid> <id> [json]    show <sid>
-  initiative <sid> <dir> | --none
+  item <id> [json]        show                      done <id> [note]
+  initiative <dir> | --none
       show the phases and tasks of the initiative in this directory on the
       session's tab
-  deployment <verb> <sid> ...
+  deployment <verb> ...
       the rows of a deploy hub: hub, add, state, run, note, list
-  done <sid> <id> [note]  watch <sid>               stats [sid]
+  --session <SID>, with any of these five:
+      another session than the one this runs in
+  session <sid> [json]    watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event";
 
 pub const LAUNCH_ABOUT: &str =
@@ -218,25 +220,26 @@ pub const CLEANUP_YES_HELP: &str = "Remove what is listed without asking";
 pub const INITIATIVE_ABOUT: &str =
     "Show the phases and tasks of an initiative on the session's tab.";
 
-pub const INITIATIVE_USAGE: &str = "session-board initiative <SID> <DIR>
-       session-board initiative <SID> --none";
+pub const INITIATIVE_USAGE: &str = "session-board initiative <DIR>
+       session-board initiative --none";
 
 pub const INITIATIVE_TEMPLATE: &str = "{about}
 
 {usage-heading} {usage}{after-help}";
 
 pub const INITIATIVE_AFTER_HELP: &str =
-    "  <SID> <DIR>    name the initiative's directory, an absolute path
-  <SID> --none   take it back
+    "  <DIR>            name the initiative's directory, an absolute path
+  --none           take it back
+  --session <SID>  another session than the one this runs in
 
-<SID> is your session id. The directory holds the initiative's PHASES.json.
-The board server reads it and each phase's TASKS.json itself and follows their
-changes, so one call is enough. It never writes to them.
+The directory holds the initiative's PHASES.json. The board server reads it and
+each phase's TASKS.json itself and follows their changes, so one call is enough.
+It never writes to them.
 
 Silent on success. A refusal prints the reason and exits with status 1.
 
 Example:
-  session-board initiative <SID> /home/dev/initiatives/new-checkout
+  session-board initiative /home/dev/initiatives/new-checkout
 
 Good to know:
   From a cage, give the path the directory has on the host.
@@ -245,7 +248,7 @@ Good to know:
 pub const DEPLOYMENT_ABOUT: &str =
     "The rows of a deploy hub: the deployments shown on the session's tab.";
 
-pub const DEPLOYMENT_USAGE: &str = "session-board deployment <VERB> <SID> ...";
+pub const DEPLOYMENT_USAGE: &str = "session-board deployment <VERB> ...";
 
 pub const DEPLOYMENT_TEMPLATE: &str = "{about}
 
@@ -256,22 +259,23 @@ pub fn deployment_after_help() -> String {
     let row_states = RowState::words();
     let run_states = RunState::words();
     format!(
-        "  hub <SID> [--none]     declare that you are the deploy hub; --none: no more
-  add <SID> <URL> [--title <TEXT>]
+        "  hub [--none]           declare that you are the deploy hub; --none: no more
+  add <URL> [--title <TEXT>]
                          add a queued row and print its id
-  state <SID> <ID> <STATE> [--note <TEXT>]
+  state <ID> <STATE> [--note <TEXT>]
                          set the state; without --note the note stays
-  run <SID> <ID> <RUN_URL> <RUN_STATE> [--label <TEXT>] [--stage <TEXT>]
+  run <ID> <RUN_URL> <RUN_STATE> [--label <TEXT>] [--stage <TEXT>]
                          add or update a run; without --stage it has no stage
-  note <SID> <ID> <TEXT> set the note; \"\" removes it
-  list <SID> [--all]     unfinished rows (--all: every row), tab-separated:
+  note <ID> <TEXT>       set the note; \"\" removes it
+  list [--all]           unfinished rows (--all: every row), tab-separated:
                          id, state, ended/all runs, title, note
+  --session <SID>        another session than the one this runs in (any verb)
 
 States:     {row_states}
 Run states: {run_states}
 
-<SID> is your session id, <URL> a GitHub pull request or workflow run, <RUN_URL>
-a workflow run (https://github.com/<owner>/<repo>/actions/runs/<run id>).
+<URL> is a GitHub pull request or workflow run, <RUN_URL> a workflow run
+(https://github.com/<owner>/<repo>/actions/runs/<run id>).
 succeeded and cancelled finish a row, and a cancelled one is not shown.
 add of a finished row starts it anew; of a requested one (asked for by the user,
 set by the server only) takes it over; of any other leaves it as it is.
@@ -279,11 +283,11 @@ Silent on success but for add and list. A refusal prints why and exits with 1.
 An agent that is handed a row writes only that row: its state, runs and note.
 
 Example:
-  session-board deployment hub <SID>
-  session-board deployment add <SID> https://github.com/example-org/shop/pull/12
-  session-board deployment state <SID> deploy-shop-12 deploying
-  session-board deployment run <SID> deploy-shop-12 \\
+  session-board deployment hub
+  session-board deployment add https://github.com/example-org/shop/pull/12
+  session-board deployment state deploy-shop-12 deploying
+  session-board deployment run deploy-shop-12 \\
     https://github.com/example-org/shop/actions/runs/901 running --label build
-  session-board deployment state <SID> deploy-shop-12 succeeded"
+  session-board deployment state deploy-shop-12 succeeded"
     )
 }

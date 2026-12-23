@@ -50,38 +50,58 @@ fn session(board: &Board) -> Value {
 fn a_session_declares_the_deploy_hub_and_takes_it_back() {
     let board = desk();
 
-    silent(&board, &["hub", "s"]);
+    silent(&board, &["hub", "--session", "s"]);
     assert_eq!(session(&board)["declaredViews"], json!(["deployments"]));
 
-    silent(&board, &["hub", "s", "--none"]);
+    silent(&board, &["hub", "--session", "s", "--none"]);
     assert_eq!(session(&board).get("declaredViews"), None);
 }
 
 #[test]
 fn a_deployment_is_written_from_the_row_to_success() {
     let board = desk();
-    silent(&board, &["hub", "s"]);
+    silent(&board, &["hub", "--session", "s"]);
 
-    let added = deployment(&board, &["add", "s", PULL]);
+    let added = deployment(&board, &["add", "--session", "s", PULL]);
     assert_eq!(added, Output::of(0, "deploy-shop-12\n"));
     assert_eq!(board.board_item("s", ROW)["deployState"], "queued");
     assert_eq!(board.board_item("s", ROW)["title"], "shop#12");
 
     silent(
         &board,
-        &["state", "s", ROW, "merging", "--note", "- one check left"],
+        &[
+            "state",
+            "--session",
+            "s",
+            ROW,
+            "merging",
+            "--note",
+            "- one check left",
+        ],
     );
-    silent(&board, &["state", "s", ROW, "deploying"]);
+    silent(&board, &["state", "--session", "s", ROW, "deploying"]);
     assert_eq!(board.board_item("s", ROW)["note"], "- one check left");
 
     silent(
         &board,
         &[
-            "run", "s", ROW, RUN, "running", "--label", "-build", "--stage", "-1 of 2",
+            "run",
+            "--session",
+            "s",
+            ROW,
+            RUN,
+            "running",
+            "--label",
+            "-build",
+            "--stage",
+            "-1 of 2",
         ],
     );
-    silent(&board, &["run", "s", ROW, RUN, "waiting_approval"]);
-    silent(&board, &["run", "s", ROW, OTHER_RUN, "queued"]);
+    silent(
+        &board,
+        &["run", "--session", "s", ROW, RUN, "waiting_approval"],
+    );
+    silent(&board, &["run", "--session", "s", ROW, OTHER_RUN, "queued"]);
     let runs = board.board_item("s", ROW)["runs"].clone();
     assert_eq!(runs[0]["label"], "-build");
     assert_eq!(runs[0]["state"], "waiting_approval");
@@ -90,19 +110,25 @@ fn a_deployment_is_written_from_the_row_to_success() {
 
     silent(
         &board,
-        &["note", "s", ROW, "-h is the flag\there\nand more"],
+        &[
+            "note",
+            "--session",
+            "s",
+            ROW,
+            "-h is the flag\there\nand more",
+        ],
     );
-    silent(&board, &["run", "s", ROW, RUN, "succeeded"]);
+    silent(&board, &["run", "--session", "s", ROW, RUN, "succeeded"]);
     assert_eq!(
-        deployment(&board, &["list", "s"]),
+        deployment(&board, &["list", "--session", "s"]),
         Output::of(
             0,
             "deploy-shop-12\tdeploying\t1/2\tshop#12\t-h is the flag here and more\n"
         )
     );
 
-    silent(&board, &["note", "s", ROW, ""]);
-    silent(&board, &["state", "s", ROW, "succeeded"]);
+    silent(&board, &["note", "--session", "s", ROW, ""]);
+    silent(&board, &["state", "--session", "s", ROW, "succeeded"]);
     assert_eq!(board.board_item("s", ROW).get("note"), None);
     assert_eq!(board.board_item("s", ROW)["status"], "done");
 }
@@ -110,18 +136,21 @@ fn a_deployment_is_written_from_the_row_to_success() {
 #[test]
 fn a_list_leaves_the_finished_rows_out_unless_all_are_asked_for() {
     let board = desk();
-    deployment(&board, &["add", "s", PULL, "--title", "-the first"]);
-    let second = deployment(&board, &["add", "s", RUN]);
+    deployment(
+        &board,
+        &["add", "--session", "s", PULL, "--title", "-the first"],
+    );
+    let second = deployment(&board, &["add", "--session", "s", RUN]);
     assert_eq!(second, Output::of(0, "deploy-shop-run-901\n"));
-    silent(&board, &["state", "s", ROW, "succeeded"]);
+    silent(&board, &["state", "--session", "s", ROW, "succeeded"]);
 
     let unfinished = "deploy-shop-run-901\tqueued\t0/0\tshop run 901\t\n";
     assert_eq!(
-        deployment(&board, &["list", "s"]),
+        deployment(&board, &["list", "--session", "s"]),
         Output::of(0, unfinished)
     );
     assert_eq!(
-        deployment(&board, &["list", "s", "--all"]),
+        deployment(&board, &["list", "--session", "s", "--all"]),
         Output::of(
             0,
             &format!("deploy-shop-12\tsucceeded\t0/0\t-the first\t\n{unfinished}")
@@ -133,13 +162,16 @@ fn a_list_leaves_the_finished_rows_out_unless_all_are_asked_for() {
 fn a_session_without_rows_lists_nothing() {
     let board = desk();
 
-    assert_eq!(deployment(&board, &["list", "s"]), Output::of(0, ""));
+    assert_eq!(
+        deployment(&board, &["list", "--session", "s"]),
+        Output::of(0, "")
+    );
 }
 
 #[test]
 fn every_state_the_help_lists_is_accepted_and_every_state_is_listed() {
     let board = desk();
-    deployment(&board, &["add", "s", PULL]);
+    deployment(&board, &["add", "--session", "s", PULL]);
     let help = deployment(&board, &["--help"]).stdout;
     let listed = |heading: &str| -> Vec<String> {
         help.lines()
@@ -165,49 +197,59 @@ fn every_state_the_help_lists_is_accepted_and_every_state_is_listed() {
             .eq(RunState::ALL.iter().map(|state| state.as_str()))
     );
     for state in &row_states {
-        silent(&board, &["state", "s", ROW, state]);
+        silent(&board, &["state", "--session", "s", ROW, state]);
     }
     for state in &run_states {
-        silent(&board, &["run", "s", ROW, RUN, state]);
+        silent(&board, &["run", "--session", "s", ROW, RUN, state]);
     }
 }
 
 #[test]
 fn what_the_server_refuses_is_said_and_fails() {
     let board = desk();
-    deployment(&board, &["add", "s", PULL]);
+    deployment(&board, &["add", "--session", "s", PULL]);
 
     for (args, sentence) in [
         (
-            &["add", "s", "https://github.com/example-org/shop/issues/1"][..],
+            &[
+                "add",
+                "--session",
+                "s",
+                "https://github.com/example-org/shop/issues/1",
+            ][..],
             "expected the URL of a GitHub pull request \
              (https://github.com/<owner>/<repo>/pull/<number>) or of a workflow run \
              (https://github.com/<owner>/<repo>/actions/runs/<run id>)",
         ),
         (
-            &["add", "s", "https://github.com/another-org/shop/pull/12"],
+            &[
+                "add",
+                "--session",
+                "s",
+                "https://github.com/another-org/shop/pull/12",
+            ],
             "deploy-shop-12 is already used for another address on this board",
         ),
         (
-            &["state", "s", "deploy-shop-13", "queued"],
+            &["state", "--session", "s", "deploy-shop-13", "queued"],
             "no deployment deploy-shop-13 on this board",
         ),
         (
-            &["run", "s", ROW, PULL, "queued"],
+            &["run", "--session", "s", ROW, PULL, "queued"],
             "expected the URL of a workflow run \
              (https://github.com/<owner>/<repo>/actions/runs/<run id>)",
         ),
         (
-            &["note", "s", "deploy-shop-13", "text"],
+            &["note", "--session", "s", "deploy-shop-13", "text"],
             "no deployment deploy-shop-13 on this board",
         ),
     ] {
         assert_eq!(deployment(&board, args), refused(sentence), "{args:?}");
     }
     for args in [
-        &["hub", "nobody"][..],
-        &["list", "nobody"],
-        &["add", "nobody", PULL],
+        &["hub", "--session", "nobody"][..],
+        &["list", "--session", "nobody"],
+        &["add", "--session", "nobody", PULL],
     ] {
         let output = deployment(&board, args);
         assert_eq!(output.code, Some(1), "{args:?}");
@@ -268,12 +310,12 @@ fn an_older_server_is_named_by_every_verb() {
     older_server(listener);
 
     for args in [
-        &["hub", "s"][..],
-        &["add", "s", PULL],
-        &["state", "s", ROW, "queued"],
-        &["run", "s", ROW, RUN, "queued"],
-        &["note", "s", ROW, "text"],
-        &["list", "s"],
+        &["hub", "--session", "s"][..],
+        &["add", "--session", "s", PULL],
+        &["state", "--session", "s", ROW, "queued"],
+        &["run", "--session", "s", ROW, RUN, "queued"],
+        &["note", "--session", "s", ROW, "text"],
+        &["list", "--session", "s"],
     ] {
         assert_eq!(
             deployment(&board, args),

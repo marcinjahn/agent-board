@@ -196,6 +196,7 @@ mod an_agent_marking_an_action_done {
 
         let out = board.sb_ok(&[
             "done",
+            "--session",
             "s1",
             "rotate-key",
             "rotated it, the \"old\" one is revoked",
@@ -214,7 +215,7 @@ mod an_agent_marking_an_action_done {
     #[test]
     fn the_page_can_tell_it_from_a_tick_of_the_user() {
         let board = board();
-        board.sb_ok(&["done", "s1", "rotate-key", "rotated"]);
+        board.sb_ok(&["done", "--session", "s1", "rotate-key", "rotated"]);
 
         let user = &board.page_item("s1", "rotate-key")["user"];
 
@@ -228,7 +229,7 @@ mod an_agent_marking_an_action_done {
     #[test]
     fn a_later_tick_of_the_user_is_theirs_alone() {
         let board = board();
-        board.sb_ok(&["done", "s1", "rotate-key", "rotated"]);
+        board.sb_ok(&["done", "--session", "s1", "rotate-key", "rotated"]);
 
         board.hand_back("s1", "rotate-key", &json!({"done": true}));
 
@@ -246,7 +247,7 @@ mod an_agent_marking_an_action_done {
     #[test]
     fn it_is_logged_as_handed_back_by_an_agent() {
         let board = board();
-        board.sb_ok(&["done", "s1", "rotate-key"]);
+        board.sb_ok(&["done", "--session", "s1", "rotate-key"]);
 
         let handed_back = board.wait_for_events("handed_back", 1, REPORT_TIMEOUT);
 
@@ -261,7 +262,7 @@ mod an_agent_marking_an_action_done {
     fn a_decision_cannot_be_marked_done() {
         let board = board();
 
-        let result = board.sb(&["done", "s1", "pick-ttl"]);
+        let result = board.sb(&["done", "--session", "s1", "pick-ttl"]);
 
         assert_eq!(result.code, Some(1));
         assert!(
@@ -277,7 +278,7 @@ mod an_agent_marking_an_action_done {
         let board = board();
         board.item("s1", "rotate-key", &json!({"status": "dropped"}));
 
-        let result = board.sb(&["done", "s1", "rotate-key"]);
+        let result = board.sb(&["done", "--session", "s1", "rotate-key"]);
 
         assert_eq!(result.code, Some(1));
         assert!(

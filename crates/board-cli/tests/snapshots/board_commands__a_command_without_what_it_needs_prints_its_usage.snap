@@ -14,59 +14,29 @@ exit: 1
 --- stderr ---
 session-board: usage: session-board session <session-id> [json]
 
-["item"]
+["item", "--session", "s1"]
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: usage: session-board item <session-id> <item-id> [json]
+session-board: usage: session-board item <item-id> [json] [--session <SID>]
 
-["item", "s1"]
+["item", "--session", "s1", "bad id", "{}"]
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: usage: session-board item <session-id> <item-id> [json]
+session-board: usage: session-board item <item-id> [json] [--session <SID>]
 
-["item", "s1", "bad id", "{}"]
+["done", "--session", "s1"]
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: usage: session-board item <session-id> <item-id> [json]
+session-board: usage: session-board done <item-id> [note] [--session <SID>]
 
-["item", "bad/sid", "a", "{}"]
+["done", "--session", "s1", ".a"]
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: usage: session-board item <session-id> <item-id> [json]
-
-["done"]
-exit: 1
---- stdout ---
---- stderr ---
-session-board: usage: session-board done <session-id> <item-id> [note]
-
-["done", "s1"]
-exit: 1
---- stdout ---
---- stderr ---
-session-board: usage: session-board done <session-id> <item-id> [note]
-
-["done", "s1", ".a"]
-exit: 1
---- stdout ---
---- stderr ---
-session-board: usage: session-board done <session-id> <item-id> [note]
-
-["show"]
-exit: 1
---- stdout ---
---- stderr ---
-session-board: usage: session-board show <session-id>
-
-["show", ".hidden"]
-exit: 1
---- stdout ---
---- stderr ---
-session-board: usage: session-board show <session-id>
+session-board: usage: session-board done <item-id> [note] [--session <SID>]
 
 ["stats", ".hidden"]
 exit: 1

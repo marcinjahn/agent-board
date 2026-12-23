@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use board_cli::cage;
 use board_cli::commands::cleanup;
+use board_cli::commands::current_session::ENVIRONMENT_ID;
 use board_cli::commands::event::Stamp;
 use board_cli::commands::{self, ClientCommand, Command, Failure, Parsed, session_host};
 use board_cli::context::Context;
@@ -95,7 +96,8 @@ fn run_client(command: ClientCommand) -> ExitCode {
         Ok(ctx) => ctx,
         Err(error) => return report(&Failure::new(error.to_string())),
     };
-    finish(commands::run(&ctx, command))
+    let session = env::var(ENVIRONMENT_ID).ok();
+    finish(commands::run(&ctx, session.as_deref(), command))
 }
 
 /// The exit status of a command that ended with `result`, after reporting its failure.

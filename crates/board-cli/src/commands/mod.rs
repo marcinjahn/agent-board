@@ -2,9 +2,11 @@
 //!
 //! The arguments are read the way the shell launcher read them: every positional is optional and
 //! may start with a hyphen, a missing one is the same as an empty one, and what is left over is
-//! ignored. `deployment` alone is strict about its arguments.
+//! ignored. `deployment` alone is strict about its arguments. The commands on the board of the
+//! current session take the option `--session` besides.
 
 pub mod cleanup;
+pub mod current_session;
 pub mod deployment;
 pub mod done;
 pub mod ended;
@@ -14,6 +16,7 @@ pub mod initiative;
 pub mod instruction;
 pub mod item;
 pub mod lifeline;
+mod older_form;
 pub mod register;
 pub mod relink;
 pub mod serve;
@@ -35,6 +38,7 @@ use clap::{ArgAction, ColorChoice, CommandFactory, FromArgMatches, Parser, Subco
 use crate::cage;
 use crate::client::RequestError;
 use crate::context::Context;
+use current_session::{SessionOption, ignored_argument};
 use help::USAGE;
 
 /// The commands that have a `--help` and usage errors of their own.
@@ -290,8 +294,8 @@ pub enum ClientCommand {
         term_width = 80
     )]
     Initiative {
-        #[arg(allow_hyphen_values = true)]
-        sid: Option<String>,
+        #[command(flatten)]
+        session: SessionOption,
         /// The absolute directory of the initiative, or `--none` to take it back
         #[arg(allow_hyphen_values = true)]
         directory: Option<OsString>,
@@ -314,31 +318,31 @@ pub enum ClientCommand {
     },
     /// Add an item to a session's board, or change fields of the item
     Item {
-        #[arg(allow_hyphen_values = true)]
-        sid: Option<String>,
+        #[command(flatten)]
+        session: SessionOption,
         #[arg(allow_hyphen_values = true)]
         id: Option<String>,
         #[arg(allow_hyphen_values = true)]
         json: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true)]
+        #[arg(hide = true, allow_hyphen_values = true, value_parser = ignored_argument)]
         _extra: Vec<String>,
     },
     /// Print a session's board
     Show {
-        #[arg(allow_hyphen_values = true)]
-        sid: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true)]
+        #[command(flatten)]
+        session: SessionOption,
+        #[arg(hide = true, allow_hyphen_values = true, value_parser = ignored_argument)]
         _extra: Vec<String>,
     },
     /// Mark an action on a session's board as done
     Done {
-        #[arg(allow_hyphen_values = true)]
-        sid: Option<String>,
+        #[command(flatten)]
+        session: SessionOption,
         #[arg(allow_hyphen_values = true)]
         id: Option<String>,
         #[arg(allow_hyphen_values = true)]
         note: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true)]
+        #[arg(hide = true, allow_hyphen_values = true, value_parser = ignored_argument)]
         _extra: Vec<String>,
     },
     /// Block until the user hands something back or requests a deployment
@@ -435,7 +439,7 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    let args = older_form::with_session_option(args.into_iter().map(Into::into).collect());
     if is_top_level_help(&args) {
         return Ok(Parsed::Help(USAGE.to_owned()));
     }
@@ -518,33 +522,51 @@ fn refuse_in_cage(command: &str, reason: &str) -> Result<(), Failure> {
 }
 
 /// Runs `command`, which returns the exit status of the process when it did not fail.
+/// `environment` is the value of [`current_session::ENVIRONMENT_ID`].
 ///
 /// # Errors
 ///
 /// Returns the [`Failure`] of the command.
-pub fn run(ctx: &Context, command: ClientCommand) -> Result<ExitCode, Failure> {
+pub fn run(
+    ctx: &Context,
+    environment: Option<&str>,
+    command: ClientCommand,
+) -> Result<ExitCode, Failure> {
     match command {
         ClientCommand::Session { sid, json, .. } => {
             session::run(ctx, non_empty(sid), non_empty(json))
         }
         ClientCommand::Initiative {
-            sid,
+            session,
             directory,
             extra,
         } => initiative::run(
             ctx,
-            non_empty(sid),
+            &session.resolve(environment)?,
             directory.filter(|directory| !directory.is_empty()),
             &extra,
         ),
-        ClientCommand::Deployment { verb } => deployment::run(ctx, verb),
-        ClientCommand::Item { sid, id, json, .. } => {
-            item::run(ctx, non_empty(sid), non_empty(id), non_empty(json))
+        ClientCommand::Deployment { verb } => {
+            let sid = verb.session().resolve(environment)?;
+            deployment::run(ctx, &sid, verb)
         }
-        ClientCommand::Show { sid, .. } => show::run(ctx, non_empty(sid)),
-        ClientCommand::Done { sid, id, note, .. } => {
-            done::run(ctx, non_empty(sid), non_empty(id), non_empty(note))
-        }
+        ClientCommand::Item {
+            session, id, json, ..
+        } => item::run(
+            ctx,
+            &session.resolve(environment)?,
+            non_empty(id),
+            non_empty(json),
+        ),
+        ClientCommand::Show { session, .. } => show::run(ctx, &session.resolve(environment)?),
+        ClientCommand::Done {
+            session, id, note, ..
+        } => done::run(
+            ctx,
+            &session.resolve(environment)?,
+            non_empty(id),
+            non_empty(note),
+        ),
         ClientCommand::Watch { sid, .. } => watch::run(ctx, non_empty(sid)),
         ClientCommand::Stats { sid, .. } => stats::run(ctx, non_empty(sid)),
         ClientCommand::Start { .. } => start::run(ctx),
@@ -638,13 +660,15 @@ See 'session-board <command> --help' for any of these six, and for initiative
 and deployment below.
 
 The board:
-  session <sid> [json]    item <sid> <id> [json]    show <sid>
-  initiative <sid> <dir> | --none
+  item <id> [json]        show                      done <id> [note]
+  initiative <dir> | --none
       show the phases and tasks of the initiative in this directory on the
       session's tab
-  deployment <verb> <sid> ...
+  deployment <verb> ...
       the rows of a deploy hub: hub, add, state, run, note, list
-  done <sid> <id> [note]  watch <sid>               stats [sid]
+  --session <SID>, with any of these five:
+      another session than the one this runs in
+  session <sid> [json]    watch <sid>               stats [sid]
   start  stop  serve  toggle  relink  ended  register  instruction  event"
         );
         assert!(USAGE.lines().all(|line| line.len() <= 80));
@@ -770,9 +794,9 @@ The board:
             }
         );
         assert_eq!(
-            client(&["item", "s"]),
+            client(&["item"]),
             ClientCommand::Item {
-                sid: some("s"),
+                session: SessionOption::default(),
                 id: None,
                 json: None,
                 _extra: vec![]
@@ -781,14 +805,14 @@ The board:
         assert_eq!(
             client(&["show"]),
             ClientCommand::Show {
-                sid: None,
+                session: SessionOption::default(),
                 _extra: vec![]
             }
         );
         assert_eq!(
-            client(&["done", "s", "i"]),
+            client(&["done", "i"]),
             ClientCommand::Done {
-                sid: some("s"),
+                session: SessionOption::default(),
                 id: some("i"),
                 note: None,
                 _extra: vec![]
@@ -821,17 +845,17 @@ The board:
     #[test]
     fn initiative_keeps_every_argument_it_is_given() {
         assert_eq!(
-            client(&["initiative", "s", "--none"]),
+            client(&["initiative", "--none"]),
             ClientCommand::Initiative {
-                sid: some("s"),
+                session: SessionOption::default(),
                 directory: Some("--none".into()),
                 extra: vec![]
             }
         );
         assert_eq!(
-            client(&["initiative", "s", "/work/plan", "--none", "x"]),
+            client(&["initiative", "/work/plan", "--none", "x"]),
             ClientCommand::Initiative {
-                sid: some("s"),
+                session: SessionOption::default(),
                 directory: Some("/work/plan".into()),
                 extra: os_strings(&["--none", "x"])
             }
@@ -841,18 +865,18 @@ The board:
     #[test]
     fn an_empty_positional_is_kept_where_it_is_given() {
         assert_eq!(
-            client(&["item", "", "", "{}"]),
+            client(&["item", "", "{}"]),
             ClientCommand::Item {
-                sid: some(""),
+                session: SessionOption::default(),
                 id: some(""),
                 json: some("{}"),
                 _extra: vec![]
             }
         );
         assert_eq!(
-            client(&["done", "s", "i", ""]),
+            client(&["done", "i", ""]),
             ClientCommand::Done {
-                sid: some("s"),
+                session: SessionOption::default(),
                 id: some("i"),
                 note: some(""),
                 _extra: vec![]
@@ -878,10 +902,10 @@ The board:
             }
         );
         assert_eq!(
-            client(&["show", "s", "t"]),
+            client(&["show", "t", "--u"]),
             ClientCommand::Show {
-                sid: some("s"),
-                _extra: extra(&["t"])
+                session: SessionOption::default(),
+                _extra: extra(&["t", "--u"])
             }
         );
         let rest = || extra(&["a", "--b", "-c"]);
@@ -900,27 +924,29 @@ The board:
     fn a_positional_may_start_with_a_hyphen() {
         for value in ["-x", "--x", "-", "--help", "-h", "--version", "-1"] {
             assert_eq!(
-                client(&["show", value]),
-                ClientCommand::Show {
-                    sid: some(value),
+                client(&["done", "i", value]),
+                ClientCommand::Done {
+                    session: SessionOption::default(),
+                    id: some("i"),
+                    note: some(value),
                     _extra: vec![]
                 },
                 "{value}"
             );
         }
         assert_eq!(
-            client(&["item", "-s", "--id", "-j"]),
+            client(&["item", "--id", "-j"]),
             ClientCommand::Item {
-                sid: some("-s"),
+                session: SessionOption::default(),
                 id: some("--id"),
                 json: some("-j"),
                 _extra: vec![]
             }
         );
         assert_eq!(
-            client(&["done", "-s", "-i", "--note"]),
+            client(&["done", "-i", "--note"]),
             ClientCommand::Done {
-                sid: some("-s"),
+                session: SessionOption::default(),
                 id: some("-i"),
                 note: some("--note"),
                 _extra: vec![]
@@ -934,6 +960,119 @@ The board:
                 _extra: vec![]
             }
         );
+    }
+
+    #[test]
+    fn the_session_option_is_found_before_between_and_after_the_arguments() {
+        let named = ["--session", "s"];
+        for line in [
+            &["item", "a", "-j"][..],
+            &["show"],
+            &["done", "a", "--note"],
+            &["initiative", "--none"],
+            &["deployment", "hub", "--none"],
+            &["deployment", "add", "url", "--title", "--t"],
+            &["deployment", "state", "row", "queued", "--note", "-n"],
+            &["deployment", "run", "row", "url", "queued", "--stage", "-s"],
+            &["deployment", "note", "row", "--text"],
+            &["deployment", "list", "--all"],
+        ] {
+            let command_words = if line[0] == "deployment" { 2 } else { 1 };
+            let with_option_at = |place: usize| {
+                let (before, after) = line.split_at(place);
+                client(&[before, &named, after].concat())
+            };
+            let expected = with_option_at(command_words);
+            assert_ne!(expected, client(line), "{line:?}");
+
+            for place in command_words..=line.len() {
+                // Right after an option that takes a value, a word is that value.
+                if ["--title", "--stage"].contains(&line[place - 1])
+                    || (line[0] == "deployment" && line[place - 1] == "--note")
+                {
+                    continue;
+                }
+                assert_eq!(with_option_at(place), expected, "{line:?} at {place}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_session_option_is_refused_where_it_would_be_ignored() {
+        for line in [
+            &["item", "a", "{}", "more", "--session", "s"][..],
+            &["show", "more", "--session", "s"],
+            &["done", "a", "did", "it", "--session=s"],
+            &[
+                "done",
+                "3f1c2a9e-7b4d-4e2a-9c61-5d8f0a1b2c3d",
+                "a",
+                "did",
+                "it",
+                "--session=s",
+            ],
+        ] {
+            assert_usage_error(line);
+        }
+    }
+
+    #[test]
+    fn a_line_with_the_older_id_and_the_option_is_a_usage_error() {
+        const SID: &str = "3f1c2a9e-7b4d-4e2a-9c61-5d8f0a1b2c3d";
+        for line in [
+            &["item", SID, "a", "--session", "s"][..],
+            &["show", SID, "--session", SID],
+            &["done", SID, "--session=s", "a"],
+        ] {
+            assert_usage_error(line);
+        }
+        for (line, name) in [
+            (
+                &["initiative", SID, "--session", "s", "/plan"][..],
+                "initiative",
+            ),
+            (
+                &["deployment", "hub", SID, "--session", "s"],
+                "deployment hub",
+            ),
+            (
+                &["deployment", "add", SID, "u", "--session", "s"],
+                "deployment add",
+            ),
+            (
+                &["deployment", "state", SID, "--session", "s", "r", "queued"],
+                "deployment state",
+            ),
+            (
+                &[
+                    "deployment",
+                    "run",
+                    SID,
+                    "r",
+                    "u",
+                    "queued",
+                    "--session",
+                    "s",
+                ],
+                "deployment run",
+            ),
+            (
+                &["deployment", "note", SID, "r", "text", "--session", "s"],
+                "deployment note",
+            ),
+            (
+                &["deployment", "list", SID, "--session", "s"],
+                "deployment list",
+            ),
+        ] {
+            let failure = parse_line(line).expect_err("not a command line");
+            let message = failure.message().expect("a message");
+            let start =
+                format!("{name}: the argument '--session <SID>' cannot be used multiple times\n");
+            assert!(message.starts_with(&start), "{line:?}: {message}");
+            let end = format!("\nsee 'session-board {name} --help'");
+            assert!(message.ends_with(&end), "{line:?}: {message}");
+        }
     }
 
     #[test]
@@ -1315,9 +1454,9 @@ The board:
             }
         );
         assert_eq!(
-            client(&["show", "s", "-h"]),
+            client(&["show", "-h"]),
             ClientCommand::Show {
-                sid: some("s"),
+                session: SessionOption::default(),
                 _extra: extra(&["-h"])
             }
         );
@@ -1377,7 +1516,7 @@ The board:
                 "session-board",
                 "deployment",
                 "state",
-                "s",
+                "row",
                 "add"
             ])),
             Some(vec!["deployment".to_owned(), "state".to_owned()])

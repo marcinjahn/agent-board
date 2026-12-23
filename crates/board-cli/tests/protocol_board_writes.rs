@@ -176,7 +176,7 @@ mod board_writes {
         ] {
             let write = json!({"title": "Changed", "options": options});
 
-            let output = board.sb(&["item", "s1", "pick", &write.to_string()]);
+            let output = board.sb(&["item", "--session", "s1", "pick", &write.to_string()]);
 
             assert_ne!(output.code, Some(0), "options {options}");
             assert!(
@@ -203,7 +203,7 @@ mod board_writes {
             "title": "Edit it",
             "url": "https://example.com/d/1",
         });
-        let output = board.sb(&["item", "s1", "edit", &write.to_string()]);
+        let output = board.sb(&["item", "--session", "s1", "edit", &write.to_string()]);
         board.item(
             "s1",
             "pr-412",

@@ -139,10 +139,10 @@ class BoardTestCase(unittest.TestCase):
         self.sb_ok("session", sid, json.dumps(fields or {"title": "test session"}))
 
     def item(self, sid, item_id, **fields):
-        self.sb_ok("item", sid, item_id, json.dumps(fields))
+        self.sb_ok("item", "--session", sid, item_id, json.dumps(fields))
 
     def show(self, sid):
-        return json.loads(self.sb_ok("show", sid))
+        return json.loads(self.sb_ok("show", "--session", sid))
 
     # ---- fixtures -----------------------------------------------------------------------------
 
