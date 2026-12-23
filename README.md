@@ -445,6 +445,61 @@ The Decisions view has three copy controls, which work over plain HTTP too:
 Pull requests that are merged, closed, done or dropped are under "Merged and closed", which is
 collapsed until you open it.
 
+### Answers from the page
+
+In a session with the hook set (see [What a launched session
+reports](#what-a-launched-session-reports)), the board types your answer into the session as a
+message, as if you had sent it from the message box. An answer to a decision, your tick on an action
+and an agent's "done" on an action arrive as `Board: ...` with a short `[[board:...]]` mark at the
+end. The session needs no watcher for them, and no reminder is sent about them. When the prompt
+with the mark reaches Claude Code, the item closes by itself, however late that is. A session that
+finds an action not done opens it again with a note.
+
+Everything else keeps the watcher and the reminders: sessions launched before the board could type
+answers, sessions without the hook set, items under a session whose session host is older, and
+deploy requests in a deploy hub. While a watcher of a session is connected, it is given the answer
+and nothing is typed.
+
+The item shows how far your answer got, with "Copy answer" to copy it:
+
+| Shown                | Meaning                                                                               |
+|----------------------|---------------------------------------------------------------------------------------|
+| Sending.             | The message is on its way.                                                            |
+| Delivered.           | The session got it.                                                                   |
+| Could not deliver.   | The board could not write it to the session, for example because the program is gone. |
+| Sent, not confirmed. | It was written, and after 30 seconds the session has not shown that it got it.        |
+
+The board never sends a message again by itself. "Send again", on the last two, does. A decision also
+offers "Close" while it waits for your answer and on the last two states: it closes the item with the
+note "closed by the user", records no answer and types nothing. A decision you settle in the terminal
+stays open on the board until you close it there or the session closes it.
+
+After a restart of the board server, what is still due is typed then, also for a session whose
+watcher has not yet reconnected. A message that was already on its way is not sent again.
+
+**Nothing is checked before typing.** The board does not look at what the terminal shows, so what the
+message does depends on what is open there. Most of this was seen only once, with one version of
+Claude Code:
+
+| In the terminal                          | What happens to the message                                                              |
+|------------------------------------------|------------------------------------------------------------------------------------------|
+| An empty prompt                          | It starts a turn.                                                                        |
+| Claude is working                        | It is queued and taken in the same turn. A running `Bash` call may go to the background. |
+| A permission prompt or a plan approval   | It is queued and the dialog stays.                                                       |
+| A draft, or a prompt called back with Up | It is joined to that text, with the mark behind the other text.                          |
+| A question dialog                        | It becomes the dialog's answer. No mark comes back.                                      |
+| The transcript view (Ctrl+O)             | It is dropped.                                                                           |
+| A typed `/`                              | It is an unknown command, and lost.                                                      |
+| The `!` shell mode                       | It is run as a shell command.                                                            |
+| The `/model` picker                      | Its Enter confirms the selected model, which is saved as your default.                   |
+| An empty `/resume` picker                | Nothing happens.                                                                         |
+
+The board's own writes do not cross: an answer given while the page is putting an image into the
+prompt waits and is typed after that image's message. That wait ends after 120 seconds at the latest.
+An image you pasted without sending it stays a draft, and a later answer goes out joined to it.
+Input from a page that fell far behind and connected again, or that was closed, may still be
+overtaken by an answer.
+
 ### Pull requests that list themselves
 
 A session with the hook set (see [What a launched session
@@ -780,19 +835,24 @@ because the session is linked, and it is titled by your `/rename` name or Claude
 - keep `now` current, set the state to `waiting_for_you` while it is blocked on you and to `done`
   with a one-line outcome when the work is finished.
 
+What it is told about the things you owe it depends on how your answer reaches it (see [Answers
+from the page](#answers-from-the-page)). A session the board types answers into records a decision or
+an action with one `sb item` call, asks its decisions in plain text, and starts no watcher. It loads
+the `board` skill only for a pull request for you to merge, and only while
+`SESSION_BOARD_PR_COMMANDS` is empty. Any other session is told to load the `board` skill when you
+come to owe it something (a decision, an action only you can do and, without the hook set, a pull
+request to merge), which adds the item and keeps a watcher for your answer on the page, so the
+watcher runs only while the board has open action or decision items.
+
 Every launched session is also told to:
 
-- load the `board` skill when you come to owe it something (a decision, an action only you can do
-  and, without the hook set, a pull request to merge), which adds the item and keeps a watcher for
-  your answer on the page, so the watcher runs only while the board has open action or decision
-  items;
 - never let a subagent write to the board: only the main session does, forks included;
 - never put secrets on the board, which has no authentication.
 
-The `board` skill adds one more rule: a session that keeps a board asks you its decisions as plain
-text in the terminal, never with Claude Code's question dialog (`AskUserQuestion`). An open dialog
-holds the session, so an answer given on the board could not reach it until you answered the dialog
-at the desk.
+The `board` skill has the same rule on decisions: a session that keeps a board asks you them as
+plain text in the terminal, never with Claude Code's question dialog (`AskUserQuestion`). An open
+dialog holds the session: a watcher cannot reach it until you answer the dialog at the desk, and a
+typed answer would become the dialog's answer.
 
 `launch` gives its program the environment variable `CLAUDE_SESSION_BOARD_PROGRAM_PID`, set to the
 program's process id, and the command prints the instruction only when that is the process id of the
@@ -823,8 +883,8 @@ any tool call.
 The instruction for a session without the hook set costs about 590 input tokens at every start,
 `/clear`, compaction and resume (the request cache serves it after the first request), so a session
 with two or three starts pays about 600 to 1,800 tokens. The one for a session with the hook set is
-shorter. A session that comes to owe you something also loads the `board` skill once,
-for about 6,800 to 7,100 tokens. Those figures were measured on Claude Code 2.1.353.
+shorter. A session that loads the `board` skill, as above, does so once, for about 6,800 to 7,100
+tokens. Those figures were measured on Claude Code 2.1.353.
 
 A session that is running at the update to the board instruction does not have the variable, which
 only a new `session-board launch` gives, so it gets no instruction, at its next start event either,
@@ -1006,9 +1066,9 @@ The commands run on the host only; inside a cage they refuse. The control socket
 `$XDG_RUNTIME_DIR` must be set. If the launcher is killed outright, a guard process restores the
 terminal, but the session is lost.
 
-A launcher given a `--name` that fails, or whose program ends before a board server connected, leaves
-`<name>.error` next to the control sockets, for the board's own use. A program ended by `kill`
-counts as its program ending; `kill` writes no `.error` file of its own.
+A launcher given a `--name` that fails, or whose program ends before a board server joined the
+session, leaves `<name>.error` next to the control sockets, for the board's own use. A program ended
+by `kill` counts as its program ending; `kill` writes no `.error` file of its own.
 
 A terminal that joins later sees the session's current screen. This is polished for Claude Code's
 fullscreen renderer; with the classic renderer a terminal that joins later sees the visible screen
@@ -1815,11 +1875,13 @@ browser; they need Node and nothing installed.
 The board has no authentication and speaks plain HTTP, with no TLS, pairing or token. That is a
 decision, not an omission. Whoever can reach the board can read every session's board (titles,
 goals, items and answers), answer decisions, tick actions as done, archive sessions, and request
-deployments through the deploy hub. Titles from Claude Code (the names you give with `/rename` and
-Claude Code's automatic titles) appear on the board too, read from the transcripts. Through the
-Control view they can also watch the terminal of every controllable session, host sessions included,
-and type into it: a host session runs what they type as you, on the host. A process in a cage that
-can reach the board can do the same.
+deployments through the deploy hub. In a session with typed delivery, an answer or a tick is also
+typed into the session as a message (see [Answers from the page](#answers-from-the-page)), which
+allows no more than the Control view already does; they can also close an open decision. Titles from
+Claude Code (the names you give with `/rename` and Claude Code's automatic titles) appear on the
+board too, read from the transcripts. Through the Control view they can also watch the terminal of
+every controllable session, host sessions included, and type into it: a host session runs what they
+type as you, on the host. A process in a cage that can reach the board can do the same.
 
 They can also end any controllable session, host sessions included, with `POST
 /api/sessions/<sid>/ending` (the End session control of the Control view): the program is asked to
@@ -1885,15 +1947,16 @@ holds only the session's name, the hook event's name and time and, where they ap
 id, the tool's name, whether a prompt is the report of a background task, whether a background task
 still runs, how the session started, the description or the subject as one line of at most 200
 characters, and the address of a pull request (its URL, repository and number) that a `gh pr create`
-call, or a call of a command in `SESSION_BOARD_PR_COMMANDS`, opened or found open. Prompts, commands
-and other tool input, the rest of a tool's output, your answers, Claude's messages and file contents
-are never sent. The turn, the open dialogs and "now" are kept in memory. The board file
-stores the derived state only (the state, its reason, when it began and when the turn started). The
-event log records each event taken as a `session_event` with the `session`, the `hook_event` and,
-when there is one, the `tool`, never the description, the subject or the address. These entries are frequent, so
-the log moves to `events.jsonl.1` sooner and the statistics reach less far back. An event is accepted
-only for a session that is linked, under the name in its link, and with no authentication, like
-everything else: whoever can reach the board can post one and change what is shown.
+call, or a call of a command in `SESSION_BOARD_PR_COMMANDS`, opened or found open, and of a
+submitted prompt only the delivery marks in it. Prompts, commands and other tool input, the rest of
+a tool's output, your answers, Claude's messages and file contents are never sent. The turn, the
+open dialogs and "now" are kept in memory. The board file stores the derived state only (the state,
+its reason, when it began and when the turn started). The event log records each event taken as a
+`session_event` with the `session`, the `hook_event` and, when there is one, the `tool`, never the
+description, the subject or the address. These entries are frequent, so the log moves to
+`events.jsonl.1` sooner and the statistics reach less far back. An event is accepted only for a
+session that is linked, under the name in its link, and with no authentication, like everything
+else: whoever can reach the board can post one and change what is shown.
 
 Who can reach it:
 
@@ -1934,6 +1997,10 @@ which the browser sets to the page that opens it, and refuses with 403 unless it
 followed by a name or address the `Host` header check accepts. An origin with `https`, with no
 `Origin` header at all, or the origin `null` is refused. This keeps web pages out; like the other
 checks, it does not stop a program that sends any `Origin` it likes.
+
+Typed delivery is recorded in the event log too, as `typed_sent`, `typed_failed`, `sent_again`,
+`closed_by_user` and `confirmed` (with `seen` set to `typed`), each with the session, the item and
+the number of the input, never the message.
 
 Messages and key input from the Control view are recorded in `events.jsonl` in the state directory
 (the log moves to `events.jsonl.1` when it grows past 4 MiB). A `message` event holds the

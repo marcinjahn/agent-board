@@ -65,10 +65,25 @@ Sessions keep the names they were launched with while the binary changes under t
 meaning never changes and names are only added. `events` means the session has a hook set, whole or
 without calls; `pr-commands` that its hook set reports the commands of `SESSION_BOARD_PR_COMMANDS`
 too; `typing` that its session host takes deliveries, which `ProgramSetup` tells it from the same
-hook set.
+hook set and which only a hook set with the submitted-prompt entry does, since that entry confirms
+them.
 
 A test that launches a session has the hook set off (`SESSION_BOARD_HOOK_SET=none`, which `Sandbox`
 in `crates/board-cli/tests/pty/mod.rs` writes) unless it needs it.
+
+## Typed delivery
+
+The rules are in `board-core/src/typed_delivery.rs`. Keep them:
+
+- One input never goes both ways: a watcher is never given an input that was sent, only one whose
+  send failed.
+- A send is recorded before its first byte is written and is never retried, except when the user
+  asks to send again.
+- Nothing about the session or its terminal is checked before typing. Only the board's own writes are
+  ordered (`prompt_turns.rs`): an answer given while the page puts an image into the prompt is typed
+  after that image's message. For that, `terminal/release.rs` lets a page's release count only once
+  the session host has answered `ConfirmHandled` with `Handled`.
+- Tests type only into stand-ins they started.
 
 ## Initiatives
 

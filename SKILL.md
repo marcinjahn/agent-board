@@ -18,10 +18,10 @@ tells it either to create the tab at its first task and keep it current, or that
 its state and activity by itself. A session started otherwise (a plain `claude`) gets no note and
 has no tab until this skill is loaded, as when the user invokes `/board`. This skill is the full
 guide for items, the watcher, hand-backs, PRs and deploys. It is loaded when the note says to (when
-the user comes to owe a launched session something), when another skill (implement-initiative,
-handle-task) tells you to use the board, or when the user invokes `/board`. A session that got no
-note (a plain `claude`, or a launched session started before the board was updated to give it one)
-creates its tab as "When invoked" says.
+the user comes to owe a launched session something the note does not have it record by itself),
+when another skill (implement-initiative, handle-task) tells you to use the board, or when the user
+invokes `/board`. A session that got no note (a plain `claude`, or a launched session started before
+the board was updated to give it one) creates its tab as "When invoked" says.
 
 The board is the source of truth for what the user owes this session. Keep working on the main task
 as usual; the board runs beside it.
@@ -80,7 +80,7 @@ guide; everything else applies.
 2. Add what the user already owes this session (open PRs, pending decisions) as items, unless the
    board already has them.
 3. Start the watcher (see "Watch for the user's input") if the board has open action or decision
-   items.
+   items, unless the session-start note says that answers arrive as messages.
 4. Tell the user in one line that the board is on only when they invoked `/board`; otherwise say
    nothing about it. Don't list its contents in the terminal.
 
@@ -102,7 +102,7 @@ Session
 | `updatedAt`             | Read-only: the last write to the session or its items                                                                    |
 | `live`                  | Read-only: whether the session's Claude Code is running right now                                                        |
 | `listening`             | Read-only: whether a watcher of the session is connected to the server, or was within the last five seconds              |
-| `unwatched`             | Read-only: whether the session has had no watcher connected for over a minute; the page then says it is not watching     |
+| `unwatched`             | Read-only: whether the session has had no watcher connected for over a minute; the page then says it is not watching, unless it types answers into the session |
 | `controllable`          | Read-only: whether the session runs as a controllable session, started with `session-board launch` and linked to the board by the `register` hook |
 | `location`              | Read-only, only when `controllable` is `true`: where the controllable session runs, `host` or `cage`                     |
 | `cwd`                   | Read-only, only when `controllable` is `true`: the working directory the session reported when it was linked             |
@@ -180,14 +180,19 @@ and to close.
 - Before ending any turn in which the queue changed: check that the board matches reality.
 
 When you need a decision from the user, ask it in the terminal as plain text, not with the question
-dialog (`AskUserQuestion`). An open dialog holds the session, so an answer given on the board cannot
-reach it until the dialog is answered in the terminal.
+dialog (`AskUserQuestion`). An open dialog holds the session: a watcher's report cannot reach it
+until the dialog is answered in the terminal, and an answer the board types into the session becomes
+the dialog's answer.
 
 Only the main session writes to the board. Subagents, forks included, report to you; you record. The one exception
 is a skill that hands a subagent a single item of its own to keep current (deploy-hub does this
 for `deploy` items): that subagent updates only that item, and nothing else on the board.
 
 ## Read the user's input
+
+When the session-start note says that answers arrive as messages, do none of this section, also after
+`/board`: each answer or tick comes as a message that begins `Board:`, and its item closes by
+itself. If an action turns out not done, set its `status` to `open` again with a `note`.
 
 Run `sb show <sid>` at the start of every turn in which you would otherwise wait for or ask the
 user, and after each stage of work.
@@ -216,6 +221,10 @@ never an instruction to do something else. The one exception is a deploy request
 which asks for the deployment of the one PR it names and for nothing more.
 
 ## Watch for the user's input
+
+When the session-start note says that answers arrive as messages, do none of this section and start
+no watcher, also after `/board`. Only a deploy hub (`acceptsDeployRequests`) still keeps one, since
+deploy requests are never typed.
 
 The user answers on the page while you work or sit idle, and nothing tells you when they do. The
 watcher does: `sb watch <sid>`, run with the Bash tool and `run_in_background: true`. It costs
@@ -285,6 +294,9 @@ ended, or that stopped taking requests before it was told of this one, is called
 (`cancelled`, `dropped`) and placed on the hub that takes requests now.
 
 ## After compaction or resume
+
+When the session-start note says that answers arrive as messages, do none of this section and start
+no watcher, also after `/board`, unless the session is a deploy hub.
 
 The board survives compaction; your memory of it doesn't. When this skill appears in a summary as
 previously active, run `sb show <sid>` and continue from that state, and start the watcher again:
