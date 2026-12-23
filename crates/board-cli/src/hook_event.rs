@@ -1,13 +1,23 @@
 //! Reducing the JSON a hook receives on stdin to the session event posted to the server, which
-//! holds nothing private: of the free text in an input only what a tool call says it is for and
-//! the subject of a created task are taken, each as one short line, of a command and its output
-//! only the address of a pull request it opened or found open, and of a submitted prompt only
-//! the delivery marks in it.
+//! holds nothing private beyond what the board shows. Of the free text in an input only these
+//! are taken, each within its limit:
+//!
+//! - what a `Bash` or `Agent` call says it is for and the subject of a created task, each as one
+//!   short line;
+//! - the questions and options a question dialog asks, and the answers it got;
+//! - the end of the main session's last message, when its turn ends with no background task
+//!   running;
+//! - of a command and its output, only the address of a pull request it opened or found open;
+//! - of a submitted prompt, only the delivery marks in it.
+//!
+//! The rest of a prompt, any other input of a tool call, a tool's result and the text of a plan
+//! are never taken.
 
 use std::io::Read;
 
 use board_core::delivery_mark;
-use board_core::session_event::{HookEvent, Line, SessionEvent};
+use board_core::dialog::{Answer, MAX_QUESTIONS, Question};
+use board_core::session_event::{HookEvent, Line, Passage, SessionEvent};
 use jiff::Timestamp;
 use serde_json::{Map, Value};
 
@@ -15,8 +25,10 @@ use crate::{hook_input, pull_request_call};
 
 /// How the prompt that reports a finished background task begins.
 const TASK_REPORT_PREFIX: &str = "<task-notification>";
-/// The tools whose finished call the board tells apart: each of them waits for the user.
-const ASKING_TOOLS: [&str; 2] = ["AskUserQuestion", "ExitPlanMode"];
+/// The tool that asks the user questions.
+const QUESTION_TOOL: &str = "AskUserQuestion";
+/// The tools that wait for the user: the board tells their calls apart.
+const ASKING_TOOLS: [&str; 2] = [QUESTION_TOOL, "ExitPlanMode"];
 /// The tools whose calls say what they are for.
 const DESCRIBED_TOOLS: [&str; 2] = ["Bash", "Agent"];
 
@@ -59,28 +71,39 @@ fn reduce(
     at: Timestamp,
 ) -> Option<SessionEvent> {
     let text = |field: &str| fields.get(field).and_then(Value::as_str);
+    let token = |field: &str| {
+        text(field)
+            .filter(|token| !token.is_empty())
+            .map(str::to_owned)
+    };
     let mut event = SessionEvent::new(name, text("hook_event_name")?, at);
-    event.agent_id = text("agent_id")
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned);
+    event.agent_id = token("agent_id");
 
     let tool = text("tool_name");
+    let asking_tool = tool.filter(|tool| ASKING_TOOLS.contains(tool));
     match event.kind() {
         Some(HookEvent::PreToolUse) => {
             event.tool = tool.map(str::to_owned);
-            if tool.is_some_and(|tool| DESCRIBED_TOOLS.contains(&tool)) {
-                event.description = fields
-                    .get("tool_input")
-                    .and_then(|input| input.get("description"))
-                    .and_then(Value::as_str)
-                    .and_then(Line::new);
+            event.description = call_description(fields, tool);
+            if asking_tool.is_some() {
+                event.call_id = token("tool_use_id");
+            }
+            if tool == Some(QUESTION_TOOL) {
+                event.questions = questions_asked(fields);
             }
         }
-        Some(HookEvent::PermissionRequest) => event.tool = tool.map(str::to_owned),
+        Some(HookEvent::PermissionRequest) => {
+            event.tool = tool.map(str::to_owned);
+            event.description = call_description(fields, tool);
+        }
         Some(HookEvent::PostToolUse) => {
-            event.tool = tool
-                .filter(|tool| ASKING_TOOLS.contains(tool))
-                .map(str::to_owned);
+            event.tool = asking_tool.map(str::to_owned);
+            if asking_tool.is_some() {
+                event.call_id = token("tool_use_id");
+            }
+            if tool == Some(QUESTION_TOOL) {
+                event.answers = answers_given(fields);
+            }
             event.pull_request = pull_request_call::of_a_successful_call(fields, further_command);
         }
         Some(HookEvent::PostToolUseFailure) => {
@@ -92,8 +115,13 @@ fn reduce(
             event.marks = delivery_mark::find(prompt);
         }
         Some(HookEvent::Stop) => {
-            event.background_running = Some(has_running_task(fields.get("background_tasks")));
+            let running = has_running_task(fields.get("background_tasks"));
+            event.background_running = Some(running);
+            if event.agent_id.is_none() && !running {
+                event.excerpt = text("last_assistant_message").and_then(Passage::excerpt);
+            }
         }
+        Some(HookEvent::Interrupt) => event.reason = token("reason"),
         Some(HookEvent::SessionStart) => event.source = text("source").map(str::to_owned),
         Some(HookEvent::TaskCreated) => {
             event.subject = text("task_subject").and_then(Line::new);
@@ -102,13 +130,42 @@ fn reduce(
             HookEvent::SessionEnd
             | HookEvent::StopFailure
             | HookEvent::SubagentStop
-            | HookEvent::Interrupt
             | HookEvent::Notification
             | HookEvent::TaskCompleted,
         )
         | None => {}
     }
     Some(event)
+}
+
+/// What the call says it is for. Of a tool other than these, `description` could be content.
+fn call_description(fields: &Map<String, Value>, tool: Option<&str>) -> Option<Line> {
+    tool.filter(|tool| DESCRIBED_TOOLS.contains(tool))?;
+    fields
+        .get("tool_input")?
+        .get("description")?
+        .as_str()
+        .and_then(Line::new)
+}
+
+fn questions_asked(fields: &Map<String, Value>) -> Vec<Question> {
+    fields
+        .get("tool_input")
+        .and_then(|input| input.get("questions"))
+        .map_or_else(Vec::new, Question::list_from)
+}
+
+/// The answers of the response's map from question to answer, in its order.
+fn answers_given(fields: &Map<String, Value>) -> Vec<Answer> {
+    fields
+        .get("tool_response")
+        .and_then(|response| response.get("answers"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(question, answer)| Answer::new(question, answer.as_str()?))
+        .take(MAX_QUESTIONS)
+        .collect()
 }
 
 fn has_running_task(tasks: Option<&Value>) -> bool {
@@ -227,14 +284,147 @@ mod tests {
 
     #[test]
     fn only_a_bash_or_agent_call_is_described() {
-        let event = event_of(json!({
-            "hook_event_name": "PreToolUse",
-            "tool_name": "Write",
-            "tool_input": {"description": "private"},
-        }));
+        for name in ["PreToolUse", "PermissionRequest"] {
+            for tool in ["Write", "AskUserQuestion", "ExitPlanMode", "mcp__x__y"] {
+                let event = event_of(json!({
+                    "hook_event_name": name,
+                    "tool_name": tool,
+                    "tool_input": {"description": "private"},
+                }));
 
-        assert_eq!(event.tool.as_deref(), Some("Write"));
-        assert_eq!(event.description, None);
+                assert_eq!(event.tool.as_deref(), Some(tool), "{name} {tool}");
+                assert_eq!(event.description, None, "{name} {tool}");
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_of_a_plan_is_sent() {
+        let plan = json!({"plan": "Delete the private branch", "planFilePath": "/private/plan.md"});
+        for name in ["PreToolUse", "PermissionRequest", "PostToolUse"] {
+            let event = event_of(json!({
+                "hook_event_name": name,
+                "tool_name": "ExitPlanMode",
+                "tool_use_id": "toolu_1",
+                "tool_input": plan,
+                "tool_response": plan,
+            }));
+
+            assert_eq!(
+                event,
+                SessionEvent {
+                    tool: Some("ExitPlanMode".to_owned()),
+                    call_id: (name != "PermissionRequest").then(|| "toolu_1".to_owned()),
+                    ..plain(name)
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_questions_are_left_out() {
+        for (questions, kept) in [
+            (json!(null), vec![]),
+            (json!("Which one?"), vec![]),
+            (json!({"question": "Which one?"}), vec![]),
+            (
+                json!([null, 7, {"options": []}, {"question": "Kept?", "options": "none"}]),
+                vec!["Kept?"],
+            ),
+        ] {
+            let event = event_of(json!({
+                "hook_event_name": "PreToolUse",
+                "tool_name": "AskUserQuestion",
+                "tool_input": {"questions": questions},
+            }));
+
+            let sent: Vec<&str> = event
+                .questions
+                .iter()
+                .map(|question| question.question().as_str())
+                .collect();
+            assert_eq!(sent, kept, "{questions}");
+        }
+    }
+
+    fn answered(response: &Value) -> Vec<Answer> {
+        event_of(json!({
+            "hook_event_name": "PostToolUse",
+            "tool_name": "AskUserQuestion",
+            "tool_response": response,
+        }))
+        .answers
+    }
+
+    #[test]
+    fn malformed_answers_are_left_out() {
+        for response in [
+            json!(null),
+            json!("Blue"),
+            json!({"answers": null}),
+            json!({"answers": "Blue"}),
+            json!({"answers": [{"question": "Which one?", "answer": "Blue"}]}),
+            json!({"answers": {"Which one?": ["Blue"], "": "Blue", "Why?": " "}}),
+        ] {
+            assert_eq!(answered(&response), [], "{response}");
+        }
+    }
+
+    #[test]
+    fn the_first_answers_that_are_text_are_sent_in_the_order_of_the_map() {
+        let names: Vec<String> = (0..=MAX_QUESTIONS).rev().map(|n| n.to_string()).collect();
+        let mut answers = Map::new();
+        answers.insert("number".to_owned(), json!(7));
+        for name in &names {
+            answers.insert(name.clone(), json!("yes"));
+        }
+
+        let sent = answered(&json!({"answers": answers}));
+
+        let expected: Vec<_> = names[..MAX_QUESTIONS]
+            .iter()
+            .filter_map(|name| Answer::new(name, "yes"))
+            .collect();
+        assert_eq!(sent, expected);
+    }
+
+    #[test]
+    fn a_stop_without_a_message_text_has_no_excerpt() {
+        for message in [
+            json!(null),
+            json!(7),
+            json!(["Done."]),
+            json!({"text": "Done."}),
+            json!(""),
+            json!(" \n "),
+        ] {
+            let event =
+                event_of(json!({"hook_event_name": "Stop", "last_assistant_message": message}));
+
+            assert_eq!(event.excerpt, None, "{message}");
+        }
+    }
+
+    #[test]
+    fn only_a_finished_turn_of_the_main_session_has_an_excerpt() {
+        let running = json!([{"status": "running"}]);
+        for (name, agent_id, tasks, sent) in [
+            ("Stop", json!(null), json!([]), true),
+            ("Stop", json!("a1"), json!([]), false),
+            ("Stop", json!(null), running, false),
+            ("StopFailure", json!(null), json!([]), false),
+            ("SubagentStop", json!("a1"), json!([]), false),
+        ] {
+            let event = event_of(json!({
+                "hook_event_name": name,
+                "agent_id": agent_id,
+                "background_tasks": tasks,
+                "last_assistant_message": "Done.",
+            }));
+
+            let expected = sent.then(|| Passage::excerpt("Done.")).flatten();
+            assert_eq!(event.excerpt, expected, "{name} {agent_id} {tasks}");
+        }
     }
 
     #[test]

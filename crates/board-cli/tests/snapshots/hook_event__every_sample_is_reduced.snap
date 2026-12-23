@@ -5,17 +5,17 @@ expression: table
 InstructionsLoaded--session-start--cage.json
   {"name":"work","event":"InstructionsLoaded","at":"1970-01-01T00:00:00.000Z"}
 Interrupt--ask-user-question-dismissed.json
-  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z","reason":"permission_denied"}
 Interrupt--esc-during-bash.json
-  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z","reason":"stop"}
 Interrupt--permission-denied.json
-  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z","reason":"permission_denied"}
 Interrupt--permission-dismissed-with-queued-message.json
-  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z","reason":"permission_denied"}
 Interrupt--permission-dismissed.json
-  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z","reason":"permission_denied"}
 Interrupt--plan-rejected-no-write.json
-  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"Interrupt","at":"1970-01-01T00:00:00.000Z","reason":"permission_denied"}
 MessageDisplay--after-shell-mode-command.json
   {"name":"work","event":"MessageDisplay","at":"1970-01-01T00:00:00.000Z"}
 MessageDisplay--plain--cage.json
@@ -37,11 +37,11 @@ PermissionRequest--ask-user-question-after-hook-timeout.json
 PermissionRequest--ask-user-question.json
   {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
 PermissionRequest--bash--subagent.json
-  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","agentId":"a6c9037d3b4e2138e","tool":"Bash"}
+  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","agentId":"a6c9037d3b4e2138e","tool":"Bash","description":"Run true and print its exit code"}
 PermissionRequest--bash-answering-hook.json
-  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","tool":"Bash"}
+  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Create empty file run-answered.txt in the working directory"}
 PermissionRequest--bash.json
-  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","tool":"Bash"}
+  {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Sleep 8 seconds then create run-allowed.txt"}
 PermissionRequest--exit-plan-mode-no-write.json
   {"name":"work","event":"PermissionRequest","at":"1970-01-01T00:00:00.000Z","tool":"ExitPlanMode"}
 PostCompact--manual.json
@@ -55,11 +55,11 @@ PostToolBatch--parallel-10--cage.json
 PostToolUse--agent-async-launched.json
   {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
 PostToolUse--ask-user-question-answered-by-hook.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01Vfy33mH7Lb7wiHmPgZ1DiT","answers":[{"question":"Red or blue?","answer":"Blue"}]}
 PostToolUse--ask-user-question-answered.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01Gqd1awg6e78BWTuWE85X9g","answers":[{"question":"Red or blue?","answer":"Blue"}]}
 PostToolUse--askuserquestion-answered-by-message.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01NaKRDFGDeatRBmfN3UktAx","answers":[{"question":"Red or blue?","answer":"Reply with the single word ok. [[run-mark-enter]]"}]}
 PostToolUse--backgrounded-to-deliver-message.json
   {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
 PostToolUse--bash--subagent.json
@@ -71,7 +71,7 @@ PostToolUse--bash-background.json
 PostToolUse--bash-true--cage.json
   {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
 PostToolUse--exit-plan-mode-approved-no-write.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"ExitPlanMode"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"ExitPlanMode","callId":"toolu_01NGUohNNEbHcTebKRNGRuNX"}
 PostToolUse--gh-pr-create--subagent.json
   {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","agentId":"ab1c007c381270076","pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/5","repo":"example-owner/example-repo","number":5}}
 PostToolUse--gh-pr-create-after-cd.json
@@ -93,9 +93,9 @@ PreCompact--manual.json
 PreToolUse--agent-description.json
   {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Agent","description":"Run true in Bash"}
 PreToolUse--ask-user-question-answering-hook.json
-  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01Vfy33mH7Lb7wiHmPgZ1DiT","questions":[{"question":"Red or blue?","options":[{"label":"Red","description":"Choose red"},{"label":"Blue","description":"Choose blue"}]}]}
 PreToolUse--ask-user-question.json
-  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion"}
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01Gqd1awg6e78BWTuWE85X9g","questions":[{"question":"Red or blue?","options":[{"label":"Red","description":"Choose red"},{"label":"Blue","description":"Choose blue"}]}]}
 PreToolUse--bash--subagent.json
   {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","agentId":"a9ed25fbb53bda512","tool":"Bash","description":"Run true command once"}
 PreToolUse--bash-background.json
@@ -105,7 +105,7 @@ PreToolUse--bash-description.json
 PreToolUse--bash-true--cage.json
   {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Run true"}
 PreToolUse--exit-plan-mode-no-write.json
-  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"ExitPlanMode"}
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"ExitPlanMode","callId":"toolu_01NGUohNNEbHcTebKRNGRuNX"}
 PreToolUse--task-create.json
   {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"TaskCreate"}
 PreToolUse--task-update-completed.json
@@ -137,13 +137,13 @@ SessionStart--startup.json
 Stop--background-task.json
   {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":true}
 Stop--multi-paragraph.json
-  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false}
+  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false,"excerpt":"No. None of those words appear in this conversation, so there is nothing to quote.\nThe `sleep 20` call from your last request was stopped before it ran to completion, and I haven't retried it. Let me know if you want it run again."}
 Stop--plain--cage.json
-  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false}
+  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false,"excerpt":"ok"}
 Stop--plain.json
-  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false}
+  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false,"excerpt":"ok"}
 Stop--print.json
-  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false}
+  {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false,"excerpt":"ok"}
 StopFailure--server-error.json
   {"name":"work","event":"StopFailure","at":"1970-01-01T00:00:00.000Z"}
 SubagentStart--general-purpose--subagent.json

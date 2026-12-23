@@ -10,8 +10,9 @@ use std::fs;
 use std::path::Path;
 
 use board_cli::hook_event::{self, HookReport};
+use board_core::dialog::{Answer, Question, QuestionOption};
 use board_core::pull_request::PullRequest;
-use board_core::session_event::{Line, SessionEvent};
+use board_core::session_event::{Line, Passage, SessionEvent};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -116,6 +117,151 @@ fn a_call_that_opens_a_pull_request_sends_its_address() {
         ("PostToolUseFailure--gh-pr-create-fail.json", failed(None)),
     ];
 
+    assert_samples(expected);
+}
+
+fn of_tool(name: &str, tool: &str) -> SessionEvent {
+    SessionEvent {
+        tool: Some(tool.to_owned()),
+        ..event(name)
+    }
+}
+
+fn of_call(name: &str, tool: &str, call_id: &str) -> SessionEvent {
+    SessionEvent {
+        call_id: Some(call_id.to_owned()),
+        ..of_tool(name, tool)
+    }
+}
+
+fn red_or_blue() -> Vec<Question> {
+    let options = [("Red", "Choose red"), ("Blue", "Choose blue")]
+        .into_iter()
+        .filter_map(|(label, description)| QuestionOption::new(label, Some(description)))
+        .collect();
+    Question::new("Red or blue?", options).into_iter().collect()
+}
+
+fn answered(call_id: &str, answer: &str) -> SessionEvent {
+    SessionEvent {
+        answers: Answer::new("Red or blue?", answer).into_iter().collect(),
+        ..of_call("PostToolUse", "AskUserQuestion", call_id)
+    }
+}
+
+fn prompt(tool: &str, description: &str) -> SessionEvent {
+    SessionEvent {
+        description: Line::new(description),
+        ..of_tool("PermissionRequest", tool)
+    }
+}
+
+fn interrupted(reason: &str) -> SessionEvent {
+    SessionEvent {
+        reason: Some(reason.to_owned()),
+        ..event("Interrupt")
+    }
+}
+
+fn stopped(background_running: bool, excerpt: Option<&str>) -> SessionEvent {
+    SessionEvent {
+        background_running: Some(background_running),
+        excerpt: excerpt.and_then(Passage::excerpt),
+        ..event("Stop")
+    }
+}
+
+#[test]
+fn dialogs_and_ended_turns_are_reduced_to_what_the_board_shows() {
+    let question = "toolu_01Gqd1awg6e78BWTuWE85X9g";
+    let plan = "toolu_01NGUohNNEbHcTebKRNGRuNX";
+    let expected = [
+        (
+            "PreToolUse--ask-user-question.json",
+            SessionEvent {
+                questions: red_or_blue(),
+                ..of_call("PreToolUse", "AskUserQuestion", question)
+            },
+        ),
+        (
+            "PermissionRequest--ask-user-question.json",
+            of_tool("PermissionRequest", "AskUserQuestion"),
+        ),
+        (
+            "PostToolUse--ask-user-question-answered.json",
+            answered(question, "Blue"),
+        ),
+        (
+            "PostToolUse--askuserquestion-answered-by-message.json",
+            answered(
+                "toolu_01NaKRDFGDeatRBmfN3UktAx",
+                "Reply with the single word ok. [[run-mark-enter]]",
+            ),
+        ),
+        (
+            "Interrupt--ask-user-question-dismissed.json",
+            interrupted("permission_denied"),
+        ),
+        (
+            "PreToolUse--exit-plan-mode-no-write.json",
+            of_call("PreToolUse", "ExitPlanMode", plan),
+        ),
+        (
+            "PermissionRequest--exit-plan-mode-no-write.json",
+            of_tool("PermissionRequest", "ExitPlanMode"),
+        ),
+        (
+            "PostToolUse--exit-plan-mode-approved-no-write.json",
+            of_call("PostToolUse", "ExitPlanMode", plan),
+        ),
+        (
+            "Interrupt--plan-rejected-no-write.json",
+            interrupted("permission_denied"),
+        ),
+        (
+            "PermissionRequest--bash.json",
+            prompt("Bash", "Sleep 8 seconds then create run-allowed.txt"),
+        ),
+        (
+            "PermissionRequest--bash--subagent.json",
+            SessionEvent {
+                agent_id: Some("a6c9037d3b4e2138e".to_owned()),
+                ..prompt("Bash", "Run true and print its exit code")
+            },
+        ),
+        (
+            "Interrupt--permission-denied.json",
+            interrupted("permission_denied"),
+        ),
+        ("Interrupt--esc-during-bash.json", interrupted("stop")),
+        ("Stop--plain.json", stopped(false, Some("ok"))),
+        (
+            "Stop--multi-paragraph.json",
+            stopped(
+                false,
+                Some(
+                    "No. None of those words appear in this conversation, so there is nothing \
+                     to quote.\n\
+                     The `sleep 20` call from your last request was stopped before it ran to \
+                     completion, and I haven't retried it. Let me know if you want it run again.",
+                ),
+            ),
+        ),
+        ("Stop--background-task.json", stopped(true, None)),
+        ("StopFailure--server-error.json", event("StopFailure")),
+        (
+            "SubagentStop--general-purpose--subagent.json",
+            SessionEvent {
+                agent_id: Some("a9ed25fbb53bda512".to_owned()),
+                ..event("SubagentStop")
+            },
+        ),
+    ];
+
+    assert_samples(expected);
+}
+
+fn assert_samples(expected: impl IntoIterator<Item = (&'static str, SessionEvent)>) {
     let samples = samples();
     for (file, event) in expected {
         let sample = samples
@@ -318,6 +464,7 @@ fn assert_holds_nothing_private(label: &str, input: &Value, event: &SessionEvent
         "/error",
         "/last_assistant_message",
         "/transcript_path",
+        "/agent_transcript_path",
         "/cwd",
     ] {
         if let Some(value) = input.pointer(pointer) {
@@ -330,17 +477,11 @@ fn assert_holds_nothing_private(label: &str, input: &Value, event: &SessionEvent
     // The caller's own values, not the input's.
     fields.remove("name");
     fields.remove("at");
-    // The only free text an event may carry: it has to be exactly the input's own.
-    for (field, pointer) in [
-        ("description", "/tool_input/description"),
-        ("subject", "/task_subject"),
-    ] {
+    // The only free text an event may carry: it has to be exactly the input's own, on the events
+    // and tools that may send it.
+    for (field, allowed) in allowed_text(input) {
         if let Some(sent) = fields.remove(field) {
-            let own = input
-                .pointer(pointer)
-                .and_then(Value::as_str)
-                .and_then(Line::new);
-            assert_eq!(sent.as_str(), own.as_ref().map(Line::as_str), "{label}");
+            assert_eq!(Some(sent), allowed, "{label} sends {field}");
         }
     }
     // Of a command's output, the address alone.
@@ -369,6 +510,49 @@ fn assert_holds_nothing_private(label: &str, input: &Value, event: &SessionEvent
             );
         }
     }
+}
+
+/// What each field of free text may hold for `input`, `None` when it may not be sent at all.
+fn allowed_text(input: &Value) -> [(&'static str, Option<Value>); 5] {
+    let text = |pointer: &str| input.pointer(pointer).and_then(Value::as_str);
+    let event = text("/hook_event_name").unwrap_or_default();
+    let tool = text("/tool_name").unwrap_or_default();
+    let asks = tool == "AskUserQuestion";
+
+    let described =
+        ["PreToolUse", "PermissionRequest"].contains(&event) && ["Bash", "Agent"].contains(&tool);
+    let description = text("/tool_input/description")
+        .filter(|_| described)
+        .and_then(Line::new);
+    let subject = text("/task_subject").and_then(Line::new);
+    let questions = input
+        .pointer("/tool_input/questions")
+        .filter(|_| asks && event == "PreToolUse")
+        .map(Question::list_from);
+    let answers = input
+        .pointer("/tool_response/answers")
+        .and_then(Value::as_object)
+        .filter(|_| asks && event == "PostToolUse")
+        .map(|answers| {
+            answers
+                .iter()
+                .filter_map(|(question, answer)| Answer::new(question, answer.as_str()?))
+                .collect::<Vec<_>>()
+        });
+    let running = input["background_tasks"]
+        .as_array()
+        .is_some_and(|tasks| tasks.iter().any(|task| task["status"] == "running"));
+    let excerpt = text("/last_assistant_message")
+        .filter(|_| event == "Stop" && input.get("agent_id").is_none() && !running)
+        .and_then(Passage::excerpt);
+
+    [
+        ("description", description.map(|line| json!(line))),
+        ("subject", subject.map(|line| json!(line))),
+        ("questions", questions.map(|list| json!(list))),
+        ("answers", answers.map(|list| json!(list))),
+        ("excerpt", excerpt.map(|passage| json!(passage))),
+    ]
 }
 
 fn collect_strings<'a>(value: &'a Value, strings: &mut Vec<&'a str>) {
