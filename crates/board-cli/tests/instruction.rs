@@ -63,6 +63,56 @@ The board tracks this session's state and activity and its pull requests by itse
 - When the user owes this session something (a decision, an action only they can do), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.
 - Only this main session writes to the board. Subagents, forks included, never write to it.
 - The board has no authentication: never put secrets, tokens or passwords on it.";
+/// [`INSTRUCTION`] as a session with the capabilities `events` and `typing` is given it.
+const TYPING_INSTRUCTION: &str = r#"Session board: the user keeps a board for every Claude Code session they run, a local web page showing what each session is doing and what the user owes it. This session's id is `{sid}`; the board helper is `{sb}` (`sb` below). The `board` skill is the full guide.
+
+The board tracks this session's state and activity and its pull requests by itself: do not create its tab and do not set `title`, `goal`, `state` or `now`.
+- A decision you need from the user: record it with one call, then ask in plain text, not with a question dialog:
+  {sb} item {sid} <id> <<'JSON'
+  {"kind": "decision", "title": "...", "options": [{"label": "..."}]}
+  JSON
+  `<id>` is a new short slug; leave out `options` if there are none.
+- Something only the user can do: the same call with `kind` `action`. Commands they must run go in the item's `commands` (`[{"text": "..."}]`), not in prose, for a decision too.
+- Their answer or tick arrives as a message from them that begins `Board:` and ends with a `[[...]]` mark needing no reply; the item closes by itself. If an action turns out not done, set its `status` to `open` again with a `note`. For all this, start no watcher and do not load the `board` skill.
+- A pull request for the user to merge: load the `board` skill first and follow it, but start no watcher.
+- A pull request opened with `gh pr create` lists itself. List one opened another way with one call: `sb item {sid} pr-<number>` with `{"kind": "pr", "url": "<its address>"}` on stdin.
+- Only this main session writes to the board. Subagents, forks included, never write to it.
+- The board has no authentication: never put secrets, tokens or passwords on it."#;
+
+/// [`INSTRUCTION`] as a session with the capabilities `events`, `pr-commands` and `typing` is given
+/// it.
+const TYPING_PR_COMMANDS_INSTRUCTION: &str = r#"Session board: the user keeps a board for every Claude Code session they run, a local web page showing what each session is doing and what the user owes it. This session's id is `{sid}`; the board helper is `{sb}` (`sb` below). The `board` skill is the full guide.
+
+The board tracks this session's state and activity and its pull requests by itself: do not create its tab and do not set `title`, `goal`, `state` or `now`.
+- A decision you need from the user: record it with one call, then ask in plain text, not with a question dialog:
+  {sb} item {sid} <id> <<'JSON'
+  {"kind": "decision", "title": "...", "options": [{"label": "..."}]}
+  JSON
+  `<id>` is a new short slug; leave out `options` if there are none.
+- Something only the user can do: the same call with `kind` `action`. Commands they must run go in the item's `commands` (`[{"text": "..."}]`), not in prose, for a decision too.
+- Their answer or tick arrives as a message from them that begins `Board:` and ends with a `[[...]]` mark needing no reply; the item closes by itself. If an action turns out not done, set its `status` to `open` again with a `note`. For all this, start no watcher and do not load the `board` skill.
+- Only this main session writes to the board. Subagents, forks included, never write to it.
+- The board has no authentication: never put secrets, tokens or passwords on it."#;
+
+/// [`INSTRUCTION`] as a session with the capability `typing` alone would be given it.
+const TYPING_ALONE_INSTRUCTION: &str = r#"Session board: the user keeps a board for every Claude Code session they run, a local web page showing what each session is doing and what the user owes it. This session's id is `{sid}`; the board helper is `{sb}` (`sb` below). The `board` skill is the full guide.
+
+- At this session's first task, before other work, create its tab with `sb session {sid}`: a JSON object on stdin, in a quoted heredoc, with `title` (short name of the work), `goal` (one sentence: what this session delivers), `state` (`working`) and `now` (what it is doing right now, one short line). Example:
+  {sb} session {sid} <<'JSON'
+  {"title": "...", "goal": "...", "state": "working", "now": "..."}
+  JSON
+  No need to mention this to the user.
+- Keep `now` current at each new stage of work. Set `state` to `waiting_for_you` while blocked on the user, and to `done` (with `now` as a one-line outcome) when the work is finished; a new task sets it back to `working`.
+- A decision you need from the user: record it with one call, then ask in plain text, not with a question dialog:
+  {sb} item {sid} <id> <<'JSON'
+  {"kind": "decision", "title": "...", "options": [{"label": "..."}]}
+  JSON
+  `<id>` is a new short slug; leave out `options` if there are none.
+- Something only the user can do: the same call with `kind` `action`. Commands they must run go in the item's `commands` (`[{"text": "..."}]`), not in prose, for a decision too.
+- Their answer or tick arrives as a message from them that begins `Board:` and ends with a `[[...]]` mark needing no reply; the item closes by itself. If an action turns out not done, set its `status` to `open` again with a `note`. For all this, start no watcher and do not load the `board` skill.
+- A pull request for the user to merge: load the `board` skill first and follow it, but start no watcher.
+- Only this main session writes to the board. Subagents, forks included, never write to it.
+- The board has no authentication: never put secrets, tokens or passwords on it."#;
 const CAPABILITIES: &str = "CLAUDE_SESSION_BOARD_CAPABILITIES";
 
 fn input(source: &str) -> String {
@@ -491,6 +541,103 @@ fn the_call_the_instruction_gives_lists_a_pull_request() {
     assert_eq!(item["kind"], "pr");
     assert_eq!(item["status"], "open");
     assert_eq!(item["url"], address);
+}
+
+#[test]
+fn a_session_the_board_types_into_is_told_to_record_what_it_needs_and_to_start_no_watcher() {
+    let board = Board::without_service();
+    let claudes = Claudes::new();
+
+    for (names, instruction) in [
+        ("events,typing", TYPING_INSTRUCTION),
+        ("typing,events", TYPING_INSTRUCTION),
+        (" typing , unknown , events ", TYPING_INSTRUCTION),
+        ("events,pr-commands,typing", TYPING_PR_COMMANDS_INSTRUCTION),
+        ("typing,pr-commands,events", TYPING_PR_COMMANDS_INSTRUCTION),
+        ("typing", TYPING_ALONE_INSTRUCTION),
+        ("unknown,typing", TYPING_ALONE_INSTRUCTION),
+    ] {
+        for env in [&[][..], &IN_A_CAGE] {
+            let output = launched(
+                &board,
+                &claudes,
+                &input("startup"),
+                &with(env, (CAPABILITIES, names)),
+            );
+
+            assert_instructed_with(&board, &output, instruction);
+        }
+    }
+}
+
+#[test]
+fn the_instruction_for_typed_answers_mentions_a_watcher_only_as_something_not_to_start() {
+    for instruction in [
+        TYPING_INSTRUCTION,
+        TYPING_PR_COMMANDS_INSTRUCTION,
+        TYPING_ALONE_INSTRUCTION,
+    ] {
+        assert_eq!(
+            instruction.matches("watcher").count(),
+            instruction.matches("start no watcher").count(),
+        );
+        for stated in [
+            r#""kind": "decision""#,
+            "`kind` `action`",
+            "`commands`",
+            "not with a question dialog",
+            "`Board:`",
+            "`[[...]]`",
+            "`note`",
+            "do not load the `board` skill",
+        ] {
+            assert!(instruction.contains(stated), "{stated}");
+        }
+        for unsaid in ["sb watch", "keeps a watcher", "answered in the terminal"] {
+            assert!(!instruction.contains(unsaid), "{unsaid}");
+        }
+    }
+    let (_, below_the_opening) = TYPING_INSTRUCTION
+        .split_once("\n\n")
+        .expect("an opening paragraph");
+    assert!(below_the_opening.chars().count() < 1900);
+    assert!(!TYPING_PR_COMMANDS_INSTRUCTION.contains("pull request for the user to merge"));
+}
+
+#[test]
+fn the_call_the_instruction_gives_records_a_decision() {
+    let board = Board::serving();
+    let claudes = Claudes::new();
+    board.session(SID, &json!({"title": "work"}));
+    let output = board.sb_detached_under(
+        &[&claudes.launched],
+        &["instruction"],
+        &input("startup"),
+        &[(CAPABILITIES, "events,typing")],
+    );
+    let printed: Value = serde_json::from_str(&output.stdout).expect("JSON on stdout");
+    let context = printed["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .expect("the context");
+    let mut lines = context
+        .lines()
+        .skip_while(|line| !line.ends_with("<<'JSON'") || !line.contains(" item "));
+    let call = lines.next().expect("the call");
+    let body = lines.next().expect("its input");
+    let arguments: Vec<String> = call
+        .split_whitespace()
+        .skip(1)
+        .take_while(|word| *word != "<<'JSON'")
+        .map(|word| word.replace("<id>", "pick-one"))
+        .collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+
+    let recorded = board.sb_with(&arguments, body.trim(), &[]);
+
+    assert!(recorded.success(), "{recorded:?}");
+    let item = board.board_item(SID, "pick-one");
+    assert_eq!(item["kind"], "decision");
+    assert_eq!(item["status"], "open");
 }
 
 #[test]

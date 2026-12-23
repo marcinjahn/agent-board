@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::checkout::Checkout;
 use crate::hook_input::read_valid_session_id;
-use crate::hook_set::{EVENTS_CAPABILITY, PR_COMMANDS_CAPABILITY};
+use crate::hook_set::{EVENTS_CAPABILITY, PR_COMMANDS_CAPABILITY, TYPING_CAPABILITY};
 use crate::liveness;
 
 /// The first paragraph of the board instruction. In it and in the lines below it, `{sid}` stands
@@ -30,6 +30,27 @@ const WHEN_THE_USER_OWES: &str = "- When the user owes this session something (a
 const WHEN_THE_USER_OWES_BESIDES_PULL_REQUESTS: &str = "- When the user owes this session something (a decision, an action only they can do), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.";
 
 const HOW_PULL_REQUESTS_GET_LISTED: &str = r#"- A pull request opened with `gh pr create` lists itself. List one opened another way with one call: `sb item {sid} pr-<number>` with `{"kind": "pr", "url": "<its address>"}` on stdin."#;
+
+const RECORD_A_DECISION: &str = r#"- A decision you need from the user: record it with one call, then ask in plain text, not with a question dialog:
+  {sb} item {sid} <id> <<'JSON'
+  {"kind": "decision", "title": "...", "options": [{"label": "..."}]}
+  JSON
+  `<id>` is a new short slug; leave out `options` if there are none."#;
+
+const RECORD_AN_ACTION: &str = r#"- Something only the user can do: the same call with `kind` `action`. Commands they must run go in the item's `commands` (`[{"text": "..."}]`), not in prose, for a decision too."#;
+
+const THE_ANSWER_ARRIVES_AS_A_MESSAGE: &str = "- Their answer or tick arrives as a message from them that begins `Board:` and ends with a `[[...]]` mark needing no reply; the item closes by itself. If an action turns out not done, set its `status` to `open` again with a `note`. For all this, start no watcher and do not load the `board` skill.";
+
+const GET_A_PULL_REQUEST_MERGED: &str = "- A pull request for the user to merge: load the `board` skill first and follow it, but start no watcher.";
+
+/// What takes the place of the line on what the user owes when the board can type their answer
+/// into the session.
+const WHEN_ANSWERS_ARE_TYPED: [&str; 4] = [
+    RECORD_A_DECISION,
+    RECORD_AN_ACTION,
+    THE_ANSWER_ARRIVES_AS_A_MESSAGE,
+    GET_A_PULL_REQUEST_MERGED,
+];
 
 const ONLY_THE_MAIN_SESSION: &str =
     "- Only this main session writes to the board. Subagents, forks included, never write to it.";
@@ -56,7 +77,7 @@ struct Change {
 /// What each capability that matters to the instruction changes in it. The changes are applied in
 /// this order, whatever the order of the session's names, so a later one sees what an earlier one
 /// left.
-const CHANGES: [(&str, &[Change]); 2] = [
+const CHANGES: [(&str, &[Change]); 3] = [
     (
         EVENTS_CAPABILITY,
         &[
@@ -77,13 +98,33 @@ const CHANGES: [(&str, &[Change]); 2] = [
             },
         ],
     ),
-    // The further commands are the ones that open pull requests another way.
+    (
+        TYPING_CAPABILITY,
+        &[
+            Change {
+                line: WHEN_THE_USER_OWES,
+                with: &WHEN_ANSWERS_ARE_TYPED,
+            },
+            Change {
+                line: WHEN_THE_USER_OWES_BESIDES_PULL_REQUESTS,
+                with: &WHEN_ANSWERS_ARE_TYPED,
+            },
+        ],
+    ),
+    // The further commands are the ones that open pull requests another way, so with them
+    // reported the board lists every pull request by itself.
     (
         PR_COMMANDS_CAPABILITY,
-        &[Change {
-            line: HOW_PULL_REQUESTS_GET_LISTED,
-            with: &[],
-        }],
+        &[
+            Change {
+                line: HOW_PULL_REQUESTS_GET_LISTED,
+                with: &[],
+            },
+            Change {
+                line: GET_A_PULL_REQUEST_MERGED,
+                with: &[],
+            },
+        ],
     ),
 ];
 
