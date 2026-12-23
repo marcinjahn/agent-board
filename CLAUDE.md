@@ -132,7 +132,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
-node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/mirrored-items.test.js tests/page/list-update.test.js tests/page/image-attach.test.js tests/page/initiative-section.test.js
+node --test tests/page/terminal-queue.test.js tests/page/terminal-size.test.js tests/page/page-layout.test.js tests/page/session-follow.test.js tests/page/session-starting.test.js tests/page/item-rules.test.js tests/page/session-state.test.js tests/page/mirrored-items.test.js tests/page/notification-rules.test.js tests/page/list-update.test.js tests/page/image-attach.test.js tests/page/initiative-section.test.js
 ```
 
 `cargo test --doc` is separate because nextest does not run doc tests. `cargo-nextest` and
@@ -251,6 +251,13 @@ package, no `npm install`); CI runs it in the `page` job.
   No field is taken to be well formed, and every text is inserted as text. The page loads it before
   its own script, and the server sends it at `/mirrored-items.js` with `no-store` through
   `fixed_page`, like `session-follow.js`.
+- `notification-rules.js` (global `NotificationRules`) holds the rules of which browser notifications
+  are due, in three kinds: items that need the user, a blocked session and an ended turn. It gives
+  the `notices` of a board with the keys the shared record knows them by (`notices()`), what one poll
+  leads to (`poll()`), what is left to raise after the settle time (`settle()`), and the title, body,
+  tag and view of one (`shown()`). It touches no storage, timer or clock: the record and the times
+  come in and a new record goes out. The page loads it before its own script, and the server sends it
+  at `/notification-rules.js` with `no-store` through `fixed_page`, like `session-follow.js`.
 - The server remembers each start that succeeded (`crates/board-server/src/starting.rs`): the
   identity of its session host (its own pid and the program's), location and directory, in memory
   only, so a restart forgets them. Which of them are starting sessions is worked out at each use and

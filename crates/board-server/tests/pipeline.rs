@@ -238,6 +238,14 @@ async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository(
     );
     assert_eq!(mirrored.body, repository_file("mirrored-items.js"));
 
+    let notification = board.get("/notification-rules.js").await;
+    assert_eq!(notification.status, StatusCode::OK);
+    assert_eq!(
+        notification.headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(notification.body, repository_file("notification-rules.js"));
+
     let update = board.get("/list-update.js").await;
     assert_eq!(update.status, StatusCode::OK);
     assert_eq!(
@@ -477,6 +485,10 @@ async fn every_reply_says_not_to_cache_it() {
             .unwrap(),
         board
             .request(Method::GET, "/mirrored-items.js")
+            .body(Body::empty())
+            .unwrap(),
+        board
+            .request(Method::GET, "/notification-rules.js")
             .body(Body::empty())
             .unwrap(),
         board
