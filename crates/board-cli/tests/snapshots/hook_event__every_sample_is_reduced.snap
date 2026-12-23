@@ -48,10 +48,24 @@ PostCompact--manual.json
   {"name":"work","event":"PostCompact","at":"1970-01-01T00:00:00.000Z"}
 PostModelSwitch--plan-exit.json
   {"name":"work","event":"PostModelSwitch","at":"1970-01-01T00:00:00.000Z"}
+PostToolBatch--ask-user-question-answered-with-text.json
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"AskUserQuestion","callId":"toolu_01MGC6qxdADFjFyPFc6A2rnT"}]}
+PostToolBatch--bash-allowed.json
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_016v2G28WPFijg6obGXH9uAf"}]}
 PostToolBatch--bash-background.json
-  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_01JAroNYJzeMPj5iBQ3Rp7Jn"}]}
+PostToolBatch--bash-denied--subagent.json
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","agentId":"ade6150416aca27bf","batch":[{"tool":"Bash","callId":"toolu_01FY3ADxP5bkif7KW4EMC186","refused":true}]}
+PostToolBatch--bash-denied-with-feedback--subagent.json
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","agentId":"ab736785ca8823bbd","batch":[{"tool":"Bash","callId":"toolu_01PEnJXUDwbjhTbaJEE8qWWz","refused":true}]}
+PostToolBatch--bash-failed-then-denied-with-feedback.json
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_01AmUbuJYkLEvb9UL4qHSoxX"},{"tool":"Bash","callId":"toolu_016JsrLUywo4BFDfTTV81Bro","refused":true}]}
 PostToolBatch--parallel-10--cage.json
-  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_01Uy1YNLLEPedoK5EszUuG8g"},{"tool":"Bash","callId":"toolu_017bAZmv1LsvW7wAFYUkADzR"},{"tool":"Bash","callId":"toolu_018kjw2DqSBGgC9gycrditNi"},{"tool":"Bash","callId":"toolu_01Xovkt8k8qMYPjjr4GbUrGs"},{"tool":"Bash","callId":"toolu_01THqaR6QGDvvg1SEN1ubs8v"},{"tool":"Bash","callId":"toolu_01PomqgeVzuUE6wPeW77zRow"},{"tool":"Bash","callId":"toolu_016i4CdW3YRQ954JSbT3aRy2"},{"tool":"Bash","callId":"toolu_01EtUiE7EDv9yWedD5xhn9yn"},{"tool":"Bash","callId":"toolu_011Tm51arZK8cHHm82pR7SLy"},{"tool":"Bash","callId":"toolu_01WT5GAC9mRXbE5pQGYqDyRX"}]}
+PostToolBatch--plan-approved.json
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"ExitPlanMode","callId":"toolu_017nesY7mX1gwbLcCt81rB7M"}]}
+PostToolBatch--plan-rejected-with-feedback.json
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"ExitPlanMode","callId":"toolu_01NGUohNNEbHcTebKRNGRuNX","refused":true}]}
 PostToolUse--agent-async-launched.json
   {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
 PostToolUse--ask-user-question-answered-by-hook.json

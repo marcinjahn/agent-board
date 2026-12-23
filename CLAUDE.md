@@ -31,13 +31,15 @@ program's one `--settings`.
   server makes from events, `delivery_mark.rs` the mark a submitted prompt is searched for, and
   `typed_delivery.rs` the rules of typing the user's input into the session as a message, all without
   I/O.
-- `board-cli`: `hook_set.rs` (the entries and the setting `SESSION_BOARD_HOOK_SET`),
-  `claude_settings.rs` (merging with the user's `--settings`), `env_file.rs` (the board's environment
-  file), `pr_commands.rs` (the setting `SESSION_BOARD_PR_COMMANDS`),
-  `commands/session_host/program.rs` (what `launch` gives the program), `hook_event.rs`
-  (reducing a hook's input), `pull_request_call.rs` (the pull request taken from a `Bash` call) and
-  `commands/event.rs` (the `event` hook, which prints nothing, never starts the server and always
-  exits successfully).
+- `board-cli`: `hook_set.rs` (the entries and the setting `SESSION_BOARD_HOOK_SET`; its
+  `PostToolBatch` entry is there because no other event reports a plan refused with feedback or a
+  subagent's denied prompt), `claude_settings.rs` (merging with the user's `--settings`),
+  `env_file.rs` (the board's environment file), `pr_commands.rs` (the setting
+  `SESSION_BOARD_PR_COMMANDS`), `commands/session_host/program.rs` (what `launch` gives the
+  program), `hook_event.rs` (reducing a hook's input; a refusal in a batch is known by the start of
+  Claude Code's own text, and one worded otherwise ends its item as `Closed`),
+  `pull_request_call.rs` (the pull request taken from a `Bash` call) and `commands/event.rs` (the
+  `event` hook, which prints nothing, never starts the server and always exits successfully).
 - `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments and capability names to the
   program, and whether the session takes `Deliver` messages.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's

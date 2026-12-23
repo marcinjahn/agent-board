@@ -33,6 +33,10 @@ pub const EXCERPT_MAX_CHARS: usize = 400;
 /// The longest call id or reason of an interrupt an event is read with, in characters.
 pub const TOKEN_MAX_CHARS: usize = 200;
 
+/// The most calls an event names of one batch. Far more than run side by side, so that a cut, which
+/// keeps the latest calls, is not expected to lose one that had a dialog.
+pub const MAX_BATCH_CALLS: usize = 100;
+
 /// Stands where a [`Passage`] was cut.
 const ELLIPSIS: char = '…';
 
@@ -51,12 +55,13 @@ pub enum HookEvent {
     PreToolUse,
     PostToolUse,
     PostToolUseFailure,
+    PostToolBatch,
     TaskCreated,
     TaskCompleted,
 }
 
 impl HookEvent {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::SessionStart,
         Self::SessionEnd,
         Self::UserPromptSubmit,
@@ -69,6 +74,7 @@ impl HookEvent {
         Self::PreToolUse,
         Self::PostToolUse,
         Self::PostToolUseFailure,
+        Self::PostToolBatch,
         Self::TaskCreated,
         Self::TaskCompleted,
     ];
@@ -95,6 +101,7 @@ impl HookEvent {
             Self::PreToolUse => "PreToolUse",
             Self::PostToolUse => "PostToolUse",
             Self::PostToolUseFailure => "PostToolUseFailure",
+            Self::PostToolBatch => "PostToolBatch",
             Self::TaskCreated => "TaskCreated",
             Self::TaskCompleted => "TaskCompleted",
         }
@@ -220,6 +227,61 @@ fn end_from_a_word(text: &str, max_chars: usize) -> &str {
     }
 }
 
+/// One call of a batch whose calls are all over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchCall {
+    tool: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    call_id: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    refused: bool,
+}
+
+impl BatchCall {
+    /// A call of `tool`, or `None` when that is no usable name. A call id that is not usable is
+    /// left out. `refused` says whether the user refused the call in its dialog.
+    #[must_use]
+    pub fn new(tool: &str, call_id: Option<&str>, refused: bool) -> Option<Self> {
+        Some(Self {
+            tool: token(tool)?,
+            call_id: call_id.and_then(token),
+            refused,
+        })
+    }
+
+    /// The last [`MAX_BATCH_CALLS`] of `calls`, in their order.
+    #[must_use]
+    pub fn latest(calls: impl IntoIterator<Item = Self>) -> Vec<Self> {
+        let mut calls: Vec<Self> = calls.into_iter().collect();
+        calls.drain(..calls.len().saturating_sub(MAX_BATCH_CALLS));
+        calls
+    }
+
+    fn from_value(value: &Value) -> Option<Self> {
+        Self::new(
+            value.get("tool")?.as_str()?,
+            value.get("callId").and_then(Value::as_str),
+            value.get("refused") == Some(&Value::Bool(true)),
+        )
+    }
+
+    #[must_use]
+    pub fn tool(&self) -> &str {
+        &self.tool
+    }
+
+    #[must_use]
+    pub fn call_id(&self) -> Option<&str> {
+        self.call_id.as_deref()
+    }
+
+    #[must_use]
+    pub const fn is_refused(&self) -> bool {
+        self.refused
+    }
+}
+
 /// One session event, the body of the request that posts it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -309,6 +371,13 @@ pub struct SessionEvent {
         skip_serializing_if = "Option::is_none"
     )]
     pub excerpt: Option<Passage>,
+    /// The calls of a batch, in their order.
+    #[serde(
+        default,
+        deserialize_with = "batch_calls",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub batch: Vec<BatchCall>,
 }
 
 impl SessionEvent {
@@ -333,6 +402,7 @@ impl SessionEvent {
             answers: Vec::new(),
             reason: None,
             excerpt: None,
+            batch: Vec::new(),
         }
     }
 
@@ -379,14 +449,15 @@ fn optional_pull_request<'de, D: Deserializer<'de>>(
         .and_then(PullRequest::from_url))
 }
 
-/// A value that is not a text of 1 to [`TOKEN_MAX_CHARS`] characters is absent: cut short, it
-/// would name something else.
+/// `text` when it has 1 to [`TOKEN_MAX_CHARS`] characters: cut short, it would name something else.
+fn token(text: &str) -> Option<String> {
+    (!text.is_empty() && text.chars().nth(TOKEN_MAX_CHARS).is_none()).then(|| text.to_owned())
+}
+
+/// A value that is not a usable text is absent, rather than a reason to refuse the event.
 fn optional_token<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     let value = Value::deserialize(deserializer)?;
-    Ok(value
-        .as_str()
-        .filter(|text| !text.is_empty() && text.chars().nth(TOKEN_MAX_CHARS).is_none())
-        .map(str::to_owned))
+    Ok(value.as_str().and_then(token))
 }
 
 fn questions<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Question>, D::Error> {
@@ -395,6 +466,13 @@ fn questions<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Question>
 
 fn answers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Answer>, D::Error> {
     Value::deserialize(deserializer).map(|value| Answer::list_from(&value))
+}
+
+/// The usable calls of a list, none when the value is not one.
+fn batch_calls<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<BatchCall>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    let calls = value.as_array().into_iter().flatten();
+    Ok(BatchCall::latest(calls.filter_map(BatchCall::from_value)))
 }
 
 fn optional_excerpt<'de, D: Deserializer<'de>>(
@@ -774,6 +852,67 @@ mod tests {
         }
     }
 
+    fn batch_call(tool: &str, call_id: Option<&str>, refused: bool) -> BatchCall {
+        BatchCall::new(tool, call_id, refused).expect("a call")
+    }
+
+    #[test]
+    fn an_event_of_a_batch_round_trips() {
+        const BATCH: &str = concat!(
+            r#"{"name":"work","event":"PostToolBatch","at":"2025-12-15T07:05:45.123Z","#,
+            r#""batch":[{"tool":"Bash"},"#,
+            r#"{"tool":"ExitPlanMode","callId":"toolu_1","refused":true}]}"#
+        );
+        let event = SessionEvent {
+            batch: vec![
+                batch_call("Bash", None, false),
+                batch_call("ExitPlanMode", Some("toolu_1"), true),
+            ],
+            ..SessionEvent::new("work", "PostToolBatch", instant())
+        };
+
+        assert_eq!(serde_json::to_string(&event).expect("serialises"), BATCH);
+        assert_eq!(
+            serde_json::from_str::<SessionEvent>(BATCH).expect("parses"),
+            event
+        );
+    }
+
+    #[test]
+    fn of_a_batch_only_what_is_usable_is_read() {
+        let too_long = "x".repeat(TOKEN_MAX_CHARS + 1);
+        let event = event_with(
+            "batch",
+            json!([
+                {"tool": 7, "callId": "toolu_1"},
+                {"tool": too_long},
+                {"callId": "toolu_1", "refused": true},
+                {"tool": "Bash", "callId": too_long, "refused": "yes"},
+                {"tool": "Write", "callId": 7, "refused": true, "later": {}},
+            ]),
+        );
+
+        assert_eq!(
+            event.batch,
+            [
+                batch_call("Bash", None, false),
+                batch_call("Write", None, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_latest_calls_of_a_batch_are_kept() {
+        let calls: Vec<_> = (0..MAX_BATCH_CALLS + 2)
+            .map(|n| json!({"tool": n.to_string()}))
+            .collect();
+
+        let batch = event_with("batch", json!(calls)).batch;
+
+        assert_eq!(batch.len(), MAX_BATCH_CALLS);
+        assert_eq!(batch[0].tool(), "2");
+    }
+
     #[test]
     fn an_event_of_a_dialog_round_trips() {
         assert_eq!(
@@ -806,12 +945,19 @@ mod tests {
             json!([]),
             json!([null, 7, "text", {}]),
         ];
-        for field in ["callId", "questions", "answers", "reason", "excerpt"] {
+        for field in [
+            "callId",
+            "questions",
+            "answers",
+            "reason",
+            "excerpt",
+            "batch",
+        ] {
             for value in &wrong {
                 assert_eq!(event_with(field, value.clone()), full(), "{field}: {value}");
             }
         }
-        for field in ["questions", "answers"] {
+        for field in ["questions", "answers", "batch"] {
             assert_eq!(event_with(field, json!("text")), full(), "{field}");
         }
     }

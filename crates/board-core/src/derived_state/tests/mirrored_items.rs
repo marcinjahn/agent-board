@@ -37,6 +37,14 @@ fn answer(call_id: &str, ms: i64) -> SessionEvent {
     }
 }
 
+fn propose(call_id: &str, ms: i64) -> SessionEvent {
+    by_call(call_id, tool("PreToolUse", PLAN, ms))
+}
+
+fn approve(call_id: &str, ms: i64) -> SessionEvent {
+    by_call(call_id, tool("PostToolUse", PLAN, ms))
+}
+
 fn prompt(description: &str, ms: i64) -> SessionEvent {
     SessionEvent {
         description: Line::new(description),
@@ -153,6 +161,27 @@ fn a_question_or_plan_and_its_permission_request_are_one_item_in_either_order() 
     }
 }
 
+#[track_caller]
+fn assert_ends(opening: &SessionEvent, end: &SessionEvent, expected: Ending) {
+    let mut activity = after([ev("UserPromptSubmit", 10), opening.clone()]);
+    let open = only_item(&activity, 25);
+    assert_eq!(open.ended, None);
+
+    activity.apply(end);
+
+    let item = only_item(&activity, 30);
+    assert_eq!(item.id, open.id);
+    let ended = item.ended.expect("ended");
+    assert_eq!(ended.how, expected, "{opening:?} ended by {end:?}");
+    assert_eq!(ended.at, at(30));
+    let answers = if expected == Ending::Answered {
+        end.answers.as_slice()
+    } else {
+        &[]
+    };
+    assert_eq!(ended.answers, answers);
+}
+
 #[test]
 fn how_an_item_ended_follows_from_the_event_that_closed_its_dialog() {
     let question = || ask("call-1", 20);
@@ -200,28 +229,77 @@ fn how_an_item_ended_follows_from_the_event_that_closed_its_dialog() {
         (bash(), start("resume", 30), Ending::Closed),
     ];
     for (opening, end, expected) in table {
-        let mut activity = after([ev("UserPromptSubmit", 10), opening.clone()]);
-        let open = only_item(&activity, 25);
-        assert_eq!(open.ended, None);
+        assert_ends(&opening, &end, expected);
+    }
+}
 
-        activity.apply(&end);
-
-        let item = only_item(&activity, 30);
-        assert_eq!(item.id, open.id);
-        let ended = item.ended.expect("ended");
-        assert_eq!(ended.how, expected, "{opening:?} ended by {end:?}");
-        assert_eq!(ended.at, at(30));
-        let answers = if expected == Ending::Answered {
-            end.answers
-        } else {
-            Vec::new()
-        };
-        assert_eq!(ended.answers, answers);
+#[test]
+fn a_batch_ends_the_item_of_its_call_as_refused_or_without_saying_how() {
+    let question = || ask("call-1", 20);
+    let plan = || propose("call-1", 20);
+    let bash = || prompt("Run the tests", 20);
+    let table = [
+        (
+            question(),
+            batch(&[(QUESTION, "call-1", true)], 30),
+            Ending::Dismissed,
+        ),
+        (
+            question(),
+            batch(&[(QUESTION, "call-1", false)], 30),
+            Ending::Closed,
+        ),
+        (
+            plan(),
+            batch(&[("Write", "call-0", false), (PLAN, "call-1", true)], 30),
+            Ending::Rejected,
+        ),
+        (
+            plan(),
+            batch(&[(PLAN, "call-1", false)], 30),
+            Ending::Closed,
+        ),
+        (
+            bash(),
+            batch(&[("Bash", "call-1", true)], 30),
+            Ending::DeniedOrDismissed,
+        ),
+        (
+            bash(),
+            batch(&[("Bash", "call-1", false)], 30),
+            Ending::Closed,
+        ),
+        // The calls before the last one of the tool had their dialogs before this one.
+        (
+            bash(),
+            batch(
+                &[
+                    ("Bash", "call-1", false),
+                    ("Bash", "call-2", true),
+                    ("Read", "call-3", false),
+                ],
+                30,
+            ),
+            Ending::DeniedOrDismissed,
+        ),
+        (
+            bash(),
+            batch(&[("Bash", "call-1", true), ("Bash", "call-2", false)], 30),
+            Ending::Closed,
+        ),
+    ];
+    for (opening, end, expected) in table {
+        assert_ends(&opening, &end, expected);
     }
 }
 
 #[test]
 fn an_item_outlasts_what_says_nothing_of_its_dialog() {
+    let all_calls = [
+        (QUESTION, "call-1", true),
+        (PLAN, "call-1", true),
+        ("Bash", "call-1", true),
+    ];
     for opening in [
         ask("call-1", 20),
         by_call("call-1", tool("PreToolUse", PLAN, 20)),
@@ -237,9 +315,14 @@ fn an_item_outlasts_what_says_nothing_of_its_dialog() {
             of("a", tool("PreToolUse", "Bash", 30)),
             of("a", answer("call-1", 30)),
             of("a", ev("SubagentStop", 30)),
+            of("a", batch(&all_calls, 30)),
+            batch(&[(QUESTION, "call-2", true), (PLAN, "call-3", true)], 30),
+            batch(&[("Read", "call-4", true)], 30),
+            ev("PostToolBatch", 30),
             // Not later than the opening.
             opening,
             answer("call-1", 20),
+            batch(&all_calls, 20),
             tool("PreToolUse", "Bash", 20),
             ev("Stop", 20),
             ev("Interrupt", 20),
@@ -249,6 +332,188 @@ fn an_item_outlasts_what_says_nothing_of_its_dialog() {
             assert_eq!(only_item(&activity, 30), made, "after {event:?}");
         }
     }
+}
+
+#[test]
+fn an_item_ends_the_same_in_whatever_order_the_events_of_its_call_arrive() {
+    let table = [
+        (
+            propose("call-1", 20),
+            [approve("call-1", 30), batch(&[(PLAN, "call-1", false)], 32)],
+            Ending::Approved,
+            30,
+        ),
+        // The stamps of the two can be swapped as well.
+        (
+            propose("call-1", 20),
+            [approve("call-1", 32), batch(&[(PLAN, "call-1", false)], 30)],
+            Ending::Approved,
+            32,
+        ),
+        (
+            ask("call-1", 20),
+            [
+                answer("call-1", 30),
+                batch(&[(QUESTION, "call-1", false)], 32),
+            ],
+            Ending::Answered,
+            30,
+        ),
+        (
+            propose("call-1", 20),
+            [batch(&[(PLAN, "call-1", true)], 30), ev("Stop", 40)],
+            Ending::Rejected,
+            30,
+        ),
+        (
+            ask("call-1", 20),
+            [batch(&[(QUESTION, "call-1", true)], 30), ev("Stop", 40)],
+            Ending::Dismissed,
+            30,
+        ),
+    ];
+    for (opening, [first, second], how, ended_at) in table {
+        let in_order = after([opening.clone(), first.clone(), second.clone()]);
+        let swapped = after([opening, second, first.clone()]);
+
+        let item = only_item(&in_order, 50);
+        assert_eq!(only_item(&swapped, 50), item);
+        let ended = item.ended.expect("ended");
+        assert_eq!((ended.how, ended.at), (how, at(ended_at)));
+        assert_eq!(ended.answers, first.answers);
+    }
+}
+
+#[test]
+fn an_ended_item_takes_nothing_from_the_events_of_another_call_or_of_none() {
+    for event in [
+        approve("call-2", 40),
+        tool("PostToolUse", PLAN, 40),
+        batch(&[(PLAN, "call-2", true)], 40),
+        interrupt(Some("permission_denied"), 40),
+    ] {
+        let mut activity = after([propose("call-1", 20), batch(&[(PLAN, "call-1", false)], 30)]);
+        let ended = only_item(&activity, 40);
+
+        activity.apply(&event);
+
+        assert_eq!(only_item(&activity, 40), ended, "after {event:?}");
+    }
+}
+
+#[test]
+fn an_interrupt_after_the_batch_of_a_refused_call_moves_only_the_turn() {
+    for (opening, refused) in [
+        (propose("call-1", 20), PLAN),
+        (ask("call-1", 20), QUESTION),
+        (prompt("Run the tests", 20), "Bash"),
+    ] {
+        let mut activity = after([
+            ev("UserPromptSubmit", 10),
+            opening,
+            batch(&[(refused, "call-1", true)], 30),
+        ]);
+        let ended = only_item(&activity, 40);
+
+        step(
+            &mut activity,
+            &interrupt(Some("permission_denied"), 40),
+            "your_turn/interrupted",
+        );
+
+        assert_eq!(only_item(&activity, 40), ended);
+    }
+}
+
+#[test]
+fn a_batch_ends_a_dialog_and_leaves_the_turn_beneath_and_now_as_they_are() {
+    let mut activity = after([
+        ev("UserPromptSubmit", 10),
+        described("Bash", "Run the tests", 15),
+        propose("call-1", 20),
+    ]);
+
+    step(
+        &mut activity,
+        &batch(&[(PLAN, "call-1", true)], 30),
+        "working/prompt",
+    );
+
+    assert_eq!(turn_started_at(&activity), Some(at(10)));
+    assert_eq!(now(&activity), Some("Run the tests"));
+
+    activity.apply(&ev("Stop", 40));
+    step(
+        &mut activity,
+        &batch(&[(PLAN, "call-1", true)], 50),
+        "your_turn/finished",
+    );
+}
+
+#[test]
+fn prompts_of_one_batch_end_one_after_the_other() {
+    let mut activity = after([
+        ev("UserPromptSubmit", 10),
+        tool("PreToolUse", "Bash", 15),
+        prompt("First", 20),
+        tool("PreToolUse", "Bash", 30),
+        prompt("Second", 35),
+    ]);
+    assert_eq!(
+        prompts(&activity, 35),
+        [
+            ("First".to_owned(), Some(Ending::Closed)),
+            ("Second".to_owned(), None)
+        ]
+    );
+
+    activity.apply(&batch(
+        &[("Bash", "call-1", false), ("Bash", "call-2", true)],
+        40,
+    ));
+
+    assert_eq!(
+        prompts(&activity, 40),
+        [
+            ("First".to_owned(), Some(Ending::Closed)),
+            ("Second".to_owned(), Some(Ending::DeniedOrDismissed))
+        ]
+    );
+}
+
+#[test]
+fn a_batch_from_before_a_prompt_was_opened_leaves_it_open() {
+    let mut activity = after([prompt("First", 20), prompt("Second", 30)]);
+
+    activity.apply(&batch(&[("Bash", "call-1", true)], 25));
+
+    assert_eq!(
+        prompts(&activity, 30),
+        [
+            ("First".to_owned(), Some(Ending::Closed)),
+            ("Second".to_owned(), None)
+        ]
+    );
+}
+
+#[test]
+fn a_subagents_prompt_ends_with_the_batch_of_that_subagent() {
+    let mut activity = after([
+        ev("UserPromptSubmit", 10),
+        of("a", prompt("Run the tests", 20)),
+    ]);
+    let refused = batch(&[("Bash", "call-1", true)], 30);
+
+    for other in [refused.clone(), of("b", refused.clone())] {
+        activity.apply(&other);
+        assert_eq!(only_item(&activity, 30).ended, None, "after {other:?}");
+    }
+    activity.apply(&of("a", refused));
+
+    assert_eq!(
+        how(&only_item(&activity, 30)),
+        Some(Ending::DeniedOrDismissed)
+    );
 }
 
 #[test]

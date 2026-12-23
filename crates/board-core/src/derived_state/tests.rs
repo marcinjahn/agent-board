@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::session_event::BatchCall;
 
 mod excerpt;
 mod mirrored_items;
@@ -29,6 +30,19 @@ fn tool(event: &str, tool: &str, ms: i64) -> SessionEvent {
     SessionEvent {
         tool: Some(tool.to_owned()),
         ..ev(event, ms)
+    }
+}
+
+/// A finished batch of `calls`, each its tool, its call id and whether the user refused it.
+fn batch(calls: &[(&str, &str, bool)], ms: i64) -> SessionEvent {
+    SessionEvent {
+        batch: calls
+            .iter()
+            .map(|(tool, call_id, refused)| {
+                BatchCall::new(tool, Some(call_id), *refused).expect("a call")
+            })
+            .collect(),
+        ..ev("PostToolBatch", ms)
     }
 }
 
@@ -272,6 +286,13 @@ fn every_event_in_every_state() {
         ),
         (ev("PostToolUse", 30), unchanged),
         (ev("PostToolUseFailure", 30), unchanged),
+        (ev("PostToolBatch", 30), unchanged),
+        (batch(&[("Read", "call-1", false)], 30), unchanged),
+        (
+            batch(&[("Bash", "call-1", true)], 30),
+            ["=", "=", "=", "=", "working/prompt", "="],
+        ),
+        (of("a", batch(&[("Bash", "call-1", true)], 30)), unchanged),
         (
             ev("TaskCreated", 30),
             ["=", "=", "=", "=", "working/prompt", "="],
@@ -742,6 +763,11 @@ fn a_restored_turn_goes_on_from_its_stamp() {
 
 #[test]
 fn a_restored_dialog_closes_at_the_next_event_that_can_follow_it() {
+    let calls = [
+        (QUESTION, "call-1", true),
+        (PLAN, "call-2", true),
+        ("Bash", "call-3", true),
+    ];
     for reason in ["question", "plan", "permission"] {
         let blocked = format!("blocked/{reason}");
         let waiting = || {
@@ -751,6 +777,8 @@ fn a_restored_dialog_closes_at_the_next_event_that_can_follow_it() {
                 ev("UserPromptSubmit", 31),
                 report(32),
                 ev("Later", 33),
+                batch(&calls, 34),
+                of("a", batch(&calls, 35)),
                 ev("PostToolUse", 20),
             ] {
                 step(&mut activity, &event, &blocked);

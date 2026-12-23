@@ -33,7 +33,8 @@ pub enum HookSetting {
     /// Every entry.
     #[default]
     Whole,
-    /// Every entry but the one run before each `Bash` and `Agent` call.
+    /// Every entry but those run at every step of a turn: before each `Bash` and `Agent` call and
+    /// after each batch of calls.
     WithoutCalls,
     /// No hook set.
     None,
@@ -53,7 +54,7 @@ impl HookSetting {
     fn entries(self) -> impl Iterator<Item = &'static Entry<'static>> {
         ENTRIES.iter().filter(move |entry| match self {
             Self::Whole => true,
-            Self::WithoutCalls => !entry.before_calls,
+            Self::WithoutCalls => !entry.at_every_step,
             Self::None => false,
         })
     }
@@ -179,8 +180,8 @@ struct Entry<'a> {
     /// The permission rule a call has to match for the hook to run.
     condition: Option<&'a str>,
     timeout_seconds: Option<u32>,
-    /// Whether the entry runs before every call of a tool that is used all the time.
-    before_calls: bool,
+    /// Whether the entry runs all the time while a session works, rather than now and then.
+    at_every_step: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -190,7 +191,7 @@ impl<'a> Entry<'a> {
             matcher: None,
             condition: None,
             timeout_seconds: None,
-            before_calls: false,
+            at_every_step: false,
         }
     }
 
@@ -215,9 +216,9 @@ impl<'a> Entry<'a> {
         }
     }
 
-    const fn before_calls(self) -> Self {
+    const fn at_every_step(self) -> Self {
         Self {
-            before_calls: true,
+            at_every_step: true,
             ..self
         }
     }
@@ -246,7 +247,7 @@ const WAITING_TOOLS: &str = "AskUserQuestion|ExitPlanMode";
 /// The events that follow a call, whether it succeeded or not.
 const AFTER_A_CALL: [&str; 2] = ["PostToolUse", "PostToolUseFailure"];
 
-const ENTRIES: [Entry<'static>; 16] = [
+const ENTRIES: [Entry<'static>; 17] = [
     Entry::of("SessionStart"),
     Entry::of(SUBMITTED_PROMPT),
     Entry::of("Stop"),
@@ -260,7 +261,7 @@ const ENTRIES: [Entry<'static>; 16] = [
     Entry::of("Interrupt").with_timeout(INTERRUPT_TIMEOUT_SECONDS),
     Entry::of("PreToolUse")
         .matching("Bash|Agent")
-        .before_calls(),
+        .at_every_step(),
     Entry::of("PreToolUse").matching(WAITING_TOOLS),
     Entry::of("PostToolUse").matching(WAITING_TOOLS),
     Entry::of("PostToolUse")
@@ -269,6 +270,7 @@ const ENTRIES: [Entry<'static>; 16] = [
     Entry::of("PostToolUseFailure")
         .matching("Bash")
         .only_if(CREATE_PULL_REQUEST),
+    Entry::of("PostToolBatch").at_every_step(),
 ];
 
 /// The hook entries of one session, by event.
@@ -424,10 +426,12 @@ mod tests {
     }
 
     #[test]
-    fn the_middle_value_leaves_out_only_the_entry_before_every_call() {
+    fn the_middle_value_leaves_out_only_the_entries_of_every_step() {
         let mut expected = hook_set(HookSetting::Whole).unwrap().to_json();
         let before_tools = expected["hooks"]["PreToolUse"].as_array_mut().unwrap();
         assert_eq!(before_tools.remove(0)["matcher"], "Bash|Agent");
+        let events = expected["hooks"].as_object_mut().unwrap();
+        assert!(events.shift_remove("PostToolBatch").is_some());
 
         let without_calls = hook_set(HookSetting::WithoutCalls).unwrap();
 

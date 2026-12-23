@@ -952,10 +952,11 @@ argument (the hook set), not from `~/.claude/settings.json`. Each hook runs `ses
 <name>`, which reduces the hook's input to a session event (see [Security](#security) for what that
 holds) and posts it to the board server. For each command of
 [`SESSION_BOARD_PR_COMMANDS`](#pull-requests-opened-by-another-command) the hook set has two further
-entries. The hooks run in the background and print nothing; the one
-Claude Code waits for, at an interrupt, gives up within a second. Like the registration report, they
-never start the board server and never fail the session, so what happens while the server is not
-running is not reported later.
+entries. One entry, `PostToolBatch`, runs after every batch of tool calls: no other hook tells that
+you refused a plan or a permission prompt with typed feedback, or a subagent's prompt in any way.
+The hooks run in the background and print nothing; the one Claude Code waits for, at an interrupt,
+gives up within a second. Like the registration report, they never start the board server and never
+fail the session, so what happens while the server is not running is not reported later.
 
 #### The states
 
@@ -976,12 +977,13 @@ all the same. A session that has ended, or has reported nothing yet, is shown as
 
 "Blocked in the terminal" ends when the dialog is seen to be over:
 
-- a question or a plan: when it is answered, or when the turn of the session or subagent that asked
-  ends;
-- a permission prompt: at the next step of the session or subagent that asked, which is its next
-  `Bash` or `Agent` call, question or plan, a task it creates or completes, or the end of its turn.
-  Claude Code says nothing at the moment you allow a prompt, so the tab may still say blocked while
-  the allowed command runs;
+- a question or a plan: when it is answered, approved or refused, also with typed feedback, or when
+  the turn of the session or subagent that asked ends;
+- a permission prompt: when you deny it, when the allowed call ends, or at the next step of the
+  session or subagent that asked, which is its next `Bash` or `Agent` call, question or plan, a task
+  it creates or completes, or the end of its turn. Claude Code says nothing at the moment you allow a
+  prompt, so the tab still says blocked while the allowed command runs. Of calls that Claude makes
+  together, it reports the end once all of them are over;
 - any of them: when you interrupt, when the session ends, and at a `/clear` or a resume.
 
 #### Dialogs on the board
@@ -1002,11 +1004,14 @@ its question, and a question answered with no answer reported says "Answered in 
 
 An item ends when its dialog is seen to be over, by the rules of [when "Blocked in the terminal"
 ends](#the-states). Claude Code says nothing at the moment you allow a permission prompt, so an
-allowed prompt can stay listed until the next such step of the session or subagent that asked, and it
-then says "Closed in the terminal". So does a dialog that gave way to another one of the same session
-or subagent. An ended item counts nowhere and stays for a minute, at most the latest five of a
-session. After a restart of the board server the items are gone, though the session still shows as
-blocked.
+allowed prompt stays listed until its command ends or the session or subagent that asked takes its
+next such step, and it then says "Closed in the terminal". So does a dialog that gave way to another
+one of the same session or subagent. A session launched before an update keeps the hooks it was
+launched with, so its dialogs end by what those report. A refusal that no interrupt reports is known
+by the fixed words Claude Code begins the call's result with; if a version words it otherwise, the
+item still ends at that moment, but as "Closed in the terminal". An ended item counts nowhere and
+stays for a minute, at most the latest five of a session. After a restart of the board server the
+items are gone, though the session still shows as blocked.
 
 #### The end of the last message
 
@@ -1031,11 +1036,11 @@ restart.
 (`~/.config/session-board/session-board.env`, under `$XDG_CONFIG_HOME` when it is set) chooses the
 hook set:
 
-| Value           | Effect                                                                                                                                                                           |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `whole`         | The default, also when the setting is unset or empty or there is no file.                                                                                                        |
-| `without-calls` | No hook before each `Bash` and `Agent` call. "Now" then comes only from tasks, and a permission prompt is seen to end only at a question, a plan, a task or the end of the turn. |
-| `none`          | No hook set: your arguments are passed exactly as you gave them, the session is told to keep its tab itself, and no pull request lists itself.                                  |
+| Value           | Effect                                                                                                                                                                                                                                                                                           |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `whole`         | The default, also when the setting is unset or empty or there is no file.                                                                                                                                                                                                                        |
+| `without-calls` | No hook before each `Bash` and `Agent` call, and none after each batch of calls. "Now" then comes only from tasks. A permission prompt is seen to end only at a question, a plan, a task or the end of the turn, and a question or plan refused with typed feedback only at the end of the turn. |
+| `none`          | No hook set: your arguments are passed exactly as you gave them, the session is told to keep its tab itself, and no pull request lists itself.                                                                                                                                                   |
 
 The launcher reads the file at each launch (the variable in its own environment is not looked at), so
 a change applies to the sessions launched from then on, with no restart. `install` never changes an
@@ -2034,6 +2039,8 @@ holds only the session's name, the hook event's name and time and, where they ap
 - the subagent's id, the tool's name, whether a prompt is the report of a background task, whether a
   background task still runs, how the session started and why a turn was interrupted;
 - the id of a question's or a plan's call;
+- of a finished batch of calls, for each of at most its last 100 calls the tool's name, the call's id
+  and whether you refused it;
 - the description of a `Bash` or `Agent` call, also when it asks for permission, or the subject of a
   created task, as one line of at most 200 characters;
 - of a question dialog, at most 8 questions (1000 characters each) with at most 8 options each (a

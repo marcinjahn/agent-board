@@ -1,0 +1,35 @@
+{
+  "session_id": "00000020-0000-4000-8000-000000000020",
+  "transcript_path": "/home/user/.claude/projects/-home-user-proj/00000020-0000-4000-8000-000000000020.jsonl",
+  "cwd": "/home/user/proj",
+  "prompt_id": "00000032-0000-4000-8000-000000000032",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolBatch",
+  "tool_calls": [
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "touch m2; false",
+        "description": "marker two"
+      },
+      "tool_use_id": "toolu_01AmUbuJYkLEvb9UL4qHSoxX",
+      "tool_response": "Exit code 1"
+    },
+    {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "touch m3",
+        "description": "marker three"
+      },
+      "tool_use_id": "toolu_016JsrLUywo4BFDfTTV81Bro",
+      "tool_response": "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\nThe feedback typed at the prompt."
+    }
+  ]
+}

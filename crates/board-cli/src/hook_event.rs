@@ -10,6 +10,9 @@
 //! - of a command and its output, only the address of a pull request it opened or found open;
 //! - of a submitted prompt, only the delivery marks in it.
 //!
+//! Of a finished batch of tool calls each call's tool, its id and whether the user refused it are
+//! taken, the last from how its result begins, and no text of an input or a result.
+//!
 //! The rest of a prompt, any other input of a tool call, a tool's result and the text of a plan
 //! are never taken.
 
@@ -17,7 +20,7 @@ use std::io::Read;
 
 use board_core::delivery_mark;
 use board_core::dialog::{Answer, MAX_QUESTIONS, Question};
-use board_core::session_event::{HookEvent, Line, Passage, SessionEvent};
+use board_core::session_event::{BatchCall, HookEvent, Line, Passage, SessionEvent};
 use jiff::Timestamp;
 use serde_json::{Map, Value};
 
@@ -31,6 +34,13 @@ const QUESTION_TOOL: &str = "AskUserQuestion";
 const ASKING_TOOLS: [&str; 2] = [QUESTION_TOOL, "ExitPlanMode"];
 /// The tools whose calls say what they are for.
 const DESCRIBED_TOOLS: [&str; 2] = ["Bash", "Agent"];
+
+/// How the result of a call begins that the user refused in its dialog, in the main session and in
+/// a subagent. What the user typed with the refusal follows.
+const REFUSALS: [&str; 2] = [
+    "The user doesn't want to proceed with this tool use. The tool use was rejected",
+    "Permission for this tool use was denied. The tool use was rejected",
+];
 
 /// What one hook input tells the board.
 #[derive(Debug, PartialEq, Eq)]
@@ -109,6 +119,7 @@ fn reduce(
         Some(HookEvent::PostToolUseFailure) => {
             event.pull_request = pull_request_call::of_a_failed_call(fields, further_command);
         }
+        Some(HookEvent::PostToolBatch) => event.batch = calls_of_batch(fields),
         Some(HookEvent::UserPromptSubmit) => {
             let prompt = text("prompt").unwrap_or_default();
             event.report = Some(prompt.starts_with(TASK_REPORT_PREFIX));
@@ -166,6 +177,30 @@ fn answers_given(fields: &Map<String, Value>) -> Vec<Answer> {
         .filter_map(|(question, answer)| Answer::new(question, answer.as_str()?))
         .take(MAX_QUESTIONS)
         .collect()
+}
+
+fn calls_of_batch(fields: &Map<String, Value>) -> Vec<BatchCall> {
+    let calls = fields.get("tool_calls").and_then(Value::as_array);
+    BatchCall::latest(calls.into_iter().flatten().filter_map(|call| {
+        BatchCall::new(
+            call.get("tool_name")?.as_str()?,
+            call.get("tool_use_id").and_then(Value::as_str),
+            call.get("tool_response").is_some_and(is_refusal),
+        )
+    }))
+}
+
+/// Whether a call's result says that the user refused the call. Only its beginning counts: the
+/// output of a command may quote the same words.
+fn is_refusal(response: &Value) -> bool {
+    let text = match response {
+        Value::Array(blocks) => blocks
+            .iter()
+            .find(|block| block["type"] == "text")
+            .and_then(|block| block["text"].as_str()),
+        _ => response.as_str(),
+    };
+    text.is_some_and(|text| REFUSALS.iter().any(|refusal| text.starts_with(refusal)))
 }
 
 fn has_running_task(tasks: Option<&Value>) -> bool {
@@ -319,6 +354,57 @@ mod tests {
                 }
             );
         }
+    }
+
+    fn batch_of(calls: &Value) -> Vec<BatchCall> {
+        event_of(json!({"hook_event_name": "PostToolBatch", "tool_calls": calls})).batch
+    }
+
+    #[test]
+    fn a_call_of_a_batch_is_refused_only_when_its_result_begins_with_the_refusal() {
+        for refusal in REFUSALS {
+            let told = format!("{refusal} (eg. more). The user said:\nprivate");
+            for (response, refused) in [
+                (json!(told), true),
+                (json!([{"type": "text", "text": told}]), true),
+                (
+                    json!([{"type": "image"}, {"type": "text", "text": told}]),
+                    true,
+                ),
+                (json!(format!("Exit code 1\n{told}")), false),
+                (
+                    json!([{"type": "text", "text": "ok"}, {"type": "text", "text": told}]),
+                    false,
+                ),
+                (json!({"stdout": told}), false),
+                (json!(""), false),
+                (json!(null), false),
+            ] {
+                let calls = json!([{
+                    "tool_name": "Bash",
+                    "tool_use_id": "toolu_1",
+                    "tool_input": {"command": "private"},
+                    "tool_response": response,
+                }]);
+
+                assert_eq!(
+                    batch_of(&calls),
+                    [BatchCall::new("Bash", Some("toolu_1"), refused).expect("a call")],
+                    "{response}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_calls_of_a_batch_are_left_out() {
+        for calls in [json!(null), json!("Bash"), json!({"tool_name": "Bash"})] {
+            assert_eq!(batch_of(&calls), [], "{calls}");
+        }
+        assert_eq!(
+            batch_of(&json!([null, 7, {}, {"tool_name": 7}, {"tool_name": "Bash"}])),
+            [BatchCall::new("Bash", None, false).expect("a call")]
+        );
     }
 
     #[test]

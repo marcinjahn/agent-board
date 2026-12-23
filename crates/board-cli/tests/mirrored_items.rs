@@ -249,6 +249,62 @@ fn a_plan_is_one_item_without_its_text_until_it_is_approved_or_rejected() {
 }
 
 #[test]
+fn a_plan_rejected_with_feedback_ends_as_rejected_while_the_turn_goes_on() {
+    const FEEDBACK: &str = "The feedback typed at the plan.";
+    let world = hooked_world();
+    let session = working_session(&world);
+    session.fire(hook_sample("PreToolUse--exit-plan-mode-no-write"));
+    session.fire(hook_sample("PermissionRequest--exit-plan-mode-no-write"));
+    let open = only_item(&world, &session);
+    assert_state(&world, &session, "blocked", "plan");
+
+    let batch = hook_sample("PostToolBatch--plan-rejected-with-feedback");
+    assert!(batch.to_string().contains(FEEDBACK));
+    session.fire(batch);
+
+    assert_ended(&world, &session, &open, "rejected", None);
+    assert_state(&world, &session, "working", "prompt");
+    assert_none_of(&payload(&world), &[FEEDBACK]);
+    assert_none_of(&file_texts(world.board.state()), &[FEEDBACK]);
+    session.fire(hook_sample("Stop--plain"));
+    assert_ended(&world, &session, &open, "rejected", None);
+    session.quit();
+}
+
+#[test]
+fn an_allowed_command_ends_its_prompt_when_its_batch_is_over() {
+    let world = hooked_world();
+    let session = working_session(&world);
+    prompt_for_bash(&session);
+    let open = only_item(&world, &session);
+
+    session.fire(hook_sample("PostToolBatch--bash-allowed"));
+
+    assert_ended(&world, &session, &open, "closed", None);
+    assert_state(&world, &session, "working", "prompt");
+    session.quit();
+}
+
+#[test]
+fn a_subagents_denied_prompt_ends_as_denied() {
+    let world = hooked_world();
+    let session = working_session(&world);
+    session.fire(by_agent(
+        hook_sample("PermissionRequest--bash--subagent"),
+        AGENT,
+    ));
+    let open = only_item(&world, &session);
+
+    session.fire(by_agent(
+        hook_sample("PostToolBatch--bash-denied--subagent"),
+        AGENT,
+    ));
+
+    assert_ended(&world, &session, &open, "denied_or_dismissed", None);
+    session.quit();
+}
+
+#[test]
 fn a_bash_prompt_says_what_its_call_is_for_and_ends_as_its_thread_goes_on() {
     const COMMAND: [&str; 2] = ["sleep 8 &&", "touch run-allowed.txt"];
     let world = hooked_world();

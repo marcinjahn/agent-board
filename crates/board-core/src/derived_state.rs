@@ -247,6 +247,9 @@ impl SessionActivity {
     }
 
     fn close_dialogs(&mut self, kind: HookEvent, thread: &Thread, event: &SessionEvent) {
+        for item in &mut self.ended_items {
+            item.correct_ending(event);
+        }
         let closed = self
             .dialogs
             .extract_if(.., |dialog| dialog.is_closed_by(kind, thread, event));
@@ -504,16 +507,29 @@ impl Dialog {
         };
         closes_all
             || match &self.thread {
-                // A prompt typed at an open dialog is queued, so it says nothing of the dialog.
-                None => !matches!(kind, HookEvent::Notification | HookEvent::UserPromptSubmit),
+                // A prompt typed at an open dialog is queued, so it says nothing of the dialog. Nor
+                // does a batch: whether it had the dialog's call cannot be known, and any
+                // subagent's batch can end while the dialog is open.
+                None => !matches!(
+                    kind,
+                    HookEvent::Notification
+                        | HookEvent::UserPromptSubmit
+                        | HookEvent::PostToolBatch
+                ),
                 Some(own) => own == thread && self.is_closed_by_own(kind, thread, event),
             }
     }
 
     /// Whether an event of the dialog's own thread closes it.
     fn is_closed_by_own(&self, kind: HookEvent, thread: &Thread, event: &SessionEvent) -> bool {
-        // A call that fails has no event of its own, so the end of the turn closes its dialog.
+        // Not every hook set reports batches, and without them nothing else tells of a call that
+        // was refused or failed, so the end of the turn closes its dialog too.
         thread.ends_turn_with(kind)
+            || (kind == HookEvent::PostToolBatch
+                && self
+                    .item
+                    .as_ref()
+                    .is_some_and(|item| item.is_over_with_batch(event)))
             || match self.kind {
                 DialogKind::Question | DialogKind::Plan => {
                     kind == HookEvent::PostToolUse && DialogKind::of_tool(event) == Some(self.kind)

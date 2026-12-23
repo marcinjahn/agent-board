@@ -183,6 +183,17 @@ expression: "pretty(HookSetting::Whole, &cage_command())"
           }
         ]
       }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SESSION_BOARD_PORT='7500' SESSION_BOARD_STATE='/home/user/.claude/session-board' SESSION_BOARD_RUNTIME_DIR='/run/user/1000' '/opt/board/bin/session-board' event 'work-1' >/dev/null 2>&1 || true",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }

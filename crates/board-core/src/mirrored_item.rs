@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::derived_state::DialogKind;
 use crate::dialog::{Answer, Question};
-use crate::session_event::{HookEvent, Line, SessionEvent};
+use crate::session_event::{BatchCall, HookEvent, Line, SessionEvent};
 use crate::time;
 
 /// How long an item stays readable after its end.
@@ -75,6 +75,17 @@ pub enum Ending {
     Closed,
 }
 
+impl Ending {
+    /// How a dialog of `kind` ends when the user refuses what it asks.
+    const fn of_refused(kind: DialogKind) -> Self {
+        match kind {
+            DialogKind::Question => Self::Dismissed,
+            DialogKind::Plan => Self::Rejected,
+            DialogKind::Permission => Self::DeniedOrDismissed,
+        }
+    }
+}
+
 impl MirroredItem {
     /// The item of the dialog of `kind` that `event` opens, the session's item number `number`.
     pub(crate) fn opened_by(event: &SessionEvent, kind: DialogKind, number: u64) -> Self {
@@ -128,6 +139,28 @@ impl MirroredItem {
             .is_some_and(|(own, other)| own != other)
     }
 
+    /// The call of a finished batch that had this item's dialog. A question or a plan has the id of
+    /// its call. A prompt names no call, but those of a batch open one after another, so the last
+    /// call of its tool is the best guess. When that one needed no prompt, a refusal of the prompt's
+    /// own call is missed.
+    fn call_in<'a>(&self, batch: &'a [BatchCall]) -> Option<&'a BatchCall> {
+        match self.kind {
+            DialogKind::Question | DialogKind::Plan => {
+                let own = self.call_id.as_deref()?;
+                batch.iter().find(|call| call.call_id() == Some(own))
+            }
+            DialogKind::Permission => {
+                let tool = self.tool.as_deref()?;
+                batch.iter().rfind(|call| call.tool() == tool)
+            }
+        }
+    }
+
+    /// Whether the batch that `event` reports had this item's dialog, which is then over.
+    pub(crate) fn is_over_with_batch(&self, event: &SessionEvent) -> bool {
+        event.at > self.opened_at && self.call_in(&event.batch).is_some()
+    }
+
     /// How `event`, which closes the item's dialog, ends the item.
     fn ending(&self, event: &SessionEvent) -> Ending {
         // An answer or a refusal that is not later than the item was given to an earlier dialog.
@@ -138,11 +171,14 @@ impl MirroredItem {
             (Some(HookEvent::PostToolUse), _) if self.is_of_another_call(event) => Ending::Closed,
             (Some(HookEvent::PostToolUse), DialogKind::Question) => Ending::Answered,
             (Some(HookEvent::PostToolUse), DialogKind::Plan) => Ending::Approved,
-            (Some(HookEvent::Interrupt), kind) if is_refusal(event) => match kind {
-                DialogKind::Question => Ending::Dismissed,
-                DialogKind::Plan => Ending::Rejected,
-                DialogKind::Permission => Ending::DeniedOrDismissed,
-            },
+            (Some(HookEvent::Interrupt), kind) if is_refusal(event) => Ending::of_refused(kind),
+            (Some(HookEvent::PostToolBatch), kind)
+                if self
+                    .call_in(&event.batch)
+                    .is_some_and(BatchCall::is_refused) =>
+            {
+                Ending::of_refused(kind)
+            }
             _ => Ending::Closed,
         }
     }
@@ -159,6 +195,24 @@ impl MirroredItem {
                 Vec::new()
             },
         )
+    }
+
+    /// Takes from `event` how the item ended, when it ended before without a word of that. The
+    /// events of one call may arrive in any order, and only some of them say it.
+    pub(crate) fn correct_ending(&mut self, event: &SessionEvent) {
+        let is_unexplained = self
+            .ended
+            .as_ref()
+            .is_some_and(|ended| ended.how == Ending::Closed);
+        if is_unexplained && self.is_told_of_by(event) && self.ending(event) != Ending::Closed {
+            *self = self.clone().ended_by(event);
+        }
+    }
+
+    /// Whether `event` names the very call that is this question or plan.
+    fn is_told_of_by(&self, event: &SessionEvent) -> bool {
+        self.call_id.is_some()
+            && (event.call_id == self.call_id || self.call_in(&event.batch).is_some())
     }
 
     /// The item after `event` opened another dialog in its place.

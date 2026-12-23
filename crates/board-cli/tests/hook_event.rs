@@ -12,11 +12,11 @@ use std::path::Path;
 use board_cli::hook_event::{self, HookReport};
 use board_core::dialog::{Answer, Question, QuestionOption};
 use board_core::pull_request::PullRequest;
-use board_core::session_event::{Line, Passage, SessionEvent};
+use board_core::session_event::{BatchCall, Line, Passage, SessionEvent};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
-const SAMPLES: usize = 89;
+const SAMPLES: usize = 96;
 const NAME: &str = "work";
 /// Lines of a multi-line value longer than this are looked for on their own.
 const TELLING_LINE_CHARS: usize = 12;
@@ -163,6 +163,17 @@ fn interrupted(reason: &str) -> SessionEvent {
     }
 }
 
+/// A finished batch of `calls`, each its tool, its call id and whether the user refused it.
+fn batch(calls: &[(&str, &str, bool)]) -> SessionEvent {
+    SessionEvent {
+        batch: calls
+            .iter()
+            .filter_map(|(tool, call_id, refused)| BatchCall::new(tool, Some(call_id), *refused))
+            .collect(),
+        ..event("PostToolBatch")
+    }
+}
+
 fn stopped(background_running: bool, excerpt: Option<&str>) -> SessionEvent {
     SessionEvent {
         background_running: Some(background_running),
@@ -255,6 +266,51 @@ fn dialogs_and_ended_turns_are_reduced_to_what_the_board_shows() {
                 agent_id: Some("a9ed25fbb53bda512".to_owned()),
                 ..event("SubagentStop")
             },
+        ),
+    ];
+
+    assert_samples(expected);
+}
+
+#[test]
+fn a_batch_is_reduced_to_which_of_its_calls_the_user_refused() {
+    let by_agent = |agent_id: &str, event| SessionEvent {
+        agent_id: Some(agent_id.to_owned()),
+        ..event
+    };
+    let expected = [
+        (
+            "PostToolBatch--plan-rejected-with-feedback.json",
+            batch(&[("ExitPlanMode", "toolu_01NGUohNNEbHcTebKRNGRuNX", true)]),
+        ),
+        (
+            "PostToolBatch--plan-approved.json",
+            batch(&[("ExitPlanMode", "toolu_017nesY7mX1gwbLcCt81rB7M", false)]),
+        ),
+        (
+            "PostToolBatch--ask-user-question-answered-with-text.json",
+            batch(&[("AskUserQuestion", "toolu_01MGC6qxdADFjFyPFc6A2rnT", false)]),
+        ),
+        (
+            "PostToolBatch--bash-failed-then-denied-with-feedback.json",
+            batch(&[
+                ("Bash", "toolu_01AmUbuJYkLEvb9UL4qHSoxX", false),
+                ("Bash", "toolu_016JsrLUywo4BFDfTTV81Bro", true),
+            ]),
+        ),
+        (
+            "PostToolBatch--bash-denied--subagent.json",
+            by_agent(
+                "ade6150416aca27bf",
+                batch(&[("Bash", "toolu_01FY3ADxP5bkif7KW4EMC186", true)]),
+            ),
+        ),
+        (
+            "PostToolBatch--bash-denied-with-feedback--subagent.json",
+            by_agent(
+                "ab736785ca8823bbd",
+                batch(&[("Bash", "toolu_01PEnJXUDwbjhTbaJEE8qWWz", true)]),
+            ),
         ),
     ];
 
@@ -470,6 +526,10 @@ fn assert_holds_nothing_private(label: &str, input: &Value, event: &SessionEvent
         if let Some(value) = input.pointer(pointer) {
             collect_strings(value, &mut private);
         }
+    }
+    for call in input["tool_calls"].as_array().into_iter().flatten() {
+        collect_strings(&call["tool_input"], &mut private);
+        collect_strings(&call["tool_response"], &mut private);
     }
 
     let mut event = serde_json::to_value(event).expect("serialises");

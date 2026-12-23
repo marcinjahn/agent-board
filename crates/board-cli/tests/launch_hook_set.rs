@@ -28,11 +28,12 @@ const NO_HOOK_SET: &str = "launch: no hook set for this session: ";
 const NO_PR_COMMANDS: &str = "launch: no further pull request commands for this session: ";
 /// What the recording program prints first.
 const STARTED: &str = "READY";
-/// The events the hook set has entries for, whichever setting gives one.
-const EVENTS: [&str; 14] = [
+/// The events the whole hook set has entries for.
+const EVENTS: [&str; 15] = [
     "Interrupt",
     "Notification",
     "PermissionRequest",
+    "PostToolBatch",
     "PostToolUse",
     "PostToolUseFailure",
     "PreToolUse",
@@ -45,6 +46,14 @@ const EVENTS: [&str; 14] = [
     "TaskCreated",
     "UserPromptSubmit",
 ];
+
+/// The events the hook set has entries for when the setting leaves the calls out.
+fn events_without_calls() -> Vec<&'static str> {
+    EVENTS
+        .into_iter()
+        .filter(|event| *event != "PostToolBatch")
+        .collect()
+}
 
 /// What the program of a launch was started with.
 struct Started {
@@ -266,11 +275,19 @@ fn the_setting_chooses_the_entries_and_the_capability_names() {
     const WAITING: &str = "AskUserQuestion|ExitPlanMode";
     let every_call: &[&str] = &["Bash|Agent", WAITING];
 
-    for (env_file, before_calls) in [
-        ("SESSION_BOARD_HOOK_SET=whole\n", every_call),
-        ("SESSION_BOARD_HOOK_SET=\n", every_call),
-        ("SESSION_BOARD_PORT=1\n", every_call),
-        ("SESSION_BOARD_HOOK_SET=without-calls\n", &[WAITING]),
+    for (env_file, named, before_calls) in [
+        (
+            "SESSION_BOARD_HOOK_SET=whole\n",
+            EVENTS.to_vec(),
+            every_call,
+        ),
+        ("SESSION_BOARD_HOOK_SET=\n", EVENTS.to_vec(), every_call),
+        ("SESSION_BOARD_PORT=1\n", EVENTS.to_vec(), every_call),
+        (
+            "SESSION_BOARD_HOOK_SET=without-calls\n",
+            events_without_calls(),
+            &[WAITING],
+        ),
     ] {
         for (location, settings_at) in [("--host", 0), ("--cage", 1)] {
             let sandbox = Sandbox::new();
@@ -279,7 +296,7 @@ fn the_setting_chooses_the_entries_and_the_capability_names() {
             let started = launch(&sandbox, &[location], unchanged);
 
             let settings = started.settings_at(settings_at);
-            assert_eq!(events(&settings), EVENTS, "{env_file:?} {location}");
+            assert_eq!(events(&settings), named, "{env_file:?} {location}");
             assert_eq!(
                 matchers(&settings, "PreToolUse"),
                 before_calls,
@@ -321,7 +338,10 @@ fn further_commands_get_their_entries_and_the_session_the_capability() {
         "'api' 'open pr' >/dev/null 2>&1 || true",
     );
 
-    for hook_set in ["whole", "without-calls"] {
+    for (hook_set, named) in [
+        ("whole", EVENTS.to_vec()),
+        ("without-calls", events_without_calls()),
+    ] {
         for (location, settings_at) in [("--host", 0), ("--cage", 1)] {
             let sandbox = Sandbox::new();
             sandbox.write_env_file(&format!(
@@ -332,7 +352,7 @@ fn further_commands_get_their_entries_and_the_session_the_capability() {
             let started = launch(&sandbox, &[location, "--name", "api"], unchanged);
 
             let settings = started.settings_at(settings_at);
-            assert_eq!(events(&settings), EVENTS, "{hook_set} {location}");
+            assert_eq!(events(&settings), named, "{hook_set} {location}");
             for event in ["PostToolUse", "PostToolUseFailure"] {
                 assert_eq!(
                     bash_entries(&settings, event),

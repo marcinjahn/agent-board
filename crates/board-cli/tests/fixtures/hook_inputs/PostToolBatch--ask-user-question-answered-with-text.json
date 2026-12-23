@@ -1,0 +1,41 @@
+{
+  "session_id": "00000020-0000-4000-8000-000000000020",
+  "transcript_path": "/home/user/.claude/projects/-home-user-proj/00000020-0000-4000-8000-000000000020.jsonl",
+  "cwd": "/home/user/proj",
+  "prompt_id": "00000032-0000-4000-8000-000000000032",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolBatch",
+  "tool_calls": [
+    {
+      "tool_name": "AskUserQuestion",
+      "tool_input": {
+        "questions": [
+          {
+            "question": "Which colour?",
+            "header": "Colour",
+            "options": [
+              {
+                "label": "Red",
+                "description": "Choose red"
+              },
+              {
+                "label": "Blue",
+                "description": "Choose blue"
+              }
+            ],
+            "multiSelect": false
+          }
+        ]
+      },
+      "tool_use_id": "toolu_01MGC6qxdADFjFyPFc6A2rnT",
+      "tool_response": "The user answered: \"Which colour?\"=\"An answer typed as text\". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say."
+    }
+  ]
+}
