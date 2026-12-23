@@ -30,6 +30,10 @@ This repository is the `board` skill, and also the server and the tools that bui
   session's events (which state, since when, and which "now" line), served and loaded the same way.
 - `list-update.js`: the page's rules for bringing its lists up to date by key without building them
   again, and for keeping what is on screen where it was, served and loaded the same way.
+- `image-attach.js`: the page's rules for giving a session an image (what a paste or a drop holds,
+  where an image goes and in what form, which wait at the message box, what becomes of Ctrl+V, how a
+  new image label is read from the terminal's screen, and the order in which images and a Send go into
+  the prompt), served and loaded the same way.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
 - `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
   `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
@@ -62,7 +66,8 @@ This repository is the `board` skill, and also the server and the tools that bui
 - `tests/page/`: the Node tests of page logic that lives outside `board.html` (`terminal-queue.test.js`
   runs against the vendored xterm.js itself; `terminal-size.test.js`, `page-layout.test.js`,
   `session-follow.test.js`, `session-starting.test.js`, `item-rules.test.js`,
-  `session-state.test.js` and `list-update.test.js` test the seven other scripts).
+  `session-state.test.js`, `list-update.test.js` and `image-attach.test.js` test the eight other
+  scripts; the screens the last one reads are in `tests/page/fixtures/`).
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -1031,6 +1036,8 @@ Two inputs help on a phone:
   open or close the on-screen keyboard. With a mouse or trackpad there is no key row: a desk
   keyboard has those keys.
 
+A session can also be given images (see [Images](#images)).
+
 To scroll, drag a finger over the terminal or use the mouse wheel. With the fullscreen renderer,
 Claude Code scrolls its conversation; with the classic renderer the page scrolls only what it has
 received since it connected, which is the last 5000 lines.
@@ -1149,6 +1156,92 @@ does not depend on where the divider is, and phones, tablets and narrow windows 
 - **The End session control** stays in the control bar of the Control view, in the right half.
 - **The header** stays full, with the goal, the state and what the session is doing now, in
   the left half.
+
+### Images
+
+A controllable session can be given images, such as screenshots and photos. Claude Code attaches an
+image when the path of an image file is pasted into its prompt, and shows a label such as `[Image #1]`
+there. So the page hands the image to the board server, which stores it and answers its path, and then
+pastes that path into the session. A session that can take images has an "Add images" button. One that
+cannot (a cage that cannot read the images, see below) has none, and pastes, drops and Ctrl+V work
+there as before. A session started from the page takes none until it has registered: a paste or a drop
+there is answered with "a session that has not registered yet takes no images".
+
+- **At a desk** paste an image, drop image files on the terminal or the message box, or choose them
+  with "Add images" beside "Send". **On a phone or tablet** "Add images" is the first key of the key
+  row.
+- **Where an image goes:** pasted or dropped into the terminal, straight into the session's prompt;
+  into the message box, it waits there as a pending image. Chosen with the button, it waits at the
+  message box when the box has the focus, holds text or already has pending images, and goes straight
+  into the prompt otherwise.
+- **Pending images** stand in a row above the message box, each with a `×` to remove it. At most 10
+  can wait there. The row takes its height from the terminal; in a phone view too short for that it
+  lies over the terminal. The server gets an image only when it is about to be pasted. Pending images
+  belong to the session like the text in the message box: they are kept when the page follows the
+  session to a new `sid`, and dropped with the text when you leave the session's Control view or
+  reload the page.
+- **Send** (or Ctrl+Enter) puts the pending images into the prompt one after another, about a second
+  apart, then sends the text; with no text it presses Enter. While it runs, "Send", "Add images" and
+  the `×` buttons are off and the message box is read-only. "Send" is also off while an image is being
+  made ready. Typing in the terminal and the key row are never held back, and with no image pending or
+  on its way "Send" works as without images.
+- **Types and size:** PNG, JPEG, GIF and WebP up to 5 MiB go as they are. A larger one, or another
+  type the browser can read, is made smaller by the page (longest edge at most 2000 pixels) and
+  becomes a JPEG, so an animated GIF loses its animation. What the browser cannot read, such as an
+  SVG, is refused.
+
+**The page waits for the label.** It looks for a prompt before it hands over an image ("The session
+shows no prompt that can take an image."), pastes the path, and waits up to 10 seconds for Claude Code
+to show `[Image #N]`. The next image, or the message, follows half a second after the label. An image
+leaves the message box once its label has shown. If no label comes, the page stops: nothing more is
+sent, the message stays in the box, the images not taken stay as pending images, and a line over the
+terminal's lower edge says so ("The session did not take the image.", or "The message was not sent."
+when some images of a Send were taken already). A refusal by the board stops it the same way, with the
+board's reason. If the prompt changes within that half second, nothing more is sent either ("The
+image's label showed, then the prompt changed."). A label that shows late, before anything else was
+written to the terminal, still counts: "The session took the image after all." The line about a stop
+stays until you close it, or until your next paste, drop, choice of files or "Send".
+
+**Ctrl+V** in the terminal of a session that takes images is now the browser's paste. A clipboard with
+text pastes its text; one with an image and no text pastes the image. With a clipboard that gives the
+browser neither, the key goes to the session as before (at most a quarter of a second later), where
+Claude Code reads the clipboard of the session's own machine.
+
+Known limits:
+
+- With a permission question open, Claude Code shows the label where the page does not see it, so the
+  page sends nothing on, although the image is in the prompt.
+- During the wait, an image attached by another viewer, `[Image #N]` typed, or an earlier prompt
+  called back with Up is taken as the page's own.
+- Typing in the terminal between the paste and its label can hide the label from the page.
+- Enter in the terminal before the label shows loses the image.
+- A prompt whose last line is empty takes no image.
+- A prompt taller than the screen, and other colour themes, have not been measured.
+- Resizing during the wait (the window, the divider, a phone's keyboard) ends it, as does a lost
+  connection.
+- A path that arrives as plain text is not attached. The model may then read the file without asking
+  (auto mode), ask first (manual mode) or be refused (a cage in dont-ask mode).
+- Files dropped anywhere but on the terminal or the message box are the browser's, which may open the
+  file in place of the board.
+- In a phone view only 170 px high with the keyboard closed, the row of pending images also covers the
+  bar with the `⋯` menu button. At 120 px with the keyboard open, an image cannot be removed until the
+  keyboard closes.
+- When the page follows the session to a new `sid` in the middle of a Send, its images stay pending,
+  although the first may already be in the prompt.
+
+**Where the images are.** The images directory is `images/` in the state directory, with one directory
+for each session host. A file is named by the time it was taken (UTC) and a random number, and only
+your user can read it. A session host keeps at most 20 images and the whole directory at most 200 MiB,
+the oldest going first. An image also goes once it is 24 hours old, or when its session host is gone.
+The server applies this with every image it takes, when it starts and once an hour, and removes only
+files it named itself. Claude Code keeps copies of its own of the images it attaches, which the board
+does not remove.
+
+A cage can read the images only when the state directory is under `~/.claude`, as by default, or under
+a cage work root; otherwise a cage session takes no images. No session takes one when the path of the
+state directory holds a quote, a backslash or a control character: the board refuses it and says so.
+`GET /api/board` names what the board takes in a top-level `images` (`maxBytes` and `types`), and has
+`"images": true` on each session that can take an image now.
 
 ### Ending a session from the Control view
 
@@ -1443,6 +1536,9 @@ reports off](#switching-the-reports-off)).
 | `SESSION_BOARD_SESSION_OUTPUT`  | unset: the monitor that has the focus                                | The monitor the window opens on, by its connector name, such as `DP-3`, or by its identity, the `config_name` of `umbriel outputs --json`, either without regard to case. When no connected, enabled monitor matches at the moment of a start, or the one that matches is powered off, a powered monitor is used (the focused one, among the powered ones) and the start warns. |
 | `SESSION_BOARD_CAGE_WORK_ROOTS` | `~/code`, `~/code-private`, `~/triage-issues`, `~/tmp`               | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                                                                                                                        |
 
+The work roots also matter for [images](#images): with a state directory outside `~/.claude`, a cage
+session can take them only when that directory is under a work root.
+
 To choose the monitor, add `SESSION_BOARD_SESSION_OUTPUT=DP-3`, with the monitor's connector name
 from `umbriel outputs`, to the environment file and restart the service. The monitor's identity
 works too, and survives a replug that gives the monitor another connector name: it is the
@@ -1542,8 +1638,9 @@ or the user manager: the tests of starting a session run the board server on a s
 
 The Node tests run the page's terminal queue (against the vendored xterm.js), its terminal size rules,
 its layout rules, its rule for following a moved session, its rule for a starting session, its rules
-on items (command blocks, what the copy controls copy, the search and the finished pull requests),
-its rule for the shown state and its rules for updating its lists in place, with no server and no
+on items (command blocks, what the copy controls copy, the search and the finished pull requests), its
+rule for the shown state, its rules for updating its lists in place and its rules for giving a session
+an image (against screens of Claude Code kept in `tests/page/fixtures/`), with no server and no
 browser; they need Node and nothing installed.
 
 ## Security
@@ -1576,6 +1673,19 @@ sessions the board server itself started and only until they register; after tha
 with the `sid`, though a connection to the terminal that is already open stays open. Nothing started
 from a desk terminal becomes reachable by name. Like everything on the board, they need no
 authentication.
+
+They can also give images to controllable sessions: `POST /api/sessions/<sid>/images` stores an image
+in the state directory and answers its path, with no authentication either. Like every endpoint that
+writes, it takes only JSON and goes through the `Host` header check. What bounds it: an image is at
+most 5 MiB and must begin as a PNG, JPEG, GIF or WebP does, whatever it is called; the server chooses
+the file's name, so nothing in a request becomes part of a path; and the images directory holds at
+most 20 images a session host and 200 MiB, so someone who sends many can push older ones out.
+
+With the state directory under `~/.claude`, as by default, or under a cage work root, every cage can
+read all the images, whichever session they were given to. A photo sent as it is keeps its metadata,
+such as the place and time it was taken; one the page had to make smaller does not. Each image taken
+is recorded in the event log as `image_taken`, with the `session`, the session host's `name`, the
+`file` name, the `type`, the `bytes` and, when known, the `remote` address of the requester.
 
 The board server starts `gh`, when it is installed, with the login of the user it runs as, and so
 reaches GitHub with that user's access. It only reads (`gh pr view`, for the state, draft, review

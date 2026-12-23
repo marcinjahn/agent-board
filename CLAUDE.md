@@ -163,6 +163,25 @@ package, no `npm install`); CI runs it in the `page` job.
   it ended or that the board server forgot it (`decide()`). The page loads it before its own script,
   and the server sends it at `/session-starting.js` with `no-store` through `fixed_page`, like
   `session-follow.js`.
+- `image-attach.js` (global `ImageAttach`) holds the page's rules for an image given to a session,
+  the line in which images and a Send go into the prompt (`ImageLine`) included. It touches no DOM or
+  network; `board.html` does that for it. The page loads it before its own script, and the server
+  sends it at `/image-attach.js` with `no-store` through `fixed_page`, like `session-starting.js`.
+  - Whether Claude Code took an image is read from the screen (`readPrompt`, `labelShown`,
+    `labelHolds`), by a rule measured on real Claude Code 2.1.355, which a new release can break.
+    The cases of `tests/page/fixtures/prompt-screens.json` marked `recorded` come from real
+    sessions. A new case is written there by hand: only the screens it compares (`cols`, `cursor`,
+    `rows` of one-cell characters, and `shaded`, the rows with a background of their own), from a
+    throwaway session, with private text replaced. Never commit the recording itself. The test "the
+    fixtures hold every case" counts the cases.
+  - Whatever else the page writes that can change a session's prompt goes through `sendInput` in
+    `board.html`, which tells the line, so that a label showing later is not taken for its image's.
+    A change of size ends the wait for a label, so while a line runs the page must not change the
+    terminal's room by itself.
+  - `POST /api/sessions/<sid>/images` runs outside the board-write lock (`handlers/images.rs`).
+    `crates/board-server/src/images/directory.rs` alone writes and removes in the images directory,
+    under a lock of its own and without following links. `readable_from` in `images.rs` decides both
+    what the route takes and `images` in the board payload.
 - `session-state.js` (global `SessionState`) holds the rule for what the page shows of
   `derivedState` and `derivedNow`: the state and its text, since when, the "now" line, and the time
   by which the session was last heard of (`freshAt()`). The page loads it before its own script, and
@@ -291,6 +310,8 @@ package, no `npm install`); CI runs it in the `page` job.
   host does not read) is tested in `crates/board-server/src/terminal/relay.rs` with a stand-in page,
   and short timings handed to the loop; there is no setting for the timings. The frozen-page tests in
   `crates/board-cli/tests/control_view.rs` use the real 6-second limit and the real 5-second wait.
+- Tests keep images in a temporary state directory, never under the real `~/.claude`, and never
+  read or write the clipboard.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
 - `tests/page/` holds the Node tests of page logic that lives outside `board.html`, run in Node
   (`terminal-queue.js` against the vendored xterm.js itself). It is the page's only automated test. New page logic that can live
