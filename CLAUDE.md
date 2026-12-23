@@ -518,4 +518,6 @@ package, no `npm install`); CI runs it in the `page` job.
   recordings in `crates/board-session-host/tests/recordings/`. Never commit the recording of a real
   session: it holds what the user and the agent typed and printed.
 - The texts of `--help` are pinned by `insta` snapshots in `crates/board-cli/tests/help.rs`; change
-  them in `crates/board-cli/src/commands/help.rs` and review the snapshot diff.
+  them in `crates/board-cli/src/commands/help.rs` and review the snapshot diff. The help of `item`,
+  `show`, `done` and `finished` is the reference a session writes by: keep it in step with what the
+  server accepts.

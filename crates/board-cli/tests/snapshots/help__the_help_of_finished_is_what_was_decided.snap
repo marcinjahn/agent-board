@@ -1,0 +1,20 @@
+---
+source: crates/board-cli/tests/help.rs
+expression: "help_of(&[\"finished\", \"--help\"], false)"
+---
+Say that the session's work is complete.
+
+Usage: session-board finished [<LINE>]
+
+  [<LINE>]         one quoted line on the outcome
+  --session <SID>  another session than the one this runs in
+
+Call it when the work you were asked for is complete and nothing of it is left
+for you to do. The session's next turn takes it back by itself, so there is
+nothing to undo.
+
+Prints what it did. A refusal, as for a session without a board, prints the
+reason and exits with status 1.
+
+Example:
+  session-board finished "The parser is merged and deployed"

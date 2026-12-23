@@ -7,13 +7,17 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-const COMMANDS_WITH_HELP: [&str; 8] = [
+const COMMANDS_WITH_HELP: [&str; 12] = [
     "launch",
     "list",
     "attach",
     "detach",
     "kill",
     "cleanup",
+    "item",
+    "show",
+    "done",
+    "finished",
     "initiative",
     "deployment",
 ];
@@ -84,6 +88,26 @@ fn the_help_of_cleanup_is_what_was_decided() {
 }
 
 #[test]
+fn the_help_of_item_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["item", "--help"], false));
+}
+
+#[test]
+fn the_help_of_show_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["show", "--help"], false));
+}
+
+#[test]
+fn the_help_of_done_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["done", "--help"], false));
+}
+
+#[test]
+fn the_help_of_finished_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["finished", "--help"], false));
+}
+
+#[test]
 fn the_help_of_initiative_is_what_was_decided() {
     insta::assert_snapshot!(help_of(&["initiative", "--help"], false));
 }
@@ -127,6 +151,10 @@ fn the_short_flag_is_the_same_help() {
         &["detach"],
         &["kill"],
         &["cleanup"],
+        &["item"],
+        &["show"],
+        &["done"],
+        &["finished"],
         &["initiative"],
         &["deployment"],
         &["deployment", "add"],
@@ -150,6 +178,10 @@ fn help_needs_no_terminal_no_server_and_works_inside_a_cage() {
         &["detach", "--help"],
         &["kill", "--help"],
         &["cleanup", "--help"],
+        &["item", "--help"],
+        &["show", "--help"],
+        &["done", "--help"],
+        &["finished", "--help"],
         &["initiative", "--help"],
         &["deployment", "--help"],
         &["deployment", "state", "--help"],
@@ -260,19 +292,5 @@ fn a_mistake_in_a_launcher_command_names_the_command_its_usage_and_its_help() {
         assert_eq!(stderr(&output), expected, "{args:?}");
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
-    }
-}
-
-#[test]
-fn a_board_command_still_reads_help_as_an_argument() {
-    for args in [&["item", "--help"], &["show", "--help"], &["done", "-h"]] {
-        let output = session_board(args, false);
-        assert_eq!(output.status.code(), Some(1), "{args:?}");
-        assert!(output.stdout.is_empty(), "{args:?}");
-        assert_eq!(
-            stderr(&output),
-            "session-board: this runs outside a session; --session <SID> names one\n",
-            "{args:?}"
-        );
     }
 }

@@ -2,8 +2,8 @@
 //!
 //! The arguments are read the way the shell launcher read them: every positional is optional and
 //! may start with a hyphen, a missing one is the same as an empty one, and what is left over is
-//! ignored. `deployment` alone is strict about its arguments. The commands on the board of the
-//! current session take the option `--session` besides.
+//! ignored. `deployment` and `show` are strict about their arguments. The commands on the board of
+//! the current session take the option `--session` besides.
 
 pub mod cleanup;
 pub mod current_session;
@@ -43,13 +43,17 @@ use current_session::{SessionOption, ignored_argument};
 use help::USAGE;
 
 /// The commands that have a `--help` and usage errors of their own.
-const COMMANDS_WITH_HELP: [&str; 8] = [
+const COMMANDS_WITH_HELP: [&str; 12] = [
     "launch",
     "list",
     "attach",
     "detach",
     "kill",
     "cleanup",
+    "item",
+    "show",
+    "done",
+    "finished",
     "initiative",
     "deployment",
 ];
@@ -273,8 +277,8 @@ pub enum Command {
 /// The commands that work on a board server through its endpoint, given by a [`Context`].
 ///
 /// Every positional is optional and takes hyphen values, and each variant ends in a hidden
-/// catch-all that takes the arguments the command does not use. [`ClientCommand::Deployment`] is
-/// the exception: its verbs take exactly the arguments `clap` knows.
+/// catch-all that takes the arguments the command does not use. [`ClientCommand::Deployment`] and
+/// [`ClientCommand::Show`] are the exceptions: they take exactly the arguments `clap` knows.
 #[derive(Debug, PartialEq, Eq, Subcommand)]
 pub enum ClientCommand {
     /// Create a session's board, or change fields of the session
@@ -289,7 +293,7 @@ pub enum ClientCommand {
     #[command(
         about = help::INITIATIVE_ABOUT,
         override_usage = help::INITIATIVE_USAGE,
-        help_template = help::INITIATIVE_TEMPLATE,
+        help_template = help::BOARD_TEMPLATE,
         after_help = help::INITIATIVE_AFTER_HELP,
         color = ColorChoice::Never,
         term_width = 80
@@ -307,7 +311,7 @@ pub enum ClientCommand {
     #[command(
         about = help::DEPLOYMENT_ABOUT,
         override_usage = help::DEPLOYMENT_USAGE,
-        help_template = help::DEPLOYMENT_TEMPLATE,
+        help_template = help::BOARD_TEMPLATE,
         after_help = help::deployment_after_help(),
         arg_required_else_help = false,
         color = ColorChoice::Never,
@@ -317,7 +321,14 @@ pub enum ClientCommand {
         #[command(subcommand)]
         verb: deployment::Verb,
     },
-    /// Add an item to a session's board, or change fields of the item
+    #[command(
+        about = help::ITEM_ABOUT,
+        override_usage = help::ITEM_USAGE,
+        help_template = help::BOARD_TEMPLATE,
+        after_help = help::ITEM_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
     Item {
         #[command(flatten)]
         session: SessionOption,
@@ -325,17 +336,34 @@ pub enum ClientCommand {
         id: Option<String>,
         #[arg(allow_hyphen_values = true)]
         json: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true, value_parser = ignored_argument)]
+        #[arg(
+            hide = true,
+            value_name = "IGNORED",
+            allow_hyphen_values = true,
+            value_parser = ignored_argument
+        )]
         _extra: Vec<String>,
     },
-    /// Print a session's board
+    #[command(
+        about = help::SHOW_ABOUT,
+        override_usage = help::SHOW_USAGE,
+        help_template = help::BOARD_TEMPLATE,
+        after_help = help::SHOW_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
     Show {
         #[command(flatten)]
         session: SessionOption,
-        #[arg(hide = true, allow_hyphen_values = true, value_parser = ignored_argument)]
-        _extra: Vec<String>,
     },
-    /// Mark an action on a session's board as done
+    #[command(
+        about = help::DONE_ABOUT,
+        override_usage = help::DONE_USAGE,
+        help_template = help::BOARD_TEMPLATE,
+        after_help = help::DONE_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
     Done {
         #[command(flatten)]
         session: SessionOption,
@@ -343,10 +371,22 @@ pub enum ClientCommand {
         id: Option<String>,
         #[arg(allow_hyphen_values = true)]
         note: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true, value_parser = ignored_argument)]
+        #[arg(
+            hide = true,
+            value_name = "IGNORED",
+            allow_hyphen_values = true,
+            value_parser = ignored_argument
+        )]
         _extra: Vec<String>,
     },
-    /// Say that the session's work is complete
+    #[command(
+        about = help::FINISHED_ABOUT,
+        override_usage = help::FINISHED_USAGE,
+        help_template = help::BOARD_TEMPLATE,
+        after_help = help::FINISHED_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
     Finished {
         #[command(flatten)]
         session: SessionOption,
@@ -417,7 +457,7 @@ pub enum Parsed {
 }
 
 /// The command line as `clap` knows it: [`COMMANDS_WITH_HELP`] and their subcommands have the
-/// help flag that the other board commands, which read `--help` as an argument, do not.
+/// help flag that the other commands, which read `--help` as an argument, do not.
 fn command() -> clap::Command {
     COMMANDS_WITH_HELP
         .into_iter()
@@ -569,7 +609,7 @@ pub fn run(
             non_empty(id),
             non_empty(json),
         ),
-        ClientCommand::Show { session, .. } => show::run(ctx, &session.resolve(environment)?),
+        ClientCommand::Show { session } => show::run(ctx, &session.resolve(environment)?),
         ClientCommand::Done {
             session, id, note, ..
         } => done::run(
@@ -677,8 +717,8 @@ Sessions you can leave and rejoin:
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
-See 'session-board <command> --help' for any of these six, and for initiative
-and deployment below.
+See 'session-board <command> --help' for any of these six, and for item,
+show, done, finished, initiative and deployment below.
 
 The board:
   item <id> [json]        show                      done <id> [note]
@@ -828,8 +868,7 @@ The board:
         assert_eq!(
             client(&["show"]),
             ClientCommand::Show {
-                session: SessionOption::default(),
-                _extra: vec![]
+                session: SessionOption::default()
             }
         );
         assert_eq!(
@@ -924,13 +963,6 @@ The board:
                 _extra: extra(&["more", "-x"])
             }
         );
-        assert_eq!(
-            client(&["show", "t", "--u"]),
-            ClientCommand::Show {
-                session: SessionOption::default(),
-                _extra: extra(&["t", "--u"])
-            }
-        );
         let rest = || extra(&["a", "--b", "-c"]);
         for (name, expected) in [
             ("start", ClientCommand::Start { _extra: rest() }),
@@ -944,8 +976,30 @@ The board:
     }
 
     #[test]
+    fn show_takes_no_argument_but_the_session() {
+        const SID: &str = "3f1c2a9e-7b4d-4e2a-9c61-5d8f0a1b2c3d";
+        for line in [
+            &["show", "s"][..],
+            &["show", ""],
+            &["show", "--all"],
+            &["show", SID, "more"],
+            &["show", "more", "--session", "s"],
+        ] {
+            let message = launcher_error(&line[1..], "show");
+            assert!(
+                message.starts_with("show: unexpected argument"),
+                "{line:?}: {message}"
+            );
+            assert!(
+                message.ends_with("\nsee 'session-board show --help'"),
+                "{line:?}: {message}"
+            );
+        }
+    }
+
+    #[test]
     fn a_positional_may_start_with_a_hyphen() {
-        for value in ["-x", "--x", "-", "--help", "-h", "--version", "-1"] {
+        for value in ["-x", "--x", "-", "--version", "-1"] {
             assert_eq!(
                 client(&["done", "i", value]),
                 ClientCommand::Done {
@@ -1022,36 +1076,38 @@ The board:
 
     #[test]
     fn the_session_option_is_refused_where_it_would_be_ignored() {
-        for line in [
-            &["item", "a", "{}", "more", "--session", "s"][..],
-            &["show", "more", "--session", "s"],
-            &["done", "a", "did", "it", "--session=s"],
-            &[
+        for (line, name) in [
+            (&["item", "a", "{}", "more", "--session", "s"][..], "item"),
+            (&["done", "a", "did", "it", "--session=s"], "done"),
+            (
+                &[
+                    "done",
+                    "3f1c2a9e-7b4d-4e2a-9c61-5d8f0a1b2c3d",
+                    "a",
+                    "did",
+                    "it",
+                    "--session=s",
+                ],
                 "done",
-                "3f1c2a9e-7b4d-4e2a-9c61-5d8f0a1b2c3d",
-                "a",
-                "did",
-                "it",
-                "--session=s",
-            ],
+            ),
         ] {
-            assert_usage_error(line);
+            let message = launcher_error(&line[1..], name);
+            assert!(
+                message.contains("--session goes before the arguments that are ignored"),
+                "{line:?}: {message}"
+            );
         }
     }
 
     #[test]
     fn a_line_with_the_older_id_and_the_option_is_a_usage_error() {
         const SID: &str = "3f1c2a9e-7b4d-4e2a-9c61-5d8f0a1b2c3d";
-        for line in [
-            &["item", SID, "a", "--session", "s"][..],
-            &["show", SID, "--session", SID],
-            &["done", SID, "--session=s", "a"],
-        ] {
-            assert_usage_error(line);
-        }
         for (line, name) in [
+            (&["item", SID, "a", "--session", "s"][..], "item"),
+            (&["show", SID, "--session", SID], "show"),
+            (&["done", SID, "--session=s", "a"], "done"),
             (
-                &["initiative", SID, "--session", "s", "/plan"][..],
+                &["initiative", SID, "--session", "s", "/plan"],
                 "initiative",
             ),
             (
@@ -1101,8 +1157,7 @@ The board:
     #[test]
     fn help_is_a_value_to_every_subcommand() {
         for name in [
-            "session", "item", "show", "done", "watch", "stats", "start", "stop", "toggle",
-            "relink", "ended", "lifeline",
+            "session", "watch", "stats", "start", "stop", "toggle", "relink", "ended", "lifeline",
         ] {
             for flag in ["--help", "-h", "--version", "-V"] {
                 assert!(
@@ -1477,16 +1532,16 @@ The board:
             }
         );
         assert_eq!(
-            client(&["show", "-h"]),
-            ClientCommand::Show {
-                session: SessionOption::default(),
-                _extra: extra(&["-h"])
+            client(&["watch", "-h"]),
+            ClientCommand::Watch {
+                sid: some("-h"),
+                _extra: vec![]
             }
         );
     }
 
     #[test]
-    fn a_launcher_command_shows_its_help_for_either_spelling() {
+    fn a_command_with_help_shows_it_for_either_spelling() {
         for name in COMMANDS_WITH_HELP {
             let long = help(&[name, "--help"]);
             assert_eq!(help(&[name, "-h"]), long, "{name}");
@@ -1550,7 +1605,7 @@ The board:
             &["session-board", "Launch"],
             &["session-board", "launch2"],
             &["session-board", "--launch"],
-            &["session-board", "show", "launch"],
+            &["session-board", "session", "launch"],
             &["session-board", "-x", "launch"],
             &["session-board", "--", "list"],
             &["session-board", "pty-trampoline", "list"],

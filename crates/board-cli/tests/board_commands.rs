@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 use board_core::lifeline::is_live;
 use board_core::store::Store;
 use common::{Board, Output};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const DAY: Duration = Duration::from_hours(24);
@@ -204,6 +204,81 @@ fn command_blocks_that_break_the_rule_are_refused() {
     ]);
 
     insta::assert_snapshot!(report(&board, &output));
+}
+
+#[test]
+fn an_item_takes_every_field_that_its_help_names() {
+    let board = board_with_items();
+    let fields = json!({
+        "kind": "pr",
+        "title": "Merge shop#412",
+        "why": "Approved and green.",
+        "unblocks": "The release",
+        "order": 2,
+        "status": "done",
+        "url": "https://github.com/example-org/shop/pull/412",
+        "linkLabel": "The pull request",
+        "options": [{"label": "Keep", "detail": "As it is"}, {"label": "Drop"}],
+        "recommended": "Keep",
+        "commands": [{"text": "make", "label": "On the host"}],
+        "note": "After the release",
+        "repo": "example-org/shop",
+        "number": 412,
+    });
+
+    let help = board.sb_ok(&["item", "--help"]);
+    board.item("s1", "merge-shop-412", &fields);
+    let item = board.board_item("s1", "merge-shop-412");
+
+    let (_, named) = help.split_once("\nFields:\n").expect("the fields");
+    let (named, _) = named.split_once("\n\n").expect("the end of the fields");
+    let mut named: Vec<&str> = named
+        .lines()
+        .filter(|line| !line.starts_with("   "))
+        .filter_map(|line| line.split_whitespace().next())
+        .chain(["kind"])
+        .collect();
+    let written = fields.as_object().expect("an object");
+    let mut written_keys: Vec<&str> = written.keys().map(String::as_str).collect();
+    named.sort_unstable();
+    written_keys.sort_unstable();
+    assert_eq!(named, written_keys);
+    for (key, value) in written {
+        assert_eq!(&item[key], value, "{key}");
+    }
+}
+
+#[test]
+fn asking_for_the_help_of_a_command_writes_nothing() {
+    let board = board_with_items();
+    let before = (board.show("s1"), board.page_session("s1"));
+
+    for line in [
+        &["item", "--help"][..],
+        &["item", "rotate-key", "--help"],
+        &["item", "--session", "s1", "--help"],
+        &["show", "--help"],
+        &["done", "--help"],
+        &["done", "rotate-key", "--help"],
+        &["done", "--session", "s1", "rotate-key", "-h"],
+        &["finished", "--help"],
+        &["finished", "--session", "s1", "--help"],
+        &["finished", "-h"],
+    ] {
+        let output = board.sb_with(line, "", &[("CLAUDE_CODE_SESSION_ID", "s1")]);
+
+        ok(&output);
+        assert!(
+            output.stdout.contains("Usage: session-board "),
+            "{line:?}: {}",
+            output.stdout
+        );
+        assert_eq!(
+            (board.show("s1"), board.page_session("s1")),
+            before,
+            "{line:?}"
+        );
+    }
 }
 
 #[test]

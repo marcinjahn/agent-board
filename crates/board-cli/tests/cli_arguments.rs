@@ -18,8 +18,8 @@ Sessions you can leave and rejoin:
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
-See 'session-board <command> --help' for any of these six, and for initiative
-and deployment below.
+See 'session-board <command> --help' for any of these six, and for item,
+show, done, finished, initiative and deployment below.
 
 The board:
   item <id> [json]        show                      done <id> [note]
@@ -73,9 +73,9 @@ fn an_unknown_subcommand_prints_the_usage_and_fails() {
 #[test]
 fn a_known_subcommand_with_any_arguments_reaches_its_command() {
     for args in [
-        &["show"][..],
-        &["show", ".x"],
-        &["show", ".x", "more", "--help"],
+        &["item"][..],
+        &["done", ".x"],
+        &["done", ".x", "a", "note", "--more"],
     ] {
         let output = session_board(args, "47001");
         assert_eq!(
@@ -87,8 +87,20 @@ fn a_known_subcommand_with_any_arguments_reaches_its_command() {
 }
 
 #[test]
+fn show_says_of_an_argument_it_does_not_take_that_it_is_unexpected() {
+    let output = session_board(&["show", "s"], "47001");
+    assert_eq!(
+        stderr(&output),
+        "session-board: show: unexpected argument 's' found\n\
+         Usage: session-board show\n\
+         see 'session-board show --help'\n"
+    );
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
 fn a_bad_port_is_reported_before_the_command_runs() {
-    let output = session_board(&["show", "s"], "http");
+    let output = session_board(&["show", "--session", "s"], "http");
     assert_eq!(
         stderr(&output),
         "session-board: SESSION_BOARD_PORT must be a port number, got \"http\"\n"

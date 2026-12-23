@@ -18,8 +18,8 @@ Sessions you can leave and rejoin:
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
-See 'session-board <command> --help' for any of these six, and for initiative
-and deployment below.
+See 'session-board <command> --help' for any of these six, and for item,
+show, done, finished, initiative and deployment below.
 
 The board:
   item <id> [json]        show                      done <id> [note]
@@ -219,15 +219,114 @@ pub const CLEANUP_DRY_RUN_HELP: &str = "List what would go, and remove nothing";
 
 pub const CLEANUP_YES_HELP: &str = "Remove what is listed without asking";
 
+/// The layout of the help of a command on a session's board.
+pub const BOARD_TEMPLATE: &str = "{about}
+
+{usage-heading} {usage}{after-help}";
+
+pub const ITEM_ABOUT: &str = "Add an item to a session's board, or change fields of one.";
+
+pub const ITEM_USAGE: &str = "session-board item <ID> [JSON]";
+
+pub const ITEM_AFTER_HELP: &str = r#"  <ID>             a short slug such as merge-pr-412, the item's for good
+  [JSON]           an object of the fields to set, else read from stdin;
+                   fields left out keep their values
+  --session <SID>  another session than the one this runs in
+
+Kinds (kind):
+  decision     the user chooses
+  action       the user does it
+  pr           a pull request
+  waiting      blocked on someone else
+
+Fields:
+  title        imperative and specific
+  why          why it exists, in a sentence or two
+  unblocks     what can go on once it is done
+  order        number: what comes first, or the merge order
+  status       open (a new item), done or dropped
+  url          an https link
+  linkLabel    what the link leads to; required with url, but not for pr
+  options      of a decision: [{"label": "Keep", "detail": "optional"}]
+  recommended  the label of the option you recommend
+  commands     for the user to run: [{"text": "make", "label": "On the host"}];
+               at most 8; text up to 2000 characters, label one line up to 120
+  note         merge conditions, or why the item is still open
+  repo         of a pull request: "owner/name"
+  number       of a pull request, as a number: 412
+
+A pull request opened with gh pr create lists itself. Add one opened another
+way with kind pr and its url.
+
+Rules:
+  Close an item of your own board yourself: status done.
+  Set status dropped when something became unnecessary.
+  An action that turns out not done is set to open again, with a note.
+
+Silent on success. A refusal prints the reason and exits with status 1.
+Deployments are rows of their own: session-board deployment --help.
+
+Example:
+  session-board item merge-pr-412 <<'JSON'
+  {"kind": "action", "title": "Merge shop#412", "why": "Approved and green."}
+  JSON"#;
+
+pub const SHOW_ABOUT: &str = "Print a session's board as JSON: the session and its items.";
+
+pub const SHOW_USAGE: &str = "session-board show";
+
+pub const SHOW_AFTER_HELP: &str = "  --session <SID>  another session than the one this runs in
+
+An item holds the fields written to it and those the server adds. Among them,
+user is what the user handed back: the answer to a decision, or the done mark
+on an action. The board takes it that you have read what is printed here.
+
+A refusal prints the reason and exits with status 1.
+
+Example:
+  session-board show";
+
+pub const DONE_ABOUT: &str = "Hand an action back as done, as the agent that did its task.";
+
+pub const DONE_USAGE: &str = "session-board done <ID> [NOTE]";
+
+pub const DONE_AFTER_HELP: &str = r#"  <ID>             the id of an open action
+  [NOTE]           one quoted line on what you did
+  --session <SID>  the session whose board has the action, when it is not the
+                   one this runs in, which is the usual case
+
+This counts as the user's tick: the session of the board checks the action and
+closes it. Do the task and verify it first; if you could not do it, do not run
+this. For an action of your own board, set status done with session-board item
+instead.
+
+Prints what it did. A refusal prints the reason and exits with status 1.
+
+Example:
+  session-board done rotate-key "Rotated the key and redeployed""#;
+
+pub const FINISHED_ABOUT: &str = "Say that the session's work is complete.";
+
+pub const FINISHED_USAGE: &str = "session-board finished [<LINE>]";
+
+pub const FINISHED_AFTER_HELP: &str = r#"  [<LINE>]         one quoted line on the outcome
+  --session <SID>  another session than the one this runs in
+
+Call it when the work you were asked for is complete and nothing of it is left
+for you to do. The session's next turn takes it back by itself, so there is
+nothing to undo.
+
+Prints what it did. A refusal, as for a session without a board, prints the
+reason and exits with status 1.
+
+Example:
+  session-board finished "The parser is merged and deployed""#;
+
 pub const INITIATIVE_ABOUT: &str =
     "Show the phases and tasks of an initiative on the session's tab.";
 
 pub const INITIATIVE_USAGE: &str = "session-board initiative <DIR>
        session-board initiative --none";
-
-pub const INITIATIVE_TEMPLATE: &str = "{about}
-
-{usage-heading} {usage}{after-help}";
 
 pub const INITIATIVE_AFTER_HELP: &str =
     "  <DIR>            name the initiative's directory, an absolute path
@@ -251,10 +350,6 @@ pub const DEPLOYMENT_ABOUT: &str =
     "The rows of a deploy hub: the deployments shown on the session's tab.";
 
 pub const DEPLOYMENT_USAGE: &str = "session-board deployment <VERB> ...";
-
-pub const DEPLOYMENT_TEMPLATE: &str = "{about}
-
-{usage-heading} {usage}{after-help}";
 
 /// The verbs, the states a session can write, as the server accepts them, and an example.
 pub fn deployment_after_help() -> String {

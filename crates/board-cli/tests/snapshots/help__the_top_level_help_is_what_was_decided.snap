@@ -13,8 +13,8 @@ Sessions you can leave and rejoin:
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
-See 'session-board <command> --help' for any of these six, and for initiative
-and deployment below.
+See 'session-board <command> --help' for any of these six, and for item,
+show, done, finished, initiative and deployment below.
 
 The board:
   item <id> [json]        show                      done <id> [note]
