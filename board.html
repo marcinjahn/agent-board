@@ -1794,6 +1794,7 @@
 <script src="views.js"></script>
 <script src="initiative-section.js"></script>
 <script src="views/initiative.js"></script>
+<script src="views/deployments.js"></script>
 <script>
   (function () {
     "use strict";
@@ -2017,22 +2018,11 @@
       });
     }
 
-    var PULL_URL = /^https:\/\/github\.com\/([^\/]+\/[^\/]+)\/pull\/(\d+)/;
-
-    // What names the pull request of an item: its repo and number, read from
-    // its URL when the session left them out.
-    function pullRef(item) {
-      var fromUrl = PULL_URL.exec(str(item.url)) || [];
-      var repo = str(item.repo) || str(fromUrl[1]);
-      var number = item.number || fromUrl[2];
-      return repo + (number ? "#" + number : "");
-    }
-
     // What the link of an item is called: the name the session gave it, else
     // the pull request or the site it leads to.
     function linkName(item) {
       var site = /^https:\/\/([^\/?#]+)/.exec(str(item.url)) || [];
-      return str(item.linkLabel) || pullRef(item) || str(site[1]);
+      return str(item.linkLabel) || ItemRules.pullRef(item) || str(site[1]);
     }
 
     function ago(iso) {
@@ -2687,26 +2677,11 @@
 
     /* Whether every term of the search is in `text`, which is in lower case. */
     function found(text) {
-      return searchTerms().every(function (t) {
-        return text.indexOf(t) >= 0;
-      });
+      return ItemRules.found(text, searchTerms());
     }
 
     function matches(item) {
-      return found(
-        ItemRules.searchText(
-          item,
-          [pullRef(item)].concat(
-            runsOf(item).map(function (run) {
-              return str(run.label) + " " + str(run.stage);
-            }),
-          ),
-        ),
-      );
-    }
-
-    function runsOf(item) {
-      return Array.isArray(item.runs) ? item.runs : [];
+      return found(ItemRules.searchText(item));
     }
 
     function setQuery(text) {
@@ -3147,7 +3122,7 @@
       if (unconfirmed > 0)
         return ["bad", unconfirmed + " not confirmed by Claude"];
       var waitsOnInput =
-        !!session.acceptsDeployRequests ||
+        (session.declaredViews || []).indexOf("deployments") >= 0 ||
         openActionsAndDecisions(S.itemsBy[session.id] || []).length > 0;
       if (ItemRules.isNotWatching(session) && waitsOnInput)
         return ["warn", "Not watching the board"];
@@ -3195,7 +3170,9 @@
             ended: isEnded(session),
           },
         };
-      var title = displayedTitle(session);
+      var title = [displayedTitle(session)]
+        .concat(Views.labels(session, Views.registered()))
+        .join(" \u00b7 ");
       if (session.starting) return { drawn: { form: "name", sid: session.id, title: title } };
       var view = switcher ? S.view : null;
       var count = waitingCount(session);
@@ -5787,27 +5764,6 @@
           return entry.waits;
         }).length;
       var prs = ItemRules.pullRequests(S.items, matches);
-      var allDeploys = S.items.filter(function (i) {
-        return i.kind === "deploy" && i.status !== "dropped";
-      });
-      var deploys = ItemRules.numbered(
-        allDeploys
-          .filter(function (i) {
-            return !isDeployed(i);
-          })
-          .sort(ItemRules.byOrder),
-        matches,
-      );
-      var deployed = allDeploys
-        .filter(function (i) {
-          return isDeployed(i) && matches(i);
-        })
-        .sort(function (a, b) {
-          return ItemRules.finishedAt(b).localeCompare(ItemRules.finishedAt(a));
-        })
-        .map(function (item) {
-          return { item: item, n: "✓" };
-        });
       var waiting = S.items
         .filter(function (i) {
           return i.kind === "waiting" && isOpen(i) && matches(i);
@@ -5883,14 +5839,8 @@
         },
         "finishedPrsOpen",
       );
-      addList("deploys", deploys, renderDeploy, function () {
-        return section("h-deploys", "Deployments", h("ol", { class: "list track" }));
-      });
       addList("waiting", waiting, renderWaiting, function () {
         return section("h-wait", "Waiting on others", h("ul", { class: "list track" }));
-      });
-      addList("deployed", deployed, renderDeploy, function () {
-        return section("h-deployed", "Deployed", h("ul", { class: "list track" }));
       });
       addList(
         "done",
@@ -6569,7 +6519,7 @@
 
     function renderPr(entry) {
       var item = entry.item;
-      var ref = pullRef(item);
+      var ref = ItemRules.pullRef(item);
       var finished = ItemRules.isFinishedPr(item);
       return row(
         item,
@@ -6586,86 +6536,6 @@
           ),
           item.title
             ? h("span", { class: "title", text: str(item.title) })
-            : null,
-          freeParagraph(item.note),
-          commandBlockElements(item),
-          idButton(item),
-        ),
-      );
-    }
-
-    var DEPLOY_STATE = {
-      requested: ["", "Requested"],
-      queued: ["", "Queued"],
-      merging: ["accent", "Merging"],
-      deploying: ["warn", "Deploying"],
-      needs_you: ["bad", "Needs you"],
-      succeeded: ["ok", "Deployed"],
-      failed: ["bad", "Failed"],
-      cancelled: ["", "Cancelled"],
-    };
-    var RUN_STATE = {
-      queued: ["", "Queued"],
-      running: ["warn", "Running"],
-      waiting_approval: ["accent", "Awaiting approval"],
-      succeeded: ["ok", "Succeeded"],
-      failed: ["bad", "Failed"],
-      cancelled: ["", "Cancelled"],
-    };
-
-    function isDeployed(item) {
-      return item.deployState === "succeeded" || item.status === "done";
-    }
-
-    function renderDeploy(entry) {
-      var item = entry.item;
-      var state = DEPLOY_STATE[item.deployState] || [
-        "",
-        str(item.deployState) || "Unknown",
-      ];
-      var ref = pullRef(item);
-      var over = isDeployed(item) || item.deployState === "cancelled";
-      var runs = runsOf(item).filter(function (run) {
-        return run && safeUrl(run.url);
-      });
-      return row(
-        item,
-        entry.n,
-        over ? "gone" : null,
-        h(
-          "div",
-          { class: "body" },
-          h(
-            "div",
-            { class: "row" },
-            h("span", { class: "ref" }, link(item.url, ref) || ref),
-            h("span", { class: "chip " + state[0], text: state[1] }),
-          ),
-          item.title
-            ? h("span", { class: "title", text: str(item.title) })
-            : null,
-          runs.length
-            ? h(
-                "ul",
-                { class: "runs", "aria-label": "Workflow runs" },
-                runs.map(function (run) {
-                  var runState = RUN_STATE[run.state];
-                  return h(
-                    "li",
-                    { class: "row" },
-                    link(run.url, str(run.label) || "Workflow run"),
-                    runState
-                      ? h("span", {
-                          class: "chip " + runState[0],
-                          text: runState[1],
-                        })
-                      : null,
-                    run.stage
-                      ? h("span", { class: "stage", text: str(run.stage) })
-                      : null,
-                  );
-                }),
-              )
             : null,
           freeParagraph(item.note),
           commandBlockElements(item),

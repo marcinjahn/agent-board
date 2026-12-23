@@ -24,6 +24,7 @@ const {
   numbered,
   answerControl,
   answerDelivery,
+  requestDelivery,
   handedBack,
   offersClose,
   isNotWatching,
@@ -308,7 +309,7 @@ test("the agent prompt lists the shown blocks after the link", () => {
   );
 });
 
-test("the search looks through the item's texts, id, blocks and extras", () => {
+test("the search looks through the item's texts, id, blocks, pull request and runs", () => {
   const text = searchText(
     {
       id: "Host-Update",
@@ -320,8 +321,9 @@ test("the search looks through the item's texts, id, blocks and extras", () => {
       user: { answer: "Answer" },
       status: "done",
       commands: BLOCKS,
+      url: "https://github.com/example-org/repo/pull/12",
+      runs: [null, { label: "Build", stage: "Prod" }],
     },
-    ["repo#12", "Build Prod"],
   );
   for (const term of [
     "host-update",
@@ -334,7 +336,7 @@ test("the search looks through the item's texts, id, blocks and extras", () => {
     "on the host",
     "jj new",
     "systemctl",
-    "repo#12",
+    "example-org/repo#12",
     "build prod",
   ]) {
     assert.ok(text.includes(term), term);
@@ -714,6 +716,47 @@ test("an answered decision is closed only while its answer did not arrive", () =
     const shown = answerDelivery(item, TYPING);
     assert.strictEqual(offersClose(item, shown, true), offered, typed);
     assert.strictEqual(offersClose(item, null, true), true, typed);
+  }
+});
+
+function requested(overrides) {
+  return {
+    id: "r",
+    kind: "deploy",
+    status: "open",
+    deployState: "requested",
+    pending: true,
+    deliveries: 0,
+    ...overrides,
+  };
+}
+
+test("a request says what an answer says of its delivery", () => {
+  for (const [typed, tone, text] of TYPED_STATES) {
+    assert.deepStrictEqual(
+      requestDelivery(requested({ typed }), TYPING),
+      said(typed, tone, text),
+    );
+  }
+  assert.deepStrictEqual(
+    requestDelivery(requested(), TYPING),
+    said(null, "", "Sending."),
+  );
+  assert.deepStrictEqual(
+    requestDelivery(requested(), WATCHED),
+    said(null, "", "Claude gets it in a moment."),
+  );
+});
+
+test("there is no request to speak of once the row has moved on", () => {
+  for (const item of [
+    requested({ deployState: "queued", typed: "delivered" }),
+    requested({ status: "done", typed: "delivered" }),
+    requested({ status: "dropped" }),
+    requested({ kind: "action" }),
+    null,
+  ]) {
+    assert.strictEqual(requestDelivery(item, TYPING), null);
   }
 });
 

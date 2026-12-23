@@ -306,7 +306,8 @@ package, no `npm install`); CI runs it in the `page` job.
   (`hasOption()`), what each copy control copies and its button id (the id, a block, the answer, "Copy for
   agent"), what that button reads and is named (`copyLabel()`), what the search looks through, which
   pull requests are finished, and the order and numbering of list rows. `answerDelivery()` alone says
-  what became of an answer on an item; whatever shows that reads it and not the item's delivery
+  what became of an answer on an item, and `requestDelivery()` of a requested deployment; whatever
+  shows that reads it and not the item's delivery
   fields. A stored item is not taken to
   be well formed. The page loads it before its own script, and the server sends it at
   `/item-rules.js` with `no-store` through `fixed_page`, like `session-follow.js`. Which `commands`
@@ -327,7 +328,7 @@ package, no `npm install`); CI runs it in the `page` job.
   refuses, so the row carries its own `href`.
 - `views.js` (global `Views`) holds the page's rules for custom views, the blocks of the Decisions
   view that only some sessions have: the registry of view modules, which of them a session draws
-  (`compose()`), the rows of a view with its head first, as they are now or in a search
+  (`compose()`), the words they add to its title (`labels()`), the rows of a view with its head first, as they are now or in a search
   (`framed()`), the mark of a view's row (`rowMark()`) and the memory of folds, also as several tabs
   share it (`mergedFolds()`). The page loads it before every script that uses it, and the server
   sends it at `/views.js` with `no-store` through `fixed_page`.

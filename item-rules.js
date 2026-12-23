@@ -1,7 +1,8 @@
 /* The page's rules on items: which command blocks and answer options an item shows, what its copy
    controls copy and are called, what a search looks through, how the pull requests divide into those
-   still to merge and those finished, and what became of the answer the user gave on an item. An item
-   is whatever a stored board holds, so no field is taken to be well formed. */
+   still to merge and those finished, and what became of the answer the user gave on an item or of the
+   deployment requested of it. An item is whatever a stored board holds, so no field is taken to be
+   well formed. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.ItemRules = factory();
@@ -204,7 +205,20 @@
     return { text: "Copied", name: control.idle.name && "Copied" };
   }
 
-  function searchText(item, extras) {
+  var PULL_URL = /^https:\/\/github\.com\/([^\/]+\/[^\/]+)\/pull\/(\d+)/;
+
+  /* What names the pull request of an item: its repo and number, read from its address where the
+     item does not name them, else empty. */
+  function pullRef(item) {
+    var it = record(item);
+    var fromUrl = PULL_URL.exec(str(it.url)) || [];
+    var repo = str(it.repo) || str(fromUrl[1]);
+    var number = str(it.number || fromUrl[2]);
+    return repo + (number ? "#" + number : "");
+  }
+
+  /* All that a search looks through in an item, in lower case. */
+  function searchText(item) {
     var it = record(item);
     var parts = [
       it.title,
@@ -214,15 +228,22 @@
       it.linkLabel,
       record(it.user).answer,
       it.id,
+      pullRef(it),
     ];
     commandBlocks(it).forEach(function (block) {
       parts.push(block.label, block.text);
     });
-    return parts
-      .concat(extras || [])
-      .map(str)
-      .join(" ")
-      .toLowerCase();
+    (Array.isArray(it.runs) ? it.runs : []).forEach(function (run) {
+      parts.push(record(run).label, record(run).stage);
+    });
+    return parts.map(str).join(" ").toLowerCase();
+  }
+
+  /* Whether every one of the `terms` of a search is in `text`; both are in lower case. */
+  function found(text, terms) {
+    return terms.every(function (term) {
+      return text.indexOf(term) >= 0;
+    });
   }
 
   function freeText(value) {
@@ -299,7 +320,21 @@
     if (!takesAnswer(it)) return null;
     var typed = typedState(it);
     if (isClosed(it) ? typed !== "delivered" : !handedBack(it)) return null;
-    var said = typed ? TYPED[typed] : waiting(it, record(session));
+    return deliveryOf(it, session);
+  }
+
+  /* What became of the request to deploy the item, in the shape of answerDelivery(), or null when
+     the item is not one that waits for its hub to act on a request. */
+  function requestDelivery(item, session) {
+    var it = record(item);
+    if (it.kind !== "deploy" || it.deployState !== "requested" || isClosed(it))
+      return null;
+    return deliveryOf(it, session);
+  }
+
+  function deliveryOf(item, session) {
+    var typed = typedState(item);
+    var said = typed ? TYPED[typed] : waiting(item, record(session));
     return {
       typed: typed,
       tone: said.tone,
@@ -331,6 +366,7 @@
 
   return {
     answerDelivery: answerDelivery,
+    requestDelivery: requestDelivery,
     offersClose: offersClose,
     isNotWatching: isNotWatching,
     commandBlocks: commandBlocks,
@@ -344,7 +380,9 @@
     agentControl: agentControl,
     isCopied: isCopied,
     copyLabel: copyLabel,
+    pullRef: pullRef,
     searchText: searchText,
+    found: found,
     freeText: freeText,
     isFinishedPr: isFinishedPr,
     pullRequests: pullRequests,

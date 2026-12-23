@@ -1,5 +1,6 @@
 /* The page's rules for custom views, the named blocks of a session's Decisions view that only some
-   sessions have: which view modules there are and which of them a session draws, the rows of a view
+   sessions have: which view modules there are, which of them a session draws and what they add to
+   its title, the rows of a view
    in its frame, the mark of a row, and which parts of a view are unfolded and what of that is
    remembered.
 
@@ -62,6 +63,17 @@
     return names
       .map(function (name) {
         return named(views, name);
+      })
+      .filter(Boolean);
+  }
+
+  /* The words that the views the session declared add to its title, in the order it names them. */
+  function labels(session, views) {
+    var names = Array.isArray(session.declaredViews) ? session.declaredViews : [];
+    return names
+      .map(function (name) {
+        var view = named(views, name);
+        return view && view.label;
       })
       .filter(Boolean);
   }
@@ -216,6 +228,7 @@
     register: register,
     registered: registered,
     compose: compose,
+    labels: labels,
     FRAME_KEYS: FRAME_KEYS,
     framed: framed,
     rowMark: rowMark,

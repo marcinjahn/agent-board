@@ -8,6 +8,7 @@ const {
   register,
   registered,
   compose,
+  labels,
   framed,
   rowMark,
   folds,
@@ -71,6 +72,16 @@ test("the modules of a session come in the order it names them", () => {
     "third",
     "first",
   ]);
+});
+
+test("the declared views add their labels to the title", () => {
+  const all = [view("plain"), view("hub", { label: "Hub" })];
+
+  assert.deepStrictEqual(
+    labels({ declaredViews: ["newer", "plain", "hub"] }, all),
+    ["Hub"],
+  );
+  assert.deepStrictEqual(labels({ views: ["hub"] }, all), []);
 });
 
 test("a name without a module is ignored", () => {
