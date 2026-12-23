@@ -1827,6 +1827,7 @@
         subject: "notifications when a turn ends",
       },
     ];
+    var SESSION_GONE = "Not opened: this session is no longer on the board.";
     var VIEWS_KEY = "session-board.views";
     var SPLIT_KEY = "session-board.split";
     var FOLDS_KEY = "session-board.initiative-folds";
@@ -2439,10 +2440,28 @@
       return true;
     }
 
-    /* Beside the Decisions view the terminal is in view already, so opening it means going there. */
-    function openControlView(sid) {
-      openSession(sid, "control");
+    /* The Control view of the session a mirrored item's row was drawn from. Beside the Decisions
+       view the terminal is in view already, so opening it means going there. */
+    function openControlOf(rowEl) {
+      if (placeOf(rowEl).missing === "session") {
+        setNote(SESSION_GONE);
+        return;
+      }
+      openSession(rowEl.getAttribute("data-session"), "control");
       focusBesideTerminal();
+    }
+
+    /* The session a notification was about, which may have a new sid since. */
+    function openNotified(notice) {
+      var session =
+        sessionOf(notice.sid) ||
+        sessionOf(SessionFollow.target(notice.sid, S.sessions, S.moved));
+      if (!session) {
+        setNote(SESSION_GONE);
+        return;
+      }
+      /* A session that cannot be controlled has no Control view to go to. */
+      openSession(session.id, controlState(session) === "live" ? notice.view : null);
     }
 
     function stepSession(delta) {
@@ -6186,8 +6205,8 @@
           id: "open-control-" + item.id,
           "data-open-control": true,
           text: "Open Control view",
-          onclick: function () {
-            openControlView(S.sid);
+          onclick: function (e) {
+            openControlOf(rowOf(e.currentTarget));
           },
         }),
       );
@@ -7095,10 +7114,7 @@
         });
         notification.onclick = function () {
           window.focus();
-          var session = sessionOf(notice.sid);
-          /* A session that cannot be controlled has no Control view to go to. */
-          var controllable = session && controlState(session) === "live";
-          openSession(notice.sid, controllable ? notice.view : null);
+          openNotified(notice);
           notification.close();
         };
       } catch (e) {}

@@ -321,7 +321,8 @@ package, no `npm install`); CI runs it in the `page` job.
   Drafts, editing and writing are kept by `itemKey()`, the session and the item, and a draft goes
   only once its answer is saved.
   A mirrored item's row is keyed and marked the same way, but it is no item: `itemAt()` finds none
-  and it has none of an item's controls.
+  and it has none of an item's controls. Its button opens the Control view of the session the row was
+  drawn from (`openControlOf()`), and says so when that session is no longer on the board.
 - The browser's scroll anchoring stays on: nothing sets `overflow-anchor`, and an update sets no
   margin, padding, width, height or position on the lists' containers. `keepPlace()` runs a change
   and then corrects what anchoring left. A change made outside `render()` that can change a height

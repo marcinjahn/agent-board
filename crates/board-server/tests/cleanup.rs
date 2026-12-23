@@ -421,6 +421,36 @@ async fn a_removed_session_is_gone_from_the_board_with_what_its_events_told() {
     assert!(session["derivedNow"].is_null(), "{session}");
 }
 
+#[tokio::test]
+async fn a_removed_session_leaves_neither_its_dialog_nor_its_last_message() {
+    let asked = json!({
+        "event": "PreToolUse",
+        "tool": "AskUserQuestion",
+        "callId": "call-1",
+        "questions": [{"question": "Which numbat?", "options": [{"label": "The first"}]}],
+    });
+    let stopped = json!({"event": "Stop", "excerpt": "All wombats are parsed."});
+    for (mut event, field) in [(asked, "mirroredItems"), (stopped, "excerpt")] {
+        let desk = Desk::new();
+        desk.dead_and_linked("s1", "gone");
+        event["name"] = json!("gone");
+        event["at"] = json!("2023-11-14T22:13:20Z");
+        let reply = desk.board.post("/api/sessions/s1/events", &event).await;
+        assert_eq!(reply.json()["result"], "taken", "{}", reply.text());
+        let board = desk.board.get("/api/board").await.json();
+        assert!(!board["sessions"][0][field].is_null(), "{board}");
+        age(&desk.board.path("boards/s1.json"));
+
+        let report = desk.remove(&["session/s1"]).await;
+
+        assert_eq!(ids(&report["removed"]), ["session/s1"]);
+        desk.board.write_board("s1", &board_titled("again"));
+        let board = desk.board.get("/api/board").await.json();
+        assert_eq!(board["sessions"][0]["id"], "s1", "{board}");
+        assert!(board["sessions"][0].get(field).is_none(), "{board}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listener_of_a_removed_session_is_woken() {
     let desk = Desk::new();
