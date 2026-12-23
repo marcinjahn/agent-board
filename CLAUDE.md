@@ -62,6 +62,23 @@ too.
 A test that launches a session has the hook set off (`SESSION_BOARD_HOOK_SET=none`, which `Sandbox`
 in `crates/board-cli/tests/pty/mod.rs` writes) unless it needs it.
 
+## Initiatives
+
+A session names an initiative directory (`session-board initiative`), and the server shows its
+planning files. Such files are read only through `board_core::initiative`, which holds the bounds,
+the reduction to the named fields and the counting. `initiative_readings.rs` in `board-server` keeps
+the readings in memory and reads on blocking threads, never under the board-write lock;
+`handlers/initiative.rs` has the routes, and `link()` in `handlers/registration.rs` carries the
+directory to a session's new id. The stored path, `initiativeDir`, is in `SESSION_PRIVATE`
+(`board_core::board`): no reply carries it, and a `PATCH` of a session cannot set it. It is a field of
+the board file and goes with it, so `board_server::cleanup` has nothing to decide about initiatives,
+and nothing ever deletes the planning files.
+
+On the page the initiative section is a part of the keyed lists whose rows are no items: they have no
+`item`, number or `data-item`, and the part shows no count, so code that walks the lists' parts and
+rows must not expect them. Their `data-session` names the session they were drawn from, and folding
+acts on that one. Its rules are in `initiative-section.js`.
+
 ## The live board
 
 The repository's default checkout is the board running on the user's machine: the `board` skill

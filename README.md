@@ -517,6 +517,80 @@ read yet, or that cannot be read (no `gh`, no login, no access to the repository
 ones that the session wrote and the server never replaced stay. The server's log gets one line for a
 pull request when reading it starts to fail.
 
+### The initiative section
+
+A session that carries out an initiative, work planned as phases with tasks in files, names the
+initiative's directory once. The board server then reads the planning files itself, and the session's
+tab shows the phases and tasks. It only reads them and never writes to them.
+
+```sh
+session-board initiative <session-id> <absolute directory>
+session-board initiative <session-id> --none
+```
+
+The first form names the directory, which must hold a readable `PHASES.json`; the second takes it
+back. Both are silent on success. A refusal prints the server's reason and exits with status 1. A
+board server older than the command has to be restarted first, which the command says. The server
+checks the path on the host, so a session in a cage has to give a directory by the path it has there:
+one that exists only in the cage is refused.
+
+A launched session keeps the directory when `/clear` or a resume inside the running program moves it
+to a new id, unless the session under the new id has named a directory or taken one back itself. One
+that was taken back is not carried over, and the earlier session keeps its own. In any other case
+where a session goes on under a new id (a plain `claude`, or a newly started program that resumes
+under another id), it runs the command again.
+
+#### What the section shows
+
+It stands under the session's header in the Decisions view and is folded to one line: the
+initiative's name, how many phases are completed, and the first phase in progress with its task
+count, for example `40 of 52 phases` and `Phase 45: The Initiative Section, 5 of 12 tasks`. Unfolded,
+it lists the phases that are not completed, in the order of the file, then the completed ones, folded
+into one row. A phase shows its mark (`done`, `in progress`, `waiting for Phase 39`, `not started` or
+the status as written), its title, its task count or `not split yet`, and its pull request or else
+its branch. The pull request shows the state and checks of the session's `pr` item with the same
+address. A phase unfolds to its tasks with their marks, models and review results; the first phase in
+progress is unfolded at first. The browser remembers what you folded and unfolded, for the 50
+initiatives used last. The rows are not items: they have no numbers, the keyboard cursor passes them
+and the section is left out while you search.
+
+Phases and tasks with the status `reverted` or `dropped` are not counted in the totals, and only
+`completed` counts as done.
+
+While a page asks, the server looks at the files at most once every 2 seconds and reads again only
+those that changed. A file that can no longer be read or parsed (half written, gone, too large)
+leaves what was last read on the page, with the reason and, for `PHASES.json`, since when. The
+readings are kept in memory only, so after a restart the files are read anew.
+
+#### The files it reads
+
+Only these fields are read, and anything else in the files is ignored:
+
+- `<directory>/PHASES.json`: `initiative` (the name shown; without it the directory's name) and
+  `phases`, each with `id`, `title`, `dir`, `status`, `blockedBy`, `upstreamGate`, `branch` and
+  `prUrl`.
+- `<directory>/<dir>/TASKS.json`: `tasks`, each with `id`, `title`, `type`, `model`, `status`,
+  `blockedBy` and `review` with `outcome` and `decision`. A phase without the file is not split yet.
+
+A phase or task without an `id` is left out.
+
+The limits:
+
+- `dir` is the name of one directory in the initiative directory. No symlink below the initiative
+  directory is followed, and only regular files are read.
+- `PHASES.json` holds at most 4 MiB and 500 phases, each `TASKS.json` at most 1 MiB and 200 tasks,
+  and all `TASKS.json` of one initiative at most 16 MiB together.
+- Texts are cut at 300 characters, ids, statuses and other single words at 80. `prUrl` is kept only
+  as an `http` or `https` address of at most 2,048 characters.
+- At most 4 directories are looked at at once, and 2 more are checked while being named. A reply
+  waits 500 ms for a look and then shows the last reading; naming gives up after 5 seconds.
+
+A file or directory outside these rules is reported with a fixed sentence, such as `PHASES.json is
+missing`, `PHASES.json is too large` or `TASKS.json is not valid JSON`, which holds no path and
+nothing from the file. A problem with `PHASES.json` refuses the naming, or later shows on the
+section's line; one with a phase's directory or `TASKS.json` shows in that phase's row, and the rest
+of the plan is shown.
+
 ## Sessions you can leave and rejoin
 
 `session-board launch` starts Claude Code in the terminal you are in, as a session you can leave and
@@ -1784,6 +1858,15 @@ read all the images, whichever session they were given to. A photo sent as it is
 such as the place and time it was taken; one the page had to make smaller does not. Each image taken
 is recorded in the event log as `image_taken`, with the `session`, the session host's `name`, the
 `file` name, the `type`, the `bytes` and, when known, the `remote` address of the requester.
+
+They can also make the server read from any directory on the host that holds a `PHASES.json`, as far
+as the user it runs as can: `POST /api/sessions/<sid>/initiative` names the directory, and the page
+then shows the fields listed under [The files it reads](#the-files-it-reads). Only `PHASES.json` and
+the `TASKS.json` one directory below it are opened, only those fields leave the server, and the
+[limits](#the-files-it-reads) hold. A refusal also tells whether the directory exists and holds a
+readable `PHASES.json`. The path is never sent to a page, though the last part of it is shown as the
+name of an initiative whose file gives none. It is stored in the session's board file and goes with
+it; the planning files are never written or deleted.
 
 The board server starts `gh`, when it is installed, with the login of the user it runs as, and so
 reaches GitHub with that user's access. It only reads (`gh pr view`, for the state, draft, review

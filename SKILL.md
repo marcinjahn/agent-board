@@ -110,6 +110,12 @@ Session
 | `archived`              | Set by the user from the page; never write it                                                                            |
 | `acceptsDeployRequests` | `true` only in a deploy hub: the session takes deploy requests from the browser (see "Deploy requests from the browser") |
 
+A session that carries out an initiative (a directory with a `PHASES.json`) runs
+`sb initiative <sid> <absolute directory>` once, when that file exists. The board then follows the
+planning files by itself, so do not repeat phases or tasks as items or in `now`; `pr`, `decision`
+and `action` items stay as they are. A launched session keeps the directory through `/clear` and an
+in-program resume; run the command again if the session goes on under a new id any other way.
+
 The page's tabs hold only the sessions whose Claude Code is running right now, whatever their
 `state`. A session leaves the tabs the moment it ends (exit, `/clear`, a closed terminal, a
 crash) and returns when it is resumed; the user can still open an ended one from the page. `sb`
