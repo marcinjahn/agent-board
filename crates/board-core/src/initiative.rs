@@ -19,7 +19,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use self::open::{Directory, Identity, OpenFile};
-use self::plan::{Phases, PlannedPhase, ShownProblem, Task};
+use self::plan::{Phases, PlannedPhase, ShownProblem, Tasks};
 use crate::time::format_seconds;
 
 pub use self::plan::{Plan, Summary};
@@ -127,7 +127,7 @@ pub fn check(directory: &str) -> Result<String, Problem> {
         ErrorKind::NotADirectory => Problem::NotADirectory,
         _ => Problem::DirectoryUnreadable,
     })?;
-    look_at_phases(&Directory::open(&canonical)?, &mut None)?;
+    look_at_phases(&Directory::open(&canonical)?, &mut None, Timestamp::now())?;
     canonical
         .into_os_string()
         .into_string()
@@ -143,24 +143,49 @@ pub struct Reading {
     phases: Option<Good<Phases>>,
     /// The tasks of each phase, in the order of `phases`.
     tasks: Vec<PhaseTasks>,
-    /// Why the last look failed, and when the first of the looks that failed since was.
-    problem: Option<(Problem, Timestamp)>,
+    problem: Option<Failure>,
     plan: Plan,
     summary: Summary,
 }
 
-/// The reduced content of a file, and which file it was.
+/// The reduced content of a file, which file it was and when it was read.
 #[derive(Debug)]
 struct Good<T> {
     identity: Identity,
+    read_at: Timestamp,
     content: T,
+}
+
+impl<T> Good<T> {
+    fn changed(&self) -> Option<String> {
+        self.identity.modified().map(format_seconds)
+    }
+
+    fn read_at(&self) -> String {
+        format_seconds(self.read_at)
+    }
+}
+
+/// Why the last look at a file failed, and when the first of the looks that failed since was.
+#[derive(Debug, Clone, Copy)]
+struct Failure {
+    problem: Problem,
+    since: Timestamp,
+}
+
+impl Failure {
+    /// The failure of a look at `now`, which goes on from the one of the look before, if any.
+    fn following(before: Option<Self>, problem: Problem, now: Timestamp) -> Self {
+        let since = before.map_or(now, |failure| failure.since);
+        Self { problem, since }
+    }
 }
 
 #[derive(Debug, Default)]
 struct PhaseTasks {
     dir: Option<String>,
-    good: Option<Good<Vec<Task>>>,
-    problem: Option<Problem>,
+    good: Option<Good<Tasks>>,
+    problem: Option<Failure>,
 }
 
 impl Reading {
@@ -168,7 +193,7 @@ impl Reading {
     /// until the first [`look`](Self::look).
     #[must_use]
     pub fn new(directory: PathBuf) -> Self {
-        let plan = Plan::new(name_from(&directory), None, Vec::new());
+        let plan = Plan::new(name_from(&directory), None, None, None, Vec::new());
         Self {
             directory,
             phases: None,
@@ -180,17 +205,16 @@ impl Reading {
     }
 
     /// Reads the files that changed since the last look, and those that could not be read then.
-    /// `now` is the time a problem that begins with this look gets.
+    /// `now` is the time a file read by this look, and a problem that begins with it, get.
     pub fn look(&mut self, now: Timestamp) {
         let looked = Directory::open(&self.directory).and_then(|directory| {
-            let phases = look_at_phases(&directory, &mut self.phases);
-            self.look_at_tasks(&directory);
+            let phases = look_at_phases(&directory, &mut self.phases, now);
+            self.look_at_tasks(&directory, now);
             phases
         });
-        self.problem = looked.err().map(|problem| {
-            let since = self.problem.map_or(now, |(_, since)| since);
-            (problem, since)
-        });
+        self.problem = looked
+            .err()
+            .map(|problem| Failure::following(self.problem, problem, now));
         self.plan = self.reduced();
         self.summary = self.plan.summary();
     }
@@ -207,30 +231,36 @@ impl Reading {
         &self.summary
     }
 
-    fn look_at_tasks(&mut self, directory: &Directory) {
-        // Phases can move within the file, so their tasks are found again by directory. Several
-        // phases can name the same one: each has its own reading and counts towards the total, so
-        // that a single file cannot be multiplied beyond it.
-        let mut before: HashMap<String, VecDeque<Good<Vec<Task>>>> = HashMap::new();
+    fn look_at_tasks(&mut self, directory: &Directory, now: Timestamp) {
+        // Phases can move within the file, so what was known of their tasks is found again by
+        // directory. Several phases can name the same one: each has its own reading and counts
+        // towards the total, so that a single file cannot be multiplied beyond it.
+        let mut before: HashMap<Option<String>, VecDeque<PhaseTasks>> = HashMap::new();
         for tasks in self.tasks.drain(..) {
-            if let (Some(dir), Some(good)) = (tasks.dir, tasks.good) {
-                before.entry(dir).or_default().push_back(good);
-            }
+            before.entry(tasks.dir.clone()).or_default().push_back(tasks);
         }
         let mut bytes_left = MAX_BYTES_OF_ALL_TASKS;
         let phases = self.phases.iter().flat_map(|good| &good.content.phases);
         self.tasks = phases
             .map(|phase| {
-                let mut good = phase
-                    .dir
-                    .as_ref()
-                    .and_then(|dir| before.get_mut(dir)?.pop_front());
-                let looked =
-                    look_at_tasks_of(directory, phase.dir.as_deref(), &mut bytes_left, &mut good);
+                let last = before
+                    .get_mut(&phase.dir)
+                    .and_then(VecDeque::pop_front)
+                    .unwrap_or_default();
+                let mut good = last.good;
+                let looked = look_at_tasks_of(
+                    directory,
+                    phase.dir.as_deref(),
+                    &mut bytes_left,
+                    &mut good,
+                    now,
+                );
                 PhaseTasks {
                     dir: phase.dir.clone(),
                     good,
-                    problem: looked.err(),
+                    problem: looked
+                        .err()
+                        .map(|problem| Failure::following(last.problem, problem, now)),
                 }
             })
             .collect();
@@ -241,29 +271,48 @@ impl Reading {
         let slug = read
             .and_then(|phases| phases.initiative.clone())
             .unwrap_or_else(|| name_from(&self.directory));
-        let problem = self.problem.map(|(problem, since)| ShownProblem {
-            reason: problem.to_string(),
-            since: format_seconds(since),
+        let problem = self.problem.map(|failure| ShownProblem {
+            reason: failure.problem.to_string(),
+            since: format_seconds(failure.since),
+            read_at: self.phases.as_ref().map(Good::read_at),
         });
         let phases = read
             .into_iter()
             .flat_map(|phases| &phases.phases)
             .zip(&self.tasks)
-            .map(|(phase, tasks)| PlannedPhase {
-                fields: phase.shown.clone(),
-                tasks: tasks.good.as_ref().map(|good| good.content.clone()),
-                problem: tasks.problem.map(|problem| problem.to_string()),
+            .map(|(phase, tasks)| {
+                let good = tasks.good.as_ref();
+                let failure = tasks.problem;
+                PlannedPhase {
+                    fields: phase.shown.clone(),
+                    tasks: good.map(|good| good.content.tasks.clone()),
+                    changed: good.and_then(Good::changed),
+                    left_out: good.and_then(|good| good.content.left_out),
+                    problem: failure.map(|failure| failure.problem.to_string()),
+                    problem_since: failure.map(|failure| format_seconds(failure.since)),
+                    read_at: failure.and(good).map(Good::read_at),
+                }
             })
             .collect();
-        Plan::new(slug, problem, phases)
+        Plan::new(
+            slug,
+            self.phases.as_ref().and_then(Good::changed),
+            read.and_then(|phases| phases.left_out),
+            problem,
+            phases,
+        )
     }
 }
 
-fn look_at_phases(directory: &Directory, good: &mut Option<Good<Phases>>) -> Result<(), Problem> {
+fn look_at_phases(
+    directory: &Directory,
+    good: &mut Option<Good<Phases>>,
+    now: Timestamp,
+) -> Result<(), Problem> {
     let file = directory
         .file(PlanningFile::Phases)?
         .ok_or(Problem::Missing(PlanningFile::Phases))?;
-    read_if_changed(file, PlanningFile::Phases, good, plan::phases)
+    read_if_changed(file, PlanningFile::Phases, good, plan::phases, now)
 }
 
 /// Looks at the `TASKS.json` of the phase in `dir`. That there is none is a problem only when
@@ -272,7 +321,8 @@ fn look_at_tasks_of(
     initiative: &Directory,
     dir: Option<&str>,
     bytes_left: &mut u64,
-    good: &mut Option<Good<Vec<Task>>>,
+    good: &mut Option<Good<Tasks>>,
+    now: Timestamp,
 ) -> Result<(), Problem> {
     let phase = initiative.phase(dir.ok_or(Problem::InvalidPhaseDirectory)?)?;
     let file = match phase {
@@ -288,7 +338,7 @@ fn look_at_tasks_of(
     *bytes_left = bytes_left
         .checked_sub(file.size())
         .ok_or(Problem::TasksTooLargeTogether)?;
-    read_if_changed(file, PlanningFile::Tasks, good, plan::tasks)
+    read_if_changed(file, PlanningFile::Tasks, good, plan::tasks, now)
 }
 
 /// Puts the reduced content of `file` in `good`, unless that was read from the same file. `good`
@@ -298,6 +348,7 @@ fn read_if_changed<T>(
     name: PlanningFile,
     good: &mut Option<Good<T>>,
     reduce: fn(&Value) -> Result<T, Problem>,
+    now: Timestamp,
 ) -> Result<(), Problem> {
     let identity = file.identity();
     if good.as_ref().is_some_and(|good| good.identity == identity) {
@@ -306,6 +357,7 @@ fn read_if_changed<T>(
     let document = serde_json::from_slice(&file.read()?).map_err(|_| Problem::InvalidJson(name))?;
     *good = Some(Good {
         identity,
+        read_at: now,
         content: reduce(&document)?,
     });
     Ok(())

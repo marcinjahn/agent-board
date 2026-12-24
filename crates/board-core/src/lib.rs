@@ -3,6 +3,7 @@
 pub mod automatic_pr;
 pub mod board;
 pub mod commands;
+pub mod commit_address;
 pub mod config;
 pub mod delivery;
 pub mod delivery_mark;

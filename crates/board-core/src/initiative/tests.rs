@@ -4,7 +4,7 @@ use std::os::unix::fs::{MetadataExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use rustix::fs::{CWD, FileType, Mode, mknodat};
 use serde_json::{Value, json};
@@ -13,6 +13,10 @@ use tempfile::TempDir;
 use super::*;
 
 const MIB: usize = 1024 * 1024;
+
+/// The address of a made-up commit.
+const COMMIT: &str =
+    "https://github.com/made-up/walks/commit/0123456789abcdef0123456789abcdef01234567";
 
 /// A made-up initiative directory, with room beside it for what lies outside.
 struct Fixture {
@@ -65,6 +69,17 @@ impl Fixture {
         fs::write(path, content).unwrap();
     }
 
+    /// Sets when the file last changed, to the time `at(second)`.
+    fn date(&self, name: &str, second: i64) {
+        let file = File::options()
+            .write(true)
+            .open(self.root().join(name))
+            .unwrap();
+        let since_epoch = Duration::from_secs(at(second).as_second().unsigned_abs());
+        file.set_modified(SystemTime::UNIX_EPOCH + since_epoch)
+            .unwrap();
+    }
+
     fn remove(&self, name: &str) {
         fs::remove_file(self.root().join(name)).unwrap();
     }
@@ -96,6 +111,11 @@ fn plan(reading: &Reading) -> Value {
 
 fn summary(reading: &Reading) -> Value {
     serde_json::to_value(reading.summary()).unwrap()
+}
+
+/// The time `at(second)` as the plan has it.
+fn shown(second: i64) -> String {
+    format_seconds(at(second))
 }
 
 fn stamp(reading: &Reading) -> String {
@@ -142,6 +162,7 @@ mod reduction {
                 "id": 7, "title": "Seven", "dir": "seven", "status": "in_progress",
                 "blockedBy": [5, "6b"], "upstreamGate": "merged", "branch": "phase-7",
                 "prUrl": "https://example.org/pull/7",
+                "commitUrl": COMMIT,
             }]})
             .to_string(),
         );
@@ -153,15 +174,19 @@ mod reduction {
                 "review": {"outcome": "issues_found", "decision": "approved"},
             }]),
         );
+        fixture.date("PHASES.json", -20);
+        fixture.date("seven/TASKS.json", -10);
         let reading = fixture.read();
         assert_eq!(
             plan(&reading),
             json!({
                 "slug": "remote-control", "stamp": stamp(&reading), "problem": null,
+                "changed": shown(-20), "leftOut": null,
                 "phases": [{
                     "id": "7", "title": "Seven", "status": "in_progress",
                     "blockedBy": ["5", "6b"], "upstreamGate": "merged", "branch": "phase-7",
-                    "prUrl": "https://example.org/pull/7",
+                    "prUrl": "https://example.org/pull/7", "commitUrl": COMMIT,
+                    "changed": shown(-10), "leftOut": null,
                     "tasks": [{
                         "id": "3", "title": "Check it", "type": "verification", "model": "opus",
                         "status": "completed", "blockedBy": ["1", "2"],
@@ -176,7 +201,10 @@ mod reduction {
             json!({
                 "slug": "remote-control", "stamp": stamp(&reading), "total": 1,
                 "counts": {"in_progress": 1},
-                "current": {"id": "7", "title": "Seven", "done": 1, "total": 1, "split": true},
+                "current": {
+                    "id": "7", "title": "Seven", "done": 1, "total": 1, "split": true,
+                    "changed": shown(-10),
+                },
                 "currentCount": 1, "problem": null,
             })
         );
@@ -186,13 +214,14 @@ mod reduction {
     fn missing_and_wrongly_typed_values_are_null() {
         let empty = json!({
             "id": "1", "title": null, "status": null, "blockedBy": [], "upstreamGate": null,
-            "branch": null, "prUrl": null, "tasks": null, "problem": null,
+            "branch": null, "prUrl": null, "commitUrl": null, "tasks": null, "leftOut": null,
+            "problem": null,
         });
         assert_eq!(reduced_phase(&json!({"id": 1, "dir": "one"})), empty);
         assert_eq!(
             reduced_phase(&json!({
                 "id": 1, "dir": "one", "title": 5, "status": ["completed"], "blockedBy": "2",
-                "upstreamGate": {}, "branch": true, "prUrl": 1,
+                "upstreamGate": {}, "branch": true, "prUrl": 1, "commitUrl": [],
             })),
             empty
         );
@@ -329,6 +358,110 @@ mod reduction {
                 "{address:?}"
             );
         }
+    }
+
+    #[test]
+    fn only_the_address_of_a_commit_is_one() {
+        assert_eq!(
+            reduced_phase(&json!({"id": 1, "commitUrl": COMMIT}))["commitUrl"],
+            COMMIT
+        );
+        let endless = COMMIT.replace("made-up", &"a".repeat(2048));
+        for address in [
+            "",
+            "https://example.org/commit",
+            "https://github.com/made-up/walks/pull/7",
+            &COMMIT[..COMMIT.len() - 1],
+            &format!("{COMMIT}/"),
+            &endless,
+        ] {
+            let fixture = Fixture::with_phases(&json!([{"id": 1, "commitUrl": address}]));
+            let plan = plan(&fixture.read());
+            assert_eq!(plan["phases"][0]["commitUrl"], Value::Null, "{address}");
+            assert_eq!(plan["leftOut"], json!({"entries": 0, "fields": 1}), "{address}");
+        }
+    }
+
+    #[test]
+    fn what_is_left_out_of_the_phases_is_counted_in_the_plan() {
+        let fixture = Fixture::with_phases(&json!([
+            null, "4", {"title": 5}, {"id": true, "status": []},
+            {
+                "id": 1, "dir": 2, "title": 3, "status": {}, "blockedBy": [null, {}, "", "2"],
+                "upstreamGate": 4, "branch": false, "prUrl": "file:///x", "commitUrl": "x",
+                "notes": 5,
+            },
+            {"id": 2, "dir": "one", "blockedBy": 1, "branch": null},
+        ]));
+        fixture.write_tasks("one", &json!([{"id": 1}]));
+        let plan = plan(&fixture.read());
+        assert_eq!(plan["leftOut"], json!({"entries": 4, "fields": 10}));
+        assert_eq!(plan["phases"][1]["leftOut"], Value::Null);
+    }
+
+    #[test]
+    fn what_is_left_out_of_the_tasks_is_counted_in_their_phase() {
+        let fixture = Fixture::with_one_task();
+        fixture.write_tasks(
+            "one",
+            &json!([
+                1, {"title": "no id"},
+                {"id": 2, "title": [], "type": 1, "model": {}, "status": 0, "blockedBy": [[], 1]},
+                {"id": 3, "review": "passed"},
+                {"id": 4, "review": {"outcome": 1, "decision": [], "notes": 2}},
+                {"id": 5, "review": null, "model": null, "blockedBy": null},
+            ]),
+        );
+        let plan = plan(&fixture.read());
+        assert_eq!(
+            plan["phases"][0]["leftOut"],
+            json!({"entries": 2, "fields": 8})
+        );
+        assert_eq!(plan["leftOut"], Value::Null);
+    }
+
+    #[test]
+    fn what_is_only_shortened_is_not_left_out() {
+        let long = "x".repeat(5000);
+        let many: Vec<_> = (0..1000).collect();
+        let fixture = Fixture::with_phases(&json!([
+            {"id": long, "dir": "one", "title": long, "blockedBy": many},
+        ]));
+        fixture.write_tasks("one", &json!([{"id": 1, "title": long, "blockedBy": many}]));
+        let plan = plan(&fixture.read());
+        assert_eq!(plan["leftOut"], Value::Null);
+        assert_eq!(plan["phases"][0]["leftOut"], Value::Null);
+    }
+
+    #[test]
+    fn a_manifest_without_the_newer_fields_is_reduced_as_before() {
+        let fixture = Fixture::with_phases(&json!([{
+            "id": 3, "title": "Three", "dir": "three", "status": "completed", "blockedBy": [2],
+            "upstreamGate": "none", "branch": null, "prUrl": null, "repo": "made-up",
+        }]));
+        fixture.write_tasks(
+            "three",
+            &json!([{
+                "id": 1, "file": "01.md", "title": "Build", "type": "implementation",
+                "model": "sonnet", "status": "completed", "blockedBy": [],
+            }]),
+        );
+        fixture.date("PHASES.json", -20);
+        fixture.date("three/TASKS.json", -10);
+        let plan = plan(&fixture.read());
+        assert_eq!(plan["leftOut"], Value::Null);
+        assert_eq!(
+            plan["phases"][0],
+            json!({
+                "id": "3", "title": "Three", "status": "completed", "blockedBy": ["2"],
+                "upstreamGate": "none", "branch": null, "prUrl": null, "commitUrl": null,
+                "changed": shown(-10), "leftOut": null, "problem": null,
+                "tasks": [{
+                    "id": "1", "title": "Build", "type": "implementation", "model": "sonnet",
+                    "status": "completed", "blockedBy": [], "outcome": null, "decision": null,
+                }],
+            })
+        );
     }
 
     #[test]
@@ -924,10 +1057,11 @@ mod looks {
         let mut reading = fixture.read();
         fixture.write("PHASES.json", r#"{"phases": [{"id": 2"#);
         reading.look(at(10));
-        let since = |second| format_seconds(at(second));
         assert_eq!(
             summary(&reading)["problem"],
-            json!({"reason": "PHASES.json is not valid JSON", "since": since(10)})
+            json!({
+                "reason": "PHASES.json is not valid JSON", "since": shown(10), "readAt": shown(0),
+            })
         );
         assert_eq!(plan(&reading)["problem"], summary(&reading)["problem"]);
         assert_eq!(plan(&reading)["phases"][0]["id"], "1");
@@ -939,7 +1073,7 @@ mod looks {
         reading.look(at(20));
         assert_eq!(
             summary(&reading)["problem"],
-            json!({"reason": "PHASES.json is missing", "since": since(10)})
+            json!({"reason": "PHASES.json is missing", "since": shown(10), "readAt": shown(0)})
         );
         assert_eq!(first_title(&reading), "newer");
 
@@ -951,7 +1085,8 @@ mod looks {
 
         fixture.remove("PHASES.json");
         reading.look(at(40));
-        assert_eq!(summary(&reading)["problem"]["since"], since(40));
+        assert_eq!(summary(&reading)["problem"]["since"], shown(40));
+        assert_eq!(summary(&reading)["problem"]["readAt"], shown(30));
     }
 
     #[test]
@@ -1005,6 +1140,69 @@ mod looks {
         reading.look(at(4));
         assert_eq!(first_title(&reading), "whole");
         assert_eq!(plan(&reading)["phases"][0]["problem"], Value::Null);
+    }
+
+    #[test]
+    fn a_problem_of_tasks_tells_since_when_and_of_which_reading() {
+        let fixture = Fixture::with_one_task();
+        fixture.date("one/TASKS.json", -10);
+        let mut reading = fixture.read();
+        let first_phase = |reading: &Reading| plan(reading)["phases"][0].clone();
+        let whole = first_phase(&reading);
+        assert_eq!(whole.get("problemSince"), None);
+        assert_eq!(whole.get("readAt"), None);
+
+        fixture.write("one/TASKS.json", "half");
+        for second in [10, 20] {
+            reading.look(at(second));
+            let phase = first_phase(&reading);
+            assert_eq!(phase["problem"], "TASKS.json is not valid JSON");
+            assert_eq!(phase["problemSince"], shown(10));
+            assert_eq!(phase["readAt"], shown(0));
+            assert_eq!(phase["changed"], shown(-10));
+        }
+
+        fixture.write_tasks("one", &json!([{"id": 1, "title": "mended"}]));
+        fixture.date("one/TASKS.json", 25);
+        reading.look(at(30));
+        let mended = first_phase(&reading);
+        assert_eq!(mended["problem"], Value::Null);
+        assert_eq!(mended.get("problemSince"), None);
+        assert_eq!(mended.get("readAt"), None);
+        assert_eq!(mended["changed"], shown(25));
+    }
+
+    #[test]
+    fn tasks_that_never_parsed_keep_the_time_of_the_first_failed_look() {
+        // The second phase names no directory, by which its problem could be found again.
+        let fixture = Fixture::with_phases(&json!([
+            {"id": 1, "dir": "one", "status": "in_progress"}, {"id": 2},
+        ]));
+        fixture.write("one/TASKS.json", "half");
+        let mut reading = fixture.read();
+        let stamped = stamp(&reading);
+        reading.look(at(10));
+        let failed = plan(&reading);
+        assert_eq!(failed["stamp"], stamped);
+        for phase in [0, 1] {
+            assert_eq!(failed["phases"][phase]["problemSince"], shown(0));
+            assert_eq!(failed["phases"][phase].get("readAt"), None);
+            assert_eq!(failed["phases"][phase].get("changed"), None);
+        }
+        assert_eq!(summary(&reading)["current"]["split"], false);
+        assert_eq!(summary(&reading)["current"].get("changed"), None);
+
+        fixture.write_tasks("one", &json!([{"id": 1}]));
+        reading.look(at(20));
+        let mended = plan(&reading)["phases"][0].clone();
+        assert_eq!(mended["problem"], Value::Null);
+        assert_eq!(mended.get("problemSince"), None);
+        assert_eq!(summary(&reading)["current"]["split"], true);
+
+        fixture.write("one/TASKS.json", "half again");
+        reading.look(at(30));
+        assert_eq!(plan(&reading)["phases"][0]["problemSince"], shown(30));
+        assert_eq!(plan(&reading)["phases"][0]["readAt"], shown(20));
     }
 
     #[test]
@@ -1066,6 +1264,10 @@ mod stamps {
     #[test]
     fn equal_plans_have_equal_stamps() {
         let (one, other) = (Fixture::with_one_task(), Fixture::with_one_task());
+        for fixture in [&one, &other] {
+            fixture.date("PHASES.json", -20);
+            fixture.date("one/TASKS.json", -10);
+        }
         let mut reading = one.read();
         let stamped = stamp(&reading);
         assert_eq!(stamped, stamp(&other.read()));
@@ -1074,6 +1276,7 @@ mod stamps {
         assert_eq!(stamp(&reading), stamped);
 
         one.write_phases(&json!([{"id": 1, "dir": "one", "notes": "not shown"}]));
+        one.date("PHASES.json", -20);
         reading.look(at(101));
         assert_eq!(stamp(&reading), stamped);
     }
@@ -1082,17 +1285,24 @@ mod stamps {
     fn every_shown_change_changes_the_stamp() {
         let phase = json!({"id": 1, "dir": "one"});
         let task = json!({"id": 1});
-        let read = |phase: &Value, task: &Value| {
+        let read_dated = |phase: &Value, task: &Value, phases_at: i64, tasks_at: i64| {
             let fixture = Fixture::with_phases(&json!([phase]));
             fixture.write_tasks("one", &json!([task]));
+            fixture.date("PHASES.json", phases_at);
+            fixture.date("one/TASKS.json", tasks_at);
             stamp(&fixture.read())
         };
+        let read = |phase: &Value, task: &Value| read_dated(phase, task, 0, 0);
         let with = |base: &Value, name: &str, value: Value| {
             let mut changed = base.clone();
             changed[name] = value;
             changed
         };
-        let mut stamps = vec![read(&phase, &task)];
+        let mut stamps = vec![
+            read(&phase, &task),
+            read_dated(&phase, &task, 1, 0),
+            read_dated(&phase, &task, 0, 1),
+        ];
         for (name, value) in [
             ("id", json!(2)),
             ("title", json!("t")),
@@ -1101,6 +1311,8 @@ mod stamps {
             ("upstreamGate", json!("g")),
             ("branch", json!("b")),
             ("prUrl", json!("https://example.org/1")),
+            ("commitUrl", json!(COMMIT)),
+            ("commitUrl", json!("left out")),
             ("dir", json!("..")),
             ("dir", json!("not-split")),
         ] {
@@ -1115,6 +1327,7 @@ mod stamps {
             ("blockedBy", json!([3])),
             ("review", json!({"outcome": "o"})),
             ("review", json!({"decision": "d"})),
+            ("review", json!("left out")),
         ] {
             stamps.push(read(&phase, &with(&task, name, value)));
         }

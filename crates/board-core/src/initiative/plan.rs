@@ -10,13 +10,14 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::{PlanningFile, Problem};
+use crate::commit_address::CommitAddress;
 use crate::json::to_compact_text;
 
 /// The most characters kept of a title, a branch, a decision and the initiative's name.
 const TEXT_CHARS: usize = 300;
 /// The most characters kept of an id, a status and the other texts that are one word.
 const WORD_CHARS: usize = 80;
-/// The longest address of a pull request that is kept; a longer one is none.
+/// The longest address of a pull request or a commit that is kept; a longer one is none.
 const ADDRESS_CHARS: usize = 2048;
 
 const COMPLETED: &str = "completed";
@@ -24,11 +25,28 @@ const IN_PROGRESS: &str = "in_progress";
 /// The statuses of what is no longer part of the plan.
 const LEFT_OUT: [&str; 2] = ["reverted", "dropped"];
 
+/// What a planning file holds that could not be used.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub(super) struct LeftOut {
+    /// Entries that are no objects or have no usable id.
+    entries: usize,
+    /// Fields of the other entries that are there, not null, and cannot be used.
+    fields: usize,
+}
+
 /// The reduced `PHASES.json`.
 #[derive(Debug, Default)]
 pub(super) struct Phases {
     pub initiative: Option<String>,
     pub phases: Vec<Phase>,
+    pub left_out: Option<LeftOut>,
+}
+
+/// The reduced `TASKS.json`.
+#[derive(Debug, Default)]
+pub(super) struct Tasks {
+    pub tasks: Vec<Task>,
+    pub left_out: Option<LeftOut>,
 }
 
 /// A phase as `PHASES.json` has it. `dir` is for finding its tasks and is not shown.
@@ -48,6 +66,7 @@ pub(super) struct PhaseFields {
     upstream_gate: Option<String>,
     branch: Option<String>,
     pr_url: Option<String>,
+    commit_url: Option<CommitAddress>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -68,22 +87,40 @@ pub(super) struct Task {
 pub(super) struct ShownProblem {
     pub reason: String,
     pub since: String,
+    /// When the reading that is shown in its place was made.
+    #[serde(rename = "readAt", skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<String>,
 }
 
 /// A phase of a [`Plan`] with its tasks, `None` while it has none.
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct PlannedPhase {
     #[serde(flatten)]
     pub fields: PhaseFields,
     pub tasks: Option<Vec<Task>>,
+    /// When the `TASKS.json` that the tasks are from last changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed: Option<String>,
+    pub left_out: Option<LeftOut>,
     pub problem: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem_since: Option<String>,
+    /// When the tasks shown in spite of the problem were read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<String>,
 }
 
 /// The phases of an initiative with their tasks, serialised as the page gets them.
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Plan {
     slug: String,
     stamp: String,
+    /// When the `PHASES.json` that the phases are from last changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed: Option<String>,
+    left_out: Option<LeftOut>,
     problem: Option<ShownProblem>,
     phases: Vec<PlannedPhase>,
 }
@@ -110,19 +147,26 @@ struct CurrentPhase {
     done: usize,
     total: usize,
     split: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed: Option<String>,
 }
 
 impl Plan {
     pub(super) fn new(
         slug: String,
+        changed: Option<String>,
+        left_out: Option<LeftOut>,
         problem: Option<ShownProblem>,
         phases: Vec<PlannedPhase>,
     ) -> Self {
         let mut hasher = DefaultHasher::new();
-        hasher.write(to_compact_text(&(&slug, &problem, &phases)).as_bytes());
+        let shown = (&slug, &changed, &left_out, &problem, &phases);
+        hasher.write(to_compact_text(&shown).as_bytes());
         Self {
             stamp: format!("{:016x}", hasher.finish()),
             slug,
+            changed,
+            left_out,
             problem,
             phases,
         }
@@ -166,6 +210,7 @@ impl PlannedPhase {
                 .count(),
             total: total(statuses()),
             split: self.tasks.is_some(),
+            changed: self.changed.clone(),
         }
     }
 }
@@ -179,22 +224,22 @@ fn total<'a>(statuses: impl Iterator<Item = Option<&'a str>>) -> usize {
 
 /// Reduces the content of a `PHASES.json`.
 pub(super) fn phases(document: &Value) -> Result<Phases, Problem> {
-    let entries = entries(document, PlanningFile::Phases)?;
+    let (phases, left_out) = reduce_entries(document, PlanningFile::Phases, phase)?;
     Ok(Phases {
         initiative: document
             .get("initiative")
             .and_then(Value::as_str)
             .filter(|name| !name.trim().is_empty())
             .map(|name| cut(name, TEXT_CHARS)),
-        phases: entries.filter_map(phase).collect(),
+        phases,
+        left_out,
     })
 }
 
 /// Reduces the content of a `TASKS.json`.
-pub(super) fn tasks(document: &Value) -> Result<Vec<Task>, Problem> {
-    Ok(entries(document, PlanningFile::Tasks)?
-        .filter_map(task)
-        .collect())
+pub(super) fn tasks(document: &Value) -> Result<Tasks, Problem> {
+    let (tasks, left_out) = reduce_entries(document, PlanningFile::Tasks, task)?;
+    Ok(Tasks { tasks, left_out })
 }
 
 /// The name of an initiative that names itself by its directory only.
@@ -202,10 +247,13 @@ pub(super) fn name_of_directory(last_part: &str) -> String {
     cut(last_part, TEXT_CHARS)
 }
 
-fn entries(
+/// Reduces the entries of `file` with `reduce`, which gives `None` for one without a usable id,
+/// and counts what had to be left out.
+fn reduce_entries<T>(
     document: &Value,
     file: PlanningFile,
-) -> Result<impl Iterator<Item = &Map<String, Value>>, Problem> {
+    reduce: fn(&mut Entry<'_>) -> Option<T>,
+) -> Result<(Vec<T>, Option<LeftOut>), Problem> {
     let entries = document
         .get(file.list())
         .and_then(Value::as_array)
@@ -213,39 +261,117 @@ fn entries(
     if entries.len() > file.max_entries() {
         return Err(Problem::TooMany(file));
     }
-    Ok(entries.iter().filter_map(Value::as_object))
+    let mut left_out = LeftOut::default();
+    let mut kept = Vec::new();
+    for entry in entries {
+        let reduced = entry.as_object().and_then(|fields| {
+            reduce(&mut Entry {
+                fields,
+                unusable: &mut left_out.fields,
+            })
+        });
+        match reduced {
+            Some(reduced) => kept.push(reduced),
+            None => left_out.entries += 1,
+        }
+    }
+    let left_out = (left_out != LeftOut::default()).then_some(left_out);
+    Ok((kept, left_out))
 }
 
-fn phase(fields: &Map<String, Value>) -> Option<Phase> {
+/// An object of a planning file, of which the fields that are there and cannot be used are
+/// counted as they are asked for.
+struct Entry<'a> {
+    fields: &'a Map<String, Value>,
+    unusable: &'a mut usize,
+}
+
+impl<'a> Entry<'a> {
+    /// What `used` makes of the field, `None` also for one that is absent or null.
+    fn take<T>(&mut self, name: &str, used: impl FnOnce(&'a Value) -> Option<T>) -> Option<T> {
+        let value = self.fields.get(name).filter(|value| !value.is_null())?;
+        let taken = used(value);
+        if taken.is_none() {
+            *self.unusable += 1;
+        }
+        taken
+    }
+
+    fn text(&mut self, name: &str, max_chars: usize) -> Option<String> {
+        self.take(name, |value| Some(cut(value.as_str()?, max_chars)))
+    }
+
+    /// The ids in `blockedBy`, at most as many as the file may have entries to be blocked by.
+    fn blocked_by(&mut self, file: PlanningFile) -> Vec<String> {
+        let values = self.take("blockedBy", Value::as_array);
+        let mut ids = Vec::new();
+        for value in values.into_iter().flatten().filter(|value| !value.is_null()) {
+            match id(value) {
+                Some(id) if ids.len() < file.max_entries() => ids.push(id),
+                Some(_) => {}
+                None => *self.unusable += 1,
+            }
+        }
+        ids
+    }
+
+    /// The object in the field `name`, whose own fields count with those of this one.
+    fn object(&mut self, name: &str) -> Option<Entry<'_>> {
+        let fields = self.take(name, Value::as_object)?;
+        Some(Entry {
+            fields,
+            unusable: self.unusable,
+        })
+    }
+}
+
+fn phase(entry: &mut Entry<'_>) -> Option<Phase> {
+    let id = entry.fields.get("id").and_then(id)?;
     Some(Phase {
-        dir: fields.get("dir").and_then(Value::as_str).map(str::to_owned),
+        dir: entry.take("dir", |value| value.as_str().map(str::to_owned)),
         shown: PhaseFields {
-            id: id(fields.get("id")?)?,
-            title: text(fields, "title", TEXT_CHARS),
-            status: text(fields, "status", WORD_CHARS),
-            blocked_by: blocked_by(fields, PlanningFile::Phases),
-            upstream_gate: text(fields, "upstreamGate", WORD_CHARS),
-            branch: text(fields, "branch", TEXT_CHARS),
-            pr_url: fields
-                .get("prUrl")
-                .and_then(Value::as_str)
-                .filter(|address| is_web_address(address))
-                .map(str::to_owned),
+            id,
+            title: entry.text("title", TEXT_CHARS),
+            status: entry.text("status", WORD_CHARS),
+            blocked_by: entry.blocked_by(PlanningFile::Phases),
+            upstream_gate: entry.text("upstreamGate", WORD_CHARS),
+            branch: entry.text("branch", TEXT_CHARS),
+            pr_url: entry.take("prUrl", |value| {
+                let address = value.as_str()?;
+                is_web_address(address).then(|| address.to_owned())
+            }),
+            commit_url: entry.take("commitUrl", |value| {
+                value
+                    .as_str()
+                    .filter(|address| address.len() <= ADDRESS_CHARS)
+                    .and_then(CommitAddress::from_url)
+            }),
         },
     })
 }
 
-fn task(fields: &Map<String, Value>) -> Option<Task> {
-    let review = fields.get("review").and_then(Value::as_object);
+fn task(entry: &mut Entry<'_>) -> Option<Task> {
+    let id = entry.fields.get("id").and_then(id)?;
+    let title = entry.text("title", TEXT_CHARS);
+    let r#type = entry.text("type", WORD_CHARS);
+    let model = entry.text("model", WORD_CHARS);
+    let status = entry.text("status", WORD_CHARS);
+    let blocked_by = entry.blocked_by(PlanningFile::Tasks);
+    let (outcome, decision) = entry.object("review").map_or((None, None), |mut review| {
+        (
+            review.text("outcome", WORD_CHARS),
+            review.text("decision", TEXT_CHARS),
+        )
+    });
     Some(Task {
-        id: id(fields.get("id")?)?,
-        title: text(fields, "title", TEXT_CHARS),
-        r#type: text(fields, "type", WORD_CHARS),
-        model: text(fields, "model", WORD_CHARS),
-        status: text(fields, "status", WORD_CHARS),
-        blocked_by: blocked_by(fields, PlanningFile::Tasks),
-        outcome: review.and_then(|review| text(review, "outcome", WORD_CHARS)),
-        decision: review.and_then(|review| text(review, "decision", TEXT_CHARS)),
+        id,
+        title,
+        r#type,
+        model,
+        status,
+        blocked_by,
+        outcome,
+        decision,
     })
 }
 
@@ -256,23 +382,6 @@ fn id(value: &Value) -> Option<String> {
         Value::Number(number) => Some(number.to_string()),
         _ => None,
     }
-}
-
-/// The ids in `blockedBy`, at most as many as the file may have entries to be blocked by.
-fn blocked_by(fields: &Map<String, Value>, file: PlanningFile) -> Vec<String> {
-    fields
-        .get("blockedBy")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(id)
-        .take(file.max_entries())
-        .collect()
-}
-
-fn text(fields: &Map<String, Value>, name: &str, max_chars: usize) -> Option<String> {
-    let text = fields.get(name)?.as_str()?;
-    Some(cut(text, max_chars))
 }
 
 /// `text` in at most `max_chars` characters, the last one `…` when some were cut off.

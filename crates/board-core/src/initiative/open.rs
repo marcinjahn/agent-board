@@ -10,6 +10,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
+use jiff::Timestamp;
 use rustix::fs::{CWD, Mode, OFlags, openat};
 use rustix::io::Errno;
 
@@ -78,6 +79,14 @@ pub(super) struct Identity {
     inode: u64,
     size: u64,
     modified: (i64, i64),
+}
+
+impl Identity {
+    /// When the file last changed, `None` for a time no timestamp can hold.
+    pub fn modified(&self) -> Option<Timestamp> {
+        let (seconds, nanoseconds) = self.modified;
+        Timestamp::new(seconds, i32::try_from(nanoseconds).ok()?).ok()
+    }
 }
 
 /// An open planning file that is a regular file within its size limit.
