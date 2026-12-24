@@ -9,7 +9,7 @@ Sessions you can leave and rejoin:
   list
   attach <NAME>
   detach <NAME>
-  kill <NAME>... | kill --all
+  kill [--force] <NAME>... | --all
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]

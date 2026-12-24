@@ -488,22 +488,30 @@ impl FakeSessionHost {
             versions: versions.to_vec(),
             role: Role::SessionHost,
         };
-        Self::bind(sandbox, name, Answer::HandshakeOnly(hello))
+        let claim = claim(sandbox, name);
+        Self::bind(sandbox, name, Some(claim), Answer::HandshakeOnly(hello))
+    }
+
+    /// Like [`FakeSessionHost::start`], but takes the control socket of the running session `name`
+    /// from its session host, which keeps the name.
+    pub fn in_place_of(sandbox: &Sandbox, name: &str, versions: &[u16]) -> Self {
+        let hello = Hello {
+            versions: versions.to_vec(),
+            role: Role::SessionHost,
+        };
+        Self::bind(sandbox, name, None, Answer::HandshakeOnly(hello))
     }
 
     /// Like [`FakeSessionHost::start`], for a session host that tells a listing `info` and drops
     /// every other connection before the handshake is done.
     pub fn answering_listings(sandbox: &Sandbox, info: SessionInfo) -> Self {
         let name = info.name.clone();
-        Self::bind(sandbox, &name, Answer::ListingsOnly(info))
+        let claim = claim(sandbox, &name);
+        Self::bind(sandbox, &name, Some(claim), Answer::ListingsOnly(info))
     }
 
-    fn bind(sandbox: &Sandbox, name: &str, answer: Answer) -> Self {
-        let directory = sandbox.socket_directory();
-        directory.ensure().expect("the socket directory");
-        let name: SessionName = name.parse().expect("a valid session name");
-        let claim = directory.claim(&name).expect("the name is free");
-        let socket = directory.socket_path(&name);
+    fn bind(sandbox: &Sandbox, name: &str, claim: Option<NameClaim>, answer: Answer) -> Self {
+        let socket = sandbox.socket_path(name);
         match fs::remove_file(&socket) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 panic!("cannot replace a leftover socket: {error}")
@@ -524,7 +532,7 @@ impl FakeSessionHost {
             .expect("the fake session host starts");
         Self {
             socket,
-            claim: Some(claim),
+            claim,
             stop: Some(stop),
             server: Some(server),
         }
@@ -534,6 +542,13 @@ impl FakeSessionHost {
     pub fn stop(self) {
         drop(self);
     }
+}
+
+fn claim(sandbox: &Sandbox, name: &str) -> NameClaim {
+    let directory = sandbox.socket_directory();
+    directory.ensure().expect("the socket directory");
+    let name: SessionName = name.parse().expect("a valid session name");
+    directory.claim(&name).expect("the name is free")
 }
 
 impl Drop for FakeSessionHost {

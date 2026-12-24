@@ -58,7 +58,7 @@ fn main() -> ExitCode {
         Command::List => finish(session_host::run_list()),
         Command::Attach { name } => finish(session_host::run_attach(&name)),
         Command::Detach { name } => finish(session_host::run_detach(&name)),
-        Command::Kill { names, all } => finish(session_host::run_kill(&names, all)),
+        Command::Kill { names, all, force } => finish(session_host::run_kill(&names, all, force)),
         Command::Cleanup {
             older_than,
             dry_run,

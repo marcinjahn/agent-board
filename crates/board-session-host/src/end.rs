@@ -1,11 +1,15 @@
 //! Ending a controllable session.
 //!
-//! The session's program is ended, never its session host: the session host then removes its
-//! control socket, tells the viewers and restores the terminals, as it does whenever its program
-//! exits.
+//! The ordinary ending ends the session's program, never its session host: the session host then
+//! removes its control socket, tells the viewers and restores the terminals, as it does whenever
+//! its program exits. A session host that cannot be asked, or does not go, is itself ended only by
+//! [`end_session_by_force`].
 
+mod by_force;
 mod cage;
+mod process;
 pub mod program;
+mod session_host;
 
 use std::io;
 use std::time::Duration;
@@ -13,6 +17,7 @@ use std::time::Duration;
 use rustix::process::Signal;
 use tokio::time::Instant;
 
+pub use by_force::{EndedByForce, ForceError, ForceTimings, end_session_by_force};
 pub use cage::Podman;
 use program::Program;
 
@@ -72,6 +77,21 @@ pub enum EndError {
     ContainerNotRemoved { name: SessionName, reason: String },
     #[error("cannot reach session {name}: {reason}")]
     Unreachable { name: SessionName, reason: String },
+}
+
+impl EndError {
+    /// Whether the session host is what stood in the way: it is silent, speaks another version,
+    /// cannot be read or did not go, so that only ending the session host itself ends the session.
+    #[must_use]
+    pub fn needs_force(&self) -> bool {
+        match self {
+            Self::NotAnswering { .. }
+            | Self::NoCommonVersion { .. }
+            | Self::StillThere { .. }
+            | Self::Unreachable { .. } => true,
+            Self::UnknownName { .. } | Self::ContainerNotRemoved { .. } => false,
+        }
+    }
 }
 
 /// Ends session `name` of `dir`. Runs on the caller's Tokio runtime.

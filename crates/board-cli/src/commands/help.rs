@@ -14,7 +14,7 @@ Sessions you can leave and rejoin:
   list
   attach <NAME>
   detach <NAME>
-  kill <NAME>... | kill --all
+  kill [--force] <NAME>... | --all
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
@@ -130,8 +130,8 @@ Good to know:
 pub const KILL_ABOUT: &str =
     "End sessions: their programs are asked to end, and killed if they do not.";
 
-pub const KILL_USAGE: &str = "session-board kill <NAME>...
-       session-board kill --all";
+pub const KILL_USAGE: &str = "session-board kill [--force] <NAME>...
+       session-board kill [--force] --all";
 
 pub const KILL_TEMPLATE: &str = "{about}
 
@@ -146,12 +146,19 @@ has not ended after 10 seconds. For a cage session the container is removed.
 
 The program is not asked about unsaved work. To end one session politely
 instead, attach to it and exit the program: session-board attach <NAME>.
---all ends every running session at once, without asking.{after-help}";
+--all ends every running session at once, without asking.
+
+Use --force when kill says that it could not reach a session or that the
+session has not ended. The way above is tried first. Only when it fails is the
+session-board process that hosts the session ended itself. The program loses
+its terminal then and normally ends with it, but that is not checked, and the
+container of a cage session may keep running.{after-help}";
 
 pub const KILL_AFTER_HELP: &str = "Examples:
   session-board kill api
   session-board kill api web
   session-board kill --all
+  session-board kill --force api
 
 Good to know:
   Run this on the host, not inside a cage.
@@ -169,6 +176,8 @@ pub const SESSION_NAME_HELP: &str = "The session's name, as session-board list s
 pub const KILL_NAMES_HELP: &str = "The sessions' names, as session-board list shows them";
 
 pub const KILL_ALL_HELP: &str = "End every running session";
+
+pub const KILL_FORCE_HELP: &str = "Also end a session that cannot be reached or does not go";
 
 pub const CLEANUP_ABOUT: &str = "Remove what the board keeps for sessions that are gone.";
 

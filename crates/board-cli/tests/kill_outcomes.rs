@@ -178,12 +178,12 @@ fn entries(sandbox: &Sandbox) -> Vec<String> {
     names
 }
 
-/// What `kill` says of a session host that offers `versions`.
+/// What `kill` without `--force` says of a session host that offers `versions`.
 fn cannot_reach(name: &str, versions: &str) -> String {
     format!(
         "session {name} was started by a session-board that speaks protocol version(s) \
          {versions}, and this one speaks [1]; it keeps running, but this session-board cannot \
-         reach it"
+         reach it; 'session-board kill --force {name}' ends it"
     )
 }
 
@@ -263,7 +263,8 @@ fn a_session_whose_socket_never_answers_is_not_ended_and_its_files_are_kept() {
         &output,
         1,
         "",
-        "session-board: kill: nothing answers on the control socket of session silent\n",
+        "session-board: kill: nothing answers on the control socket of session silent; \
+         'session-board kill --force silent' ends it\n",
     );
     assert!(
         waited >= LEAST_WAIT_FOR_A_SILENT_SESSION,
@@ -525,6 +526,125 @@ fn all_ends_the_sessions_it_can_and_names_the_session_host_it_cannot_reach() {
     );
 }
 
+/// What `kill --force` says of a session whose session host it ended.
+fn ended_by_force(name: &str) -> String {
+    format!(
+        "session {name} ended by force; its program lost its terminal and normally ends with it, \
+         but a cage session's container may still run\n"
+    )
+}
+
+/// Checks that `kill` leaves `session` running and names `--force`, and that `kill --force` ends
+/// its session host and removes its files.
+fn assert_only_force_ends(sandbox: &Sandbox, mut session: Launched) {
+    let name = session.name.clone();
+
+    let plain = kill(sandbox, &[&name]);
+
+    assert_eq!(plain.status.code(), Some(1), "{plain:?}");
+    assert!(
+        String::from_utf8_lossy(&plain.stderr)
+            .ends_with(&format!("; 'session-board kill --force {name}' ends it\n")),
+        "{plain:?}"
+    );
+    session.assert_running();
+
+    let forced = kill(sandbox, &["--force", &name]);
+
+    assert_outcome(&forced, 0, &ended_by_force(&name), "");
+    session.assert_ended();
+    assert_eq!(entries(sandbox), Vec::<String>::new());
+    let mut next = launch(sandbox, &name);
+    next.end(sandbox);
+}
+
+#[test]
+fn only_force_ends_a_session_whose_session_host_is_silent() {
+    let sandbox = sandbox();
+    let session = launch(&sandbox, "silent");
+    session.launcher.signal(Signal::STOP);
+
+    assert_only_force_ends(&sandbox, session);
+}
+
+#[test]
+fn only_force_ends_a_session_without_a_common_version() {
+    let sandbox = sandbox();
+    let session = launch(&sandbox, "older");
+    let _fake = FakeSessionHost::in_place_of(&sandbox, "older", &[0]);
+
+    assert_only_force_ends(&sandbox, session);
+}
+
+#[test]
+fn only_force_ends_a_session_that_cannot_be_read() {
+    let sandbox = sandbox();
+    let session = launch(&sandbox, "mute");
+    let _fake = FakeSessionHost::in_place_of(&sandbox, "mute", &[1]);
+
+    assert_only_force_ends(&sandbox, session);
+}
+
+#[test]
+fn force_ends_an_answering_session_as_without_it() {
+    let sandbox = sandbox();
+    let mut session = launch(&sandbox, "steady");
+
+    let output = kill(&sandbox, &["--force", "steady"]);
+
+    assert_outcome(&output, 0, "session steady ended\n", "");
+    session.assert_ended();
+}
+
+#[test]
+fn force_and_all_end_the_silent_session_and_the_answering_one_politely() {
+    let sandbox = sandbox();
+    let elsewhere = self::sandbox();
+    let mut api = launch(&sandbox, "api");
+    let mut silent = launch(&sandbox, "silent");
+    let mut namesake = launch(&elsewhere, "silent");
+    silent.launcher.signal(Signal::STOP);
+
+    let output = kill(&sandbox, &["--force", "--all"]);
+
+    assert_outcome(
+        &output,
+        0,
+        &format!("session api ended\n{}", ended_by_force("silent")),
+        "",
+    );
+    api.assert_ended();
+    silent.assert_ended();
+    assert_eq!(listed_names(&sandbox), Vec::<String>::new());
+    namesake.assert_running();
+    namesake.end(&elsewhere);
+}
+
+#[test]
+fn force_and_all_go_on_after_a_name_that_no_session_host_holds() {
+    let sandbox = sandbox();
+    let mut web = launch(&sandbox, "web");
+    // The test itself holds this name, so a signal to its holder would end the test.
+    let _held_by_the_test = FakeSessionHost::start(&sandbox, "held", &[0]);
+
+    let output = kill(&sandbox, &["--force", "--all"]);
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "session web ended\n"
+    );
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        said.contains(&format!(
+            "no process was signalled: process {}, which holds its name, is no session host",
+            std::process::id()
+        )),
+        "{said}"
+    );
+    web.assert_ended();
+}
+
 #[test]
 fn a_usage_error_ends_nothing() {
     let sandbox = sandbox();
@@ -562,7 +682,7 @@ fn kill_is_refused_inside_a_cage_and_without_a_runtime_directory_and_ends_nothin
     let sandbox = sandbox();
     let mut session = launch(&sandbox, "steady");
 
-    for args in [&["steady"][..], &["--all"]] {
+    for args in [&["steady"][..], &["--all"], &["--force", "steady"]] {
         let in_a_cage = sandbox
             .command(std::iter::once("kill").chain(args.iter().copied()))
             .env("AGENT_CAGE", "1")

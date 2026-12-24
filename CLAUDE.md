@@ -506,8 +506,12 @@ package, no `npm install`); CI runs it in the `page` job.
   real `podman` and `gh` may be. A test that needs `podman` replaces the stand-in with
   `Sandbox::stand_in`.
 - The `kill` tests are in `crates/board-cli/tests/kill.rs`, `kill_outcomes.rs` and `kill_cage.rs`.
-  Tests shorten the grace period only by calling `end_session` with short `EndTimings`; there is no
-  setting, option or environment variable for the timings, so the command runs with the real ones.
+  Tests shorten the waits only by calling `end_session` with short `EndTimings`, or
+  `end_session_by_force` with short `ForceTimings` too; there is no setting, option or environment
+  variable for the timings, so the command runs with the real ones.
+- `kill --force` signals a session host. Which process it may signal is decided in
+  `crates/board-session-host/src/end/session_host.rs` alone, and its tests signal only processes
+  they started, in a temporary runtime directory.
 - The tests of the endpoint that ends a session (`POST /api/sessions/<sid>/ending`) are in
   `crates/board-server/tests/session_ending.rs` (in process) and
   `crates/board-cli/tests/end_session.rs` (real session hosts). The board server of a `LinkedWorld`

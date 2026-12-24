@@ -16,6 +16,7 @@ mod files;
 mod naming;
 
 pub use board_core::config::RUNTIME_DIR_VARIABLE;
+pub(crate) use claim::CLAIM_PATIENCE;
 pub use claim::{ClaimError, NameClaim};
 pub use files::{HostFile, HostFileKind};
 pub use naming::SessionNaming;

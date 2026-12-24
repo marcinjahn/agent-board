@@ -256,15 +256,15 @@ fn a_mistake_in_a_launcher_command_names_the_command_its_usage_and_its_help() {
         (
             &["kill"],
             "session-board: kill: the following required arguments were not provided: <NAME>...\n\
-             Usage: session-board kill <NAME>...\n       \
-             session-board kill --all\n\
+             Usage: session-board kill [--force] <NAME>...\n       \
+             session-board kill [--force] --all\n\
              see 'session-board kill --help'\n",
         ),
         (
             &["kill", "--all", "api"],
             "session-board: kill: the argument '--all' cannot be used with '[NAME]...'\n\
-             Usage: session-board kill <NAME>...\n       \
-             session-board kill --all\n\
+             Usage: session-board kill [--force] <NAME>...\n       \
+             session-board kill [--force] --all\n\
              see 'session-board kill --help'\n",
         ),
         (

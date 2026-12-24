@@ -39,6 +39,9 @@ use session::{Ending, Identity, Parts, Session, Signals};
 pub use guard::run_terminal_guard;
 pub use sizing::{OwnerReason, takes_size};
 
+/// The `session-board` command whose process is a session host.
+pub const LAUNCH_COMMAND: &str = "launch";
+
 /// Requests from connections waiting for the session's event loop.
 const QUEUED_REQUESTS: usize = 64;
 

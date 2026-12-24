@@ -216,6 +216,8 @@ pub enum Command {
         names: Vec<String>,
         #[arg(long, help = help::KILL_ALL_HELP)]
         all: bool,
+        #[arg(long, help = help::KILL_FORCE_HELP)]
+        force: bool,
     },
     #[command(
         about = help::CLEANUP_ABOUT,
@@ -654,6 +656,8 @@ fn non_empty(value: Option<String>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use board_session_host::host;
+
     use super::*;
 
     fn parse_line_or_help(words: &[&str]) -> Result<Parsed, Failure> {
@@ -719,7 +723,7 @@ Sessions you can leave and rejoin:
   list
   attach <NAME>
   detach <NAME>
-  kill <NAME>... | kill --all
+  kill [--force] <NAME>... | --all
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
@@ -1472,16 +1476,47 @@ The board:
             parse_line(&["kill", "api", "web"]).expect("a command"),
             Command::Kill {
                 names: extra(&["api", "web"]),
-                all: false
+                all: false,
+                force: false
             }
         );
         assert_eq!(
             parse_line(&["kill", "--all"]).expect("a command"),
             Command::Kill {
                 names: vec![],
-                all: true
+                all: true,
+                force: false
             }
         );
+    }
+
+    #[test]
+    fn kill_takes_force_with_names_and_with_all() {
+        assert_eq!(
+            parse_line(&["kill", "--force", "api"]).expect("a command"),
+            Command::Kill {
+                names: extra(&["api"]),
+                all: false,
+                force: true
+            }
+        );
+        assert_eq!(
+            parse_line(&["kill", "--force", "--all"]).expect("a command"),
+            Command::Kill {
+                names: vec![],
+                all: true,
+                force: true
+            }
+        );
+        assert!(launcher_error(&["--force"], "kill").contains("required arguments"));
+    }
+
+    #[test]
+    fn the_command_that_marks_a_session_host_is_launch() {
+        assert!(matches!(
+            parse_line(&[host::LAUNCH_COMMAND]).expect("a command"),
+            Command::Launch { .. }
+        ));
     }
 
     #[test]
@@ -1489,8 +1524,8 @@ The board:
         assert_eq!(
             launcher_error(&[], "kill"),
             "kill: the following required arguments were not provided: <NAME>...\n\
-             Usage: session-board kill <NAME>...\n       \
-             session-board kill --all\n\
+             Usage: session-board kill [--force] <NAME>...\n       \
+             session-board kill [--force] --all\n\
              see 'session-board kill --help'"
         );
         assert!(

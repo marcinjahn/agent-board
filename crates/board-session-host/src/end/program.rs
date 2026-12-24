@@ -1,16 +1,16 @@
 //! Signalling the program of a session while it is still its session host's child.
 
 use std::io;
-use std::os::fd::OwnedFd;
 
 use board_core::procfs;
-use rustix::io::Errno;
-use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use rustix::process::Signal;
+
+use super::process::Process;
 
 /// The program of a session, held open so that its process id cannot be reused under us.
 #[derive(Debug)]
 pub struct Program {
-    pidfd: OwnedFd,
+    process: Process,
 }
 
 impl Program {
@@ -21,19 +21,11 @@ impl Program {
     ///
     /// Any failure to open the process other than its being gone.
     pub fn of_session_host(pid: u32, session_host_pid: u32) -> io::Result<Option<Self>> {
-        let Some(target) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+        let Some(process) = Process::open(pid)? else {
             return Ok(None);
         };
-        let pidfd = match pidfd_open(target, PidfdFlags::empty()) {
-            Ok(pidfd) => pidfd,
-            Err(Errno::SRCH) => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        // The parent is read only after the process is open, so that the check and the later
-        // signal concern the same process: if it had gone and its pid was reused, the check may
-        // see the new process, but a signal sent through the pidfd then reaches nothing.
         let is_child = procfs::parent(pid) == Some(session_host_pid);
-        Ok(is_child.then_some(Self { pidfd }))
+        Ok(is_child.then_some(Self { process }))
     }
 
     /// Sends `signal`; `Ok(false)` when the program has gone meanwhile.
@@ -42,11 +34,7 @@ impl Program {
     ///
     /// Any failure to signal the process other than its being gone.
     pub fn signal(&self, signal: Signal) -> io::Result<bool> {
-        match pidfd_send_signal(&self.pidfd, signal) {
-            Ok(()) => Ok(true),
-            Err(Errno::SRCH) => Ok(false),
-            Err(error) => Err(error.into()),
-        }
+        self.process.signal(signal)
     }
 }
 
@@ -55,6 +43,8 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use std::os::unix::process::ExitStatusExt;
     use std::process::{Child, Command, Stdio};
+
+    use rustix::process::Pid;
 
     use super::*;
 

@@ -14,7 +14,7 @@ use super::{HostFile, HostFileKind, SessionName, SocketDirectory};
 
 const LOCK_MODE: u32 = 0o600;
 /// How long a claim waits for a lock somebody else holds; a leftover cleanup holds it only briefly.
-const CLAIM_PATIENCE: Duration = Duration::from_millis(200);
+pub(crate) const CLAIM_PATIENCE: Duration = Duration::from_millis(200);
 const LOCK_POLL: Duration = Duration::from_millis(10);
 /// How often a claim starts over because the lock file was replaced under it.
 const ATTEMPTS: usize = 5;
@@ -116,6 +116,12 @@ impl SocketDirectory {
         is_locked(&self.lock_path(name), || {})
     }
 
+    /// Opens the lock file of `name` to look at it, as [`Self::is_claimed`] does; `None` when there
+    /// is none.
+    pub(crate) fn open_lock_file(&self, name: &SessionName) -> io::Result<Option<File>> {
+        open_existing(&self.lock_path(name))
+    }
+
     /// Removes what a gone session host left under `name`: those of its [`Self::files`] that
     /// `wanted` picks, looked at while the name is claimed. Returns the files removed, or `None`
     /// when the name is held, which leaves everything as it is. A lock file made for this claim
@@ -171,16 +177,24 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Opens the lock file at `path` to look at it, without creating it or following a symlink; `None`
+/// when there is none.
+fn open_existing(path: &Path) -> io::Result<Option<File>> {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    match rustix::fs::open(path, flags, Mode::empty()) {
+        Ok(file) => Ok(Some(File::from(file))),
+        Err(Errno::NOENT) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Tells whether somebody holds the lock of the file at `path`, without creating it. It starts over,
 /// as [`lock`] does, when the file was replaced under it. `after_open` runs between opening and
 /// probing.
 fn is_locked(path: &Path, mut after_open: impl FnMut()) -> io::Result<bool> {
     for _ in 0..ATTEMPTS {
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        let file = match rustix::fs::open(path, flags, Mode::empty()) {
-            Ok(file) => File::from(file),
-            Err(Errno::NOENT) => return Ok(false),
-            Err(error) => return Err(error.into()),
+        let Some(file) = open_existing(path)? else {
+            return Ok(false);
         };
         after_open();
         match flock(&file, FlockOperation::NonBlockingLockShared) {

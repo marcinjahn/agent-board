@@ -708,8 +708,8 @@ session-board launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]
 session-board list
 session-board attach <NAME>
 session-board detach <NAME>
-session-board kill <NAME>...
-session-board kill --all
+session-board kill [--force] <NAME>...
+session-board kill [--force] --all
 ```
 
 ```sh
@@ -1100,6 +1100,7 @@ closed. The session carries on and can be joined again. It ends when its program
 session-board kill api
 session-board kill api web
 session-board kill --all
+session-board kill --force api
 ```
 
 Each session named ends for every terminal and viewer showing it, the one it was launched from
@@ -1118,6 +1119,16 @@ and nothing is ended.
 The program is not asked about unsaved work. To end a session politely instead, attach to it and
 exit the program. `kill` also works on sessions started before it existed, and it needs neither the
 board server nor a terminal.
+
+A session whose session host is silent, speaks another protocol version, cannot be read or does not
+go is not ended, and the error names `session-board kill --force <name>`, which ends it. `--force`
+first tries the ordinary way, so a session that answers ends exactly as without it. Only when that
+fails for one of those reasons does it end the session host itself: SIGTERM and SIGCONT, and SIGKILL
+if it still holds the session's name after 5 seconds. The program loses its terminal then and
+normally ends with it, but `kill` does not check that, and the container of a cage session may keep
+running. The only process it ever signals is the `session-board launch` that holds the session's
+name in this runtime directory; if that name is held by anything else, it signals nothing and says
+what it found.
 
 The Control view of the board page can end a controllable session the same way (see [The Control
 view](#the-control-view)).

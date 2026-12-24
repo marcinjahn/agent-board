@@ -9,6 +9,7 @@ mod program;
 use std::collections::HashSet;
 use std::env;
 use std::ffi::OsString;
+use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -18,7 +19,9 @@ use board_core::procfs;
 use board_session_host::attach::{self, AttachOptions};
 use board_session_host::client::{self, ClientError};
 use board_session_host::detach;
-use board_session_host::end::{self, EndError, EndTimings, Ended, Podman};
+use board_session_host::end::{
+    self, EndError, EndTimings, Ended, EndedByForce, ForceError, ForceTimings, Podman,
+};
 use board_session_host::error_file::{self, ErrorReport};
 use board_session_host::host::{self, LaunchOptions};
 use board_session_host::list::{self, ListError, Listed, ListedState};
@@ -232,20 +235,22 @@ pub fn run_detach(name: &str) -> Result<ExitCode, Failure> {
 
 /// Ends the sessions called `names`, or with `all` every session whose control socket is there now,
 /// all at the same time, and says how each fared once every one has. The status is 0 when every
-/// session ended.
+/// session ended. With `force`, a session that cannot be ended in the ordinary way because of its
+/// session host has that ended instead.
 ///
 /// # Errors
 ///
 /// Fails inside a cage, without a runtime directory, when the directory of the control sockets
 /// cannot be read, when a session cannot be ended or a name is not valid (after the others have
 /// been dealt with, having said so), and when the result cannot be written.
-pub fn run_kill(names: &[String], all: bool) -> Result<ExitCode, Failure> {
+pub fn run_kill(names: &[String], all: bool, force: bool) -> Result<ExitCode, Failure> {
     refuse_in_cage("kill", CAGE_CANNOT_REACH_SESSIONS)?;
     let socket_dir = socket_directory("kill")?;
     let podman = Podman::find(env::var_os("PATH").as_deref());
     let killer = Killer {
         dir: &socket_dir,
         timings: EndTimings::default(),
+        force: force.then(ForceTimings::default),
         podman: podman.as_ref(),
     };
 
@@ -286,19 +291,58 @@ pub fn run_kill(names: &[String], all: bool) -> Result<ExitCode, Failure> {
 }
 
 /// How one session asked to end fared: its name and how it ended, or what went wrong.
-type Outcome = Result<(SessionName, Ended), String>;
+type Outcome = Result<(SessionName, EndedByForce), String>;
+
+/// A session that was not ended.
+struct NotEnded {
+    name: SessionName,
+    error: ForceError,
+}
+
+impl NotEnded {
+    fn was_not_there(&self) -> bool {
+        matches!(self.error, ForceError::Ending(EndError::UnknownName { .. }))
+    }
+}
+
+impl fmt::Display for NotEnded {
+    /// The error, and where only `--force` would have helped, that it does.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { name, error } = self;
+        write!(formatter, "{error}")?;
+        match error {
+            ForceError::Ending(ending) if ending.needs_force() => {
+                write!(formatter, "; 'session-board kill --force {name}' ends it")
+            }
+            _ => Ok(()),
+        }
+    }
+}
 
 /// Ends sessions of one control socket directory.
 struct Killer<'a> {
     dir: &'a SocketDirectory,
     timings: EndTimings,
+    /// Set when a session host that stands in the way may be ended itself.
+    force: Option<ForceTimings>,
     podman: Option<&'a Podman>,
 }
 
 impl Killer<'_> {
-    async fn end(&self, name: SessionName) -> Result<(SessionName, Ended), EndError> {
-        let ended = end::end_session(self.dir, &name, self.timings, self.podman).await?;
-        Ok((name, ended))
+    async fn end(&self, name: SessionName) -> Result<(SessionName, EndedByForce), NotEnded> {
+        let ended = match self.force {
+            Some(force) => {
+                end::end_session_by_force(self.dir, &name, self.timings, force, self.podman).await
+            }
+            None => end::end_session(self.dir, &name, self.timings, self.podman)
+                .await
+                .map(EndedByForce::Ordinarily)
+                .map_err(ForceError::from),
+        };
+        match ended {
+            Ok(ended) => Ok((name, ended)),
+            Err(error) => Err(NotEnded { name, error }),
+        }
     }
 
     /// Ends the sessions of `names`, each once, and returns the outcomes in the order of the
@@ -311,7 +355,7 @@ impl Killer<'_> {
                 .filter(|name| seen.insert(name.as_str()))
                 .map(|name| async move {
                     match name.parse() {
-                        Ok(name) => self.end(name).await.map_err(|error| error.to_string()),
+                        Ok(name) => self.end(name).await.map_err(|failed| failed.to_string()),
                         Err(error) => Err(error.to_string()),
                     }
                 });
@@ -324,8 +368,8 @@ impl Killer<'_> {
         join_all(sessions.into_iter().map(|name| self.end(name)))
             .await
             .into_iter()
-            .filter(|result| !matches!(result, Err(EndError::UnknownName { .. })))
-            .map(|result| result.map_err(|error| error.to_string()))
+            .filter(|result| !result.as_ref().is_err_and(NotEnded::was_not_there))
+            .map(|result| result.map_err(|failed| failed.to_string()))
             .collect()
     }
 }
@@ -390,12 +434,18 @@ fn detached(name: &SessionName, desktop_viewers: u32) -> String {
 
 /// What `kill` says once session `name` has ended the way `how` says, where `grace` is how long
 /// the program was given to end by itself.
-fn killed(name: &SessionName, how: Ended, grace: Duration) -> String {
+fn killed(name: &SessionName, how: EndedByForce, grace: Duration) -> String {
     match how {
-        Ended::Politely | Ended::AlreadyEnding => format!("session {name} ended"),
-        Ended::ByForce => format!(
+        EndedByForce::Ordinarily(Ended::Politely | Ended::AlreadyEnding) => {
+            format!("session {name} ended")
+        }
+        EndedByForce::Ordinarily(Ended::ByForce) => format!(
             "session {name} ended; it was killed after {} seconds",
             grace.as_secs()
+        ),
+        EndedByForce::SessionHostEnded => format!(
+            "session {name} ended by force; its program lost its terminal and normally ends with \
+             it, but a cage session's container may still run"
         ),
     }
 }
@@ -641,7 +691,11 @@ odd    -      -       -                     cannot be read: it closed without de
         let grace = Duration::from_secs(10);
 
         for how in [Ended::Politely, Ended::AlreadyEnding] {
-            assert_eq!(killed(&work, how, grace), "session work ended", "{how:?}");
+            assert_eq!(
+                killed(&work, EndedByForce::Ordinarily(how), grace),
+                "session work ended",
+                "{how:?}"
+            );
         }
     }
 
@@ -650,12 +704,63 @@ odd    -      -       -                     cannot be read: it closed without de
         let work = name("work");
 
         assert_eq!(
-            killed(&work, Ended::ByForce, Duration::from_secs(10)),
+            killed(
+                &work,
+                EndedByForce::Ordinarily(Ended::ByForce),
+                Duration::from_secs(10)
+            ),
             "session work ended; it was killed after 10 seconds"
         );
         assert_eq!(
-            killed(&work, Ended::ByForce, Duration::from_millis(2500)),
+            killed(
+                &work,
+                EndedByForce::Ordinarily(Ended::ByForce),
+                Duration::from_millis(2500)
+            ),
             "session work ended; it was killed after 2 seconds"
+        );
+    }
+
+    #[test]
+    fn a_session_whose_session_host_was_ended_says_what_nobody_checked() {
+        assert_eq!(
+            killed(
+                &name("work"),
+                EndedByForce::SessionHostEnded,
+                Duration::from_secs(10)
+            ),
+            "session work ended by force; its program lost its terminal and normally ends with \
+             it, but a cage session's container may still run"
+        );
+    }
+
+    #[test]
+    fn only_an_ordinary_ending_that_needs_force_names_it() {
+        let work = name("work");
+        let said = |error: ForceError| {
+            NotEnded {
+                name: work.clone(),
+                error,
+            }
+            .to_string()
+        };
+
+        assert_eq!(
+            said(EndError::StillThere { name: work.clone() }.into()),
+            "session work has not ended: its control socket is still there; \
+             'session-board kill --force work' ends it"
+        );
+        assert_eq!(
+            said(EndError::UnknownName { name: work.clone() }.into()),
+            "there is no session named work"
+        );
+        assert_eq!(
+            said(ForceError::NotSignalled {
+                ending: EndError::NotAnswering { name: work.clone() },
+                found: "no process holds its name".to_owned(),
+            }),
+            "nothing answers on the control socket of session work; no process was signalled: \
+             no process holds its name"
         );
     }
 
