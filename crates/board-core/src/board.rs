@@ -247,6 +247,12 @@ impl<F: Borrow<Fields>> User<F> {
         self.fields().is_set(field)
     }
 
+    /// Whether an agent the user gave the task to handed it back for them.
+    #[must_use]
+    pub fn is_by_agent(&self) -> bool {
+        self.fields().str_field("by") == Some("agent")
+    }
+
     /// When the user handed the input back, as the board stores it.
     #[must_use]
     pub fn at(&self) -> Option<&str> {

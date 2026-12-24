@@ -451,6 +451,63 @@ async fn an_open_item_that_names_the_phase_is_told_until_it_is_answered() {
 }
 
 #[tokio::test]
+async fn a_step_the_user_did_is_told_until_the_session_records_it() {
+    let desk = Desk::new(&["s"]);
+    let directory = desk.initiative("walk");
+    write_json(
+        &directory.join("two/TASKS.json"),
+        &json!({"tasks": [
+            {"id": 1, "title": "Done", "status": "completed"},
+            {"id": 2, "title": "Press the button", "type": "user", "status": "pending"},
+        ]}),
+    );
+    desk.name("s", &directory).await;
+    let item = json!({"kind": "action", "title": "Press it", "phase": "2", "task": "2"});
+    let written = desk.board.patch("/api/sessions/s/items/press", &item).await;
+    assert_eq!(written.status, StatusCode::OK);
+
+    let (asked, plan) = desk.told("s").await;
+    let says = json!({"text": "waits for you: Press the button", "mark": "waiting"});
+    assert_eq!(asked["current"]["says"], says);
+    assert_eq!(plan["phases"][1]["says"], says);
+    assert_eq!(
+        plan["phases"][1]["tasks"][1]["says"],
+        json!({"text": "waits for you", "mark": "waiting"})
+    );
+
+    let ticked = desk
+        .board
+        .post("/api/sessions/s/items/press/user", &json!({"done": true}))
+        .await;
+    assert_eq!(ticked.status, StatusCode::OK);
+    let (handed_back, plan) = desk.told("s").await;
+    let phase_says = "you did Task 2, but the session has not recorded it";
+    let says = json!({"text": phase_says, "mark": "waiting"});
+    assert_eq!(handed_back["current"]["says"], says);
+    assert_eq!(plan["phases"][1]["says"], says);
+    assert_eq!(
+        plan["phases"][1]["tasks"][1]["says"],
+        json!({"text": "done by you, not recorded", "mark": "waiting"})
+    );
+    assert_ne!(handed_back["stamp"], asked["stamp"]);
+
+    let closed = desk
+        .board
+        .patch("/api/sessions/s/items/press", &json!({"status": "done"}))
+        .await;
+    assert_eq!(closed.status, StatusCode::OK);
+    let (unrecorded, plan) = desk.told("s").await;
+    let says = json!({"text": phase_says, "mark": "warn"});
+    assert_eq!(unrecorded["current"]["says"], says);
+    assert_eq!(plan["phases"][1]["says"], says);
+    assert_eq!(
+        plan["phases"][1]["tasks"][1]["says"],
+        json!({"text": "done by you, not recorded", "mark": "warn"})
+    );
+    assert_ne!(unrecorded["stamp"], handed_back["stamp"]);
+}
+
+#[tokio::test]
 async fn a_malformed_item_does_not_keep_the_plan_from_being_told() {
     let desk = Desk::new(&["s"]);
     desk.name("s", &desk.initiative("walk")).await;
