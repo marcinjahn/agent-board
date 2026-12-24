@@ -1390,9 +1390,30 @@ there is answered with "a session that has not registered yet takes no images".
   becomes a JPEG, so an animated GIF loses its animation. What the browser cannot read, such as an
   SVG, is refused.
 
-**The page waits for the label.** It looks for a prompt before it hands over an image ("The session
-shows no prompt that can take an image."), pastes the path, and waits up to 10 seconds for Claude Code
-to show `[Image #N]`. The next image, or the message, follows half a second after the label. An image
+**The page looks for the prompt first.** Before each image it looks for the session's prompt on its
+own terminal's screen, once before it hands the image to the board and once before it pastes the path.
+Each look lasts up to 10 seconds and goes on as soon as the prompt shows, for example after you close
+a menu. Until the first image is pasted, a lost connection, a resize or a screen sent anew only makes
+the page read on, within the same 10 seconds. It says one of these:
+
+- "Looking for the session's prompt…": a look has taken more than a second. Wait, or close what is
+  open in the terminal.
+- "The session shows no prompt that can take an image: a menu, a question or its transcript is in
+  front of it, or the prompt's last line is empty. Close what is open in the terminal, then send
+  again. Nothing was sent; your message and images are kept." The screen held still and showed no
+  usable prompt.
+- "The session's screen kept changing for 10 seconds, so the board could not find its prompt. Send
+  again when it is calm. Nothing was sent; your message and images are kept." The screen never held
+  still, or the terminal was still drawing or settling its size.
+- "The terminal is not connected to the session. Send again when it shows the session. Nothing was
+  sent; your message and images are kept."
+- "the session's program takes no paste at the moment": the program has bracketed paste off. The page
+  says so at once; send again when the session is back at its prompt.
+
+"Send" after such a stop looks again from the start.
+
+**The page waits for the label.** It pastes the path and waits up to 10 seconds for Claude Code to
+show `[Image #N]`. The next image, or the message, follows half a second after the label. An image
 leaves the message box once its label has shown. If no label comes, the page stops: nothing more is
 sent, the message stays in the box, the images not taken stay as pending images, and a line over the
 terminal's lower edge says so ("The session did not take the image.", or "The message was not sent."
@@ -1401,6 +1422,26 @@ board's reason. If the prompt changes within that half second, nothing more is s
 image's label showed, then the prompt changed."). A label that shows late, before anything else was
 written to the terminal, still counts: "The session took the image after all." The line about a stop
 stays until you close it, or until your next paste, drop, choice of files or "Send".
+
+**A subagent's view.** While Claude Code shows the view of a running or finished subagent, an image,
+and the text sent with it, go to that subagent, as what you type there does. The subagent does not get
+the picture: it gets the path of the image's file and must read the file itself, and whether it can
+depends on its tools. After such an image the page says "The image went to the subagent whose view is
+open. It gets the file's path, not the picture, and must read the file itself."
+
+This works also while the cursor is still in the list of agents below the prompt, as right after you
+open a view. An image sent without text is then put into the prompt but not sent, because Enter would
+act on the list: "The images are in the prompt, but the cursor is in the list of agents below it,
+where Enter would not send them. Press Escape in the terminal, then Enter." Press Escape only once:
+with the cursor in the prompt, Claude Code offers Escape to stop the subagent. The main view does the
+same while its list has the focus. To go back to the main session, choose `main` in the list and press
+Enter.
+
+**A message without an image is sent without a look,** into whatever the terminal shows, so with a
+subagent's view open it goes to that subagent. So does an answer you give on the board, which the
+board server types (see [Answers from the
+page](#answers-from-the-page)): the main session never gets it, and the item stays open as
+"Sent, not confirmed." Go back to the main session, then use "Send again".
 
 **Ctrl+V** in the terminal of a session that takes images is now the browser's paste. A clipboard with
 text pastes its text; one with an image and no text pastes the image. With a clipboard that gives the
@@ -1416,9 +1457,15 @@ Known limits:
 - Typing in the terminal between the paste and its label can hide the label from the page.
 - Enter in the terminal before the label shows loses the image.
 - A prompt whose last line is empty takes no image.
-- A prompt taller than the screen, and other colour themes, have not been measured.
-- Resizing during the wait (the window, the divider, a phone's keyboard) ends it, as does a lost
-  connection.
+- A prompt taller than the screen, and other colour themes, have not been measured. While the list of
+  agents has the focus, a prompt whose upper line has scrolled off the screen takes no image.
+- While the list of agents has the focus, only the `Message @<name>…` hint counts as an empty prompt;
+  with another hint in the prompt, the page may not see the label.
+- Subagent views were measured with one subagent. With more than one, or a list of agents cut short,
+  an image is refused while the list has the focus; with the cursor in the prompt it is taken as
+  usual, without the sentence about the subagent. The fullscreen renderer has not been measured.
+- Resizing (the window, the divider, a phone's keyboard) or a lost connection ends the wait for a
+  label, and after the first image is pasted it ends the whole run.
 - A path that arrives as plain text is not attached. The model may then read the file without asking
   (auto mode), ask first (manual mode) or be refused (a cage in dont-ask mode).
 - Files dropped anywhere but on the terminal or the message box are the browser's, which may open the

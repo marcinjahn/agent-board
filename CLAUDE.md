@@ -281,11 +281,14 @@ package, no `npm install`); CI runs it in the `page` job.
   sends it at `/image-attach.js` with `no-store` through `fixed_page`, like `session-starting.js`.
   - Whether Claude Code took an image is read from the screen (`readPrompt`, `labelShown`,
     `labelHolds`), by a rule measured on real Claude Code 2.1.355, which a new release can break.
+    The agent list below the prompt and a subagent's view were measured on 2.1.358, with one
+    subagent; a reading says of them `inList` (the list has the focus) and `inView`.
     The cases of `tests/page/fixtures/prompt-screens.json` marked `recorded` come from real
     sessions. A new case is written there by hand: only the screens it compares (`cols`, `cursor`,
     `rows` of one-cell characters, and `shaded`, the rows with a background of their own), from a
-    throwaway session, with private text replaced. Never commit the recording itself. The test "the
-    fixtures hold every case" counts the cases.
+    throwaway session, with private text replaced. Never commit the recording itself. A single
+    screen with its expected reading goes into `prompts`. The test "the fixtures hold every case"
+    counts the cases of each array.
   - Whatever else the page writes that can change a session's prompt goes through `sendInput` in
     `board.html`, which tells the line, so that a label showing later is not taken for its image's.
     A change of size ends the wait for a label, so while a line runs the page must not change the
