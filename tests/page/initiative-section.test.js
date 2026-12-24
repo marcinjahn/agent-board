@@ -323,6 +323,52 @@ test("each mark has its sign, and its text is the one given", () => {
   assert.strictEqual(facts(warned)[0], "warn ! CI failed");
 });
 
+test("a step the user did that is not recorded, on the phase's row and the line", () => {
+  const text = "you did Task 13, but the session has not recorded it";
+  const expected = [
+    ["warn", `warn ! ${text}`, "warn"],
+    ["waiting", `warn ‖ ${text}`, null],
+  ];
+  for (const [mark, chip, tone] of expected) {
+    const step = phase("45", "in_progress", { says: says(text, mark) });
+    assert.strictEqual(facts(step)[0], chip);
+
+    const current = { ...summary().current, says: says(text, mark) };
+    const line = `Phase 45: The Initiative Section, 5 of 12 tasks, ${text}`;
+    assert.deepStrictEqual(lineOf(summary({ current })).current, {
+      text: line,
+      tone,
+      changed: null,
+    });
+    assert.deepStrictEqual(notes({ current }), [
+      { text: line, tone, since: null },
+    ]);
+  }
+});
+
+test("a step the user did that is not recorded, on the task's row", () => {
+  const signs = { warn: "!", waiting: "‖" };
+  for (const text of [
+    "done by you, not recorded",
+    "answered by you, not recorded",
+  ]) {
+    for (const [mark, sign] of Object.entries(signs)) {
+      const tasks = [
+        task("13", "pending", {
+          type: "user",
+          model: null,
+          says: says(text, mark),
+        }),
+      ];
+      const drawn = rows(plan(phase("1", "in_progress", { tasks })), {}, [])[1];
+      assert.deepStrictEqual(said(view.draw(drawn, tools)), [
+        `warn ${sign} ${text}`,
+        "user",
+      ]);
+    }
+  }
+});
+
 test("a step without a sentence shows its status as written", () => {
   const expected = [
     ["completed", "other • completed"],
@@ -494,6 +540,20 @@ test("a phase row shows its pull request, else its branch", () => {
   const [branched] = draw({ prUrl: null }, [item]);
   assert.strictEqual(branched.pr, null);
   assert.strictEqual(branched.branch, "topic");
+});
+
+test("the task an item names changes no row", () => {
+  const value = plan(
+    phase("1", "in_progress", { prUrl: URL, tasks: [task("13")] }),
+  );
+  const items = [
+    { id: "a", kind: "pr", url: URL, prState: "open", checks: "passing" },
+    { id: "b", kind: "todo", status: "done" },
+  ];
+  const naming = items.map((item) => ({ ...item, task: "13" }));
+  const drawn = rows(value, {}, naming);
+  assert.strictEqual(drawn[0].pr.prState, "open");
+  assert.deepStrictEqual(drawn, rows(value, {}, items));
 });
 
 test("a plan of one phase, and one that has not arrived or is empty", () => {
