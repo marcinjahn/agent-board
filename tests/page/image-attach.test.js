@@ -34,6 +34,7 @@ const screens = require(
 function bufferOf(screen) {
   return {
     baseY: 0,
+    length: screen.rows.length,
     cursorX: screen.cursor[0],
     cursorY: screen.cursor[1],
     getLine: function (y) {
@@ -96,6 +97,89 @@ for (const screen of screens.secondLook) {
   });
 }
 
+for (const screen of screens.prompts) {
+  test("prompt: " + screen.name, function () {
+    const { text, blank, inList, inView } = read(screen.screen);
+    assert.deepStrictEqual({ text, blank, inList, inView }, screen.expect);
+  });
+}
+
+/* A subagent's view with the focus on the subagent's row of the agent list, or the same screen with
+   other parts. */
+function listScreen(parts) {
+  const { above, prompt, below, list } = {
+    above: ["● done", "", "──────── wait calmly ─"],
+    prompt: ["❯ look"],
+    below: ["────────", "  ↑/↓ to select", ""],
+    list: ["  ◯ main ", "❯ ● waiter  wait calmly"],
+    ...parts,
+  };
+  const rows = [...above, ...prompt, ...below, ...list];
+  return { cols: 80, cursor: [0, rows.length - 1], rows: rows, shaded: [] };
+}
+
+test("the prompt above a focused agent list is read whole", function () {
+  assert.deepStrictEqual(read(listScreen({ prompt: ["❯ look at", "", "  this [Image #1]"] })), {
+    text: "❯lookatthis[Image#1]",
+    blank: false,
+    plain: true,
+    underEcho: false,
+    inList: true,
+    inView: true,
+  });
+});
+
+for (const [name, parts] of [
+  ["without main first", { list: ["  ◯ helper", "❯ ● waiter"] }],
+  ["with two subagents", { list: ["  ◯ main", "  ◯ helper", "❯ ● waiter"] }],
+  ["with two marks of the focus", { list: ["❯ ◯ main", "❯ ● waiter"] }],
+  ["without a blank row above it", { below: ["────────", "  ↑/↓ to select"] }],
+  ["under a prompt with no upper rule", { above: ["● done", "", ""] }],
+]) {
+  test("no prompt is read above an agent list " + name, function () {
+    const reading = read(listScreen(parts));
+    assert.strictEqual(reading.blank, true);
+    assert.strictEqual(reading.inList, false);
+    assert.strictEqual(reading.inView, false);
+  });
+}
+
+test("with the cursor off the focused row of the agent list there is no prompt", function () {
+  const screen = listScreen();
+  screen.cursor = [0, screen.rows.length - 2];
+  const reading = read(screen);
+  assert.strictEqual(reading.blank, true);
+  assert.strictEqual(reading.inList, false);
+});
+
+test("the placeholder of a subagent's prompt is no text, unless more follows it", function () {
+  assert.strictEqual(read(listScreen({ prompt: ["❯ Message @waiter…"] })).text, "❯");
+  assert.strictEqual(
+    read(listScreen({ prompt: ["❯ Message @waiter… now"] })).text,
+    "❯Message@waiter…now",
+  );
+});
+
+test("a label shows when the focus moves from the agent list to the prompt", function () {
+  const before = read(listScreen());
+  const screen = listScreen({
+    prompt: ["❯ look [Image #1] "],
+    list: ["  ◯ main ", "  ● waiter  wait calmly"],
+  });
+  screen.cursor = [17, 3];
+  const now = read(screen);
+  assert.strictEqual(before.inList, true);
+  assert.strictEqual(now.inList, false);
+  assert.strictEqual(labelShown(before, now), true);
+});
+
+test("the agent list is found below the scrollback", async function () {
+  const rows = listScreen().rows.join("\r\n");
+  const reading = await readTerminal("line\r\n".repeat(12) + rows + "\r", { rows: 12 });
+  assert.strictEqual(reading.text, "❯look");
+  assert.strictEqual(reading.inList, true);
+});
+
 test("a label is not new when the prompt no longer starts with what it held", function () {
   const before = read({ cols: 80, cursor: [6, 0], rows: ["❯ look"], shaded: [] });
   const now = read({ cols: 80, cursor: [17, 0], rows: ["❯ read [Image #1]"], shaded: [] });
@@ -120,6 +204,8 @@ test("with the cursor at column 0 there is no prompt", function () {
     blank: true,
     plain: false,
     underEcho: false,
+    inList: false,
+    inView: false,
   });
 });
 
@@ -130,6 +216,8 @@ test("an empty buffer holds no prompt", function () {
     blank: true,
     plain: false,
     underEcho: false,
+    inList: false,
+    inView: false,
   });
 });
 
@@ -140,6 +228,8 @@ test("wide characters before the cursor are read up to the cursor and no further
     blank: false,
     plain: true,
     underEcho: false,
+    inList: false,
+    inView: false,
   });
 
   const now = await readTerminal("❯ 日本 [Image #1]");

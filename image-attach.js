@@ -15,6 +15,12 @@
   var LABEL_AT_END = /\[Image#\d+\]$/;
   /* The mark of the lines Claude Code prints under the echo of a sent prompt. */
   var UNDER_ECHO = /^\s*⎿/;
+  /* A row of the agent list, the main session and a subagent below the prompt. The mark is filled
+     for the one whose view is open. */
+  var AGENT_ROW = /^[❯\s]\s[●◯]\s\S/;
+  var MAIN_ROW = /^[❯\s]\s([●◯])\smain\s*$/;
+  /* What the empty prompt of a subagent's view shows, without blanks. */
+  var AGENT_PLACEHOLDER = /^❯Message@[^…]+…$/;
 
   var MAX_EDGE = 2000;
   var MAX_PENDING = 10;
@@ -382,14 +388,81 @@
     return /^\S/.test(row);
   }
 
-  /* What the emulator's active `buffer` shows of the prompt the cursor is in. `text` is the prompt
-     text: the rows from the prompt's first, the nearest at or above the cursor's that does not start
-     with a blank, down to the cursor, without any blanks, because a narrow terminal breaks a label at
-     its own space. `blank`: nothing stands left of the cursor in its row, so this is no prompt that
-     can take an image. `plain`: the cell left of the cursor has the default background, which the
-     echo of a sent prompt has not. `underEcho`: one of the rows is a line under such an echo. */
+  /* The agent list at the end of the screen with the prompt box above it, or null. Only the shape
+     measured on real Claude Code is known, a list of `main` and one subagent; any other is null.
+     `focused` is the list's row with the focus, or -1; `first` and `last` are the prompt's rows;
+     `inView` says that a subagent's view is open. */
+  function findAgentList(buffer) {
+    var top = buffer.baseY;
+    var end = buffer.length - 1;
+    while (end >= top && !rowText(buffer, end).trim()) end--;
+
+    var main = end - 1;
+    var last = main - 4;
+    if (last <= top) return null;
+
+    var mainRow = MAIN_ROW.exec(rowText(buffer, main));
+    if (!mainRow || !AGENT_ROW.test(rowText(buffer, end))) return null;
+    var focused = [main, end].filter(function (y) {
+      return rowText(buffer, y).charAt(0) === "❯";
+    });
+    if (focused.length > 1) return null;
+
+    if (rowText(buffer, main - 1).trim()) return null;
+    if (!/^\s\s\S/.test(rowText(buffer, main - 2))) return null;
+    if (!/^─{3,}\s*$/.test(rowText(buffer, main - 3))) return null;
+
+    var first = last;
+    while (first > top && !startsWithText(rowText(buffer, first))) first--;
+    if (first === top || rowText(buffer, first).charAt(0) !== "❯") return null;
+    if (rowText(buffer, first - 1).charAt(0) !== "─") return null;
+
+    return {
+      focused: focused.length ? focused[0] : -1,
+      first: first,
+      last: last,
+      inView: mainRow[1] === "◯",
+    };
+  }
+
+  /* The prompt while the agent list below it has the focus. Claude Code still puts a paste into the
+     prompt then, but the cursor stands in the list, so the whole prompt box is read. */
+  function readPromptAboveList(buffer, list) {
+    var text = "";
+    var underEcho = false;
+    for (var y = list.first; y <= list.last; y++) {
+      var row = rowText(buffer, y);
+      if (UNDER_ECHO.test(row)) underEcho = true;
+      text += row;
+    }
+    text = text.replace(/\s/g, "");
+    return {
+      text: AGENT_PLACEHOLDER.test(text) ? "❯" : text,
+      blank: false,
+      plain: !!buffer.getLine(list.first).getCell(0).isBgDefault(),
+      underEcho: underEcho,
+      inList: true,
+      inView: list.inView,
+    };
+  }
+
+  /* What the emulator's active `buffer` shows of the prompt the cursor is in, or of the one above the
+     agent list when that has the focus. `text` is the prompt text: the rows from the prompt's first,
+     the nearest at or above the cursor's that does not start with a blank, down to the cursor, or the
+     whole prompt above a focused list, without any blanks, because a narrow terminal breaks a label
+     at its own space. `blank`: nothing stands left of the cursor in its row, so this is no prompt
+     that can take an image. `plain`: the cell left of the cursor, or the prompt's mark above a
+     focused list, has the default background, which the echo of a sent prompt has not. `underEcho`:
+     one of the rows is a line under such an echo. `inList`: the agent list has the focus. `inView`: a
+     subagent's view is open. The last two are for what the page says; no comparison of readings uses
+     them, because the focus may move between two readings. */
   function readPrompt(buffer) {
     var cursorRow = buffer.baseY + buffer.cursorY;
+    var list = findAgentList(buffer);
+    if (list && list.focused === cursorRow && buffer.cursorX === 0) {
+      return readPromptAboveList(buffer, list);
+    }
+
     var first = cursorRow;
     while (first > 0 && !startsWithText(rowText(buffer, first))) first--;
 
@@ -408,6 +481,8 @@
       blank: !rowText(buffer, cursorRow, buffer.cursorX).trim(),
       plain: !!left && !!left.isBgDefault(),
       underEcho: underEcho,
+      inList: false,
+      inView: !!list && list.inView,
     };
   }
 
