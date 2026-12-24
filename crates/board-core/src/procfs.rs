@@ -68,8 +68,13 @@ fn parse_parent(stat: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use std::process::{Child, Command, Stdio};
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
 
     use super::*;
+
+    const NAME_TIMEOUT: Duration = Duration::from_secs(5);
+    const NAME_POLL: Duration = Duration::from_millis(5);
 
     fn spawn_sleeper() -> Child {
         Command::new("sleep")
@@ -77,6 +82,19 @@ mod tests {
             .stdin(Stdio::null())
             .spawn()
             .expect("sleep is available")
+    }
+
+    /// Polls until the child is named `sleep`, which only its exec makes true: until then it still
+    /// carries the test's name. Gives up at the limit with the name seen last.
+    fn wait_for_sleep_name(pid: u32) -> Option<String> {
+        let deadline = Instant::now() + NAME_TIMEOUT;
+        loop {
+            let name = command_name(pid);
+            if name.as_deref() == Some("sleep") || Instant::now() >= deadline {
+                return name;
+            }
+            sleep(NAME_POLL);
+        }
     }
 
     #[test]
@@ -91,13 +109,20 @@ mod tests {
     fn spawned_child_is_described() {
         let mut child = spawn_sleeper();
         let pid = child.id();
-
-        assert_eq!(command_name(pid).as_deref(), Some("sleep"));
-        assert_eq!(parent(pid), Some(std::process::id()));
-        assert!(can_signal(pid));
+        let name = wait_for_sleep_name(pid);
+        let child_parent = parent(pid);
+        let signalable = can_signal(pid);
 
         child.kill().expect("child is killed");
         child.wait().expect("child is reaped");
+
+        assert_eq!(
+            name.as_deref(),
+            Some("sleep"),
+            "the child was still named {name:?} after {NAME_TIMEOUT:?}"
+        );
+        assert_eq!(child_parent, Some(std::process::id()));
+        assert!(signalable);
     }
 
     #[test]
