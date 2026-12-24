@@ -1644,13 +1644,33 @@
     gap: 8px;
     margin-bottom: 4px;
   }
+  /* The title and below it the state, whose line heights together stay within the bar's height,
+     that of its buttons. */
   .compact-title {
     flex: 1 1 auto;
     min-width: 0;
+  }
+  .compact-name,
+  .compact-label {
     overflow: hidden;
-    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .compact-name {
+    display: block;
+    font-weight: 600;
+    line-height: 20px;
+  }
+  .compact-state {
+    display: flex;
+    align-items: center;
+    gap: var(--mark-gap);
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .compact-label {
+    min-width: 0;
   }
   .compact-bar .views {
     flex: none;
@@ -1805,7 +1825,13 @@
     <p class="goal" id="control-hint" role="status" hidden></p>
     <div class="control-live" id="control-live" hidden>
       <div class="compact-bar" id="compact-bar" hidden>
-        <span class="compact-title" id="compact-title"></span>
+        <span class="compact-title" id="compact-title">
+          <span class="compact-name" id="compact-name"></span>
+          <span class="compact-state" id="compact-state" hidden>
+            <i id="compact-mark" aria-hidden="true"></i>
+            <span class="compact-label" id="compact-label"></span>
+          </span>
+        </span>
         <div class="views" id="compact-views" role="group" aria-label="View"></div>
         <button
           type="button"
@@ -1864,7 +1890,6 @@
   (function () {
     "use strict";
 
-    var STALE_AFTER_MIN = 30;
     var POLL_MS = 2000;
     var PLAIN_TITLE = "Session Board";
     var COPIED_MS = 2000;
@@ -2099,11 +2124,6 @@
       return Math.round(hrs / 24) + " d ago";
     }
 
-    function minutesSince(iso) {
-      var t = Date.parse(iso);
-      return isNaN(t) ? 0 : (Date.now() - t) / 60000;
-    }
-
     function user(item) {
       return item.user && typeof item.user === "object" ? item.user : {};
     }
@@ -2291,10 +2311,11 @@
       return visibleSessions().concat(startingSessions());
     }
 
-    function tabIds() {
+    /* Which sessions have a tab and the state of each, which time alone can change. */
+    function tabStates() {
       return tabbedSessions()
         .map(function (s) {
-          return s.id;
+          return s.id + "=" + sessionShown(s).state;
         })
         .join(" ");
     }
@@ -2971,7 +2992,7 @@
     function renderPage() {
       S.renderDeferred = false;
       var memo = rememberFocus();
-      S.shownTabs = tabIds();
+      S.shownTabs = tabStates();
       renderTabs();
       var session = S.phase === "ready" ? currentSession() : null;
       var shown =
@@ -3058,10 +3079,14 @@
       return tabbedSessions().length + (endedSessions().length ? 1 : 0) > 1;
     }
 
+    function markClass(shown, shape) {
+      return "mark mark-" + shape + " " + shown.tone;
+    }
+
     /* The mark of a state, as SessionState.shown() gives it, drawn in `shape`. */
     function stateMark(shown, shape) {
       return h("i", {
-        class: "mark mark-" + shape + " " + shown.tone,
+        class: markClass(shown, shape),
         role: "img",
         title: shown.label,
         "aria-label": shown.label,
@@ -3221,14 +3246,6 @@
       current.replaceWith(next);
     }
 
-    var DERIVED_TONE = {
-      blocked: "warn",
-      waiting: "warn",
-      working: "accent",
-      finished: "ok",
-      your_turn: "",
-    };
-
     /* What the page shows of the state of `session`, from SessionState.shown(). Its `ending` fact
        is only what the board or a request under way says: a failure that the page alone knows of
        stands at the End session control and is forgotten with it. */
@@ -3252,10 +3269,6 @@
         deliveries: deliveries.filter(Boolean),
         now: Date.now(),
       });
-    }
-
-    function stateTone(shown) {
-      return shown.error ? "warn" : DERIVED_TONE[shown.kind];
     }
 
     /* What the header is to show of `session`. `drawn` is all that its elements are built from, and
@@ -3284,29 +3297,23 @@
           drawn: { form: form, sid: session.id, title: title, view: view },
           count: count,
         };
-      var derived = derivedShown(session);
-      var since = derived ? derived.since : "";
-      var working = !!derived && derived.kind === "working";
+      var shown = sessionShown(session);
       return {
         drawn: {
           form: form,
           sid: session.id,
           title: title,
           view: view,
-          state: derived
-            ? [stateTone(derived), derived.text]
-            : isEnded(session)
-              ? ["", "Session ended"]
-              : ["", "Idle"],
-          since: !!ago(since),
-          now: derived ? derived.now : SessionState.outcome(session),
+          state: [shown.tone, shown.headerText],
+          since: !!ago(shown.since),
+          now: shown.now,
           /* The Control view shows the message itself. */
-          excerpt: derived && S.shown.decisions ? derived.excerpt : "",
+          excerpt: S.shown.decisions ? shown.excerpt : "",
         },
         count: count,
-        since: since,
+        since: shown.since,
         updated: session.updatedAt,
-        stale: working && minutesSince(SessionState.freshAt(session)) > STALE_AFTER_MIN,
+        stale: shown.state === "quiet",
       };
     }
 
@@ -3583,17 +3590,33 @@
       showCompactTitle();
     }
 
-    /* The session's title, or the terminal's state while it is not connected. A starting session's
-       tab names it, so where its state has a short form, that is shown, with the name only when there
-       is no other tab to set it apart from. */
+    /* The session's title over its state, or only the terminal's state while it is not connected.
+       A starting session's tab names it, so where its state has a short form, that is shown, with the
+       name only when there is no other tab to set it apart from. */
     function showCompactTitle() {
       var session = S.compact ? controlSession() : null;
       var state = $("control-state").textContent;
+      var connected = state === "Connected";
       var title = "";
       if (session && S.stateBrief)
         title = otherTabs() ? S.stateBrief : S.stateBrief + " · " + startingName(session.id);
-      else if (session) title = state === "Connected" ? displayedTitle(session) : state;
-      $("compact-title").textContent = title;
+      else if (session) title = connected ? displayedTitle(session) : state;
+      writeText($("compact-name"), title);
+      showCompactState(
+        session && connected && !S.stateBrief && !session.starting ? sessionShown(session) : null,
+      );
+    }
+
+    /* The state line of the compact bar, hidden without anything to say. The count is on the bar's
+       Decisions button, so a count that is the mark is drawn as a diamond here. */
+    function showCompactState(shown) {
+      var line = $("compact-state");
+      var hidden = !shown || !shown.label;
+      if (line.hidden !== hidden) line.hidden = hidden;
+      if (hidden) return;
+      var shape = shown.shape === "count" ? "diamond" : shown.shape;
+      writeAttribute($("compact-mark"), "class", markClass(shown, shape));
+      writeText($("compact-label"), shown.label);
     }
 
     /* The session menu holds the Control bar: the terminal's state and the End session control. */
@@ -3964,6 +3987,7 @@
       S.endError = null;
       S.endRequests[sid] = {};
       renderEndControl(controlSession());
+      requestRender();
       sendForReply(sessionPath(sid) + "/ending", {})
         .then(
           function (reply) {
@@ -7258,7 +7282,7 @@
         keepPlace(function () {
           document.querySelectorAll("[data-ts]").forEach(writeTimeLabel);
         });
-      if (S.phase === "ready" && tabIds() !== S.shownTabs) requestRender();
+      if (S.phase === "ready" && tabStates() !== S.shownTabs) requestRender();
       loadAddresses();
     }, 30000);
 
