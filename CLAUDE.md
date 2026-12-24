@@ -186,7 +186,7 @@ CI runs these on every push to `main` and on pull requests; run them all before 
 ```sh
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
-cargo nextest run --locked --workspace
+cargo nextest run --locked --workspace --no-fail-fast
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
 node --test tests/page/*.test.js

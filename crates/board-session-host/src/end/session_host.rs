@@ -46,7 +46,6 @@ pub(super) enum NoSessionHost {
 #[derive(Debug)]
 pub(super) struct SessionHost {
     process: Process,
-    lock_file: File,
 }
 
 impl SessionHost {
@@ -58,7 +57,7 @@ impl SessionHost {
         name: &SessionName,
         hold: Duration,
     ) -> Result<Self, NoSessionHost> {
-        let (pid, _) = holder(dir, name)?;
+        let pid = holder(dir, name)?;
         let process = Process::open(pid)
             .map_err(|source| NoSessionHost::Unreadable { pid, source })?
             .ok_or(NoSessionHost::NameFree)?;
@@ -67,12 +66,12 @@ impl SessionHost {
         let program = check_program(pid);
         // The holder is looked up last, so that as little as possible lies between that and the
         // signal. It comes first in the answer: a process that has gone cannot be read.
-        let (now, lock_file) = holder(dir, name)?;
+        let now = holder(dir, name)?;
         if now != pid {
             return Err(NoSessionHost::HolderChanged { before: pid, now });
         }
         program?;
-        Ok(Self { process, lock_file })
+        Ok(Self { process })
     }
 
     pub(super) fn pid(&self) -> u32 {
@@ -84,20 +83,28 @@ impl SessionHost {
         self.process.signal(signal)
     }
 
-    /// Whether it has given up its name. The files of a process that has gone cannot be read, and
-    /// those of this one could be when it was found.
-    pub(super) fn has_let_go(&self) -> bool {
-        !matches!(holds_lock(self.pid(), &self.lock_file), Ok(true))
+    pub(super) fn has_exited(&self) -> bool {
+        self.process.has_exited()
+    }
+
+    /// Whether another process has taken the lock of `name` since. Finding no holder proves
+    /// nothing: the kernel empties the list of a dying process's files before it frees their locks,
+    /// and a child that inherited the lock is not found as its holder.
+    pub(super) fn is_succeeded(&self, dir: &SocketDirectory, name: &SessionName) -> bool {
+        // Asked before the holder is looked up: only then is a holder with this id a new process
+        // that was given the id again.
+        let has_exited = self.has_exited();
+        holder(dir, name).is_ok_and(|holder| has_exited || holder != self.pid())
     }
 }
 
-/// The process that holds the lock of `name`, and the lock file.
-fn holder(dir: &SocketDirectory, name: &SessionName) -> Result<(u32, File), NoSessionHost> {
+/// The process that holds the lock of `name`.
+fn holder(dir: &SocketDirectory, name: &SessionName) -> Result<u32, NoSessionHost> {
     let Some(lock_file) = dir.open_lock_file(name)? else {
         return Err(NoSessionHost::NameFree);
     };
     match lock_holder(&lock_file)? {
-        Some(pid) => Ok((pid, lock_file)),
+        Some(pid) => Ok(pid),
         None if dir.is_claimed(name)? => Err(NoSessionHost::HolderUnknown),
         None => Err(NoSessionHost::NameFree),
     }

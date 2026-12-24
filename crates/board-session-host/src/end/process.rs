@@ -3,6 +3,7 @@
 use std::io;
 use std::os::fd::OwnedFd;
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
@@ -40,5 +41,12 @@ impl Process {
             Err(Errno::SRCH) => Ok(false),
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// Whether the process has exited, reaped or not, without waiting for it. When that cannot be
+    /// told it counts as still there.
+    pub(super) fn has_exited(&self) -> bool {
+        let mut exit = [PollFd::new(&self.pidfd, PollFlags::IN)];
+        matches!(poll(&mut exit, Some(&Timespec::default())), Ok(ready) if ready > 0)
     }
 }

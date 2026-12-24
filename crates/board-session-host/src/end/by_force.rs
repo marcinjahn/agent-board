@@ -55,6 +55,11 @@ pub enum ForceError {
         pid: u32,
         reason: String,
     },
+    /// Something else holds the name's lock, such as a process that inherited it.
+    #[error(
+        "the session host of session {name}, process {pid}, has ended, but the name is still held"
+    )]
+    NameStillHeld { name: SessionName, pid: u32 },
     #[error("session {name} has ended, but what it left cannot be removed: {source}")]
     LeftoversNotRemoved {
         name: SessionName,
@@ -64,7 +69,7 @@ pub enum ForceError {
 
 /// Ends session `name` of `dir` as [`end_session`] does, and when that fails for a reason that
 /// [needs force](EndError::needs_force), ends its session host: SIGTERM, then SIGCONT so that a
-/// stopped one receives it, then SIGKILL if it still holds the session's name after the grace
+/// stopped one receives it, then SIGKILL if the session's name is still held after the grace
 /// period. Runs on the caller's Tokio runtime.
 ///
 /// Only the process that holds the name in `dir` is signalled, and only when it is a session host
@@ -73,7 +78,8 @@ pub enum ForceError {
 /// # Errors
 ///
 /// Returns [`ForceError`] when the ordinary ending fails for another reason, no session host is
-/// found for the name, the session host does not go, or its files cannot be removed.
+/// found for the name, the session host does not go, the name stays held without it, or its files
+/// cannot be removed.
 pub async fn end_session_by_force(
     dir: &SocketDirectory,
     name: &SessionName,
@@ -106,7 +112,7 @@ pub async fn end_session_by_force(
     })
 }
 
-/// Sees `host`, which was sent SIGTERM, to its end.
+/// Sees `host`, which was sent SIGTERM, to its end, and removes what it left.
 async fn end_session_host(
     dir: &SocketDirectory,
     name: &SessionName,
@@ -121,30 +127,46 @@ async fn end_session_host(
     let cannot_signal = |error: io::Error| not_ended(format!("cannot be signalled: {error}"));
 
     host.signal(Signal::CONT).map_err(cannot_signal)?;
-    if !lets_go_within(host, force.grace).await {
-        host.signal(Signal::KILL).map_err(cannot_signal)?;
-        if !lets_go_within(host, force.after_kill).await {
-            return Err(not_ended("is still there after it was killed".to_owned()));
-        }
+    if gives_up_name_within(dir, name, host, force.grace).await? {
+        return Ok(EndedByForce::SessionHostEnded);
     }
-    // A name that is held again belongs to a new session, whose files stay.
-    dir.remove_if_leftover(name)
-        .map_err(|source| ForceError::LeftoversNotRemoved {
+    host.signal(Signal::KILL).map_err(cannot_signal)?;
+    if gives_up_name_within(dir, name, host, force.after_kill).await? {
+        return Ok(EndedByForce::SessionHostEnded);
+    }
+    Err(if host.has_exited() {
+        ForceError::NameStillHeld {
             name: name.clone(),
-            source,
-        })?;
-    Ok(EndedByForce::SessionHostEnded)
+            pid: host.pid(),
+        }
+    } else {
+        not_ended("is still there after it was killed".to_owned())
+    })
 }
 
-async fn lets_go_within(host: &SessionHost, wait: Duration) -> bool {
+/// Waits until `host` no longer has `name`: the name was free, and what was left under it is
+/// removed, or it belongs to a new holder, whose files stay. `Ok(false)` when neither is so after
+/// `wait`.
+async fn gives_up_name_within(
+    dir: &SocketDirectory,
+    name: &SessionName,
+    host: &SessionHost,
+    wait: Duration,
+) -> Result<bool, ForceError> {
     let deadline = Instant::now() + wait;
     loop {
-        if host.has_let_go() {
-            return true;
+        let removed =
+            dir.remove_if_leftover(name)
+                .map_err(|source| ForceError::LeftoversNotRemoved {
+                    name: name.clone(),
+                    source,
+                })?;
+        if removed || host.is_succeeded(dir, name) {
+            return Ok(true);
         }
         let now = Instant::now();
         if now >= deadline {
-            return false;
+            return Ok(false);
         }
         tokio::time::sleep(GONE_POLL.min(deadline - now)).await;
     }
@@ -170,6 +192,7 @@ mod tests {
     use std::path::Path;
     use std::process::{Child, ChildStdin, Command, Stdio};
 
+    use super::super::process::Process;
     use super::*;
     use crate::host::LAUNCH_COMMAND;
     use crate::protocol::Hello;
@@ -251,9 +274,13 @@ mod tests {
         }
 
         fn wait_for(&mut self, expected: &str) {
+            assert_eq!(self.read_line(), expected);
+        }
+
+        fn read_line(&mut self) -> String {
             let mut line = String::new();
             self.stdout.read_line(&mut line).unwrap();
-            assert_eq!(line.trim_end(), expected);
+            line.trim_end().to_owned()
         }
 
         fn is_alive(&mut self) -> bool {
@@ -269,6 +296,22 @@ mod tests {
         fn drop(&mut self) {
             let _ = self.child.kill();
             let _ = self.child.wait();
+        }
+    }
+
+    /// A process that a stand-in started and named, killed when this is dropped.
+    struct Grandchild(Process);
+
+    impl Grandchild {
+        fn named_by(parent: &mut StandIn) -> Self {
+            let pid = parent.read_line().parse().unwrap();
+            Self(Process::open(pid).unwrap().unwrap())
+        }
+    }
+
+    impl Drop for Grandchild {
+        fn drop(&mut self) {
+            let _ = self.0.signal(Signal::KILL);
         }
     }
 
@@ -330,6 +373,64 @@ mod tests {
         );
         assert_eq!(host.ending_signal(), Some(Signal::KILL.as_raw()));
         assert!(!fixture.dir.lock_path(&stubborn).exists());
+    }
+
+    #[tokio::test]
+    async fn a_name_that_a_child_of_the_ended_session_host_still_holds_is_no_success() {
+        let fixture = Fixture::new();
+        let api = name("api");
+        fixture.leave_socket(&api);
+        let script = "sleep 60 & printf 'ready\\n%s\\n' \"$!\"; \
+                      while :; do read -r _ || sleep 1; done";
+        let mut host = StandIn::session_host(&fixture, &api, script);
+        let child = Grandchild::named_by(&mut host);
+        let short = ForceTimings {
+            after_kill: Duration::from_millis(300),
+            ..FORCE
+        };
+
+        let result = force(&fixture, &api, short).await;
+
+        let pid = host.child.id();
+        match &result {
+            Err(error @ ForceError::NameStillHeld { .. }) => assert_eq!(
+                error.to_string(),
+                format!(
+                    "the session host of session api, process {pid}, has ended, but the name is \
+                     still held"
+                )
+            ),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(host.ending_signal(), Some(Signal::TERM.as_raw()));
+        assert!(!child.0.has_exited());
+        assert!(fixture.dir.socket_path(&api).exists());
+        assert!(fixture.dir.lock_path(&api).exists());
+    }
+
+    #[tokio::test]
+    async fn a_name_that_a_new_session_took_meanwhile_is_left_to_it() {
+        let fixture = Fixture::new();
+        let api = name("api");
+        fixture.leave_socket(&api);
+        let mut first = StandIn::session_host(&fixture, &api, WAITS);
+        let host = SessionHost::find(&fixture.dir, &api, FORCE.hold)
+            .await
+            .unwrap();
+        first.stdin.write_all(b"\n").unwrap();
+        first.wait_for("released");
+        let mut second = StandIn::session_host(&fixture, &api, WAITS);
+
+        let result = end_session_host(&fixture.dir, &api, &host, FORCE).await;
+
+        assert!(
+            matches!(result, Ok(EndedByForce::SessionHostEnded)),
+            "{result:?}"
+        );
+        assert!(first.is_alive());
+        assert!(second.is_alive());
+        assert!(fixture.dir.socket_path(&api).exists());
+        assert!(fixture.dir.lock_path(&api).exists());
     }
 
     #[tokio::test]

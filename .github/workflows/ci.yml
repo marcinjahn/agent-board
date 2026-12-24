@@ -33,7 +33,7 @@ jobs:
           tool: cargo-nextest
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo nextest run --locked --workspace
+      - run: cargo nextest run --locked --workspace --no-fail-fast
       - run: cargo test --doc --locked
 
   deny:
