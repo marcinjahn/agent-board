@@ -2,12 +2,11 @@
 
 The session board is a live page that shows what you owe each Claude Code session: pull requests to
 merge, decisions to make, things only you can do. One local server holds the boards of all sessions,
-and agents read and write them through the `session-board` command (called `sb` in `SKILL.md`).
-This repository is the `board` skill, and also the server and the tools that build and install it.
+and agents read and write them through the `session-board` command (`sb` for short).
+This repository holds the server and the tools that build and install it.
 
 ## Repository layout
 
-- `SKILL.md`: the `board` skill, which tells agents how to use the board.
 - `CLAUDE.md`: notes for agents changing the board's code.
 - `board.html`: the page the server serves.
 - `terminal-queue.js`: the page's ordered queue of the terminal WebSocket's frames, served beside
@@ -72,8 +71,6 @@ This repository is the `board` skill, and also the server and the tools that bui
   rule for updating it and the licence of every glyph set it bundles (a mix of MIT, Apache 2.0,
   CC BY 4.0 and OFL 1.1, and one set that upstream lists as unlicensed).
 - `scripts/build`: builds the binary and places it at `.bin/session-board`.
-- `scripts/bootstrap-manifest`: prints the checksums of the first commit's files, which `install`
-  compares the skill directory against.
 - `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
   starts the board with `bin/session-board serve`. Every board test is in Rust, except the page's.
 - `tests/page/`: the Node tests of page logic that lives outside `board.html` (`terminal-queue.test.js`
@@ -150,33 +147,20 @@ runs, one that does not answer or cannot be read included: it names each with it
 nothing until you have ended them (`session-board kill <name>`, or `session-board kill --force <name>`
 for one that does not answer). Then it does the following:
 
-1. Checks that `~/.claude/skills/board` is still the unmodified copy of the first version of the
-   skill. If it is not, it stops and lists the files that differ.
-2. Moves `~/.claude/skills/board` to `~/.claude/board-skill-backup-<UTC timestamp>`, printing that
-   path, and replaces it with a symlink to the checkout. The backup stays until you delete it (see
-   [Cleaning up](#cleaning-up)).
-3. Points the `relink` and `ended` hooks in `~/.claude/settings.json` at the checkout's
-   `bin/session-board`.
-4. Adds a `SessionStart` hook with no matcher to `~/.claude/settings.json` that runs the checkout's
-   `bin/session-board register >/dev/null 2>&1 || true` with a timeout of 10 seconds. It reports
-   each session to the board so that a session started with `session-board launch` is linked to its
-   tab (see "Sessions you can leave and rejoin"). When the hook is already there, `install` says so
-   and changes nothing.
-5. Adds a second `SessionStart` hook, with no matcher, right after the `register` hook, that runs
-   the checkout's `bin/session-board instruction 2>/dev/null || true` with a timeout of 5 seconds.
-   It gives a session started with `session-board launch` the older board instruction, besides the
-   start note (see "The board in every launched session"). The hook is added once; when it is
-   already there, `install` says so and writes nothing, and the rest of `~/.claude/settings.json` is
-   left as it was.
-6. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
+1. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
    at the checkout's `tests/support.py`, the Python fixture, by its absolute path.
-7. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
+2. Removes from `~/.claude/settings.json` the four hooks that earlier versions of `install` added:
+   `relink`, `ended`, `register` and `instruction`. Only a command exactly as an earlier `install`
+   wrote it is removed; the rest of the file is left as it was.
+3. Removes `~/.claude/skills/board` when it is a link to this checkout, and otherwise leaves it as it
+   is and says so.
+4. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
    is set) and creates the environment file `~/.config/session-board/session-board.env` when there
    is none, with every setting commented out (see "Opening the board on a phone"). An existing
    environment file is never overwritten.
-8. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
+5. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
    until it no longer answers and its state directory is free.
-9. Restarts the unit and waits until the board answers.
+6. Restarts the unit and waits until the board answers.
 
 It is safe to run again, and every later run restarts the unit, which is how a new build goes live.
 The board then runs as `session-board.service` on the same port (7433) and with the same state
@@ -748,23 +732,22 @@ session-board launch --name api --cwd ~/code/api
 
 A session started with `session-board launch` is linked to its board session, so it has a tab on the
 board while it runs, also before the session has created one itself, and the board's session carries
-`controllable`, `location` and `cwd` (see `SKILL.md`). The `register` hook that `install` adds does
-this: at every session start it reports the session's id, directory and the process id of the nearest
-`claude` above it to the board server, which looks for the session host in the control-socket
-directory and links the session only when that process is the host's program. The report prints
-nothing, never starts the board server and never fails the session, so it does nothing while the
-server is not running. A session started in a terminal without the launcher is not linked, gets
-neither the start note nor the older text and stays off the board until it creates its tab with `sb session`, as it does
-when you invoke `/board` in it. A session event of a launched session that has no link yet (see [What
-a launched session reports](#what-a-launched-session-reports)) sends the same report, unless it is
-the session's end or comes from a subagent, and the session's start sends it whatever link the
-session has. `/clear` and resuming give the session a new id in
-the same session host, and the report moves the link to it. The old session id is then released: its
-lifeline is ended, so it stops being live at once, and its board is deleted when it holds nothing but
-the link (no title, no items, nothing else), otherwise kept, unlinked, as an ended session with
-everything it holds, so no leftover "Untitled session" tab stays. Only the board that held that
-session host's link is released; every other session is untouched. Every report that links comes from
-a session's own program, so the session id that loses the link is always released.
+`controllable`, `location` and `cwd`. At every session start it reports its id, directory and the
+process id of the nearest `claude` above it to the board server, which looks for the session host in
+the control-socket directory and links the session only when that process is the host's program. The
+report prints nothing, never starts the board server and never fails the session, so it does nothing
+while the server is not running. A session started in a terminal without the launcher is not linked,
+gets no start note and stays off the board until it creates its tab with `sb session`, as it does
+when you invoke `/board` in it. A session event of a launched session that has no link yet (see
+[What a launched session reports](#what-a-launched-session-reports)) sends the same report, unless
+it is the session's end or comes from a subagent, and the session's start sends it whatever link the
+session has. `/clear` and resuming give the session a new id in the same session host, and the
+report moves the link to it. The old session id is then released: its lifeline is ended, so it stops
+being live at once, and its board is deleted when it holds nothing but the link (no title, no items,
+nothing else), otherwise kept, unlinked, as an ended session with everything it holds, so no
+leftover "Untitled session" tab stays. Only the board that held that session host's link is
+released; every other session is untouched. Every report that links comes from a session's own
+program, so the session id that loses the link is always released.
 
 A `sid` whose link was moved is `moved`: the link it held is now held by another `sid`, and the server
 remembers which. It keeps "old `sid` to new `sid`" in memory for an hour. Remembering a move to a `sid`
@@ -931,23 +914,6 @@ the note does not name was mostly left out.
 
 The note costs 528 input tokens at every start, measured in one run on each of the two models, and no
 skill is loaded for it.
-
-#### The older instruction
-
-The `instruction` hook that `install` adds gives every launched session the older board instruction
-too, with its session id and the command's full path. It has the session keep its own tab and load
-the `board` skill for what you owe it. It cost 590 input tokens a start, and the skill a further
-6,800 to 7,100 once loaded.
-
-`instruction` speaks only to the program the launcher started: `launch` gives it its process id in
-`CLAUDE_SESSION_BOARD_PROGRAM_PID`, so a `claude` that the session starts itself is given nothing.
-Neither is a headless run, which Claude Code marks with the undocumented
-`CLAUDE_CODE_ENTRYPOINT=sdk-cli`: should a later version drop that, a launched headless run would be
-given what an interactive one is, and nothing else would break. The command contacts nothing and
-succeeds whatever goes wrong.
-
-Skills of your own that tell a session to use the board (`implement-initiative`, `handle-task`) keep
-working, and can be shortened now.
 
 ### What a launched session reports
 
@@ -1868,14 +1834,12 @@ it needed `--yes`, or when it could not do its work at all (a cage, a server tha
 | Settings and the unit | `~/.config/session-board/`, `~/.config/systemd/user/`                               | One file each.                                                                           | No.                                                  |
 | Browser profile       | `~/.local/share/session-board/profiles/`                                            | One profile.                                                                             | No.                                                  |
 | Recordings            | the directory given to `launch --record`                                            | Nothing.                                                                                 | No.                                                  |
-| Skill backups         | `~/.claude/board-skill-backup-<time>/`                                              | `install` makes one only when it replaces a copy of the skill.                           | No, only listed.                                     |
 
 The browser profile is elsewhere with the Zen flatpak (in the flatpak's data directory), with
 `XDG_DATA_HOME` or with `SESSION_BOARD_PROFILES`.
 
 `cleanup` also never removes what is not the board's own: Claude Code's files (its settings and
-transcripts, for example) and the files of other tools. The skill backups are listed with their sizes,
-and you can delete them by hand.
+transcripts, for example) and the files of other tools.
 
 **Running it regularly.** A `systemd` user timer, or a cron job, can call
 `~/code-private/claude-code-board/bin/session-board cleanup --yes`; the board installs nothing of the
@@ -1902,9 +1866,7 @@ rm -rf ~/code-private/claude-code-board-build
 it replaces is from before this rule (see [Building](#building)). If either refuses, end the sessions
 and run that step again; keep the build workspace until both have succeeded.
 
-`install` restarts the service, which runs the new build; watchers reconnect by themselves. Running
-`install` again after an update that adds the board instruction hook adds it to
-`~/.claude/settings.json`.
+`install` restarts the service, which runs the new build; watchers reconnect by themselves.
 
 Reload board pages that are open: a page from before the update does not show what the new one does
 (command blocks, for example).
@@ -1933,19 +1895,9 @@ Every update after that uses the procedure above.
 ### To the previous Rust release
 
 This works. A board file may now hold a `link` (the controllable session its session belongs to); the
-field is optional and the previous release ignores it. The `register` hook that `install` added stays
-in `~/.claude/settings.json` and does no harm there: a binary that does not know `register` makes the
-hook fail silently. To remove the hook, delete its entry (the `SessionStart` entry whose command
-ends in `session-board register >/dev/null 2>&1 || true`) from `~/.claude/settings.json`.
-
-The board instruction hook stays too and does no harm: an earlier binary does not know
-`instruction` and answers the hook with silence. To remove it, delete its entry (the `SessionStart`
-entry whose command ends in `session-board instruction 2>/dev/null || true`) from
-`~/.claude/settings.json`.
-
-A session launched with the start note keeps its hook when an earlier binary is put back: the hook
-still ends in success, and `instruction` speaks to the session as before. The earlier binary does not
-know `finished` or `--session`.
+field is optional and the previous release ignores it. End every controllable session, move the
+checkout to the earlier commit first, build it, and then run that build's `install`, which puts back
+the hooks and the skill link that release uses.
 
 ### To the Python board
 

@@ -73,10 +73,9 @@ fn populated_but<'a>(kept: &'a [&str]) -> impl Iterator<Item = &'static str> + '
 }
 
 /// Runs a cleanup that has nothing to fail on, and returns what it wrote.
-fn cleaned(board: &Board, world: &World, args: &[&str]) -> Output {
+fn cleaned(board: &Board, args: &[&str]) -> Output {
     let output = board.sb(args);
     assert_eq!(output.code, Some(0), "{output:?}");
-    world.assert_names_backups(&output.stdout);
     output
 }
 
@@ -89,7 +88,7 @@ fn the_same_fixture_gives_the_same_listing_and_result_with_and_without_a_server(
         world.populate();
         let before = world.snapshot();
 
-        let output = cleaned(&board, &world, &YES);
+        let output = cleaned(&board, &YES);
 
         assert_eq!(output.stderr, "", "{server:?}");
         let after = world.snapshot();
@@ -125,7 +124,7 @@ fn a_dry_run_changes_nothing_with_a_server_and_without() {
                 &["cleanup", "--dry-run"][..],
                 &["cleanup", "--dry-run", "--yes"],
             ] {
-                let output = cleaned(&board, &world, args);
+                let output = cleaned(&board, args);
 
                 assert_eq!(output.stderr, "", "{server:?} {args:?}");
                 assert!(output.stdout.contains("Made up dead"), "{}", output.stdout);
@@ -161,7 +160,7 @@ fn a_dry_run_makes_no_missing_directory() {
             &["cleanup", "--dry-run"][..],
             &["cleanup", "--dry-run", "--yes"],
         ] {
-            let output = cleaned(&board, &world, args);
+            let output = cleaned(&board, args);
 
             assert!(output.stdout.contains("Made up dead"), "{}", output.stdout);
             if server == Server::None {
@@ -200,7 +199,6 @@ fn a_dry_run_makes_no_missing_directory() {
             output.stdout.starts_with("Nothing to remove.\n"),
             "{output:?}"
         );
-        world.assert_names_backups(&output.stdout);
         assert!(!state.exists() && !runtime.exists(), "{args:?}");
         assert_eq!(world.snapshot(), before, "{args:?}");
     }
@@ -265,7 +263,7 @@ fn what_a_server_knows_to_be_in_use_is_kept() {
     }
     let before = world.snapshot();
 
-    let output = cleaned(board, &world, &YES);
+    let output = cleaned(board, &YES);
 
     assert_eq!(output.stderr, "");
     for kept in ["live", "hosted", "starting"] {
@@ -288,7 +286,7 @@ fn what_a_server_knows_to_be_in_use_is_kept() {
         fs::rename(&path, &aside).expect("moved aside");
         (aside, path)
     });
-    let output = cleaned(board, &world, &YES);
+    let output = cleaned(board, &YES);
     for (aside, path) in in_sight {
         fs::rename(aside, path).expect("put back");
     }
@@ -301,7 +299,7 @@ fn what_a_server_knows_to_be_in_use_is_kept() {
     drop(followed);
     host.stop();
     let ended = world.snapshot();
-    let output = cleaned(board, &world, &YES);
+    let output = cleaned(board, &YES);
 
     for removed in ["Made up live", "Made up hosted"] {
         assert!(output.stdout.contains(removed), "{}", output.stdout);
@@ -379,7 +377,7 @@ fn what_comes_into_use_while_the_command_waits_is_kept() {
         terminal.write(b"y\r");
 
         assert_eq!(cleanup.wait().code(), Some(0), "{server:?}");
-        let shown = String::from_utf8_lossy(&terminal.wait_for(b"Kept:")).into_owned();
+        terminal.wait_for(b"Kept:");
         for id in [
             "session/comes-alive",
             "session/claimed",
@@ -389,7 +387,6 @@ fn what_comes_into_use_while_the_command_waits_is_kept() {
             let kept = format!("  {id}\r\n    in use now, or no longer there");
             terminal.wait_for(kept.as_bytes());
         }
-        world.assert_names_backups(&shown.replace("\r\n", "\n"));
         world.snapshot().assert_left(&changed.without([
             "state/boards/dead.json",
             "state/sessions/dead.json",
@@ -431,8 +428,7 @@ fn no_server_starts_while_a_command_without_one_waits_at_its_question() {
     terminal.write(b"y\r");
 
     assert_eq!(cleanup.wait().code(), Some(0));
-    let shown = String::from_utf8_lossy(&terminal.wait_for(b"Removed:")).into_owned();
-    world.assert_names_backups(&shown.replace("\r\n", "\n"));
+    terminal.wait_for(b"Removed:");
     let left = before.without(all_populated());
     world.snapshot().assert_left(&left);
     board.start_serving();
@@ -458,7 +454,7 @@ fn the_lock_of_a_running_server_is_not_touched() {
     let lock_before = marked();
     let before = world.snapshot();
 
-    cleaned(&board, &world, &YES);
+    cleaned(&board, &YES);
 
     assert_eq!(marked(), lock_before);
     world
@@ -529,7 +525,7 @@ fn a_linked_subdirectory_is_not_followed() {
             world.link(&world.state(directory), &aside, OLD);
             let before = world.snapshot();
 
-            let output = cleaned(&board, &world, &YES);
+            let output = cleaned(&board, &YES);
 
             let warning = if directory == "boards" {
                 "nothing of any session is cleaned up without the boards: it is no real directory"
@@ -594,7 +590,7 @@ fn a_linked_entry_is_not_followed() {
         world.age(&world.state("watchers/old-watcher"), OLD);
         let before = world.snapshot();
 
-        let output = cleaned(&board, &world, &YES);
+        let output = cleaned(&board, &YES);
 
         for unclear in [
             "  sym\n    its board is no regular file\n",
@@ -657,7 +653,7 @@ fn a_name_with_the_characters_of_a_path_is_left_alone() {
         }
         let before = world.snapshot();
 
-        cleaned(&board, &world, &YES);
+        cleaned(&board, &YES);
 
         world
             .snapshot()
@@ -688,7 +684,7 @@ fn a_link_that_names_a_place_outside_removes_nothing_there() {
         world.session("absolute", Some(outside.to_str().expect("UTF-8")), OLD);
         let before = world.snapshot();
 
-        let output = cleaned(&board, &world, &YES);
+        let output = cleaned(&board, &YES);
 
         for unclear in ["  relative\n    its link", "  absolute\n    its link"] {
             assert!(output.stdout.contains(unclear), "{}", output.stdout);
@@ -772,7 +768,6 @@ fn what_cannot_be_removed_is_named_and_the_rest_goes() {
         let output = board.sb(&YES);
 
         assert_eq!(output.code, Some(1), "{server:?}: {output:?}");
-        world.assert_names_backups(&output.stdout);
         let failed = ["layout/window-1", "unfinished-write/layouts/z.json.tmp"].map(|id| {
             format!("session-board: cleanup: cannot remove {id}: Permission denied (os error 13)\n")
         });
@@ -793,7 +788,7 @@ fn an_age_of_no_days_still_keeps_what_has_just_changed() {
         world.session("a-day-old", None, DAY);
         let before = world.snapshot();
 
-        let output = cleaned(&board, &world, &["cleanup", "--older-than", "0d", "--yes"]);
+        let output = cleaned(&board, &["cleanup", "--older-than", "0d", "--yes"]);
 
         assert!(!output.stdout.contains("just-changed"), "{}", output.stdout);
         world.snapshot().assert_left(&before.without([

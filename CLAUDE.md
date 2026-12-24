@@ -1,36 +1,35 @@
 # Notes for changing the board's code
 
-This file is for agents changing the board's code. To use the board, read `SKILL.md`.
+This file is for agents changing the board's code.
 
-A session started with `session-board launch` is told how to use the board by one of two
-`SessionStart` hooks; a plain `claude` gets nothing. Neither hook's tests run real `claude`.
+A session started with `session-board launch` is told how to use the board by the start note; a
+plain `claude` gets nothing. No test runs real `claude`.
 
 ## The start note
 
-A launched session gets the start note from the `start-note` entry of the hook set
-(`hook_set.rs`). Claude Code waits for it, with a timeout, as for the `event` entries of a session's
-start and end, and unlike theirs its standard output is kept. The note's text is the `NOTE` constant
-of `commands/start_note.rs`, and nowhere else; `SKILL.md` need not agree with it. The hook also
-appends to the file Claude Code names in `CLAUDE_ENV_FILE` (`bash_environment.rs`): the checkout's
-`bin` at the end of `PATH`, and the board's variables that reach only the hook's own command line in
-a cage. Other hooks write that file too, so it is only ever appended to. `session_start.rs` holds
-what the two hooks share.
+A launched session gets the start note from the `start-note` entry of the hook set (`hook_set.rs`).
+Claude Code waits for it, with a timeout, as for the `event` entries of a session's start and end,
+and unlike theirs its standard output is kept. The note's text is the `NOTE` constant of
+`commands/start_note.rs`, and nowhere else. The hook also appends to the file Claude Code names in
+`CLAUDE_ENV_FILE` (`bash_environment.rs`): the checkout's `bin` at the end of `PATH`, and the
+board's variables that reach only the hook's own command line in a cage. Other hooks write that file
+too, so it is only ever appended to. `session_start.rs` holds what the two hooks share.
 
 ## The older instruction
 
-`session-board instruction`, which the install step registers as a SessionStart hook, speaks to
-every launched session, besides the start note. The session host's trampoline gives the program its
-own process id as `CLAUDE_SESSION_BOARD_PROGRAM_PID` (`board_session_host::pty`), and the hook
-compares it with the session's process id on the host as `register` finds it
-(`liveness::session_pid_on_host`), which also leaves out nested runs. The `CLAUDE_` prefix is what
-lets agent-cage pass it into a cage, so do not rename it to another prefix. The instruction's text
-is composed in that subcommand's Rust module, and nowhere else, from string constants, and
-`SKILL.md` must agree with it. Its tests use the test harness's temporary home, state and port, and
-run the command detached (`Board::sb_detached_under`, below stand-in `claude` processes), since it
-looks at the processes above it. Headless runs (`claude -p`) are skipped by both hooks by the
-undocumented `CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or renames it, a
-headless run that is a launcher's own program gets the text until the check in `session_start.rs` is
-updated; nothing breaks.
+`session-board instruction` is a SessionStart hook command that earlier versions of `install`
+registered and that `install` now removes. Where it is registered, it speaks to every launched
+session, besides the start note. The session host's trampoline gives the program its own process id
+as `CLAUDE_SESSION_BOARD_PROGRAM_PID` (`board_session_host::pty`), and the hook compares it with the
+session's process id on the host as `register` finds it (`liveness::session_pid_on_host`), which
+also leaves out nested runs. The `CLAUDE_` prefix is what lets agent-cage pass it into a cage, so do
+not rename it to another prefix. The instruction's text is composed in that subcommand's Rust
+module, and nowhere else, from string constants. Its tests use the test harness's temporary home,
+state and port, and run the command detached (`Board::sb_detached_under`, below stand-in `claude`
+processes), since it looks at the processes above it. Headless runs (`claude -p`) are skipped by
+both hooks by the undocumented `CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or
+renames it, a headless run that is a launcher's own program gets the text until the check in
+`session_start.rs` is updated; nothing breaks.
 
 ## The current session
 
@@ -161,8 +160,8 @@ lists' parts and rows must not expect them.
 
 ## The live board
 
-The repository's default checkout is the board running on the user's machine: the `board` skill
-directory links to it, `session-board.service` serves it on port 7433, and its state is in
+The repository's default checkout is the board running on the user's machine:
+`session-board.service` serves it on port 7433, and its state is in
 `~/.claude/session-board`. Never work in that checkout. Never run `install`, `scripts/build --into`
 that checkout, or the README's "Updating" steps; only the user does. Never use port 7433, the real
 state directory or the real unit.

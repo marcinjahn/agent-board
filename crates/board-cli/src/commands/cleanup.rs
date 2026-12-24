@@ -21,7 +21,6 @@ use cleaner::{Cleaner, Purpose};
 
 use crate::commands::{Failure, refuse_in_cage};
 use crate::context::Context;
-use crate::skill_backup::{self, Backup};
 
 /// What `cleanup` was asked for on its command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +33,6 @@ pub struct Arguments {
 /// What the command needs to know about where it runs.
 struct Environment {
     board: Context,
-    home: Option<PathBuf>,
     control_sockets: Option<PathBuf>,
 }
 
@@ -42,9 +40,6 @@ impl Environment {
     fn from_env() -> Result<Self, Failure> {
         Ok(Self {
             board: Context::from_env().map_err(|error| Failure::new(error.to_string()))?,
-            home: env::var_os("HOME")
-                .filter(|home| !home.is_empty())
-                .map(PathBuf::from),
             control_sockets: control_socket_directory(|name| env::var_os(name)),
         })
     }
@@ -62,27 +57,19 @@ pub fn run(arguments: Arguments) -> Result<ExitCode, Failure> {
         "a cage cannot tell which of the host's sessions are running",
     )?;
     let environment = Environment::from_env()?;
-    let backups = environment
-        .home
-        .as_ref()
-        .map_or_default(|home| skill_backup::find(&home.join(".claude")));
     let purpose = if arguments.dry_run {
         Purpose::Look
     } else {
         Purpose::Remove
     };
     let mut cleaner = cleaner::open(&environment, arguments.older_than.duration(), purpose)?;
-    clean_up(cleaner.as_mut(), arguments, &backups)
+    clean_up(cleaner.as_mut(), arguments)
 }
 
-fn clean_up(
-    cleaner: &mut dyn Cleaner,
-    arguments: Arguments,
-    backups: &[Backup],
-) -> Result<ExitCode, Failure> {
+fn clean_up(cleaner: &mut dyn Cleaner, arguments: Arguments) -> Result<ExitCode, Failure> {
     let zone = TimeZone::system();
     let listing = cleaner.list()?;
-    print(&output::listing(&listing, backups, &zone))
+    print(&output::listing(&listing, &zone))
         .map_err(|error| Failure::new(format!("cleanup: cannot write the listing: {error}")))?;
     if arguments.dry_run || listing.entries.is_empty() {
         return Ok(ExitCode::SUCCESS);

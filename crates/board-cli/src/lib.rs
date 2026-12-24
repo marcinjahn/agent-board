@@ -25,6 +25,5 @@ pub mod running_sessions;
 pub mod serve;
 pub mod service;
 mod session_start;
-mod skill_backup;
 mod sockets;
 pub mod state_lock;

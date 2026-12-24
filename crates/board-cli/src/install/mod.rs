@@ -1,4 +1,5 @@
-//! The `install` command's logic: pointing the user's Claude setup at this checkout.
+//! The `install` command's logic: running the board as the user's service from this checkout, and
+//! taking out what earlier versions put into the user's Claude setup.
 //!
 //! Every function takes an [`InstallContext`] instead of reading the process
 //! environment, so the whole module can be exercised against temporary directories.
@@ -8,7 +9,7 @@ pub mod prerequisites;
 pub mod service;
 pub mod service_files;
 pub mod settings;
-pub mod skill_dir;
+pub mod skill_link;
 #[cfg(test)]
 mod test_support;
 mod text_file;
@@ -28,14 +29,18 @@ use crate::service::{Service, Systemctl, SystemctlError};
 use board_core::config::Endpoint;
 use settings::Hook;
 
-/// How the board's command was spelled before the skill directory became a link to a checkout.
-const OLD_BOARD_COMMAND: &str = "~/.claude/skills/board/bin/session-board";
 /// How `deploy-watch`'s test support names the board's test support: through the `board` skill
 /// link, beside `deploy-watch`'s own directory.
 const DEPLOY_WATCH_FIXTURE_IMPORT: &str =
     r#"HERE.parent.parent / "board" / "tests" / "support.py""#;
 const INSTALLED_BINARY: &str = "session-board";
 const INSTALLED_BINARY_DIR: &str = ".bin";
+
+/// What to tell the user once `install` has succeeded: an earlier version needs what this one
+/// takes out, and only its own `install` puts that back.
+pub const GOING_BACK: &str = "To go back to an earlier version: end every session, put this \
+     checkout back to the earlier commit first, build it with scripts/build, and run that build's \
+     `.bin/session-board install`, which puts the hooks and the skill link back.";
 
 /// The locations `install` works on.
 #[derive(Debug, Clone)]
@@ -123,9 +128,9 @@ impl InstallContext {
         self.claude_dir().join("skills")
     }
 
-    /// The `board` skill directory.
+    /// Where an earlier `install` linked the checkout as the `board` skill.
     #[must_use]
-    pub fn skill_dir(&self) -> PathBuf {
+    pub fn skill_link(&self) -> PathBuf {
         self.skills_dir().join("board")
     }
 
@@ -148,29 +153,6 @@ impl InstallContext {
     #[must_use]
     pub fn python_fixture_path(&self) -> PathBuf {
         self.repo_root.join("tests").join("support.py")
-    }
-
-    /// The command that runs this checkout's `session-board`: `~`-relative when the
-    /// checkout is in the home directory, so the settings stay valid on another machine
-    /// with the same layout, and absolute otherwise.
-    #[must_use]
-    pub fn board_command(&self) -> String {
-        match self.repo_root.strip_prefix(&self.home) {
-            Ok(relative) => format!("~/{}", relative.join("bin/session-board").display()),
-            Err(_) => self
-                .repo_root
-                .join("bin/session-board")
-                .display()
-                .to_string(),
-        }
-    }
-
-    /// Both spellings of the command that ran the board before `install`.
-    fn old_board_commands(&self) -> [String; 2] {
-        [
-            OLD_BOARD_COMMAND.to_owned(),
-            format!("{}/bin/session-board", self.skill_dir().display()),
-        ]
     }
 }
 
@@ -205,8 +187,8 @@ fn locate_checkout(exe: &Path) -> Result<PathBuf, InstallError> {
 /// One part of `install`.
 type Step = fn(&InstallContext) -> Result<Vec<Action>, InstallError>;
 
-/// Checks that no session runs, then runs every `install` step in order, stopping at the first error, and returns what each
-/// step did.
+/// Checks that no session runs, then runs every `install` step in order, stopping at the first
+/// error, and returns what each step did.
 ///
 /// # Errors
 ///
@@ -229,15 +211,15 @@ pub fn run_reporting(
     mut report: impl FnMut(&Action),
 ) -> Result<(), InstallError> {
     refuse_in_cage(ctx.in_cage)?;
-    // Sessions run this binary and the hooks that the steps replace.
+    // Sessions run this binary and the hooks that the steps remove.
     running_sessions::require_none(&ctx.socket_dir)?;
-    let steps: [Step; 8] = [
+    // The `deploy-watch` test support may still load the board's through the skill link, so it is
+    // repointed before the link goes.
+    let steps: [Step; 6] = [
         prerequisites::check,
-        skill_dir::install,
-        settings::repoint_hooks,
-        settings::add_register_hook,
-        settings::add_instruction_hook,
         deploy_watch::repoint_test_support,
+        settings::remove_hooks,
+        skill_link::remove,
         service_files::install,
         service::start,
     ];
@@ -254,40 +236,20 @@ pub fn run_reporting(
 pub enum Action {
     /// The user's systemd answers `systemctl --user`.
     SystemdUserAvailable,
-    /// The skill directory already links to the checkout.
-    SkillDirAlreadyLinked {
-        skill_dir: PathBuf,
-        repo_root: PathBuf,
-    },
-    /// The old skill directory was moved to a backup.
-    SkillDirMoved { skill_dir: PathBuf, backup: PathBuf },
-    /// The skill directory now links to the checkout.
-    SkillDirLinked {
-        skill_dir: PathBuf,
-        repo_root: PathBuf,
-    },
-    /// A session hook now runs this checkout's board command.
-    HookRepointed {
+    /// A board hook was taken out of the settings.
+    HookRemoved {
         hook: Hook,
         path: PathBuf,
         command: String,
     },
-    /// A session hook already ran this checkout's board command.
-    HookAlreadyRepointed {
-        hook: Hook,
-        path: PathBuf,
-        command: String,
-    },
-    /// The settings hold no session hook running the old board command.
-    HookNotFound { hook: Hook, path: PathBuf },
-    /// The settings now hold the hook that reports every session start to the board.
-    RegisterHookAdded { path: PathBuf, command: String },
-    /// The settings already held the hook that reports every session start to the board.
-    RegisterHookAlreadyPresent { path: PathBuf, command: String },
-    /// The settings now hold the hook that gives every session its board instruction.
-    InstructionHookAdded { path: PathBuf, command: String },
-    /// The settings already held the hook that gives every session its board instruction.
-    InstructionHookAlreadyPresent { path: PathBuf, command: String },
+    /// The settings hold none of the board's hooks.
+    NoHooksToRemove { path: PathBuf },
+    /// The link that made this checkout the `board` skill was removed.
+    SkillLinkRemoved { link: PathBuf, repo_root: PathBuf },
+    /// There is nothing where the `board` skill link was.
+    SkillLinkAbsent { link: PathBuf },
+    /// What is at the `board` skill's path is no link to this checkout and was left alone.
+    SkillLinkLeft { link: PathBuf, repo_root: PathBuf },
     /// The `deploy-watch` test support now loads the Python fixture by its absolute path.
     DeployWatchRepointed { path: PathBuf, fixture: PathBuf },
     /// The `deploy-watch` test support already loads the Python fixture by its absolute path.
@@ -327,71 +289,32 @@ impl fmt::Display for Action {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SystemdUserAvailable => write!(f, "systemd user services are available"),
-            Self::SkillDirAlreadyLinked {
-                skill_dir,
-                repo_root,
+            Self::HookRemoved {
+                hook,
+                path,
+                command,
             } => write!(
                 f,
-                "skill directory {} already links to {}",
-                skill_dir.display(),
+                "removed the {hook} hook from {}: {command}",
+                path.display()
+            ),
+            Self::NoHooksToRemove { path } => {
+                write!(f, "no board hooks to remove in {}", path.display())
+            }
+            Self::SkillLinkRemoved { link, repo_root } => write!(
+                f,
+                "removed the board skill link {} to {}",
+                link.display(),
                 repo_root.display()
             ),
-            Self::SkillDirMoved { skill_dir, backup } => {
-                write!(f, "moved {} to {}", skill_dir.display(), backup.display())
+            Self::SkillLinkAbsent { link } => {
+                write!(f, "no board skill link to remove at {}", link.display())
             }
-            Self::SkillDirLinked {
-                skill_dir,
-                repo_root,
-            } => {
-                write!(
-                    f,
-                    "linked {} to {}",
-                    skill_dir.display(),
-                    repo_root.display()
-                )
-            }
-            Self::HookRepointed {
-                hook,
-                path,
-                command,
-            } => write!(
+            Self::SkillLinkLeft { link, repo_root } => write!(
                 f,
-                "repointed the {hook} hook in {} to {command} {hook}",
-                path.display()
-            ),
-            Self::HookAlreadyRepointed {
-                hook,
-                path,
-                command,
-            } => write!(
-                f,
-                "the {hook} hook in {} already runs {command} {hook}",
-                path.display()
-            ),
-            Self::HookNotFound { hook, path } => write!(
-                f,
-                "no {hook} hook found in {}; nothing changed for it",
-                path.display()
-            ),
-            Self::RegisterHookAdded { path, command } => write!(
-                f,
-                "added the register hook to {}: {command}",
-                path.display()
-            ),
-            Self::RegisterHookAlreadyPresent { path, command } => write!(
-                f,
-                "the register hook in {} already runs {command}",
-                path.display()
-            ),
-            Self::InstructionHookAdded { path, command } => write!(
-                f,
-                "added the board instruction hook to {}: {command}",
-                path.display()
-            ),
-            Self::InstructionHookAlreadyPresent { path, command } => write!(
-                f,
-                "the board instruction hook in {} already runs {command}",
-                path.display()
+                "left {} as it is: it is not a link to {}",
+                link.display(),
+                repo_root.display()
             ),
             Self::DeployWatchRepointed { path, fixture } => write!(
                 f,
@@ -452,8 +375,7 @@ impl fmt::Display for Action {
     }
 }
 
-/// Why `install` stopped. Whenever one of these is returned for the skill
-/// directory, nothing was changed unless the message says otherwise.
+/// Why `install` stopped.
 #[derive(Debug, Error)]
 pub enum InstallError {
     #[error("failed to {operation} {}: {source}", path.display())]
@@ -462,36 +384,6 @@ pub enum InstallError {
         path: PathBuf,
         source: io::Error,
     },
-
-    #[error("the embedded bootstrap manifest is invalid: {0}")]
-    Manifest(#[from] skill_dir::ManifestError),
-
-    #[error(
-        "skill directory {} is a symlink to {}, not to {}, so it was left as it is",
-        path.display(), target.display(), repo_root.display()
-    )]
-    ForeignSymlink {
-        path: PathBuf,
-        target: PathBuf,
-        repo_root: PathBuf,
-    },
-
-    #[error("skill directory {} is not a directory, so it was left as it is", path.display())]
-    NotADirectory { path: PathBuf },
-
-    #[error(
-        "{differences}\n{} differs from the board's bootstrap commit, so it was left as it is. \
-         Move those edits into the repository at {} or undo them, then run install again.",
-        path.display(), repo_root.display()
-    )]
-    Drift {
-        path: PathBuf,
-        repo_root: PathBuf,
-        differences: skill_dir::Differences,
-    },
-
-    #[error("backup {} already exists, so nothing was changed", path.display())]
-    BackupExists { path: PathBuf },
 
     #[error(
         "install runs on the host, not inside a cage: it edits your Claude Code settings, \
@@ -514,17 +406,11 @@ pub enum InstallError {
     )]
     NotInstalledBinary,
 
-    #[error("there is no Claude Code settings file at {}", path.display())]
-    SettingsMissing { path: PathBuf },
-
     #[error("{} is not valid JSON, so it was left as it is: {source}", path.display())]
     SettingsInvalid {
         path: PathBuf,
         source: serde_json::Error,
     },
-
-    #[error("{} has {found}, so it was left as it is", path.display())]
-    SettingsUnexpectedShape { path: PathBuf, found: &'static str },
 
     #[error(
         "the board's Python fixture path {} is not valid UTF-8, so deploy-watch cannot load it",
@@ -592,11 +478,12 @@ impl InstallError {
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
+    use std::os::unix::fs::symlink;
     use std::os::unix::net::UnixListener;
 
     use super::*;
     use test_support::{
-        Fixture, OnShutdown, StubServer, backdate, modified, settings_text, unused_port,
+        Fixture, OLD_COMMAND, OnShutdown, StubServer, backdate, modified, unused_port,
     };
 
     fn endpoint(port: u16) -> Endpoint {
@@ -638,26 +525,6 @@ mod tests {
             }
         }
         contents
-    }
-
-    #[test]
-    fn a_checkout_in_the_home_directory_gets_the_tilde_command() {
-        let fixture = Fixture::bare(unused_port());
-
-        assert_eq!(
-            fixture.ctx.board_command(),
-            "~/code/board/bin/session-board"
-        );
-    }
-
-    #[test]
-    fn a_checkout_outside_the_home_directory_gets_the_absolute_command() {
-        let fixture = Fixture::with_checkout_outside_home(unused_port());
-
-        assert_eq!(
-            fixture.ctx.board_command(),
-            format!("{}/bin/session-board", fixture.ctx.repo_root.display())
-        );
     }
 
     #[test]
@@ -821,54 +688,24 @@ mod tests {
         let error = run(&fixture.ctx).unwrap_err();
 
         assert!(matches!(error, InstallError::InCage), "{error}");
-        assert!(fs::symlink_metadata(fixture.ctx.skill_dir()).is_err());
+        assert!(fs::symlink_metadata(fixture.ctx.skill_link()).is_err());
         assert!(!fixture.ctx.config_home.exists());
         assert_eq!(fixture.systemctl_calls(), Vec::<String>::new());
         assert_eq!(fixture.settings(), settings);
         assert_eq!(fixture.deploy_watch(), deploy_watch);
     }
 
-    /// Takes the register and instruction hooks off the end of `SessionStart`, after checking them.
-    fn remove_added_session_start_hooks(installed: &mut serde_json::Value, command: &str) {
-        let session_start = installed
-            .pointer_mut("/hooks/SessionStart")
-            .and_then(serde_json::Value::as_array_mut)
-            .unwrap();
-        let instruction = session_start.pop().unwrap();
-        let registration = session_start.pop().unwrap();
-        assert_eq!(
-            registration["hooks"][0]["command"],
-            format!("{command} register >/dev/null 2>&1 || true")
-        );
-        assert_eq!(
-            instruction,
-            serde_json::json!({"hooks": [{
-                "type": "command",
-                "command": format!("{command} instruction 2>/dev/null || true"),
-                "timeout": 5,
-            }]})
-        );
-    }
-
-    fn session_start_commands_ending(settings: &str, suffix: &str) -> usize {
-        let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
-        settings["hooks"]["SessionStart"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|entry| entry["hooks"][0]["command"].as_str())
-            .filter(|command| command.ends_with(suffix))
-            .count()
-    }
-
     #[test]
-    fn every_step_runs_in_order_and_a_second_run_changes_nothing() {
+    fn every_step_runs_in_order_and_a_second_run_finds_nothing_to_remove() {
         let port = unused_port();
         let fixture = Fixture::prepared(port);
         let _unit_server = StubServer::start_when(fixture.active_marker(), port, OnShutdown::Exit);
         let ctx = &fixture.ctx;
+        fs::create_dir_all(ctx.skills_dir()).unwrap();
+        symlink(&ctx.repo_root, ctx.skill_link()).unwrap();
         let unit = ctx.service();
-        let command = ctx.board_command();
+        let link = ctx.skill_link().display().to_string();
+        let repo_root = ctx.repo_root.display().to_string();
         let settings = ctx.settings_path().display().to_string();
         let deploy_watch = ctx.deploy_watch_test_support_path().display().to_string();
         let python_fixture = ctx.python_fixture_path().display().to_string();
@@ -882,34 +719,18 @@ mod tests {
             [
                 "systemd user services are available".to_owned(),
                 format!(
-                    "linked {} to {}",
-                    ctx.skill_dir().display(),
-                    ctx.repo_root.display()
-                ),
-                format!("repointed the relink hook in {settings} to {command} relink"),
-                format!("repointed the ended hook in {settings} to {command} ended"),
-                format!(
-                    "added the register hook to {settings}: {command} register >/dev/null 2>&1 || true"
-                ),
-                format!(
-                    "added the board instruction hook to {settings}: \
-                     {command} instruction 2>/dev/null || true"
-                ),
-                format!(
                     "updated {deploy_watch} to load the board's Python fixture {python_fixture}"
                 ),
+                format!("removed the relink hook from {settings}: {OLD_COMMAND} relink"),
+                format!("removed the ended hook from {settings}: {OLD_COMMAND} ended"),
+                format!("removed the board skill link {link} to {repo_root}"),
                 format!("wrote the board service unit {unit_file}"),
                 format!("created the board service's environment file {env_file}"),
                 format!("enabled {unit}, so it starts with your user session"),
                 format!("started {unit}; the board answers at http://127.0.0.1:{port}/"),
             ]
         );
-        let mut installed: serde_json::Value = serde_json::from_str(&fixture.settings()).unwrap();
-        remove_added_session_start_hooks(&mut installed, &command);
-        assert_eq!(
-            installed,
-            serde_json::from_str::<serde_json::Value>(&settings_text(&command)).unwrap()
-        );
+        let settings_after = fixture.settings();
 
         let lines: Vec<String> = run(ctx).unwrap().iter().map(ToString::to_string).collect();
 
@@ -917,37 +738,16 @@ mod tests {
             lines,
             [
                 "systemd user services are available".to_owned(),
-                format!(
-                    "skill directory {} already links to {}",
-                    ctx.skill_dir().display(),
-                    ctx.repo_root.display()
-                ),
-                format!("the relink hook in {settings} already runs {command} relink"),
-                format!("the ended hook in {settings} already runs {command} ended"),
-                format!(
-                    "the register hook in {settings} already runs \
-                     {command} register >/dev/null 2>&1 || true"
-                ),
-                format!(
-                    "the board instruction hook in {settings} already runs \
-                     {command} instruction 2>/dev/null || true"
-                ),
                 format!("{deploy_watch} already loads the board's Python fixture {python_fixture}"),
+                format!("no board hooks to remove in {settings}"),
+                format!("no board skill link to remove at {link}"),
                 format!("the board service unit {unit_file} is up to date"),
                 format!("kept the board service's environment file {env_file} as it is"),
                 format!("{unit} is already enabled"),
                 format!("restarted {unit}; the board answers at http://127.0.0.1:{port}/"),
             ]
         );
-        let settings_after = fixture.settings();
-        assert_eq!(
-            session_start_commands_ending(&settings_after, " register >/dev/null 2>&1 || true"),
-            1
-        );
-        assert_eq!(
-            session_start_commands_ending(&settings_after, " instruction 2>/dev/null || true"),
-            1
-        );
+        assert_eq!(fixture.settings(), settings_after);
     }
 
     #[test]
@@ -955,8 +755,8 @@ mod tests {
         let port = unused_port();
         let fixture = Fixture::prepared(port);
         let _unit_server = StubServer::start_when(fixture.active_marker(), port, OnShutdown::Exit);
-        let skill = fixture.ctx.skills_dir().join("deploy-hub").join("SKILL.md");
-        let text = format!("Deploy hub.\n\nRun `{OLD_BOARD_COMMAND} show`.\n");
+        let skill = fixture.ctx.skills_dir().join("deploy-hub").join("notes.md");
+        let text = format!("Deploy hub.\n\nRun `{OLD_COMMAND} show`.\n");
         fs::create_dir_all(skill.parent().unwrap()).unwrap();
         fs::write(&skill, &text).unwrap();
         let past = backdate(&skill);
@@ -974,17 +774,21 @@ mod tests {
     #[test]
     fn the_first_failing_step_stops_the_run_and_earlier_steps_are_reported() {
         let fixture = Fixture::bare(unused_port());
+        fixture.write_settings("{");
         let mut reported = Vec::new();
 
         let error =
             run_reporting(&fixture.ctx, |action| reported.push(action.to_string())).unwrap_err();
 
         assert!(
-            matches!(error, InstallError::SettingsMissing { .. }),
+            matches!(error, InstallError::SettingsInvalid { .. }),
             "{error}"
         );
         assert_eq!(reported.len(), 2);
-        assert!(reported[1].starts_with("linked "));
+        assert!(
+            reported[1].starts_with("no deploy-watch skill "),
+            "{reported:?}"
+        );
         assert!(!fixture.ctx.unit_path().exists());
     }
 }

@@ -9,12 +9,11 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::layout::{Align, INDENT, aligned, item, shortened, wrapped};
-use crate::skill_backup::Backup;
 
 const UNITS: [&str; 6] = ["KB", "MB", "GB", "TB", "PB", "EB"];
 
-/// What can go, what stays because it cannot be told, and the skill backups.
-pub(super) fn listing(listing: &Listing, backups: &[Backup], zone: &TimeZone) -> String {
+/// What can go, and what stays because it cannot be told.
+pub(super) fn listing(listing: &Listing, zone: &TimeZone) -> String {
     let mut text = if listing.entries.is_empty() {
         "Nothing to remove.\n".to_owned()
     } else {
@@ -31,15 +30,6 @@ pub(super) fn listing(listing: &Listing, backups: &[Backup], zone: &TimeZone) ->
     }
     if let Some(held) = &listing.held_back {
         text.push_str(&held_back(held));
-    }
-    if !backups.is_empty() {
-        text.push_str("\nNot removed (skill backups, which you can delete by hand):\n");
-        for backup in backups {
-            text.push_str(&item(
-                &printable(&backup.path.display().to_string()),
-                &backup.bytes.map_or_else(|| "size unknown".to_owned(), size),
-            ));
-        }
     }
     text
 }
@@ -214,7 +204,6 @@ fn size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::path::PathBuf;
 
     use board_server::cleanup::{Failed, Kept, Unclear};
     use jiff::tz::Offset;
@@ -297,19 +286,6 @@ mod tests {
         ]
     }
 
-    fn made_up_backups() -> Vec<Backup> {
-        vec![
-            Backup {
-                path: PathBuf::from("/home/u/.claude/board-skill-backup-20231114T221320Z"),
-                bytes: Some(2048),
-            },
-            Backup {
-                path: PathBuf::from("/home/u/.claude/board-skill-backup-20260101T000000Z"),
-                bytes: None,
-            },
-        ]
-    }
-
     fn names<const COUNT: usize>(names: [&str; COUNT]) -> BTreeSet<String> {
         names.map(str::to_owned).into()
     }
@@ -339,18 +315,15 @@ mod tests {
             }),
         };
 
-        insta::assert_snapshot!(listing(&listed, &made_up_backups(), &two_hours_east()));
+        insta::assert_snapshot!(listing(&listed, &two_hours_east()));
     }
 
     #[test]
-    fn a_listing_of_nothing_still_names_the_backups() {
-        let listed = Listing::default();
-
+    fn a_listing_of_nothing_says_so() {
         assert_eq!(
-            listing(&listed, &[], &two_hours_east()),
+            listing(&Listing::default(), &two_hours_east()),
             "Nothing to remove.\n"
         );
-        insta::assert_snapshot!(listing(&listed, &made_up_backups(), &two_hours_east()));
     }
 
     #[test]
@@ -368,7 +341,7 @@ mod tests {
             ..Listing::default()
         };
 
-        insta::assert_snapshot!(listing(&listed, &[], &two_hours_east()));
+        insta::assert_snapshot!(listing(&listed, &two_hours_east()));
     }
 
     #[test]
@@ -413,7 +386,7 @@ mod tests {
             failed: Vec::new(),
         };
 
-        let listing = listing(&listed, &made_up_backups(), &two_hours_east());
+        let listing = listing(&listed, &two_hours_east());
         let removal = removal(&report, &two_hours_east());
 
         assert_fits(&listing);
@@ -432,7 +405,7 @@ mod tests {
         };
 
         assert_eq!(
-            listing(&listed, &[], &two_hours_east()),
+            listing(&listed, &two_hours_east()),
             "Dead sessions:\n  (no title)\n    time unknown  1 B  s1\nTotal: 1 entry, 1 B\n"
         );
     }

@@ -135,5 +135,6 @@ fn run_install() -> anyhow::Result<()> {
         in_cage,
     )?;
     install::run_reporting(&ctx, |action| println!("{action}"))?;
+    println!("{}", install::GOING_BACK);
     Ok(())
 }

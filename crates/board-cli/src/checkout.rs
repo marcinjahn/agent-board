@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// A checkout of the board's repository, which holds the launcher the skill and the hooks call.
+/// A checkout of the board's repository, which holds the launcher the hooks call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checkout {
     root: PathBuf,
@@ -45,7 +45,7 @@ impl Checkout {
         self.root.join("bin")
     }
 
-    /// The `session-board` launcher the skill and the hooks call.
+    /// The `session-board` launcher the hooks call.
     #[must_use]
     pub fn session_board(&self) -> PathBuf {
         self.bin().join("session-board")

@@ -497,7 +497,7 @@ fn what_the_rule_does_not_name_is_never_listed() {
         "state/watchers/file.tmp",
         "state/layouts/7.txt",
         "run/unknown",
-        "board-skill-backup-20231114T221320Z/SKILL.md",
+        "beside-the-state/notes.txt",
     ] {
         fixture.file(file, "x", OLD);
     }

@@ -60,7 +60,7 @@ mod tests {
              found); the board server runs as a systemd user service, so install systemd and \
              make sure `systemctl --user` works in your session, then run install again"
         );
-        assert!(fs::symlink_metadata(fixture.ctx.skill_dir()).is_err());
+        assert!(fs::symlink_metadata(fixture.ctx.skill_link()).is_err());
         assert!(!fixture.ctx.config_home.exists());
     }
 

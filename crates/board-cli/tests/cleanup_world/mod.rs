@@ -1,6 +1,5 @@
 //! Everything a cleanup may look at, made up in temporary directories, and the whole of it taken
-//! down for comparison: the state directory, the runtime directory, the home with its skill
-//! backups, and a directory outside them all that nothing may ever touch.
+//! down for comparison: the state directory, the runtime directory, the home, and a directory outside them all that nothing may ever touch.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -22,14 +21,6 @@ pub const DAY: Duration = Duration::from_hours(24);
 /// a server removes boards by itself when it starts.
 pub const OLD: Duration = Duration::from_hours(10 * 24);
 
-const BACKUPS: [(&str, Duration); 2] = [
-    (
-        "board-skill-backup-20231114T221320Z",
-        Duration::from_hours(3 * 365 * 24),
-    ),
-    ("board-skill-backup-20260101T000000Z", OLD),
-];
-const NOT_REMOVED: &str = "\nNot removed (skill backups, which you can delete by hand):\n";
 /// What a running server writes in its state directory whatever a test does.
 const SERVER_FILES: [&str; 3] = [
     "state/events.jsonl",
@@ -51,8 +42,8 @@ pub struct World {
 }
 
 impl World {
-    /// The world of the board with these directories, with its two skill backups and a few old
-    /// files outside, and nothing else yet. Worlds counted from the same `now` hold files of the
+    /// The world of the board with these directories, with a few old files
+    /// outside, and nothing else yet. Worlds counted from the same `now` hold files of the
     /// same times.
     pub fn new(state: &Path, home: &Path, runtime: &Path, now: SystemTime) -> Self {
         for directory in [state, home, runtime] {
@@ -73,11 +64,6 @@ impl World {
             SocketDirectory::new(world.sockets())
                 .ensure()
                 .expect("the socket directory");
-        }
-        for (name, age) in BACKUPS {
-            let skill = world.backup(name).join("SKILL.md");
-            world.file(&skill, "made up", age);
-            world.age(&world.backup(name), age);
         }
         world.file(&world.outside("kept.json"), "{}", OLD);
         world.file(&world.outside("nested/kept.txt"), "made up", OLD);
@@ -110,10 +96,6 @@ impl World {
         copy_with_times(&from, &to);
         fs::remove_dir_all(from).expect("the directory is moved");
         to
-    }
-
-    fn backup(&self, name: &str) -> PathBuf {
-        self.home.join(".claude").join(name)
     }
 
     /// Sets when `path` itself, which may be a symlink or a socket, was last changed.
@@ -243,17 +225,6 @@ impl World {
             take_down(path, root, &mut nodes);
         }
         Snapshot(nodes)
-    }
-
-    /// Asserts that `stdout` names both skill backups as not removed.
-    pub fn assert_names_backups(&self, stdout: &str) {
-        let (_, section) = stdout
-            .split_once(NOT_REMOVED)
-            .unwrap_or_else(|| panic!("no skill backups in: {stdout}"));
-        for (name, _) in BACKUPS {
-            let path = self.backup(name);
-            assert!(section.contains(&path.display().to_string()), "{stdout}");
-        }
     }
 }
 

@@ -11,10 +11,9 @@ mod common;
 mod pty;
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, Permissions};
+use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
-use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -31,8 +30,6 @@ use pty::{Sandbox, Terminal};
 const DAY: Duration = Duration::from_hours(24);
 const QUESTION: &[u8] = b"Remove? [y/N] ";
 const SERVER_CANNOT_START: &str = "The board server cannot start until this is answered.";
-const OLDER_BACKUP: &str = "board-skill-backup-20231114T221320Z";
-const NEWER_BACKUP: &str = "board-skill-backup-20260101T000000Z";
 
 /// Writes the board of a session that has no lifeline, so is dead, last changed `age` ago.
 fn dead_session(state: &Path, sid: &str, age: Duration) -> PathBuf {
@@ -265,9 +262,6 @@ fn a_time_is_written_in_the_local_time_zone() {
 fn a_running_server_does_the_listing_and_the_removal() {
     let board = Board::serving();
     let dead = dead_session(board.state(), "gone", 10 * DAY);
-    let _outside = skill_backups(board.home());
-    let claude = board.home().join(".claude");
-    let before = tree(&claude);
 
     let listed = board.sb(&["cleanup", "--dry-run"]);
     assert_eq!(listed.code, Some(0), "{listed:?}");
@@ -278,11 +272,6 @@ fn a_running_server_does_the_listing_and_the_removal() {
     assert_eq!(removed.code, Some(0), "{removed:?}");
     assert_eq!(removed.stderr, "");
     assert!(!dead.exists());
-    assert!(
-        removed.stdout.contains(&not_removed(board.home())),
-        "{removed:?}"
-    );
-    assert_eq!(tree(&claude), before);
     assert!(
         board.server_log().contains("cleaned up session gone"),
         "{}",
@@ -358,8 +347,6 @@ fn what_the_server_keeps_and_fails_to_remove_is_said() {
         ],
     );
 
-    let _outside = skill_backups(board.home());
-
     let output = board.sb(&["cleanup", "--yes"]);
 
     assert_eq!(output.code, Some(1), "{output:?}");
@@ -368,10 +355,6 @@ fn what_the_server_keeps_and_fails_to_remove_is_said() {
         "session-board: cleanup: cannot remove session/c: denied\n"
     );
     assert!(!output.stdout.contains('\u{1b}'), "{output:?}");
-    assert!(
-        output.stdout.contains(&not_removed(board.home())),
-        "{output:?}"
-    );
     assert!(
         output.stdout.contains("Total: 3 entries, 300 B\n"),
         "{output:?}"
@@ -475,102 +458,6 @@ fn a_cage_is_refused_before_anything_is_read_or_asked() {
     assert_eq!(tree(board.state()), before);
 }
 
-/// Fills `~/.claude` of `home` with two skill backups and with what only looks like one.
-/// Returns the directory outside it that a symlink of a backup's name points to.
-fn skill_backups(home: &Path) -> TempDir {
-    assert_temporary(home);
-    let claude = home.join(".claude");
-    let outside = TempDir::new().expect("a directory outside");
-    fs::write(outside.path().join("large"), vec![0; 1 << 20]).expect("a large file");
-    for (backup, length) in [(OLDER_BACKUP, 10), (NEWER_BACKUP, 2048)] {
-        let directory = claude.join(backup).join("skills");
-        fs::create_dir_all(&directory).expect("a backup");
-        fs::write(directory.join("SKILL.md"), vec![b'a'; length]).expect("its file");
-    }
-    symlink(outside.path(), claude.join(OLDER_BACKUP).join("linked")).expect("a link inside");
-    symlink(
-        outside.path().join("large"),
-        claude.join(OLDER_BACKUP).join("linked-file"),
-    )
-    .expect("a link to a file inside");
-    for name in [
-        "board-skill-backup-old",
-        "board-skill-backup-20231114T221320Z.old",
-    ] {
-        fs::create_dir(claude.join(name)).expect("a directory that is no backup");
-    }
-    fs::write(claude.join("board-skill-backup-20240101T000000Z"), "").expect("a file");
-    symlink(
-        outside.path(),
-        claude.join("board-skill-backup-20250101T000000Z"),
-    )
-    .expect("a link of a backup's name");
-    outside
-}
-
-fn not_removed(home: &Path) -> String {
-    let claude = home.join(".claude");
-    format!(
-        "\nNot removed (skill backups, which you can delete by hand):\n  {}\n    10 B\n  {}\n    2.0 KB\n",
-        claude.join(OLDER_BACKUP).display(),
-        claude.join(NEWER_BACKUP).display()
-    )
-}
-
-#[test]
-fn skill_backups_are_listed_and_never_touched() {
-    let board = Board::without_service();
-    let _outside = skill_backups(board.home());
-    let claude = board.home().join(".claude");
-    let before = tree(&claude);
-    let section = not_removed(board.home());
-
-    let nothing_else = board.sb(&["cleanup", "--yes"]);
-    assert_eq!(
-        nothing_else,
-        Output::of(0, &format!("Nothing to remove.\n{section}"))
-    );
-    assert_eq!(tree(&claude), before);
-
-    let dead = dead_session(board.state(), "gone", 10 * DAY);
-    let bytes = fs::metadata(&dead).expect("the board").len();
-    for args in [&["cleanup", "--dry-run"][..], &["cleanup", "--yes"]] {
-        let output = board.sb(args);
-        assert_eq!(output.code, Some(0), "{output:?}");
-        assert!(
-            output
-                .stdout
-                .contains(&format!("Total: 1 entry, {bytes} B\n{section}")),
-            "{output:?}"
-        );
-        assert_eq!(tree(&claude), before, "{args:?}");
-    }
-    assert!(!dead.exists());
-}
-
-#[test]
-fn a_skill_backup_that_cannot_be_read_has_no_size() {
-    let board = Board::without_service();
-    let backup = board.home().join(".claude").join(OLDER_BACKUP);
-    fs::create_dir_all(&backup).expect("a backup");
-    fs::set_permissions(&backup, Permissions::from_mode(0o000)).expect("it is closed");
-    let readable = fs::read_dir(&backup).is_ok();
-
-    let output = board.sb(&["cleanup", "--dry-run"]);
-
-    fs::set_permissions(&backup, Permissions::from_mode(0o755)).expect("it is opened");
-    assert_eq!(output.code, Some(0), "{output:?}");
-    // Root reads a directory whatever its mode.
-    if !readable {
-        assert!(
-            output
-                .stdout
-                .ends_with(&format!("{}\n    size unknown\n", backup.display())),
-            "{output:?}"
-        );
-    }
-}
-
 /// Runs `cleanup` on a terminal, types `typed` once it asks, and returns whether the dead session
 /// is still there and what the terminal showed.
 fn answer(typed: &[u8]) -> (bool, String) {
@@ -615,26 +502,4 @@ fn anything_else_and_the_end_of_the_input_remove_nothing() {
         let (kept, shown) = answer(typed);
         assert!(kept, "{typed:?}: {shown}");
     }
-}
-
-#[test]
-fn skill_backups_stay_after_a_no() {
-    let sandbox = Sandbox::new();
-    dead_session(sandbox.state(), "gone", 10 * DAY);
-    let _outside = skill_backups(sandbox.home());
-    let claude = sandbox.home().join(".claude");
-    let before = tree(&claude);
-    let terminal = Terminal::new(Size {
-        cols: 200,
-        rows: 50,
-    });
-    let mut cleanup = sandbox.start(&terminal, ["cleanup"]);
-    terminal.wait_for(QUESTION);
-
-    terminal.write(b"n\r");
-
-    assert_eq!(cleanup.wait().code(), Some(0));
-    let shown = String::from_utf8_lossy(&terminal.wait_for(b"Nothing was removed.")).into_owned();
-    assert!(shown.contains(NEWER_BACKUP), "{shown}");
-    assert_eq!(tree(&claude), before);
 }

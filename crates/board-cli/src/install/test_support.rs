@@ -170,7 +170,7 @@ impl Fixture {
     }
 
     /// As [`Fixture::bare`], with settings that name the old command, and a `deploy-watch` skill
-    /// that loads the board's test support through the skill link.
+    /// that loads the board's test support through the skill link's path.
     pub fn prepared(port: u16) -> Self {
         let fixture = Self::bare(port);
         fixture.write_settings(&settings_text(OLD_COMMAND));
