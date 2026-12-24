@@ -39,8 +39,8 @@
   /* Between two readings of the prompt that must agree, and before a failed second look is repeated:
      a redraw passes through half-drawn moments. */
   var READING_GAP_MS = 100;
-  /* How long two readings may take to agree. */
-  var AGREE_WAIT_MS = 1000;
+  /* How long the line looks for the prompt before the page says so. */
+  var SAY_LOOKING_MS = 1000;
 
   /* What the emulator sends by itself: its answers to the program's queries (CSI, and DCS and OSC
      with their end) and its focus reports. With a modifier, F3 has the form of a cursor position in
@@ -50,9 +50,17 @@
 
   var SENTENCES = {
     sending: "Sending image\u2026",
+    looking: "Looking for the session's prompt\u2026",
     noPrompt:
-      "The session shows no prompt that can take an image. It may be showing a menu or its " +
-      "transcript. Nothing was sent; your message and images are kept.",
+      "The session shows no prompt that can take an image: a menu, a question or its transcript " +
+      "is in front of it, or the prompt's last line is empty. Close what is open in the " +
+      "terminal, then send again. Nothing was sent; your message and images are kept.",
+    unsteady:
+      "The session's screen kept changing for 10 seconds, so the board could not find its " +
+      "prompt. Send again when it is calm. Nothing was sent; your message and images are kept.",
+    notConnected:
+      "The terminal is not connected to the session. Send again when it shows the session. " +
+      "Nothing was sent; your message and images are kept.",
     noLabelInSend:
       "The session did not take the image. It may be showing a question, a menu or its " +
       "transcript. Nothing was sent; your message and images are kept. If the image's path shows " +
@@ -66,6 +74,12 @@
     promptChanged:
       "The image's label showed, then the prompt changed. Nothing more was sent; look at the " +
       "terminal.",
+    inAgentList:
+      "The images are in the prompt, but the cursor is in the list of agents below it, where " +
+      "Enter would not send them. Press Escape in the terminal, then Enter.",
+    toSubagent:
+      "The image went to the subagent whose view is open. It gets the file's path, not the " +
+      "picture, and must read the file itself.",
     lateLabel: "The session took the image after all. It is in the prompt.",
     noPaste: "the session's program takes no paste at the moment",
     notRegistered: "a session that has not registered yet takes no images",
@@ -525,14 +539,15 @@
 
      An image is the page's own value with an `id`. `clock` is `{now, setTimeout, clearTimeout}`.
      `page` has:
-     - `readiness()`: "ready", "wait" while the screen cannot be read (not connected, output not
-       parsed, a size under way), or "noPaste" when bracketed paste is off;
-     - `read()`: the reading of readPrompt(); not called while the page says "wait";
+     - `readiness()`: "disconnected" while the terminal is not connected, "wait" while output is
+       not parsed or a size is under way, "noPaste" when bracketed paste is off, or "ready";
+     - `read()`: the reading of readPrompt(); called only for "ready" and "noPaste", because the
+       screen cannot be read otherwise;
      - `upload(image, done)`, which calls `done(refusal, path)` with one of the two;
      - `paste(path)`, `sendMessage(text)` and `pressEnter()`;
      - `hold()`: nothing else is to be written into the prompt from now on; called again for each
-       further step, which renews it. `release()`: the line that held has ended, once for all its
-       calls of `hold()`;
+       further step and after an interruption, which renews it. `release()`: the line that held
+       has ended, once for all its calls of `hold()`;
      - `taken(image)`: its label has shown; answers whether the image was at the message box;
      - `kept(images, reason)`: these are pending images now, the first failed with the reason;
      - `status(sentence, underWay)`, or null when there is nothing more to say; `underWay` when the
@@ -553,6 +568,8 @@
     this.progress = null;
     /* Whether the line has pasted an image since it was last idle. */
     this.pasted = false;
+    /* Whether an image of the line went into the prompt of a subagent's view. */
+    this.toSubagent = false;
     /* Whether the line holds the prompt, from before it reads it for a path to paste until it
        ends. */
     this.holding = false;
@@ -598,16 +615,15 @@
       this.heldUntil = phase.due;
       if (this.steps.length) this.stop(SENTENCES.promptChanged);
       else this.finish();
-    } else if (phase.name === "upload") {
-      this.stop(SENTENCES.noLabel);
-    } else if (phase.name === "prompt") {
-      if (phase.path || this.pasted) {
+    } else if (phase.name === "upload" || phase.name === "prompt") {
+      if (this.pasted) {
         this.stop(SENTENCES.noLabel);
-        return;
+      } else if (phase.name === "prompt") {
+        phase.previous = null;
+        phase.agreed = false;
+        /* The server forgets the hold of a terminal that disconnects. */
+        if (this.holding) this.page.hold();
       }
-      phase.previous = null;
-      /* Not past the step's limit, or interruptions that go on would keep it reading for ever. */
-      if (this.clock.now() < phase.due) phase.firstAt = null;
     }
   };
 
@@ -710,8 +726,12 @@
 
   ImageLine.prototype.showProgress = function (step) {
     var send = step.send;
-    var sentence =
-      step.image && send ? sendingSentence(send.taken + 1, send.total) : SENTENCES.sending;
+    this.sayUnderWay(
+      step.image && send ? sendingSentence(send.taken + 1, send.total) : SENTENCES.sending,
+    );
+  };
+
+  ImageLine.prototype.sayUnderWay = function (sentence) {
     if (sentence === this.progress) return;
     this.progress = sentence;
     this.page.status(sentence, true);
@@ -723,7 +743,7 @@
     /* The page asks at every output, and finding its readiness can mean measuring its layout. */
     if (!this.phase && !(this.missed && this.missed.searching)) return;
     var readiness = this.page.readiness();
-    var readable = readiness !== "wait";
+    var readable = readiness === "ready" || readiness === "noPaste";
     if (readable && this.findMissedLabel()) return;
     var phase = this.phase;
     if (!phase) return;
@@ -731,7 +751,7 @@
       if (!this.isHeld()) this.next(false);
     } else if (phase.name === "ready") {
       if (readable) this.write(this.steps[0].send);
-      else if (this.clock.now() >= phase.due) this.stop(SENTENCES.noPrompt);
+      else if (this.clock.now() >= phase.due) this.stop(noSteadyScreen(readiness));
     } else if (phase.name === "prompt") {
       this.lookForPrompt(phase, readiness);
     } else if (phase.name === "label") {
@@ -743,46 +763,49 @@
 
   /* Looks for the prompt to upload the step's image for or, with its `path`, to paste that into. */
   ImageLine.prototype.findPrompt = function (path) {
+    var now = this.clock.now();
     this.enter({
       name: "prompt",
-      due: this.clock.now() + READY_WAIT_MS,
+      due: now + READY_WAIT_MS,
+      sayAt: now + SAY_LOOKING_MS,
       path: path,
       previous: null,
       readAt: null,
-      firstAt: null,
+      /* Whether the last two readings agreed. */
+      agreed: false,
     });
   };
 
+  /* Goes on at once when two readings in a row agree on a prompt. Whatever else the screen shows
+     may still change, so only what it shows at the limit says why the line stops. */
   ImageLine.prototype.lookForPrompt = function (phase, readiness) {
-    var now = this.clock.now();
     if (readiness === "noPaste") {
       this.stop(SENTENCES.noPaste);
       return;
     }
-    if (readiness === "wait") {
-      if (now >= phase.due) this.stop(SENTENCES.noPrompt);
-      else this.wakeAt(phase.due);
+    var now = this.clock.now();
+    var readable = readiness === "ready";
+    if (readable && (!phase.previous || now >= phase.readAt + READING_GAP_MS)) {
+      var reading = this.page.read();
+      phase.agreed = !!phase.previous && sameReading(phase.previous, reading);
+      phase.previous = reading;
+      phase.readAt = now;
+      if (phase.agreed && !reading.blank) {
+        this.showProgress(this.steps[0]);
+        if (phase.path) this.paste(phase.path, reading);
+        else this.upload();
+        return;
+      }
+    }
+    if (now >= phase.due) {
+      this.stop(readable && phase.agreed ? SENTENCES.noPrompt : noSteadyScreen(readiness));
       return;
     }
-    if (phase.previous && now < phase.readAt + READING_GAP_MS) {
-      this.wakeAt(phase.readAt + READING_GAP_MS);
-      return;
-    }
-    var reading = this.page.read();
-    if (phase.previous && sameReading(phase.previous, reading)) {
-      if (reading.blank) this.stop(SENTENCES.noPrompt);
-      else if (phase.path) this.paste(phase.path, reading);
-      else this.upload();
-      return;
-    }
-    if (phase.firstAt === null) phase.firstAt = now;
-    if (now >= phase.firstAt + AGREE_WAIT_MS) {
-      this.stop(SENTENCES.noPrompt);
-      return;
-    }
-    phase.previous = reading;
-    phase.readAt = now;
-    this.wakeAt(now + READING_GAP_MS);
+    var wakeAt = phase.due;
+    if (now >= phase.sayAt) this.sayUnderWay(SENTENCES.looking);
+    else wakeAt = phase.sayAt;
+    if (readable) wakeAt = Math.min(wakeAt, phase.readAt + READING_GAP_MS);
+    this.wakeAt(wakeAt);
   };
 
   ImageLine.prototype.upload = function () {
@@ -816,6 +839,7 @@
     if (readable) {
       var reading = this.page.read();
       if (labelShown(phase.before, reading)) {
+        if (reading.inView) this.toSubagent = true;
         this.labelled(this.steps[0].image, reading);
         return;
       }
@@ -887,7 +911,13 @@
     }
   };
 
+  /* For a Send without text called only while the screen can be read. */
   ImageLine.prototype.write = function (send) {
+    /* Typing puts the cursor back into the prompt, Enter alone acts on the list. */
+    if (!send.text && this.page.read().inList) {
+      this.stop(SENTENCES.inAgentList);
+      return;
+    }
     this.steps.shift();
     this.missed = null;
     var phase = { name: "writing" };
@@ -904,6 +934,7 @@
     this.steps = [];
     this.phase = null;
     this.pasted = false;
+    this.toSubagent = false;
     this.wakeAt();
     if (this.holding) {
       this.holding = false;
@@ -913,10 +944,11 @@
   };
 
   ImageLine.prototype.finish = function () {
+    var note = this.toSubagent ? SENTENCES.toSubagent : null;
     this.halt();
-    if (this.progress) {
+    if (this.progress || note) {
       this.progress = null;
-      this.page.status(null);
+      this.page.status(note);
     }
     this.page.idle();
   };
@@ -935,10 +967,20 @@
     this.page.idle();
   };
 
+  /* Why the line stops at its limit when it found no steady screen. */
+  function noSteadyScreen(readiness) {
+    return readiness === "disconnected" ? SENTENCES.notConnected : SENTENCES.unsteady;
+  }
+
   /* What the status line says of a Send that stopped for `reason`. */
   function stoppedSentence(send, reason) {
-    if (reason === SENTENCES.promptChanged) return reason;
-    var notTaken = reason === SENTENCES.noLabel || reason === SENTENCES.noPrompt;
+    if (reason === SENTENCES.promptChanged || reason === SENTENCES.inAgentList) return reason;
+    var notTaken = [
+      SENTENCES.noLabel,
+      SENTENCES.noPrompt,
+      SENTENCES.unsteady,
+      SENTENCES.notConnected,
+    ].includes(reason);
     if (send.taken) return stoppedSendSentence(send.taken, notTaken ? null : reason);
     return reason === SENTENCES.noLabel ? SENTENCES.noLabelInSend : reason;
   }
