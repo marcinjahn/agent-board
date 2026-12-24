@@ -17,8 +17,11 @@ use crate::state::Locked;
 /// How much of an agent's note on an action it marked done is kept, in characters.
 const AGENT_NOTE_MAX_CHARS: usize = 500;
 
-/// The longest phase id an item can name, in characters.
-const PHASE_MAX_CHARS: usize = 80;
+/// The fields of an item that name a part of an initiative's plan, each with what its id is of.
+const PLAN_ID_FIELDS: [(&str, &str); 2] = [("phase", "a phase"), ("task", "a task")];
+
+/// The longest phase or task id an item can name, in characters.
+const PLAN_ID_MAX_CHARS: usize = 80;
 
 /// Writes the fields of an item that the server does not derive, on an item that is created if
 /// the board has none by this id. The write confirms the input the item held, if it ends it. An
@@ -35,7 +38,7 @@ pub(crate) fn patch(
     if let Some(value) = body.get("commands") {
         commands::check(value).map_err(|error| Error::bad_request(error.to_string()))?;
     }
-    let phase = body.get("phase").map(phase_to_store).transpose()?;
+    let plan_ids = plan_ids_to_store(body)?;
     let mut board = locked.load(sid)?;
     check_is_no_deployment(&board, item_id, body)?;
     check_link_is_named(&board, item_id, body)?;
@@ -47,14 +50,14 @@ pub(crate) fn patch(
         seq: locked.store().touch(&mut board)?,
     };
     let mut fields = without(body, &ITEM_DERIVED);
-    if let Some(phase) = &phase {
-        fields.insert("phase".to_owned(), phase.clone());
+    for (field, id) in &plan_ids {
+        fields.insert((*field).to_owned(), id.clone());
     }
     let events = item_write::write_fields(&mut board, &write, item_id.as_str(), fields)?;
-    if phase == Some(Value::Null)
-        && let Some(mut item) = board.item_mut(item_id.as_str())
-    {
-        item.remove("phase");
+    if let Some(mut item) = board.item_mut(item_id.as_str()) {
+        for (field, _) in plan_ids.iter().filter(|(_, id)| id.is_null()) {
+            item.remove(field);
+        }
     }
     locked.save(sid.as_str(), &board)?;
     locked.record(events);
@@ -258,9 +261,18 @@ fn check_options(options: &Value) -> Result<(), Error> {
     }
 }
 
-/// What a written `phase` stores: the id without the space around it, or null, which takes the
-/// phase off. A number is refused, since phase ids are compared as text.
-fn phase_to_store(value: &Value) -> Result<Value, Error> {
+/// What a write stores in each of the [`PLAN_ID_FIELDS`] it names.
+fn plan_ids_to_store(written: &Fields) -> Result<Vec<(&'static str, Value)>, Error> {
+    PLAN_ID_FIELDS
+        .into_iter()
+        .filter_map(|(field, of)| Some((field, of, written.get(field)?)))
+        .map(|(field, of, value)| plan_id_to_store(field, of, value).map(|id| (field, id)))
+        .collect()
+}
+
+/// What a written id of the plan stores: the id without the space around it, or null, which takes
+/// the field off. A number is refused, since these ids are compared as text.
+fn plan_id_to_store(field: &str, of: &str, value: &Value) -> Result<Value, Error> {
     const LINE_BREAKS: [char; 7] = [
         '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
     ];
@@ -270,16 +282,16 @@ fn phase_to_store(value: &Value) -> Result<Value, Error> {
     value
         .as_str()
         .map(python::strip)
-        .filter(|phase| {
-            !phase.is_empty()
-                && !phase.contains(LINE_BREAKS)
-                && phase.chars().count() <= PHASE_MAX_CHARS
+        .filter(|id| {
+            !id.is_empty()
+                && !id.contains(LINE_BREAKS)
+                && id.chars().count() <= PLAN_ID_MAX_CHARS
         })
         .map(Value::from)
         .ok_or_else(|| {
             Error::bad_request(format!(
-                "phase must be the id of a phase as text, one line, not empty and at most \
-                 {PHASE_MAX_CHARS} characters, or null to take it off"
+                "{field} must be the id of {of} as text, one line, not empty and at most \
+                 {PLAN_ID_MAX_CHARS} characters, or null to take it off"
             ))
         })
 }
