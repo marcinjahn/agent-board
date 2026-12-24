@@ -21,6 +21,7 @@ mod pull_request_call;
 mod refusing_listener;
 mod registration;
 pub mod registry;
+pub mod running_sessions;
 pub mod serve;
 pub mod service;
 mod session_start;

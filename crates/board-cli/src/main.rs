@@ -13,6 +13,7 @@ use board_cli::context::Context;
 use board_cli::install::{self, InstallContext};
 use board_core::config::Endpoint;
 use board_session_host::protocol::SessionLocation;
+use board_session_host::socket_dir::SocketDirectory;
 
 fn main() -> ExitCode {
     // Before anything else: a session event is stamped with, and timed from, this moment.
@@ -124,8 +125,15 @@ fn run_install() -> anyhow::Result<()> {
         .map(Into::into);
     let config_home = env::var_os("XDG_CONFIG_HOME").map(Into::into);
     let endpoint = Endpoint::from_lookup(|name| env::var(name).ok(), home.as_deref())?;
-    let ctx =
-        InstallContext::for_binary(&env::current_exe()?, home, endpoint, config_home, in_cage)?;
+    let socket_dir = SocketDirectory::from_lookup(|name| env::var_os(name)).ok();
+    let ctx = InstallContext::for_binary(
+        &env::current_exe()?,
+        home,
+        endpoint,
+        config_home,
+        socket_dir,
+        in_cage,
+    )?;
     install::run_reporting(&ctx, |action| println!("{action}"))?;
     Ok(())
 }

@@ -18,10 +18,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use board_session_host::socket_dir::SocketDirectory;
 use thiserror::Error;
 
 use crate::checkout::Checkout;
 use crate::env_file;
+use crate::running_sessions::{self, SessionsNotEnded};
 use crate::service::{Service, Systemctl, SystemctlError};
 use board_core::config::Endpoint;
 use settings::Hook;
@@ -46,6 +48,8 @@ pub struct InstallContext {
     pub state_dir: PathBuf,
     /// The port the board server listens on.
     pub port: u16,
+    /// The directory holding the control sockets of the running sessions.
+    pub socket_dir: SocketDirectory,
     /// The directory that holds per-user configuration, `$XDG_CONFIG_HOME` or `~/.config`.
     pub config_home: PathBuf,
     /// Runs `systemctl --user`.
@@ -60,13 +64,14 @@ impl InstallContext {
     ///
     /// # Errors
     ///
-    /// Fails inside a cage, when `home` is unknown, or when `exe` is not
+    /// Fails inside a cage, when `home` or `socket_dir` is unknown, or when `exe` is not
     /// `<checkout>/.bin/session-board` of a built checkout.
     pub fn for_binary(
         exe: &Path,
         home: Option<PathBuf>,
         endpoint: Endpoint,
         config_home: Option<PathBuf>,
+        socket_dir: Option<SocketDirectory>,
         in_cage: bool,
     ) -> Result<Self, InstallError> {
         refuse_in_cage(in_cage)?;
@@ -77,6 +82,7 @@ impl InstallContext {
             repo_root: locate_checkout(exe)?,
             state_dir: endpoint.state_dir,
             port: endpoint.port,
+            socket_dir: socket_dir.ok_or(InstallError::UnknownRuntimeDirectory)?,
             config_home,
             systemctl: Systemctl::default(),
             home,
@@ -186,7 +192,8 @@ fn locate_checkout(exe: &Path) -> Result<PathBuf, InstallError> {
             .parent()
             .and_then(Path::file_name)
             .is_some_and(|name| name == INSTALLED_BINARY_DIR)
-        && checkout.root().join("SKILL.md").is_file()
+        && checkout.root().join("Cargo.toml").is_file()
+        && checkout.root().join("crates/board-cli").is_dir()
         && checkout.session_board().is_file();
     if is_checkout {
         Ok(checkout.root().to_path_buf())
@@ -198,13 +205,13 @@ fn locate_checkout(exe: &Path) -> Result<PathBuf, InstallError> {
 /// One part of `install`.
 type Step = fn(&InstallContext) -> Result<Vec<Action>, InstallError>;
 
-/// Runs every `install` step in order, stopping at the first error, and returns what each
+/// Checks that no session runs, then runs every `install` step in order, stopping at the first error, and returns what each
 /// step did.
 ///
 /// # Errors
 ///
-/// Fails inside a cage before touching anything, and otherwise with the first failing step's
-/// error; the steps before it stay done.
+/// Fails inside a cage or while a session runs, before touching anything, and otherwise with the
+/// first failing step's error; the steps before it stay done.
 pub fn run(ctx: &InstallContext) -> Result<Vec<Action>, InstallError> {
     let mut actions = Vec::new();
     run_reporting(ctx, |action| actions.push(action.clone()))?;
@@ -222,6 +229,8 @@ pub fn run_reporting(
     mut report: impl FnMut(&Action),
 ) -> Result<(), InstallError> {
     refuse_in_cage(ctx.in_cage)?;
+    // Sessions run this binary and the hooks that the steps replace.
+    running_sessions::require_none(&ctx.socket_dir)?;
     let steps: [Step; 8] = [
         prerequisites::check,
         skill_dir::install,
@@ -493,6 +502,12 @@ pub enum InstallError {
     #[error("the home directory is unknown")]
     UnknownHome,
 
+    #[error("$XDG_RUNTIME_DIR is not set, and the sessions' control sockets live there")]
+    UnknownRuntimeDirectory,
+
+    #[error(transparent)]
+    Sessions(#[from] SessionsNotEnded),
+
     #[error(
         "install must be run as the installed binary of a board checkout \
          (<checkout>/.bin/session-board); run scripts/build first"
@@ -575,7 +590,9 @@ impl InstallError {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fs;
+    use std::os::unix::net::UnixListener;
 
     use super::*;
     use test_support::{
@@ -598,8 +615,29 @@ mod tests {
             Some(fixture.ctx.home.clone()),
             endpoint(4),
             config_home.map(PathBuf::from),
+            Some(fixture.ctx.socket_dir.clone()),
             false,
         )
+    }
+
+    /// Every file and link below `directory`, with its content or target.
+    fn contents_below(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut contents = BTreeMap::new();
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            let metadata = fs::symlink_metadata(&path).unwrap();
+            if metadata.is_dir() {
+                contents.insert(path.clone(), Vec::new());
+                contents.extend(contents_below(&path));
+            } else if metadata.is_symlink() {
+                let target = fs::read_link(&path).unwrap();
+                contents.insert(path, target.into_os_string().into_encoded_bytes());
+            } else if metadata.is_file() {
+                let content = fs::read(&path).unwrap();
+                contents.insert(path, content);
+            }
+        }
+        contents
     }
 
     #[test]
@@ -666,39 +704,108 @@ mod tests {
         let home = Some(fixture.ctx.home.clone());
 
         for exe in [&elsewhere, &incomplete] {
-            let error = InstallContext::for_binary(exe, home.clone(), endpoint(4), None, false)
-                .unwrap_err();
+            let error = InstallContext::for_binary(
+                exe,
+                home.clone(),
+                endpoint(4),
+                None,
+                Some(fixture.ctx.socket_dir.clone()),
+                false,
+            )
+            .unwrap_err();
             assert!(matches!(error, InstallError::NotInstalledBinary), "{error}");
         }
 
-        fs::remove_file(fixture.ctx.repo_root.join("SKILL.md")).unwrap();
-        let error =
-            InstallContext::for_binary(&fixture.installed_binary(), home, endpoint(4), None, false)
-                .unwrap_err();
-        assert!(matches!(error, InstallError::NotInstalledBinary), "{error}");
+        let manifest = fixture.ctx.repo_root.join("Cargo.toml");
+        let crate_dir = fixture.ctx.repo_root.join("crates/board-cli");
+        fs::remove_file(&manifest).unwrap();
+        let without_manifest = context_for(&fixture, None).unwrap_err();
+        fs::write(&manifest, "").unwrap();
+        fs::remove_dir(&crate_dir).unwrap();
+        let without_crate = context_for(&fixture, None).unwrap_err();
+
+        for error in [without_manifest, without_crate] {
+            assert!(matches!(error, InstallError::NotInstalledBinary), "{error}");
+            assert_eq!(
+                error.to_string(),
+                "install must be run as the installed binary of a board checkout \
+                 (<checkout>/.bin/session-board); run scripts/build first"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_runtime_directory_is_refused() {
+        let fixture = Fixture::bare(unused_port());
+
+        let error = InstallContext::for_binary(
+            &fixture.installed_binary(),
+            Some(fixture.ctx.home.clone()),
+            endpoint(4),
+            None,
+            None,
+            false,
+        )
+        .unwrap_err();
+
+        assert!(
+            matches!(error, InstallError::UnknownRuntimeDirectory),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_running_session_refuses_the_run_and_every_file_stays_as_it_is() {
+        let fixture = Fixture::prepared(unused_port());
+        let socket_dir = &fixture.ctx.socket_dir;
+        socket_dir.ensure().unwrap();
+        let name = "api".parse().unwrap();
+        let claim = socket_dir.claim(&name).unwrap();
+        let _socket = UnixListener::bind(socket_dir.socket_path(&name)).unwrap();
+        let before = contents_below(fixture.root());
+
+        let error = run(&fixture.ctx).unwrap_err();
+
+        assert!(matches!(error, InstallError::Sessions(_)), "{error}");
         assert_eq!(
             error.to_string(),
-            "install must be run as the installed binary of a board checkout \
-             (<checkout>/.bin/session-board); run scripts/build first"
+            "sessions are still running, so nothing was changed:\n  api: not answering\n\
+             End each with `session-board kill <name>`; one that does not answer with \
+             `session-board kill --force <name>`."
         );
+        assert_eq!(contents_below(fixture.root()), before);
+        assert_eq!(fixture.systemctl_calls(), Vec::<String>::new());
+        claim.release().unwrap();
     }
 
     #[test]
     fn an_unknown_home_is_refused() {
         let fixture = Fixture::bare(unused_port());
 
-        let error =
-            InstallContext::for_binary(&fixture.installed_binary(), None, endpoint(4), None, false)
-                .unwrap_err();
+        let error = InstallContext::for_binary(
+            &fixture.installed_binary(),
+            None,
+            endpoint(4),
+            None,
+            None,
+            false,
+        )
+        .unwrap_err();
 
         assert!(matches!(error, InstallError::UnknownHome), "{error}");
     }
 
     #[test]
     fn a_cage_is_refused_before_anything_else() {
-        let error =
-            InstallContext::for_binary(Path::new("/nonexistent"), None, endpoint(4), None, true)
-                .unwrap_err();
+        let error = InstallContext::for_binary(
+            Path::new("/nonexistent"),
+            None,
+            endpoint(4),
+            None,
+            None,
+            true,
+        )
+        .unwrap_err();
         assert!(matches!(error, InstallError::InCage), "{error}");
         assert_eq!(
             error.to_string(),

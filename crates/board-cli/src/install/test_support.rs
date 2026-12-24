@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use board_session_host::socket_dir::SocketDirectory;
 use tempfile::TempDir;
 
 use super::InstallContext;
@@ -113,7 +114,7 @@ const ENABLED_MARKER: &str = "enabled";
 /// A temporary home next to a checkout, which is inside the home or outside it, with its own
 /// state directory, configuration home and a stand-in for `systemctl`.
 pub struct Fixture {
-    _root: TempDir,
+    root: TempDir,
     tools: PathBuf,
     pub ctx: InstallContext,
 }
@@ -142,22 +143,25 @@ impl Fixture {
         write_program(&systemctl, SYSTEMCTL_SCRIPT);
         let state_dir = root.path().join("state");
         let config_home = root.path().join("config");
+        let socket_dir = SocketDirectory::new(root.path().join("session-sockets"));
         fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(repo_root.join("bin")).unwrap();
         fs::create_dir_all(repo_root.join(".bin")).unwrap();
-        fs::write(repo_root.join("SKILL.md"), "skill\n").unwrap();
+        fs::write(repo_root.join("Cargo.toml"), "").unwrap();
+        fs::create_dir_all(repo_root.join("crates/board-cli")).unwrap();
         fs::write(repo_root.join("bin/session-board"), "#!/bin/sh\n").unwrap();
         fs::write(repo_root.join(".bin/session-board"), "binary").unwrap();
         let repo_root = fs::canonicalize(repo_root).unwrap();
         let home = fs::canonicalize(home).unwrap();
         Self {
-            _root: root,
+            root,
             tools,
             ctx: InstallContext {
                 home,
                 repo_root,
                 state_dir,
                 port,
+                socket_dir,
                 config_home,
                 systemctl: Systemctl::new(systemctl),
                 in_cage: false,
@@ -190,6 +194,11 @@ impl Fixture {
 
     pub fn deploy_watch(&self) -> String {
         fs::read_to_string(self.ctx.deploy_watch_test_support_path()).unwrap()
+    }
+
+    /// The directory that holds everything of the fixture.
+    pub fn root(&self) -> &Path {
+        self.root.path()
     }
 
     pub fn installed_binary(&self) -> PathBuf {

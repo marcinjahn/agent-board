@@ -172,6 +172,12 @@ user's own sessions live there.
 To run a server yourself, give it its own `SESSION_BOARD_STATE` and `SESSION_BOARD_PORT`, and stop
 only the processes you started.
 
+## Changes under running sessions
+
+Whether a change to the installed board has to wait until every controllable session has ended is
+asked with `board_cli::running_sessions::require_none`. `scripts/build` asks the same of the newly
+built binary's `list`, so its empty-listing line and the way on it prints follow that module.
+
 ## Cleaning up
 
 What goes when a session is gone is decided in `board_server::cleanup` only, for the `cleanup`

@@ -354,6 +354,7 @@ fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::service::Systemctl;
+    use board_session_host::socket_dir::SocketDirectory;
     use tempfile::TempDir;
 
     const FILES: [(&str, &str); 3] = [
@@ -395,10 +396,12 @@ mod tests {
             let tools = root.path().join("tools");
             let state_dir = root.path().join("state");
             let config_home = root.path().join("config");
+            let socket_dir = SocketDirectory::new(root.path().join("session-sockets"));
             Self {
                 _root: root,
                 ctx: InstallContext {
                     state_dir,
+                    socket_dir,
                     config_home,
                     systemctl: Systemctl::new(tools.join("systemctl")),
                     home,

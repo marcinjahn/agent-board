@@ -25,7 +25,7 @@ use board_session_host::end::{
 use board_session_host::error_file::{self, ErrorReport};
 use board_session_host::host::{self, LaunchOptions};
 use board_session_host::list::{self, ListError, Listed, ListedState};
-use board_session_host::protocol::{SUPPORTED_VERSIONS, SessionLocation, ViewerKind};
+use board_session_host::protocol::{SessionLocation, ViewerKind};
 use board_session_host::pty;
 use board_session_host::socket_dir::{
     SessionName, SessionNaming, SocketDirectory, SocketDirectoryError,
@@ -34,6 +34,7 @@ use futures_util::future::join_all;
 
 use crate::checkout::Checkout;
 use crate::commands::{Failure, refuse_in_cage};
+use crate::running_sessions::unavailable_reason;
 use program::NoHookSet;
 
 /// The exit status of a shell for a program that is not found.
@@ -497,31 +498,12 @@ fn row(listed: &Listed) -> [String; 5] {
             viewers(info.viewers.iter().map(|viewer| viewer.kind)),
             info.directory.clone(),
         ],
-        ListedState::Incompatible { versions } => {
-            let reason = format!(
-                "cannot be reached: started by a session-board that speaks protocol version{} {}; \
-                 this one speaks {}",
-                if versions.len() == 1 { "" } else { "s" },
-                join(versions),
-                join(SUPPORTED_VERSIONS),
-            );
-            unavailable(name, reason)
-        }
-        ListedState::NotAnswering => unavailable(name, "not answering".to_owned()),
-        ListedState::Unreadable(reason) => unavailable(name, format!("cannot be read: {reason}")),
+        state => unavailable(name, unavailable_reason(state).unwrap_or_default()),
     }
 }
 
 fn unavailable(name: String, reason: String) -> [String; 5] {
     [name, "-".to_owned(), "-".to_owned(), "-".to_owned(), reason]
-}
-
-fn join(versions: &[u16]) -> String {
-    versions
-        .iter()
-        .map(u16::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// `none`, or the number of desktop viewers and of browser viewers that there are.

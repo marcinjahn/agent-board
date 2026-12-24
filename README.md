@@ -130,6 +130,11 @@ scripts/build --into ~/code-private/claude-code-board
 Replacing the binary never restarts anything. The running service keeps running the old binary until
 it is restarted: `install` restarts it, or run `systemctl --user restart session-board.service`.
 
+A binary from before (one whose `--help` still lists `toggle`) is not replaced while a controllable
+session runs. The script builds, then names each session with its state, leaves the old binary in
+place and exits with a failure. End each with the commands it prints, which name the newly built
+binary, and run it again. Any later binary is replaced whether sessions run or not.
+
 ## Installing
 
 The board runs from `~/code-private/claude-code-board`. Run this once on the host, never inside an
@@ -140,7 +145,10 @@ agent cage, where it refuses to run:
 ```
 
 Before anything changes it checks that systemd user services (`systemctl --user show-environment`)
-are available; if they are not, it stops there. Then it does the following:
+are available; if they are not, it stops there. It also stops there while any controllable session
+runs, one that does not answer or cannot be read included: it names each with its state, and changes
+nothing until you have ended them (`session-board kill <name>`, or `session-board kill --force <name>`
+for one that does not answer). Then it does the following:
 
 1. Checks that `~/.claude/skills/board` is still the unmodified copy of the first version of the
    skill. If it is not, it stops and lists the files that differ.
@@ -1889,6 +1897,10 @@ jj new main@origin
 jj workspace forget board-build
 rm -rf ~/code-private/claude-code-board-build
 ```
+
+`install` needs every controllable session ended first, and so does `scripts/build` while the binary
+it replaces is from before this rule (see [Building](#building)). If either refuses, end the sessions
+and run that step again; keep the build workspace until both have succeeded.
 
 `install` restarts the service, which runs the new build; watchers reconnect by themselves. Running
 `install` again after an update that adds the board instruction hook adds it to
