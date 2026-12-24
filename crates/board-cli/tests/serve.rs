@@ -367,7 +367,10 @@ fn start_up_removes_unfinished_writes_and_old_boards_with_their_lifelines() {
     fs::create_dir_all(&lifelines).expect("lifelines directory");
     for (sid, board) in [
         ("old", r#"{"version": 1, "session": {}, "items": {}}"#),
-        ("recent", r#"{"version": 1, "session": {"title": "Recent"}}"#),
+        (
+            "recent",
+            r#"{"version": 1, "session": {"title": "Recent"}}"#,
+        ),
     ] {
         fs::write(boards.join(format!("{sid}.json")), board).expect("board file");
         fs::write(lifelines.join(sid), "").expect("lifeline");

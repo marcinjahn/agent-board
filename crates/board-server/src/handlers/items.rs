@@ -252,7 +252,10 @@ fn check_is_no_deployment(board: &Board, item_id: &Id, written: &Fields) -> Resu
     let stored = board
         .item(item_id.as_str())
         .and_then(|item| item.kind().map(str::to_owned));
-    let kinds = [stored.as_deref(), written.get("kind").and_then(Value::as_str)];
+    let kinds = [
+        stored.as_deref(),
+        written.get("kind").and_then(Value::as_str),
+    ];
     if kinds.contains(&DEPLOYMENTS.item_kind) {
         return Err(Error::bad_request(ITEM_WRITE_REFUSAL));
     }

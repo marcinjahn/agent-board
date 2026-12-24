@@ -1428,7 +1428,7 @@ The board:
             &["session-board", "Launch"],
             &["session-board", "launch2"],
             &["session-board", "--launch"],
-            &["session-board", "show", "launch"],
+            &["session-board", "serve", "launch"],
             &["session-board", "-x", "launch"],
             &["session-board", "--", "list"],
             &["session-board", "pty-trampoline", "list"],

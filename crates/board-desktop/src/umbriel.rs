@@ -648,10 +648,7 @@ mod tests {
         let stub = StubUmbriel::new().reply("focused-window", r#"{"err": "no focused window"}"#);
         let (_dir, path) = script("echo 'error: no focused window' >&2; exit 1");
 
-        assert_eq!(
-            client(&stub).focused_window().expect("call succeeds"),
-            None
-        );
+        assert_eq!(client(&stub).focused_window().expect("call succeeds"), None);
         assert_eq!(
             Umbriel::in_environment(path, [], Duration::from_secs(10))
                 .focused_window()

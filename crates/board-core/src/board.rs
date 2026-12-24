@@ -1358,7 +1358,14 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["answered", "todo", "request", "stale", "closed", "confirmed"]
+            [
+                "answered",
+                "todo",
+                "request",
+                "stale",
+                "closed",
+                "confirmed"
+            ]
         );
         assert_eq!(items[0]["pending"], true);
     }
@@ -1392,10 +1399,7 @@ mod tests {
 
     #[test]
     fn a_view_taken_back_is_undeclared_and_stays_a_decision() {
-        for session in [
-            json!({"views": ["deployments"]}),
-            json!({}),
-        ] {
+        for session in [json!({"views": ["deployments"]}), json!({})] {
             let mut board = board(json!({"session": session, "items": {}}));
             board.take_back_view("deployments");
             assert_eq!(

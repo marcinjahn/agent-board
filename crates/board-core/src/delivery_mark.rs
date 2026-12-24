@@ -109,7 +109,10 @@ mod tests {
         let other = "[[board:ab-3]]";
         for (text, found) in [
             (MARK.to_owned(), vec![MARK]),
-            (format!("Board: I have done \"x\" (item x). {MARK}"), vec![MARK]),
+            (
+                format!("Board: I have done \"x\" (item x). {MARK}"),
+                vec![MARK],
+            ),
             (format!("a draft{MARK} and more"), vec![MARK]),
             (format!("one {MARK}two {other}"), vec![MARK, other]),
             (format!("{MARK}{MARK}"), vec![MARK, MARK]),

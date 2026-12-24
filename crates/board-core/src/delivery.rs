@@ -253,7 +253,7 @@ mod tests {
     fn a_typed_hand_back_is_confirmed_only_by_a_write_that_ends_it() {
         let mut board = board_with_input();
         let held = hand_back_input("pick", 3);
-        let typed = json!({"ref": 3, "confirmed": false, "typed": true, "typedAt": 1000.0});
+        let typed = json!({"ref": 3, "confirmed": false, "typed": "sent", "typedAt": 1000.0});
         board.set_delivery("pick", Delivery::new(object(typed.clone())));
 
         let note = confirm(&mut board, "s1", &held, Some(&held));

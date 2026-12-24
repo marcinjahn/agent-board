@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::fs::{File, TryLockError};
 use std::net::{Ipv4Addr, TcpStream};
 use std::time::Duration;
 
@@ -178,4 +179,13 @@ fn free_ports_are_below_the_ephemeral_range() {
     for _ in 0..100 {
         assert!(free_port() < low);
     }
+}
+
+#[test]
+fn a_drawn_port_is_reserved_for_the_test_that_drew_it() {
+    let port = free_port();
+
+    let beside = File::open(port_lock_path(port)).expect("the lock file of the port");
+
+    assert!(matches!(beside.try_lock(), Err(TryLockError::WouldBlock)));
 }

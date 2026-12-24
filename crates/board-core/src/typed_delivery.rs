@@ -905,7 +905,10 @@ mod tests {
                 decision(r#""x" (item other)"#, "A"),
                 r#"Board: my answer to ""x" (item other)" (item it): A"#,
             ),
-            (decision("", "A"), r#"Board: my answer to "it" (item it): A"#),
+            (
+                decision("", "A"),
+                r#"Board: my answer to "it" (item it): A"#,
+            ),
             (
                 decision(" \n\u{1b}", "A"),
                 r#"Board: my answer to "it" (item it): A"#,

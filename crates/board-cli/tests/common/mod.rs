@@ -30,6 +30,7 @@ use std::iter;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -529,8 +530,9 @@ fn copy_from_workspace(relative: &str, into: &Path) {
 ///
 /// The kernel hands out ports of its ephemeral range as the local end of every outgoing
 /// connection, so one of them can be taken between this check and the server's bind. Below the
-/// range only a listener takes a port, which leaves a race with another test only, made unlikely
-/// by drawing the candidates at random.
+/// range only a listener takes a port. Against the tests running beside this one, the port is
+/// reserved until this test's process ends: one of them could otherwise draw it as well, and send
+/// its requests to this test's server.
 pub fn free_port() -> u16 {
     let low = ephemeral_low();
     assert!(
@@ -545,8 +547,37 @@ pub fn free_port() -> u16 {
             let offset = hasher.finish() % u64::from(low - LOWEST_PORT);
             LOWEST_PORT + u16::try_from(offset).expect("an offset below the range")
         })
-        .find(|&port| port != LIVE_PORT && TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok())
+        .find(|&port| {
+            port != LIVE_PORT
+                && reserve(port)
+                && TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
+        })
         .expect("a free port below the ephemeral range")
+}
+
+/// The file whose lock reserves `port` for one test process.
+pub fn port_lock_path(port: u16) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("port-{port}.lock"))
+}
+
+fn reserve(port: u16) -> bool {
+    static RESERVED: Mutex<Vec<File>> = Mutex::new(Vec::new());
+    let Ok(file) = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(port_lock_path(port))
+    else {
+        return false;
+    };
+    let locked = file.try_lock().is_ok();
+    if locked {
+        RESERVED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(file);
+    }
+    locked
 }
 
 /// The first port of the kernel's ephemeral range.

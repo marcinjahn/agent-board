@@ -115,7 +115,10 @@ async fn an_unreadable_board_is_listed_apart_and_logged_once_however_often_it_is
 async fn a_session_whose_board_cannot_be_read_is_a_500_with_the_reason() {
     capture_logs();
     let board = Harness::new();
-    board.write_board("odd", &json!({"version": 1, "session": {}, "items": {"x": 1}}));
+    board.write_board(
+        "odd",
+        &json!({"version": 1, "session": {}, "items": {"x": 1}}),
+    );
     let reply = board.get("/api/sessions/odd").await;
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(

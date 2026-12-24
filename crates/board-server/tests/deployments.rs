@@ -263,7 +263,8 @@ fn row_operations() -> [(&'static str, Value); 3] {
 #[tokio::test]
 async fn an_unknown_session_is_not_found() {
     let harness = Harness::new();
-    let sentence = "session s has no board; a session gets one when it is started with `session-board launch`";
+    let sentence =
+        "session s has no board; a session gets one when it is started with `session-board launch`";
 
     let list = harness.get("/api/sessions/s/deployments").await;
     assert_refused(&list, StatusCode::NOT_FOUND, sentence);

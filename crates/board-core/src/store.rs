@@ -581,9 +581,7 @@ mod tests {
             );
             assert_eq!(
                 reason(&store, "s"),
-                format!(
-                    "its format version is {repr}, and this board server reads version 1 only"
-                )
+                format!("its format version is {repr}, and this board server reads version 1 only")
             );
         }
     }
@@ -662,9 +660,17 @@ mod tests {
     #[test]
     fn boards_are_listed_by_file_name_with_the_unreadable_ones() {
         let (_directory, store) = store();
-        put_json(&store, "b", &json!({"version": 1, "session": {}, "items": {}}));
+        put_json(
+            &store,
+            "b",
+            &json!({"version": 1, "session": {}, "items": {}}),
+        );
         put(&store, "c", "{");
-        put_json(&store, "a", &json!({"version": 1, "session": {}, "items": {}}));
+        put_json(
+            &store,
+            "a",
+            &json!({"version": 1, "session": {}, "items": {}}),
+        );
         fs::write(store.boards_dir().join("d.tmp"), "ignored").expect("file");
         fs::write(store.boards_dir().join("e.txt"), "ignored").expect("file");
 

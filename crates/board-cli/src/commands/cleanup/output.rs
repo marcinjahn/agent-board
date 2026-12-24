@@ -204,12 +204,7 @@ mod tests {
         TimeZone::fixed(Offset::constant(2))
     }
 
-    fn entry(
-        kind: &str,
-        name: &str,
-        changed: &str,
-        bytes: u64,
-    ) -> ListedEntry {
+    fn entry(kind: &str, name: &str, changed: &str, bytes: u64) -> ListedEntry {
         ListedEntry {
             id: format!("{kind}/{name}"),
             kind: kind.to_owned(),

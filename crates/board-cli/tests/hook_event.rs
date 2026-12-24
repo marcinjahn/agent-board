@@ -638,11 +638,15 @@ fn of_a_submitted_prompt_only_its_delivery_marks_are_sent() {
     let second = "[[board:7d1f2c3e-5]]";
     for (prompt, marks) in [
         (
-            format!("Board: my answer to \"A private title\" (item private): a private answer {first}"),
+            format!(
+                "Board: my answer to \"A private title\" (item private): a private answer {first}"
+            ),
             vec![first],
         ),
         (
-            format!("a private draft Board: I have done \"A private title\" (item private). {first}"),
+            format!(
+                "a private draft Board: I have done \"A private title\" (item private). {first}"
+            ),
             vec![first],
         ),
         (
