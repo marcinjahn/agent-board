@@ -179,7 +179,6 @@ async fn a_listing_has_exactly_the_entries_their_size_and_what_stays_in_doubt() 
                     "id": "session/s1",
                     "kind": "session",
                     "name": "s1",
-                    "title": "s1",
                     "archived": true,
                     "lastChanged": "2023-11-14T22:13:20Z",
                     "bytes": board_bytes + size_of(&json!({})),
@@ -461,10 +460,15 @@ async fn a_removal_and_other_writes_of_boards_lose_nothing() {
     let dead_ids: Vec<String> = dead.iter().map(|sid| format!("session/{sid}")).collect();
     let dead_ids: Vec<&str> = dead_ids.iter().map(String::as_str).collect();
 
+    for number in 0..4 {
+        let sid = format!("new{number}");
+        desk.board.write_board(&sid, &board_titled(&sid));
+    }
+
     let writes = async {
         for number in 0..40 {
-            let path = format!("/api/sessions/new{}", number % 4);
-            let body = json!({ format!("field{number}"): number });
+            let path = format!("/api/sessions/new{}/items/{number}", number % 4);
+            let body = json!({"title": "made up", "order": number});
             let reply = desk.board.patch(&path, &body).await;
             assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
         }
@@ -477,6 +481,6 @@ async fn a_removal_and_other_writes_of_boards_lose_nothing() {
     }
     for number in 0..40 {
         let board = desk.board.read_board(&format!("new{}", number % 4));
-        assert_eq!(board["session"][format!("field{number}")], number);
+        assert_eq!(board["items"][number.to_string()]["order"], number);
     }
 }

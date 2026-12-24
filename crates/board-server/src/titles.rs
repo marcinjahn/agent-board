@@ -451,7 +451,7 @@ mod tests {
         fs::write(
             boards.join(format!("{SID}.json")),
             to_file_text(&serde_json::json!({
-                "version": 1, "seq": 1, "session": {"title": "Own"}, "items": {}, "deliveries": {},
+                "version": 1, "seq": 1, "session": {}, "items": {}, "deliveries": {},
             })),
         )
         .unwrap();
@@ -493,9 +493,9 @@ mod tests {
         assert_eq!(polled, StatusCode::OK);
         let written = answered_within(
             &app,
-            Method::PATCH,
-            &format!("/api/sessions/{SID}"),
-            Body::from(r#"{"title": "Changed"}"#),
+            Method::POST,
+            &format!("/api/sessions/{SID}/archived"),
+            Body::from("{}"),
         )
         .await;
         assert_eq!(written, StatusCode::OK);

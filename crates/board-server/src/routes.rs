@@ -80,7 +80,6 @@ pub(crate) enum Route {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LockedRoute {
     Session(Id),
-    PatchSession(Id),
     PatchItem(Id, Id),
     SetUserInput(Id, Id),
     MarkDoneByAgent(Id, Id),
@@ -131,7 +130,6 @@ impl Route {
             ("POST", ["cleanup"]) => return Some(Self::Cleanup),
             ("POST", ["deploy-requests"]) => return Some(Self::RequestDeploy),
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
-            ("PATCH", ["sessions", sid]) => LockedRoute::PatchSession(Id::parse(sid)?),
             ("PATCH", ["sessions", sid, "items", item]) => {
                 LockedRoute::PatchItem(Id::parse(sid)?, Id::parse(item)?)
             }
@@ -219,7 +217,6 @@ impl LockedRoute {
     fn run(self, locked: &mut Locked<'_>, input: &Fields) -> Result<Value, Error> {
         match self {
             Self::Session(sid) => handlers::sessions::get(locked, &sid),
-            Self::PatchSession(sid) => handlers::sessions::patch(locked, &sid, input),
             Self::SetArchived(sid) => handlers::sessions::set_archived(locked, &sid, input),
             Self::Finish(sid) => handlers::sessions::finish(locked, &sid, input),
             Self::PatchItem(sid, item) => handlers::items::patch(locked, &sid, &item, input),

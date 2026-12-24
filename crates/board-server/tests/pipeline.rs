@@ -543,7 +543,7 @@ async fn a_body_that_is_no_json_object_is_refused() {
     let board = Harness::new();
     let send = |body: &'static str| {
         let request = board
-            .request(Method::PATCH, "/api/sessions/s")
+            .request(Method::PATCH, "/api/sessions/s/items/i")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body))
             .unwrap();
@@ -566,14 +566,18 @@ async fn a_body_that_is_no_json_object_is_refused() {
 #[tokio::test]
 async fn an_empty_body_is_an_empty_object() {
     let board = Harness::new();
+    board.write_board(
+        "s",
+        &json!({"version": 1, "seq": 1, "session": {}, "items": {}, "deliveries": {}}),
+    );
     let request = board
-        .request(Method::PATCH, "/api/sessions/s")
+        .request(Method::POST, "/api/sessions/s/archived")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::empty())
         .unwrap();
     let reply = board.send(request).await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.json()["id"], "s");
+    assert_eq!(reply.json()["archived"], true);
 }
 
 #[tokio::test]

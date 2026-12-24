@@ -92,7 +92,7 @@ mod one_unreadable_board {
     fn a_write_of_its_session_is_refused_and_leaves_the_file_as_it_is() {
         let board = setup();
 
-        let output = board.sb(&["session", "broken", r#"{"title": "t"}"#]);
+        let output = board.sb(&["item", "--session", "broken", "a", r#"{"title": "t"}"#]);
 
         assert_eq!(output.code, Some(1));
         assert!(output.stderr.contains("could not be read"), "{output:?}");

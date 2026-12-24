@@ -15,8 +15,6 @@ const INIT_PID: u32 = 1;
 #[derive(Debug, PartialEq, Eq)]
 struct Stat {
     parent: u32,
-    session: u32,
-    tty_nr: i32,
     /// Start time in clock ticks after boot.
     start_ticks: u64,
 }
@@ -31,16 +29,12 @@ impl Stat {
         // and parentheses, so only the last `)` reliably ends it.
         let (_, after_command) = content.rsplit_once(')')?;
         let mut fields = after_command.split_whitespace();
-        // Fields after the command: state, ppid, pgrp, session, tty_nr, ...,
-        // with starttime as field 22 overall, i.e. the 20th after the command.
+        // Fields after the command: state, ppid, ..., with starttime as field 22 overall,
+        // i.e. the 20th after the command.
         let parent = fields.nth(1)?.parse().ok()?;
-        let session = fields.nth(1)?.parse().ok()?;
-        let tty_nr = fields.next()?.parse().ok()?;
-        let start_ticks = fields.nth(14)?.parse().ok()?;
+        let start_ticks = fields.nth(17)?.parse().ok()?;
         Some(Self {
             parent,
-            session,
-            tty_nr,
             start_ticks,
         })
     }
@@ -60,18 +54,6 @@ pub fn command_name(pid: u32) -> Option<String> {
 #[must_use]
 pub fn parent(pid: u32) -> Option<u32> {
     Stat::read(pid).map(|stat| stat.parent)
-}
-
-/// The id of the session the process belongs to.
-#[must_use]
-pub fn session_id(pid: u32) -> Option<u32> {
-    Stat::read(pid).map(|stat| stat.session)
-}
-
-/// Whether the process has a controlling terminal.
-#[must_use]
-pub fn has_controlling_terminal(pid: u32) -> Option<bool> {
-    Stat::read(pid).map(|stat| stat.tty_nr != 0)
 }
 
 /// Whole seconds since the process started, as `ps -o etimes=` prints them.
@@ -140,19 +122,11 @@ mod tests {
             .expect("sleep is available")
     }
 
-    fn own_stat() -> Stat {
-        Stat::parse(&fs::read_to_string("/proc/self/stat").expect("own stat is readable"))
-            .expect("own stat parses")
-    }
-
     #[test]
     fn current_process_matches_its_own_stat() {
         let pid = std::process::id();
-        let stat = own_stat();
 
         assert_eq!(parent(pid), Some(std::os::unix::process::parent_id()));
-        assert_eq!(session_id(pid), Some(stat.session));
-        assert_eq!(has_controlling_terminal(pid), Some(stat.tty_nr != 0));
         assert!(can_signal(pid));
     }
 
@@ -179,8 +153,6 @@ mod tests {
 
         assert_eq!(command_name(pid), None);
         assert_eq!(parent(pid), None);
-        assert_eq!(session_id(pid), None);
-        assert_eq!(has_controlling_terminal(pid), None);
         assert_eq!(elapsed_seconds(pid), None);
         assert!(!can_signal(pid));
     }
@@ -191,8 +163,6 @@ mod tests {
 
         assert_eq!(command_name(pid), None);
         assert_eq!(parent(pid), None);
-        assert_eq!(session_id(pid), None);
-        assert_eq!(has_controlling_terminal(pid), None);
         assert_eq!(elapsed_seconds(pid), None);
         assert!(!can_signal(pid));
     }
@@ -240,8 +210,6 @@ mod tests {
             Stat::parse(line),
             Some(Stat {
                 parent: 17,
-                session: 99,
-                tty_nr: 34816,
                 start_ticks: 123_456,
             })
         );

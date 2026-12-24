@@ -10,7 +10,10 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::*;
+use serde_json::json;
 
+/// A command that does nothing but ask the server.
+const ASKS_THE_SERVER: [&str; 3] = ["show", "--session", "s1"];
 const CAGE: [(&str, &str); 1] = [("AGENT_CAGE", "1")];
 /// An empty service name counts as unset, which leaves the endpoint of the process its own.
 const NO_SERVICE: [(&str, &str); 1] = [("SESSION_BOARD_SERVICE", "")];
@@ -59,8 +62,9 @@ fn start_leaves_a_server_that_runs_alone() {
 #[test]
 fn a_command_that_needs_the_server_starts_the_service() {
     let board = Board::new();
+    board.session("s1", &json!({}));
 
-    let output = board.sb(&["session", "s1", "{}"]);
+    let output = board.sb(&ASKS_THE_SERVER);
 
     assert!(output.success(), "{output:?}");
     assert!(board.answers());
@@ -144,7 +148,7 @@ fn serve_refuses_to_run_beside_a_server_on_its_port() {
 fn a_cage_does_not_start_the_service_for_a_command_that_needs_the_server() {
     let board = Board::new();
 
-    let output = board.sb_with(&["session", "s1", "{}"], "", &CAGE);
+    let output = board.sb_with(&ASKS_THE_SERVER, "", &CAGE);
 
     assert_eq!(output.code, Some(1));
     assert_eq!(output.stdout, "");
@@ -207,7 +211,7 @@ fn a_process_with_its_own_endpoint_starts_nothing_and_runs_no_systemctl() {
             env.extend(CAGE);
         }
 
-        let output = board.sb_with(&["session", "s1", "{}"], "", &env);
+        let output = board.sb_with(&ASKS_THE_SERVER, "", &env);
 
         assert_eq!(output.code, Some(1), "cage: {cage}");
         assert_eq!(output.stdout, "");
@@ -247,7 +251,7 @@ fn stop_shuts_down_a_server_that_somebody_runs_by_hand() {
 fn a_command_of_a_board_without_a_service_fails_and_starts_none() {
     let board = Board::without_service();
 
-    let output = board.sb(&["session", "s1", "{}"]);
+    let output = board.sb(&ASKS_THE_SERVER);
 
     assert_eq!(output.code, Some(1));
     assert_eq!(output.stdout, "");

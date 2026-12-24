@@ -344,7 +344,6 @@ fn keyed(contents: &Contents, shape: Shape, key: Key) -> impl Iterator<Item = (&
 /// A session as its board tells it.
 struct Session {
     sid: String,
-    title: Option<String>,
     archived: bool,
     link: Option<SessionName>,
     board: Found,
@@ -480,7 +479,6 @@ impl Selector<'_> {
         };
         let session = Session {
             sid: sid.to_owned(),
-            title: content.session().title().map(str::to_owned),
             archived: content.session().is_archived(),
             link: link.clone(),
             board: board.clone(),
@@ -577,7 +575,6 @@ impl Selector<'_> {
             kind: Kind::SESSION,
             last_changed: session.board.modified(),
             name: session.sid,
-            title: session.title,
             archived: session.archived,
             target: Target::Session {
                 link: session.link,
@@ -681,7 +678,6 @@ fn host_files(directories: &Directories, criteria: &Criteria, in_use: &mut InUse
             in_use.lets_go(Key::LinkName, name.as_str()).then(|| Entry {
                 kind: Kind::SESSION_HOST,
                 name: name.to_string(),
-                title: None,
                 archived: false,
                 last_changed,
                 target: Target::HostFiles { host: name, files },

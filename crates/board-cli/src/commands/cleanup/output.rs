@@ -8,7 +8,7 @@ use board_server::cleanup::{HeldBack, Kind, ListedEntry, Listing, RemovalReport}
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use super::layout::{Align, INDENT, aligned, item, shortened, wrapped};
+use super::layout::{Align, INDENT, aligned, item, wrapped};
 
 const UNITS: [&str; 6] = ["KB", "MB", "GB", "TB", "PB", "EB"];
 
@@ -144,9 +144,8 @@ fn entries(entries: &[ListedEntry], bytes: u64, zone: &TimeZone) -> String {
                 ]
             })
             .collect();
-        let details = aligned(&rows, [Align::Left, Align::Right, Align::Left]);
-        for ((_, entry), details) in sessions.iter().zip(details) {
-            let _ = writeln!(text, "  {}\n    {details}", title(entry));
+        for row in aligned(&rows, [Align::Left, Align::Right, Align::Left]) {
+            let _ = writeln!(text, "  {row}");
         }
     }
     if !leftovers.is_empty() {
@@ -172,15 +171,6 @@ fn entries(entries: &[ListedEntry], bytes: u64, zone: &TimeZone) -> String {
     };
     let _ = writeln!(text, "Total: {} {noun}, {}", entries.len(), size(bytes));
     text
-}
-
-fn title(session: &ListedEntry) -> String {
-    let title = printable(session.title.as_deref().unwrap_or_default().trim());
-    if title.is_empty() {
-        "(no title)".to_owned()
-    } else {
-        shortened(&title, INDENT)
-    }
 }
 
 /// A size in steps of 1024, with one decimal from `KB` on.
@@ -217,7 +207,6 @@ mod tests {
     fn entry(
         kind: &str,
         name: &str,
-        title: Option<&str>,
         changed: &str,
         bytes: u64,
     ) -> ListedEntry {
@@ -225,7 +214,6 @@ mod tests {
             id: format!("{kind}/{name}"),
             kind: kind.to_owned(),
             name: name.to_owned(),
-            title: title.map(str::to_owned),
             archived: false,
             last_changed: changed.to_owned(),
             bytes,
@@ -233,14 +221,11 @@ mod tests {
     }
 
     fn made_up_entries() -> Vec<ListedEntry> {
-        let long =
-            "A very long title that goes on and on about everything the session did ".repeat(3);
         let archived = ListedEntry {
             archived: true,
             ..entry(
                 "session",
                 "0b7f3c1e-6a52-4a8e-9d43-5f1c2e8a7b90",
-                Some("Tidy up the release notes"),
                 "2026-11-28T14:20:00Z",
                 48 << 10,
             )
@@ -249,40 +234,20 @@ mod tests {
             archived,
             entry(
                 "session",
-                "newer",
-                Some("Red \u{1b}[31malert\u{1b}[0m\nand a\tbell\u{7}"),
+                "newer\u{1b}[31m\nand a\tbell\u{7}",
                 "2026-12-03T23:30:00Z",
                 1536,
             ),
-            entry("session", "older", None, "2026-11-20T08:05:00Z", 12),
-            entry(
-                "session",
-                "long",
-                Some(&long),
-                "2026-12-04T10:00:00Z",
-                3 << 20,
-            ),
+            entry("session", "older", "2026-11-20T08:05:00Z", 12),
+            entry("session", "long", "2026-12-04T10:00:00Z", 3 << 20),
             entry(
                 "unfinished-write",
                 "boards/a.tmp",
-                None,
                 "2026-12-01T10:00:00Z",
                 10,
             ),
-            entry(
-                "registration-record",
-                "one",
-                None,
-                "2026-12-01T10:00:00Z",
-                100,
-            ),
-            entry(
-                "registration-record",
-                "two",
-                None,
-                "2026-12-01T10:00:00Z",
-                1000,
-            ),
+            entry("registration-record", "one", "2026-12-01T10:00:00Z", 100),
+            entry("registration-record", "two", "2026-12-01T10:00:00Z", 1000),
         ]
     }
 
@@ -355,13 +320,7 @@ mod tests {
         let widest = ListedEntry {
             archived: true,
             // The widest size there is.
-            ..entry(
-                "session",
-                SID,
-                Some(&"Wide ".repeat(40)),
-                "2026-11-28T14:20:00Z",
-                1_048_524,
-            )
+            ..entry("session", SID, "2026-11-28T14:20:00Z", 1_048_524)
         };
         let mut entries = made_up_entries();
         entries.push(widest);
@@ -391,7 +350,7 @@ mod tests {
 
         assert_fits(&listing);
         assert_fits(&removal);
-        let row = format!("    2026-11-28 16:20  1023.9 KB  {SID}  archived\n");
+        let row = format!("  2026-11-28 16:20  1023.9 KB  {SID}  archived\n");
         assert!(listing.contains(&row), "{listing}");
         assert!(removal.contains(&row), "{removal}");
     }
@@ -399,14 +358,14 @@ mod tests {
     #[test]
     fn a_time_that_is_none_is_said_to_be_unknown() {
         let listed = Listing {
-            entries: vec![entry("session", "s1", None, &"x".repeat(100), 1)],
+            entries: vec![entry("session", "s1", &"x".repeat(100), 1)],
             bytes: 1,
             ..Listing::default()
         };
 
         assert_eq!(
             listing(&listed, &two_hours_east()),
-            "Dead sessions:\n  (no title)\n    time unknown  1 B  s1\nTotal: 1 entry, 1 B\n"
+            "Dead sessions:\n  time unknown  1 B  s1\nTotal: 1 entry, 1 B\n"
         );
     }
 

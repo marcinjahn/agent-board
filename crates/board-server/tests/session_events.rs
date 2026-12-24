@@ -328,31 +328,27 @@ async fn a_stored_now_is_never_shown() {
 }
 
 #[tokio::test]
-async fn a_session_can_write_neither_derived_field() {
-    let desk = Desk::new();
-    let reply = desk
-        .board
-        .patch(
-            "/api/sessions/s",
-            &json!({
-                "title": "Renamed",
-                "derivedState": {"state": "working"},
-                "derivedNow": {"text": "Sent by the session"},
-            }),
-        )
-        .await;
+async fn an_old_board_shows_the_derived_state_and_now_in_place_of_its_stored_ones() {
+    let desk = Desk::with_session(&json!({
+        "title": "Stored title",
+        "goal": "Stored goal",
+        "state": "done",
+        "now": "Stored now",
+    }));
+    desk.take(&event("UserPromptSubmit", 1)).await;
+    desk.take(&call(2)).await;
 
-    assert_eq!(reply.status, StatusCode::OK);
-    let stored = desk.board.read_board("s");
-    for session in [&reply.json(), &stored["session"]] {
-        assert_eq!(session["title"], "Renamed");
-        assert!(session.get("derivedState").is_none(), "{session}");
-        assert!(session.get("derivedNow").is_none(), "{session}");
+    let shown = desk.shown().await;
+
+    for unread in ["title", "goal", "state", "now", "displayedTitle"] {
+        assert!(shown.get(unread).is_none(), "{unread}: {shown}");
     }
+    assert_eq!(shown["derivedState"]["state"], "working");
+    assert_eq!(shown["derivedNow"]["text"], DESCRIPTION);
 }
 
 #[tokio::test]
-async fn events_change_nothing_a_session_writes_about_itself() {
+async fn events_change_nothing_but_the_derived_fields() {
     let desk = Desk::new();
     let before = desk.board.read_board("s");
 

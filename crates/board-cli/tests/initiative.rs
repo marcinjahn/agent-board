@@ -345,8 +345,6 @@ fn sessions_that_name_no_initiative_are_answered_without_one() {
     assert_eq!(sessions.len(), 2);
     for reply in sessions.iter().cloned().chain([
         desk.board.api("GET", "sessions/one", None),
-        desk.board
-            .api("PATCH", "sessions/one", Some(&json!({"now": "n"}))),
         desk.board.show("one"),
     ]) {
         assert_eq!(reply.get("initiative"), None, "{reply}");

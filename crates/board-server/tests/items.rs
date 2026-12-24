@@ -37,6 +37,8 @@ async fn patching_an_item_creates_it_open_and_ignores_what_the_server_derives() 
                 "pending": true,
                 "automatic": true,
                 "prStateRead": true,
+                "prState": "open",
+                "checks": "passing",
             }),
         )
         .await;
@@ -115,7 +117,7 @@ async fn an_item_on_a_session_without_a_board_is_a_404() {
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
     assert_eq!(
         reply.error(),
-        "session none has no board yet; create it with `session-board session`"
+        "session none has no board; a session gets one when it is started with `session-board launch`"
     );
 }
 

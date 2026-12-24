@@ -6,7 +6,6 @@ exit: 0
 --- stdout ---
 {
   "archived": false,
-  "title": "from stdin",
   "updatedAt": "[time]",
   "id": "s1",
   "needsYou": 1,
@@ -18,10 +17,9 @@ exit: 0
       "kind": "action",
       "title": "A",
       "updatedAt": "[time]",
-      "seq": 2,
+      "seq": 1,
       "id": "a"
     }
-  ],
-  "displayedTitle": "from stdin"
+  ]
 }
 --- stderr ---

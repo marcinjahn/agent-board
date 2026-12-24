@@ -8,6 +8,10 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use common::{Board, REPORT_TIMEOUT, wait_until};
+use serde_json::json;
+
+/// A command of session `s1` that writes its board.
+const WRITES: [&str; 5] = ["item", "--session", "s1", "a", r#"{"title": "A"}"#];
 
 /// A process to stand for the Claude Code of a session, killed when the test ends.
 struct ClaudeCode(Child);
@@ -36,8 +40,9 @@ impl Drop for ClaudeCode {
 }
 
 #[test]
-fn a_session_command_marks_the_session_as_running_until_its_claude_code_exits() {
+fn a_command_of_a_session_marks_it_as_running_until_its_claude_code_exits() {
     let board = Board::serving();
+    board.session("s1", &json!({}));
     let claude_code = ClaudeCode::start();
     let pid = claude_code.pid();
     let env = [
@@ -46,7 +51,7 @@ fn a_session_command_marks_the_session_as_running_until_its_claude_code_exits() 
         ("CLAUDE_PID", pid.as_str()),
     ];
 
-    let output = board.sb_detached(&["session", "s1", "{}"], "", &env);
+    let output = board.sb_detached(&WRITES, "", &env);
     assert!(output.success(), "{}", output.stderr);
     assert!(wait_until(REPORT_TIMEOUT, || {
         board.page_session("s1")["live"] == true
@@ -61,14 +66,11 @@ fn a_session_command_marks_the_session_as_running_until_its_claude_code_exits() 
 #[test]
 fn a_command_of_a_caller_that_is_no_session_marks_none_as_running() {
     let board = Board::serving();
+    board.session("s1", &json!({}));
     let claude_code = ClaudeCode::start();
     let pid = claude_code.pid();
 
-    let output = board.sb_detached(
-        &["session", "s1", "{}"],
-        "",
-        &[("CLAUDE_PID", pid.as_str())],
-    );
+    let output = board.sb_detached(&WRITES, "", &[("CLAUDE_PID", pid.as_str())]);
     assert!(output.success(), "{}", output.stderr);
     std::thread::sleep(Duration::from_secs(1));
 

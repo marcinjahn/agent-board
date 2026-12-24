@@ -8,24 +8,10 @@ use serde_json::{Value, json};
 mod board_writes {
     use super::*;
 
-    /// Writes through the `session` command, which the server answers for.
-    fn write_session(board: &Board, sid: &str, fields: &Value) {
-        board.sb_ok(&["session", sid, &fields.to_string()]);
-    }
-
     #[test]
-    fn session_and_item_fields_are_stored_and_read_back() {
+    fn item_fields_are_stored_and_read_back() {
         let board = Board::serving();
-        write_session(
-            &board,
-            "s1",
-            &json!({
-                "title": "updating icons",
-                "goal": "new icon set",
-                "state": "working",
-                "now": "drawing",
-            }),
-        );
+        board.session("s1", &json!({}));
         board.item(
             "s1",
             "merge-pr-1",
@@ -34,15 +20,7 @@ mod board_writes {
 
         let shown = board.show("s1");
 
-        for (key, value) in [
-            ("id", "s1"),
-            ("title", "updating icons"),
-            ("goal", "new icon set"),
-            ("state", "working"),
-            ("now", "drawing"),
-        ] {
-            assert_eq!(shown[key], value, "{key}");
-        }
+        assert_eq!(shown["id"], "s1");
         let items = shown["items"].as_array().expect("a list of items");
         assert_eq!(items.len(), 1);
         for (key, value) in [
@@ -58,42 +36,24 @@ mod board_writes {
     #[test]
     fn a_write_changes_only_the_fields_it_holds() {
         let board = Board::serving();
-        write_session(&board, "s1", &json!({"title": "first", "goal": "the goal"}));
+        board.session("s1", &json!({}));
         board.item(
             "s1",
             "a",
             &json!({"kind": "action", "title": "Do it", "why": "because"}),
         );
 
-        write_session(&board, "s1", &json!({"title": "second"}));
         board.item("s1", "a", &json!({"why": "changed"}));
 
-        let shown = board.show("s1");
-        assert_eq!(shown["title"], "second");
-        assert_eq!(shown["goal"], "the goal");
-        assert_eq!(shown["items"][0]["title"], "Do it");
-        assert_eq!(shown["items"][0]["why"], "changed");
+        let item = board.board_item("s1", "a");
+        assert_eq!(item["title"], "Do it");
+        assert_eq!(item["why"], "changed");
     }
 
     #[test]
-    fn fields_the_server_derives_cannot_be_written_by_a_session() {
+    fn fields_the_server_derives_cannot_be_written_to_an_item() {
         let board = Board::serving();
-        write_session(
-            &board,
-            "s1",
-            &json!({
-                "title": "t",
-                "id": "other",
-                "items": [],
-                "needsYou": 7,
-                "live": "yes",
-                "unreadable": "yes",
-                "controllable": true,
-                "location": "cage",
-                "cwd": "/elsewhere",
-                "updatedAt": "2000-01-01T00:00:00Z",
-            }),
-        );
+        board.session("s1", &json!({}));
         board.item(
             "s1",
             "a",
@@ -104,23 +64,17 @@ mod board_writes {
                 "user": {"done": true},
                 "pending": true,
                 "updatedAt": "2000-01-01T00:00:00Z",
+                "prState": "merged",
+                "checks": "passing",
             }),
         );
 
-        let shown = board.show("s1");
+        let item = board.show("s1")["items"][0].clone();
 
-        assert_eq!(shown["id"], "s1");
-        assert_eq!(shown["needsYou"], 1);
-        assert!(shown["live"].is_boolean(), "live: {}", shown["live"]);
-        assert!(shown.get("unreadable").is_none());
-        assert_eq!(shown["controllable"], false);
-        assert!(shown.get("location").is_none());
-        assert!(shown.get("cwd").is_none());
-        assert_ne!(shown["updatedAt"], "2000-01-01T00:00:00Z");
-        let item = &shown["items"][0];
-        assert!(item.get("pending").is_none());
         assert_eq!(item["id"], "a");
-        assert!(item.get("user").is_none());
+        for derived in ["user", "pending", "prState", "checks"] {
+            assert!(item.get(derived).is_none(), "{derived}: {item}");
+        }
         assert_ne!(item["updatedAt"], "2000-01-01T00:00:00Z");
     }
 
@@ -254,7 +208,7 @@ mod board_writes {
     }
 
     // Covered by `board_commands::an_item_on_a_session_without_a_board_is_refused`, which asserts
-    // the exit status 1 and the message "session missing has no board yet" in a snapshot.
+    // the exit status 1 and the message "session missing has no board" in a snapshot.
 
     #[test]
     fn the_user_input_is_recorded_with_its_time() {
@@ -328,7 +282,7 @@ mod request_guards {
 
         let answer = board.http_raw(
             "PATCH",
-            "/api/sessions/s1",
+            "/api/sessions/s1/items/a",
             &[("Content-Type", "text/plain")],
             r#"{"title": "t"}"#,
         );

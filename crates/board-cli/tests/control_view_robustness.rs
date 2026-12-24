@@ -312,7 +312,7 @@ fn a_server_shutdown_closes_an_open_page_as_going_away() {
 #[test]
 fn the_board_answers_at_once_while_a_view_is_sent_a_stream() {
     let world = LinkedWorld::new();
-    world.board.session(OTHER_SID, &json!({"title": "another"}));
+    world.board.session(OTHER_SID, &json!({}));
     let mut session = launch_chatty(&world, "streaming", SHORT_STREAM_LINES);
     let mut view = open(&world, &session);
     view.send_input(b"\n");
@@ -324,7 +324,7 @@ fn the_board_answers_at_once_while_a_view_is_sent_a_stream() {
     let started = Instant::now();
     let patched = world.board.http(
         "PATCH",
-        &format!("/api/sessions/{OTHER_SID}"),
+        &format!("/api/sessions/{OTHER_SID}/items/a"),
         Some(&json!({"title": "renamed"})),
     );
     let patch_time = started.elapsed();
@@ -333,7 +333,7 @@ fn the_board_answers_at_once_while_a_view_is_sent_a_stream() {
     assert_eq!(patched.map(|(status, _)| status), Some(200));
     assert!(board_time < AT_ONCE, "GET /api/board took {board_time:?}");
     assert!(patch_time < AT_ONCE, "PATCH took {patch_time:?}");
-    assert_eq!(world.board.show(OTHER_SID)["title"], "renamed");
+    assert_eq!(world.board.board_item(OTHER_SID, "a")["title"], "renamed");
     view.wait_for_bytes_within(b"DONE", STREAM_PATIENCE);
     end_chatty(&mut view, &mut session);
 }

@@ -32,7 +32,6 @@ The board:
       the rows of a deploy hub: hub, add, state, run, note, list
   --session <SID>, with any of these six:
       another session than the one this runs in
-  session <sid> [json]
   start  stop  serve  toggle  event  start-note";
 
 pub const LAUNCH_ABOUT: &str =

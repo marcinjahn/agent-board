@@ -2,13 +2,13 @@
 source: crates/board-cli/tests/board_commands.rs
 expression: runs
 ---
-["session", "s1", "[1]"] < ""
+["item", "--session", "s1", "a", "[1]"] < ""
 exit: 1
 --- stdout ---
 --- stderr ---
 session-board: expected a JSON object, as an argument or on stdin
 
-["session", "s1", "nope"] < ""
+["item", "--session", "s1", "a", "nope"] < ""
 exit: 1
 --- stdout ---
 --- stderr ---
@@ -20,13 +20,13 @@ exit: 1
 --- stderr ---
 session-board: expected a JSON object, as an argument or on stdin
 
-["session", "s1"] < "7"
+["item", "--session", "s1", "a"] < "7"
 exit: 1
 --- stdout ---
 --- stderr ---
 session-board: expected a JSON object, as an argument or on stdin
 
-["session", "s1"] < ""
+["item", "--session", "s1", "a"] < ""
 exit: 1
 --- stdout ---
 --- stderr ---

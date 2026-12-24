@@ -334,25 +334,6 @@ async fn a_stored_field_of_either_name_is_never_shown_in_the_board_poll() {
 }
 
 #[tokio::test]
-async fn a_session_can_write_neither_field() {
-    let board = harness();
-
-    let reply = board
-        .patch(
-            "/api/sessions/s",
-            &json!({"title": "Renamed", "mirroredItems": [], "excerpt": "Sent by the session"}),
-        )
-        .await;
-
-    assert_eq!(reply.status, StatusCode::OK);
-    let stored = board.read_board("s");
-    assert_eq!(stored["session"]["title"], "Renamed");
-    for session in [&reply.json(), &stored["session"]] {
-        assert_shows_neither(session);
-    }
-}
-
-#[tokio::test]
 async fn a_restarted_server_shows_neither_and_keeps_the_state() {
     for event in [asked(1), stopped(1)] {
         let board = harness();

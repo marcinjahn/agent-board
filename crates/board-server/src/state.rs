@@ -310,7 +310,7 @@ impl<'a> Locked<'a> {
             view.insert("ending".to_owned(), ending);
         }
         // All derived here alone: a value stored in a board file is never shown.
-        match self.displayed_title(sid, board) {
+        match self.displayed_title(sid) {
             Some(title) => view.insert("displayedTitle".to_owned(), Value::String(title)),
             None => view.remove("displayedTitle"),
         };
@@ -355,14 +355,9 @@ impl<'a> Locked<'a> {
     }
 
     /// The title the board shows for the session.
-    pub fn displayed_title(&self, sid: &str, board: &Board) -> Option<String> {
+    fn displayed_title(&self, sid: &str) -> Option<String> {
         let titles = self.app.titles.get(sid);
-        displayed_title(
-            titles.custom.as_deref(),
-            board.session().title(),
-            titles.automatic.as_deref(),
-        )
-        .map(str::to_owned)
+        displayed_title(titles.custom.as_deref(), titles.automatic.as_deref()).map(str::to_owned)
     }
 
     /// The item as the API shows it, if the board has it.
@@ -493,21 +488,27 @@ mod tests {
     fn a_session_shows_the_title_that_is_known_for_it() {
         let state = tempfile::tempdir().unwrap();
         let app = app(&state);
-        let board = board_with(&json!({"archived": false, "title": "Own"}));
+        let board = board_with(&json!({
+            "archived": false, "title": "Own", "goal": "Aim", "state": "done", "now": "Then",
+        }));
         app.lock().store().save("sid", &board).unwrap();
 
         let view = app.lock().view("sid", &board).unwrap();
-        assert_eq!(view["displayedTitle"], json!("Own"));
+        for unread in ["title", "goal", "state", "now", "displayedTitle"] {
+            assert!(!view.contains_key(unread), "{unread}");
+        }
 
-        app.titles.replace(HashMap::from([(
-            "sid".to_owned(),
-            TranscriptTitles {
-                custom: Some("Renamed".to_owned()),
-                automatic: Some("Automatic".to_owned()),
-            },
-        )]));
-        let view = app.lock().view("sid", &board).unwrap();
-        assert_eq!(view["displayedTitle"], json!("Renamed"));
+        let mut titles = TranscriptTitles {
+            custom: None,
+            automatic: Some("Automatic".to_owned()),
+        };
+        for expected in ["Automatic", "Renamed"] {
+            app.titles
+                .replace(HashMap::from([("sid".to_owned(), titles.clone())]));
+            let view = app.lock().view("sid", &board).unwrap();
+            assert_eq!(view["displayedTitle"], json!(expected));
+            titles.custom = Some("Renamed".to_owned());
+        }
     }
 
     #[test]

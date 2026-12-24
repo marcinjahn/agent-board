@@ -56,12 +56,11 @@ impl Bench {
         }
     }
 
-    /// A session that runs for as long as the bench is kept, with `title` as its own title.
-    fn session(&mut self, sid: &str, title: Option<&str>) {
-        let session = title.map_or_else(|| json!({}), |title| json!({"title": title}));
+    /// A session that runs for as long as the bench is kept.
+    fn session(&mut self, sid: &str) {
         self.board.write_board(
             sid,
-            &json!({"version": 1, "seq": 1, "session": session, "items": {}, "deliveries": {}}),
+            &json!({"version": 1, "seq": 1, "session": {}, "items": {}, "deliveries": {}}),
         );
         let lifelines = self.board.path("lifelines");
         fs::create_dir_all(&lifelines).expect("lifelines directory");
@@ -162,9 +161,9 @@ fn lines_with(needle: &str) -> usize {
 }
 
 #[tokio::test]
-async fn the_displayed_title_is_the_custom_title_then_the_sessions_title_then_the_automatic_one() {
+async fn the_displayed_title_is_the_custom_title_then_the_automatic_one() {
     let mut bench = Bench::new();
-    bench.session("renamed", Some("Own"));
+    bench.session("renamed");
     bench.write_transcript(
         "renamed",
         &format!(
@@ -176,17 +175,7 @@ async fn the_displayed_title_is_the_custom_title_then_the_sessions_title_then_th
             filler("renamed"),
         ),
     );
-    bench.session("titled", Some("Own"));
-    bench.write_transcript(
-        "titled",
-        &format!(
-            "{}{}{}",
-            automatic("titled", "Older"),
-            filler("titled"),
-            automatic("titled", "Newer")
-        ),
-    );
-    bench.session("automatic", None);
+    bench.session("automatic");
     bench.write_transcript(
         "automatic",
         &format!(
@@ -196,36 +185,28 @@ async fn the_displayed_title_is_the_custom_title_then_the_sessions_title_then_th
             automatic("automatic", "Newer")
         ),
     );
-    bench.session("untitled", None);
+    bench.session("untitled");
     bench.write_transcript("untitled", &filler("untitled"));
     bench.start();
 
     bench.until_polled_with_title("renamed", "Second").await;
 
-    let renamed = bench.polled("renamed").await;
-    assert_eq!(renamed["title"], "Own");
-    let titled = bench.polled("titled").await;
-    assert_eq!(titled["title"], "Own");
-    assert_eq!(titled["displayedTitle"], "Own");
     let automatic = bench.polled("automatic").await;
     assert_eq!(automatic["displayedTitle"], "Newer");
-    assert!(automatic.get("title").is_none());
     let untitled = bench.polled("untitled").await;
     assert!(untitled.get("displayedTitle").is_none(), "{untitled}");
-    assert!(untitled.get("title").is_none());
 }
 
 #[tokio::test]
 async fn a_rename_appended_to_a_live_session_appears_in_the_board_poll() {
     let mut bench = Bench::new();
-    bench.session("s", Some("Own"));
+    bench.session("s");
     bench.write_transcript("s", &format!("{}{}", filler("s"), custom("s", "Before")));
     bench.start();
     bench.until_polled_with_title("s", "Before").await;
 
     bench.append_to_transcript("s", &format!("{}{}", filler("s"), custom("s", "After")));
     bench.until_polled_with_title("s", "After").await;
-    assert_eq!(bench.polled("s").await["title"], "Own");
 }
 
 #[tokio::test]
@@ -243,9 +224,9 @@ async fn a_transcript_that_gives_no_title_leaves_the_session_as_it_is() {
         "not-text",
     ];
     for sid in cases {
-        bench.session(sid, Some("Own"));
+        bench.session(sid);
     }
-    bench.session("sentinel", Some("Own"));
+    bench.session("sentinel");
     bench.write_transcript("sentinel", &custom("sentinel", "Found"));
 
     fs::create_dir(bench.transcript_path("directory")).expect("a directory");
@@ -314,7 +295,7 @@ async fn a_transcript_that_gives_no_title_leaves_the_session_as_it_is() {
 #[tokio::test]
 async fn a_title_in_the_first_line_of_a_large_transcript_is_not_read_but_the_last_one_is() {
     let mut bench = Bench::new();
-    bench.session("big", None);
+    bench.session("big");
     let path = bench.transcript_path("big");
     let mut file = BufWriter::new(File::create(&path).expect("transcript"));
     file.write_all(custom("big", "Long forgotten").as_bytes())
@@ -338,9 +319,9 @@ async fn a_title_in_the_first_line_of_a_large_transcript_is_not_read_but_the_las
 async fn a_fifo_named_like_a_transcript_does_not_stall_the_titles() {
     capture_logs();
     let mut bench = Bench::new();
-    bench.session("stalling-fifo", Some("Own"));
+    bench.session("stalling-fifo");
     bench.make_fifo("stalling-fifo");
-    bench.session("stalling-other", None);
+    bench.session("stalling-other");
     bench.write_transcript("stalling-other", &custom("stalling-other", "Before"));
     bench.start();
 
@@ -360,15 +341,14 @@ async fn a_fifo_named_like_a_transcript_does_not_stall_the_titles() {
         logged()
     );
     let fifo = bench.polled("stalling-fifo").await;
-    assert_eq!(fifo["displayedTitle"], "Own");
-    assert_eq!(fifo["title"], "Own");
+    assert!(fifo.get("displayedTitle").is_none(), "{fifo}");
 }
 
 #[tokio::test]
 async fn the_log_holds_nothing_of_a_transcript_but_why_it_cannot_be_read() {
     capture_logs();
     let mut bench = Bench::new();
-    bench.session("log-unreadable", None);
+    bench.session("log-unreadable");
     let target = bench.project_dir().join("real-log-target.txt");
     fs::write(
         &target,
@@ -380,12 +360,12 @@ async fn the_log_holds_nothing_of_a_transcript_but_why_it_cannot_be_read() {
     )
     .expect("the target");
     symlink(&target, bench.transcript_path("log-unreadable")).expect("a symlink");
-    bench.session("log-valid", None);
+    bench.session("log-valid");
     bench.write_transcript(
         "log-valid",
         &format!("{}{}", filler("log-valid"), custom("log-valid", "One")),
     );
-    bench.session("log-invalid", None);
+    bench.session("log-invalid");
     bench.write_transcript(
         "log-invalid",
         &format!(
@@ -418,7 +398,7 @@ async fn the_log_holds_nothing_of_a_transcript_but_why_it_cannot_be_read() {
 #[tokio::test]
 async fn showing_a_session_answers_with_its_displayed_title() {
     let mut bench = Bench::new();
-    bench.session("shown", Some("Own"));
+    bench.session("shown");
     bench.write_transcript("shown", &custom("shown", "Renamed"));
     bench.start();
     bench.until_polled_with_title("shown", "Renamed").await;
@@ -427,5 +407,4 @@ async fn showing_a_session_answers_with_its_displayed_title() {
     assert_eq!(reply.status, StatusCode::OK);
     let view = reply.json();
     assert_eq!(view["displayedTitle"], "Renamed");
-    assert_eq!(view["title"], "Own");
 }

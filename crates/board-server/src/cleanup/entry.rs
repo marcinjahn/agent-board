@@ -66,7 +66,6 @@ pub(super) enum Target {
 pub struct Entry {
     pub(super) kind: Kind,
     pub(super) name: String,
-    pub(super) title: Option<String>,
     pub(super) archived: bool,
     pub(super) last_changed: SystemTime,
     pub(super) target: Target,
@@ -77,7 +76,6 @@ impl Entry {
         Self {
             kind,
             name: name.into(),
-            title: None,
             archived: false,
             last_changed: found.modified(),
             target: Target::Leftover(Place::of(found.measured())),
@@ -99,12 +97,6 @@ impl Entry {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    /// The title of a session that has one.
-    #[must_use]
-    pub fn title(&self) -> Option<&str> {
-        self.title.as_deref()
     }
 
     /// Whether it is a session that was archived on the board.

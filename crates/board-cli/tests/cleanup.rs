@@ -163,13 +163,12 @@ impl FakeServer {
     }
 }
 
-fn listed(id: &str, title: &str) -> Value {
+fn listed(id: &str) -> Value {
     let (kind, name) = id.split_once('/').expect("kind/name");
     json!({
         "id": id,
         "kind": kind,
         "name": name,
-        "title": title,
         "lastChanged": "2026-12-01T23:30:00Z",
         "bytes": 100,
     })
@@ -187,7 +186,7 @@ fn without_a_terminal_and_without_yes_nothing_is_removed() {
         "cleanup: nothing was removed: without a terminal it cannot ask; use --yes to remove \
          what is listed",
     );
-    assert!(output.stdout.contains("Made up gone"), "{output:?}");
+    assert!(output.stdout.contains("  gone\n"), "{output:?}");
     assert!(dead.exists());
 }
 
@@ -265,7 +264,7 @@ fn a_running_server_does_the_listing_and_the_removal() {
 
     let listed = board.sb(&["cleanup", "--dry-run"]);
     assert_eq!(listed.code, Some(0), "{listed:?}");
-    assert!(listed.stdout.contains("Made up gone"), "{listed:?}");
+    assert!(listed.stdout.contains("  gone\n"), "{listed:?}");
     assert!(dead.exists());
 
     let removed = board.sb(&["cleanup", "--yes"]);
@@ -327,9 +326,9 @@ fn what_the_server_keeps_and_fails_to_remove_is_said() {
                 200,
                 json!({
                     "entries": [
-                        listed("session/a", "Red \u{1b}[31malert"),
-                        listed("session/b", "Back again"),
-                        listed("session/c", "Stuck"),
+                        listed("session/a\u{1b}[31m"),
+                        listed("session/b"),
+                        listed("session/c"),
                     ],
                     "bytes": 300,
                     "unclear": [],
@@ -338,7 +337,7 @@ fn what_the_server_keeps_and_fails_to_remove_is_said() {
             (
                 200,
                 json!({
-                    "removed": [listed("session/a", "Red \u{1b}[31malert")],
+                    "removed": [listed("session/a\u{1b}[31m")],
                     "bytes": 100,
                     "kept": [],
                     "failed": [{"id": "session/c", "error": "denied"}],
@@ -378,7 +377,7 @@ fn what_the_server_keeps_and_fails_to_remove_is_said() {
                 json!({
                     "stateDir": state,
                     "olderThanSeconds": 604_800,
-                    "remove": ["session/a", "session/b", "session/c"],
+                    "remove": ["session/a\u{1b}[31m", "session/b", "session/c"],
                 })
             ),
         ]

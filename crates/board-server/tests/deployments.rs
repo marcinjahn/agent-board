@@ -22,7 +22,7 @@ const ROW: &str = "deploy-shop-42";
 const RUN: &str = "https://github.com/example-org/shop/actions/runs/9001";
 
 /// What the server answered for a session without views when it knew of none.
-const SESSION_WITHOUT_VIEWS: &str = r#"{"title": "Shop", "goal": "Sell", "state": "working", "archived": false, "updatedAt": "2025-12-15T06:00:00Z", "x-own": [1], "id": "s", "needsYou": 1, "live": false, "controllable": false, "items": [{"kind": "note", "title": "Read me", "status": "open", "order": 1, "seq": 3, "updatedAt": "2025-12-15T06:00:00Z", "id": "n"}, {"kind": "decision", "title": "Which?", "status": "open", "order": 2, "seq": 4, "updatedAt": "2025-12-15T06:00:00Z", "id": "d"}], "displayedTitle": "Shop"}"#;
+const SESSION_WITHOUT_VIEWS: &str = r#"{"archived": false, "updatedAt": "2025-12-15T06:00:00Z", "x-own": [1], "id": "s", "needsYou": 1, "live": false, "controllable": false, "items": [{"kind": "note", "title": "Read me", "status": "open", "order": 1, "seq": 3, "updatedAt": "2025-12-15T06:00:00Z", "id": "n"}, {"kind": "decision", "title": "Which?", "status": "open", "order": 2, "seq": 4, "updatedAt": "2025-12-15T06:00:00Z", "id": "d"}]}"#;
 
 fn board_of(session: &Value, items: &Value) -> Value {
     json!({"version": 1, "seq": 1, "session": session, "items": items, "deliveries": {}})
@@ -263,7 +263,7 @@ fn row_operations() -> [(&'static str, Value); 3] {
 #[tokio::test]
 async fn an_unknown_session_is_not_found() {
     let harness = Harness::new();
-    let sentence = "session s has no board yet; create it with `session-board session`";
+    let sentence = "session s has no board; a session gets one when it is started with `session-board launch`";
 
     let list = harness.get("/api/sessions/s/deployments").await;
     assert_refused(&list, StatusCode::NOT_FOUND, sentence);
@@ -418,21 +418,6 @@ async fn a_session_without_views_is_sent_as_it_was_before_there_were_any() {
             r#"{{"sessions": [{SESSION_WITHOUT_VIEWS}], "unreadable": [], "moved": {{}}, "starting": [], "images": {{"maxBytes": 5242880, "types": ["image/png", "image/jpeg", "image/gif", "image/webp"]}}, "closesDecisions": true}}"#
         )
     );
-}
-
-#[tokio::test]
-async fn a_patch_of_a_session_sets_neither_list() {
-    let harness = harness(&json!({"title": "Shop"}), &json!({}));
-    let lists = json!({"views": ["deployments"], "declaredViews": ["deployments"], "goal": "Sell"});
-
-    let patched = harness.patch("/api/sessions/s", &lists).await;
-
-    assert_eq!(patched.status, StatusCode::OK);
-    assert_eq!(patched.json()["goal"], "Sell");
-    assert_views(&harness, None, None).await;
-    let stored = harness.read_board("s")["session"].clone();
-    assert_eq!(stored.get("views"), None);
-    assert_eq!(stored.get("declaredViews"), None);
 }
 
 /// A board that finds a stand-in session host, whose program is this test.

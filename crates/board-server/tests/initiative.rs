@@ -219,7 +219,7 @@ async fn a_session_without_a_board_neither_names_an_initiative_nor_has_a_plan() 
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
         assert_eq!(
             reply.error(),
-            "session none has no board yet; create it with `session-board session`"
+            "session none has no board; a session gets one when it is started with `session-board launch`"
         );
     }
     assert!(!desk.board.path("boards/none.json").exists());
@@ -239,7 +239,6 @@ async fn no_reply_tells_the_path_of_the_directory() {
         desk.plan("s").await,
         board.get("/api/board").await,
         board.get("/api/sessions/s").await,
-        board.patch("/api/sessions/s", &json!({"now": "n"})).await,
         board.patch("/api/sessions/s/items/i", &item).await,
         board.post("/api/sessions/s/archived", &json!({})).await,
     ] {
@@ -257,29 +256,6 @@ async fn no_reply_tells_the_path_of_the_directory() {
     );
     desk.assert_tells_no_path(&polled);
     desk.assert_tells_no_path(&restarted.get(&route("s")).await);
-}
-
-#[tokio::test]
-async fn patching_a_session_changes_neither_its_directory_nor_its_summary() {
-    let desk = Desk::new(&["s", "other"]);
-    desk.name("s", &desk.initiative("walk")).await;
-    let stored = desk.board.read_board("s")["session"]["initiativeDir"].clone();
-    let other = desk.initiative("other");
-    let body = json!({"initiativeDir": other, "initiative": {"slug": "sent"}, "now": "n"});
-
-    let patched = desk.board.patch("/api/sessions/s", &body).await.json();
-    assert_eq!(patched["initiative"]["slug"], "walk");
-    assert_eq!(
-        desk.board.read_board("s")["session"]["initiativeDir"],
-        stored
-    );
-
-    let patched = desk.board.patch("/api/sessions/other", &body).await.json();
-    assert_eq!(patched["now"], "n");
-    assert_eq!(patched.get("initiative"), None);
-    let session = desk.board.read_board("other")["session"].clone();
-    assert_eq!(session.get("initiativeDir"), None);
-    assert_eq!(session.get("initiative"), None);
 }
 
 #[tokio::test]

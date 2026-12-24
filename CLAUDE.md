@@ -125,7 +125,7 @@ the reduction to the named fields and the counting. `initiative_readings.rs` in 
 the readings in memory and reads on blocking threads, never under the board-write lock;
 `handlers/initiative.rs` has the routes, and `link()` in `handlers/registration.rs` carries the
 directory to a session's new id. The stored path, `initiativeDir`, is in `SESSION_PRIVATE`
-(`board_core::board`): no reply carries it, and a `PATCH` of a session cannot set it. It is a field of
+(`board_core::board`): no reply carries it, and no write can set it. It is a field of
 the board file and goes with it, so `board_server::cleanup` has nothing to decide about initiatives,
 and nothing ever deletes the planning files.
 

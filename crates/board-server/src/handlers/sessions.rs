@@ -1,11 +1,9 @@
-use board_core::board::{Board, Fields, SESSION_DERIVED, SESSION_PRIVATE, without};
+use board_core::board::{Board, Fields};
 use board_core::events::{PendingEvent, PendingEvents};
 use board_core::json::is_truthy;
-use board_core::store::LoadError;
 use serde_json::Value;
 
 use crate::error::Error;
-use crate::handlers::new_board;
 use crate::python;
 use crate::routes::Id;
 use crate::state::Locked;
@@ -16,24 +14,6 @@ const FINISHED_NOTE_MAX_CHARS: usize = 500;
 
 pub(crate) fn get(locked: &mut Locked<'_>, sid: &Id) -> Result<Value, Error> {
     let board = locked.load(sid)?;
-    view(locked, sid, &board)
-}
-
-/// Writes the fields of a session that the server neither derives nor keeps for itself, on a board
-/// that is created for the session if it has none.
-pub(crate) fn patch(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Result<Value, Error> {
-    let mut board = match locked.load(sid) {
-        Ok(board) => board,
-        Err(LoadError::NoBoard { .. }) => new_board(),
-        Err(error) => return Err(error.into()),
-    };
-    let mut session = board.session_mut();
-    for (key, value) in without(&without(body, &SESSION_DERIVED), &SESSION_PRIVATE) {
-        session.set(&key, value);
-    }
-    session.set_updated_at(&locked.stamp());
-    locked.store().touch(&mut board)?;
-    locked.save(sid.as_str(), &board)?;
     view(locked, sid, &board)
 }
 

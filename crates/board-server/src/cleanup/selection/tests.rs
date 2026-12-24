@@ -71,7 +71,6 @@ fn a_dead_session_goes_with_its_record_and_lifeline() {
     let entry = &selection.entries()[0];
     assert_eq!(entry.kind(), Kind::SESSION);
     assert_eq!(entry.name(), "s1");
-    assert_eq!(entry.title(), Some("Made up"));
     assert_eq!(entry.last_changed(), now() - OLD);
     let Target::Session {
         owned, lifeline, ..

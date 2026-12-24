@@ -16,7 +16,6 @@ pub mod initiative;
 pub mod item;
 pub mod lifeline;
 pub mod serve;
-pub mod session;
 pub mod session_host;
 pub mod show;
 pub mod start;
@@ -272,15 +271,6 @@ pub enum Command {
 /// [`ClientCommand::Show`] are the exceptions: they take exactly the arguments `clap` knows.
 #[derive(Debug, PartialEq, Eq, Subcommand)]
 pub enum ClientCommand {
-    /// Create a session's board, or change fields of the session
-    Session {
-        #[arg(allow_hyphen_values = true)]
-        sid: Option<String>,
-        #[arg(allow_hyphen_values = true)]
-        json: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
-    },
     #[command(
         about = help::INITIATIVE_ABOUT,
         override_usage = help::INITIATIVE_USAGE,
@@ -551,9 +541,6 @@ pub fn run(
     command: ClientCommand,
 ) -> Result<ExitCode, Failure> {
     match command {
-        ClientCommand::Session { sid, json, .. } => {
-            session::run(ctx, non_empty(sid), non_empty(json))
-        }
         ClientCommand::Initiative {
             session,
             directory,
@@ -696,7 +683,6 @@ The board:
       the rows of a deploy hub: hub, add, state, run, note, list
   --session <SID>, with any of these six:
       another session than the one this runs in
-  session <sid> [json]
   start  stop  serve  toggle  event  start-note"
         );
         assert!(USAGE.lines().all(|line| line.len() <= 80));
@@ -789,14 +775,6 @@ The board:
     #[test]
     fn a_missing_positional_is_none() {
         assert_eq!(
-            client(&["session"]),
-            ClientCommand::Session {
-                sid: None,
-                json: None,
-                _extra: vec![]
-            }
-        );
-        assert_eq!(
             client(&["item"]),
             ClientCommand::Item {
                 session: SessionOption::default(),
@@ -881,14 +859,6 @@ The board:
 
     #[test]
     fn arguments_beyond_the_command_s_own_are_ignored() {
-        assert_eq!(
-            client(&["session", "s", "{}", "more", "-x"]),
-            ClientCommand::Session {
-                sid: some("s"),
-                json: some("{}"),
-                _extra: extra(&["more", "-x"])
-            }
-        );
         let rest = || extra(&["a", "--b", "-c"]);
         for (name, expected) in [
             ("start", ClientCommand::Start { _extra: rest() }),
@@ -1015,7 +985,7 @@ The board:
 
     #[test]
     fn help_is_a_value_to_every_subcommand() {
-        for name in ["session", "start", "stop", "toggle", "lifeline"] {
+        for name in ["start", "stop", "toggle", "lifeline"] {
             for flag in ["--help", "-h", "--version", "-V"] {
                 assert!(
                     matches!(parse_line(&[name, flag]), Ok(Command::Client(_))),
@@ -1412,10 +1382,10 @@ The board:
     #[test]
     fn help_after_a_board_command_is_still_its_argument() {
         assert_eq!(
-            client(&["session", "--help"]),
-            ClientCommand::Session {
+            client(&["lifeline", "--help"]),
+            ClientCommand::Lifeline {
                 sid: some("--help"),
-                json: None,
+                pid: None,
                 _extra: vec![]
             }
         );
@@ -1486,7 +1456,7 @@ The board:
             &["session-board", "Launch"],
             &["session-board", "launch2"],
             &["session-board", "--launch"],
-            &["session-board", "session", "launch"],
+            &["session-board", "show", "launch"],
             &["session-board", "-x", "launch"],
             &["session-board", "--", "list"],
             &["session-board", "pty-trampoline", "list"],

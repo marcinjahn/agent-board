@@ -100,7 +100,9 @@ pub struct UnreadableBoard {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
-    #[error("session {sid} has no board yet; create it with `session-board session`")]
+    #[error(
+        "session {sid} has no board; a session gets one when it is started with `session-board launch`"
+    )]
     NoBoard { sid: String },
     #[error(transparent)]
     Unreadable(#[from] UnreadableBoard),
@@ -646,7 +648,8 @@ mod tests {
         assert!(matches!(&error, LoadError::NoBoard { sid } if sid == "s"));
         assert_eq!(
             error.to_string(),
-            "session s has no board yet; create it with `session-board session`"
+            "session s has no board; a session gets one when it is started with \
+             `session-board launch`"
         );
         let bare = Store::new(store.state_dir().join("absent"));
         assert!(matches!(bare.load("s"), Err(LoadError::NoBoard { .. })));

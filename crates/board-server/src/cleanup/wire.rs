@@ -42,9 +42,6 @@ pub struct ListedEntry {
     pub id: String,
     pub kind: String,
     pub name: String,
-    /// Only a session has one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
     /// Only a session can be.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
@@ -59,7 +56,6 @@ impl From<&Entry> for ListedEntry {
             id: entry.id(),
             kind: entry.kind().to_string(),
             name: entry.name().to_owned(),
-            title: entry.title().map(str::to_owned),
             archived: entry.is_archived(),
             last_changed: stamp(entry.last_changed()),
             bytes: entry.bytes(),

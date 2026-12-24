@@ -18,4 +18,4 @@ session-board: no item nope on this board
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: session missing has no board yet; create it with `session-board session`
+session-board: session missing has no board; a session gets one when it is started with `session-board launch`

@@ -103,8 +103,8 @@ fn the_same_fixture_gives_the_same_listing_and_result_with_and_without_a_server(
     assert_eq!(served, alone);
     left_by_the_server.assert_left(&left_alone);
     for said in [
-        "Made up dead",
-        "Made up linked",
+        "  dead\n",
+        "  linked\n",
         "\nStaying, as it cannot be told whether they are in use:\n  unclear\n    ",
         "\nRemoved:\n",
     ] {
@@ -127,7 +127,7 @@ fn a_dry_run_changes_nothing_with_a_server_and_without() {
                 let output = cleaned(&board, args);
 
                 assert_eq!(output.stderr, "", "{server:?} {args:?}");
-                assert!(output.stdout.contains("Made up dead"), "{}", output.stdout);
+                assert!(output.stdout.contains("  dead\n"), "{}", output.stdout);
                 assert_eq!(&world.snapshot(), before, "{server:?} {args:?}");
             }
         };
@@ -162,7 +162,7 @@ fn a_dry_run_makes_no_missing_directory() {
         ] {
             let output = cleaned(&board, args);
 
-            assert!(output.stdout.contains("Made up dead"), "{}", output.stdout);
+            assert!(output.stdout.contains("  dead\n"), "{}", output.stdout);
             if server == Server::None {
                 assert!(!runtime.exists(), "{args:?}");
             }
@@ -267,8 +267,8 @@ fn what_a_server_knows_to_be_in_use_is_kept() {
 
     assert_eq!(output.stderr, "");
     for kept in ["live", "hosted", "starting"] {
-        let title = format!("Made up {kept}");
-        assert!(!output.stdout.contains(&title), "{}", output.stdout);
+        let row = format!("  {kept}\n");
+        assert!(!output.stdout.contains(&row), "{}", output.stdout);
     }
     let gone = [
         "state/boards/gone.json",
@@ -301,7 +301,7 @@ fn what_a_server_knows_to_be_in_use_is_kept() {
     let ended = world.snapshot();
     let output = cleaned(board, &YES);
 
-    for removed in ["Made up live", "Made up hosted"] {
+    for removed in ["  live\n", "  hosted\n"] {
         assert!(output.stdout.contains(removed), "{}", output.stdout);
     }
     world.snapshot().assert_left(&ended.without([

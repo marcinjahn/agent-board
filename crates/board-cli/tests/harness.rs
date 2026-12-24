@@ -40,7 +40,7 @@ fn a_request_to_a_server_that_is_gone_fails_the_test() {
 }
 
 #[test]
-fn show_reads_a_session_written_through_session() {
+fn show_reads_a_session_and_its_item() {
     let board = Board::serving();
     board.session("s1", &json!({"title": "test session"}));
     board.item(
@@ -51,7 +51,7 @@ fn show_reads_a_session_written_through_session() {
 
     let shown = board.show("s1");
 
-    assert_eq!(shown["title"], "test session");
+    assert_eq!(shown["id"], "s1");
     assert_eq!(board.board_item("s1", "merge-pr-1")["title"], "Merge #1");
 }
 
@@ -80,13 +80,18 @@ fn a_session_made_live_shows_as_live_on_the_page() {
 #[test]
 fn a_restarted_server_keeps_the_state() {
     let board = Board::serving();
-    board.session("s1", &json!({"title": "test session"}));
+    board.session("s1", &json!({}));
+    board.item(
+        "s1",
+        "merge-pr-1",
+        &json!({"kind": "action", "title": "Merge #1"}),
+    );
 
     board.stop_serving();
     assert!(!board.answers());
     board.start_serving();
 
-    assert_eq!(board.show("s1")["title"], "test session");
+    assert_eq!(board.board_item("s1", "merge-pr-1")["title"], "Merge #1");
 }
 
 #[test]

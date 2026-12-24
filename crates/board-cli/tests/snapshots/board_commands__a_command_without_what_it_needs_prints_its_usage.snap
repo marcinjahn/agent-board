@@ -2,18 +2,6 @@
 source: crates/board-cli/tests/board_commands.rs
 expression: runs
 ---
-["session"]
-exit: 1
---- stdout ---
---- stderr ---
-session-board: usage: session-board session <session-id> [json]
-
-["session", ".hidden", "{}"]
-exit: 1
---- stdout ---
---- stderr ---
-session-board: usage: session-board session <session-id> [json]
-
 ["item", "--session", "s1"]
 exit: 1
 --- stdout ---

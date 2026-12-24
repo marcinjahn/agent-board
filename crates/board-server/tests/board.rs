@@ -4,8 +4,8 @@ use axum::http::StatusCode;
 use common::{Harness, capture_logs, logged};
 use serde_json::json;
 
-fn session_board(title: &str) -> serde_json::Value {
-    json!({"version": 1, "seq": 1, "session": {"title": title}, "items": {}, "deliveries": {}})
+fn empty_board() -> serde_json::Value {
+    json!({"version": 1, "seq": 1, "session": {}, "items": {}, "deliveries": {}})
 }
 
 fn lines_with(needle: &str) -> usize {
@@ -18,18 +18,18 @@ fn lines_with(needle: &str) -> usize {
 #[tokio::test]
 async fn the_board_lists_every_session_in_order_of_file_name() {
     let board = Harness::new();
-    board.write_board("b", &session_board("Second"));
-    board.write_board("a", &session_board("First"));
+    board.write_board("b", &empty_board());
+    board.write_board("a", &empty_board());
     let reply = board.get("/api/board").await;
     assert_eq!(reply.status, StatusCode::OK);
     let body = reply.json();
-    let titles: Vec<_> = body["sessions"]
+    let ids: Vec<_> = body["sessions"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|session| session["title"].as_str().unwrap())
+        .map(|session| session["id"].as_str().unwrap())
         .collect();
-    assert_eq!(titles, ["First", "Second"]);
+    assert_eq!(ids, ["a", "b"]);
     assert_eq!(body["unreadable"], json!([]));
 }
 
@@ -51,7 +51,7 @@ async fn an_empty_state_directory_has_an_empty_board() {
 #[tokio::test]
 async fn a_board_with_nothing_moved_has_no_moves() {
     let board = Harness::new();
-    board.write_board("a", &session_board("First"));
+    board.write_board("a", &empty_board());
     let body = board.get("/api/board").await.json();
     assert_eq!(body["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(body["moved"], json!({}));
@@ -61,7 +61,7 @@ async fn a_board_with_nothing_moved_has_no_moves() {
 async fn an_unreadable_board_is_listed_apart_and_logged_once_however_often_it_is_read() {
     capture_logs();
     let board = Harness::new();
-    board.write_board("good", &session_board("Good"));
+    board.write_board("good", &empty_board());
     board.write_board_text("broken", "{ not json");
     board.write_board("odd", &json!({"session": 3, "items": {}}));
     let file = board.path("boards/broken.json");
@@ -99,7 +99,7 @@ async fn an_unreadable_board_is_listed_apart_and_logged_once_however_often_it_is
 
     // The same board read again after it was read well is logged anew, as one that changed its
     // reason is.
-    board.write_board("broken", &session_board("Fixed"));
+    board.write_board("broken", &empty_board());
     assert_eq!(
         board.get("/api/board").await.json()["unreadable"]
             .as_array()
@@ -124,7 +124,7 @@ async fn a_session_whose_board_cannot_be_read_is_a_500_with_the_reason() {
         "the board of session odd could not be read: it holds no session board"
     );
     let patch = board
-        .patch("/api/sessions/odd", &json!({"title": "x"}))
+        .patch("/api/sessions/odd/items/i", &json!({"title": "x"}))
         .await;
     assert_eq!(patch.status, StatusCode::INTERNAL_SERVER_ERROR);
     let marker = format!(
@@ -138,8 +138,8 @@ async fn a_session_whose_board_cannot_be_read_is_a_500_with_the_reason() {
 async fn a_board_whose_hand_back_cannot_be_told_is_listed_apart_and_a_request_about_it_fails() {
     capture_logs();
     let board = Harness::new();
-    board.write_board("good", &session_board("Good"));
-    let mut odd = session_board("Odd");
+    board.write_board("good", &empty_board());
+    let mut odd = empty_board();
     odd["items"]["merge"] = json!({"kind": "action", "status": "open", "user": "not an object"});
     board.write_board("unknown-hand-back", &odd);
 

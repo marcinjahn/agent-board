@@ -1097,7 +1097,9 @@ fn a_session_resumed_in_the_same_program_goes_on_with_the_initiative_of_that_pro
     world.register(SECOND, &host_pid);
 
     assert_eq!(world.initiative_of(SECOND).as_deref(), Some("walk"));
-    assert_eq!(world.linked.board.show(SECOND)["title"], "earlier");
+    let file = fs::read_to_string(world.linked.board.board_file(SECOND)).expect("the board file");
+    let stored: Value = serde_json::from_str(&file).expect("a JSON board");
+    assert_eq!(stored["session"]["title"], "earlier");
     session.end();
 }
 

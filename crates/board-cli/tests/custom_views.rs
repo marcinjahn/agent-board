@@ -375,8 +375,8 @@ mod a_board_file {
 
         let shown = board.page_session("older");
 
-        assert_eq!(shown["title"], "Older", "{shown}");
-        assert_eq!(shown["state"], "working", "{shown}");
+        assert_eq!(shown.get("title"), None, "{shown}");
+        assert_eq!(shown.get("state"), None, "{shown}");
         assert_eq!(shown.get("views"), None, "{shown}");
         assert_eq!(shown.get("declaredViews"), None, "{shown}");
         assert_eq!(

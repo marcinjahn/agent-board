@@ -353,7 +353,7 @@ async fn a_state_that_was_read_is_unknown_while_it_cannot_be_read() {
 }
 
 #[tokio::test]
-async fn a_state_the_session_wrote_stays_until_one_is_read() {
+async fn a_stored_state_stays_until_one_is_read() {
     let written = with(
         pull_request(42),
         &json!({"prState": "approved", "checks": "running"}),

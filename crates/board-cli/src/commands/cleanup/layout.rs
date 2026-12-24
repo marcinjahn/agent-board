@@ -16,25 +16,6 @@ fn columns(text: &str) -> usize {
     text.chars().map(columns_of).sum()
 }
 
-/// `text`, cut to fit a line after `indent` columns.
-pub(super) fn shortened(text: &str, indent: usize) -> String {
-    const ELLIPSIS: &str = "...";
-    let room = WIDTH - indent;
-    if columns(text) <= room {
-        return text.to_owned();
-    }
-    let mut left = room - ELLIPSIS.len();
-    let kept: String = text
-        .chars()
-        .take_while(|&character| {
-            let rest = left.checked_sub(columns_of(character));
-            left = rest.unwrap_or_default();
-            rest.is_some()
-        })
-        .collect();
-    format!("{}{ELLIPSIS}", kept.trim_end())
-}
-
 /// `text` in lines indented by `indent` columns and broken between words.
 pub(super) fn wrapped(text: &str, indent: usize) -> String {
     let mut lines = String::new();
@@ -102,26 +83,6 @@ pub(super) fn aligned<const COLUMNS: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_text_is_cut_only_when_it_does_not_fit() {
-        let fits = "x".repeat(78);
-        assert_eq!(shortened(&fits, 2), fits);
-        assert_eq!(
-            shortened(&"x".repeat(79), 2),
-            format!("{}...", "x".repeat(75))
-        );
-    }
-
-    #[test]
-    fn characters_that_take_two_columns_count_twice() {
-        let fits = "\u{6f22}".repeat(39);
-        assert_eq!(shortened(&fits, 2), fits);
-        assert_eq!(
-            shortened(&"\u{6f22}".repeat(40), 2),
-            format!("{}...", "\u{6f22}".repeat(37))
-        );
-    }
 
     #[test]
     fn a_line_is_broken_between_words_and_only_there() {

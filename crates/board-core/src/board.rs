@@ -33,31 +33,6 @@ pub type Fields = Map<String, Value>;
 /// which orders them before all numbered ones.
 pub const UNNUMBERED: i64 = 0;
 
-/// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 21] = [
-    "id",
-    "items",
-    "needsYou",
-    "updatedAt",
-    "live",
-    "unreadable",
-    "controllable",
-    "location",
-    "cwd",
-    "ending",
-    "displayedTitle",
-    "derivedState",
-    "derivedNow",
-    "images",
-    "initiative",
-    "mirroredItems",
-    "excerpt",
-    VIEWS,
-    "declaredViews",
-    FINISHED_AT,
-    FINISHED_NOTE,
-];
-
 const FINISHED_AT: &str = "finishedAt";
 const FINISHED_NOTE: &str = "finishedNote";
 const INITIATIVE_DIR: &str = "initiativeDir";
@@ -65,12 +40,15 @@ const INITIATIVE_DIR: &str = "initiativeDir";
 /// name those to draw.
 const VIEWS: &str = "views";
 
-/// Stored fields of a session that only the server uses: a session may not write them, and no view
-/// shows them.
-pub const SESSION_PRIVATE: [&str; 1] = [INITIATIVE_DIR];
+/// Stored fields of a session that only the server uses, which no view shows.
+const SESSION_PRIVATE: [&str; 1] = [INITIATIVE_DIR];
+
+/// Fields a board file may hold that are not read: the title, the state and what the session is
+/// doing are all derived.
+const SESSION_UNREAD: [&str; 4] = ["title", "goal", "state", "now"];
 
 /// Fields of an item the server derives, so a session may not write them.
-pub const ITEM_DERIVED: [&str; 9] = [
+pub const ITEM_DERIVED: [&str; 11] = [
     "id",
     "user",
     "updatedAt",
@@ -79,6 +57,8 @@ pub const ITEM_DERIVED: [&str; 9] = [
     "pending",
     "typed",
     "automatic",
+    "prState",
+    "checks",
     "prStateRead",
 ];
 
@@ -187,11 +167,6 @@ object_view! {
 
 impl<F: Borrow<Fields>> Session<F> {
     #[must_use]
-    pub fn title(&self) -> Option<&str> {
-        self.fields().str_field("title")
-    }
-
-    #[must_use]
     pub fn updated_at(&self) -> Option<&str> {
         self.fields().str_field("updatedAt")
     }
@@ -257,15 +232,11 @@ impl<F: BorrowMut<Fields>> Session<F> {
     }
 }
 
-/// The title the board shows for a session: the custom title, else the session's own
-/// title, else the automatic title. Empty and blank text counts as no title.
+/// The title the board shows for a session: the custom title, which the user set, else the
+/// automatic one. Empty and blank text counts as no title.
 #[must_use]
-pub fn displayed_title<'a>(
-    custom: Option<&'a str>,
-    title: Option<&'a str>,
-    automatic: Option<&'a str>,
-) -> Option<&'a str> {
-    [custom, title, automatic]
+pub fn displayed_title<'a>(custom: Option<&'a str>, automatic: Option<&'a str>) -> Option<&'a str> {
+    [custom, automatic]
         .into_iter()
         .flatten()
         .find(|text| !text.trim().is_empty())
@@ -863,8 +834,8 @@ impl Board {
             .transpose()
     }
 
-    /// The session as the API shows it: its stored fields without the [`SESSION_PRIVATE`] ones,
-    /// then what is derived from the board, then its items. `live` says whether the session's
+    /// The session as the API shows it: its stored fields without those only the server uses and
+    /// those no longer read, then what is derived from the board, then its items. `live` says whether the session's
     /// Claude Code runs right now, and `now` is in epoch seconds.
     ///
     /// # Errors
@@ -880,6 +851,7 @@ impl Board {
             }
         }
         let mut view = without(self.session().fields(), &SESSION_PRIVATE);
+        view.retain(|key, _| !SESSION_UNREAD.contains(&key.as_str()));
         view.insert("id".to_owned(), sid.into());
         view.insert("needsYou".to_owned(), needs_you.into());
         view.insert("live".to_owned(), live.into());
@@ -989,54 +961,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_custom_title_wins_over_the_title_and_the_automatic_title() {
+    fn the_custom_title_wins_over_the_automatic_title() {
         assert_eq!(
-            displayed_title(Some("custom"), Some("title"), Some("automatic")),
+            displayed_title(Some("custom"), Some("automatic")),
             Some("custom")
         );
     }
 
     #[test]
-    fn the_title_wins_over_the_automatic_title() {
-        assert_eq!(
-            displayed_title(None, Some("title"), Some("automatic")),
-            Some("title")
-        );
-    }
-
-    #[test]
     fn the_automatic_title_shows_alone() {
-        assert_eq!(
-            displayed_title(None, None, Some("automatic")),
-            Some("automatic")
-        );
+        assert_eq!(displayed_title(None, Some("automatic")), Some("automatic"));
     }
 
     #[test]
     fn no_title_gives_none() {
-        assert_eq!(displayed_title(None, None, None), None);
+        assert_eq!(displayed_title(None, None), None);
     }
 
     #[test]
     fn empty_and_blank_text_counts_as_no_title_at_every_position() {
         for blank in ["", "  ", "\t\n"] {
             assert_eq!(
-                displayed_title(Some(blank), Some("title"), Some("automatic")),
-                Some("title")
-            );
-            assert_eq!(
-                displayed_title(None, Some(blank), Some("automatic")),
+                displayed_title(Some(blank), Some("automatic")),
                 Some("automatic")
             );
-            assert_eq!(displayed_title(None, None, Some(blank)), None);
-            assert_eq!(displayed_title(Some(blank), Some(blank), Some(blank)), None);
+            assert_eq!(displayed_title(None, Some(blank)), None);
+            assert_eq!(displayed_title(Some(blank), Some(blank)), None);
         }
     }
 
     #[test]
     fn the_displayed_title_is_returned_as_given() {
         assert_eq!(
-            displayed_title(Some("  spaced out "), None, None),
+            displayed_title(Some("  spaced out "), None),
             Some("  spaced out ")
         );
     }
@@ -1306,7 +1263,10 @@ mod tests {
         board(json!({
             "version": 1,
             "seq": 12,
-            "session": {"title": "S", "updatedAt": "2026-12-15T10:00:00Z", "note": "n"},
+            "session": {
+                "title": "S", "goal": "G", "state": "done", "now": "N",
+                "updatedAt": "2026-12-15T10:00:00Z", "note": "n",
+            },
             "items": {
                 "answered": {
                     "kind": "decision", "status": "open", "title": "q1",
@@ -1408,7 +1368,6 @@ mod tests {
         assert_eq!(
             keys(&view),
             [
-                "title",
                 "updatedAt",
                 "note",
                 "id",
@@ -1418,7 +1377,6 @@ mod tests {
                 "items",
             ]
         );
-        assert_eq!(view["title"], "S");
         assert_eq!(view["id"], "sid");
         assert_eq!(view["needsYou"], 1);
         assert_eq!(view["live"], true);
@@ -1446,7 +1404,7 @@ mod tests {
             assert_eq!(board.initiative_dir(), directory);
             assert!(board.has_decided_on_initiative());
             let view = board.view("s", false, 0.0).expect("well-formed items");
-            assert_eq!(keys(&view)[..3], ["title", "note", "id"]);
+            assert_eq!(keys(&view)[..2], ["note", "id"]);
         }
     }
 
@@ -1695,7 +1653,6 @@ mod tests {
         assert_eq!(
             keys(&view),
             [
-                "title",
                 "updatedAt",
                 "note",
                 "id",

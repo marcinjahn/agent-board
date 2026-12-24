@@ -82,7 +82,7 @@ mod a_board_written_before_board_files_had_a_version {
         let page = board.api("GET", "board", None);
 
         assert_eq!(page["unreadable"], json!([]));
-        assert_eq!(board.show("s1")["title"], "from before");
+        assert_eq!(board.show("s1").get("title"), None);
     }
 
     #[test]
@@ -117,7 +117,7 @@ mod a_board_written_before_board_files_had_a_version {
             before
         );
 
-        board.sb_ok(&["session", "s1", r#"{"now": "resumed"}"#]);
+        board.item("s1", "merge-pr-1", &json!({"why": "resumed"}));
         let after = stored(&board, "s1");
         assert_eq!(after["version"], BOARD_VERSION);
         assert_eq!(after["session"]["title"], "from before");
@@ -161,7 +161,7 @@ mod a_board_of_a_newer_format {
     fn a_write_of_its_session_is_refused_and_leaves_the_file_as_it_is() {
         let (board, newer) = setup();
 
-        let result = board.sb(&["session", "s1", r#"{"title": "t"}"#]);
+        let result = board.sb(&["item", "--session", "s1", "a", r#"{"title": "t"}"#]);
 
         assert_eq!(result.code, Some(1), "{result:?}");
         assert!(
@@ -181,7 +181,8 @@ mod a_write_that_a_crash_interrupted {
 
     fn setup() -> Board {
         let board = Board::serving();
-        board.session("s1", &json!({"title": "before the crash"}));
+        board.session("s1", &json!({}));
+        board.item("s1", "a", &json!({"title": "before the crash"}));
         board.stop_serving();
         fs::write(
             board.state_file("boards/s1.tmp"),
@@ -199,16 +200,16 @@ mod a_write_that_a_crash_interrupted {
         let page = board.api("GET", "board", None);
 
         assert_eq!(page["unreadable"], json!([]));
-        assert_eq!(board.show("s1")["title"], "before the crash");
+        assert_eq!(board.board_item("s1", "a")["title"], "before the crash");
     }
 
     #[test]
     fn keeps_no_later_write_from_its_board() {
         let board = setup();
 
-        board.sb_ok(&["session", "s1", r#"{"title": "after the crash"}"#]);
+        board.item("s1", "a", &json!({"title": "after the crash"}));
 
-        assert_eq!(board.show("s1")["title"], "after the crash");
+        assert_eq!(board.board_item("s1", "a")["title"], "after the crash");
     }
 }
 
@@ -259,11 +260,11 @@ mod a_second_server_on_the_same_state_directory {
     }
 
     #[test]
-    fn a_session_command_on_another_port_starts_nothing_and_writes_nothing() {
+    fn a_command_of_a_session_on_another_port_starts_nothing_and_writes_nothing() {
         let (board, other_port) = setup();
 
         let result = board.sb_with(
-            &["session", "s1", r#"{"now": "elsewhere"}"#],
+            &["item", "--session", "s1", "a", r#"{"title": "elsewhere"}"#],
             "",
             &[("SESSION_BOARD_PORT", &other_port)],
         );
@@ -279,6 +280,6 @@ mod a_second_server_on_the_same_state_directory {
         );
         let port: u16 = other_port.parse().expect("a port number");
         assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
-        assert!(board.show("s1").get("now").is_none());
+        assert_eq!(board.show("s1")["items"], json!([]));
     }
 }
