@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Regenerates the state files in this directory with the real Python board server, taken from
 # the bootstrap commit, so it must run inside a jj workspace of this repository. It leaves the
-# boards `rich` and `plain` and the event log `events.jsonl` that the server wrote, and
-# `legacy.json`, a board of the unversioned format. The server runs on a free port with a
-# temporary state directory and home; nothing outside the temporary directories is touched.
+# boards `rich` and `plain` and the event log `events.jsonl` that the server wrote. The server
+# runs on a free port with a temporary state directory and home; nothing outside the temporary
+# directories is touched.
 set -euo pipefail
 
 BOOTSTRAP_COMMIT=1c536224a332f317406fdcafb3bbcab0ec340701
@@ -92,37 +92,3 @@ wait "$server_pid"
 server_pid=
 
 cp "$work"/state/boards/rich.json "$work"/state/boards/plain.json "$work/state/events.jsonl" "$fixtures/"
-
-python3 - "$fixtures/legacy.json" <<'PY'
-import json
-import sys
-
-board = {
-    "session": {
-        "title": "Zażółć gęślą jaźń 🚀",
-        "archived": False,
-        "x-meta": {"nested": [1, {"deep": 0.5}], "empty": {}},
-        "updatedAt": "2025-01-02T03:04:05Z",
-    },
-    "items": {
-        "task": {
-            "kind": "action",
-            "x-first": "before",
-            "title": "Zrób to",
-            "status": "open",
-            "x-last": [1, 2.5],
-            "user": {"done": True, "at": "2025-01-02T03:04:06Z"},
-        },
-        "question": {
-            "kind": "decision",
-            "title": "Która?",
-            "options": [{"label": "A"}, {"label": "B", "detail": "d"}],
-            "status": "open",
-            "user": {"answer": "B", "at": "2025-01-02T03:04:07Z"},
-        },
-        "numbered": {"kind": "note", "title": "Już z numerem", "status": "done", "seq": 9},
-    },
-}
-with open(sys.argv[1], "w") as file:
-    file.write(json.dumps(board, indent=1))
-PY

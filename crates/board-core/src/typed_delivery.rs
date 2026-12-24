@@ -750,7 +750,7 @@ mod tests {
             due
         };
         assert_eq!(typed(board, item, NOW), None);
-        assert_eq!(due_of_item(board), [anew.clone()]);
+        assert_eq!(due_of_item(board), std::slice::from_ref(&anew));
         send(board, &anew);
         assert_eq!(due_of_item(board), []);
         assert!(give_mark(board, seq).changed);

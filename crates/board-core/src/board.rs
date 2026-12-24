@@ -130,13 +130,6 @@ macro_rules! object_view {
                 self.fields_mut().insert(key.to_owned(), value.into());
             }
 
-            /// Sets a field unless it exists.
-            pub fn set_default(&mut self, key: &str, value: impl Into<Value>) {
-                self.fields_mut()
-                    .entry(key.to_owned())
-                    .or_insert_with(|| value.into());
-            }
-
             /// Removes a field, which leaves the others in their order.
             pub fn remove(&mut self, key: &str) {
                 self.fields_mut().shift_remove(key);
@@ -398,14 +391,6 @@ impl<F: BorrowMut<Fields>> Item<F> {
     pub fn set_updated_at(&mut self, at: &str) {
         self.set("updatedAt", at);
     }
-
-    /// What the user handed back, for changing, if the item holds an object for it.
-    pub fn user_mut(&mut self) -> Option<User<&mut Fields>> {
-        match self.fields_mut().get_mut("user") {
-            Some(Value::Object(user)) => Some(User::new(user)),
-            _ => None,
-        }
-    }
 }
 
 /// What kind of input an item holds for its session.
@@ -602,11 +587,6 @@ impl Board {
         self.0.get(key)
     }
 
-    /// Sets a field unless it exists.
-    pub fn set_default(&mut self, key: &str, value: impl Into<Value>) {
-        self.0.entry(key.to_owned()).or_insert_with(|| value.into());
-    }
-
     /// The number of the board's last write, [`UNNUMBERED`] for one written before there were
     /// numbers.
     #[must_use]
@@ -618,10 +598,6 @@ impl Board {
 
     pub fn set_seq(&mut self, seq: i64) {
         self.0.insert("seq".to_owned(), seq.into());
-    }
-
-    pub fn set_version(&mut self, version: usize) {
-        self.0.insert("version".to_owned(), version.into());
     }
 
     /// The controllable session the board's session belongs to. A `link` that is no object or
@@ -706,12 +682,6 @@ impl Board {
         self.object("items")
             .iter()
             .map(|(id, item)| (id.as_str(), Item::new(as_object(item))))
-    }
-
-    pub fn items_mut(&mut self) -> impl Iterator<Item = (&str, Item<&mut Fields>)> {
-        object_mut(&mut self.0, "items")
-            .iter_mut()
-            .map(|(id, item)| (id.as_str(), Item::new(as_object_mut(item))))
     }
 
     #[must_use]

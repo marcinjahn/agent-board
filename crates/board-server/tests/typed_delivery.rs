@@ -322,6 +322,7 @@ fn linked(name: &str, items: &Value) -> Value {
     board
 }
 
+/// A board linked to session host `name`, which had not said that it takes deliveries.
 fn linked_without_the_flag(name: &str, items: &Value) -> Value {
     let mut board = board_with(items);
     board["link"] =
@@ -679,33 +680,27 @@ async fn a_started_server_types_what_is_due_and_nothing_that_was_sent() {
 }
 
 #[tokio::test]
-async fn a_started_server_asks_the_sessions_whose_link_lacks_the_flag() {
+async fn a_started_server_does_not_type_a_delivery_that_is_being_sent_again() {
+    const RECENT_ENOUGH_TO_BE_SENDING: f64 = 4e9;
     let desk = Desk::new();
-    let items = json!({"due": answered("Due", 7)});
-    let takes = desk.host("takes", Manner::Takes);
-    let refuses = desk.host_that("refuses", Manner::Takes, false);
-    let ended = desk.host("ended", Manner::Takes);
-    let _hanging = desk.host("hanging", Manner::Hangs);
-    for name in ["takes", "refuses", "ended", "hanging"] {
-        desk.board
-            .write_board(name, &linked_without_the_flag(name, &items));
-    }
-    let _live = ["takes", "refuses", "hanging"].map(|sid| desk.live(sid));
+    let host = desk.host("work", Manner::Takes);
+    let items = json!({"sent": answered("Sent", 4), "due": answered("Due", 7)});
+    let mut board = linked("work", &items);
+    board["deliveries"]["sent"] =
+        json!({"ref": 4, "typed": "sent", "typedAt": RECENT_ENOUGH_TO_BE_SENDING});
+    desk.board.write_board("s", &board);
+    let _live = desk.live("s");
 
-    let started = Instant::now();
     drop(desk.board.app.spawn_background());
-    until_typed_texts(&takes, &[answer_text("Due", "A")]).await;
-    assert!(started.elapsed() < UNHINDERED, "{:?}", started.elapsed());
+    until_typed_texts(&host, &[answer_text("Due", "A")]).await;
     tokio::time::sleep(QUIET).await;
 
-    let flag = |sid: &str| desk.board.read_board(sid)["link"]["takesDeliveries"].clone();
-    assert_eq!(flag("takes"), json!(true));
-    for sid in ["refuses", "ended", "hanging"] {
-        assert_ne!(flag(sid), json!(true), "{sid}");
-        assert_eq!(desk.recorded(sid, "due"), json!(null), "{sid}");
-    }
-    assert_eq!(refuses.typed(), Vec::<String>::new());
-    assert_eq!(ended.typed(), Vec::<String>::new());
+    assert_eq!(host.typed().len(), 1);
+    assert_eq!(desk.shown("s", "sent").await["typed"], "sending");
+    assert_eq!(
+        desk.board.read_board("s")["deliveries"]["sent"],
+        board["deliveries"]["sent"]
+    );
 }
 
 #[tokio::test]

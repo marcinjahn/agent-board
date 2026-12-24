@@ -204,10 +204,7 @@ impl App {
             Arc::clone(&self.state),
             self.shutdown.clone(),
         ));
-        tasks.spawn(typed_delivery::resume(
-            Arc::clone(&self.state),
-            self.shutdown.clone(),
-        ));
+        tasks.spawn(typed_delivery::resume(Arc::clone(&self.state)));
         tasks.spawn(typed_delivery::sweep(
             Arc::clone(&self.state),
             self.sweep_interval,

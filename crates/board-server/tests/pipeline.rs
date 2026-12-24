@@ -407,7 +407,7 @@ async fn a_known_path_with_another_method_is_a_404_not_a_405() {
 #[tokio::test]
 async fn a_path_is_matched_as_it_was_sent() {
     let board = Harness::new();
-    board.write_board("a b", &json!({"session": {}, "items": {}}));
+    board.write_board("a b", &json!({"version": 1, "session": {}, "items": {}}));
     for path in [
         "/api/sessions/a%20b",
         "/api/sessions/s%2e",
@@ -448,7 +448,7 @@ async fn other_methods_are_unsupported_whatever_else_is_wrong_with_the_request()
 #[tokio::test]
 async fn every_reply_says_not_to_cache_it() {
     let board = Harness::new();
-    board.write_board("s", &json!({"session": {}, "items": {}}));
+    board.write_board("s", &json!({"version": 1, "session": {}, "items": {}}));
     let requests = vec![
         board
             .request(Method::GET, "/health")

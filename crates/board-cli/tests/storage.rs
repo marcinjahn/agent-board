@@ -8,7 +8,7 @@ mod common;
 use std::fs;
 use std::net::{Ipv4Addr, TcpStream};
 
-use common::{Board, START_TIMEOUT, free_port, pull_url};
+use common::{Board, START_TIMEOUT, free_port};
 use serde_json::{Value, json};
 
 const BOARD_VERSION: u64 = 1;
@@ -45,133 +45,85 @@ mod board_files {
     }
 }
 
-/// A board file without a version, whose board and items were last written before writes were
-/// numbered.
-mod a_board_written_before_board_files_had_a_version {
+/// A board file in a format the server does not read, found by a server that starts, beside one
+/// it reads.
+mod an_unreadable_board {
     use super::*;
 
-    fn setup() -> Board {
+    const READS: &str = "and this board server reads version 1 only";
+
+    /// The files of the unreadable boards, by session id.
+    fn unreadable_files() -> [(&'static str, String); 2] {
+        let without = json!({"session": {"title": "no version"}, "items": {}});
+        let newer = json!({"version": BOARD_VERSION + 1, "session": {}, "items": {}});
+        [
+            ("newer", newer.to_string()),
+            ("without", without.to_string()),
+        ]
+    }
+
+    fn setup() -> (Board, Value) {
         let board = Board::serving();
-        let unversioned = json!({
-            "session": {"title": "from before", "archived": false, "updatedAt": "2026-12-01T16:00:00Z"},
-            "items": {
-                "deploy-acme-garden-search-412": {
-                    "kind": "deploy",
-                    "status": "done",
-                    "url": pull_url("acme-garden-search", 412),
-                    "deployState": "succeeded",
-                    "updatedAt": "2026-12-01T15:00:00Z",
-                },
-                "merge-pr-1": {
-                    "kind": "action",
-                    "title": "Merge #1",
-                    "status": "done",
-                    "user": {"done": true, "at": "2026-12-01T14:00:00Z"},
-                },
-            },
-        });
-        fs::create_dir_all(board.state_file("boards")).expect("the boards directory");
-        fs::write(board.board_file("s1"), unversioned.to_string()).expect("a board file");
-        board
+        board.session("good", &json!({"title": "test session"}));
+        let good = board.show("good");
+        board.stop_serving();
+        for (sid, text) in unreadable_files() {
+            fs::write(board.board_file(sid), text).expect("a board file");
+        }
+        board.start_serving();
+        (board, good)
+    }
+
+    fn assert_files_are_as_written(board: &Board) {
+        for (sid, text) in unreadable_files() {
+            assert_eq!(
+                fs::read_to_string(board.board_file(sid)).expect("a board file"),
+                text,
+                "{sid}"
+            );
+        }
     }
 
     #[test]
-    fn is_read_and_shown() {
-        let board = setup();
+    fn is_named_with_the_reason_and_leaves_the_other_boards_as_they_were() {
+        let (board, good) = setup();
 
         let page = board.api("GET", "board", None);
 
-        assert_eq!(page["unreadable"], json!([]));
-        assert_eq!(board.show("s1").get("title"), None);
-    }
-
-    #[test]
-    fn its_deployments_are_found() {
-        let board = setup();
-
-        let (status, reply) = board
-            .http(
-                "GET",
-                &format!(
-                    "/api/deploy-requests?url={}",
-                    pull_url("acme-garden-search", 412)
-                ),
-                None,
-            )
-            .expect("an answer");
-
-        assert_eq!(status, 200);
-        assert_eq!(reply["session"], "s1");
-        assert_eq!(reply["item"]["deployState"], "succeeded");
-    }
-
-    #[test]
-    fn is_left_as_it_is_on_disk_until_its_board_is_written() {
-        let board = setup();
-        let before = fs::read_to_string(board.board_file("s1")).expect("a board file");
-
-        board.api("GET", "board", None);
-        board.api("GET", "sessions/s1", None);
         assert_eq!(
-            fs::read_to_string(board.board_file("s1")).expect("a board file"),
-            before
+            page["unreadable"],
+            json!([
+                {
+                    "id": "newer",
+                    "error": format!("its format version is 2, {READS}"),
+                    "live": false,
+                },
+                {
+                    "id": "without",
+                    "error": format!("it has no format version, {READS}"),
+                    "live": false,
+                },
+            ])
         );
-
-        board.item("s1", "merge-pr-1", &json!({"why": "resumed"}));
-        let after = stored(&board, "s1");
-        assert_eq!(after["version"], BOARD_VERSION);
-        assert_eq!(after["session"]["title"], "from before");
-        let mut items: Vec<&String> = after["items"].as_object().expect("items").keys().collect();
-        items.sort();
-        assert_eq!(items, ["deploy-acme-garden-search-412", "merge-pr-1"]);
-    }
-}
-
-mod a_board_of_a_newer_format {
-    use super::*;
-
-    fn setup() -> (Board, String) {
-        let board = Board::serving();
-        board.session("s1", &json!({"title": "test session"}));
-        let mut newer = stored(&board, "s1");
-        newer["version"] = json!(BOARD_VERSION + 1);
-        let newer = newer.to_string();
-        fs::write(board.board_file("s1"), &newer).expect("a board file");
-        (board, newer)
-    }
-
-    #[test]
-    fn is_named_as_unreadable_with_the_reason() {
-        let (board, _) = setup();
-
-        let page = board.api("GET", "board", None);
-
-        let [unreadable] = page["unreadable"].as_array().expect("a list").as_slice() else {
-            panic!("one unreadable board: {page}");
+        let [session] = page["sessions"].as_array().expect("a list").as_slice() else {
+            panic!("one readable board: {page}");
         };
-        assert_eq!(unreadable["id"], "s1");
-        let reason = unreadable["error"].as_str().expect("an error text");
-        assert!(
-            reason.contains(&format!("format version {}", BOARD_VERSION + 1)),
-            "{reason}"
-        );
+        assert_eq!(session["id"], "good");
+        assert_eq!(board.show("good"), good);
+        assert_files_are_as_written(&board);
     }
 
     #[test]
     fn a_write_of_its_session_is_refused_and_leaves_the_file_as_it_is() {
-        let (board, newer) = setup();
+        let (board, _) = setup();
 
-        let result = board.sb(&["item", "--session", "s1", "a", r#"{"title": "t"}"#]);
+        for (sid, _) in unreadable_files() {
+            let result = board.sb(&["item", "--session", sid, "a", r#"{"title": "t"}"#]);
 
-        assert_eq!(result.code, Some(1), "{result:?}");
-        assert!(
-            result.stderr.contains("a newer board server wrote it"),
-            "{result:?}"
-        );
-        assert_eq!(
-            fs::read_to_string(board.board_file("s1")).expect("a board file"),
-            newer
-        );
+            assert_eq!(result.code, Some(1), "{result:?}");
+            assert!(result.stderr.contains(READS), "{result:?}");
+        }
+        assert_files_are_as_written(&board);
     }
 }
 

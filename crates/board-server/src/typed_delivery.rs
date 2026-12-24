@@ -9,14 +9,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use board_core::board::{Input, Link};
+use board_core::board::Input;
 use board_core::store::LoadError;
 use board_core::time::epoch_seconds;
 use board_core::typed_delivery::{due, message, record_failed, record_sent};
 use board_session_host::client::{ClientError, Connection};
 use board_session_host::protocol::{self, Message, ProtocolError, Role};
 use tokio::io::AsyncWriteExt;
-use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -94,87 +93,9 @@ pub(crate) fn start(app: &Arc<AppState>, sid: Id) {
     app.typed_deliveries.tracker.spawn(run.deliver_all());
 }
 
-/// Starts what was due when the server started, and completes the links that an earlier server
-/// wrote, which do not say whether their session takes deliveries.
-pub(crate) async fn resume(app: Arc<AppState>, shutdown: CancellationToken) {
-    let found = app.with_lock(|locked| {
-        let mut waiting = Vec::new();
-        let mut unasked = Vec::new();
-        for (sid, board) in locked.all_boards()? {
-            // One that cannot be read is logged as it is listed.
-            let (Ok(board), Some(sid)) = (board, Id::parse(&sid)) else {
-                continue;
-            };
-            let Some(link) = board.link() else { continue };
-            if link.takes_deliveries {
-                if !board.session().is_archived() {
-                    waiting.push(sid);
-                }
-            } else if locked.store().is_live(sid.as_str())? {
-                unasked.push((sid, link));
-            }
-        }
-        Ok((waiting, unasked))
-    });
-    let (waiting, unasked) = match found.await {
-        Ok(found) => found,
-        Err(error) => {
-            tracing::error!(
-                "cannot look for input to type at the start:\n{}",
-                chain(&error)
-            );
-            return;
-        }
-    };
-    for sid in waiting {
-        start(&app, sid);
-    }
-    // All at once, so that a session host that is slow to answer delays no other.
-    let mut asking: JoinSet<()> = unasked
-        .into_iter()
-        .map(|(sid, link)| complete_link(Arc::clone(&app), sid, link))
-        .collect();
-    tokio::select! {
-        () = shutdown.cancelled() => {}
-        () = async { while asking.join_next().await.is_some() {} } => {}
-    }
-}
-
-/// Stores in the session's link that it takes deliveries if its session host says so, and starts
-/// giving it what is due. A session host that does not answer leaves the link as it is.
-async fn complete_link(app: Arc<AppState>, sid: Id, link: Link) {
-    let info = match controllable::resolve(&app, &sid).await {
-        Ok(session) => session.info().await,
-        Err(refusal) => Err(refusal),
-    };
-    if !info.is_ok_and(|info| info.takes_deliveries && info.program_pid == link.program_pid) {
-        return;
-    }
-    let completed = {
-        let sid = sid.clone();
-        app.with_lock(move |locked| {
-            let mut board = locked.load(&sid)?;
-            // The session may have registered anew since, with a link that is up to date.
-            if board.link().as_ref() == Some(&link) {
-                board.set_link(&Link {
-                    takes_deliveries: true,
-                    ..link
-                });
-                locked.store().touch(&mut board)?;
-                locked.save(sid.as_str(), &board)?;
-            }
-            Ok(!board.session().is_archived())
-        })
-        .await
-    };
-    match completed {
-        Ok(true) => start(&app, sid),
-        Ok(false) => {}
-        Err(error) => tracing::error!(
-            "cannot store that session {sid} takes deliveries:\n{}",
-            chain(&error)
-        ),
-    }
+/// Starts what was due when the server started, without waiting for the first sweep.
+pub(crate) async fn resume(app: Arc<AppState>) {
+    start_due(&app).await;
 }
 
 /// Looks through the boards every `interval` until the server stops, and starts giving what is due.
@@ -188,16 +109,19 @@ pub(crate) async fn sweep(app: Arc<AppState>, interval: Duration, shutdown: Canc
             () = shutdown.cancelled() => return,
             () = tokio::time::sleep(interval) => {}
         }
-        match app.with_lock(sessions_with_input_due).await {
-            Ok(sessions) => {
-                for sid in sessions {
-                    start(&app, sid);
-                }
-            }
-            Err(error) => {
-                tracing::error!("looking for input to type failed:\n{}", chain(&error));
+        start_due(&app).await;
+    }
+}
+
+/// Starts a run for every session that has input due.
+async fn start_due(app: &Arc<AppState>) {
+    match app.with_lock(sessions_with_input_due).await {
+        Ok(sessions) => {
+            for sid in sessions {
+                start(app, sid);
             }
         }
+        Err(error) => tracing::error!("looking for input to type failed:\n{}", chain(&error)),
     }
 }
 

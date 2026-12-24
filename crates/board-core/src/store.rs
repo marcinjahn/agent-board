@@ -1,7 +1,7 @@
 //! The board files of all sessions in the state directory.
 //!
-//! The server is the only writer. Board files are read in whatever format version they were
-//! written in and upgraded in memory, so a file keeps its version until its board is next saved.
+//! The server is the only writer. A board file is read in one format version, [`BOARD_VERSION`];
+//! one in any other is reported as unreadable and left as it is.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -11,69 +11,33 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use serde_json::Value;
 
-use crate::board::{Board, NoSessionBoard, UNNUMBERED};
+use crate::board::{Board, NoSessionBoard};
 use crate::json::{python_repr, to_file_text};
 use crate::lifeline;
 use crate::state_directory::{BOARDS, LIFELINES, UNFINISHED_EXTENSION};
 
 const BOARD_SUFFIX: &str = ".json";
 
-/// The steps that bring a board from each format version to the next, the first from a board
-/// written before board files had a version. A change to the format adds its step at the end.
-const UPGRADES: [fn(&mut Board); 1] = [upgrade_unversioned];
-
-/// The format version boards are written in.
-pub const BOARD_VERSION: usize = UPGRADES.len();
-
-/// Brings a board written before board files had a format version up to version 1, in which the
-/// board, each of its items and each hand-back has its number, and the board has its
-/// `deliveries`. Those that lack a number were written before there were numbers.
-fn upgrade_unversioned(board: &mut Board) {
-    board.set_default("seq", UNNUMBERED);
-    board.set_default("deliveries", Value::Object(serde_json::Map::new()));
-    for (_, mut item) in board.items_mut() {
-        item.set_default("seq", UNNUMBERED);
-        if let Some(mut user) = item.user_mut() {
-            user.set_default("seq", UNNUMBERED);
-        }
-    }
-}
-
-/// Brings a board from the format version it was written in up to the current one.
-///
-/// The board file itself keeps its version until the board is next saved: an upgrade gives the
-/// same board however often it is made.
-fn upgrade(board: &mut Board, version: usize) {
-    for step in &UPGRADES[version..] {
-        step(board);
-    }
-    board.set_version(BOARD_VERSION);
-}
+/// The format version of board files, the only one that is read.
+pub const BOARD_VERSION: u64 = 1;
 
 #[derive(Debug, thiserror::Error)]
 enum FormatVersionError {
-    #[error("its format version {} is no format version", python_repr(.0))]
-    Invalid(Value),
+    #[error("it has no format version, and this board server reads version {BOARD_VERSION} only")]
+    Missing,
     #[error(
-        "it is in format version {0}, and this board server reads versions up to {max} only: \
-         a newer board server wrote it",
+        "its format version is {}, and this board server reads version {max} only",
+        python_repr(.0),
         max = BOARD_VERSION
     )]
-    Newer(u64),
+    Other(Value),
 }
 
-/// The format version a board file was written in, 0 for one written before there were versions.
-fn format_version(document: &Value) -> Result<usize, FormatVersionError> {
+fn check_format_version(document: &Value) -> Result<(), FormatVersionError> {
     match document.get("version") {
-        None => Ok(0),
-        Some(Value::Number(number)) => match number.as_u64() {
-            Some(version) => match usize::try_from(version) {
-                Ok(version) if version <= BOARD_VERSION => Ok(version),
-                _ => Err(FormatVersionError::Newer(version)),
-            },
-            None => Err(FormatVersionError::Invalid(Value::Number(number.clone()))),
-        },
-        Some(other) => Err(FormatVersionError::Invalid(other.clone())),
+        Some(version) if version.as_u64() == Some(BOARD_VERSION) => Ok(()),
+        Some(version) => Err(FormatVersionError::Other(version.clone())),
+        None => Err(FormatVersionError::Missing),
     }
 }
 
@@ -171,13 +135,13 @@ impl Store {
         self.state_dir.join(LIFELINES).join(sid)
     }
 
-    /// The session's board, in the current format.
+    /// The session's board.
     ///
     /// # Errors
     ///
     /// Returns [`LoadError::NoBoard`] when the session has none, and [`LoadError::Unreadable`]
-    /// when its file cannot be read, is no JSON, is in a format version this code does not read,
-    /// or holds no session board.
+    /// when its file cannot be read, is no JSON, is not in format version [`BOARD_VERSION`], or
+    /// holds no session board.
     pub fn load(&self, sid: &str) -> Result<Board, LoadError> {
         let file = self.board_file(sid);
         match read_board(&file) {
@@ -391,10 +355,8 @@ fn remove_if_present(file: &Path) -> Result<(), StoreError> {
 
 fn read_board(file: &Path) -> Result<Board, ReadError> {
     let document: Value = serde_json::from_str(&fs::read_to_string(file)?)?;
-    let version = format_version(&document)?;
-    let mut board = Board::from_value(document)?;
-    upgrade(&mut board, version);
-    Ok(board)
+    check_format_version(&document)?;
+    Ok(Board::from_value(document)?)
 }
 
 /// The number a board file holds, 0 for one that cannot be read, however it is otherwise broken.
@@ -553,70 +515,6 @@ mod tests {
         store.remove_unfinished_writes().expect("nothing to remove");
     }
 
-    fn top_level_keys(board: &Board) -> Vec<String> {
-        serde_json::to_value(board)
-            .expect("serializes")
-            .as_object()
-            .expect("object")
-            .keys()
-            .cloned()
-            .collect()
-    }
-
-    fn unversioned() -> Value {
-        json!({
-            "session": {"title": "S"},
-            "items": {
-                "a": {"kind": "decision", "user": {"answer": "A"}},
-                "b": {"kind": "action", "seq": 4, "user": "x"},
-                "c": {"kind": "note", "user": {"done": true, "seq": 7}},
-            },
-        })
-    }
-
-    #[test]
-    fn an_unversioned_board_is_numbered_and_given_its_deliveries() {
-        let (_directory, store) = store();
-        put_json(&store, "s", &unversioned());
-
-        let board = store.load("s").expect("readable");
-
-        assert_eq!(
-            serde_json::to_value(&board).expect("serializes"),
-            json!({
-                "session": {"title": "S"},
-                "items": {
-                    "a": {"kind": "decision", "user": {"answer": "A", "seq": 0}, "seq": 0},
-                    "b": {"kind": "action", "seq": 4, "user": "x"},
-                    "c": {"kind": "note", "user": {"done": true, "seq": 7}, "seq": 0},
-                },
-                "seq": 0,
-                "deliveries": {},
-                "version": 1,
-            })
-        );
-        assert_eq!(
-            top_level_keys(&board),
-            ["session", "items", "seq", "deliveries", "version"]
-        );
-    }
-
-    #[test]
-    fn a_version_zero_board_is_upgraded_in_place() {
-        let (_directory, store) = store();
-        put_json(
-            &store,
-            "s",
-            &json!({"version": 0, "session": {}, "items": {}, "tail": 1}),
-        );
-        let board = store.load("s").expect("readable");
-        assert_eq!(
-            top_level_keys(&board),
-            ["version", "session", "items", "tail", "seq", "deliveries"]
-        );
-        assert_eq!(board.get("version"), Some(&json!(1)));
-    }
-
     #[test]
     fn a_current_board_is_read_as_it_is() {
         let (_directory, store) = store();
@@ -626,19 +524,6 @@ mod tests {
         put_json(&store, "s", &current);
         let board = store.load("s").expect("readable");
         assert_eq!(serde_json::to_value(&board).expect("serializes"), current);
-    }
-
-    #[test]
-    fn reading_does_not_write_the_upgrade_back() {
-        let (_directory, store) = store();
-        put_json(&store, "s", &unversioned());
-        let before = fs::read(store.board_file("s")).expect("file");
-
-        store.load("s").expect("readable");
-        store.all_boards().expect("listed");
-
-        assert_eq!(fs::read(store.board_file("s")).expect("file"), before);
-        assert_eq!(leftovers(&store), ["s.json"]);
     }
 
     #[test]
@@ -656,19 +541,37 @@ mod tests {
     }
 
     #[test]
-    fn a_format_version_that_is_none_is_unreadable() {
+    fn a_board_without_a_format_version_is_unreadable() {
+        let (_directory, store) = store();
+        for document in [
+            json!({"session": {}, "items": {}}),
+            json!({"seq": 3, "session": {}, "items": {}, "deliveries": {}}),
+            json!([]),
+            json!(null),
+        ] {
+            put_json(&store, "s", &document);
+            assert_eq!(
+                reason(&store, "s"),
+                "it has no format version, and this board server reads version 1 only",
+                "{document}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_board_in_another_format_version_is_unreadable() {
         let (_directory, store) = store();
         let cases = [
+            (json!(0), "0"),
+            (json!(2), "2"),
+            (json!(4_000_000_000_000_u64), "4000000000000"),
+            (json!(-1), "-1"),
+            (json!(1.0), "1.0"),
             (json!("1"), "'1'"),
             (json!(null), "None"),
             (json!(true), "True"),
-            (json!(false), "False"),
-            (json!(1.0), "1.0"),
-            (json!(1.5), "1.5"),
-            (json!(-1), "-1"),
             (json!([1]), "[1]"),
             (json!({"v": 1}), "{'v': 1}"),
-            (json!("it's"), r#""it's""#),
         ];
         for (version, repr) in cases {
             put_json(
@@ -678,36 +581,34 @@ mod tests {
             );
             assert_eq!(
                 reason(&store, "s"),
-                format!("its format version {repr} is no format version")
-            );
-        }
-    }
-
-    #[test]
-    fn a_newer_format_version_is_unreadable() {
-        let (_directory, store) = store();
-        for version in [2_u64, 7, 4_000_000_000_000] {
-            put_json(
-                &store,
-                "s",
-                &json!({"version": version, "session": {}, "items": {}}),
-            );
-            assert_eq!(
-                reason(&store, "s"),
                 format!(
-                    "it is in format version {version}, and this board server reads versions up to 1 only: a newer board server wrote it"
+                    "its format version is {repr}, and this board server reads version 1 only"
                 )
             );
         }
     }
 
     #[test]
+    fn reading_leaves_an_unreadable_board_as_it_is() {
+        let (_directory, store) = store();
+        put(&store, "s", r#"{"session": {},  "items": {}}"#);
+        let before = fs::read(store.board_file("s")).expect("file");
+
+        reason(&store, "s");
+        store.all_boards().expect("listed");
+        store.remove_bare_boards();
+
+        assert_eq!(fs::read(store.board_file("s")).expect("file"), before);
+        assert_eq!(leftovers(&store), ["s.json"]);
+    }
+
+    #[test]
     fn the_format_version_is_checked_before_the_shape() {
         let (_directory, store) = store();
-        put_json(&store, "s", &json!({"version": "x"}));
+        put_json(&store, "s", &json!({"version": 2}));
         assert_eq!(
             reason(&store, "s"),
-            "its format version 'x' is no format version"
+            "its format version is 2, and this board server reads version 1 only"
         );
     }
 
@@ -715,15 +616,12 @@ mod tests {
     fn a_document_that_is_no_session_board_is_unreadable() {
         let (_directory, store) = store();
         for document in [
-            json!([]),
-            json!(null),
-            json!("board"),
             json!({"version": 1}),
-            json!({"session": {}}),
-            json!({"items": {}}),
-            json!({"session": [], "items": {}}),
-            json!({"session": {}, "items": []}),
-            json!({"session": {}, "items": {"a": 1}}),
+            json!({"version": 1, "session": {}}),
+            json!({"version": 1, "items": {}}),
+            json!({"version": 1, "session": [], "items": {}}),
+            json!({"version": 1, "session": {}, "items": []}),
+            json!({"version": 1, "session": {}, "items": {"a": 1}}),
         ] {
             put_json(&store, "s", &document);
             assert_eq!(
@@ -764,9 +662,9 @@ mod tests {
     #[test]
     fn boards_are_listed_by_file_name_with_the_unreadable_ones() {
         let (_directory, store) = store();
-        put_json(&store, "b", &json!({"session": {}, "items": {}}));
+        put_json(&store, "b", &json!({"version": 1, "session": {}, "items": {}}));
         put(&store, "c", "{");
-        put_json(&store, "a", &json!({"session": {}, "items": {}}));
+        put_json(&store, "a", &json!({"version": 1, "session": {}, "items": {}}));
         fs::write(store.boards_dir().join("d.tmp"), "ignored").expect("file");
         fs::write(store.boards_dir().join("e.txt"), "ignored").expect("file");
 
@@ -817,9 +715,13 @@ mod tests {
     }
 
     #[test]
-    fn saving_an_upgraded_board_writes_the_current_version() {
+    fn a_board_read_and_saved_says_version_1_on_disk() {
         let (_directory, store) = store();
-        put_json(&store, "s", &unversioned());
+        put_json(
+            &store,
+            "s",
+            &json!({"version": 1, "session": {}, "items": {}}),
+        );
 
         let board = store.load("s").expect("readable");
         store.save("s", &board).expect("saved");
@@ -828,7 +730,6 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(store.board_file("s")).expect("file"))
                 .expect("JSON");
         assert_eq!(written["version"], 1);
-        assert_eq!(written["deliveries"], json!({}));
     }
 
     #[test]

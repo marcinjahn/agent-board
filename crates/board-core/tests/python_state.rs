@@ -10,13 +10,12 @@ use std::path::{Path, PathBuf};
 
 use board_core::events::EventLog;
 use board_core::json::to_compact_text;
-use board_core::store::{BOARD_VERSION, Store};
-use serde_json::{Map, Value};
+use board_core::store::Store;
+use serde_json::Value;
 use tempfile::TempDir;
 
-/// The boards the Python server wrote in the current format version.
-const VERSIONED: [&str; 2] = ["rich", "plain"];
-const LEGACY: &str = "legacy";
+/// The boards the Python server wrote.
+const BOARDS: [&str; 2] = ["rich", "plain"];
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -45,13 +44,9 @@ fn in_order(value: &Value) -> String {
     serde_json::to_string(value).expect("serializes")
 }
 
-fn object_mut(value: &mut Value) -> &mut Map<String, Value> {
-    value.as_object_mut().expect("an object")
-}
-
 #[test]
 fn a_board_the_python_server_wrote_is_saved_back_byte_for_byte() {
-    for sid in VERSIONED {
+    for sid in BOARDS {
         let (_directory, store) = state_with_boards(&[sid]);
         let file = store.board_file(sid);
         let written = fs::read(&file).expect("readable");
@@ -83,61 +78,6 @@ fn changing_known_fields_keeps_every_other_key_and_its_place() {
     expected["session"]["updatedAt"] = "2031-01-02T03:04:05Z".into();
     expected["items"]["ship"]["status"] = "done".into();
     assert_eq!(in_order(&parsed(&file)), in_order(&expected));
-}
-
-/// Removes from the saved board what the upgrade of an unversioned board adds, so that what is
-/// left must be the original board.
-fn without_upgrade_additions(saved: &mut Value, original: &Value) {
-    let saved = object_mut(saved);
-    for key in ["version", "seq", "deliveries"] {
-        if original.get(key).is_none() {
-            saved.shift_remove(key);
-        }
-    }
-    for (id, item) in object_mut(saved.get_mut("items").expect("items")) {
-        let original_item = &original["items"][id.as_str()];
-        let item = object_mut(item);
-        if original_item.get("seq").is_none() {
-            item.shift_remove("seq");
-        }
-        if let Some(user) = item.get_mut("user").and_then(Value::as_object_mut)
-            && original_item["user"].get("seq").is_none()
-        {
-            user.shift_remove("seq");
-        }
-    }
-}
-
-#[test]
-fn an_unversioned_board_is_upgraded_in_memory_and_keeps_its_keys_when_saved() {
-    let (_directory, store) = state_with_boards(&[LEGACY]);
-    let file = store.board_file(LEGACY);
-    let written = fs::read(&file).expect("readable");
-    let original = parsed(&file);
-    assert!(
-        original.get("version").is_none(),
-        "the fixture is unversioned"
-    );
-
-    let board = store.load(LEGACY).expect("reads");
-    assert_eq!(
-        fs::read(&file).expect("readable"),
-        written,
-        "reading writes nothing"
-    );
-    assert_eq!(board.seq(), 0);
-
-    store.save(LEGACY, &board).expect("saves");
-
-    let mut saved = parsed(&file);
-    assert_eq!(saved["version"], BOARD_VERSION);
-    assert_eq!(saved["seq"], 0);
-    assert_eq!(saved["deliveries"], Value::Object(Map::new()));
-    for (id, item) in saved["items"].as_object().expect("items") {
-        assert!(item["seq"].is_i64(), "item {id} is numbered");
-    }
-    without_upgrade_additions(&mut saved, &original);
-    assert_eq!(in_order(&saved), in_order(&original));
 }
 
 #[test]
