@@ -64,7 +64,7 @@ impl Board {
     pub fn make_hub(&self, sid: &str) {
         self.session(
             sid,
-            &json!({"title": "deploy hub", "acceptsDeployRequests": true}),
+            &json!({"title": "deploy hub", "views": ["deployments"]}),
         );
         self.link(sid);
         self.make_live(sid);

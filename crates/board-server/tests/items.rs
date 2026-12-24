@@ -35,8 +35,6 @@ async fn patching_an_item_creates_it_open_and_ignores_what_the_server_derives() 
                 "seq": 99,
                 "requestSeq": 98,
                 "pending": true,
-                "deliveries": 5,
-                "unconfirmed": true,
                 "automatic": true,
                 "prStateRead": true,
             }),
@@ -284,7 +282,7 @@ async fn a_stored_board_with_malformed_command_blocks_is_shown_and_can_be_writte
 }
 
 #[tokio::test]
-async fn a_link_must_say_what_it_leads_to_except_on_pull_requests_and_deployments() {
+async fn a_link_must_say_what_it_leads_to_except_on_pull_requests() {
     let board = harness_with(&json!({"named": {"kind": "note", "linkLabel": "The docs"}}));
     let message = "say in linkLabel what the url leads to, so the page can name its link";
 
@@ -309,7 +307,6 @@ async fn a_link_must_say_what_it_leads_to_except_on_pull_requests_and_deployment
     for allowed in [
         json!({"kind": "note", "url": "https://example.com", "linkLabel": "Docs"}),
         json!({"kind": "pr", "url": "https://example.com"}),
-        json!({"kind": "deploy", "url": "https://example.com"}),
         json!({"kind": "note", "url": ""}),
         json!({"kind": "note", "title": "no link"}),
     ] {
@@ -338,7 +335,7 @@ async fn a_write_that_ends_an_input_confirms_it_and_records_the_confirmation() {
             "user": {"answer": "A", "at": "2026-12-15T10:00:00Z", "seq": 8},
         },
     }));
-    let shown = board.post("/api/sessions/s/shown", &json!({})).await;
+    let shown = board.get("/api/sessions/s").await;
     assert_eq!(shown.json()["items"][0]["pending"], true);
 
     let reply = board
@@ -356,12 +353,11 @@ async fn a_write_that_ends_an_input_confirms_it_and_records_the_confirmation() {
     assert_eq!(events[0]["item"], "pick");
     assert_eq!(events[0]["ref"], 8);
     assert_eq!(events[0]["input"], "hand_back");
-    assert_eq!(events[0]["deliveries"], 0);
-    assert_eq!(events[0]["seen"], "show");
+    assert_eq!(events[0]["seen"], json!(null));
 }
 
 #[tokio::test]
-async fn a_write_beside_an_input_that_the_session_cannot_have_seen_confirms_nothing() {
+async fn a_write_that_leaves_an_input_open_confirms_nothing() {
     let board = harness_with(&json!({
         "pick": {
             "kind": "decision", "status": "open",

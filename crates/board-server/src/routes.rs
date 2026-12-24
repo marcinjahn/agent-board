@@ -80,7 +80,6 @@ pub(crate) enum Route {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LockedRoute {
     Session(Id),
-    ShowSession(Id),
     PatchSession(Id),
     PatchItem(Id, Id),
     SetUserInput(Id, Id),
@@ -132,7 +131,6 @@ impl Route {
             ("POST", ["cleanup"]) => return Some(Self::Cleanup),
             ("POST", ["deploy-requests"]) => return Some(Self::RequestDeploy),
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
-            ("POST", ["sessions", sid, "shown"]) => LockedRoute::ShowSession(Id::parse(sid)?),
             ("PATCH", ["sessions", sid]) => LockedRoute::PatchSession(Id::parse(sid)?),
             ("PATCH", ["sessions", sid, "items", item]) => {
                 LockedRoute::PatchItem(Id::parse(sid)?, Id::parse(item)?)
@@ -221,7 +219,6 @@ impl LockedRoute {
     fn run(self, locked: &mut Locked<'_>, input: &Fields) -> Result<Value, Error> {
         match self {
             Self::Session(sid) => handlers::sessions::get(locked, &sid),
-            Self::ShowSession(sid) => handlers::sessions::show(locked, &sid),
             Self::PatchSession(sid) => handlers::sessions::patch(locked, &sid, input),
             Self::SetArchived(sid) => handlers::sessions::set_archived(locked, &sid, input),
             Self::Finish(sid) => handlers::sessions::finish(locked, &sid, input),
@@ -472,7 +469,6 @@ mod tests {
         assert_eq!(parse(&Method::PATCH, "/api/cleanup"), None);
         assert_eq!(parse(&Method::POST, "/api/addresses"), None);
         assert_eq!(parse(&Method::GET, "/api/shutdown"), None);
-        assert_eq!(parse(&Method::GET, "/api/sessions/s/shown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/registration"), None);
         for method in [Method::GET, Method::PATCH, Method::PUT, Method::DELETE] {
             assert_eq!(parse(&method, "/api/sessions/s/ending"), None, "{method}");

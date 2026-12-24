@@ -423,10 +423,7 @@ async fn showing_a_session_answers_with_its_displayed_title() {
     bench.start();
     bench.until_polled_with_title("shown", "Renamed").await;
 
-    let reply = bench
-        .board
-        .post("/api/sessions/shown/shown", &json!({}))
-        .await;
+    let reply = bench.board.get("/api/sessions/shown").await;
     assert_eq!(reply.status, StatusCode::OK);
     let view = reply.json();
     assert_eq!(view["displayedTitle"], "Renamed");

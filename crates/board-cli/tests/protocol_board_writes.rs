@@ -87,7 +87,6 @@ mod board_writes {
                 "items": [],
                 "needsYou": 7,
                 "live": "yes",
-                "unconfirmed": 7,
                 "unreadable": "yes",
                 "controllable": true,
                 "location": "cage",
@@ -104,7 +103,6 @@ mod board_writes {
                 "id": "b",
                 "user": {"done": true},
                 "pending": true,
-                "unconfirmed": true,
                 "updatedAt": "2000-01-01T00:00:00Z",
             }),
         );
@@ -113,7 +111,6 @@ mod board_writes {
 
         assert_eq!(shown["id"], "s1");
         assert_eq!(shown["needsYou"], 1);
-        assert_eq!(shown["unconfirmed"], 0);
         assert!(shown["live"].is_boolean(), "live: {}", shown["live"]);
         assert!(shown.get("unreadable").is_none());
         assert_eq!(shown["controllable"], false);
@@ -122,7 +119,6 @@ mod board_writes {
         assert_ne!(shown["updatedAt"], "2000-01-01T00:00:00Z");
         let item = &shown["items"][0];
         assert!(item.get("pending").is_none());
-        assert!(item.get("unconfirmed").is_none());
         assert_eq!(item["id"], "a");
         assert!(item.get("user").is_none());
         assert_ne!(item["updatedAt"], "2000-01-01T00:00:00Z");

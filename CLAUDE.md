@@ -102,6 +102,10 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   request makes an input due, and in the sweep for what becomes due without one.
 - A send is recorded before its first byte is written and is never retried, except when the user
   asks to send again.
+- A write to an item confirms its input only when the item no longer holds that input. While it does,
+  only the message's mark or the user settles it.
+- An item set `open` again after its input was sent or confirmed holds no input, so a new tick or
+  answer is a new input with its own message.
 - A deploy request is typed as a hand-back is, but its mark leaves the row open: the request is held
   until the row's state moves on. Its message holds only the parsed address of the pull request and
   the row's id, never other text of the row or the request.
@@ -140,9 +144,9 @@ and which are drawn. `Locked::view` sends those as `declaredViews` and `views`, 
 empty; what a board file stores as `views` is only the declared written views. `link()` carries them
 to a session's new id as it does the initiative directory.
 
-The rows of a written view are items: a row of `deployments` is an item of kind `deploy`. The routes
-in `handlers/deployments.rs` (over `board_core::deployments`) and an item write store the same fields
-and share the step after a write, `board_core::item_write`, so there is no second path to keep alike.
+The rows of a written view are items: a row of `deployments` is an item of kind `deploy`. Only a
+deploy request and the routes in `handlers/deployments.rs` (over `board_core::deployments`) write
+them; the route for items refuses them. All share the step after a write, `board_core::item_write`.
 
 On the page the view frame in `board.html` draws every custom view as one part of the keyed lists and
 knows none by name: what a view shows is decided in its module alone. The rows of a read view are no

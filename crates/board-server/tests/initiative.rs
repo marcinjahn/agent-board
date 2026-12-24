@@ -241,7 +241,6 @@ async fn no_reply_tells_the_path_of_the_directory() {
         board.get("/api/sessions/s").await,
         board.patch("/api/sessions/s", &json!({"now": "n"})).await,
         board.patch("/api/sessions/s/items/i", &item).await,
-        board.post("/api/sessions/s/shown", &json!({})).await,
         board.post("/api/sessions/s/archived", &json!({})).await,
     ] {
         desk.assert_tells_no_path(&reply);

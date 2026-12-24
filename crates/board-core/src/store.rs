@@ -929,9 +929,7 @@ mod tests {
                     "status": "open",
                 },
             },
-            "deliveries": {"i1": {"ref": 3, "count": 1, "watcher": "w", "confirmed": false, "x-del": 1}},
-            "watcher": {"id": "w"},
-            "superseded": ["old"],
+            "deliveries": {"i1": {"ref": 3, "confirmed": false, "x-del": 1}},
             "x-last": 1.5,
         });
         put_json(&store, "s", &document);

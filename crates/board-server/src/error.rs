@@ -162,7 +162,7 @@ mod tests {
             error.reply(),
             Some((
                 StatusCode::SERVICE_UNAVAILABLE,
-                "no deploy hub can be reached; start one with /deploy-hub".to_owned()
+                "no deploy hub runs; start one with /deploy-hub in a launched session".to_owned()
             ))
         );
     }

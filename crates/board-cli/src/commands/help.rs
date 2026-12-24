@@ -286,7 +286,7 @@ pub const SHOW_AFTER_HELP: &str = "  --session <SID>  another session than the o
 
 An item holds the fields written to it and those the server adds. Among them,
 user is what the user handed back: the answer to a decision, or the done mark
-on an action. The board takes it that you have read what is printed here.
+on an action.
 
 A refusal prints the reason and exits with status 1.
 

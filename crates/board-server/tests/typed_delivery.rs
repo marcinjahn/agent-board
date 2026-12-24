@@ -663,10 +663,7 @@ async fn a_started_server_types_what_is_due_and_nothing_that_was_sent() {
     let host = desk.host("work", Manner::Takes);
     let items = json!({"sent": answered("Sent", 4), "due": answered("Due", 7)});
     let mut board = linked("work", &items);
-    board["deliveries"]["sent"] = json!({
-        "ref": 4, "count": 0, "watcher": null, "confirmed": false,
-        "typed": "sent", "typedAt": 1.0,
-    });
+    board["deliveries"]["sent"] = typed_long_ago(4, "sent");
     desk.board.write_board("s", &board);
     let _live = desk.live("s");
     let mut archived = linked("work", &items);
@@ -984,10 +981,7 @@ impl Desk {
 
 /// The delivery of an answer with the number `reference` that was typed long ago.
 fn typed_long_ago(reference: u32, typed: &str) -> Value {
-    json!({
-        "ref": reference, "count": 0, "watcher": null, "confirmed": false,
-        "typed": typed, "typedAt": 1.0,
-    })
+    json!({"ref": reference, "confirmed": false, "typed": typed, "typedAt": 1.0})
 }
 
 /// A linked board whose answered decision `pick` was typed long ago.
@@ -1031,7 +1025,7 @@ async fn a_reported_mark_confirms_its_input_and_closes_the_item() {
 }
 
 #[tokio::test]
-async fn an_action_the_session_opens_again_shows_no_tick_and_one_tick_is_typed_anew() {
+async fn an_action_reopened_after_its_mark_shows_no_tick_and_one_tick_is_typed_anew() {
     let desk = Desk::new();
     let host = desk.host("work", Manner::Takes);
     let items = json!({"todo": action("Log in")});
@@ -1066,6 +1060,41 @@ async fn an_action_the_session_opens_again_shows_no_tick_and_one_tick_is_typed_a
     let shown = desk.shown("s", "todo").await;
     assert_eq!(shown["status"], "done");
     assert_eq!(shown["typed"], "delivered");
+}
+
+#[tokio::test]
+async fn an_action_reopened_before_its_mark_shows_no_tick_and_the_late_mark_changes_nothing() {
+    let desk = Desk::new();
+    let host = desk.host("work", Manner::Takes);
+    let items = json!({"todo": action("Log in")});
+    desk.board.write_board("s", &linked("work", &items));
+    let _live = desk.live("s");
+    desk.hand_back("s", "todo", &json!({"done": true})).await;
+    host.until_typed(&["Board: I have done \"Log in\". [[board:s-11]]"])
+        .await;
+    desk.until_recorded("s", "todo", "sent").await;
+
+    let change = json!({"status": "open", "note": "not logged in yet"});
+    let reply = desk
+        .board
+        .patch("/api/sessions/s/items/todo", &change)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert!(desk.shown("s", "todo").await.get("user").is_none());
+
+    desk.hand_back("s", "todo", &json!({"done": true})).await;
+    until("typed again", || host.typed().len() == 2).await;
+    desk.until_recorded("s", "todo", "sent").await;
+    let ticked = desk.shown("s", "todo").await;
+    desk.prompt("s", "work", &["[[board:s-11]]"]).await;
+    assert_eq!(desk.shown("s", "todo").await, ticked);
+
+    let mark = format!("[[board:s-{}]]", ticked["user"]["seq"]);
+    assert!(host.typed()[1].ends_with(&mark));
+    desk.prompt("s", "work", &[&mark]).await;
+    assert_eq!(desk.shown("s", "todo").await["status"], "done");
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(host.typed().len(), 2);
 }
 
 #[tokio::test]
@@ -1274,41 +1303,37 @@ impl Desk {
 }
 
 #[tokio::test]
-async fn a_request_is_typed_into_a_hub_however_it_was_declared() {
-    let mut by_the_old_field = hub("work", 10);
-    by_the_old_field["session"] = json!({"acceptsDeployRequests": true});
-    for board in [hub("work", 10), by_the_old_field] {
-        let desk = Desk::new();
-        let host = desk.host("work", Manner::Takes);
-        desk.board.write_board("hub", &board);
-        let _live = desk.live("hub");
-        assert_eq!(desk.request_status().await["hubListening"], true);
+async fn a_request_is_typed_once_into_a_declared_hub() {
+    let desk = Desk::new();
+    let host = desk.host("work", Manner::Takes);
+    desk.board.write_board("hub", &hub("work", 10));
+    let _live = desk.live("hub");
+    assert_eq!(desk.request_status().await["hubListening"], true);
 
-        let placed = desk.request().await;
+    let placed = desk.request().await;
 
-        assert_eq!(placed["session"], "hub");
-        assert_eq!(placed["hubListening"], true);
-        assert_eq!(placed["item"]["pending"], true);
-        let reference = &placed["item"]["requestSeq"];
-        host.until_typed(&[&request_text("hub", reference)]).await;
-        assert_eq!(desk.request_status().await["item"]["typed"], "sending");
+    assert_eq!(placed["session"], "hub");
+    assert_eq!(placed["hubListening"], true);
+    assert_eq!(placed["item"]["pending"], true);
+    let reference = &placed["item"]["requestSeq"];
+    host.until_typed(&[&request_text("hub", reference)]).await;
+    assert_eq!(desk.request_status().await["item"]["typed"], "sending");
 
-        let mark = format!("[[board:hub-{reference}]]");
-        desk.prompt("hub", "work", &[&mark]).await;
-        assert_eq!(desk.request().await["item"]["typed"], "delivered");
+    let mark = format!("[[board:hub-{reference}]]");
+    desk.prompt("hub", "work", &[&mark]).await;
+    assert_eq!(desk.request().await["item"]["typed"], "delivered");
 
-        let moved = desk
-            .board
-            .post(
-                &format!("/api/sessions/hub/deployments/{ROW}/state"),
-                &json!({"state": "deploying"}),
-            )
-            .await;
-        assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
-        assert_eq!(desk.request().await["item"]["deployState"], "deploying");
-        tokio::time::sleep(QUIET).await;
-        assert_eq!(host.typed().len(), 1);
-    }
+    let moved = desk
+        .board
+        .post(
+            &format!("/api/sessions/hub/deployments/{ROW}/state"),
+            &json!({"state": "deploying"}),
+        )
+        .await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
+    assert_eq!(desk.request().await["item"]["deployState"], "deploying");
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(host.typed().len(), 1);
 }
 
 #[tokio::test]

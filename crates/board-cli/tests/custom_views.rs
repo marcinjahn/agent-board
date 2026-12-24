@@ -1,6 +1,6 @@
 //! The custom views of a session end to end: a deploy hub that keeps its rows with the
-//! `deployment` verbs, one that keeps writing them as items, both at once, and the board files
-//! they leave.
+//! `deployment` verbs, the refusal of one that writes them as items, and the board files they
+//! leave.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -239,182 +239,70 @@ mod a_hub_that_uses_the_verbs {
     }
 }
 
-mod a_hub_that_writes_items {
-    use super::*;
+#[test]
+fn a_request_and_its_status_are_answered_with_the_stored_row() {
+    let board = Board::serving_with(&[OWNERS]);
+    board.make_hub("hub");
 
-    /// Writes the fields to the row as the session does, and returns what is stored after it.
-    fn written(board: &Board, fields: &Value) -> Value {
-        let reply = board.sb(&["item", "--session", "hub", ROW, &fields.to_string()]);
-        assert_eq!(reply, Output::of(0, ""), "{fields}");
-        settled(stored_row(board, "hub"))
-    }
+    let reply = requested(&board);
 
-    #[test]
-    fn gets_every_reply_and_stored_row_as_before() {
-        let board = Board::serving_with(&[OWNERS]);
-        board.make_hub("hub");
+    let row = json!({
+        "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
+        "runs": [], "order": 1, "status": "open", "deployState": "requested",
+        "note": "Requested from the pull request page", "requestedAt": "<time>",
+        "updatedAt": "<time>", "requestSeq": "<number>", "seq": "<number>",
+    });
+    assert_eq!(settled(stored_row(&board, "hub")), row);
+    assert_eq!(
+        settled(reply),
+        json!({
+            "item": with(&row, &json!({"id": ROW, "pending": true})),
+            "session": "hub",
+            "hubListening": true,
+        })
+    );
+    // The hub has no session host that could take the request, so typing it fails.
+    board.wait_for_events("typed_failed", 1, REPORT_TIMEOUT);
 
-        let reply = requested(&board);
+    board.deployment_state("hub", ROW, "deploying");
 
-        let mut row = json!({
-            "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
-            "runs": [], "order": 1, "status": "open", "deployState": "requested",
-            "note": "Requested from the pull request page", "requestedAt": "<time>",
-            "updatedAt": "<time>", "requestSeq": "<number>", "seq": "<number>",
-        });
-        assert_eq!(settled(stored_row(&board, "hub")), row);
-        assert_eq!(
-            settled(reply),
-            json!({
-                "item": with(&row, &json!({
-                    "id": ROW, "pending": true, "deliveries": 0,
-                    "unconfirmed": false,
-                })),
-                "session": "hub",
-                "hubListening": true,
-            })
-        );
-        // The hub has no session host that could take the request, so typing it fails.
-        board.wait_for_events("typed_failed", 1, REPORT_TIMEOUT);
-        let queued = json!({
-            "kind": "deploy", "title": "Faster search", "url": PULL, "repo": "shop",
-            "number": 42, "deployState": "queued", "note": "Waits for its checks",
-        });
-        row = with(&row, &queued);
-        assert_eq!(written(&board, &queued), row);
-
-        let run = |state: &str| json!([{"url": RUN, "label": "Deploy", "state": state}]);
-        for fields in [
-            json!({"deployState": "merging", "note": "Merging"}),
-            json!({"deployState": "deploying", "runs": run("running")}),
-            json!({"deployState": "needs_you", "runs": run("waiting_approval"), "note": "Approve"}),
-        ] {
-            row = with(&row, &fields);
-            assert_eq!(written(&board, &fields), row);
-        }
-        let under_way = stored_row(&board, "hub");
-        let again = requested(&board);
-        assert_eq!(stored_row(&board, "hub"), under_way);
-        assert_eq!(
-            settled(again),
-            json!({
-                "item": with(&row, &json!({"id": ROW, "typed": "delivered"})),
-                "session": "hub",
-                "hubListening": true,
-            })
-        );
-
-        let succeeded = json!({
-            "status": "done", "deployState": "succeeded", "runs": run("succeeded"), "note": "Live",
-        });
-        row = with(&row, &with(&succeeded, &json!({"resolvedAt": "<time>"})));
-        assert_eq!(written(&board, &succeeded), row);
-
-        let (status, read) = board
-            .http("GET", &format!("/api/deploy-requests?url={PULL}"), None)
-            .expect("a reply");
-        assert_eq!(status, 200);
-        assert_eq!(
-            settled(read),
-            json!({
-                "item": with(&row, &json!({"id": ROW, "typed": "delivered"})),
-                "session": "hub",
-                "hubListening": true,
-            })
-        );
-        assert_eq!(
-            settled(board.board_item("hub", ROW)),
-            with(&row, &json!({"id": ROW, "typed": "delivered"}))
-        );
-    }
+    let under_way = stored_row(&board, "hub");
+    assert_eq!(under_way["deployState"], "deploying", "{under_way}");
+    let answer = json!({
+        "item": with(&settled(under_way.clone()), &json!({"id": ROW, "typed": "delivered"})),
+        "session": "hub",
+        "hubListening": true,
+    });
+    assert_eq!(settled(requested(&board)), answer);
+    let (status, read) = board
+        .http("GET", &format!("/api/deploy-requests?url={PULL}"), None)
+        .expect("a reply");
+    assert_eq!(status, 200);
+    assert_eq!(settled(read), answer);
+    assert_eq!(stored_row(&board, "hub"), under_way);
 }
 
-mod a_row_written_both_ways {
-    use super::*;
+#[test]
+fn a_row_written_as_an_item_is_refused_with_the_command_that_writes_it() {
+    let board = Board::serving();
+    board.session("hub", &json!({"title": "deploy hub"}));
+    add(&board, "hub");
+    let before = stored_board(&board, "hub");
 
-    #[derive(Debug, Clone, Copy)]
-    enum Way {
-        Items,
-        Verbs,
+    for (item, fields) in [
+        ("deploy-shop-43", json!({"kind": "deploy"})),
+        (ROW, json!({"deployState": "succeeded", "status": "done"})),
+    ] {
+        let refused = board.sb(&["item", "--session", "hub", item, &fields.to_string()]);
+
+        assert_eq!(refused.code, Some(1), "{refused:?}");
+        assert_eq!(refused.stdout, "");
+        assert!(
+            refused.stderr.contains("`session-board deployment`"),
+            "{refused:?}"
+        );
     }
-
-    fn make(board: &Board, sid: &str, way: Way) {
-        match way {
-            Way::Items => board.item(
-                sid,
-                ROW,
-                &json!({
-                    "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42",
-                    "url": PULL, "runs": [], "order": 1, "deployState": "queued",
-                }),
-            ),
-            Way::Verbs => add(board, sid),
-        }
-    }
-
-    fn move_on(board: &Board, sid: &str, way: Way) {
-        match way {
-            Way::Items => board.item(
-                sid,
-                ROW,
-                &json!({
-                    "status": "done", "deployState": "succeeded", "note": "Live",
-                    "runs": [{"url": RUN, "label": "Deploy", "state": "succeeded"}],
-                }),
-            ),
-            Way::Verbs => {
-                deployment(
-                    board,
-                    &[
-                        "run",
-                        "--session",
-                        sid,
-                        ROW,
-                        RUN,
-                        "succeeded",
-                        "--label",
-                        "Deploy",
-                    ],
-                );
-                deployment(
-                    board,
-                    &[
-                        "state",
-                        "--session",
-                        sid,
-                        ROW,
-                        "succeeded",
-                        "--note",
-                        "Live",
-                    ],
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn is_stored_the_same_whichever_way_made_it_and_moved_it_on() {
-        let board = Board::serving();
-        let expected = json!({
-            "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
-            "runs": [{"url": RUN, "label": "Deploy", "state": "succeeded"}], "order": 1,
-            "status": "done", "deployState": "succeeded", "note": "Live",
-            "resolvedAt": "<time>", "updatedAt": "<time>", "seq": "<number>",
-        });
-
-        for (sid, made, moved) in [
-            ("items", Way::Items, Way::Items),
-            ("items-then-verbs", Way::Items, Way::Verbs),
-            ("verbs-then-items", Way::Verbs, Way::Items),
-            ("verbs", Way::Verbs, Way::Verbs),
-        ] {
-            board.session(sid, &json!({"title": sid}));
-            make(&board, sid, made);
-            move_on(&board, sid, moved);
-
-            assert_eq!(settled(stored_row(&board, sid)), expected, "{sid}");
-        }
-    }
+    assert_eq!(stored_board(&board, "hub"), before);
 }
 
 #[test]

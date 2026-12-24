@@ -93,7 +93,6 @@ mod input_events {
     fn the_write_that_confirms_a_hand_back_is_recorded_under_its_reference() {
         let board = board_with_decision();
         board.hand_back("s1", "pick-ttl", &json!({"answer": "5m"}));
-        board.show("s1");
 
         board.item(
             "s1",
@@ -112,8 +111,7 @@ mod input_events {
                 "item": "pick-ttl",
                 "ref": board.events(Some("handed_back"))[0]["ref"],
                 "input": "hand_back",
-                "deliveries": 0,
-                "seen": "show",
+                "seen": null,
             })
         );
     }
@@ -220,16 +218,7 @@ mod deploy_request_events {
         board.make_hub("hub");
         board.request_deploy(&default_pull_url());
 
-        board.item(
-            "hub",
-            "deploy-acme-garden-search-412",
-            &json!({"title": "Cache plant names"}),
-        );
-        board.item(
-            "hub",
-            "deploy-acme-garden-search-412",
-            &json!({"deployState": "merging"}),
-        );
+        board.deployment_state("hub", "deploy-acme-garden-search-412", "merging");
 
         let [confirmed] = board.events(Some("confirmed")).try_into().expect("one");
         assert_eq!(

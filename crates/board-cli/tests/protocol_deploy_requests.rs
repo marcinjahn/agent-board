@@ -107,16 +107,10 @@ mod deploy_requests {
         let board = Board::serving();
         board.make_hub("hub-b");
         board.make_hub("hub-a");
-        board.item(
-            "hub-b",
-            ITEM,
-            &json!({"kind": "deploy", "url": pull(), "deployState": "failed"}),
-        );
-        board.item(
-            "hub-a",
-            ITEM,
-            &json!({"kind": "deploy", "url": pull(), "deployState": "deploying"}),
-        );
+        for (hub, state) in [("hub-b", "failed"), ("hub-a", "deploying")] {
+            board.sb_ok(&["deployment", "add", "--session", hub, &pull()]);
+            board.deployment_state(hub, ITEM, state);
+        }
 
         let (_, reply) = deploy_status(&board, &pull());
 
@@ -135,7 +129,7 @@ mod deploy_requests {
         assert!(
             reply["error"]
                 .as_str()
-                .is_some_and(|error| error.contains("no deploy hub can be reached")),
+                .is_some_and(|error| error.contains("/deploy-hub")),
             "{reply}"
         );
     }
@@ -143,7 +137,7 @@ mod deploy_requests {
     #[test]
     fn a_request_is_refused_by_a_running_hub_that_cannot_be_typed_into() {
         let board = Board::serving();
-        board.session("hub", &json!({"acceptsDeployRequests": true}));
+        board.session("hub", &json!({"views": ["deployments"]}));
         board.make_live("hub");
 
         assert_eq!(requested(&board, &pull()).0, 503);
@@ -203,7 +197,7 @@ mod deploy_requests {
         let board = Board::serving();
         board.make_hub("hub");
         requested(&board, &pull());
-        board.item("hub", ITEM, &json!({"deployState": "deploying"}));
+        board.deployment_state("hub", ITEM, "deploying");
         let before = board.board_item("hub", ITEM);
 
         let (status, reply) = requested(&board, &pull());
@@ -218,7 +212,7 @@ mod deploy_requests {
         let board = Board::serving();
         board.make_hub("hub");
         requested(&board, &pull());
-        board.item("hub", ITEM, &json!({"deployState": "failed"}));
+        board.deployment_state("hub", ITEM, "failed");
 
         let (_, reply) = requested(&board, &pull());
 
@@ -351,24 +345,6 @@ mod a_request_left_on_a_hub_that_no_longer_takes_requests {
         let board = Board::serving();
         request_that_failed(&board);
         make_told(&board);
-        archive(&board);
-        board.make_hub("new");
-
-        let (status, reply) = requested(&board, &pull());
-
-        assert_eq!(status, 200);
-        assert_eq!(reply["session"], "old");
-        assert_eq!(
-            deployments(&board),
-            expected(&[("old", "requested", "open")])
-        );
-    }
-
-    #[test]
-    fn stays_with_a_running_hub_that_read_it_with_show() {
-        let board = Board::serving();
-        request_that_failed(&board);
-        board.show("old");
         archive(&board);
         board.make_hub("new");
 

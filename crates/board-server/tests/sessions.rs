@@ -36,7 +36,7 @@ fn board_with_non_ascii_text() -> Value {
     })
 }
 
-const EXPECTED_VIEW: &str = r#"{"title": "Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 ja\u017a\u0144 \u2603 \ud83d\ude00", "archived": false, "updatedAt": "2026-12-15T10:00:00Z", "id": "s1", "needsYou": 1, "unconfirmed": 0, "live": false, "controllable": false, "items": [{"kind": "decision", "status": "open", "title": "Wyb\u00f3r: caf\u00e9 \u2615", "options": [{"label": "Tak", "detail": "\u017ce tak"}, {"label": "Nie"}], "seq": 5, "updatedAt": "2026-12-15T10:00:00Z", "user": {"answer": "Tak, \u017c\u00f3\u0142w", "at": "2026-12-15T10:00:00Z", "seq": 6}, "id": "pick", "pending": true, "deliveries": 0, "unconfirmed": false}, {"kind": "action", "status": "open", "title": "Zr\u00f3b to \"teraz\"\n\u00e9", "seq": 4, "progress": 1.5, "id": "todo"}], "displayedTitle": "Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 ja\u017a\u0144 \u2603 \ud83d\ude00"}"#;
+const EXPECTED_VIEW: &str = r#"{"title": "Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 ja\u017a\u0144 \u2603 \ud83d\ude00", "archived": false, "updatedAt": "2026-12-15T10:00:00Z", "id": "s1", "needsYou": 1, "live": false, "controllable": false, "items": [{"kind": "decision", "status": "open", "title": "Wyb\u00f3r: caf\u00e9 \u2615", "options": [{"label": "Tak", "detail": "\u017ce tak"}, {"label": "Nie"}], "seq": 5, "updatedAt": "2026-12-15T10:00:00Z", "user": {"answer": "Tak, \u017c\u00f3\u0142w", "at": "2026-12-15T10:00:00Z", "seq": 6}, "id": "pick", "pending": true}, {"kind": "action", "status": "open", "title": "Zr\u00f3b to \"teraz\"\n\u00e9", "seq": 4, "progress": 1.5, "id": "todo"}], "displayedTitle": "Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 ja\u017a\u0144 \u2603 \ud83d\ude00"}"#;
 
 fn plain_board() -> Value {
     json!({"version": 1, "seq": 3, "session": {"title": "S"}, "items": {}, "deliveries": {}})
@@ -90,13 +90,11 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
             "/api/sessions/s",
             &json!({
                 "title": "Work",
-                "acceptsDeployRequests": true,
                 "id": "other",
                 "items": {"x": {}},
                 "needsYou": 9,
                 "updatedAt": "then",
                 "live": true,
-                "unconfirmed": 4,
                 "unreadable": true,
                 "controllable": true,
                 "location": "cage",
@@ -110,7 +108,6 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
     let view = reply.json();
     assert_eq!(view["id"], "s");
     assert_eq!(view["title"], "Work");
-    assert_eq!(view["acceptsDeployRequests"], true);
     assert_eq!(view["archived"], false);
     assert_eq!(view["items"], json!([]));
     assert_eq!(view["needsYou"], 0);
@@ -132,7 +129,6 @@ async fn patching_a_session_creates_its_board_and_ignores_what_the_server_derive
         "id",
         "needsYou",
         "live",
-        "unconfirmed",
         "unreadable",
         "controllable",
         "location",
@@ -213,37 +209,15 @@ async fn archiving_defaults_to_true_and_follows_the_flag() {
 }
 
 #[tokio::test]
-async fn showing_a_session_marks_the_input_it_holds_as_shown_once() {
+async fn reading_a_session_with_an_unconfirmed_input_writes_nothing() {
     let board = Harness::new();
     board.write_board("s1", &board_with_non_ascii_text());
-    let first = board.post("/api/sessions/s1/shown", &json!({})).await;
-    assert_eq!(first.status, StatusCode::OK);
-    assert_eq!(first.json()["items"][0]["id"], "pick");
+    let before = std::fs::read(board.path("boards/s1.json")).unwrap();
 
-    let stored = board.read_board("s1");
-    assert_eq!(stored["deliveries"]["pick"]["shown"], true);
-    assert_eq!(stored["deliveries"]["pick"]["ref"], 6);
-    assert_eq!(stored["deliveries"]["pick"]["count"], 0);
-    assert_eq!(stored["seq"], 7, "showing is no write that is numbered");
+    let reply = board.get("/api/sessions/s1").await;
 
-    let text = std::fs::read_to_string(board.path("boards/s1.json")).unwrap();
-    board.post("/api/sessions/s1/shown", &json!({})).await;
-    assert_eq!(
-        std::fs::read_to_string(board.path("boards/s1.json")).unwrap(),
-        text
-    );
-}
-
-#[tokio::test]
-async fn showing_a_session_that_holds_no_input_writes_nothing() {
-    let board = Harness::new();
-    board.write_board_text("s", &common_text(&plain_board()));
-    let before = std::fs::read(board.path("boards/s.json")).unwrap();
-    let reply = board.post("/api/sessions/s/shown", &json!({})).await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(std::fs::read(board.path("boards/s.json")).unwrap(), before);
-}
-
-fn common_text(value: &Value) -> String {
-    board_core::json::to_file_text(value)
+    assert_eq!(reply.json()["items"][0]["pending"], true);
+    assert_eq!(std::fs::read(board.path("boards/s1.json")).unwrap(), before);
+    assert_eq!(board.events(), Vec::<Value>::new());
 }

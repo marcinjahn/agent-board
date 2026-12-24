@@ -22,7 +22,7 @@ const ROW: &str = "deploy-shop-42";
 const RUN: &str = "https://github.com/example-org/shop/actions/runs/9001";
 
 /// What the server answered for a session without views when it knew of none.
-const SESSION_WITHOUT_VIEWS: &str = r#"{"title": "Shop", "goal": "Sell", "state": "working", "archived": false, "updatedAt": "2025-12-15T06:00:00Z", "x-own": [1], "id": "s", "needsYou": 1, "unconfirmed": 0, "live": false, "controllable": false, "items": [{"kind": "note", "title": "Read me", "status": "open", "order": 1, "seq": 3, "updatedAt": "2025-12-15T06:00:00Z", "id": "n"}, {"kind": "decision", "title": "Which?", "status": "open", "order": 2, "seq": 4, "updatedAt": "2025-12-15T06:00:00Z", "id": "d"}], "displayedTitle": "Shop"}"#;
+const SESSION_WITHOUT_VIEWS: &str = r#"{"title": "Shop", "goal": "Sell", "state": "working", "archived": false, "updatedAt": "2025-12-15T06:00:00Z", "x-own": [1], "id": "s", "needsYou": 1, "live": false, "controllable": false, "items": [{"kind": "note", "title": "Read me", "status": "open", "order": 1, "seq": 3, "updatedAt": "2025-12-15T06:00:00Z", "id": "n"}, {"kind": "decision", "title": "Which?", "status": "open", "order": 2, "seq": 4, "updatedAt": "2025-12-15T06:00:00Z", "id": "d"}], "displayedTitle": "Shop"}"#;
 
 fn board_of(session: &Value, items: &Value) -> Value {
     json!({"version": 1, "seq": 1, "session": session, "items": items, "deliveries": {}})
@@ -90,37 +90,6 @@ async fn a_session_declares_that_it_is_a_hub_and_takes_it_back() {
     assert_eq!(taken_back.json().get("views"), None);
     assert_eq!(taken_back.json().get("declaredViews"), None);
     assert_eq!(harness.read_board("s")["session"]["views"], json!([]));
-}
-
-#[tokio::test]
-async fn taking_back_the_hub_also_takes_back_the_old_field() {
-    let harness = harness(&json!({"acceptsDeployRequests": true}), &json!({}));
-    assert_eq!(
-        session(&harness, "s").await["declaredViews"],
-        json!(["deployments"])
-    );
-
-    post(&harness, "/hub", &json!({"declared": false})).await;
-
-    let shown = session(&harness, "s").await;
-    assert_eq!(shown.get("declaredViews"), None);
-    assert_eq!(shown.get("acceptsDeployRequests"), None);
-}
-
-#[tokio::test]
-async fn the_old_field_declares_the_hub_and_takes_it_back_however_it_was_declared() {
-    let harness = harness(&json!({}), &json!({}));
-    let on = json!({"acceptsDeployRequests": true});
-    let off = json!({"acceptsDeployRequests": false});
-
-    let declared = harness.patch("/api/sessions/s", &on).await.json();
-    assert_eq!(declared["declaredViews"], json!(["deployments"]));
-    assert_eq!(declared["acceptsDeployRequests"], true);
-
-    post(&harness, "/hub", &json!({"declared": true})).await;
-    let taken_back = harness.patch("/api/sessions/s", &off).await.json();
-    assert_eq!(taken_back.get("declaredViews"), None);
-    assert_eq!(taken_back["acceptsDeployRequests"], false);
 }
 
 #[tokio::test]
@@ -327,88 +296,48 @@ async fn an_unknown_row_and_an_item_that_is_no_row_are_not_found() {
     }
 }
 
-/// The document without the times and numbers of its writes, which differ from run to run.
-fn without_stamps(mut document: Value) -> Value {
-    fn strip(value: &mut Value) {
-        match value {
-            Value::Object(fields) => {
-                for key in ["at", "updatedAt", "resolvedAt"] {
-                    if let Some(stamp) = fields.get_mut(key) {
-                        assert!(stamp.is_string(), "{key}: {stamp}");
-                        *stamp = "stamp".into();
-                    }
-                }
-                fields.values_mut().for_each(strip);
-            }
-            Value::Array(values) => values.iter_mut().for_each(strip),
-            _ => {}
-        }
-    }
-    strip(&mut document);
-    document
-}
-
 #[tokio::test]
-async fn a_requested_row_moves_on_alike_by_an_operation_and_by_an_item_write() {
+async fn a_requested_row_that_moves_on_confirms_the_request() {
     let requested = json!({ROW: {
         "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
         "deployState": "requested", "status": "open", "runs": [], "order": 1, "requestSeq": 1,
     }});
     for (state, status) in [("merging", "open"), ("succeeded", "done")] {
-        let by_operation = harness(&json!({}), &requested);
-        let by_item_write = harness(&json!({}), &requested);
+        let harness = harness(&json!({}), &requested);
 
-        let operation = row_post(&by_operation, "state", &json!({"state": state})).await;
-        let write = by_item_write
-            .patch(
-                &format!("/api/sessions/s/items/{ROW}"),
-                &json!({"deployState": state, "status": status}),
-            )
-            .await;
+        let moved = row_post(&harness, "state", &json!({"state": state})).await;
 
-        assert_eq!(
-            without_stamps(operation.json()),
-            without_stamps(write.json())
-        );
-        assert_eq!(
-            without_stamps(by_operation.read_board("s")),
-            without_stamps(by_item_write.read_board("s"))
-        );
-        let events = without_stamps(by_operation.events().into());
-        assert_eq!(events[0]["event"], "confirmed", "{events}");
-        assert_eq!(events, without_stamps(by_item_write.events().into()));
+        assert_eq!(moved.json()["deployState"], state);
+        assert_eq!(moved.json()["status"], status);
+        let events = harness.events();
+        assert_eq!(events[0]["event"], "confirmed", "{events:?}");
+        assert_eq!(events[0]["input"], "request");
     }
 }
 
 #[tokio::test]
-async fn an_item_write_between_two_operations_changes_the_same_row() {
-    let harness = with_row().await;
-    row_post(
-        &harness,
-        "run",
-        &json!({"url": RUN, "state": "running", "label": "Production"}),
-    )
-    .await;
+async fn a_row_is_never_written_as_an_item() {
+    let items = json!({"n": {"kind": "note", "title": "No row", "status": "open"}});
+    let harness = harness(&json!({}), &items);
+    post(&harness, "", &json!({"url": PULL})).await;
+    let before = harness.read_board("s");
 
-    let written = harness
-        .patch(
-            &format!("/api/sessions/s/items/{ROW}"),
-            &json!({"kind": "deploy", "deployState": "deploying", "note": "Rolling out"}),
-        )
-        .await;
-    assert_eq!(written.status, StatusCode::OK);
-    let last = row_post(&harness, "run", &json!({"url": RUN, "state": "succeeded"})).await;
+    for (item, body) in [
+        ("new", json!({"kind": "deploy", "title": "shop#7"})),
+        ("n", json!({"kind": "deploy"})),
+        (ROW, json!({"kind": "deploy", "deployState": "deploying"})),
+        (ROW, json!({"note": "Rolling out"})),
+        (ROW, json!({"kind": "note"})),
+    ] {
+        let reply = harness
+            .patch(&format!("/api/sessions/s/items/{item}"), &body)
+            .await;
 
-    let row = last.json();
-    assert_eq!(row["deployState"], "deploying");
-    assert_eq!(row["note"], "Rolling out");
-    assert_eq!(
-        row["runs"],
-        json!([{"url": RUN, "label": "Production", "state": "succeeded"}])
-    );
-    assert!(row["seq"].as_i64() > written.json()["seq"].as_i64());
-    let board = harness.read_board("s");
-    assert_eq!(board["items"].as_object().expect("the items").len(), 1);
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{item} {body}");
+        let error = reply.error();
+        assert!(error.contains("`session-board deployment`"), "{error}");
+    }
+    assert_eq!(harness.read_board("s"), before);
 }
 
 /// Makes an initiative with one phase and has session `s` name it.
@@ -604,40 +533,14 @@ async fn a_hub_that_was_taken_back_is_not_carried_to_the_new_id() {
 
 #[tokio::test]
 async fn a_session_that_decided_on_the_hub_itself_is_given_no_declaration() {
-    for decided in [
-        json!({"views": []}),
-        json!({"acceptsDeployRequests": false}),
-    ] {
-        let hosted = Hosted::running(&json!({"views": ["deployments"]})).await;
-        hosted
-            .board
-            .write_board("second", &board_of(&decided, &json!({})));
-
-        hosted.goes_on_as("second").await;
-
-        hosted.assert_declares("second", None).await;
-        hosted
-            .assert_declares("s", Some(json!(["deployments"])))
-            .await;
-    }
-}
-
-#[tokio::test]
-async fn a_hub_declared_by_the_old_field_stays_one_and_the_old_field_takes_it_back() {
-    let hosted = Hosted::running(&json!({"acceptsDeployRequests": true})).await;
+    let hosted = Hosted::running(&json!({"views": ["deployments"]})).await;
+    let decided = board_of(&json!({"views": []}), &json!({}));
+    hosted.board.write_board("second", &decided);
 
     hosted.goes_on_as("second").await;
 
-    hosted
-        .assert_declares("second", Some(json!(["deployments"])))
-        .await;
-    let stored = hosted.board.read_board("second")["session"].clone();
-    assert_eq!(stored["views"], json!(["deployments"]));
-    assert_eq!(stored.get("acceptsDeployRequests"), None);
-
-    let off = json!({"acceptsDeployRequests": false});
-    hosted.board.patch("/api/sessions/second", &off).await;
     hosted.assert_declares("second", None).await;
-    hosted.goes_on_as("third").await;
-    hosted.assert_declares("third", None).await;
+    hosted
+        .assert_declares("s", Some(json!(["deployments"])))
+        .await;
 }

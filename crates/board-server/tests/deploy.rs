@@ -69,12 +69,12 @@ async fn owners_come_from_the_configuration() {
 }
 
 #[tokio::test]
-async fn without_a_hub_that_can_be_reached_a_request_is_a_503() {
+async fn a_request_that_no_running_hub_takes_is_a_503() {
     let board = Harness::new();
     board.write_board(
         "hub",
         &json!({
-            "version": 1, "seq": 1, "session": {"acceptsDeployRequests": true},
+            "version": 1, "seq": 1, "session": {"views": ["deployments"]},
             "items": {}, "deliveries": {},
         }),
     );
@@ -84,7 +84,7 @@ async fn without_a_hub_that_can_be_reached_a_request_is_a_503() {
     assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         reply.error(),
-        "no deploy hub can be reached; start one with /deploy-hub"
+        "no deploy hub runs; start one with /deploy-hub in a launched session"
     );
     assert_eq!(board.events()[0]["outcome"], "refused");
     assert_eq!(board.events()[0]["status"], 503);
@@ -115,7 +115,7 @@ async fn the_status_of_a_pull_request_names_the_board_that_holds_it() {
 /// A board whose row for [`PULL`] has the address `url` and is in `state`, with a delivery.
 fn hub_board(url: &str, state: &str, delivery: &Value) -> Value {
     json!({
-        "version": 1, "seq": 5, "session": {"acceptsDeployRequests": true},
+        "version": 1, "seq": 5, "session": {"views": ["deployments"]},
         "items": {"deploy-shop-42": {
             "kind": "deploy", "status": "open", "deployState": state,
             "url": url, "seq": 5, "requestSeq": 5,
@@ -133,8 +133,7 @@ async fn the_status_tells_how_far_a_typed_request_got() {
     ] {
         let board = Harness::new();
         let delivery = json!({
-            "ref": 5, "count": 0, "watcher": null, "confirmed": confirmed,
-            "typed": typed, "typedAt": 1.0,
+            "ref": 5, "confirmed": confirmed, "typed": typed, "typedAt": 1.0,
         });
         board.write_board("hub", &hub_board(PULL, "requested", &delivery));
 

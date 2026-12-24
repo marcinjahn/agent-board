@@ -54,58 +54,20 @@ fn seen(board: &Board) -> Vec<Value> {
 }
 
 #[test]
-fn a_note_confirms_a_hand_back_the_session_read_with_show() {
-    let board = setup();
-    board.hand_back("s1", "merge-pr-1", &json!({"done": true}));
-    board.show("s1");
-    assert_pending(&board, "s1", "merge-pr-1");
-
-    write_note(&board);
-
-    assert_confirmed(&board, "s1", "merge-pr-1");
-    assert_eq!(seen(&board), [json!("show")]);
-}
-
-#[test]
-fn a_note_written_before_the_session_can_have_seen_the_hand_back_does_not_confirm_it() {
-    let board = setup();
-    board.hand_back("s1", "merge-pr-1", &json!({"done": true}));
-
-    write_note(&board);
-
-    assert_pending(&board, "s1", "merge-pr-1");
-}
-
-#[test]
-fn reading_the_board_without_show_does_not_count_as_the_session_having_seen_the_hand_back() {
+fn neither_reading_the_board_nor_a_note_confirms_a_hand_back() {
     let board = setup();
     board.hand_back("s1", "merge-pr-1", &json!({"done": true}));
     board.api("GET", "board", None);
-    board.api("GET", "sessions/s1", None);
+    board.show("s1");
 
     write_note(&board);
 
     assert_pending(&board, "s1", "merge-pr-1");
+    assert_eq!(seen(&board), Vec::<Value>::new());
 }
 
 #[test]
-fn a_note_does_not_confirm_an_answer_the_user_gave_after_the_one_the_session_saw() {
-    let board = setup();
-    board.hand_back("s1", "pick-ttl", &json!({"answer": "5m"}));
-    board.show("s1");
-    board.hand_back("s1", "pick-ttl", &json!({"answer": "1h"}));
-
-    board.item(
-        "s1",
-        "pick-ttl",
-        &json!({"note": "5m is too short for this cache"}),
-    );
-
-    assert_pending(&board, "s1", "pick-ttl");
-}
-
-#[test]
-fn closing_the_item_confirms_a_hand_back_the_session_has_not_seen() {
+fn closing_the_item_confirms_a_hand_back_that_was_not_typed() {
     let board = setup();
     board.hand_back("s1", "merge-pr-1", &json!({"done": true}));
 
@@ -119,7 +81,6 @@ fn closing_the_item_confirms_a_hand_back_the_session_has_not_seen() {
 fn a_write_to_another_item_does_not_confirm_the_hand_back() {
     let board = setup();
     board.hand_back("s1", "merge-pr-1", &json!({"done": true}));
-    board.show("s1");
 
     board.item("s1", "pick-ttl", &json!({"why": "changed"}));
 
@@ -131,11 +92,10 @@ fn a_deploy_request_stays_pending_until_its_row_leaves_requested() {
     let board = Board::serving();
     board.make_hub("hub");
     board.request_deploy(&pull_url("acme-garden-search", 412));
-    board.show("hub");
 
-    board.item("hub", ROW, &json!({"title": "Cache plant names"}));
+    board.sb_ok(&["deployment", "note", "--session", "hub", ROW, "Queued"]);
     assert_pending(&board, "hub", ROW);
 
-    board.item("hub", ROW, &json!({"deployState": "merging"}));
+    board.deployment_state("hub", ROW, "merging");
     assert_confirmed(&board, "hub", ROW);
 }

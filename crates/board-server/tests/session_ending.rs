@@ -456,7 +456,8 @@ async fn the_board_poll_and_another_write_are_answered_while_ending() {
         .expect("the board poll is answered while ending");
     let write = tokio::time::timeout(
         ANSWERED_WITHIN,
-        desk.board.post("/api/sessions/other/shown", &json!({})),
+        desk.board
+            .patch("/api/sessions/other", &json!({"title": "Other"})),
     )
     .await
     .expect("another write is answered while ending");

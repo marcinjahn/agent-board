@@ -16,7 +16,6 @@
 //! item was handed back, so everything that needs to know fails with [`MalformedItem`].
 
 use std::borrow::{Borrow, BorrowMut};
-use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -34,17 +33,13 @@ pub type Fields = Map<String, Value>;
 /// which orders them before all numbered ones.
 pub const UNNUMBERED: i64 = 0;
 
-/// How often an input is reported to a session at most.
-pub const MAX_DELIVERIES: i64 = 3;
-
 /// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 22] = [
+pub const SESSION_DERIVED: [&str; 21] = [
     "id",
     "items",
     "needsYou",
     "updatedAt",
     "live",
-    "unconfirmed",
     "unreadable",
     "controllable",
     "location",
@@ -69,26 +64,27 @@ const INITIATIVE_DIR: &str = "initiativeDir";
 /// Stored as the written views the session declared; a view of the session holds under the same
 /// name those to draw.
 const VIEWS: &str = "views";
-const ACCEPTS_DEPLOY_REQUESTS: &str = "acceptsDeployRequests";
 
 /// Stored fields of a session that only the server uses: a session may not write them, and no view
 /// shows them.
 pub const SESSION_PRIVATE: [&str; 1] = [INITIATIVE_DIR];
 
 /// Fields of an item the server derives, so a session may not write them.
-pub const ITEM_DERIVED: [&str; 11] = [
+pub const ITEM_DERIVED: [&str; 9] = [
     "id",
     "user",
     "updatedAt",
     "seq",
     "requestSeq",
     "pending",
-    "deliveries",
-    "unconfirmed",
     "typed",
     "automatic",
     "prStateRead",
 ];
+
+/// The fields of a delivery. An older board file holds others beside them, which are left behind
+/// when the delivery is stored anew.
+const DELIVERY_FIELDS: [&str; 4] = ["ref", "confirmed", "typed", "typedAt"];
 
 /// Typed reads of a field, where one of the wrong type reads as absent.
 trait FieldAccess {
@@ -185,7 +181,7 @@ object_view! {
 }
 
 object_view! {
-    /// How far an input got in being reported to its session.
+    /// How far an input got on its way to its session.
     Delivery
 }
 
@@ -201,10 +197,10 @@ impl<F: Borrow<Fields>> Session<F> {
     }
 
     /// Whether the session is a deploy hub, which takes the deploy requests of pull requests: it
-    /// declared the `deployments` view, by its name or by `acceptsDeployRequests`.
+    /// declared the `deployments` view.
     #[must_use]
     pub fn accepts_deploy_requests(&self) -> bool {
-        self.fields().is_set(ACCEPTS_DEPLOY_REQUESTS) || self.lists_view(views::DEPLOYMENTS.name)
+        self.lists_view(views::DEPLOYMENTS.name)
     }
 
     /// The names in the session's stored list of declared views. A view that a field of its own
@@ -500,7 +496,7 @@ impl TypedRecord {
 }
 
 impl Delivery {
-    /// The delivery of an input that was never reported.
+    /// The delivery of an input that was never typed.
     #[must_use]
     pub fn fresh(input: &Input) -> Self {
         let mut fields = Fields::new();
@@ -508,8 +504,6 @@ impl Delivery {
             "ref".to_owned(),
             input.reference.map_or(Value::Null, Value::from),
         );
-        fields.insert("count".to_owned(), 0.into());
-        fields.insert("watcher".to_owned(), Value::Null);
         fields.insert("confirmed".to_owned(), false.into());
         Self::new(fields)
     }
@@ -523,34 +517,9 @@ impl<F: Borrow<Fields>> Delivery<F> {
         self.get("ref").unwrap_or(&Value::Null) == &reference
     }
 
-    /// How often the input was reported. A report that turned out not to have reached the session
-    /// is not counted.
-    #[must_use]
-    pub fn count(&self) -> i64 {
-        self.fields().int_field("count").unwrap_or(0)
-    }
-
-    /// The watcher the input was reported to last.
-    #[must_use]
-    pub fn watcher(&self) -> Option<&str> {
-        self.fields().str_field("watcher")
-    }
-
     #[must_use]
     pub fn confirmed(&self) -> bool {
         self.fields().is_set("confirmed")
-    }
-
-    /// When the input was reported last, in epoch seconds; 0 if it never was.
-    #[must_use]
-    pub fn at(&self) -> f64 {
-        self.get("at").and_then(Value::as_f64).unwrap_or(0.0)
-    }
-
-    /// How the watcher the input was last reported to ended, once it has.
-    #[must_use]
-    pub fn outcome(&self) -> Option<&str> {
-        self.fields().str_field("outcome")
     }
 
     /// What became of the message the input was typed as, if it was typed.
@@ -566,26 +535,6 @@ impl<F: Borrow<Fields>> Delivery<F> {
     #[must_use]
     pub fn typed_at(&self) -> f64 {
         self.get("typedAt").and_then(Value::as_f64).unwrap_or(0.0)
-    }
-
-    /// Whether the session was woken with the input: the watcher it was last reported to ended
-    /// by reporting it.
-    #[must_use]
-    pub fn woke_session(&self) -> bool {
-        self.count() > 0 && self.outcome() == Some("reported")
-    }
-
-    /// When a session that was woken with the input may be woken with it again, in epoch
-    /// seconds.
-    #[must_use]
-    pub fn redelivery_due(&self, redeliver_after: Duration) -> f64 {
-        self.at() + redeliver_after.as_secs_f64()
-    }
-
-    /// Whether the session was woken with the input as often as it is going to be.
-    #[must_use]
-    pub fn gave_up(&self) -> bool {
-        self.count() >= MAX_DELIVERIES && self.woke_session()
     }
 }
 
@@ -747,10 +696,7 @@ impl Board {
     /// given the declarations of another session.
     #[must_use]
     pub fn has_decided_on_views(&self) -> bool {
-        let session = self.session();
-        [VIEWS, ACCEPTS_DEPLOY_REQUESTS]
-            .iter()
-            .any(|field| session.fields().contains_key(*field))
+        self.session().fields().contains_key(VIEWS)
     }
 
     /// Stores that the session declares the written view of that name.
@@ -758,14 +704,10 @@ impl Board {
         self.store_views(name, true);
     }
 
-    /// Stores that the session does not declare the written view of that name, however it declared
-    /// it before. The list is kept when it is empty: see
-    /// [`has_decided_on_views`](Self::has_decided_on_views).
+    /// Stores that the session does not declare the written view of that name. The list is kept
+    /// when it is empty: see [`has_decided_on_views`](Self::has_decided_on_views).
     pub fn take_back_view(&mut self, name: &str) {
         self.store_views(name, false);
-        if name == views::DEPLOYMENTS.name {
-            self.session_mut().remove(ACCEPTS_DEPLOY_REQUESTS);
-        }
     }
 
     fn store_views(&mut self, name: &str, declared: bool) {
@@ -839,19 +781,6 @@ impl Board {
             .map(Delivery::new)
     }
 
-    /// Every delivery the board keeps, by key, in the order they were stored in.
-    pub fn stored_deliveries(&self) -> impl Iterator<Item = (&str, Delivery<&Fields>)> {
-        self.get("deliveries")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-            .filter_map(|(key, delivery)| {
-                delivery
-                    .as_object()
-                    .map(|delivery| (key.as_str(), Delivery::new(delivery)))
-            })
-    }
-
     /// Keeps the delivery under the key, in the place of the one kept there before.
     pub fn set_delivery(&mut self, key: &str, delivery: Delivery) {
         let deliveries = self
@@ -884,29 +813,6 @@ impl Board {
         })
     }
 
-    /// The watcher the session's board belongs to, as stored: the one that started last.
-    #[must_use]
-    pub fn watcher(&self) -> Option<&Value> {
-        self.get("watcher")
-    }
-
-    pub fn set_watcher(&mut self, watcher: &str) {
-        self.0.insert("watcher".to_owned(), watcher.into());
-    }
-
-    /// The watchers that were replaced by a later one, oldest first.
-    #[must_use]
-    pub fn superseded(&self) -> &[Value] {
-        self.get("superseded")
-            .and_then(Value::as_array)
-            .map_or(&[], Vec::as_slice)
-    }
-
-    pub fn set_superseded(&mut self, superseded: Vec<Value>) {
-        self.0
-            .insert("superseded".to_owned(), Value::Array(superseded));
-    }
-
     /// How far the input got: the delivery the board keeps for it, or a fresh one when the board
     /// keeps none or keeps one of earlier input on the same item.
     #[must_use]
@@ -915,7 +821,11 @@ impl Board {
             .filter(|stored| stored.is_for(input))
             .map_or_else(
                 || Delivery::fresh(input),
-                |stored| Delivery::new(stored.fields().clone()),
+                |stored| {
+                    let mut known = stored.fields().clone();
+                    known.retain(|field, _| DELIVERY_FIELDS.contains(&field.as_str()));
+                    Delivery::new(known)
+                },
             )
     }
 
@@ -938,9 +848,9 @@ impl Board {
         Ok(pending)
     }
 
-    /// The item as the API shows it: its stored fields, its id and, while the session has not
-    /// confirmed the input it holds, how far that got, and how far the typed delivery of the input
-    /// got. `None` if there is no such item.
+    /// The item as the API shows it: its stored fields, its id, `pending` while the session has
+    /// not confirmed the input it holds, and how far the typed delivery of the input got. `None`
+    /// if there is no such item.
     ///
     /// `now` is in epoch seconds.
     ///
@@ -969,15 +879,9 @@ impl Board {
                 needs_you += 1;
             }
         }
-        let unconfirmed = items
-            .iter()
-            .filter(|item| item.get("unconfirmed").is_some_and(is_truthy))
-            .count();
-
         let mut view = without(self.session().fields(), &SESSION_PRIVATE);
         view.insert("id".to_owned(), sid.into());
         view.insert("needsYou".to_owned(), needs_you.into());
-        view.insert("unconfirmed".to_owned(), unconfirmed.into());
         view.insert("live".to_owned(), live.into());
         let link = self.link();
         view.insert("controllable".to_owned(), link.is_some().into());
@@ -1001,13 +905,10 @@ impl Board {
         let mut view = item.fields().clone();
         view.insert("id".to_owned(), item_id.into());
         let held = item.held_input(item_id)?;
-        if let Some(input) = &held {
-            let delivery = self.delivery(input);
-            if !delivery.confirmed() {
-                view.insert("pending".to_owned(), true.into());
-                view.insert("deliveries".to_owned(), delivery.count().into());
-                view.insert("unconfirmed".to_owned(), delivery.gave_up().into());
-            }
+        if let Some(input) = &held
+            && !self.delivery(input).confirmed()
+        {
+            view.insert("pending".to_owned(), true.into());
         }
         // An item that holds no input any more, such as a closed one, still tells of a delivery
         // that arrived.
@@ -1086,8 +987,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    const REDELIVER_AFTER: Duration = Duration::from_secs(300);
 
     #[test]
     fn the_custom_title_wins_over_the_title_and_the_automatic_title() {
@@ -1352,7 +1251,7 @@ mod tests {
             "session": {},
             "items": {},
             "deliveries": {
-                "a": {"ref": 5, "count": 2, "watcher": "w", "confirmed": true},
+                "a": {"ref": 5, "confirmed": true, "typed": "sent", "typedAt": 1000.0},
                 "b": {},
             },
         }));
@@ -1373,46 +1272,33 @@ mod tests {
         ] {
             let delivery = board.delivery(&fresh);
             assert_eq!(delivery, Delivery::fresh(&fresh));
-            assert_eq!(delivery.count(), 0);
             assert!(!delivery.confirmed());
         }
         assert_eq!(
             keys(Delivery::fresh(&input("a", Some(6))).fields()),
-            ["ref", "count", "watcher", "confirmed"]
+            ["ref", "confirmed"]
         );
     }
 
     #[test]
-    fn a_session_is_woken_by_a_watcher_that_ended_by_reporting() {
-        let delivery = |value: Value| Delivery::new(object(value));
-        assert!(delivery(json!({"count": 1, "outcome": "reported"})).woke_session());
-        assert!(!delivery(json!({"count": 0, "outcome": "reported"})).woke_session());
-        assert!(!delivery(json!({"count": 1, "outcome": "lost"})).woke_session());
-        assert!(!delivery(json!({"count": 1})).woke_session());
-    }
-
-    #[test]
-    fn the_delivery_is_due_again_after_the_delay_and_a_missing_time_counts_as_zero() {
-        let delivery = |value: Value| Delivery::new(object(value));
-        let reported = delivery(json!({"count": 1, "at": 1000.5, "outcome": "reported"}));
-        assert!((reported.redelivery_due(REDELIVER_AFTER) - 1300.5).abs() < f64::EPSILON);
-        let never_stamped = delivery(json!({"count": 1}));
-        assert!((never_stamped.redelivery_due(REDELIVER_AFTER) - 300.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn a_session_is_given_up_once_it_was_woken_as_often_as_it_is_going_to_be() {
-        let delivery = |count: i64, outcome: Option<&str>| {
-            let mut fields = object(json!({"count": count}));
-            if let Some(outcome) = outcome {
-                fields.insert("outcome".into(), outcome.into());
-            }
-            Delivery::new(fields)
+    fn a_delivery_leaves_the_fields_of_an_older_board_behind() {
+        let board = board(json!({
+            "session": {},
+            "items": {},
+            "deliveries": {"a": {
+                "ref": 5, "count": 2, "watcher": "w", "confirmed": false,
+                "at": 1000.0, "outcome": "reported", "typed": "failed", "typedAt": 1100.0,
+            }},
+        }));
+        let input = Input {
+            item: "a".into(),
+            kind: InputKind::HandBack,
+            reference: Some(5),
         };
-        assert!(delivery(3, Some("reported")).gave_up());
-        assert!(!delivery(2, Some("reported")).gave_up());
-        assert!(!delivery(3, Some("lost")).gave_up());
-        assert!(!delivery(3, None).gave_up());
+        assert_eq!(
+            Value::Object(board.delivery(&input).into_fields()),
+            json!({"ref": 5, "confirmed": false, "typed": "failed", "typedAt": 1100.0})
+        );
     }
 
     /// Items of every state a view derives something from, at `now` = 2000.
@@ -1422,7 +1308,7 @@ mod tests {
             "seq": 12,
             "session": {"title": "S", "updatedAt": "2026-12-15T10:00:00Z", "note": "n"},
             "items": {
-                "gave-up": {
+                "answered": {
                     "kind": "decision", "status": "open", "title": "q1",
                     "user": {"answer": "A", "seq": 5},
                 },
@@ -1441,13 +1327,10 @@ mod tests {
                 },
             },
             "deliveries": {
-                "gave-up": {
-                    "ref": 5, "count": 3, "watcher": "w1", "confirmed": false,
-                    "at": 1000.0, "outcome": "reported",
-                },
-                "request#request": {"ref": 9, "count": 1, "watcher": "w2", "confirmed": false, "at": 1900.0},
-                "stale": {"ref": 4, "count": 3, "watcher": "w3", "confirmed": true},
-                "confirmed": {"ref": 2, "count": 1, "watcher": "w4", "confirmed": true},
+                "answered": {"ref": 5, "confirmed": false},
+                "request#request": {"ref": 9, "confirmed": false},
+                "stale": {"ref": 4, "confirmed": true},
+                "confirmed": {"ref": 2, "confirmed": true},
             },
         }))
     }
@@ -1463,41 +1346,29 @@ mod tests {
         };
 
         assert_eq!(
-            Value::Object(view("gave-up")),
+            Value::Object(view("answered")),
             json!({
                 "kind": "decision", "status": "open", "title": "q1",
                 "user": {"answer": "A", "seq": 5},
-                "id": "gave-up", "pending": true, "deliveries": 3,
-                "unconfirmed": true,
+                "id": "answered", "pending": true,
             })
         );
         assert_eq!(
-            keys(&view("gave-up")),
-            [
-                "kind",
-                "status",
-                "title",
-                "user",
-                "id",
-                "pending",
-                "deliveries",
-                "unconfirmed"
-            ]
+            keys(&view("answered")),
+            ["kind", "status", "title", "user", "id", "pending"]
         );
         assert_eq!(
             Value::Object(view("request")),
             json!({
                 "kind": "deploy", "status": "open", "deployState": "requested", "requestSeq": 9,
-                "id": "request", "pending": true, "deliveries": 1,
-                "unconfirmed": false,
+                "id": "request", "pending": true,
             })
         );
         assert_eq!(
             Value::Object(view("stale")),
             json!({
                 "kind": "decision", "status": "open", "user": {"answer": "B", "seq": 6},
-                "id": "stale", "pending": true, "deliveries": 0,
-                "unconfirmed": false,
+                "id": "stale", "pending": true,
             })
         );
         for plain in ["todo", "closed", "confirmed"] {
@@ -1542,7 +1413,6 @@ mod tests {
                 "note",
                 "id",
                 "needsYou",
-                "unconfirmed",
                 "live",
                 "controllable",
                 "items",
@@ -1551,7 +1421,6 @@ mod tests {
         assert_eq!(view["title"], "S");
         assert_eq!(view["id"], "sid");
         assert_eq!(view["needsYou"], 1);
-        assert_eq!(view["unconfirmed"], 1);
         assert_eq!(view["live"], true);
         assert_eq!(view["controllable"], false);
         let items = view["items"].as_array().expect("items are a list");
@@ -1561,9 +1430,9 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["gave-up", "todo", "request", "stale", "closed", "confirmed"]
+            ["answered", "todo", "request", "stale", "closed", "confirmed"]
         );
-        assert_eq!(items[0]["unconfirmed"], true);
+        assert_eq!(items[0]["pending"], true);
     }
 
     #[test]
@@ -1596,9 +1465,7 @@ mod tests {
     #[test]
     fn a_view_taken_back_is_undeclared_and_stays_a_decision() {
         for session in [
-            json!({"views": ["deployments"], "acceptsDeployRequests": true}),
             json!({"views": ["deployments"]}),
-            json!({"acceptsDeployRequests": true}),
             json!({}),
         ] {
             let mut board = board(json!({"session": session, "items": {}}));
@@ -1622,23 +1489,13 @@ mod tests {
             json!({"title": "S", "initiativeDir": "/work/plan"})
         ));
         assert!(decided(json!({"views": ["deployments"]})));
-        assert!(decided(json!({"acceptsDeployRequests": false})));
+        assert!(decided(json!({"views": []})));
     }
 
     #[test]
     fn an_initiative_directory_that_is_no_text_is_none() {
         let board = board(json!({"session": {"initiativeDir": ["/work/plan"]}, "items": {}}));
         assert_eq!(board.initiative_dir(), None);
-    }
-
-    #[test]
-    fn a_stored_unconfirmed_flag_is_counted_like_a_derived_one() {
-        let board = board(json!({
-            "session": {},
-            "items": {"a": {"kind": "note", "unconfirmed": true}, "b": {"kind": "note", "unconfirmed": 0}},
-        }));
-        let view = board.view("s", false, 0.0).expect("well-formed items");
-        assert_eq!(view["unconfirmed"], 1);
     }
 
     #[test]
@@ -1656,16 +1513,9 @@ mod tests {
             .pending_inputs()
             .expect("well-formed items")
             .into_iter()
-            .map(|(input, delivery)| (input.item, delivery.count()))
+            .map(|(input, _)| input.item)
             .collect();
-        assert_eq!(
-            pending,
-            [
-                ("gave-up".to_owned(), 3),
-                ("request".to_owned(), 1),
-                ("stale".to_owned(), 0)
-            ]
-        );
+        assert_eq!(pending, ["answered", "request", "stale"]);
     }
 
     #[test]
@@ -1763,8 +1613,6 @@ mod tests {
             json!({"session": {}, "items": {"a": {}}}),
             json!({"session": {}, "items": {}, "deliveries": {"k": {"n": 1}}}),
             json!({"session": {}, "items": {}, "deliveries": []}),
-            json!({"session": {}, "items": {}, "watcher": "w"}),
-            json!({"session": {}, "items": {}, "superseded": []}),
             json!({"session": {}, "items": {}, "unknown": null}),
         ] {
             assert!(!board(content.clone()).is_bare(), "{content}");
@@ -1852,7 +1700,6 @@ mod tests {
                 "note",
                 "id",
                 "needsYou",
-                "unconfirmed",
                 "live",
                 "controllable",
                 "location",

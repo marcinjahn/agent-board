@@ -473,15 +473,12 @@ In a session with the hook set (see [What a launched session
 reports](#what-a-launched-session-reports)), the board types your answer into the session as a
 message, as if you had sent it from the message box. An answer to a decision, your tick on an action
 and an agent's "done" on an action arrive as `Board: ...` with a short `[[board:...]]` mark at the
-end. The session needs no watcher for them, and no reminder is sent about them. When the prompt
-with the mark reaches Claude Code, the item closes by itself, however late that is. A session that
-finds an action not done opens it again with a note: the tick is gone, and ticking it again sends a
-new message.
+end. When the prompt with the mark reaches Claude Code, the item closes by itself, however late that
+is. A session that finds an action not done opens it again with a note: the tick is gone, and
+ticking it again sends a new message.
 
-Everything else keeps the watcher and the reminders: sessions launched before the board could type
-answers, sessions without the hook set, and items under a session whose session host is older. While
-a watcher of a session is connected, it is given the answer and nothing is typed. A deploy request is
-typed into a deploy hub in the same way, and its row stays open until the hub takes it up.
+A deploy request is typed into a deploy hub in the same way, and its row stays open until the hub
+takes it up.
 
 The item shows how far your answer got, with "Copy answer" to copy it:
 
@@ -497,8 +494,8 @@ offers "Close" while it waits for your answer and on the last two states: it clo
 note "closed by the user", records no answer and types nothing. A decision you settle in the terminal
 stays open on the board until you close it there or the session closes it.
 
-After a restart of the board server, what is still due is typed then, also for a session whose
-watcher has not yet reconnected. A message that was already on its way is not sent again.
+After a restart of the board server, what is still due is typed then. A message that was already on
+its way is not sent again.
 
 **Nothing is checked before typing.** The board does not look at what the terminal shows, so what the
 message does depends on what is open there. Most of this was seen only once, with one version of
@@ -2074,8 +2071,9 @@ followed by a name or address the `Host` header check accepts. An origin with `h
 checks, it does not stop a program that sends any `Origin` it likes.
 
 Typed delivery is recorded in the event log too, as `typed_sent`, `typed_failed`, `sent_again`,
-`closed_by_user` and `confirmed` (with `seen` set to `typed`), each with the session, the item and
-the number of the input, never the message.
+`closed_by_user` and `confirmed` (with `seen` set to `typed`, or to `null` when a write ended an
+input that was never typed), each with the session, the item and the number of the input, never the
+message.
 
 Messages and key input from the Control view are recorded in `events.jsonl` in the state directory
 (the log moves to `events.jsonl.1` when it grows past 4 MiB). A `message` event holds the

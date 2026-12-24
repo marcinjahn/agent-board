@@ -89,7 +89,6 @@ a session's new id. Nothing has to be added there.
 
 A session declares a view with a field of its own. Naming an initiative directory declares
 `initiative`. A written view is declared by its name in the session's stored `views`.
-`acceptsDeployRequests: true` declares `deployments` too.
 
 The API derives two fields of a session. Each is left out when it would be empty.
 
@@ -350,31 +349,28 @@ A new or changed help text fails its snapshot in `crates/board-cli/tests/help.rs
 
 ## Requests from outside
 
-Only `deployments` takes requests. What follows is server code of that view alone, and the stored
-`acceptsDeployRequests` declares no other view. Another view that takes requests needs its own.
+Only `deployments` takes requests. What follows is server code of that view alone. Another view that
+takes requests needs its own.
 
 A userscript on GitHub's pull request pages sends `POST /api/deploy-requests` with `{"url": ...}`,
 and reads with `GET /api/deploy-requests?url=...`. The server takes only pull request addresses of the
-owners in `SESSION_BOARD_DEPLOY_OWNERS` (403 otherwise). It answers 503 when no deploy hub can be
-reached, and 409 when the row's id belongs to another address.
+owners in `SESSION_BOARD_DEPLOY_OWNERS` (403 otherwise). It answers 503 when no deploy hub runs, and
+409 when the row's id belongs to another address.
 
-The request puts a row on the hub's board with `deployState: "requested"`. A hub is a session that
-declared the view, is not archived and can be reached: a watcher is connected, or it was a moment
-ago, or its session host takes typed messages. A hub with a connected watcher is preferred.
+The request puts a row on the hub's board with `deployState: "requested"`. A hub is a live session
+that declared the view, is not archived and whose session host takes typed messages. Of several, the
+one written to last is taken.
 
-- With a listening watcher, the watcher is given the request (`<id>: requested <PR URL>`) and nothing
-  is typed.
-- Otherwise the server types a message into the session: `Board: deploy requested: <PR URL>
-  (deployment <row id>)`, followed by the delivery mark. The message is made only from the address as
-  the server parsed it and the row's id.
+The server types a message into the hub: `Board: deploy requested: <PR URL> (deployment <row id>)`,
+followed by the delivery mark. The message is made only from the address as the server parsed it and
+the row's id.
 
 The send is recorded before the first byte is written, so nothing is typed twice. The prompt with the
 mark confirms it. A confirmed request leaves the row open and `requested` until a write moves it on.
 
-A `requested` row shows how far the request got. For a typed message that is: sending, delivered,
-"Could not deliver." or "Sent, not confirmed." (after 30 seconds). The last two have "Send again",
-and only the user sends again. A second request for a pull request that is under way or deployed
-changes nothing.
+A `requested` row shows how far the request got: sending, delivered, "Could not deliver." or "Sent,
+not confirmed." (after 30 seconds). The last two have "Send again", and only the user sends again. A
+second request for a pull request that is under way or deployed changes nothing.
 
 ## What the owning skill must carry
 
@@ -384,8 +380,8 @@ when. For a deploy hub:
 ```markdown
 - `session-board deployment --help` lists the verbs.
 - Declare yourself the hub once: `session-board deployment hub`.
-- A message `Board: deploy requested: <PR URL> (deployment <row id>)`, or a watcher line
-  `<row id>: requested <PR URL>`, asks for the deployment of that one pull request.
+- A message `Board: deploy requested: <PR URL> (deployment <row id>)` asks for the deployment of that
+  one pull request.
 - Write the row's state, runs and note as they change.
 - An agent you hand a row writes only that row: its state, runs and note. Give it the row's id. A
   subagent of yours runs the same commands with no session id; an agent that is a session of its own
@@ -425,7 +421,8 @@ deploy hub takes through a deployment.
 - Declaration: `session-board deployment hub`, `--none` takes it back. Its `label` is
   "Deploy hub". A hub that was taken back stays taken back after `/clear`.
 - Commands: `session-board deployment` with `hub`, `add`, `state`, `run`, `note` and `list`.
-  `session-board deployment --help` prints them with their arguments.
+  `session-board deployment --help` prints them with their arguments. They are the only way to write
+  a row: `session-board item` refuses one.
 - Rules: `crates/board-core/src/deployments.rs`. Routes: `handlers/deployments.rs`, below
   `/api/sessions/<sid>/deployments`.
 - Ids: `deploy-<repo>-<number>` for a pull request, `deploy-<repo>-run-<run id>` for a workflow run.

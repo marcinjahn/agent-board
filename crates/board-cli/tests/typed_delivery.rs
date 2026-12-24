@@ -430,7 +430,7 @@ mod a_deploy_request {
         let session = launched(world, Location::Host);
         world
             .board
-            .session(&session.sid, &json!({"acceptsDeployRequests": true}));
+            .session(&session.sid, &json!({"views": ["deployments"]}));
         session
     }
 
@@ -460,9 +460,7 @@ mod a_deploy_request {
         assert_eq!(shown["deployState"], "requested", "{shown}");
         assert_open(&world, &session.sid, ROW);
 
-        world
-            .board
-            .item(&session.sid, ROW, &json!({"deployState": "deploying"}));
+        world.board.deployment_state(&session.sid, ROW, "deploying");
         request(&world, &session.sid);
         thread::sleep(QUIET);
         session.assert_nothing_more_typed();

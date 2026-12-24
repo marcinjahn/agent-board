@@ -1,10 +1,12 @@
 use board_core::board::{Board, Fields, ITEM_DERIVED, Item, NoSuchItem, without};
 use board_core::commands;
 use board_core::delivery;
+use board_core::deployments::ITEM_WRITE_REFUSAL;
 use board_core::item_write::{self, Write};
 use board_core::json::{is_truthy, python_repr};
 use board_core::time::epoch_seconds;
 use board_core::typed_delivery;
+use board_core::views::DEPLOYMENTS;
 use serde_json::Value;
 
 use crate::error::Error;
@@ -16,7 +18,8 @@ use crate::state::Locked;
 const AGENT_NOTE_MAX_CHARS: usize = 500;
 
 /// Writes the fields of an item that the server does not derive, on an item that is created if
-/// the board has none by this id. The write confirms the input the item held, if it ends it.
+/// the board has none by this id. The write confirms the input the item held, if it ends it. An
+/// item that is or would become a row of the deployments view is refused.
 pub(crate) fn patch(
     locked: &mut Locked<'_>,
     sid: &Id,
@@ -30,6 +33,7 @@ pub(crate) fn patch(
         commands::check(value).map_err(|error| Error::bad_request(error.to_string()))?;
     }
     let mut board = locked.load(sid)?;
+    check_is_no_deployment(&board, item_id, body)?;
     check_link_is_named(&board, item_id, body)?;
 
     let stamp = locked.stamp();
@@ -38,11 +42,8 @@ pub(crate) fn patch(
         at: &stamp,
         seq: locked.store().touch(&mut board)?,
     };
-    let events = item_write::write(&mut board, &write, item_id.as_str(), |item| {
-        for (key, value) in without(body, &ITEM_DERIVED) {
-            item.set(&key, value);
-        }
-    })?;
+    let fields = without(body, &ITEM_DERIVED);
+    let events = item_write::write_fields(&mut board, &write, item_id.as_str(), fields)?;
     locked.save(sid.as_str(), &board)?;
     locked.record(events);
     item_view(locked, &board, item_id)
@@ -245,18 +246,28 @@ fn check_options(options: &Value) -> Result<(), Error> {
     }
 }
 
+/// Refuses the write of an item that is a row of the deployments view, or that the write would make
+/// one.
+fn check_is_no_deployment(board: &Board, item_id: &Id, written: &Fields) -> Result<(), Error> {
+    let stored = board
+        .item(item_id.as_str())
+        .and_then(|item| item.kind().map(str::to_owned));
+    let kinds = [stored.as_deref(), written.get("kind").and_then(Value::as_str)];
+    if kinds.contains(&DEPLOYMENTS.item_kind) {
+        return Err(Error::bad_request(ITEM_WRITE_REFUSAL));
+    }
+    Ok(())
+}
+
 /// Refuses a write that gives an item a link without saying what it leads to. The link of a pull
-/// request or a deployment needs no name: the page calls it by the pull request.
+/// request needs no name: the page calls it by the pull request.
 fn check_link_is_named(board: &Board, item_id: &Id, written: &Fields) -> Result<(), Error> {
     let mut item = board
         .item(item_id.as_str())
         .map_or_default(|item| item.fields().clone());
     item.extend(written.clone());
     let named = item.get("linkLabel").is_some_and(is_truthy);
-    let exempt = matches!(
-        item.get("kind").and_then(Value::as_str),
-        Some("pr" | "deploy")
-    );
+    let exempt = item.get("kind").and_then(Value::as_str) == Some("pr");
     if written.get("url").is_some_and(is_truthy) && !named && !exempt {
         return Err(Error::bad_request(
             "say in linkLabel what the url leads to, so the page can name its link",

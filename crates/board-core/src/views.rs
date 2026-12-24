@@ -2,8 +2,7 @@
 //! with its own rows. A view is registered in [`VIEWS`], whose order is the order they are shown in.
 //!
 //! A session declares a view by a field of its own. The initiative directory it names declares
-//! `initiative`; every written view is declared by its name in the session's `views`, and
-//! `deployments` also by `acceptsDeployRequests`.
+//! `initiative`; every written view is declared by its name in the session's `views`.
 
 use std::borrow::Borrow;
 
@@ -78,10 +77,7 @@ pub fn to_draw<'a, F: Borrow<Fields>>(
 fn is_declared<F: Borrow<Fields>>(session: &Session<F>, view: &CustomView) -> bool {
     match view.kind {
         ViewKind::Read => session.names_initiative(),
-        ViewKind::Written => {
-            session.lists_view(view.name)
-                || (view.name == DEPLOYMENTS.name && session.accepts_deploy_requests())
-        }
+        ViewKind::Written => session.lists_view(view.name),
     }
 }
 
@@ -129,37 +125,21 @@ mod tests {
     }
 
     #[test]
-    fn a_session_declares_a_view_by_its_list_or_by_the_field_that_stands_for_it() {
+    fn a_session_declares_a_written_view_by_its_list_and_the_initiative_by_its_directory() {
         for (session, expected) in [
             (json!({}), vec![]),
             (json!({"views": ["deployments"]}), vec!["deployments"]),
-            (json!({"acceptsDeployRequests": true}), vec!["deployments"]),
             (json!({"initiativeDir": "/work/plan"}), vec!["initiative"]),
             (
                 json!({"views": ["deployments"], "initiativeDir": "/work/plan"}),
                 vec!["initiative", "deployments"],
             ),
-            (
-                json!({"views": [], "acceptsDeployRequests": false, "initiativeDir": null}),
-                vec![],
-            ),
+            (json!({"views": [], "initiativeDir": null}), vec![]),
             (json!({"views": ["unknown", 1]}), vec![]),
             (json!({"views": "deployments"}), vec![]),
         ] {
             assert_eq!(declared_by(&session), expected, "{session}");
         }
-    }
-
-    #[test]
-    fn accepting_deploy_requests_declares_no_other_view() {
-        let other = CustomView {
-            name: "reviews",
-            item_kind: Some("review"),
-            ..DEPLOYMENTS
-        };
-        let board = board(&json!({"acceptsDeployRequests": true}), &json!({}));
-
-        assert!(!is_declared(&board.session(), &other));
     }
 
     #[test]

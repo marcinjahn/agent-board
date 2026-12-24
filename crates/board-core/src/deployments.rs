@@ -1,11 +1,11 @@
 //! The rows of the `deployments` view: items of kind `deploy`, one for every pull request or
 //! workflow run a deploy hub takes to production.
 //!
-//! A row is written by the operations here, by a write of its item, or, for a request of the user,
-//! by [`deploy`](crate::deploy). All of them store the same fields: `repo`, `number` (a pull
-//! request's only), `title`, `url`, `deployState`, `runs` (a list of `url`, `label`, `state`,
-//! `stage`), `note` and `order` beside those of every item. Item writes are not checked, so a stored
-//! state may be any text; it is kept and shown as it is.
+//! A row is written by the operations here or, for a request of the user, by
+//! [`deploy`](crate::deploy), and never by a write of its item: see [`ITEM_WRITE_REFUSAL`]. Both
+//! store the same fields: `repo`, `number` (a pull request's only), `title`, `url`, `deployState`,
+//! `runs` (a list of `url`, `label`, `state`, `stage`), `note` and `order` beside those of every
+//! item. A board file may hold any text as a state; it is kept and shown as it is.
 //!
 //! The caller holds the board-write lock, numbers the write with `Store::touch`, saves a changed
 //! board and only then records the events. A board that did not change, or whose operation failed,
@@ -28,6 +28,10 @@ use crate::workflow_run::WorkflowRun;
 /// The state of a row the user requested and no session has taken up. Only the server sets it, so
 /// it is no [`RowState`].
 pub const REQUESTED: &str = "requested";
+
+/// Why a session's write of an item that is a row is refused.
+pub const ITEM_WRITE_REFUSAL: &str = "an item of kind deploy is a row of the deployments view, \
+    which only `session-board deployment` writes; see `session-board deployment --help`";
 
 /// A word that is no state a session can write.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -906,55 +910,5 @@ mod tests {
                 },
             ])
         );
-    }
-
-    #[test]
-    fn item_writes_and_the_operations_store_the_same_row() {
-        let item_write = |board: &mut Board, fields: Value| {
-            let Value::Object(fields) = fields else {
-                panic!("test input is an object");
-            };
-            let _ = item_write::write(board, &WRITE, ROW, |item| {
-                for (key, value) in fields {
-                    item.set(&key, value);
-                }
-            })
-            .expect("written");
-        };
-        let mut by_item = board(&json!({}));
-        let mut by_operation = board(&json!({}));
-
-        item_write(
-            &mut by_item,
-            json!({
-                "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
-                "runs": [], "order": 1, "deployState": "queued",
-            }),
-        );
-        let _ = add(&mut by_operation, &WRITE, PULL, None).expect("added");
-        assert_eq!(json!(by_item), json!(by_operation));
-
-        item_write(
-            &mut by_item,
-            json!({
-                "status": "done", "deployState": "succeeded", "note": "Live",
-                "runs": [{"url": RUN, "label": "Deploy", "state": "succeeded"}],
-            }),
-        );
-        let ended = RunReport {
-            label: Some("Deploy"),
-            ..report(RunState::Succeeded)
-        };
-        let _ = run(&mut by_operation, &WRITE, ROW, &ended).expect("written");
-        let _ = super::state(
-            &mut by_operation,
-            &WRITE,
-            ROW,
-            RowState::Succeeded,
-            Some("Live"),
-        )
-        .expect("written");
-        assert_eq!(json!(by_item), json!(by_operation));
-        assert_eq!(stored(&by_operation, ROW)["resolvedAt"], WRITE.at);
     }
 }

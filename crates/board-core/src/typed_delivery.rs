@@ -1,13 +1,10 @@
 //! Typed delivery: handing an input to its session as a message its session host types, for a
 //! session whose [`Link`](crate::board::Link) says it takes deliveries.
 //!
-//! What is kept of it stands in the input's [`Delivery`], next to what the watchers did:
-//! `{ref, count, watcher, confirmed, ..., typed?, typedAt?}`. `typed` is `sent` or `failed`, and
-//! `typedAt` when it was sent, in epoch seconds. `count` stays 0, since no watcher had the input.
+//! What is kept of it stands in the input's [`Delivery`]: `{ref, confirmed, typed?, typedAt?}`.
+//! `typed` is `sent` or `failed`, and `typedAt` when it was sent, in epoch seconds.
 //!
-//! 1. Due is a hand-back or a deploy request that is unconfirmed, that no watcher was given and
-//!    that was not typed. An input goes this way only while no watcher listens, which the caller
-//!    checks.
+//! 1. Due is a hand-back or a deploy request that is unconfirmed and was not typed.
 //! 2. A send is recorded before its first byte is written, so that nothing is typed twice,
 //!    whatever stops in between. One that then fails is recorded as failed. Neither is sent again
 //!    unless the user asks for it.
@@ -15,9 +12,7 @@
 //!    the mark confirms the input, however late and even if the send seemed to fail, and closes
 //!    the item of a hand-back. The row of a request stays open and `requested` until its session
 //!    takes it up. The mark of an input the item no longer holds does nothing.
-//! 4. A watcher is never given an input that was sent. It may be given one whose send failed,
-//!    which forgets the send.
-//! 5. The message of a request names only the address of a pull request as the server parsed it,
+//! 4. The message of a request names only the address of a pull request as the server parsed it,
 //!    and the row that address belongs to. A request whose row holds no such address is not due.
 //!
 //! The operations follow the conventions of [`delivery`](crate::delivery): the caller holds the
@@ -111,7 +106,6 @@ pub fn due(board: &Board) -> Result<Vec<Input>, MalformedItem> {
             input.reference.is_some()
                 // One without a message would hold up those behind it.
                 && (input.kind == InputKind::HandBack || requested_pull(board, input).is_some())
-                && delivery.count() == 0
                 && delivery.typed().is_none()
         })
         .map(|(input, _)| input)
@@ -376,14 +370,15 @@ mod tests {
 
     use super::*;
     use crate::board::Link;
-    use crate::delivery::{confirm, hand_back, next_redelivery, report};
+    use crate::delivery::{confirm, hand_back};
     use crate::delivery_mark::find;
+    use crate::events::PendingEvents;
+    use crate::item_write::{Write, write_fields};
 
     const SID: &str = "7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f";
     const NOW: f64 = 1000.0;
     const STAMP: &str = "2026-12-15T10:05:00Z";
     const SEQ: i64 = 20;
-    const REDELIVER_AFTER: Duration = Duration::from_secs(300);
 
     fn object(value: Value) -> Fields {
         let Value::Object(fields) = value else {
@@ -518,18 +513,19 @@ mod tests {
     #[test]
     fn what_a_delivery_already_went_through_decides_whether_its_input_is_due() {
         for (delivery, is_due) in [
-            (json!({"ref": 4, "count": 0, "confirmed": false}), true),
+            (json!({"ref": 4, "confirmed": false}), true),
             (
-                json!({"ref": 4, "count": 0, "watcher": "w", "outcome": "lost"}),
+                json!({
+                    "ref": 4, "count": 3, "watcher": "w", "confirmed": false,
+                    "at": 900.0, "outcome": "reported",
+                }),
                 true,
             ),
-            (json!({"ref": 4, "count": 0, "shown": true}), true),
-            (json!({"ref": 4, "count": 0, "typed": 7}), true),
-            (json!({"ref": 2, "count": 0, "typed": "sent"}), true),
-            (json!({"ref": 4, "count": 1, "watcher": "w"}), false),
-            (json!({"ref": 4, "count": 0, "confirmed": true}), false),
-            (json!({"ref": 4, "count": 0, "typed": "sent"}), false),
-            (json!({"ref": 4, "count": 0, "typed": "failed"}), false),
+            (json!({"ref": 4, "typed": 7}), true),
+            (json!({"ref": 2, "typed": "sent"}), true),
+            (json!({"ref": 4, "confirmed": true}), false),
+            (json!({"ref": 4, "typed": "sent"}), false),
+            (json!({"ref": 4, "typed": "failed"}), false),
         ] {
             let mut board = board();
             board.set_delivery("pick", Delivery::new(object(delivery.clone())));
@@ -547,18 +543,17 @@ mod tests {
     }
 
     #[test]
-    fn a_send_is_recorded_next_to_what_the_delivery_holds() {
+    fn a_send_is_recorded_without_what_an_older_board_kept_of_the_input() {
         let mut board = board();
+        let old = json!({"ref": 4, "count": 1, "watcher": "w", "confirmed": false, "at": 900.0});
+        board.set_delivery("pick", Delivery::new(object(old)));
 
         let applied = record_sent(&mut board, SID, &pick(), NOW).expect("well-formed items");
 
         assert!(applied.changed);
         assert_eq!(
             stored(&board, "pick"),
-            json!({
-                "ref": 4, "count": 0, "watcher": null, "confirmed": false,
-                "typed": "sent", "typedAt": NOW,
-            })
+            json!({"ref": 4, "confirmed": false, "typed": "sent", "typedAt": NOW})
         );
         let input = json!({"session": SID, "item": "pick", "ref": 4});
         assert_eq!(told(&applied), [("typed_sent", input.clone())]);
@@ -641,7 +636,7 @@ mod tests {
             concat!(
                 r#"{"kind":"action","status":"open","title":"Log in","#,
                 r#""user":{"done":true,"at":"2026-12-15T10:00:00Z","seq":3},"id":"todo","#,
-                r#""pending":true,"deliveries":0,"unconfirmed":false}"#
+                r#""pending":true}"#
             )
         );
     }
@@ -676,7 +671,7 @@ mod tests {
                         "confirmed",
                         json!({
                             "session": SID, "item": item, "ref": reference,
-                            "input": "hand_back", "deliveries": 0, "seen": "typed",
+                            "input": "hand_back", "seen": "typed",
                         })
                     )]
                 );
@@ -728,30 +723,136 @@ mod tests {
         }
     }
 
+    /// A write of the session to one of its items.
+    fn write(board: &mut Board, item: &str, seq: i64, fields: Value) -> PendingEvents {
+        let write = Write {
+            sid: SID,
+            at: STAMP,
+            seq,
+        };
+        write_fields(board, &write, item, object(fields)).expect("well-formed items")
+    }
+
+    fn reopen(board: &mut Board, item: &str, seq: i64) -> PendingEvents {
+        let fields = json!({"status": "open", "note": "not logged in yet"});
+        write(board, item, seq, fields)
+    }
+
+    /// Hands the item back anew under `seq` and asserts that this types one message, whose mark
+    /// closes the item.
+    fn assert_one_new_tick_types_one_message(board: &mut Board, item: &str, seq: i64) {
+        let given = object(json!({"done": true, "answer": "B"}));
+        let _ = hand_back(board, SID, item, given, STAMP, seq).expect("an item");
+        let anew = hand_back_input(item, seq);
+        let due_of_item = |board: &Board| -> Vec<Input> {
+            let mut due = due(board).expect("well-formed items");
+            due.retain(|input| input.item == item);
+            due
+        };
+        assert_eq!(typed(board, item, NOW), None);
+        assert_eq!(due_of_item(board), [anew.clone()]);
+        send(board, &anew);
+        assert_eq!(due_of_item(board), []);
+        assert!(give_mark(board, seq).changed);
+        assert!(!board.item(item).expect("item").is_open());
+        assert_eq!(due_of_item(board), []);
+    }
+
+    fn assert_asks_anew(board: &Board, item: &str) {
+        let asking = board.item(item).expect("item");
+        assert!(asking.is_open());
+        assert!(asking.user().is_none());
+        assert!(asking.get("resolvedAt").is_none());
+        assert_eq!(asking.held_input(item), Ok(None));
+        assert_eq!(typed(board, item, NOW), None);
+    }
+
     #[test]
-    fn an_action_opened_again_stays_open_and_can_be_marked_done_anew() {
+    fn an_item_reopened_after_its_mark_is_handed_back_by_one_new_tick() {
+        for (item, reference) in [("todo", 3), ("pick", 4)] {
+            let mut board = board();
+            send(&mut board, &hand_back_input(item, reference));
+            assert!(give_mark(&mut board, reference).changed);
+
+            assert!(reopen(&mut board, item, 21).is_empty());
+
+            assert_asks_anew(&board, item);
+            assert!(!give_mark(&mut board, reference).changed);
+            assert_one_new_tick_types_one_message(&mut board, item, 22);
+        }
+    }
+
+    #[test]
+    fn an_item_reopened_before_its_mark_is_handed_back_by_one_new_tick() {
+        for (item, reference) in [("todo", 3), ("pick", 4)] {
+            let mut board = board();
+            send(&mut board, &hand_back_input(item, reference));
+
+            let events = reopen(&mut board, item, 21);
+
+            let names: Vec<_> = events.iter().map(PendingEvent::name).collect();
+            assert_eq!(names, ["confirmed"]);
+            assert_eq!(stored(&board, item)["confirmed"], true);
+            assert_asks_anew(&board, item);
+            let reopened = board.clone();
+            assert_eq!(give_mark(&mut board, reference), Applied::unchanged(()));
+            assert_eq!(board, reopened);
+            assert_one_new_tick_types_one_message(&mut board, item, 22);
+        }
+    }
+
+    #[test]
+    fn a_late_mark_leaves_the_new_tick_of_a_reopened_action_alone() {
         let mut board = board();
         send(&mut board, &hand_back_input("todo", 3));
-        let _ = give_mark(&mut board, 3);
-
-        let mut item = board.item_mut("todo").expect("item");
-        item.set_status("open");
-        item.set("note", "not logged in yet");
-        assert!(!give_mark(&mut board, 3).changed);
-        assert!(board.item("todo").expect("item").is_open());
-        assert_eq!(due(&board).expect("well-formed items"), [pick()]);
-
+        let _ = reopen(&mut board, "todo", 21);
         let given = object(json!({"done": true}));
-        let _ = hand_back(&mut board, SID, "todo", given, STAMP, 10).expect("an item");
-        let anew = hand_back_input("todo", 10);
-        assert_eq!(typed(&board, "todo", NOW), None);
-        assert_eq!(
-            due(&board).expect("well-formed items"),
-            [pick(), anew.clone()]
+        let _ = hand_back(&mut board, SID, "todo", given, STAMP, 22).expect("an item");
+
+        let before = board.clone();
+        assert_eq!(give_mark(&mut board, 3), Applied::unchanged(()));
+        assert_eq!(board, before);
+    }
+
+    #[test]
+    fn an_action_reopened_before_its_hand_back_was_typed_keeps_it() {
+        let mut never_typed = board();
+        let mut failed = board();
+        send(&mut failed, &hand_back_input("todo", 3));
+        let _ = record_failed(&mut failed, SID, &hand_back_input("todo", 3));
+
+        for mut board in [never_typed.clone(), failed] {
+            assert!(reopen(&mut board, "todo", 21).is_empty());
+            assert_eq!(
+                board.item("todo").expect("item").held_input("todo"),
+                Ok(Some(hand_back_input("todo", 3)))
+            );
+        }
+        let _ = reopen(&mut never_typed, "todo", 21);
+        assert!(
+            due(&never_typed)
+                .expect("well-formed items")
+                .contains(&hand_back_input("todo", 3))
         );
-        send(&mut board, &anew);
-        assert!(give_mark(&mut board, 10).changed);
-        assert!(!board.item("todo").expect("item").is_open());
+    }
+
+    #[test]
+    fn a_note_on_an_open_item_confirms_nothing_and_a_write_that_closes_it_does() {
+        let mut board = board();
+        send(&mut board, &pick());
+
+        assert!(write(&mut board, "pick", 21, json!({"note": "on it"})).is_empty());
+        assert_eq!(stored(&board, "pick")["confirmed"], false);
+        assert_eq!(typed(&board, "pick", NOW).as_deref(), Some("sending"));
+
+        let closed = write(&mut board, "pick", 22, json!({"status": "done"}));
+        let names: Vec<_> = closed.iter().map(PendingEvent::name).collect();
+        assert_eq!(names, ["confirmed"]);
+        assert_eq!(stored(&board, "pick")["confirmed"], true);
+        assert_eq!(
+            board.item("pick").expect("item").get("resolvedAt"),
+            Some(&json!(STAMP))
+        );
     }
 
     fn message_of(item: &Value) -> String {
@@ -904,9 +1005,11 @@ mod tests {
             );
             assert_eq!(
                 stored(&board, "pick"),
-                json!({"ref": 4, "count": 0, "watcher": null, "confirmed": false})
+                json!({"ref": 4, "confirmed": false})
             );
             assert!(due(&board).expect("well-formed items").contains(&pick()));
+            send(&mut board, &pick());
+            assert!(!due(&board).expect("well-formed items").contains(&pick()));
         }
     }
 
@@ -932,48 +1035,6 @@ mod tests {
             send_again(&mut board, SID, "pick", NOW + 60.0),
             Err(nothing("pick"))
         );
-    }
-
-    #[test]
-    fn a_watcher_is_given_what_failed_and_never_what_was_sent() {
-        let mut board = board();
-        send(&mut board, &pick());
-        let todo = hand_back_input("todo", 3);
-        send(&mut board, &todo);
-        let _ = record_failed(&mut board, SID, &todo);
-        let sent = stored(&board, "pick");
-
-        let applied =
-            report(&mut board, SID, "w1", NOW + 60.0, REDELIVER_AFTER).expect("well-formed items");
-
-        let handed_back: Vec<_> = applied
-            .value
-            .handed_back
-            .iter()
-            .map(|entry| &entry["id"])
-            .collect();
-        assert_eq!(handed_back, ["todo"]);
-        assert_eq!(stored(&board, "pick"), sent);
-        assert_eq!(
-            stored(&board, "todo"),
-            json!({"ref": 3, "count": 1, "watcher": "w1", "confirmed": false, "at": NOW + 60.0})
-        );
-        assert_eq!(next_redelivery(&board, REDELIVER_AFTER), Ok(None));
-    }
-
-    #[test]
-    fn a_typed_input_raises_no_reminder_but_an_earlier_server_would_raise_one() {
-        let mut board = board();
-        send(&mut board, &pick());
-        let after = Duration::from_secs(120);
-        let unheard = || Duration::MAX;
-
-        let sent = board.delivery(&pick());
-        assert!(!sent.may_be_unseen(after, unheard));
-        assert!(sent.untyped().may_be_unseen(after, unheard));
-        assert_eq!(sent.count(), 0);
-        let _ = record_failed(&mut board, SID, &pick());
-        assert!(!board.delivery(&pick()).may_be_unseen(after, unheard));
     }
 
     #[test]
