@@ -5481,6 +5481,7 @@
             sign ? " " + text : text,
           );
         },
+        time: sinceLabel,
         pullRequestChips: pullRequestChips,
         row: function (options, name, facts) {
           return foldingRow(place, options, name, facts);
@@ -5555,7 +5556,8 @@
               return !note.tone;
             })
             .map(function (note) {
-              return note.text;
+              var since = sinceLabel(note.since);
+              return since ? [note.text + " ", since] : note.text;
             }),
         )
         .filter(function (text) {
@@ -5574,7 +5576,7 @@
           }),
           hints.map(function (text) {
             /* The space parts the texts where the button's name is read. */
-            return [" ", h("span", { class: "hint", text: text })];
+            return [" ", h("span", { class: "hint" }, text)];
           }),
         ),
         head.notes
@@ -5588,13 +5590,18 @@
     function tonedNote(note) {
       return [
         h("span", { class: "hint " + note.tone, text: note.text }),
-        ago(note.since)
-          ? timeLabel(note.since, {
-              class: "since",
-              title: new Date(note.since).toLocaleString(),
-            })
-          : null,
+        sinceLabel(note.since),
       ];
+    }
+
+    /* How long ago `iso` was, with the whole time on hover; null where it is no time. */
+    function sinceLabel(iso) {
+      return ago(iso)
+        ? timeLabel(iso, {
+            class: "since",
+            title: new Date(iso).toLocaleString(),
+          })
+        : null;
     }
 
     /* The user's own folding: the pressed row stays and what is below it moves, so the place is not

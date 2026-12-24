@@ -15,10 +15,12 @@ const {
   groups,
   countTasks,
   taskCountText,
-  phaseMark,
-  taskMark,
+  leftOutText,
+  stepMark,
   prItem,
 } = section;
+
+const view = require(path.join(__dirname, "..", "..", "views", "initiative.js"));
 
 const { folds } = require(path.join(__dirname, "..", "..", "views.js"));
 
@@ -79,7 +81,23 @@ function summary(more = {}) {
 }
 
 const keys = (list) => list.map((row) => row.key);
-const words = (mark) => `${mark.kind}: ${mark.text}`;
+const says = (text, mark) => ({ text, mark });
+const words = (mark) => `${mark.kind} ${mark.sign} ${mark.text}`;
+
+/* What a drawing says, its times as `<time>` and its links as their label and address. */
+const tools = {
+  element: (tag, props, ...children) => [props.text, children],
+  chip: (tone, text, sign) => [tone, sign, text].filter(Boolean).join(" "),
+  time: (iso) => `<${iso}>`,
+  link: (href, label) => `${label} -> ${href}`,
+  pullRequestChips: (prState) => prState,
+  row: (options, name, facts = []) => facts,
+};
+const said = (drawing) => [drawing].flat(Infinity).filter(Boolean);
+const facts = (value, items) =>
+  said(view.draw(rows(plan(value), {}, items)[0], tools));
+const notes = (more, detail = null) =>
+  view.model({ initiative: summary(more), items: [] }, detail, folds({})).notes;
 
 test("a summary of a known shape is accepted, a newer one with more fields too", () => {
   assert.ok(isSummary(summary()));
@@ -101,6 +119,9 @@ test("a summary of an unknown shape is refused", () => {
     summary({ current: "45" }),
     summary({ current: { id: 45 } }),
     summary({ problem: "gone" }),
+    summary({ problem: { reason: "Gone.", readAt: 1 } }),
+    summary({ current: { ...summary().current, says: "working" } }),
+    summary({ current: { ...summary().current, changed: 1 } }),
   ]) {
     assert.ok(!isSummary(value), JSON.stringify(value));
   }
@@ -118,7 +139,11 @@ test("a plan's shape", () => {
     plan(null),
     plan(phase(1)),
     plan(phase("1", "pending", { title: {} })),
-    plan(phase("1", "pending", { blockedBy: [1] })),
+    plan(phase("1", "pending", { says: { text: "done" } })),
+    plan(phase("1", "pending", { leftOut: { entries: 1 } })),
+    plan(phase("1", "pending", { readAt: 1 })),
+    plan(phase("1", "pending", { tasks: [task("1", "pending", { says: 1 })] })),
+    { ...plan(), leftOut: 2 },
     plan(phase("1", "pending", { tasks: {} })),
     plan(phase("1", "pending", { tasks: [{}] })),
   ]) {
@@ -130,10 +155,29 @@ test("the line names the phases done and the phase in progress", () => {
   assert.deepStrictEqual(lineOf(summary()), {
     slug: "slug",
     phases: "40 of 52 phases",
-    current: "Phase 45: The Initiative Section, 5 of 12 tasks",
+    current: {
+      text: "Phase 45: The Initiative Section, 5 of 12 tasks",
+      tone: null,
+      changed: null,
+    },
     more: null,
     problem: null,
   });
+});
+
+test("the line says what the phase in progress says", () => {
+  const current = {
+    ...summary().current,
+    says: says("waits for CI: running", "waiting"),
+    changed: "2026-01-01T10:00:00Z",
+  };
+  assert.deepStrictEqual(lineOf(summary({ current })).current, {
+    text: "Phase 45: The Initiative Section, 5 of 12 tasks, waits for CI: running",
+    tone: null,
+    changed: "2026-01-01T10:00:00Z",
+  });
+  const warned = { ...current, says: says("CI failed", "warn") };
+  assert.strictEqual(lineOf(summary({ current: warned })).current.tone, "warn");
 });
 
 test("the line with a single phase, not split, without a title", () => {
@@ -141,11 +185,21 @@ test("the line with a single phase, not split, without a title", () => {
     summary({
       total: 1,
       counts: { in_progress: 1 },
-      current: { id: "1", title: null, done: 0, total: 0, split: false },
+      current: {
+        id: "1",
+        title: null,
+        done: 0,
+        total: 0,
+        split: false,
+        says: says("in progress, not split into tasks yet", "running"),
+      },
     }),
   );
   assert.strictEqual(line.phases, "0 of 1 phase");
-  assert.strictEqual(line.current, "Phase 1, not split yet");
+  assert.strictEqual(
+    line.current.text,
+    "Phase 1, in progress, not split into tasks yet",
+  );
 });
 
 test("the line with no, one and four phases in progress", () => {
@@ -160,7 +214,11 @@ test("the line with no, one and four phases in progress", () => {
 });
 
 test("the line with a problem, with and without phases", () => {
-  const problem = { reason: "It is gone.", since: "2026-01-01T10:00:00Z" };
+  const problem = {
+    reason: "It is gone.",
+    since: "2026-01-01T10:00:00Z",
+    readAt: "2026-01-01T09:00:00Z",
+  };
   const without = lineOf(
     summary({
       problem,
@@ -186,11 +244,7 @@ test("reverted and dropped count in no total, and only completed is done", () =>
     "odd",
     null,
   ].map((status, index) => task(String(index), status));
-  assert.deepStrictEqual(countTasks(tasks), {
-    split: true,
-    done: 1,
-    total: 4,
-  });
+  assert.deepStrictEqual(countTasks(tasks), { done: 1, total: 4 });
   assert.strictEqual(
     taskCountText(phase("1", "pending", { tasks })),
     "1 of 4 tasks",
@@ -199,9 +253,9 @@ test("reverted and dropped count in no total, and only completed is done", () =>
     taskCountText(phase("1", "pending", { tasks: [task("1", "completed")] })),
     "1 of 1 task",
   );
-  assert.strictEqual(taskCountText(phase("1")), "not split yet");
+  assert.strictEqual(taskCountText(phase("1")), null);
   assert.strictEqual(
-    taskCountText(phase("1", "pending", { problem: "Too large." })),
+    taskCountText(phase("1", "pending", { tasks: [] })),
     null,
   );
 });
@@ -230,57 +284,162 @@ test("completed phases are grouped apart, in file order", () => {
   );
 });
 
-test("every status of a phase and of a task, and unknown ones", () => {
+test("a completed phase that warns stays among the open ones", () => {
+  const done = (id) =>
+    phase(id, "completed", { says: says("done", "done") });
+  const grouped = groups(
+    plan(
+      done("1"),
+      phase("2", "completed", {
+        says: says("marked done, but Task 1 is not", "warn"),
+      }),
+      phase("3"),
+      done("4"),
+    ),
+  );
+  assert.deepStrictEqual(
+    grouped.open.map((p) => p.id),
+    ["2", "3"],
+  );
+  assert.strictEqual(grouped.completedLabel, "2 completed phases");
+});
+
+test("each mark has its sign, and its text is the one given", () => {
   const expected = [
-    ["completed", "done: done"],
-    ["in_progress", "running: in progress"],
-    ["pending", "open: not started"],
-    ["reverted", "other: reverted"],
-    ["dropped", "other: dropped"],
-    ["on_hold_again", "other: on hold again"],
-    [null, "other: no status"],
+    ["done", "done ✓ as given"],
+    ["running", "running ◐ as given"],
+    ["waiting", "waiting ‖ as given"],
+    ["open", "open ○ as given"],
+    ["warn", "warn ! as given"],
+    ["other", "other • as given"],
+    ["a_later_one", "other • as given"],
+    ["toString", "other • as given"],
   ];
-  for (const [status, mark] of expected) {
-    assert.strictEqual(words(phaseMark(phase("1", status), [])), mark);
-    assert.strictEqual(words(taskMark(task("1", status), [])), mark);
+  for (const [mark, drawn] of expected) {
+    const step = phase("1", "pending", { says: says("as given", mark) });
+    assert.strictEqual(words(stepMark(step)), drawn);
+  }
+  const warned = phase("1", "pending", { says: says("CI failed", "warn") });
+  assert.strictEqual(facts(warned)[0], "warn ! CI failed");
+});
+
+test("a step without a sentence shows its status as written", () => {
+  const expected = [
+    ["completed", "other • completed"],
+    ["in_progress", "other • in progress"],
+    ["on_hold_again", "other • on hold again"],
+    [null, "other • no status"],
+  ];
+  for (const [status, drawn] of expected) {
+    assert.strictEqual(words(stepMark(phase("1", status))), drawn);
+    assert.strictEqual(words(stepMark(task("1", status))), drawn);
+  }
+  const waiting = phase("1", "pending", { blockedBy: ["2"] });
+  assert.strictEqual(words(stepMark(waiting)), "other • pending");
+});
+
+test("what was left out is counted", () => {
+  const expected = [
+    [null, null],
+    [{ entries: 0, fields: 0 }, null],
+    [{ entries: 1, fields: 0 }, "1 entry could not be read"],
+    [{ entries: 0, fields: 2 }, "2 fields could not be read"],
+    [{ entries: 2, fields: 1 }, "2 entries and 1 field could not be read"],
+  ];
+  for (const [leftOut, text] of expected) {
+    assert.strictEqual(leftOutText(leftOut), text);
   }
 });
 
-test("every mark has a sign of its own", () => {
-  const phases = [
-    phase("1", "completed"),
-    phase("2", "in_progress"),
-    phase("3", "pending", { blockedBy: ["2"] }),
-    phase("4"),
-    phase("5", "reverted"),
-  ];
-  const signs = phases.map((p) => phaseMark(p, phases).sign);
-  assert.strictEqual(new Set(signs).size, 5);
-  assert.ok(signs.every(Boolean));
+test("a phase row's hints: what was left out, the problem and the times", () => {
+  const unread = phase("1", "in_progress", {
+    says: says("TASKS.json is not valid.", "warn"),
+    problem: "TASKS.json is not valid.",
+    problemSince: "since",
+    readAt: "read",
+    changed: "changed",
+    leftOut: { entries: 2, fields: 1 },
+  });
+  assert.deepStrictEqual(facts(unread), [
+    "warn ! TASKS.json is not valid.",
+    "2 entries and 1 field could not be read",
+    "first seen ",
+    "<since>",
+    "shows the reading of ",
+    "<read>",
+    "files last changed ",
+    "<changed>",
+  ]);
+  const finished = phase("1", "pending", {
+    says: says("not started", "open"),
+    changed: "changed",
+  });
+  assert.deepStrictEqual(facts(finished), ["○ not started"]);
+  assert.deepStrictEqual(
+    facts(phase("1", "pending", { problem: "Too large." })),
+    ["• pending", "Too large."],
+  );
 });
 
-test("waiting for blockers, with each gate", () => {
-  const phases = [
-    phase("38", "completed"),
-    phase("39", "in_progress"),
-    phase("43"),
+test("a commit is linked where there is no pull request", () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const commitUrl = `https://github.com/example-owner/example-repo/commit/${sha}`;
+  const draw = (more) =>
+    rows(plan(phase("1", "pending", { branch: "topic", ...more })), {}, [])[0];
+
+  const pushed = draw({ commitUrl });
+  assert.strictEqual(pushed.branch, "topic");
+  assert.deepStrictEqual(pushed.commit, {
+    label: "example-owner/example-repo@0123456",
+    href: commitUrl,
+  });
+  assert.strictEqual(draw({ commitUrl, prUrl: URL }).commit, null);
+  assert.strictEqual(draw({ commitUrl: "javascript:alert(1)" }).commit, null);
+});
+
+test("a task row shows its type unless it is implementation, and a model it has", () => {
+  const tasks = [
+    task("1"),
+    task("2", "pending", { type: "user", model: null }),
+    task("3", "pending", { type: "verification" }),
   ];
-  const mark = (blockedBy, upstreamGate) =>
-    phaseMark(phase("45", "pending", { blockedBy, upstreamGate }), phases).text;
-  assert.strictEqual(mark(["39", "43"], "none"), "waiting for Phase 39 and 43");
-  assert.strictEqual(
-    mark(["38", "39"], "merged"),
-    "waiting for Phase 39 to be merged",
+  const drawn = rows(plan(phase("1", "in_progress", { tasks })), {}, []);
+  assert.deepStrictEqual(
+    drawn.slice(1).map((row) => [row.type, row.model]),
+    [
+      [null, "sonnet"],
+      ["user", null],
+      ["verification", "sonnet"],
+    ],
   );
-  assert.strictEqual(
-    mark(["39", "43", "99"], "deployed"),
-    "waiting for Phase 39, 43 and 99 to be deployed",
-  );
-  assert.strictEqual(mark(["38"], "deployed"), "not started");
-  assert.strictEqual(
-    taskMark(task("4", "pending", { blockedBy: ["3"] }), [task("3")]).text,
-    "waiting for Task 3",
-  );
+});
+
+test("the notes under the line: the sentence, the times and what was left out", () => {
+  const current = {
+    ...summary().current,
+    says: says("CI failed", "warn"),
+    changed: "changed",
+  };
+  const problem = { reason: "It is gone.", since: "since", readAt: "read" };
+  const detail = { ...plan(), leftOut: { entries: 1, fields: 0 } };
+
+  assert.deepStrictEqual(notes({ current, problem }, detail), [
+    {
+      text: "Phase 45: The Initiative Section, 5 of 12 tasks, CI failed, files last changed",
+      tone: "warn",
+      since: "changed",
+    },
+    { text: "It is gone.", tone: "warn", since: "since" },
+    { text: "shows the reading of", tone: "warn", since: "read" },
+    { text: "1 entry could not be read", tone: "warn" },
+  ]);
+  assert.deepStrictEqual(notes({}), [
+    {
+      text: "Phase 45: The Initiative Section, 5 of 12 tasks",
+      tone: null,
+      since: null,
+    },
+  ]);
 });
 
 test("a pr item belongs to the phase with its address", () => {
@@ -353,9 +512,7 @@ test("a plan of 51 phases, none split", () => {
   assert.strictEqual(closed.length, 12);
   assert.strictEqual(closed[0].key, "phase/41");
   assert.ok(
-    closed
-      .slice(0, 11)
-      .every((row) => row.tasks === "not split yet" && !row.foldable),
+    closed.slice(0, 11).every((row) => row.tasks === null && !row.foldable),
   );
   assert.strictEqual(closed[11].label, "40 completed phases");
   assert.strictEqual(closed[11].open, false);
@@ -389,7 +546,7 @@ test("the first phase in progress is unfolded, its tasks right after it", () => 
   assert.deepStrictEqual(drawn[2], {
     key: "phase/1/task/2",
     kind: "task",
-    mark: { kind: "open", sign: "○", text: "not started" },
+    mark: { kind: "other", sign: "•", text: "pending" },
     id: "2",
     title: "Title 2",
     type: "verification",

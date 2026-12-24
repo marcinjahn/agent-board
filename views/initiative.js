@@ -10,7 +10,12 @@
 })(this, function (Views, InitiativeSection) {
   "use strict";
 
-  var STEP_TONE = { done: "ok", running: "accent", waiting: "warn" };
+  var STEP_TONE = {
+    done: "ok",
+    running: "accent",
+    waiting: "warn",
+    warn: "warn",
+  };
 
   function summary(session) {
     if (!InitiativeSection.isSummary(session.initiative)) return null;
@@ -27,23 +32,42 @@
 
   function model(summary, detail, folds) {
     var line = InitiativeSection.lineOf(summary.initiative);
-    var problem = line.problem && {
-      text: line.problem.reason,
-      tone: "warn",
-      since: line.problem.since,
-    };
+    var plan = planOf(summary, detail);
     return {
       title: line.slug,
       count: line.phases,
       empty: "No phases in the plan",
-      notes: [line.current, line.more, problem].filter(Boolean),
-      rows: InitiativeSection.rows(
-        planOf(summary, detail),
-        folds,
-        summary.items,
-      ).map(function (row) {
+      notes: notesOf(line, plan),
+      rows: InitiativeSection.rows(plan, folds, summary.items).map(function (
+        row,
+      ) {
         return Object.assign({}, row, { rowMark: Views.rowMark(row) });
       }),
+    };
+  }
+
+  function notesOf(line, plan) {
+    var problem = line.problem;
+    var leftOut = plan && InitiativeSection.leftOutText(plan.leftOut);
+    return [
+      line.current && currentNote(line.current),
+      line.more,
+      problem && { text: problem.reason, tone: "warn", since: problem.since },
+      problem &&
+        problem.readAt && {
+          text: "shows the reading of",
+          tone: "warn",
+          since: problem.readAt,
+        },
+      leftOut && { text: leftOut, tone: "warn" },
+    ].filter(Boolean);
+  }
+
+  function currentNote(current) {
+    return {
+      text: current.text + (current.changed ? ", files last changed" : ""),
+      tone: current.tone,
+      since: current.changed,
     };
   }
 
@@ -84,6 +108,17 @@
     return text ? tools.element("span", { class: "hint", text: text }) : null;
   }
 
+  /* A hint that ends in a time. */
+  function timed(text, time, tools) {
+    return time
+      ? tools.element(
+          "span",
+          { class: "hint", text: text + " " },
+          tools.time(time),
+        )
+      : null;
+  }
+
   function phaseFacts(row, tools) {
     return [
       stepChip(row.mark, tools),
@@ -92,9 +127,14 @@
       row.branch
         ? tools.element("span", { class: "ref", text: row.branch })
         : null,
+      row.commit ? reference(row.commit, tools) : null,
+      hint(row.leftOut, tools),
       row.problem
         ? tools.element("span", { class: "hint warn", text: row.problem })
         : null,
+      timed("first seen", row.problemSince, tools),
+      timed("shows the reading of", row.readAt, tools),
+      timed("files last changed", row.changed, tools),
     ];
   }
 
@@ -110,9 +150,17 @@
     return tools.chip(STEP_TONE[mark.kind], mark.text, mark.sign);
   }
 
+  function reference(target, tools) {
+    return tools.element(
+      "span",
+      { class: "ref" },
+      tools.link(target.href, target.label),
+    );
+  }
+
   function pullRequest(pr, tools) {
     return [
-      tools.element("span", { class: "ref" }, tools.link(pr.href, pr.label)),
+      reference(pr, tools),
       pr.prState
         ? tools.pullRequestChips(pr.prState, pr.checks, pr.finished)
         : null,

@@ -1,6 +1,9 @@
 /* The page's rules for the initiative section: what its one line says, how the phases of a plan are
-   grouped and counted, how a phase or a task is marked, which pull request item belongs to a phase,
-   and the flat list of rows below the line.
+   grouped and counted, which sign a phase or a task carries, which pull request item belongs to a
+   phase, and the flat list of rows below the line.
+
+   What a phase or a task is doing is the server's to say, in its `says`: the page draws that
+   sentence and derives none of its own.
 
    A summary is the `initiative` field of a session, a plan the reply of
    `GET /api/sessions/<sid>/initiative`. Their texts come from files, so everything returned here is
@@ -19,12 +22,14 @@
     running: "◐",
     waiting: "‖",
     open: "○",
+    warn: "!",
     other: "•",
   };
-  var GATES = { merged: " to be merged", deployed: " to be deployed" };
   var UNCOUNTED = ["reverted", "dropped"];
   var PULL_URL =
     /^https?:\/\/github\.com\/([^\/?#]+\/[^\/?#]+)\/pull\/(\d+)\/?$/;
+  var COMMIT_URL =
+    /^https:\/\/github\.com\/([^\/?#]+\/[^\/?#]+)\/commit\/([0-9a-f]{40})$/;
 
   function isRecord(value) {
     return !!value && typeof value === "object" && !Array.isArray(value);
@@ -49,7 +54,24 @@
   function isProblem(value) {
     return (
       isAbsent(value) ||
-      (isRecord(value) && isText(value.reason) && isOptionalText(value.since))
+      (isRecord(value) &&
+        isText(value.reason) &&
+        isOptionalText(value.since) &&
+        isOptionalText(value.readAt))
+    );
+  }
+
+  function isSays(value) {
+    return (
+      isAbsent(value) ||
+      (isRecord(value) && isText(value.text) && isText(value.mark))
+    );
+  }
+
+  function isLeftOut(value) {
+    return (
+      isAbsent(value) ||
+      (isRecord(value) && isCount(value.entries) && isCount(value.fields))
     );
   }
 
@@ -61,7 +83,9 @@
         isOptionalText(value.title) &&
         isCount(value.done) &&
         isCount(value.total) &&
-        typeof value.split === "boolean")
+        typeof value.split === "boolean" &&
+        isOptionalText(value.changed) &&
+        isSays(value.says))
     );
   }
 
@@ -89,8 +113,7 @@
       isText(value.id) &&
       isOptionalText(value.title) &&
       isOptionalText(value.status) &&
-      (isAbsent(value.blockedBy) ||
-        (Array.isArray(value.blockedBy) && value.blockedBy.every(isText)))
+      isSays(value.says)
     );
   }
 
@@ -106,9 +129,16 @@
   function isPhase(value) {
     return (
       isStep(value) &&
-      [value.upstreamGate, value.branch, value.prUrl, value.problem].every(
-        isOptionalText,
-      ) &&
+      [
+        value.branch,
+        value.prUrl,
+        value.commitUrl,
+        value.problem,
+        value.problemSince,
+        value.readAt,
+        value.changed,
+      ].every(isOptionalText) &&
+      isLeftOut(value.leftOut) &&
       (isAbsent(value.tasks) ||
         (Array.isArray(value.tasks) && value.tasks.every(isTask)))
     );
@@ -120,31 +150,24 @@
       isText(value.slug) &&
       isText(value.stamp) &&
       isProblem(value.problem) &&
+      isLeftOut(value.leftOut) &&
       Array.isArray(value.phases) &&
       value.phases.every(isPhase)
     );
   }
 
-  function counted(number, one) {
-    return number + " " + one + (number === 1 ? "" : "s");
+  function counted(number, one, many) {
+    return number + " " + (number === 1 ? one : many || one + "s");
   }
 
   function progress(done, total, one) {
     return done + " of " + counted(total, one);
   }
 
-  function countText(count) {
-    return count.split
-      ? progress(count.done, count.total, "task")
-      : "not split yet";
-  }
-
   /* The server's rule of counting: what was reverted or dropped is not part of the total, and only
      what is completed is done. */
   function countTasks(tasks) {
-    if (!Array.isArray(tasks)) return { split: false, done: 0, total: 0 };
     return {
-      split: true,
       done: tasks.filter(isCompleted).length,
       total: tasks.filter(function (task) {
         return UNCOUNTED.indexOf(task.status) < 0;
@@ -152,15 +175,48 @@
     };
   }
 
-  /* Null where the phase's tasks could not be read, which is not the same as not split. */
+  /* Null for a phase without tasks: its sentence says why it has none. */
   function taskCountText(phase) {
-    if (isAbsent(phase.tasks) && phase.problem) return null;
-    return countText(countTasks(phase.tasks));
+    if (!phase.tasks || !phase.tasks.length) return null;
+    var count = countTasks(phase.tasks);
+    return progress(count.done, count.total, "task");
+  }
+
+  /* "2 entries and 1 field could not be read", or null where nothing was left out. */
+  function leftOutText(leftOut) {
+    if (!leftOut) return null;
+    var parts = [
+      leftOut.entries ? counted(leftOut.entries, "entry", "entries") : null,
+      leftOut.fields ? counted(leftOut.fields, "field") : null,
+    ].filter(Boolean);
+    return parts.length ? parts.join(" and ") + " could not be read" : null;
+  }
+
+  /* The phase in progress as the line names it: `text`, the `tone` of a sentence that warns, and
+     when its files last `changed`. */
+  function currentOf(current) {
+    var says = current.says || null;
+    var parts = [
+      "Phase " + current.id + (current.title ? ": " + current.title : ""),
+      current.split && current.total
+        ? progress(current.done, current.total, "task")
+        : null,
+      says && says.text,
+    ];
+    return {
+      text: parts.filter(Boolean).join(", "),
+      tone: says && says.mark === "warn" ? "warn" : null,
+      changed: current.changed || null,
+    };
   }
 
   function lineOf(summary) {
     var problem = summary.problem
-      ? { reason: summary.problem.reason, since: summary.problem.since || null }
+      ? {
+          reason: summary.problem.reason,
+          since: summary.problem.since || null,
+          readAt: summary.problem.readAt || null,
+        }
       : null;
     var empty =
       summary.total === 0 &&
@@ -180,14 +236,8 @@
       summary.total,
       "phase",
     );
-    var current = summary.current;
-    if (!current) return line;
-    line.current =
-      "Phase " +
-      current.id +
-      (current.title ? ": " + current.title : "") +
-      ", " +
-      countText(current);
+    if (!summary.current) return line;
+    line.current = currentOf(summary.current);
     if (summary.currentCount > 1)
       line.more = "and " + (summary.currentCount - 1) + " more in progress";
     return line;
@@ -197,78 +247,37 @@
     return step.status === "completed";
   }
 
+  /* A completed phase that warns is not put away with the finished ones. */
+  function isFinished(phase) {
+    return isCompleted(phase) && !(phase.says && phase.says.mark === "warn");
+  }
+
   function groups(plan) {
-    var completed = plan.phases.filter(isCompleted);
+    var completed = plan.phases.filter(isFinished);
     return {
       open: plan.phases.filter(function (phase) {
-        return !isCompleted(phase);
+        return !isFinished(phase);
       }),
       completed: completed,
       completedLabel: counted(completed.length, "completed phase"),
     };
   }
 
-  /* The ids that every entry carrying them has completed. An id no entry has is not among them. */
-  function completedIds(steps) {
-    var completed = new Map();
-    steps.forEach(function (step) {
-      completed.set(
-        step.id,
-        completed.get(step.id) !== false && isCompleted(step),
-      );
-    });
-    return new Set(
-      Array.from(completed.keys()).filter(function (id) {
-        return completed.get(id);
-      }),
-    );
-  }
-
-  function listed(ids) {
-    if (ids.length < 2) return ids.join("");
-    return ids.slice(0, -1).join(", ") + " and " + ids[ids.length - 1];
-  }
-
   function mark(kind, words) {
     return { kind: kind, sign: SIGNS[kind], text: words };
   }
 
-  function stepMark(step, done, noun, gate) {
-    if (isCompleted(step)) return mark("done", "done");
-    if (step.status === "in_progress") return mark("running", "in progress");
-    if (step.status !== "pending") {
+  /* The mark of a phase or a task. Without a sentence, as from an earlier server, its status is
+     shown as written. */
+  function stepMark(step) {
+    var says = step.says;
+    if (!says)
       return mark(
         "other",
         step.status ? step.status.replace(/_/g, " ") : "no status",
       );
-    }
-    var waitedFor = Array.from(new Set(step.blockedBy || [])).filter(
-      function (id) {
-        return !done.has(id);
-      },
-    );
-    if (!waitedFor.length) return mark("open", "not started");
-    return mark(
-      "waiting",
-      "waiting for " + noun + " " + listed(waitedFor) + gate,
-    );
-  }
-
-  function markOfPhase(phase, done) {
-    return stepMark(phase, done, "Phase", GATES[phase.upstreamGate] || "");
-  }
-
-  function markOfTask(task, done) {
-    return stepMark(task, done, "Task", "");
-  }
-
-  /* `phases` are all of the plan, `tasks` all of the task's phase: the blockers are among them. */
-  function phaseMark(phase, phases) {
-    return markOfPhase(phase, completedIds(phases));
-  }
-
-  function taskMark(task, tasks) {
-    return markOfTask(task, completedIds(tasks));
+    var known = Object.prototype.hasOwnProperty.call(SIGNS, says.mark);
+    return mark(known ? says.mark : "other", says.text);
   }
 
   function address(url) {
@@ -309,6 +318,13 @@
     };
   }
 
+  function commitLink(url) {
+    var parts = url ? COMMIT_URL.exec(url) : null;
+    return parts
+      ? { label: parts[1] + "@" + parts[2].slice(0, 7), href: url }
+      : null;
+  }
+
   function escaped(id) {
     return id.replace(/%/g, "%25").replace(/\//g, "%2F").replace(/#/g, "%23");
   }
@@ -326,15 +342,14 @@
 
   function taskRows(phaseKey, tasks) {
     var keyPart = keyParts();
-    var done = completedIds(tasks);
     return tasks.map(function (task) {
       return {
         key: phaseKey + "/task/" + keyPart(task.id),
         kind: "task",
-        mark: markOfTask(task, done),
+        mark: stepMark(task),
         id: task.id,
         title: task.title || "",
-        type: task.type === "verification" ? task.type : null,
+        type: task.type !== "implementation" ? task.type || null : null,
         model: task.model || null,
         outcome: task.outcome ? task.outcome.replace(/_/g, " ") : null,
         decision: task.decision || null,
@@ -356,7 +371,6 @@
         return [phase, "phase/" + keyPart(phase.id)];
       }),
     );
-    var done = completedIds(plan.phases);
     var first = plan.phases.find(function (phase) {
       return phase.status === "in_progress";
     });
@@ -374,13 +388,19 @@
         foldable: foldable,
         open: open,
         defaultOpen: defaultOpen,
-        mark: markOfPhase(phase, done),
+        mark: stepMark(phase),
         label: "Phase " + phase.id,
         title: phase.title || "",
         tasks: taskCountText(phase),
         pr: pr,
         branch: pr ? null : phase.branch || null,
-        problem: phase.problem || null,
+        commit: pr ? null : commitLink(phase.commitUrl),
+        leftOut: leftOutText(phase.leftOut),
+        /* The sentence of a phase whose file cannot be read is the problem itself. */
+        problem: phase.says ? null : phase.problem || null,
+        problemSince: phase.problemSince || null,
+        readAt: phase.readAt || null,
+        changed: phase.status === "in_progress" ? phase.changed || null : null,
       };
       return open ? [row].concat(taskRows(key, tasks)) : [row];
     }
@@ -407,8 +427,8 @@
     groups: groups,
     countTasks: countTasks,
     taskCountText: taskCountText,
-    phaseMark: phaseMark,
-    taskMark: taskMark,
+    leftOutText: leftOutText,
+    stepMark: stepMark,
     prItem: prItem,
     rows: rows,
   };

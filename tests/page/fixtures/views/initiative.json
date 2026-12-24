@@ -18,13 +18,19 @@
         "id": "2",
         "title": "The Second Step",
         "done": 1,
-        "total": 3,
-        "split": true
+        "total": 4,
+        "split": true,
+        "changed": "2026-01-01T09:30:00Z",
+        "says": {
+          "text": "working: Check It",
+          "mark": "running"
+        }
       },
       "currentCount": 2,
       "problem": {
         "reason": "The planning files could not be read.",
-        "since": "2026-01-01T10:00:00Z"
+        "since": "2026-01-01T10:00:00Z",
+        "readAt": "2026-01-01T09:45:00Z"
       }
     },
     "items": [
@@ -60,10 +66,20 @@
             "status": "completed",
             "blockedBy": [],
             "outcome": null,
-            "decision": null
+            "decision": null,
+            "says": {
+              "text": "done",
+              "mark": "done"
+            }
           }
         ],
-        "problem": null
+        "problem": null,
+        "commitUrl": null,
+        "leftOut": null,
+        "says": {
+          "text": "done",
+          "mark": "done"
+        }
       },
       {
         "id": "2",
@@ -82,7 +98,11 @@
             "status": "completed",
             "blockedBy": [],
             "outcome": null,
-            "decision": null
+            "decision": null,
+            "says": {
+              "text": "done",
+              "mark": "done"
+            }
           },
           {
             "id": "2",
@@ -92,7 +112,11 @@
             "status": "in_progress",
             "blockedBy": [],
             "outcome": "issues_found",
-            "decision": "approved"
+            "decision": "approved",
+            "says": {
+              "text": "in progress",
+              "mark": "running"
+            }
           },
           {
             "id": "3",
@@ -104,10 +128,40 @@
               "2"
             ],
             "outcome": null,
-            "decision": null
+            "decision": null,
+            "says": {
+              "text": "waiting for Task 2",
+              "mark": "waiting"
+            }
+          },
+          {
+            "id": "4",
+            "title": "Install It",
+            "type": "user",
+            "model": null,
+            "status": "pending",
+            "blockedBy": [
+              "3"
+            ],
+            "outcome": null,
+            "decision": null,
+            "says": {
+              "text": "waiting for Task 3",
+              "mark": "waiting"
+            }
           }
         ],
-        "problem": null
+        "problem": null,
+        "commitUrl": null,
+        "leftOut": {
+          "entries": 2,
+          "fields": 1
+        },
+        "changed": "2026-01-01T09:30:00Z",
+        "says": {
+          "text": "working: Check It",
+          "mark": "running"
+        }
       },
       {
         "id": "3",
@@ -118,7 +172,13 @@
         "branch": "third-step",
         "prUrl": null,
         "tasks": null,
-        "problem": null
+        "problem": null,
+        "commitUrl": "https://github.com/example-org/example-repo/commit/0123456789abcdef0123456789abcdef01234567",
+        "leftOut": null,
+        "says": {
+          "text": "in progress, not split into tasks yet",
+          "mark": "running"
+        }
       },
       {
         "id": "4",
@@ -132,7 +192,13 @@
         "branch": null,
         "prUrl": null,
         "tasks": null,
-        "problem": null
+        "problem": null,
+        "commitUrl": null,
+        "leftOut": null,
+        "says": {
+          "text": "waiting for Phase 2 and 3 to be merged",
+          "mark": "waiting"
+        }
       },
       {
         "id": "5",
@@ -143,9 +209,22 @@
         "branch": null,
         "prUrl": null,
         "tasks": null,
-        "problem": "TASKS.json is not valid."
+        "problem": "TASKS.json is not valid.",
+        "commitUrl": null,
+        "leftOut": null,
+        "says": {
+          "text": "TASKS.json is not valid.",
+          "mark": "warn"
+        },
+        "problemSince": "2026-01-01T10:00:00Z",
+        "readAt": "2026-01-01T09:45:00Z"
       }
-    ]
+    ],
+    "changed": "2026-01-01T09:00:00Z",
+    "leftOut": {
+      "entries": 1,
+      "fields": 0
+    }
   },
   "smallest": {
     "id": "smallest-session",
