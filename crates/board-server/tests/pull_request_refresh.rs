@@ -1,4 +1,5 @@
-//! The state and checks of open pull requests, as a stand-in `gh` tells them.
+//! The state and checks of open pull requests and of what plans name, as a stand-in `gh` tells
+//! them.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -76,22 +77,69 @@ fn open_with_checks(conclusion: &str) -> Value {
     json!({"state": "OPEN", "statusCheckRollup": [{"conclusion": conclusion}]})
 }
 
+/// The address of a commit that a [`Gh`] knows by `number`, which no pull request of the same test
+/// may have.
+fn commit_url(number: u32) -> String {
+    format!("https://github.com/example-owner/example-repo/commit/{number:040}")
+}
+
+fn phase_of_commit(number: u32) -> Value {
+    json!({"id": number, "status": "in_progress", "commitUrl": commit_url(number)})
+}
+
+fn phase_of_pull_request(number: u32) -> Value {
+    json!({"id": number, "status": "completed", "prUrl": url(number)})
+}
+
+/// A phase that is told by the checks of its pull request, since it names no commit.
+fn open_phase_of_pull_request(number: u32) -> Value {
+    json!({"id": number, "status": "in_progress", "prUrl": url(number)})
+}
+
+fn merged_with_checks(conclusion: &str) -> Value {
+    json!({"state": "MERGED", "statusCheckRollup": [{"conclusion": conclusion}]})
+}
+
+fn commit_with_checks(state: &str) -> Value {
+    json!({"data": {"repository": {"object": {"statusCheckRollup": {"state": state}}}}})
+}
+
+fn commit_without_checks() -> Value {
+    json!({"data": {"repository": {"object": {"statusCheckRollup": null}}}})
+}
+
 /// A `gh` whose answers a test can change at any time, and which keeps the address and the
-/// process of each of its calls.
+/// process of each of its calls. It knows a pull request by its number, and a commit by its hash
+/// without the leading zeros.
 struct Gh {
     directory: TempDir,
 }
 
 impl Gh {
-    /// One that fails for every pull request.
+    /// One that fails for every address.
     fn new() -> Self {
         let directory = tempfile::tempdir().expect("a directory for gh");
         fs::create_dir(directory.path().join("answers")).expect("a directory for the answers");
         let gh = Self { directory };
         let program = gh.program();
         let script = format!(
-            "#!/bin/sh\ncd '{}' || exit 1\nprintf '%s %s\\n' \"${{3##*/}}\" \"$$\" >>calls\n\
-             [ -e \"answers/${{3##*/}}\" ] || exit 1\n. \"./answers/${{3##*/}}\"\n",
+            r#"#!/bin/sh
+cd '{}' || exit 1
+case "$1 $2" in
+  'pr view') about="${{3##*/}}" ;;
+  'api graphql')
+    for about in "$@"; do
+      case "$about" in oid=*) break ;; esac
+    done
+    about="${{about#oid=}}"
+    while [ "${{about#0}}" != "$about" ]; do about="${{about#0}}"; done
+    ;;
+  *) exit 1 ;;
+esac
+printf '%s %s\n' "$about" "$$" >>calls
+[ -e "answers/$about" ] || exit 1
+. "./answers/$about"
+"#,
             gh.directory.path().display()
         );
         fs::write(&program, script).expect("the stand-in");
@@ -103,7 +151,7 @@ impl Gh {
         self.directory.path().join("gh")
     }
 
-    /// Makes calls about pull request `number` run `script` from now on.
+    /// Makes calls about `number` run `script` from now on.
     fn runs(&self, number: u32, script: &str) {
         let part = self.directory.path().join("answer.part");
         fs::write(&part, script).expect("an answer");
@@ -141,7 +189,7 @@ impl Gh {
         self.runs(number, "exec sleep 600");
     }
 
-    /// The pull request and the process of every call.
+    /// The number and the process of every call.
     fn calls(&self) -> Vec<(u32, u32)> {
         fs::read_to_string(self.directory.path().join("calls"))
             .unwrap_or_default()
@@ -224,6 +272,27 @@ impl Desk {
         let lifeline = File::create(lifelines.join(sid)).expect("lifeline");
         lifeline.try_lock().expect("nothing else locks it");
         self.lifelines.push(lifeline);
+    }
+
+    /// Has the session name an initiative with `phases`.
+    async fn name_plan(&self, sid: &str, phases: &Value) {
+        let directory = self.board.path(&format!("initiatives/{sid}"));
+        fs::create_dir_all(&directory).expect("an initiative directory");
+        fs::write(
+            directory.join("PHASES.json"),
+            json!({"phases": phases}).to_string(),
+        )
+        .expect("the phases");
+        let path = format!("/api/sessions/{sid}/initiative");
+        let reply = self.board.post(&path, &json!({"directory": directory})).await;
+        assert_eq!(reply.status, StatusCode::OK);
+    }
+
+    /// Waits for `gh` to have been called `times`, and a while longer for a call too many.
+    async fn until_calls_are(&self, times: usize) {
+        until(|| self.gh.calls().len() >= times, "gh to be called").await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(self.gh.calls().len(), times);
     }
 
     fn start(&self) -> JoinHandle<()> {
@@ -583,4 +652,176 @@ async fn a_pull_request_that_cannot_be_read_is_logged_when_that_starts() {
     desk.gh.rounds_pass(977).await;
     assert_eq!(logged_failures(), [failure.as_str(), failure.as_str()]);
     assert!(!logged().contains(LEAK));
+}
+
+#[tokio::test]
+async fn what_a_plan_names_is_read_until_the_answer_is_final() {
+    let desk = Desk::with_items(SHORT_PAUSE, &json!({}));
+    desk.name_plan(
+        "s",
+        &json!([
+            phase_of_pull_request(1),
+            phase_of_pull_request(2),
+            phase_of_pull_request(3),
+            phase_of_pull_request(4),
+            open_phase_of_pull_request(5),
+            open_phase_of_pull_request(6),
+            open_phase_of_pull_request(7),
+            phase_of_commit(501),
+            phase_of_commit(502),
+            phase_of_commit(503),
+            phase_of_commit(504),
+            phase_of_commit(505),
+        ]),
+    )
+    .await;
+    desk.gh.answers(1, &json!({"state": "MERGED"}));
+    desk.gh.answers(2, &json!({"state": "CLOSED"}));
+    desk.gh.answers(3, &json!({"state": "OPEN"}));
+    desk.gh.answers(4, &merged_with_checks(""));
+    desk.gh.answers(5, &merged_with_checks(""));
+    desk.gh.answers(6, &merged_with_checks("SUCCESS"));
+    desk.gh.answers(7, &json!({"state": "MERGED"}));
+    desk.gh.answers(501, &commit_with_checks("SUCCESS"));
+    desk.gh.answers(502, &commit_with_checks("FAILURE"));
+    desk.gh.answers(503, &commit_with_checks("PENDING"));
+    desk.gh.answers(504, &commit_without_checks());
+    desk.gh.fails(505);
+    let _server = desk.start();
+
+    for asked_again in [3, 5, 502, 503, 504, 505] {
+        desk.gh.until_called(asked_again, SEVERAL).await;
+    }
+
+    for is_final in [1, 2, 4, 6, 7, 501] {
+        assert_eq!(desk.gh.calls_about(is_final), 1, "{is_final}");
+    }
+}
+
+#[tokio::test]
+async fn failed_checks_are_asked_about_until_a_new_run_has_passed() {
+    let desk = Desk::with_items(SHORT_PAUSE, &json!({}));
+    desk.name_plan(
+        "s",
+        &json!([
+            phase_of_commit(501),
+            open_phase_of_pull_request(5),
+            phase_of_commit(502),
+        ]),
+    )
+    .await;
+    desk.gh.answers(501, &commit_with_checks("FAILURE"));
+    desk.gh.answers(5, &merged_with_checks("FAILURE"));
+    desk.gh.answers(502, &commit_with_checks("PENDING"));
+    let _server = desk.start();
+    for failed in [501, 5] {
+        desk.gh.until_called(failed, SEVERAL).await;
+    }
+
+    desk.gh.answers(501, &commit_with_checks("SUCCESS"));
+    desk.gh.answers(5, &merged_with_checks("SUCCESS"));
+    desk.gh.rounds_pass(502).await;
+
+    let calls = [501, 5].map(|number| desk.gh.calls_about(number));
+    desk.gh.rounds_pass(502).await;
+    assert_eq!([501, 5].map(|number| desk.gh.calls_about(number)), calls);
+}
+
+#[tokio::test]
+async fn one_reading_serves_an_item_and_a_plan() {
+    let desk = Desk::with_items(SHORT_PAUSE, &json!({"pr": pull_request(42)}));
+    desk.name_plan("s", &json!([phase_of_pull_request(42), phase_of_commit(501)]))
+        .await;
+    desk.gh.answers(42, &json!({"state": "MERGED"}));
+    desk.gh.answers(501, &commit_with_checks("PENDING"));
+    let _server = desk.start();
+
+    desk.until_item("pr", "status", &json!("done")).await;
+    desk.gh.rounds_pass(501).await;
+
+    assert_eq!(desk.gh.calls_about(42), 1);
+}
+
+#[tokio::test]
+async fn at_most_thirty_addresses_of_plans_are_read_in_a_round_and_each_has_its_turn() {
+    let desk = Desk::with_items(ENDLESS_PAUSE, &json!({"pr": pull_request(1)}));
+    let phases: Vec<Value> = (501..=535).map(phase_of_commit).collect();
+    desk.name_plan("s", &phases.into()).await;
+    desk.gh.answers(1, &json!({"state": "OPEN"}));
+    desk.gh.answers(42, &json!({"state": "OPEN"}));
+    for number in 501..=535 {
+        desk.gh.answers(number, &commit_with_checks("PENDING"));
+    }
+    let _server = desk.start();
+
+    desk.until_calls_are(1 + 30).await;
+    for number in 501..=535 {
+        let expected = usize::from(number <= 530);
+        assert_eq!(desk.gh.calls_about(number), expected, "{number}");
+    }
+
+    let event = json!({
+        "name": "work",
+        "event": "PostToolUse",
+        "at": "2025-12-15T07:00:00.000Z",
+        "tool": "Bash",
+        "pullRequest": {"url": url(42), "repo": "example-owner/example-repo", "number": 42},
+    });
+    let reply = desk.board.post("/api/sessions/s/events", &event).await;
+    assert_eq!(reply.status, StatusCode::OK);
+
+    desk.until_calls_are(1 + 30 + 2 + 30).await;
+    for number in 501..=535 {
+        let expected = if number <= 525 { 2 } else { 1 };
+        assert_eq!(desk.gh.calls_about(number), expected, "{number}");
+    }
+    assert_eq!(desk.gh.calls_about(1), 2);
+    assert_eq!(desk.gh.calls_about(42), 1);
+}
+
+#[tokio::test]
+async fn a_missing_gh_is_logged_once_for_an_address_of_a_plan_and_asked_when_it_is_there() {
+    capture_logs();
+    let desk = Desk::with_items(SHORT_PAUSE, &json!({}));
+    desk.name_plan("s", &json!([phase_of_commit(978)])).await;
+    desk.gh.answers(978, &commit_with_checks("SUCCESS"));
+    let away = desk.gh.program().with_extension("away");
+    fs::rename(desk.gh.program(), &away).expect("the stand-in away");
+    let failure = format!(
+        "cannot read {} from GitHub: gh could not be started: entity not found",
+        commit_url(978)
+    );
+    let logged_failures = || {
+        logged()
+            .lines()
+            .filter(|line| line.contains(&commit_url(978)))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let _server = desk.start();
+
+    until(|| !logged_failures().is_empty(), "the failure").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(logged_failures(), [failure]);
+    assert_eq!(desk.gh.calls().len(), 0);
+
+    fs::rename(away, desk.gh.program()).expect("the stand-in back");
+    desk.until_calls_are(1).await;
+}
+
+#[tokio::test]
+async fn the_plan_of_a_session_that_is_not_live_is_not_read_for() {
+    let desk = Desk::with_items(SHORT_PAUSE, &json!({}));
+    desk.name_plan("s", &json!([phase_of_commit(501)])).await;
+    desk.board.write_board("ended", &hooked(&json!({})));
+    desk.name_plan("ended", &json!([phase_of_commit(502), phase_of_pull_request(2)]))
+        .await;
+    desk.gh.answers(501, &commit_with_checks("PENDING"));
+    let _server = desk.start();
+
+    desk.gh.rounds_pass(501).await;
+
+    let calls = desk.gh.calls();
+    assert!(calls.len() >= SEVERAL);
+    assert_eq!(desk.gh.calls_about(502) + desk.gh.calls_about(2), 0);
 }

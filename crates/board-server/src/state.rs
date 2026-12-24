@@ -30,6 +30,7 @@ use crate::initiative_readings::InitiativeReadings;
 use crate::moves::Moves;
 use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
+use crate::plan_answers::PlanAnswers;
 use crate::prompt_turns::PromptTurns;
 use crate::routes::Id;
 use crate::start::StartTimings;
@@ -44,6 +45,7 @@ pub(crate) struct AppState {
     pub name_check: NameCheck,
     pub titles: Titles,
     pub initiatives: InitiativeReadings,
+    pub plan_answers: PlanAnswers,
     /// The `session-board` that starts sessions; `None` when this server was not told where it
     /// is, and then it cannot start them.
     pub launcher: Option<PathBuf>,
@@ -93,6 +95,7 @@ impl AppState {
             name_check: NameCheck::new(name_check),
             titles: Titles::default(),
             initiatives: InitiativeReadings::default(),
+            plan_answers: PlanAnswers::default(),
             page_connections: AtomicU64::new(0),
             launcher: None,
             start_timings: StartTimings::default(),

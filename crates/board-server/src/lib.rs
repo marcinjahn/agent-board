@@ -14,6 +14,7 @@ mod initiative_readings;
 mod moves;
 mod name_check;
 mod pipeline;
+mod plan_answers;
 mod prompt_turns;
 mod pull_request_refresh;
 mod python;
@@ -184,11 +185,12 @@ impl App {
     }
 
     /// Starts what the server does on its own, apart from answering requests: keeping the titles
-    /// that Claude Code gives the sessions, keeping the state and checks of open pull requests,
-    /// keeping the images directory within its limits, typing the input that is due into its
-    /// sessions, and checking that the local name is answered with the board's addresses, when the
-    /// machine has a local name. They run on the current Tokio runtime until the shutdown handle is
-    /// cancelled, and the handle returned finishes once all of them have.
+    /// that Claude Code gives the sessions, keeping the state and checks of open pull requests
+    /// and of what the plans of initiatives name, keeping the images directory within its limits,
+    /// typing the input that is due into its sessions, and checking that the local name is answered
+    /// with the board's addresses, when the machine has a local name. They run on the current Tokio
+    /// runtime until the shutdown handle is cancelled, and the handle returned finishes once all of
+    /// them have.
     #[must_use]
     pub fn spawn_background(&self) -> Option<JoinHandle<()>> {
         let mut tasks = JoinSet::new();

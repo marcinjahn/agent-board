@@ -113,6 +113,8 @@ fn set<T>(answers: &mut HashMap<String, T>, key: String, answer: Option<T>) {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GithubAddresses {
     pub pull_requests: Vec<PullRequest>,
+    /// Those of `pull_requests` whose checks the plan tells too, and not only their state.
+    pub checked_pull_requests: Vec<PullRequest>,
     pub commits: Vec<CommitAddress>,
 }
 
@@ -211,14 +213,24 @@ impl Plan {
     pub fn github_addresses(&self) -> GithubAddresses {
         let mut addresses = GithubAddresses::default();
         for phase in &self.phases {
-            if !is_left_out(phase.status())
-                && let Some(url) = &phase.fields.pr_url
-                && let Some(address) = PullRequest::from_url(url)
-                && !addresses.pull_requests.contains(&address)
-            {
-                addresses.pull_requests.push(address);
+            if is_left_out(phase.status()) {
+                continue;
             }
-            if phase.status() != Some(COMPLETED)
+            let is_open = phase.status() != Some(COMPLETED);
+            if let Some(url) = &phase.fields.pr_url
+                && let Some(address) = PullRequest::from_url(url)
+            {
+                if is_open
+                    && phase.fields.commit_url.is_none()
+                    && !addresses.checked_pull_requests.contains(&address)
+                {
+                    addresses.checked_pull_requests.push(address.clone());
+                }
+                if !addresses.pull_requests.contains(&address) {
+                    addresses.pull_requests.push(address);
+                }
+            }
+            if is_open
                 && let Some(address) = &phase.fields.commit_url
                 && !addresses.commits.contains(address)
             {

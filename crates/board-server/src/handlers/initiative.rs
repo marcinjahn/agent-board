@@ -80,7 +80,7 @@ pub(super) fn named_directories(locked: &mut Locked<'_>) -> Result<BTreeSet<Stri
 
 /// The directory the session names. A stored path that is not absolute was not named here, and
 /// would be looked for in the server's own directory.
-fn named_directory(board: &Board) -> Option<&str> {
+pub(crate) fn named_directory(board: &Board) -> Option<&str> {
     board
         .initiative_dir()
         .filter(|directory| Path::new(directory).is_absolute())

@@ -842,8 +842,10 @@ mod github {
             {"id": 2, "status": "pending", "prUrl": "https://github.com/Made-Up/walks/pull/4/files"},
             {"id": 3, "status": "in_progress", "commitUrl": COMMIT},
             {"id": 4, "status": "pending", "commitUrl": COMMIT},
-            {"id": 5, "status": "dropped", "prUrl": "https://github.com/made-up/walks/pull/5"},
-            {"id": 6, "status": "reverted", "prUrl": "https://github.com/made-up/walks/pull/6"},
+            {"id": 5, "status": "dropped", "prUrl": "https://github.com/made-up/walks/pull/5",
+             "commitUrl": other_commit},
+            {"id": 6, "status": "reverted", "prUrl": "https://github.com/made-up/walks/pull/6",
+             "commitUrl": other_commit},
             {"id": 7, "prUrl": "https://github.com/made-up/walks/pull/7"},
             {"id": 8, "status": "pending", "prUrl": "https://example.org/pull/8"},
         ]))
@@ -855,6 +857,24 @@ mod github {
         );
         let commits: Vec<_> = addresses.commits.iter().map(CommitAddress::url).collect();
         assert_eq!(commits, [COMMIT]);
+    }
+
+    #[test]
+    fn the_checks_of_a_pull_request_are_needed_for_an_open_phase_without_a_commit() {
+        let url = |number: u32| format!("https://github.com/made-up/walks/pull/{number}");
+        let addresses = plan_of(&json!([
+            {"id": 1, "status": "completed", "prUrl": url(1)},
+            {"id": 2, "status": "in_progress", "prUrl": url(2), "commitUrl": COMMIT},
+            {"id": 3, "status": "in_progress", "prUrl": url(3)},
+            {"id": 4, "status": "pending", "prUrl": url(3)},
+            {"id": 5, "status": "dropped", "prUrl": url(5)},
+            {"id": 6, "status": "completed", "prUrl": url(6)},
+            {"id": 7, "status": "paused", "prUrl": url(6)},
+        ]))
+        .github_addresses();
+        let checked = addresses.checked_pull_requests.iter();
+        let checked: Vec<_> = checked.map(PullRequest::url).collect();
+        assert_eq!(checked, [url(3), url(6)]);
     }
 
     #[test]

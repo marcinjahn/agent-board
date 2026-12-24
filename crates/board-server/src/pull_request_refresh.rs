@@ -1,21 +1,29 @@
 //! Keeps the state and checks of the open pull requests on the board current, as GitHub's `gh`
-//! reads them, and closes the items of the finished ones.
+//! reads them, and closes the items of the finished ones. The same rounds read what the plans of
+//! the sessions' initiatives name.
 //!
 //! Only sessions that run and have a hook set are looked after. The board's lock is held to list
-//! the pull requests and to write each answer, never while `gh` runs.
+//! what to read and to write each answer to the items, never while `gh` runs.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use board_core::board::{Board, Fields, Item};
+use board_core::commit_address::CommitAddress;
 use board_core::json::is_truthy;
 use board_core::pull_request::PullRequest;
 use futures_util::{StreamExt, stream};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{Error, chain};
-use crate::github::{GithubSettings, NotRead, PrState, PullRequestReading, read_pull_request};
+use crate::github::{
+    Checks, GithubSettings, NotRead, PrState, PullRequestReading, read_commit_checks,
+    read_pull_request,
+};
 use crate::handlers::events::DERIVED_STATE;
+use crate::handlers::initiative::named_directory;
+use crate::plan_answers::{Address, Needs};
 use crate::state::{AppState, Locked};
 
 const READS_AT_ONCE: usize = 4;
@@ -62,38 +70,101 @@ pub(crate) async fn refresh_forever(
     }
 }
 
-/// One round: every listed pull request is read once, and its items are written as soon as it is.
+/// One round: every pull request of an open item is read once, and its items are written as soon
+/// as it is, and so are the addresses that plans need and whose turn it is.
 async fn refresh(
     state: &Arc<AppState>,
     github: &GithubSettings,
     failing: &mut Failing,
 ) -> Result<(), Error> {
-    let listed = state.with_lock(open_pull_requests).await?;
-    failing.keep_only(&listed);
-    let mut readings = stream::iter(listed)
-        .map(|pull_request| async move {
-            let reading = read_pull_request(github, &pull_request).await;
-            (pull_request, reading)
-        })
+    let Listed {
+        pull_requests,
+        directories,
+    } = state.with_lock(list).await?;
+    let needs = needs_of_plans(state, &directories);
+    failing.keep_only(|address| match address {
+        Address::PullRequest(pull_request) if pull_requests.contains(pull_request) => true,
+        _ => needs.addresses.contains(address),
+    });
+    let due = state.plan_answers.begin_round(needs, &pull_requests);
+    let of_items = pull_requests.clone().into_iter().map(Address::PullRequest);
+    let mut readings = stream::iter(of_items.chain(due))
+        .map(|address| read(github, address))
         .buffer_unordered(READS_AT_ONCE);
-    while let Some((pull_request, reading)) = readings.next().await {
-        failing.note(&pull_request, reading.as_ref().err());
-        state
-            .with_lock(move |locked| write(locked, &pull_request, reading.ok()))
-            .await?;
+    while let Some(read) = readings.next().await {
+        match read {
+            Read::PullRequest(pull_request, reading) => {
+                failing.note(
+                    &Address::PullRequest(pull_request.clone()),
+                    reading.as_ref().err(),
+                );
+                let reading = reading.ok();
+                state.plan_answers.note_pull_request(&pull_request, reading);
+                if pull_requests.contains(&pull_request) {
+                    state
+                        .with_lock(move |locked| write(locked, &pull_request, reading))
+                        .await?;
+                }
+            }
+            Read::Commit(commit, reading) => {
+                failing.note(&Address::Commit(commit.clone()), reading.as_ref().err());
+                state.plan_answers.note_commit(&commit, reading.ok());
+            }
+        }
     }
     Ok(())
 }
 
-/// The pull requests of the open items on the refreshed sessions, each once.
-fn open_pull_requests(locked: &mut Locked<'_>) -> Result<Vec<PullRequest>, Error> {
-    let mut listed = Vec::new();
+/// What `gh` said of an address, in the words of its kind.
+enum Read {
+    PullRequest(PullRequest, Result<PullRequestReading, NotRead>),
+    Commit(CommitAddress, Result<Option<Checks>, NotRead>),
+}
+
+async fn read(github: &GithubSettings, address: Address) -> Read {
+    match address {
+        Address::PullRequest(pull_request) => {
+            let reading = read_pull_request(github, &pull_request).await;
+            Read::PullRequest(pull_request, reading)
+        }
+        Address::Commit(commit) => {
+            let reading = read_commit_checks(github, &commit).await;
+            Read::Commit(commit, reading)
+        }
+    }
+}
+
+/// What the refreshed sessions have to be read for.
+#[derive(Default)]
+struct Listed {
+    /// Those of the open items, each once.
+    pull_requests: Vec<PullRequest>,
+    /// The initiative directories the sessions name.
+    directories: BTreeSet<String>,
+}
+
+/// What the plans of the initiatives need, as the plans were last read.
+fn needs_of_plans(state: &AppState, directories: &BTreeSet<String>) -> Needs {
+    let mut needs = Needs::default();
+    for directory in directories {
+        if let Some(plan) = state.initiatives.plan(directory) {
+            needs.add(plan.github_addresses());
+        }
+    }
+    needs
+}
+
+fn list(locked: &mut Locked<'_>) -> Result<Listed, Error> {
+    let mut listed = Listed::default();
     for (_, board) in refreshed_boards(locked)? {
+        if let Some(directory) = named_directory(&board) {
+            listed.directories.insert(directory.to_owned());
+        }
         for (_, item) in board.items().filter(|(_, item)| item.is_open()) {
             if let Some(pull_request) = item.pull_request()
-                && !listed.contains(&pull_request)
+                && !listed.pull_requests.contains(&pull_request)
             {
-                listed.push(pull_request);
+                listed.pull_requests.push(pull_request);
             }
         }
     }
@@ -191,24 +262,24 @@ fn close(item: &mut Item<&mut Fields>, status: &str, note: &str, stamp: &str) {
     }
 }
 
-/// The pull requests that could not be read the last time, so that a failure is logged as it
+/// The addresses that could not be read the last time, so that a failure is logged as it
 /// starts and not in every round.
 #[derive(Default)]
-struct Failing(Vec<PullRequest>);
+struct Failing(Vec<Address>);
 
 impl Failing {
-    fn keep_only(&mut self, listed: &[PullRequest]) {
-        self.0.retain(|failing| listed.contains(failing));
+    fn keep_only(&mut self, is_kept: impl FnMut(&Address) -> bool) {
+        self.0.retain(is_kept);
     }
 
-    fn note(&mut self, pull_request: &PullRequest, failure: Option<&NotRead>) {
+    fn note(&mut self, address: &Address, failure: Option<&NotRead>) {
         let Some(reason) = failure else {
-            self.0.retain(|failing| failing != pull_request);
+            self.0.retain(|failing| failing != address);
             return;
         };
-        if !self.0.contains(pull_request) {
-            tracing::warn!("cannot read {} from GitHub: {reason}", pull_request.url());
-            self.0.push(pull_request.clone());
+        if !self.0.contains(address) {
+            tracing::warn!("cannot read {} from GitHub: {reason}", address.url());
+            self.0.push(address.clone());
         }
     }
 }

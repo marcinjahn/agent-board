@@ -145,11 +145,23 @@ pub async fn read_commit_checks(
     let owner = format!("owner={}", address.owner());
     let name = format!("name={}", address.repository());
     let oid = format!("oid={}", address.sha());
-    // `-f` takes a value as the text it is; `-F` would read a file for one that starts with `@`.
+    // Without a host `gh` asks its default one, which need not be that of the address. `-f` takes
+    // a value as the text it is; `-F` would read a file for one that starts with `@`.
     let output = run(
         settings,
         [
-            "api", "graphql", "-f", &query, "-f", &owner, "-f", &name, "-f", &oid,
+            "api",
+            "graphql",
+            "--hostname",
+            "github.com",
+            "-f",
+            &query,
+            "-f",
+            &owner,
+            "-f",
+            &name,
+            "-f",
+            &oid,
         ],
     )
     .await?;
@@ -579,8 +591,8 @@ printf '%s' '{{"data":{{"repository":{{"object":{{"statusCheckRollup":{{"state":
         assert_eq!(
             fs::read_to_string(record).expect("recorded"),
             format!(
-                "api\ngraphql\n-f\nquery={COMMIT_CHECKS_QUERY}\n-f\nowner=example-owner\n\
-                 -f\nname=example-repo\n-f\noid={SHA}\n"
+                "api\ngraphql\n--hostname\ngithub.com\n-f\nquery={COMMIT_CHECKS_QUERY}\n\
+                 -f\nowner=example-owner\n-f\nname=example-repo\n-f\noid={SHA}\n"
             )
         );
         assert!(!COMMIT_CHECKS_QUERY.contains("mutation"));
