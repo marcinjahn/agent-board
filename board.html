@@ -4521,7 +4521,8 @@
       return new ImageAttach.ImageLine(
         {
           readiness: function () {
-            if (!t.connected || !t.queue.isIdle() || !t.size.isSettled()) return "wait";
+            if (!t.connected) return "disconnected";
+            if (!t.queue.isIdle() || !t.size.isSettled()) return "wait";
             return t.term.modes.bracketedPasteMode ? "ready" : "noPaste";
           },
           read: function () {
