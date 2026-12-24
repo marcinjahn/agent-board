@@ -169,6 +169,77 @@ async fn options_that_the_page_cannot_draw_are_refused() {
 }
 
 #[tokio::test]
+async fn a_phase_that_is_no_id_as_text_is_refused_and_nothing_is_written() {
+    let board = harness_with(&json!({"i": {"kind": "action", "phase": "7"}}));
+    let before = board.read_board("s");
+    let message = "phase must be the id of a phase as text, one line, not empty and at most 80 characters, or null to take it off";
+    for phase in [
+        json!(63),
+        json!(true),
+        json!(["63"]),
+        json!({"id": "63"}),
+        json!(""),
+        json!("  "),
+        json!("6\n3"),
+        json!("6\r3"),
+        json!("6\u{2028}3"),
+        json!("a".repeat(81)),
+    ] {
+        for item in ["i", "new"] {
+            let reply = board
+                .patch(
+                    &format!("/api/sessions/s/items/{item}"),
+                    &json!({"title": "After", "phase": phase}),
+                )
+                .await;
+            assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{phase}");
+            assert_eq!(reply.error(), message);
+        }
+        assert_eq!(board.read_board("s"), before, "{phase}");
+    }
+}
+
+#[tokio::test]
+async fn an_item_of_any_kind_can_name_its_phase_without_the_space_around_it() {
+    let board = harness_with(&json!({}));
+    let longest = "ż".repeat(80);
+    for (kind, phase, stored) in [
+        ("action", "63", "63"),
+        ("decision", " 2b \n", "2b"),
+        ("pr", longest.as_str(), longest.as_str()),
+        ("waiting", "the last one", "the last one"),
+    ] {
+        let reply = board
+            .patch(
+                &format!("/api/sessions/s/items/{kind}"),
+                &json!({"kind": kind, "phase": phase}),
+            )
+            .await;
+
+        assert_eq!(reply.status, StatusCode::OK, "{kind}");
+        assert_eq!(reply.json()["phase"], stored);
+        assert_eq!(board.read_board("s")["items"][kind]["phase"], stored);
+    }
+}
+
+#[tokio::test]
+async fn a_phase_stays_until_a_write_of_null_takes_it_off() {
+    let board = harness_with(&json!({"i": {"kind": "action", "phase": "63"}}));
+
+    let written = board
+        .patch("/api/sessions/s/items/i", &json!({"title": "x"}))
+        .await;
+    assert_eq!(written.json()["phase"], "63");
+
+    let taken_off = board
+        .patch("/api/sessions/s/items/i", &json!({"phase": null}))
+        .await;
+    assert_eq!(taken_off.status, StatusCode::OK);
+    assert!(taken_off.json().get("phase").is_none());
+    assert!(board.read_board("s")["items"]["i"].get("phase").is_none());
+}
+
+#[tokio::test]
 async fn command_blocks_are_stored_and_returned_character_for_character() {
     let board = harness_with(&json!({}));
     let commands = json!([

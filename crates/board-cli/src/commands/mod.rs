@@ -314,11 +314,14 @@ pub enum ClientCommand {
         id: Option<String>,
         #[arg(allow_hyphen_values = true)]
         json: Option<String>,
+        /// The phase of the session's initiative the item belongs to
+        #[arg(long, value_name = "ID")]
+        phase: Option<String>,
         #[arg(
             hide = true,
             value_name = "IGNORED",
             allow_hyphen_values = true,
-            value_parser = ignored_argument
+            value_parser = item::ignored_argument
         )]
         _extra: Vec<String>,
     },
@@ -538,12 +541,18 @@ pub fn run(
             deployment::run(ctx, &sid, verb)
         }
         ClientCommand::Item {
-            session, id, json, ..
+            session,
+            id,
+            json,
+            phase,
+            ..
         } => item::run(
             ctx,
             &session.resolve(environment)?,
             non_empty(id),
             non_empty(json),
+            // An empty phase is sent, for the server to refuse.
+            phase,
         ),
         ClientCommand::Show { session } => show::run(ctx, &session.resolve(environment)?),
         ClientCommand::Done {
@@ -766,6 +775,7 @@ The board:
                 session: SessionOption::default(),
                 id: None,
                 json: None,
+                phase: None,
                 _extra: vec![]
             }
         );
@@ -822,6 +832,7 @@ The board:
                 session: SessionOption::default(),
                 id: some(""),
                 json: some("{}"),
+                phase: None,
                 _extra: vec![]
             }
         );
@@ -886,6 +897,7 @@ The board:
                 session: SessionOption::default(),
                 id: some("--id"),
                 json: some("-j"),
+                phase: None,
                 _extra: vec![]
             }
         );
@@ -952,6 +964,41 @@ The board:
             let message = launcher_error(&line[1..], name);
             assert!(
                 message.contains("--session goes before the arguments that are ignored"),
+                "{line:?}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn item_takes_a_phase_before_between_and_after_its_arguments() {
+        for line in [
+            &["item", "--phase", "63", "a", "{}"][..],
+            &["item", "a", "--phase=63", "{}"],
+            &["item", "a", "{}", "--phase", "63"],
+        ] {
+            assert_eq!(
+                client(line),
+                ClientCommand::Item {
+                    session: SessionOption::default(),
+                    id: some("a"),
+                    json: some("{}"),
+                    phase: some("63"),
+                    _extra: vec![]
+                },
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_phase_option_is_refused_where_it_would_be_ignored() {
+        for line in [
+            &["a", "{}", "more", "--phase", "63"][..],
+            &["a", "{}", "more", "--phase=63"],
+        ] {
+            let message = launcher_error(line, "item");
+            assert!(
+                message.contains("--phase goes before the arguments that are ignored"),
                 "{line:?}: {message}"
             );
         }

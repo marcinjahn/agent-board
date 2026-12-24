@@ -280,6 +280,12 @@ impl<F: Borrow<Fields>> Item<F> {
         self.fields().str_field("url")
     }
 
+    /// The id of the initiative's phase the item belongs to.
+    #[must_use]
+    pub fn phase(&self) -> Option<&str> {
+        self.fields().str_field("phase")
+    }
+
     /// The pull request a `pr` item is of: that of its `url`, or without a valid one that of its
     /// `repo` and `number`.
     #[must_use]

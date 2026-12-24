@@ -17,6 +17,9 @@ use crate::state::Locked;
 /// How much of an agent's note on an action it marked done is kept, in characters.
 const AGENT_NOTE_MAX_CHARS: usize = 500;
 
+/// The longest phase id an item can name, in characters.
+const PHASE_MAX_CHARS: usize = 80;
+
 /// Writes the fields of an item that the server does not derive, on an item that is created if
 /// the board has none by this id. The write confirms the input the item held, if it ends it. An
 /// item that is or would become a row of the deployments view is refused.
@@ -32,6 +35,7 @@ pub(crate) fn patch(
     if let Some(value) = body.get("commands") {
         commands::check(value).map_err(|error| Error::bad_request(error.to_string()))?;
     }
+    let phase = body.get("phase").map(phase_to_store).transpose()?;
     let mut board = locked.load(sid)?;
     check_is_no_deployment(&board, item_id, body)?;
     check_link_is_named(&board, item_id, body)?;
@@ -42,8 +46,16 @@ pub(crate) fn patch(
         at: &stamp,
         seq: locked.store().touch(&mut board)?,
     };
-    let fields = without(body, &ITEM_DERIVED);
+    let mut fields = without(body, &ITEM_DERIVED);
+    if let Some(phase) = &phase {
+        fields.insert("phase".to_owned(), phase.clone());
+    }
     let events = item_write::write_fields(&mut board, &write, item_id.as_str(), fields)?;
+    if phase == Some(Value::Null)
+        && let Some(mut item) = board.item_mut(item_id.as_str())
+    {
+        item.remove("phase");
+    }
     locked.save(sid.as_str(), &board)?;
     locked.record(events);
     item_view(locked, &board, item_id)
@@ -244,6 +256,32 @@ fn check_options(options: &Value) -> Result<(), Error> {
             r#"options must be a list of {"label": "...", "detail": "..."} objects, each with a label; detail is optional"#,
         ))
     }
+}
+
+/// What a written `phase` stores: the id without the space around it, or null, which takes the
+/// phase off. A number is refused, since phase ids are compared as text.
+fn phase_to_store(value: &Value) -> Result<Value, Error> {
+    const LINE_BREAKS: [char; 7] = [
+        '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+    ];
+    if value.is_null() {
+        return Ok(Value::Null);
+    }
+    value
+        .as_str()
+        .map(python::strip)
+        .filter(|phase| {
+            !phase.is_empty()
+                && !phase.contains(LINE_BREAKS)
+                && phase.chars().count() <= PHASE_MAX_CHARS
+        })
+        .map(Value::from)
+        .ok_or_else(|| {
+            Error::bad_request(format!(
+                "phase must be the id of a phase as text, one line, not empty and at most \
+                 {PHASE_MAX_CHARS} characters, or null to take it off"
+            ))
+        })
 }
 
 /// Refuses the write of an item that is a row of the deployments view, or that the write would make

@@ -244,6 +244,51 @@ fn an_item_takes_every_field_that_its_help_names() {
 }
 
 #[test]
+fn the_phase_option_sets_the_phase_of_the_item() {
+    let board = board_with_items();
+
+    let output = board.sb(&[
+        "item",
+        "--session",
+        "s1",
+        "rotate-key",
+        "{}",
+        "--phase",
+        "63",
+    ]);
+
+    ok(&output);
+    let item = board.board_item("s1", "rotate-key");
+    assert_eq!(item["phase"], "63");
+    assert_eq!(item["title"], "Rotate the key");
+}
+
+#[test]
+fn a_phase_given_twice_is_refused_and_nothing_is_sent() {
+    let board = board_with_items();
+    let before = board.show("s1");
+
+    let output = board.sb(&[
+        "item",
+        "--session",
+        "s1",
+        "rotate-key",
+        r#"{"title": "After", "phase": "7"}"#,
+        "--phase",
+        "63",
+    ]);
+
+    assert_eq!(output.code, Some(1), "{output:?}");
+    assert!(
+        output
+            .stderr
+            .contains(r#"give the phase once, with --phase or as "phase" in the JSON"#),
+        "{output:?}"
+    );
+    assert_eq!(board.show("s1"), before);
+}
+
+#[test]
 fn asking_for_the_help_of_a_command_writes_nothing() {
     let board = board_with_items();
     let before = (board.show("s1"), board.page_session("s1"));
