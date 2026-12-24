@@ -480,6 +480,17 @@ ticking it again sends a new message.
 A deploy request is typed into a deploy hub in the same way, and its row stays open until the hub
 takes it up.
 
+The messages name their item by the id that `session-board item <id>` takes. An item without a title
+shows its id as the title too:
+
+```text
+Board: my answer to "<title>" (item <id>): <answer> [[board:...]]
+Board: I have done "<title>" (item <id>). [[board:...]]
+Board: an agent marked "<title>" (item <id>) as done. [[board:...]]
+Board: an agent marked "<title>" (item <id>) as done: <note> [[board:...]]
+Board: deploy requested: <PR URL> (deployment <id>) [[board:...]]
+```
+
 The item shows how far your answer got, with "Copy answer" to copy it:
 
 | Shown                | Meaning                                                                               |

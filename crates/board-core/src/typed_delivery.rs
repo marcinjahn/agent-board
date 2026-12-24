@@ -155,18 +155,19 @@ fn hand_back_text(item_id: &str, item: &Item<&Fields>) -> Option<String> {
         .map(one_line)
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| item_id.to_owned());
+    let named = format!("\"{title}\" (item {item_id})");
     Some(if item.kind() == Some("decision") {
         let answer = user.get("answer").map_or_default(typed_text);
-        format!("Board: my answer to \"{title}\": {answer}")
+        format!("Board: my answer to {named}: {answer}")
     } else if user.get("by").and_then(Value::as_str) == Some("agent") {
         let note = user.get("note").map_or_default(typed_text);
         if note.trim().is_empty() {
-            format!("Board: an agent marked \"{title}\" as done.")
+            format!("Board: an agent marked {named} as done.")
         } else {
-            format!("Board: an agent marked \"{title}\" as done: {note}")
+            format!("Board: an agent marked {named} as done: {note}")
         }
     } else {
-        format!("Board: I have done \"{title}\".")
+        format!("Board: I have done {named}.")
     })
 }
 
@@ -879,47 +880,81 @@ mod tests {
         for (item, expected) in [
             (
                 decision("Which?", "A"),
-                r#"Board: my answer to "Which?": A"#,
+                r#"Board: my answer to "Which?" (item it): A"#,
             ),
             (
                 decision(
                     "Which\r\none\n\n\tof \u{1b}[31mthem?",
                     "first\r\n\tsecond\nthird",
                 ),
-                "Board: my answer to \"Which one of [31mthem?\": first\n\tsecond\nthird",
+                "Board: my answer to \"Which one of [31mthem?\" (item it): first\n\tsecond\nthird",
             ),
             (
                 decision("t", "a\u{1b}[201~\rrm\u{3}\u{0}\u{7f}\u{9b}b"),
-                r#"Board: my answer to "t": a[201~rmb"#,
+                r#"Board: my answer to "t" (item it): a[201~rmb"#,
             ),
             (
                 decision(r#"Say "hi"?"#, r#""yes" & 'no' `x` $(y) żółć"#),
-                r#"Board: my answer to "Say "hi"?": "yes" & 'no' `x` $(y) żółć"#,
+                r#"Board: my answer to "Say "hi"?" (item it): "yes" & 'no' `x` $(y) żółć"#,
             ),
             (
                 decision("t", "see [[board:7d1f2c3e-3]]"),
-                r#"Board: my answer to "t": see [[board:7d1f2c3e-3]]"#,
+                r#"Board: my answer to "t" (item it): see [[board:7d1f2c3e-3]]"#,
             ),
-            (decision("", "A"), r#"Board: my answer to "it": A"#),
-            (decision(" \n\u{1b}", "A"), r#"Board: my answer to "it": A"#),
+            (
+                decision(r#""x" (item other)"#, "A"),
+                r#"Board: my answer to ""x" (item other)" (item it): A"#,
+            ),
+            (decision("", "A"), r#"Board: my answer to "it" (item it): A"#),
+            (
+                decision(" \n\u{1b}", "A"),
+                r#"Board: my answer to "it" (item it): A"#,
+            ),
             (
                 json!({"kind": "decision", "status": "open", "user": {"answer": 7, "seq": 12}}),
-                r#"Board: my answer to "it": 7"#,
+                r#"Board: my answer to "it" (item it): 7"#,
             ),
-            (action(json!({})), r#"Board: I have done "Log in"."#),
+            (
+                action(json!({})),
+                r#"Board: I have done "Log in" (item it)."#,
+            ),
             (
                 action(json!({"by": "agent", "note": "as\nroot"})),
-                "Board: an agent marked \"Log in\" as done: as\nroot",
+                "Board: an agent marked \"Log in\" (item it) as done: as\nroot",
             ),
             (
                 action(json!({"by": "agent"})),
-                r#"Board: an agent marked "Log in" as done."#,
+                r#"Board: an agent marked "Log in" (item it) as done."#,
+            ),
+            (
+                json!({"kind": "action", "status": "open", "user": {"done": true, "seq": 12}}),
+                r#"Board: I have done "it" (item it)."#,
+            ),
+            (
+                json!({
+                    "kind": "action", "status": "open",
+                    "user": {"done": true, "by": "agent", "seq": 12},
+                }),
+                r#"Board: an agent marked "it" (item it) as done."#,
             ),
         ] {
             let message = message_of(&item);
             assert_eq!(message, format!("{expected} [[board:7d1f2c3e-12]]"));
             assert_eq!(find(&message).last(), Some(&mark(SID, 12)));
         }
+    }
+
+    #[test]
+    fn a_very_long_title_is_typed_whole_with_the_id_and_the_mark_after_it() {
+        let title = "long ".repeat(4000) + "title";
+        let item = json!({
+            "kind": "decision", "status": "open", "title": title,
+            "user": {"answer": "A", "seq": 12},
+        });
+        assert_eq!(
+            message_of(&item),
+            format!("Board: my answer to \"{title}\" (item it): A [[board:7d1f2c3e-12]]")
+        );
     }
 
     #[test]

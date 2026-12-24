@@ -47,7 +47,7 @@ fn answer(world: &LinkedWorld, sid: &str, item: &str, answer: &str) -> String {
 fn answer_again(world: &LinkedWorld, sid: &str, item: &str, answer: &str) -> String {
     world.board.hand_back(sid, item, &json!({"answer": answer}));
     let mark = mark(sid, &reference(world, sid, item));
-    format!("Board: my answer to \"The {item}\": {answer} {mark}")
+    format!("Board: my answer to \"The {item}\" (item {item}): {answer} {mark}")
 }
 
 /// The number of the input that `item` holds.
@@ -152,27 +152,27 @@ mod a_hand_back {
             (
                 "choice",
                 &(|| user("choice", json!({"answer": "A"}))) as &dyn Fn(),
-                "Board: my answer to \"The choice\": A",
+                "Board: my answer to \"The choice\" (item choice): A",
             ),
             (
                 "list",
                 &|| user("list", json!({"answer": "first\n\n  second\tcolumn\nżółw"})),
-                "Board: my answer to \"The list\": first\n\n  second\tcolumn\nżółw",
+                "Board: my answer to \"The list\" (item list): first\n\n  second\tcolumn\nżółw",
             ),
             (
                 "login",
                 &|| user("login", json!({"done": true})),
-                "Board: I have done \"The login\".",
+                "Board: I have done \"The login\" (item login).",
             ),
             (
                 "cleanup",
                 &|| agent("cleanup", &["removed 3 files"]),
-                "Board: an agent marked \"The cleanup\" as done: removed 3 files",
+                "Board: an agent marked \"The cleanup\" (item cleanup) as done: removed 3 files",
             ),
             (
                 "backup",
                 &|| agent("backup", &[]),
-                "Board: an agent marked \"The backup\" as done.",
+                "Board: an agent marked \"The backup\" (item backup) as done.",
             ),
         ] {
             hand_back();

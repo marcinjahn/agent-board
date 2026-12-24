@@ -344,9 +344,9 @@ fn answered(title: &str, seq: u32) -> Value {
     item
 }
 
-/// The message of the answer `answer` to the item titled `title`, without its mark.
-fn answer_text(title: &str, answer: &str) -> String {
-    format!("Board: my answer to \"{title}\": {answer} ")
+/// The message of the answer `answer` to the item `item` titled `title`, without its mark.
+fn answer_text(item: &str, title: &str, answer: &str) -> String {
+    format!("Board: my answer to \"{title}\" (item {item}): {answer} ")
 }
 
 /// The messages typed, without their marks.
@@ -379,7 +379,7 @@ async fn an_answer_and_a_ticked_action_are_typed_with_their_marks_and_recorded()
 
     desk.hand_back("s1234567-rest", "pick", &json!({"answer": "A"}))
         .await;
-    host.until_typed(&["Board: my answer to \"Which?\": A [[board:s1234567-11]]"])
+    host.until_typed(&["Board: my answer to \"Which?\" (item pick): A [[board:s1234567-11]]"])
         .await;
     desk.hand_back("s1234567-rest", "todo", &json!({"done": true}))
         .await;
@@ -387,7 +387,7 @@ async fn an_answer_and_a_ticked_action_are_typed_with_their_marks_and_recorded()
 
     assert_eq!(
         host.typed()[1],
-        "Board: I have done \"Log in\". [[board:s1234567-12]]"
+        "Board: I have done \"Log in\" (item todo). [[board:s1234567-12]]"
     );
     assert_eq!(host.joined(), 0);
     assert_eq!(desk.recorded("s1234567-rest", "pick"), "sent");
@@ -420,7 +420,7 @@ async fn what_an_agent_marks_as_done_is_typed_as_well() {
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     until_typed_texts(
         &host,
-        &["Board: an agent marked \"Log in\" as done: as told ".to_owned()],
+        &["Board: an agent marked \"Log in\" (item todo) as done: as told ".to_owned()],
     )
     .await;
 }
@@ -499,7 +499,7 @@ async fn the_state_of_the_session_does_not_matter() {
 
         desk.hand_back(&sid, "pick", &json!({"answer": "A"})).await;
 
-        until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
+        until_typed_texts(&host, &[answer_text("pick", "Which?", "A")]).await;
         assert_eq!(host.joined(), 0, "{state:?}");
     }
 }
@@ -551,7 +551,7 @@ async fn a_dialog_or_an_ended_turn_neither_starts_a_delivery_nor_holds_one_up() 
         assert_eq!(desk.told(), []);
 
         desk.hand_back("s", "pick", &json!({"answer": "A"})).await;
-        until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
+        until_typed_texts(&host, &[answer_text("pick", "Which?", "A")]).await;
     }
 }
 
@@ -569,8 +569,8 @@ async fn several_inputs_are_typed_one_after_the_other_in_the_order_they_were_giv
     drop(desk.board.app.spawn_background());
 
     let mut expected = Vec::new();
-    for title in ["First", "Second", "Third"] {
-        expected.push(answer_text(title, "A"));
+    for (item, title) in [("c", "First"), ("b", "Second"), ("a", "Third")] {
+        expected.push(answer_text(item, title, "A"));
         until_typed_texts(&host, &expected).await;
         if title == "First" {
             desk.hand_back("s", "a", &json!({"answer": "A"})).await;
@@ -594,7 +594,7 @@ async fn a_session_that_does_not_answer_holds_up_no_other() {
     let started = Instant::now();
     desk.hand_back("h", "pick", &json!({"answer": "A"})).await;
     desk.hand_back("s", "pick", &json!({"answer": "A"})).await;
-    until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
+    until_typed_texts(&host, &[answer_text("pick", "Which?", "A")]).await;
 
     assert!(started.elapsed() < UNHINDERED, "{:?}", started.elapsed());
     assert_eq!(desk.recorded("h", "pick"), json!(null));
@@ -613,7 +613,7 @@ async fn an_input_replaced_or_taken_back_before_its_turn_is_not_typed() {
     desk.board.write_board("s", &linked("work", &items));
     let _live = desk.live("s");
     desk.hand_back("s", "first", &json!({"answer": "A"})).await;
-    let first = answer_text("First", "A");
+    let first = answer_text("first", "First", "A");
     until_typed_texts(&host, std::slice::from_ref(&first)).await;
 
     desk.hand_back("s", "pick", &json!({"answer": "A"})).await;
@@ -623,7 +623,7 @@ async fn an_input_replaced_or_taken_back_before_its_turn_is_not_typed() {
     host.close_one();
     host.close_one();
 
-    until_typed_texts(&host, &[first, answer_text("Which?", "B")]).await;
+    until_typed_texts(&host, &[first, answer_text("pick", "Which?", "B")]).await;
     tokio::time::sleep(QUIET).await;
     assert_eq!(host.typed().len(), 2);
     assert_eq!(desk.recorded("s", "todo"), json!(null));
@@ -672,7 +672,7 @@ async fn a_started_server_types_what_is_due_and_nothing_that_was_sent() {
     desk.board.write_board("archived", &archived);
 
     drop(desk.board.app.spawn_background());
-    until_typed_texts(&host, &[answer_text("Due", "A")]).await;
+    until_typed_texts(&host, &[answer_text("due", "Due", "A")]).await;
     tokio::time::sleep(QUIET).await;
 
     assert_eq!(host.typed().len(), 1);
@@ -692,7 +692,7 @@ async fn a_started_server_does_not_type_a_delivery_that_is_being_sent_again() {
     let _live = desk.live("s");
 
     drop(desk.board.app.spawn_background());
-    until_typed_texts(&host, &[answer_text("Due", "A")]).await;
+    until_typed_texts(&host, &[answer_text("due", "Due", "A")]).await;
     tokio::time::sleep(QUIET).await;
 
     assert_eq!(host.typed().len(), 1);
@@ -721,7 +721,7 @@ async fn an_answer_given_before_the_session_host_takes_deliveries_is_typed_once_
     board["link"] = linked("after", &json!({}))["link"].clone();
     desk.board.write_board("s", &board);
 
-    until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
+    until_typed_texts(&host, &[answer_text("pick", "Which?", "A")]).await;
     assert_eq!(refuses.typed(), Vec::<String>::new());
 }
 
@@ -741,7 +741,7 @@ async fn a_sweep_leaves_an_archived_board_alone() {
 
     board["session"]["archived"] = json!(false);
     desk.board.write_board("s", &board);
-    until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
+    until_typed_texts(&host, &[answer_text("pick", "Which?", "A")]).await;
 }
 
 #[tokio::test]
@@ -759,7 +759,7 @@ async fn a_board_that_cannot_be_checked_is_logged_once_and_stops_no_other() {
     desk.board.write_board("c-good", &good);
     let _live = desk.live("c-good");
 
-    until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
+    until_typed_texts(&host, &[answer_text("pick", "Which?", "A")]).await;
     let log = logged();
     let marker = "cannot check the board of session b-unchecked for input to type:\n";
     assert_eq!(log.matches(marker).count(), 1, "{log}");
@@ -787,7 +787,7 @@ async fn nothing_is_typed_twice_when_the_sweep_and_requests_meet() {
         desk.hand_back("s", id, &json!({"answer": "A"})).await;
         tokio::time::sleep(Duration::from_millis(3)).await;
     }
-    let expected: Vec<String> = ids.iter().map(|id| answer_text(id, "A")).collect();
+    let expected: Vec<String> = ids.iter().map(|id| answer_text(id, id, "A")).collect();
     until_typed_texts(&host, &expected).await;
     tokio::time::sleep(QUIET).await;
 
@@ -815,7 +815,7 @@ async fn a_deploy_request_is_typed_once_and_its_mark_confirms_it() {
     host.until_typed(&[
         "Board: deploy requested: https://github.com/example-org/shop/pull/42 \
          (deployment deploy-shop-42) [[board:s-2]]",
-        "Board: my answer to \"Due\": A [[board:s-7]]",
+        "Board: my answer to \"Due\" (item due): A [[board:s-7]]",
     ])
     .await;
     assert_eq!(desk.recorded("s", REQUEST), "sent");
@@ -844,7 +844,7 @@ async fn a_stopping_server_ends_the_delivery_under_way_and_starts_no_other() {
     desk.board.write_board("s", &linked("work", &items));
     let _live = desk.live("s");
     drop(desk.board.app.spawn_background());
-    until_typed_texts(&host, &[answer_text("First", "A")]).await;
+    until_typed_texts(&host, &[answer_text("first", "First", "A")]).await;
 
     desk.board.app.shutdown().cancel();
     let closed = desk.board.app.connections_closed();
@@ -888,7 +888,7 @@ async fn a_delivery_waits_for_the_page_that_holds_the_prompt() {
     page.frame("releasePrompt").await;
 
     until("typed after the release", || host.typed().len() == 3).await;
-    assert!(host.typed()[2].starts_with(&answer_text("Which?", "B")));
+    assert!(host.typed()[2].starts_with(&answer_text("pick", "Which?", "B")));
     assert_eq!(host.joined(), 1, "only the page joins");
 }
 
@@ -902,7 +902,7 @@ async fn a_page_that_asks_for_the_prompt_waits_for_the_delivery_under_way() {
     let _live = desk.live("s");
     let mut page = desk.page(&served, "s").await;
     desk.hand_back("s", "pick", &json!({"answer": "A"})).await;
-    until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
+    until_typed_texts(&host, &[answer_text("pick", "Which?", "A")]).await;
 
     page.frame("holdPrompt").await;
     page.input("one ").await;
@@ -1027,7 +1027,7 @@ async fn an_action_reopened_after_its_mark_shows_no_tick_and_one_tick_is_typed_a
     desk.board.write_board("s", &linked("work", &items));
     let _live = desk.live("s");
     desk.hand_back("s", "todo", &json!({"done": true})).await;
-    host.until_typed(&["Board: I have done \"Log in\". [[board:s-11]]"])
+    host.until_typed(&["Board: I have done \"Log in\" (item todo). [[board:s-11]]"])
         .await;
     desk.prompt("s", "work", &["[[board:s-11]]"]).await;
     assert_eq!(desk.shown("s", "todo").await["typed"], "delivered");
@@ -1065,7 +1065,7 @@ async fn an_action_reopened_before_its_mark_shows_no_tick_and_the_late_mark_chan
     desk.board.write_board("s", &linked("work", &items));
     let _live = desk.live("s");
     desk.hand_back("s", "todo", &json!({"done": true})).await;
-    host.until_typed(&["Board: I have done \"Log in\". [[board:s-11]]"])
+    host.until_typed(&["Board: I have done \"Log in\" (item todo). [[board:s-11]]"])
         .await;
     desk.until_recorded("s", "todo", "sent").await;
 
@@ -1239,7 +1239,7 @@ async fn a_failed_or_unconfirmed_message_is_typed_again_under_the_same_number() 
         let reply = desk.call("s", "pick", &json!({"sendAgain": true})).await;
 
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-        host.until_typed(&["Board: my answer to \"Which?\": A [[board:s-4]]"])
+        host.until_typed(&["Board: my answer to \"Which?\" (item pick): A [[board:s-4]]"])
             .await;
         assert_eq!(desk.recorded("s", "pick"), "sent", "{typed}");
         assert_eq!(desk.shown("s", "pick").await["typed"], "sending");
