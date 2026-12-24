@@ -8,6 +8,7 @@
 
 mod open;
 mod plan;
+mod sentences;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -19,10 +20,14 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use self::open::{Directory, Identity, OpenFile};
-use self::plan::{Phases, PlannedPhase, ShownProblem, Tasks};
+use self::plan::{Phases, PlannedPhase, ShownProblem, Tasks, TasksFile};
 use crate::time::format_seconds;
 
 pub use self::plan::{Plan, Summary};
+pub use self::sentences::{
+    Checks, GithubAddresses, GithubAnswers, OpenItem, PullRequestAnswer, PullRequestState,
+    SessionFacts, ToldPlan,
+};
 
 /// The most bytes read of all the `TASKS.json` of one initiative together.
 const MAX_BYTES_OF_ALL_TASKS: u64 = 16 * 1024 * 1024;
@@ -286,11 +291,13 @@ impl Reading {
                 PlannedPhase {
                     fields: phase.shown.clone(),
                     tasks: good.map(|good| good.content.tasks.clone()),
-                    changed: good.and_then(Good::changed),
-                    left_out: good.and_then(|good| good.content.left_out),
-                    problem: failure.map(|failure| failure.problem.to_string()),
-                    problem_since: failure.map(|failure| format_seconds(failure.since)),
-                    read_at: failure.and(good).map(Good::read_at),
+                    file: TasksFile {
+                        changed: good.and_then(Good::changed),
+                        left_out: good.and_then(|good| good.content.left_out),
+                        problem: failure.map(|failure| failure.problem.to_string()),
+                        problem_since: failure.map(|failure| format_seconds(failure.since)),
+                        read_at: failure.and(good).map(Good::read_at),
+                    },
                 }
             })
             .collect();

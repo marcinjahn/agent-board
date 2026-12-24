@@ -1,0 +1,668 @@
+//! Says of every phase and task of a plan what it is doing and whom it waits for.
+//!
+//! The sentences and their order are those of `docs/initiative-plan.md`: the first that applies
+//! wins, so the order of the calls in [`Case::phase_says`] and [`Case::task_says`] is the rule.
+
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use serde::Serialize;
+
+use super::plan::{
+    COMPLETED, IN_PROGRESS, LEFT_OUT, LeftOut, PhaseFields, Plan, PlannedPhase, ShownProblem,
+    Summary, TEXT_CHARS, Task, TasksFile, cut,
+};
+use crate::commit_address::CommitAddress;
+use crate::derived_state::Condition;
+use crate::pull_request::PullRequest;
+
+const PENDING: &str = "pending";
+const VERIFICATION: &str = "verification";
+const USER: &str = "user";
+const DELIVERY: &str = "delivery";
+const MERGED: &str = "merged";
+const DEPLOYED: &str = "deployed";
+
+/// What is known of the session that named the initiative.
+#[derive(Debug, Clone, Default)]
+pub struct SessionFacts {
+    pub live: bool,
+    /// Its derived state, if it has one.
+    pub condition: Option<Condition>,
+    /// Its items that wait for the user and name a phase, in the board's order.
+    pub open_items: Vec<OpenItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenItem {
+    /// The id of the phase the item names.
+    pub phase: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequestState {
+    Open,
+    Merged,
+    /// Closed without being merged.
+    Closed,
+}
+
+/// The checks of a commit or a pull request taken together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Checks {
+    Passing,
+    Running,
+    Failing,
+    NoneReported,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PullRequestAnswer {
+    pub state: PullRequestState,
+    pub checks: Checks,
+}
+
+/// What GitHub said, by address. What an address without an answer names is not known.
+#[derive(Debug, Clone, Default)]
+pub struct GithubAnswers {
+    /// By the URL in lower case, since GitHub takes owners and repositories in any letter case.
+    pull_requests: HashMap<String, PullRequestAnswer>,
+    /// By the URL.
+    commits: HashMap<String, Checks>,
+}
+
+impl GithubAnswers {
+    /// Keeps the answer for a pull request; `None` makes its state not known.
+    pub fn set_pull_request(&mut self, address: &PullRequest, answer: Option<PullRequestAnswer>) {
+        set(&mut self.pull_requests, pull_request_key(address), answer);
+    }
+
+    /// Keeps the checks of a commit; `None` makes them not known.
+    pub fn set_commit(&mut self, address: &CommitAddress, checks: Option<Checks>) {
+        set(&mut self.commits, address.url(), checks);
+    }
+
+    #[must_use]
+    pub fn pull_request(&self, address: &PullRequest) -> Option<PullRequestAnswer> {
+        self.pull_requests.get(&pull_request_key(address)).copied()
+    }
+
+    #[must_use]
+    pub fn commit(&self, address: &CommitAddress) -> Option<Checks> {
+        self.commits.get(&address.url()).copied()
+    }
+
+    fn pull_request_at(&self, url: &str) -> Option<PullRequestAnswer> {
+        self.pull_request(&PullRequest::from_url(url)?)
+    }
+}
+
+fn pull_request_key(address: &PullRequest) -> String {
+    address.url().to_ascii_lowercase()
+}
+
+fn set<T>(answers: &mut HashMap<String, T>, key: String, answer: Option<T>) {
+    match answer {
+        Some(answer) => answers.insert(key, answer),
+        None => answers.remove(&key),
+    };
+}
+
+/// What GitHub has to be asked for a plan, each address once.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GithubAddresses {
+    pub pull_requests: Vec<PullRequest>,
+    pub commits: Vec<CommitAddress>,
+}
+
+/// What a phase or a task says of itself.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub(super) struct Says {
+    text: String,
+    mark: Mark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Mark {
+    Done,
+    Running,
+    Waiting,
+    Open,
+    Warn,
+    Other,
+}
+
+impl Mark {
+    fn says(self, text: impl Into<String>) -> Says {
+        Says {
+            text: text.into(),
+            mark: self,
+        }
+    }
+}
+
+/// A [`Plan`] with what each of its phases and tasks says, serialised as the page gets it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToldPlan<'a> {
+    #[serde(skip)]
+    plan: &'a Plan,
+    slug: &'a str,
+    stamp: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed: Option<&'a str>,
+    left_out: Option<LeftOut>,
+    problem: Option<&'a ShownProblem>,
+    phases: Vec<ToldPhase<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct ToldPhase<'a> {
+    #[serde(flatten)]
+    fields: &'a PhaseFields,
+    tasks: Option<Vec<ToldTask<'a>>>,
+    #[serde(flatten)]
+    file: &'a TasksFile,
+    says: Says,
+}
+
+#[derive(Debug, Serialize)]
+struct ToldTask<'a> {
+    #[serde(flatten)]
+    task: &'a Task,
+    says: Says,
+}
+
+impl Plan {
+    /// The plan with what is true of its phases and tasks, for the session that named it.
+    #[must_use]
+    pub fn told<'a>(&'a self, session: &SessionFacts, github: &GithubAnswers) -> ToldPlan<'a> {
+        let facts = Facts {
+            session,
+            github,
+            phases: Standings::of(
+                self.phases
+                    .iter()
+                    .map(|phase| (phase.fields.id.as_str(), phase.status())),
+            ),
+            unmerged: self
+                .phases
+                .iter()
+                .filter(|phase| is_unmerged(phase, github))
+                .map(|phase| phase.fields.id.as_str())
+                .collect(),
+        };
+        let phases: Vec<_> = self.phases.iter().map(|phase| facts.told(phase)).collect();
+        ToldPlan {
+            plan: self,
+            slug: &self.slug,
+            stamp: stamp(&self.stamp, &phases),
+            changed: self.changed.as_deref(),
+            left_out: self.left_out,
+            problem: self.problem.as_ref(),
+            phases,
+        }
+    }
+
+    /// What [`told`](Self::told) needs to know of GitHub for this plan.
+    #[must_use]
+    pub fn github_addresses(&self) -> GithubAddresses {
+        let mut addresses = GithubAddresses::default();
+        for phase in &self.phases {
+            if !is_left_out(phase.status())
+                && let Some(url) = &phase.fields.pr_url
+                && let Some(address) = PullRequest::from_url(url)
+                && !addresses.pull_requests.contains(&address)
+            {
+                addresses.pull_requests.push(address);
+            }
+            if phase.status() != Some(COMPLETED)
+                && let Some(address) = &phase.fields.commit_url
+                && !addresses.commits.contains(address)
+            {
+                addresses.commits.push(address.clone());
+            }
+        }
+        addresses
+    }
+}
+
+impl ToldPlan<'_> {
+    /// The summary of the plan, with the same stamp and with what the current phase says.
+    #[must_use]
+    pub fn summary(&self) -> Summary {
+        let current = self
+            .phases
+            .iter()
+            .find(|phase| phase.fields.status.as_deref() == Some(IN_PROGRESS));
+        self.plan
+            .summary()
+            .telling(self.stamp.clone(), current.map(|phase| phase.says.clone()))
+    }
+}
+
+/// A stamp of the plan with the stamp `plan` and everything its phases and tasks say.
+fn stamp(plan: &str, phases: &[ToldPhase<'_>]) -> String {
+    let mut hasher = DefaultHasher::new();
+    plan.hash(&mut hasher);
+    for phase in phases {
+        phase.says.hash(&mut hasher);
+        for task in phase.tasks.iter().flatten() {
+            task.says.hash(&mut hasher);
+        }
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+fn is_unmerged(phase: &PlannedPhase, github: &GithubAnswers) -> bool {
+    let url = phase.fields.pr_url.as_deref();
+    url.and_then(|url| github.pull_request_at(url))
+        .is_some_and(|answer| answer.state != PullRequestState::Merged)
+}
+
+fn is_left_out(status: Option<&str>) -> bool {
+    status.is_some_and(|status| LEFT_OUT.contains(&status))
+}
+
+/// How a blocker stands, from the best to the worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Standing<'a> {
+    Completed,
+    /// No longer part of the plan, with the status that says so.
+    LeftOut(&'a str),
+    Unfinished,
+}
+
+impl<'a> Standing<'a> {
+    fn of(status: Option<&'a str>) -> Self {
+        match status {
+            Some(COMPLETED) => Self::Completed,
+            Some(status) if LEFT_OUT.contains(&status) => Self::LeftOut(status),
+            _ => Self::Unfinished,
+        }
+    }
+}
+
+/// How the entries of a list stand, by id.
+struct Standings<'a>(HashMap<&'a str, Standing<'a>>);
+
+impl<'a> Standings<'a> {
+    /// Of several entries with one id the worst counts.
+    fn of(entries: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> Self {
+        let mut standings = HashMap::new();
+        for (id, status) in entries {
+            let standing = Standing::of(status);
+            standings
+                .entry(id)
+                .and_modify(|worst: &mut Standing<'a>| *worst = standing.max(*worst))
+                .or_insert(standing);
+        }
+        Self(standings)
+    }
+
+    /// An id that no entry has is unfinished.
+    fn get(&self, id: &str) -> Standing<'a> {
+        self.0.get(id).copied().unwrap_or(Standing::Unfinished)
+    }
+
+    fn unfinished<'b>(&self, ids: &'b [String]) -> Vec<&'b str> {
+        distinct(ids)
+            .filter(|id| self.get(id) == Standing::Unfinished)
+            .collect()
+    }
+}
+
+/// What the rule knows beside the phase it is asked about.
+struct Facts<'a, 'f> {
+    session: &'f SessionFacts,
+    github: &'f GithubAnswers,
+    phases: Standings<'a>,
+    /// The ids of the phases whose pull request GitHub says is not merged.
+    unmerged: HashSet<&'a str>,
+}
+
+impl<'a> Facts<'a, '_> {
+    fn told(&self, phase: &'a PlannedPhase) -> ToldPhase<'a> {
+        let tasks = phase.tasks.as_deref().unwrap_or_default();
+        let case = Case {
+            facts: self,
+            phase,
+            tasks,
+            standings: Standings::of(tasks.iter().map(|task| (task.id.as_str(), task.status()))),
+            waits_for: self.waits_for(&phase.fields),
+        };
+        ToldPhase {
+            fields: &phase.fields,
+            tasks: phase.tasks.as_ref().map(|tasks| {
+                let told = |task| ToldTask {
+                    task,
+                    says: case.task_says(task),
+                };
+                tasks.iter().map(told).collect()
+            }),
+            file: &phase.file,
+            says: case.phase_says(),
+        }
+    }
+
+    /// The blockers that keep a phase from starting, by themselves or by its gate.
+    fn waits_for(&self, phase: &PhaseFields) -> Vec<String> {
+        let until_merged = phase.upstream_gate.as_deref() == Some(MERGED);
+        distinct(&phase.blocked_by)
+            .filter_map(|id| match self.phases.get(id) {
+                Standing::Completed => {
+                    (until_merged && self.unmerged.contains(id)).then(|| id.to_owned())
+                }
+                Standing::LeftOut(status) => Some(format!("{id} ({status})")),
+                Standing::Unfinished => Some(id.to_owned()),
+            })
+            .collect()
+    }
+}
+
+/// A phase with what the sentences about it and its tasks are decided from.
+struct Case<'a, 'f> {
+    facts: &'f Facts<'a, 'f>,
+    phase: &'a PlannedPhase,
+    /// Empty also for a phase that is not split into tasks.
+    tasks: &'a [Task],
+    standings: Standings<'a>,
+    waits_for: Vec<String>,
+}
+
+impl Case<'_, '_> {
+    fn phase_says(&self) -> Says {
+        if let Some(problem) = &self.phase.file.problem {
+            return Mark::Warn.says(problem);
+        }
+        match self.phase.status() {
+            Some(COMPLETED) => self
+                .done_with_tasks_left()
+                .or_else(|| self.done_with_pull_request())
+                .unwrap_or_else(|| Mark::Done.says("done")),
+            Some(PENDING) => self
+                .started_all_the_same()
+                .or_else(|| self.waits_for_phases())
+                .unwrap_or_else(|| self.not_started()),
+            Some(IN_PROGRESS) => self
+                .started_too_early()
+                .or_else(|| self.not_split())
+                .or_else(|| self.waits_for_decision())
+                .or_else(|| self.waits_for_user_task())
+                .or_else(|| self.waits_for_ci())
+                .or_else(|| self.works())
+                .or_else(|| self.waits_for_item())
+                .or_else(|| self.next_task())
+                .unwrap_or_else(|| {
+                    Mark::Warn
+                        .says("every task is done; the plan does not say what the phase waits for")
+                }),
+            status => as_written(status),
+        }
+    }
+
+    fn task_says(&self, task: &Task) -> Says {
+        match task.status() {
+            Some(COMPLETED) => Mark::Done.says("done"),
+            _ if awaits_decision(task) => decision_awaited(),
+            _ if self.phase.status() == Some(IN_PROGRESS) && self.is_ready_for_user(task) => {
+                Mark::Waiting.says("waits for you")
+            }
+            Some(IN_PROGRESS) if is_of_type(task, DELIVERY) => self
+                .checks_not_green()
+                .unwrap_or_else(|| Mark::Running.says("in progress")),
+            Some(IN_PROGRESS) => {
+                Mark::Running.says(format!("in progress{}", self.words_about_session()))
+            }
+            Some(PENDING) => self.task_waits_or_not_started(task),
+            status => as_written(status),
+        }
+    }
+
+    fn done_with_tasks_left(&self) -> Option<Says> {
+        let left: Vec<_> = self.tasks_left().map(|task| task.id.as_str()).collect();
+        (!left.is_empty())
+            .then(|| Mark::Warn.says(format!("marked done, but {}", are_not("Task", &left))))
+    }
+
+    /// A pull request at an address that GitHub cannot be asked about is one of unknown state.
+    fn done_with_pull_request(&self) -> Option<Says> {
+        let url = self.phase.fields.pr_url.as_deref()?;
+        let answer = self.facts.github.pull_request_at(url);
+        let text = match answer.map(|answer| answer.state) {
+            Some(PullRequestState::Merged) => return None,
+            Some(PullRequestState::Open) => "done, pull request not merged",
+            Some(PullRequestState::Closed) => "done, pull request closed",
+            None => "done, state of the pull request not known",
+        };
+        Some(Mark::Done.says(text))
+    }
+
+    fn started_all_the_same(&self) -> Option<Says> {
+        let first = |status| self.tasks.iter().find(|task| task.status() == Some(status));
+        let (task, doing) = first(IN_PROGRESS)
+            .map(|task| (task, "in progress"))
+            .or_else(|| first(COMPLETED).map(|task| (task, "done")))?;
+        let id = &task.id;
+        Some(Mark::Warn.says(format!("marked not started, but Task {id} is {doing}")))
+    }
+
+    fn waits_for_phases(&self) -> Option<Says> {
+        if self.waits_for.is_empty() {
+            return None;
+        }
+        let gate = match self.phase.fields.upstream_gate.as_deref() {
+            Some(MERGED) => " to be merged",
+            Some(DEPLOYED) => " to be deployed",
+            _ => "",
+        };
+        let blockers = listed(&self.waits_for);
+        let split = self.words_about_split();
+        Some(Mark::Waiting.says(format!("waiting for Phase {blockers}{gate}{split}")))
+    }
+
+    fn not_started(&self) -> Says {
+        Mark::Open.says(format!("not started{}", self.words_about_split()))
+    }
+
+    fn started_too_early(&self) -> Option<Says> {
+        let unfinished = self.facts.phases.unfinished(&self.phase.fields.blocked_by);
+        (!unfinished.is_empty()).then(|| {
+            let phases = are_not("Phase", &unfinished);
+            Mark::Warn.says(format!("in progress, but {phases} done"))
+        })
+    }
+
+    fn not_split(&self) -> Option<Says> {
+        self.tasks
+            .is_empty()
+            .then(|| Mark::Running.says(format!("in progress{}", self.words_about_split())))
+    }
+
+    fn waits_for_decision(&self) -> Option<Says> {
+        self.tasks
+            .iter()
+            .any(awaits_decision)
+            .then(decision_awaited)
+    }
+
+    fn waits_for_user_task(&self) -> Option<Says> {
+        let task = self.tasks.iter().find(|task| self.is_ready_for_user(task))?;
+        Some(waits_for_you(&name_of(task)))
+    }
+
+    fn waits_for_ci(&self) -> Option<Says> {
+        let delivers = self
+            .in_progress()
+            .any(|task| is_of_type(task, DELIVERY));
+        let delivered =
+            self.phase.fields.commit_url.is_some() && self.tasks_left().next().is_none();
+        (delivers || delivered)
+            .then(|| self.checks_not_green())
+            .flatten()
+    }
+
+    fn works(&self) -> Option<Says> {
+        let mut in_progress = self.in_progress();
+        let first = name_of(in_progress.next()?);
+        let more = match in_progress.count() {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        let session = self.words_about_session();
+        Some(Mark::Running.says(format!("working: {first}{more}{session}")))
+    }
+
+    fn waits_for_item(&self) -> Option<Says> {
+        let mut items = self.facts.session.open_items.iter();
+        let item = items.find(|item| item.phase == self.phase.fields.id)?;
+        Some(waits_for_you(&cut(&item.title, TEXT_CHARS)))
+    }
+
+    fn next_task(&self) -> Option<Says> {
+        let task = self
+            .tasks_left()
+            .find(|task| self.is_ready(task))
+            .or_else(|| self.tasks_left().next())?;
+        let title = title_of(task).map_or_else(String::new, |title| format!(" {title}"));
+        Some(Mark::Open.says(format!("next: Task {}{title}", task.id)))
+    }
+
+    fn task_waits_or_not_started(&self, task: &Task) -> Says {
+        let blockers = self.standings.unfinished(&task.blocked_by);
+        if blockers.is_empty() {
+            return Mark::Open.says("not started");
+        }
+        Mark::Waiting.says(format!("waiting for Task {}", listed(&blockers)))
+    }
+
+    /// What the checks of the phase's commit say, without one those of its pull request. `None`
+    /// when they are green or there is nothing to ask for.
+    fn checks_not_green(&self) -> Option<Says> {
+        let github = self.facts.github;
+        let fields = &self.phase.fields;
+        let checks = match (&fields.commit_url, &fields.pr_url) {
+            (Some(address), _) => github.commit(address),
+            (None, Some(url)) => github.pull_request_at(url).map(|answer| answer.checks),
+            (None, None) => return None,
+        };
+        match checks {
+            Some(Checks::Passing) => None,
+            Some(Checks::Running) => Some(Mark::Waiting.says("waits for CI: running")),
+            Some(Checks::Failing) => Some(Mark::Warn.says("CI failed")),
+            Some(Checks::NoneReported) => Some(Mark::Waiting.says("no checks reported yet")),
+            None => Some(Mark::Waiting.says("waits for CI: state not known")),
+        }
+    }
+
+    fn tasks_left(&self) -> impl Iterator<Item = &Task> {
+        self.tasks
+            .iter()
+            .filter(|task| Standing::of(task.status()) == Standing::Unfinished)
+    }
+
+    fn in_progress(&self) -> impl Iterator<Item = &Task> {
+        self.tasks
+            .iter()
+            .filter(|task| task.status() == Some(IN_PROGRESS))
+    }
+
+    fn is_ready(&self, task: &Task) -> bool {
+        matches!(task.status(), Some(PENDING | IN_PROGRESS))
+            && self.waits_for.is_empty()
+            && self.standings.unfinished(&task.blocked_by).is_empty()
+    }
+
+    fn is_ready_for_user(&self, task: &Task) -> bool {
+        is_of_type(task, USER) && self.is_ready(task)
+    }
+
+    fn words_about_split(&self) -> &'static str {
+        if self.tasks.is_empty() {
+            ", not split into tasks yet"
+        } else {
+            ""
+        }
+    }
+
+    fn words_about_session(&self) -> &'static str {
+        match self.facts.session {
+            SessionFacts { live: false, .. } => ", its session has ended",
+            SessionFacts {
+                condition: Some(Condition::YourTurn(_)),
+                ..
+            } => ", its session is idle",
+            _ => "",
+        }
+    }
+}
+
+fn is_of_type(task: &Task, name: &str) -> bool {
+    task.r#type.as_deref() == Some(name)
+}
+
+/// Whether the task is a review with findings that nobody has decided on. Any decision but the
+/// word that stands for a missing one is a decision.
+fn awaits_decision(task: &Task) -> bool {
+    is_of_type(task, VERIFICATION)
+        && !is_left_out(task.status())
+        && task.outcome.as_deref().is_some_and(|it| it != "passed")
+        && task.decision.as_deref().is_none_or(|it| it == "pending")
+}
+
+fn decision_awaited() -> Says {
+    waits_for_you("the decision on the review")
+}
+
+fn waits_for_you(what: &str) -> Says {
+    Mark::Waiting.says(format!("waits for you: {what}"))
+}
+
+fn as_written(status: Option<&str>) -> Says {
+    let text = status.filter(|status| !status.is_empty());
+    Mark::Other.says(text.map_or_else(|| "no status".to_owned(), |text| text.replace('_', " ")))
+}
+
+fn title_of(task: &Task) -> Option<&str> {
+    task.title
+        .as_deref()
+        .filter(|title| !title.trim().is_empty())
+}
+
+/// The task's title, or its id for one without a title.
+fn name_of(task: &Task) -> String {
+    title_of(task).map_or_else(|| format!("Task {}", task.id), str::to_owned)
+}
+
+/// "Task 13 is not", "Tasks 13 and 14 are not".
+fn are_not(noun: &str, ids: &[&str]) -> String {
+    match ids {
+        [id] => format!("{noun} {id} is not"),
+        _ => format!("{noun}s {} are not", listed(ids)),
+    }
+}
+
+/// "4", "4 and 5", "4, 5 and 6".
+fn listed<T: AsRef<str>>(ids: &[T]) -> String {
+    let mut text = String::new();
+    for (index, id) in ids.iter().enumerate() {
+        if index > 0 {
+            text.push_str(if index + 1 == ids.len() { " and " } else { ", " });
+        }
+        text.push_str(id.as_ref());
+    }
+    text
+}
+
+/// The ids without repetitions, in their order.
+fn distinct(ids: &[String]) -> impl Iterator<Item = &str> {
+    let mut seen = HashSet::new();
+    ids.iter()
+        .map(String::as_str)
+        .filter(move |id| seen.insert(*id))
+}
+
+#[cfg(test)]
+mod tests;

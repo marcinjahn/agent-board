@@ -1,0 +1,924 @@
+use serde_json::{Value, json};
+
+use super::super::plan;
+use super::*;
+use crate::derived_state::{DialogKind, WorkingReason, YourTurnReason};
+
+const COMMIT: &str =
+    "https://github.com/made-up/walks/commit/0123456789abcdef0123456789abcdef01234567";
+const PULL_REQUEST: &str = "https://github.com/made-up/walks/pull/4";
+
+/// A plan of `phases`, each written as in the planning file and with its tasks, if any, in `tasks`.
+fn plan_of(phases: &Value) -> Plan {
+    let reduced = plan::phases(&json!({"phases": phases})).unwrap().phases;
+    let planned = reduced
+        .into_iter()
+        .zip(phases.as_array().unwrap())
+        .map(|(phase, written)| PlannedPhase {
+            fields: phase.shown,
+            tasks: written
+                .get("tasks")
+                .map(|_| plan::tasks(written).unwrap().tasks),
+            file: TasksFile {
+                changed: None,
+                left_out: None,
+                problem: written["problem"].as_str().map(str::to_owned),
+                problem_since: None,
+                read_at: None,
+            },
+        })
+        .collect();
+    Plan::new("made-up".to_owned(), None, None, None, planned)
+}
+
+fn working() -> SessionFacts {
+    SessionFacts {
+        live: true,
+        condition: Some(Condition::Working(WorkingReason::Prompt)),
+        open_items: Vec::new(),
+    }
+}
+
+fn idle() -> SessionFacts {
+    SessionFacts {
+        condition: Some(Condition::YourTurn(YourTurnReason::Finished)),
+        ..working()
+    }
+}
+
+fn ended() -> SessionFacts {
+    SessionFacts {
+        live: false,
+        ..idle()
+    }
+}
+
+fn with_item(phase: &str, title: &str) -> SessionFacts {
+    SessionFacts {
+        open_items: vec![OpenItem {
+            phase: phase.to_owned(),
+            title: title.to_owned(),
+        }],
+        ..working()
+    }
+}
+
+fn nothing_known() -> GithubAnswers {
+    GithubAnswers::default()
+}
+
+fn pull_request(state: PullRequestState, checks: Checks) -> GithubAnswers {
+    let mut answers = GithubAnswers::default();
+    let address = PullRequest::from_url(PULL_REQUEST).unwrap();
+    answers.set_pull_request(&address, Some(PullRequestAnswer { state, checks }));
+    answers
+}
+
+fn commit(checks: Checks) -> GithubAnswers {
+    let mut answers = GithubAnswers::default();
+    let address = CommitAddress::from_url(COMMIT).unwrap();
+    answers.set_commit(&address, Some(checks));
+    answers
+}
+
+fn told(phases: &Value, session: &SessionFacts, github: &GithubAnswers) -> Value {
+    serde_json::to_value(plan_of(phases).told(session, github)).unwrap()
+}
+
+fn says(text: &str, mark: &str) -> Value {
+    json!({"text": text, "mark": mark})
+}
+
+/// Asserts what the last of `phases` says.
+#[track_caller]
+fn assert_last(
+    phases: &Value,
+    session: &SessionFacts,
+    github: &GithubAnswers,
+    text: &str,
+    mark: &str,
+) {
+    let told = told(phases, session, github);
+    let last = told["phases"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["says"], says(text, mark), "{phases}");
+}
+
+/// As [`assert_last`], for a working session and without an answer of GitHub.
+#[track_caller]
+fn assert_says(phases: &Value, text: &str, mark: &str) {
+    assert_last(phases, &working(), &nothing_known(), text, mark);
+}
+
+/// A phase in progress with `tasks`.
+fn in_progress(tasks: &Value) -> Value {
+    json!([{"id": 9, "status": "in_progress", "tasks": tasks}])
+}
+
+/// What the tasks of the only one of `phases` say.
+fn task_sentences(phases: &Value, session: &SessionFacts, github: &GithubAnswers) -> Vec<Value> {
+    let told = told(phases, session, github);
+    let tasks = told["phases"][0]["tasks"].as_array().unwrap();
+    tasks.iter().map(|task| task["says"].clone()).collect()
+}
+
+const EVERY_TASK_DONE: &str = "every task is done; the plan does not say what the phase waits for";
+const DECISION: &str = "waits for you: the decision on the review";
+
+mod any_phase {
+    use super::*;
+
+    #[test]
+    fn a_problem_of_its_tasks_comes_before_everything() {
+        for status in ["completed", "pending", "in_progress", "dropped"] {
+            assert_says(
+                &json!([{
+                    "id": 1, "status": status, "problem": "TASKS.json is missing",
+                    "tasks": [{"id": 1, "status": "in_progress"}],
+                }]),
+                "TASKS.json is missing",
+                "warn",
+            );
+        }
+    }
+
+    #[test]
+    fn another_status_is_shown_as_written() {
+        assert_says(&json!([{"id": 1, "status": "on_hold_now"}]), "on hold now", "other");
+        assert_says(&json!([{"id": 1, "status": "dropped"}]), "dropped", "other");
+        assert_says(&json!([{"id": 1}]), "no status", "other");
+    }
+}
+
+mod completed_phase {
+    use super::*;
+
+    #[test]
+    fn tasks_that_are_left_contradict_it() {
+        let phase = |tasks| {
+            json!([{"id": 1, "status": "completed", "prUrl": PULL_REQUEST, "tasks": tasks}])
+        };
+        assert_says(
+            &phase(json!([
+                {"id": 12, "status": "completed"}, {"id": 13, "status": "pending"},
+            ])),
+            "marked done, but Task 13 is not",
+            "warn",
+        );
+        assert_says(
+            &phase(json!([{"id": 13, "status": "in_progress"}, {"id": 14}])),
+            "marked done, but Tasks 13 and 14 are not",
+            "warn",
+        );
+    }
+
+    #[test]
+    fn dropped_and_reverted_tasks_do_not_contradict_it() {
+        assert_says(
+            &json!([{"id": 1, "status": "completed", "tasks": [
+                {"id": 1, "status": "completed"},
+                {"id": 2, "status": "dropped"},
+                {"id": 3, "status": "reverted"},
+            ]}]),
+            "done",
+            "done",
+        );
+    }
+
+    #[test]
+    fn it_says_when_its_pull_request_is_not_merged() {
+        let phase = json!([{"id": 1, "status": "completed", "prUrl": PULL_REQUEST}]);
+        for (state, text) in [
+            (PullRequestState::Open, "done, pull request not merged"),
+            (PullRequestState::Closed, "done, pull request closed"),
+            (PullRequestState::Merged, "done"),
+        ] {
+            let github = pull_request(state, Checks::Passing);
+            assert_last(&phase, &working(), &github, text, "done");
+        }
+    }
+
+    #[test]
+    fn it_says_when_the_state_of_its_pull_request_is_not_known() {
+        for address in [PULL_REQUEST, "https://example.org/pull/4"] {
+            assert_says(
+                &json!([{"id": 1, "status": "completed", "prUrl": address}]),
+                "done, state of the pull request not known",
+                "done",
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_pull_request_it_is_done() {
+        assert_says(
+            &json!([{"id": 1, "status": "completed", "commitUrl": COMMIT}]),
+            "done",
+            "done",
+        );
+    }
+}
+
+mod pending_phase {
+    use super::*;
+
+    #[test]
+    fn a_started_task_contradicts_it() {
+        let phase = |tasks| {
+            json!([{"id": 1, "status": "pending", "blockedBy": ["none such"], "tasks": tasks}])
+        };
+        assert_says(
+            &phase(json!([
+                {"id": 1, "status": "completed"},
+                {"id": 2, "status": "in_progress"},
+                {"id": 3, "status": "in_progress"},
+            ])),
+            "marked not started, but Task 2 is in progress",
+            "warn",
+        );
+        assert_says(
+            &phase(json!([
+                {"id": 1, "status": "pending"},
+                {"id": 2, "status": "completed"},
+                {"id": 3, "status": "completed"},
+            ])),
+            "marked not started, but Task 2 is done",
+            "warn",
+        );
+    }
+
+    /// Phases 3 to 7 with the statuses in the order below, then one blocked by `blockers`.
+    fn blocked(blockers: &Value, gate: &str) -> Value {
+        json!([
+            {"id": 3, "status": "completed", "prUrl": PULL_REQUEST},
+            {"id": 4, "status": "in_progress"},
+            {"id": 5, "status": "pending"},
+            {"id": 6, "status": "dropped"},
+            {"id": 7, "status": "reverted"},
+            {
+                "id": 8, "status": "pending", "blockedBy": blockers, "upstreamGate": gate,
+                "tasks": [{"id": 1, "status": "pending"}],
+            },
+        ])
+    }
+
+    #[test]
+    fn it_names_the_blockers_and_the_gate() {
+        for (blockers, gate, text) in [
+            (json!([4]), "none", "waiting for Phase 4"),
+            (json!([3, 4, 5, 4]), "none", "waiting for Phase 4 and 5"),
+            (json!([4, 5, "x"]), "merged", "waiting for Phase 4, 5 and x to be merged"),
+            (json!([5]), "deployed", "waiting for Phase 5 to be deployed"),
+            (json!([6]), "none", "waiting for Phase 6 (dropped)"),
+            (json!([4, 7]), "none", "waiting for Phase 4 and 7 (reverted)"),
+        ] {
+            assert_says(&blocked(&blockers, gate), text, "waiting");
+        }
+    }
+
+    #[test]
+    fn a_completed_blocker_is_waited_for_only_when_github_says_it_is_not_merged() {
+        for state in [PullRequestState::Open, PullRequestState::Closed] {
+            let github = pull_request(state, Checks::Passing);
+            for (gate, text, mark) in [
+                ("merged", "waiting for Phase 3 to be merged", "waiting"),
+                ("deployed", "not started", "open"),
+                ("none", "not started", "open"),
+            ] {
+                assert_last(&blocked(&json!([3]), gate), &working(), &github, text, mark);
+            }
+        }
+        for github in [
+            nothing_known(),
+            pull_request(PullRequestState::Merged, Checks::Passing),
+        ] {
+            let phases = blocked(&json!([3]), "merged");
+            assert_last(&phases, &working(), &github, "not started", "open");
+        }
+    }
+
+    #[test]
+    fn a_blocker_is_completed_only_when_every_phase_with_its_id_is() {
+        for statuses in [["completed", "pending"], ["pending", "completed"]] {
+            assert_says(
+                &json!([
+                    {"id": 1, "status": statuses[0]},
+                    {"id": 1, "status": statuses[1]},
+                    {"id": 2, "status": "pending", "blockedBy": [1], "tasks": [{"id": 1}]},
+                ]),
+                "waiting for Phase 1",
+                "waiting",
+            );
+        }
+    }
+
+    #[test]
+    fn it_says_that_it_is_not_split() {
+        assert_says(
+            &json!([{"id": 1, "status": "pending"}]),
+            "not started, not split into tasks yet",
+            "open",
+        );
+        assert_says(
+            &json!([{
+                "id": 1, "status": "pending", "blockedBy": [5], "upstreamGate": "merged",
+                "tasks": [],
+            }]),
+            "waiting for Phase 5 to be merged, not split into tasks yet",
+            "waiting",
+        );
+    }
+}
+
+mod phase_in_progress {
+    use super::*;
+
+    #[test]
+    fn unfinished_blockers_contradict_it() {
+        let phases = |blockers| {
+            json!([
+                {"id": 3, "status": "completed", "prUrl": PULL_REQUEST},
+                {"id": 4, "status": "in_progress"},
+                {"id": 5, "status": "pending"},
+                {"id": 6, "status": "dropped"},
+                {"id": 7, "status": "reverted"},
+                {
+                    "id": 8, "status": "in_progress", "upstreamGate": "merged",
+                    "blockedBy": blockers,
+                },
+            ])
+        };
+        for (blockers, text) in [
+            (json!([3, 5, 6]), "in progress, but Phase 5 is not done"),
+            (json!([4, 5, 4]), "in progress, but Phases 4 and 5 are not done"),
+            (json!([4, 5, "x"]), "in progress, but Phases 4, 5 and x are not done"),
+        ] {
+            assert_says(&phases(blockers), text, "warn");
+        }
+        let github = pull_request(PullRequestState::Open, Checks::Passing);
+        assert_last(
+            &phases(json!([3, 6, 7])),
+            &working(),
+            &github,
+            "in progress, not split into tasks yet",
+            "running",
+        );
+    }
+
+    #[test]
+    fn without_tasks_it_is_not_split() {
+        for phase in [
+            json!([{"id": 9, "status": "in_progress", "commitUrl": COMMIT}]),
+            in_progress(&json!([])),
+        ] {
+            let session = with_item("9", "Choose");
+            let text = "in progress, not split into tasks yet";
+            assert_last(&phase, &session, &nothing_known(), text, "running");
+        }
+    }
+
+    /// A review and a user task that is ready beside it.
+    fn reviewed(kind: &str, status: &str, review: &Value) -> Value {
+        in_progress(&json!([
+            {"id": 1, "type": kind, "status": status, "review": review},
+            {"id": 2, "type": "user", "title": "Install it", "status": "pending"},
+        ]))
+    }
+
+    #[test]
+    fn findings_without_a_decision_wait_for_the_user() {
+        for review in [
+            json!({"outcome": "issues_found"}),
+            json!({"outcome": "issues_found", "decision": null}),
+            json!({"outcome": "issues_found", "decision": "pending"}),
+            json!({"outcome": "unclear"}),
+        ] {
+            for status in ["in_progress", "completed"] {
+                let phase = reviewed("verification", status, &review);
+                assert_says(&phase, DECISION, "waiting");
+            }
+        }
+    }
+
+    #[test]
+    fn a_review_that_is_decided_passed_dropped_or_none_does_not_wait() {
+        let open = json!({"outcome": "issues_found", "decision": "pending"});
+        for (kind, status, review) in [
+            ("verification", "completed", json!({"outcome": "issues_found", "decision": "approved"})),
+            ("verification", "completed", json!({"outcome": "issues_found", "decision": "ignored"})),
+            ("verification", "completed", json!({"outcome": "issues_found", "decision": "revised"})),
+            (
+                "verification",
+                "completed",
+                json!({"outcome": "issues_found", "decision": "Approved, but rename the field."}),
+            ),
+            ("verification", "completed", json!({"outcome": "passed", "decision": "pending"})),
+            ("verification", "completed", json!({"decision": "pending"})),
+            ("verification", "completed", json!(null)),
+            ("verification", "dropped", open.clone()),
+            ("verification", "reverted", open.clone()),
+            ("implementation", "completed", open),
+        ] {
+            let phase = reviewed(kind, status, &review);
+            assert_says(&phase, "waits for you: Install it", "waiting");
+        }
+    }
+
+    #[test]
+    fn a_ready_user_task_waits_for_the_user() {
+        for status in ["pending", "in_progress"] {
+            assert_says(
+                &json!([{
+                    "id": 9, "status": "in_progress", "commitUrl": COMMIT, "tasks": [
+                        {"id": 1, "status": "completed"},
+                        {"id": 2, "status": "dropped"},
+                        {"id": 3, "status": "reverted"},
+                        {"id": 4, "type": "delivery", "status": "in_progress"},
+                        {
+                            "id": 5, "type": "user", "title": "Install it", "status": status,
+                            "blockedBy": [1, 2, 3],
+                        },
+                    ],
+                }]),
+                "waits for you: Install it",
+                "waiting",
+            );
+        }
+        assert_says(
+            &in_progress(&json!([{"id": 5, "type": "user", "status": "pending"}])),
+            "waits for you: Task 5",
+            "waiting",
+        );
+    }
+
+    #[test]
+    fn a_user_task_is_not_ready_before_its_blockers_are_done() {
+        for blocker in [json!(1), json!("none such")] {
+            assert_says(
+                &in_progress(&json!([
+                    {
+                        "id": 2, "type": "user", "title": "Install it", "status": "pending",
+                        "blockedBy": [blocker],
+                    },
+                    {"id": 1, "title": "Build it", "status": "pending"},
+                ])),
+                "next: Task 1 Build it",
+                "open",
+            );
+        }
+    }
+
+    #[test]
+    fn no_task_is_ready_while_the_phase_itself_has_to_wait() {
+        let phases = |blocker| {
+            json!([
+                {"id": 1, "status": "completed", "prUrl": PULL_REQUEST},
+                {"id": 2, "status": "dropped"},
+                {
+                    "id": 9, "status": "in_progress", "blockedBy": [blocker],
+                    "upstreamGate": "merged", "tasks": [
+                        {"id": 1, "title": "Later", "status": "pending", "blockedBy": [2]},
+                        {"id": 2, "type": "user", "title": "Choose", "status": "pending"},
+                    ],
+                },
+            ])
+        };
+        let merged = pull_request(PullRequestState::Merged, Checks::Passing);
+        let open = pull_request(PullRequestState::Open, Checks::Passing);
+        let session = working();
+        assert_last(&phases(1), &session, &merged, "waits for you: Choose", "waiting");
+        assert_last(&phases(1), &session, &open, "next: Task 1 Later", "open");
+        assert_last(&phases(2), &session, &merged, "next: Task 1 Later", "open");
+    }
+
+    const CHECKS: [(Checks, &str, &str); 3] = [
+        (Checks::Running, "waits for CI: running", "waiting"),
+        (Checks::Failing, "CI failed", "warn"),
+        (Checks::NoneReported, "no checks reported yet", "waiting"),
+    ];
+
+    /// A phase with the fields of `addresses` whose delivery is in progress.
+    fn delivering(addresses: &Value) -> Value {
+        let mut phase = json!({"id": 9, "status": "in_progress", "tasks": [
+            {"id": 1, "title": "Push it", "type": "delivery", "status": "in_progress"},
+        ]});
+        let fields = phase.as_object_mut().unwrap();
+        fields.extend(addresses.as_object().unwrap().clone());
+        json!([phase])
+    }
+
+    #[test]
+    fn a_delivery_waits_for_the_checks_of_the_commit() {
+        let phase = delivering(&json!({"commitUrl": COMMIT, "prUrl": PULL_REQUEST}));
+        for (checks, text, mark) in CHECKS {
+            assert_last(&phase, &working(), &commit(checks), text, mark);
+        }
+        let only_pull_request = pull_request(PullRequestState::Open, Checks::Failing);
+        for github in [nothing_known(), only_pull_request] {
+            let text = "waits for CI: state not known";
+            assert_last(&phase, &working(), &github, text, "waiting");
+        }
+        let green = commit(Checks::Passing);
+        assert_last(&phase, &working(), &green, "working: Push it", "running");
+    }
+
+    #[test]
+    fn a_delivery_without_a_commit_waits_for_the_checks_of_the_pull_request() {
+        let phase = delivering(&json!({"prUrl": PULL_REQUEST}));
+        for (checks, text, mark) in CHECKS {
+            let github = pull_request(PullRequestState::Open, checks);
+            assert_last(&phase, &working(), &github, text, mark);
+        }
+        assert_says(&phase, "waits for CI: state not known", "waiting");
+        let green = pull_request(PullRequestState::Open, Checks::Passing);
+        assert_last(&phase, &working(), &green, "working: Push it", "running");
+    }
+
+    #[test]
+    fn a_delivery_without_an_address_is_work() {
+        assert_says(&delivering(&json!({})), "working: Push it", "running");
+    }
+
+    #[test]
+    fn a_phase_whose_tasks_are_all_done_waits_for_the_checks_of_its_commit() {
+        let phase = |addresses: Value| {
+            let mut phases = in_progress(&json!([
+                {"id": 1, "status": "completed"}, {"id": 2, "status": "dropped"},
+            ]));
+            let fields = phases[0].as_object_mut().unwrap();
+            fields.extend(addresses.as_object().unwrap().clone());
+            phases
+        };
+        let pushed = phase(json!({"commitUrl": COMMIT}));
+        for (checks, text, mark) in CHECKS {
+            assert_last(&pushed, &with_item("9", "Choose"), &commit(checks), text, mark);
+        }
+        let green = commit(Checks::Passing);
+        assert_last(&pushed, &working(), &green, EVERY_TASK_DONE, "warn");
+        let failing = pull_request(PullRequestState::Open, Checks::Failing);
+        let with_pull_request = phase(json!({"prUrl": PULL_REQUEST}));
+        assert_last(&with_pull_request, &working(), &failing, EVERY_TASK_DONE, "warn");
+    }
+
+    #[test]
+    fn a_commit_does_not_matter_while_work_goes_on() {
+        assert_last(
+            &json!([{"id": 9, "status": "in_progress", "commitUrl": COMMIT, "tasks": [
+                {"id": 1, "title": "Fix it", "type": "implementation", "status": "in_progress"},
+            ]}]),
+            &working(),
+            &commit(Checks::Failing),
+            "working: Fix it",
+            "running",
+        );
+    }
+
+    #[test]
+    fn it_names_the_first_task_in_progress_and_counts_the_others() {
+        let mut tasks = vec![
+            json!({"id": 1, "title": "Not yet", "status": "pending"}),
+            json!({"id": 2, "title": "Build it", "status": "in_progress"}),
+            json!({"id": 3, "title": "Test it", "status": "in_progress"}),
+        ];
+        assert_says(&in_progress(&json!(tasks)), "working: Build it and 1 more", "running");
+        tasks.push(json!({"id": 4, "status": "in_progress"}));
+        assert_last(
+            &in_progress(&json!(tasks)),
+            &idle(),
+            &nothing_known(),
+            "working: Build it and 2 more, its session is idle",
+            "running",
+        );
+    }
+
+    #[test]
+    fn work_tells_of_a_session_that_does_not_work() {
+        let phase = in_progress(&json!([{"id": 1, "title": "Build it", "status": "in_progress"}]));
+        let with_condition = |condition| SessionFacts {
+            condition,
+            ..working()
+        };
+        for (session, text) in [
+            (ended(), "working: Build it, its session has ended"),
+            (idle(), "working: Build it, its session is idle"),
+            (working(), "working: Build it"),
+            (
+                with_condition(Some(Condition::Working(WorkingReason::Background))),
+                "working: Build it",
+            ),
+            (
+                with_condition(Some(Condition::Blocked(DialogKind::Question))),
+                "working: Build it",
+            ),
+            (with_condition(None), "working: Build it"),
+        ] {
+            assert_last(&phase, &session, &nothing_known(), text, "running");
+        }
+    }
+
+    #[test]
+    fn an_open_item_that_names_it_waits_for_the_user() {
+        let tasks = |status| in_progress(&json!([{"id": 1, "title": "Build it", "status": status}]));
+        let mut session = with_item("8", "Of another phase");
+        session.open_items.extend(with_item("9", "Choose").open_items);
+        session.open_items.extend(with_item("9", "Second").open_items);
+        let github = nothing_known();
+        for status in ["pending", "completed"] {
+            assert_last(&tasks(status), &session, &github, "waits for you: Choose", "waiting");
+        }
+        assert_last(&tasks("in_progress"), &session, &github, "working: Build it", "running");
+        let other = with_item("8", "Of another phase");
+        assert_last(&tasks("pending"), &other, &github, "next: Task 1 Build it", "open");
+    }
+
+    #[test]
+    fn the_title_of_an_item_is_cut_at_300_characters() {
+        let phase = in_progress(&json!([{"id": 1, "status": "pending"}]));
+        let whole = "ż".repeat(300);
+        let cut = format!("{}…", "ż".repeat(299));
+        for (title, shown) in [(whole.clone(), &whole), (format!("{whole}ż"), &cut)] {
+            let text = format!("waits for you: {shown}");
+            assert_last(&phase, &with_item("9", &title), &nothing_known(), &text, "waiting");
+        }
+    }
+
+    #[test]
+    fn it_names_the_next_task() {
+        assert_says(
+            &in_progress(&json!([
+                {"id": 1, "status": "completed"},
+                {"id": 2, "status": "dropped"},
+                {"id": 3, "title": "Blocked", "status": "pending", "blockedBy": [4]},
+                {"id": 4, "title": "Ready", "status": "pending", "blockedBy": [1, 2]},
+            ])),
+            "next: Task 4 Ready",
+            "open",
+        );
+        assert_says(
+            &in_progress(&json!([
+                {"id": 1, "status": "dropped"},
+                {"id": 2, "title": "On hold", "status": "paused"},
+                {"id": 3, "title": "Blocked", "status": "pending", "blockedBy": [2]},
+            ])),
+            "next: Task 2 On hold",
+            "open",
+        );
+        assert_says(
+            &in_progress(&json!([{"id": 3, "status": "pending"}])),
+            "next: Task 3",
+            "open",
+        );
+    }
+}
+
+mod task {
+    use super::*;
+
+    #[test]
+    fn each_says_what_it_is_doing() {
+        let phases = in_progress(&json!([
+            {
+                "id": 1, "type": "verification", "status": "completed",
+                "review": {"outcome": "issues_found"},
+            },
+            {
+                "id": 2, "type": "verification", "status": "in_progress",
+                "review": {"outcome": "issues_found", "decision": "pending"},
+            },
+            {"id": 3, "type": "user", "status": "pending", "blockedBy": [1]},
+            {"id": 4, "type": "user", "status": "in_progress"},
+            {"id": 5, "type": "user", "status": "pending", "blockedBy": [3, 1, 4, 7]},
+            {"id": 6, "type": "implementation", "status": "in_progress"},
+            {"id": 7, "status": "dropped"},
+            {"id": 8, "status": "pending", "blockedBy": [1, 7]},
+            {"id": 9, "status": "pending", "blockedBy": ["none such"]},
+            {"id": 10, "status": "on_hold"},
+            {"id": 11},
+        ]));
+        assert_eq!(
+            task_sentences(&phases, &working(), &nothing_known()),
+            [
+                says("done", "done"),
+                says(DECISION, "waiting"),
+                says("waits for you", "waiting"),
+                says("waits for you", "waiting"),
+                says("waiting for Task 3 and 4", "waiting"),
+                says("in progress", "running"),
+                says("dropped", "other"),
+                says("not started", "open"),
+                says("waiting for Task none such", "waiting"),
+                says("on hold", "other"),
+                says("no status", "other"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_user_task_waits_for_the_user_only_in_a_phase_in_progress() {
+        for status in ["pending", "completed"] {
+            let phases = json!([{"id": 1, "status": status, "tasks": [
+                {"id": 1, "type": "user", "status": "pending"},
+            ]}]);
+            assert_eq!(
+                task_sentences(&phases, &working(), &nothing_known()),
+                [says("not started", "open")]
+            );
+        }
+    }
+
+    #[test]
+    fn one_in_progress_tells_of_its_session_and_a_delivery_of_the_checks() {
+        let phases = |addresses: Value| {
+            let mut phases = in_progress(&json!([
+                {"id": 1, "status": "in_progress"},
+                {"id": 2, "type": "delivery", "status": "in_progress"},
+            ]));
+            let fields = phases[0].as_object_mut().unwrap();
+            fields.extend(addresses.as_object().unwrap().clone());
+            phases
+        };
+        let pushed = phases(json!({"commitUrl": COMMIT}));
+        assert_eq!(
+            task_sentences(&pushed, &idle(), &commit(Checks::Failing)),
+            [
+                says("in progress, its session is idle", "running"),
+                says("CI failed", "warn"),
+            ]
+        );
+        for (phases, github) in [
+            (pushed, commit(Checks::Passing)),
+            (phases(json!({})), nothing_known()),
+        ] {
+            assert_eq!(
+                task_sentences(&phases, &ended(), &github),
+                [
+                    says("in progress, its session has ended", "running"),
+                    says("in progress", "running"),
+                ]
+            );
+        }
+    }
+}
+
+mod result {
+    use super::*;
+
+    fn summary(phases: &Value, session: &SessionFacts) -> Value {
+        let plan = plan_of(phases);
+        serde_json::to_value(plan.told(session, &nothing_known()).summary()).unwrap()
+    }
+
+    #[test]
+    fn the_plan_keeps_its_fields_and_gains_the_sentences() {
+        let phases = in_progress(&json!([{"id": 1, "title": "Build it", "status": "in_progress"}]));
+        let mut told = told(&phases, &working(), &nothing_known());
+        let mut plain = serde_json::to_value(plan_of(&phases)).unwrap();
+        assert_ne!(told["stamp"], plain["stamp"]);
+        told["stamp"] = Value::Null;
+        plain["stamp"] = Value::Null;
+        plain["phases"][0]["says"] = says("working: Build it", "running");
+        plain["phases"][0]["tasks"][0]["says"] = says("in progress", "running");
+        assert_eq!(told, plain);
+    }
+
+    #[test]
+    fn the_summary_has_the_sentence_of_the_first_phase_in_progress() {
+        let phases = json!([
+            {"id": 1, "status": "completed"},
+            {"id": 2, "status": "in_progress", "tasks": [{"id": 1, "status": "pending"}]},
+            {"id": 3, "status": "in_progress"},
+        ]);
+        let told = told(&phases, &working(), &nothing_known());
+        let summary = summary(&phases, &working());
+        assert_eq!(summary["stamp"], told["stamp"]);
+        assert_eq!(summary["current"]["id"], "2");
+        assert_eq!(summary["current"]["says"], says("next: Task 1", "open"));
+        assert_eq!(summary["currentCount"], 2);
+    }
+
+    #[test]
+    fn a_summary_without_a_phase_in_progress_has_no_sentence() {
+        let phases = json!([{"id": 1, "status": "completed"}]);
+        assert_eq!(summary(&phases, &working())["current"], Value::Null);
+    }
+
+    #[test]
+    fn the_stamp_changes_with_the_sentences_only() {
+        let phases = json!([
+            {"id": 1, "status": "in_progress", "tasks": [{"id": 1, "status": "in_progress"}]},
+            {"id": 2, "status": "completed", "prUrl": PULL_REQUEST},
+        ]);
+        let stamp = |session: &SessionFacts, github: &GithubAnswers| {
+            told(&phases, session, github)["stamp"].clone()
+        };
+        let known = |state, checks| pull_request(state, checks);
+        let first = stamp(&working(), &nothing_known());
+        assert_eq!(stamp(&working(), &nothing_known()), first);
+        assert_eq!(stamp(&with_item("2", "Unsaid"), &nothing_known()), first);
+        assert_ne!(stamp(&idle(), &nothing_known()), first);
+        let open = known(PullRequestState::Open, Checks::Passing);
+        assert_ne!(stamp(&working(), &open), first);
+        let still_open = known(PullRequestState::Open, Checks::Failing);
+        assert_eq!(stamp(&working(), &still_open), stamp(&working(), &open));
+    }
+
+    #[test]
+    fn a_sentence_of_a_task_alone_changes_the_stamp() {
+        let phases = json!([{"id": 1, "status": "paused", "tasks": [
+            {"id": 1, "status": "in_progress"},
+        ]}]);
+        let stamp = |session: &SessionFacts| told(&phases, session, &nothing_known())["stamp"].clone();
+        assert_ne!(stamp(&working()), stamp(&idle()));
+    }
+}
+
+mod github {
+    use super::*;
+
+    #[test]
+    fn a_plan_names_each_address_it_needs_once() {
+        let other_commit = COMMIT.replace("0123", "aaaa");
+        let addresses = plan_of(&json!([
+            {"id": 1, "status": "completed", "prUrl": PULL_REQUEST, "commitUrl": other_commit},
+            {"id": 2, "status": "pending", "prUrl": "https://github.com/Made-Up/walks/pull/4/files"},
+            {"id": 3, "status": "in_progress", "commitUrl": COMMIT},
+            {"id": 4, "status": "pending", "commitUrl": COMMIT},
+            {"id": 5, "status": "dropped", "prUrl": "https://github.com/made-up/walks/pull/5"},
+            {"id": 6, "status": "reverted", "prUrl": "https://github.com/made-up/walks/pull/6"},
+            {"id": 7, "prUrl": "https://github.com/made-up/walks/pull/7"},
+            {"id": 8, "status": "pending", "prUrl": "https://example.org/pull/8"},
+        ]))
+        .github_addresses();
+        let pull_requests: Vec<_> = addresses.pull_requests.iter().map(PullRequest::url).collect();
+        assert_eq!(
+            pull_requests,
+            [PULL_REQUEST, "https://github.com/made-up/walks/pull/7"]
+        );
+        let commits: Vec<_> = addresses.commits.iter().map(CommitAddress::url).collect();
+        assert_eq!(commits, [COMMIT]);
+    }
+
+    #[test]
+    fn an_answer_is_found_in_any_letter_case_until_it_is_taken_back() {
+        let mut answers = pull_request(PullRequestState::Merged, Checks::Passing);
+        let address = PullRequest::from_url("https://github.com/Made-Up/Walks/pull/4").unwrap();
+        assert!(answers.pull_request(&address).is_some());
+        answers.set_pull_request(&address, None);
+        assert_eq!(answers.pull_request(&address), None);
+
+        let mut answers = commit(Checks::Running);
+        let address = CommitAddress::from_url(COMMIT).unwrap();
+        assert_eq!(answers.commit(&address), Some(Checks::Running));
+        answers.set_commit(&address, None);
+        assert_eq!(answers.commit(&address), None);
+    }
+}
+
+mod made_up_manifests {
+    use super::*;
+
+    #[test]
+    fn a_completed_phase_with_a_task_that_was_never_closed() {
+        assert_says(
+            &json!([{"id": 33, "title": "Walks", "status": "completed", "tasks": [
+                {"id": 12, "type": "verification", "status": "completed",
+                 "review": {"outcome": "issues_found", "decision": "approved"}},
+                {"id": 13, "title": "Try it", "type": "implementation", "status": "pending",
+                 "blockedBy": [12]},
+                {"id": 14, "type": "verification", "status": "completed",
+                 "review": {"outcome": "passed", "decision": null}},
+            ]}]),
+            "marked done, but Task 13 is not",
+            "warn",
+        );
+    }
+
+    #[test]
+    fn a_phase_whose_last_step_is_a_choice_that_no_task_holds() {
+        let phases = json!([
+            {"id": 45, "title": "Mockups", "status": "in_progress", "branch": "mockups", "tasks": [
+                {"id": 1, "title": "Draw them", "status": "completed"},
+                {"id": 2, "title": "Check them", "type": "verification", "status": "completed",
+                 "blockedBy": [1], "review": {"outcome": "passed"}},
+            ]},
+        ]);
+        let session = with_item("45", "Which mockup do you choose?");
+        assert_last(
+            &phases,
+            &session,
+            &nothing_known(),
+            "waits for you: Which mockup do you choose?",
+            "waiting",
+        );
+    }
+
+    #[test]
+    fn a_phase_with_every_task_completed_and_nothing_else_known() {
+        let phases = in_progress(&json!([
+            {"id": 1, "status": "completed"},
+            {"id": 2, "type": "verification", "status": "completed", "blockedBy": [1]},
+        ]));
+        for session in [working(), idle(), ended()] {
+            assert_last(&phases, &session, &nothing_known(), EVERY_TASK_DONE, "warn");
+        }
+    }
+}

@@ -9,21 +9,22 @@ use std::hash::{DefaultHasher, Hasher};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::sentences::Says;
 use super::{PlanningFile, Problem};
 use crate::commit_address::CommitAddress;
 use crate::json::to_compact_text;
 
 /// The most characters kept of a title, a branch, a decision and the initiative's name.
-const TEXT_CHARS: usize = 300;
+pub(super) const TEXT_CHARS: usize = 300;
 /// The most characters kept of an id, a status and the other texts that are one word.
 const WORD_CHARS: usize = 80;
 /// The longest address of a pull request or a commit that is kept; a longer one is none.
 const ADDRESS_CHARS: usize = 2048;
 
-const COMPLETED: &str = "completed";
-const IN_PROGRESS: &str = "in_progress";
+pub(super) const COMPLETED: &str = "completed";
+pub(super) const IN_PROGRESS: &str = "in_progress";
 /// The statuses of what is no longer part of the plan.
-const LEFT_OUT: [&str; 2] = ["reverted", "dropped"];
+pub(super) const LEFT_OUT: [&str; 2] = ["reverted", "dropped"];
 
 /// What a planning file holds that could not be used.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -59,27 +60,27 @@ pub(super) struct Phase {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PhaseFields {
-    id: String,
+    pub id: String,
     title: Option<String>,
-    status: Option<String>,
-    blocked_by: Vec<String>,
-    upstream_gate: Option<String>,
+    pub status: Option<String>,
+    pub blocked_by: Vec<String>,
+    pub upstream_gate: Option<String>,
     branch: Option<String>,
-    pr_url: Option<String>,
-    commit_url: Option<CommitAddress>,
+    pub pr_url: Option<String>,
+    pub commit_url: Option<CommitAddress>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Task {
-    id: String,
-    title: Option<String>,
-    r#type: Option<String>,
+    pub id: String,
+    pub title: Option<String>,
+    pub r#type: Option<String>,
     model: Option<String>,
-    status: Option<String>,
-    blocked_by: Vec<String>,
-    outcome: Option<String>,
-    decision: Option<String>,
+    pub status: Option<String>,
+    pub blocked_by: Vec<String>,
+    pub outcome: Option<String>,
+    pub decision: Option<String>,
 }
 
 /// Why an initiative cannot be read as it is now, and since when.
@@ -99,6 +100,14 @@ pub(super) struct PlannedPhase {
     #[serde(flatten)]
     pub fields: PhaseFields,
     pub tasks: Option<Vec<Task>>,
+    #[serde(flatten)]
+    pub file: TasksFile,
+}
+
+/// What is told of the `TASKS.json` of a phase beside its tasks.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TasksFile {
     /// When the `TASKS.json` that the tasks are from last changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changed: Option<String>,
@@ -115,14 +124,14 @@ pub(super) struct PlannedPhase {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
-    slug: String,
-    stamp: String,
+    pub(super) slug: String,
+    pub(super) stamp: String,
     /// When the `PHASES.json` that the phases are from last changed.
     #[serde(skip_serializing_if = "Option::is_none")]
-    changed: Option<String>,
-    left_out: Option<LeftOut>,
-    problem: Option<ShownProblem>,
-    phases: Vec<PlannedPhase>,
+    pub(super) changed: Option<String>,
+    pub(super) left_out: Option<LeftOut>,
+    pub(super) problem: Option<ShownProblem>,
+    pub(super) phases: Vec<PlannedPhase>,
 }
 
 /// How far an initiative is, serialised as the page gets it with the session.
@@ -149,6 +158,8 @@ struct CurrentPhase {
     split: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     changed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    says: Option<Says>,
 }
 
 impl Plan {
@@ -194,14 +205,31 @@ impl Plan {
     }
 }
 
+impl Summary {
+    /// The summary with what its current phase says, under the stamp of the plan that says it.
+    pub(super) fn telling(mut self, stamp: String, says: Option<Says>) -> Self {
+        self.stamp = stamp;
+        if let Some(current) = &mut self.current {
+            current.says = says;
+        }
+        self
+    }
+}
+
+impl Task {
+    pub fn status(&self) -> Option<&str> {
+        self.status.as_deref()
+    }
+}
+
 impl PlannedPhase {
-    fn status(&self) -> Option<&str> {
+    pub fn status(&self) -> Option<&str> {
         self.fields.status.as_deref()
     }
 
     fn as_current(&self) -> CurrentPhase {
         let tasks = self.tasks.as_deref().unwrap_or_default();
-        let statuses = || tasks.iter().map(|task| task.status.as_deref());
+        let statuses = || tasks.iter().map(Task::status);
         CurrentPhase {
             id: self.fields.id.clone(),
             title: self.fields.title.clone(),
@@ -210,7 +238,8 @@ impl PlannedPhase {
                 .count(),
             total: total(statuses()),
             split: self.tasks.is_some(),
-            changed: self.changed.clone(),
+            changed: self.file.changed.clone(),
+            says: None,
         }
     }
 }
@@ -385,7 +414,7 @@ fn id(value: &Value) -> Option<String> {
 }
 
 /// `text` in at most `max_chars` characters, the last one `…` when some were cut off.
-fn cut(text: &str, max_chars: usize) -> String {
+pub(super) fn cut(text: &str, max_chars: usize) -> String {
     if text.chars().nth(max_chars).is_none() {
         return text.to_owned();
     }
