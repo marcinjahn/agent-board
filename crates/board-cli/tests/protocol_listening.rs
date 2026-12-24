@@ -118,18 +118,17 @@ mod lifelines {
         let claude_code = ClaudeCode::start();
         let pid = claude_code.pid();
         let env = [
-            ("SESSION_BOARD_LIFELINE", "on"),
+            ("CLAUDE_CODE_SESSION_ID", "s1"),
+            ("CLAUDE_SESSION_BOARD_PROGRAM_PID", pid.as_str()),
             ("CLAUDE_PID", pid.as_str()),
         ];
 
-        let output = board.sb_with(&["session", "s1", "{}"], "", &env);
+        let output = board.sb_detached(&["session", "s1", "{}"], "", &env);
         assert!(output.success(), "{}", output.stderr);
         assert!(wait_until(REPORT_TIMEOUT, || {
             board.page_session("s1")["live"] == true
         }));
-        // Under a Claude Code the lifeline follows that one instead, which outlives the test.
-        let output = board.sb_with(&["ended"], &json!({"session_id": "s1"}).to_string(), &env);
-        assert!(output.success(), "{}", output.stderr);
+        drop(claude_code);
 
         assert!(wait_until(REPORT_TIMEOUT, || {
             board.page_session("s1")["live"] == false
@@ -141,12 +140,12 @@ mod lifelines {
         let board = Board::serving();
         let claude_code = ClaudeCode::start();
         let pid = claude_code.pid();
-        let env = [
-            ("SESSION_BOARD_LIFELINE", "off"),
-            ("CLAUDE_PID", pid.as_str()),
-        ];
 
-        let output = board.sb_with(&["session", "s1", "{}"], "", &env);
+        let output = board.sb_detached(
+            &["session", "s1", "{}"],
+            "",
+            &[("CLAUDE_PID", pid.as_str())],
+        );
         assert!(output.success(), "{}", output.stderr);
         std::thread::sleep(Duration::from_secs(1));
 

@@ -8,12 +8,13 @@ A session started with `session-board launch` is told how to use the board by on
 ## The start note
 
 A session with a hook set gets the start note from the `start-note` entry of that set
-(`hook_set.rs`). Unlike the other entries it is one Claude Code waits for, with a timeout, and its
-standard output is kept. The note's text is the `NOTE` constant of `commands/start_note.rs`, and
-nowhere else; `SKILL.md` need not agree with it. The hook also appends to the file Claude Code names
-in `CLAUDE_ENV_FILE` (`bash_environment.rs`): the checkout's `bin` at the end of `PATH`, and the
-board's variables that reach only the hook's own command line in a cage. Other hooks write that file
-too, so it is only ever appended to. `session_start.rs` holds what the two hooks share.
+(`hook_set.rs`). Claude Code waits for it, with a timeout, as for the `event` entries of a session's
+start and end, and unlike theirs its standard output is kept. The note's text is the `NOTE` constant
+of `commands/start_note.rs`, and nowhere else; `SKILL.md` need not agree with it. The hook also
+appends to the file Claude Code names in `CLAUDE_ENV_FILE` (`bash_environment.rs`): the checkout's
+`bin` at the end of `PATH`, and the board's variables that reach only the hook's own command line in
+a cage. Other hooks write that file too, so it is only ever appended to. `session_start.rs` holds
+what the two hooks share.
 
 The hook set adds the capability name `start-note`, which only `commands/instruction.rs` reads, to
 stay silent. The watcher, the `instruction` entry and that name go together when they go.
@@ -65,8 +66,9 @@ program's one `--settings`.
   program), `hook_event.rs` (reducing a hook's input; a refusal in a batch is known by the start of
   Claude Code's own text, and one worded otherwise ends its item as `Closed`),
   `pull_request_call.rs` (the pull request taken from a `Bash` call) and `commands/event.rs` (the
-  `event` hook, which prints nothing, never starts the server and always exits successfully; the
-  `start-note` entry is described in "The start note").
+  `event` hook, which prints nothing, never starts the server and always exits successfully; it sends
+  the registration report of `registration.rs` before a session's start and ends the lifeline at its
+  end; the `start-note` entry is described in "The start note").
 - `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments and capability names to the
   program, and whether the session takes `Deliver` messages.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's

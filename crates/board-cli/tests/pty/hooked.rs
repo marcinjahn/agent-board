@@ -133,8 +133,7 @@ impl<'a> HookedSession<'a> {
     ) -> Self {
         let dir = report_dir();
         stand_ins(world, dir.path());
-        let (terminal, launcher) =
-            world.start(name, location, world.board.home(), launch_args, true);
+        let (terminal, launcher) = world.start(name, location, world.board.home(), launch_args);
         let args = dir.path().join("args");
         wait_until(|| args.exists(), PATIENCE, "the program to start");
         terminal.wait_for(READY.as_bytes());
@@ -252,29 +251,17 @@ impl<'a> HookedSession<'a> {
         self.order(Runner::AtOnce, hooks);
     }
 
-    /// Runs the hooks for `input` with `register` beside them, which links a session again whose id
-    /// the board has moved away from; an event of that id alone does not. Only for a session on the
-    /// host, where the command finds the board by the variables of the program.
-    pub fn fire_with_register(&self, input: Value) {
-        let mut hooks = self.hooks_for(input.clone(), &self.sid);
-        hooks.push(self.registration(input));
-        self.order(Runner::AtOnce, hooks);
-    }
-
     /// Links the session with `register` alone, so that the board knows it before any event of
-    /// it. Only for a session on the host, as [`fire_with_register`](Self::fire_with_register).
+    /// it. Only for a session on the host, where the command finds the board by the variables of
+    /// the program.
     pub fn register(&self) {
-        let registration = self.registration(hook_sample("SessionStart--startup"));
+        let binary = self.world.board.checkout().join(".bin/session-board");
+        let registration = Hook {
+            command: format!("{} register >/dev/null 2>&1 || true", shell_quote(&binary)),
+            input: with_sid(hook_sample("SessionStart--startup"), &self.sid),
+        };
         self.order(Runner::Program, vec![registration]);
         self.wait_for_lifeline();
-    }
-
-    fn registration(&self, input: Value) -> Hook {
-        let binary = self.world.board.checkout().join(".bin/session-board");
-        Hook {
-            command: format!("{} register >/dev/null 2>&1 || true", shell_quote(&binary)),
-            input: with_sid(input, &self.sid),
-        }
     }
 
     /// Runs the same hooks for `input` as a `claude` of session `sid` that the program started.
@@ -342,7 +329,7 @@ impl<'a> HookedSession<'a> {
         }
     }
 
-    /// The hooks that hear `input` in session `sid`.
+    /// The hooks that report `input` in session `sid`.
     fn hooks_for(&self, input: Value, sid: &str) -> Vec<Hook> {
         let input = with_sid(input, sid);
         let commands = self.commands_for(&input);
@@ -400,8 +387,7 @@ impl<'a> HookedSession<'a> {
         self.hooks[event].as_array().into_iter().flatten()
     }
 
-    /// The commands of the entries that Claude Code would run for `input` without waiting for
-    /// them.
+    /// The commands that report an event among those Claude Code would run for `input`.
     fn commands_for(&self, input: &Value) -> Vec<&str> {
         let event = input["hook_event_name"].as_str().expect("an event name");
         self.entries_of(event)
@@ -410,7 +396,6 @@ impl<'a> HookedSession<'a> {
                 Some(matcher) => matcher.split('|').any(|tool| input["tool_name"] == tool),
             })
             .flat_map(hooks_of)
-            .filter(|hook| hook["async"] == true)
             .filter(|hook| match hook["if"].as_str() {
                 None => true,
                 Some(condition) => input["tool_input"]["command"]
@@ -418,6 +403,7 @@ impl<'a> HookedSession<'a> {
                     .is_some_and(|command| matches_condition(condition, command)),
             })
             .map(command_of)
+            .filter(|command| command.contains(" event "))
             .collect()
     }
 }

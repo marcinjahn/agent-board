@@ -171,12 +171,14 @@ impl<'a> Started<'a> {
         self.session.observe(&script, &input.to_string())
     }
 
-    /// What each `SessionStart` hook that Claude Code waits for leaves.
+    /// What each `SessionStart` hook that Claude Code waits for leaves, but those that succeed and
+    /// say nothing.
     fn start_hooks(&self) -> Vec<Output> {
         self.session
             .waited_for_commands("SessionStart")
             .into_iter()
             .map(|command| self.start_hook(command))
+            .filter(|output| *output != Output::of(0, ""))
             .collect()
     }
 
@@ -212,7 +214,7 @@ fn a_launched_session_runs_the_calls_of_the_note_as_they_are_written() {
         assert_eq!(started.session.environment_names_the_board(), !in_a_cage);
 
         let [output] = &started.start_hooks()[..] else {
-            panic!("one hook to wait for");
+            panic!("one hook that says something");
         };
 
         let note = context(output);

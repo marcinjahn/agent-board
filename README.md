@@ -752,7 +752,8 @@ server is not running. A session started in a terminal without the launcher is n
 neither the start note nor the older text and stays off the board until it creates its tab with `sb session`, as it does
 when you invoke `/board` in it. A session event of a launched session that has no link yet (see [What
 a launched session reports](#what-a-launched-session-reports)) sends the same report, unless it is
-the session's end or comes from a subagent. `/clear` and resuming give the session a new id in
+the session's end or comes from a subagent, and the session's start sends it whatever link the
+session has. `/clear` and resuming give the session a new id in
 the same session host, and the report moves the link to it. The old session id is then released: its
 lifeline is ended, so it stops being live at once, and its board is deleted when it holds nothing but
 the link (no title, no items, nothing else), otherwise kept, unlinked, as an ended session with
@@ -824,11 +825,12 @@ what a registration report creates), holds no link and is not live, together wit
 A bare board that holds a link is kept by this, as is a board that cannot be read and a board whose
 lifeline cannot be checked; a failed removal is logged and does not stop the start. Removed boards
 do not come back when an earlier binary is run. A session that was wrongly linked at the update gets
-its link back at its next start event (`/clear`, resuming or compacting). Every `session`, `item`
-and `watch` command and every registration report for a controllable session starts a lifeline
-again, so a session released by mistake comes back by itself. The links are kept in the board files,
-so a server restart does not lose them. A session launched before the update that added the hook is
-linked at its next start event.
+its link back at its next start event (`/clear`, resuming or compacting). Every registration report
+for a controllable session starts a lifeline again, and so does every command with which a launched
+session writes to its own board or watches it, so a session released by mistake comes back by
+itself. A command that names another session, or that a nested run gives, starts none. The links are
+kept in the board files, so a server restart does not lose them. A session launched before the
+update that added the hook is linked at its next start event.
 
 Every report is recorded in `events.jsonl` as a `registration` event (see [Security](#security)), so
 you can see afterwards why a session was or was not linked.
@@ -959,9 +961,12 @@ holds) and posts it to the board server. For each command of
 [`SESSION_BOARD_PR_COMMANDS`](#pull-requests-opened-by-another-command) the hook set has two further
 entries. One entry, `PostToolBatch`, runs after every batch of tool calls: no other hook tells that
 you refused a plan or a permission prompt with typed feedback, or a subagent's prompt in any way.
-These hooks run in the background and print nothing; the one of them Claude Code waits for, at an
-interrupt, gives up within a second. Like the registration report, they never start the board server and never
-fail the session, so what happens while the server is not running is not reported later.
+These hooks print nothing and run in the background but for three that Claude Code waits for: at an
+interrupt, which gives up within a second, and at the session's start and end, for at most 10 seconds
+each. The one at the start sends the registration report before the event, so a session that is
+started again is live and controllable at once; the one at the end ends the session's lifeline, also
+while the server is not running. Like the registration report, they never start the board server and
+never fail the session, so what happens while the server is not running is not reported later.
 
 #### The states
 

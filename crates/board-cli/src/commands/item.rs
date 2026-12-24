@@ -5,9 +5,9 @@ use std::process::ExitCode;
 use board_core::id::is_valid_id;
 
 use crate::client::Client;
-use crate::commands::Failure;
+use crate::commands::{Failure, current_session};
 use crate::context::Context;
-use crate::{json_io, liveness};
+use crate::json_io;
 
 const USAGE: &str = "usage: session-board item <item-id> [json] [--session <SID>]";
 
@@ -35,6 +35,6 @@ pub fn run(
             Some(&fields),
         )
         .map_err(|error| Failure::new(error.to_string()))?;
-    liveness::keep_alive(ctx, sid);
+    current_session::keep_alive(ctx, sid);
     Ok(ExitCode::SUCCESS)
 }

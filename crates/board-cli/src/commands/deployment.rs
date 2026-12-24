@@ -11,10 +11,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client::Client;
-use crate::commands::current_session::SessionOption;
+use crate::commands::current_session::{self, SessionOption};
 use crate::commands::{Failure, server_failure};
 use crate::context::Context;
-use crate::liveness;
 
 /// What `session-board deployment` is asked to do. The states are read as texts, so that a wrong
 /// one is refused with the server's sentence and not with `clap`'s.
@@ -195,7 +194,7 @@ fn write(ctx: &Context, sid: &str, path: &str, body: &Value) -> Result<String, F
     let reply = Client::new(ctx)
         .request("POST", &route, Some(&body.to_string()))
         .map_err(|error| server_failure(&error))?;
-    liveness::keep_alive(ctx, sid);
+    current_session::keep_alive(ctx, sid);
     Ok(reply)
 }
 

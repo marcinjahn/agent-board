@@ -28,6 +28,10 @@ pub(crate) const START_NOTE_CAPABILITY: &str = "start-note";
 const SUBMITTED_PROMPT: &str = "UserPromptSubmit";
 /// Claude Code waits for an `Interrupt` hook even when it is `async`, so it gets a short limit.
 const INTERRUPT_TIMEOUT_SECONDS: u32 = 3;
+/// How long a session's start may wait for its registration report and its event.
+const START_TIMEOUT_SECONDS: u32 = 10;
+/// How long a session's end may wait for its lifeline to end and for its event.
+const END_TIMEOUT_SECONDS: u32 = 10;
 /// How long a session's start may wait for its start note.
 const START_NOTE_TIMEOUT_SECONDS: u32 = 10;
 
@@ -208,7 +212,7 @@ struct Entry<'a> {
     /// Whether the entry runs all the time while a session works, rather than now and then.
     at_every_step: bool,
     runs: Runs<'a>,
-    /// Whether Claude Code waits for the hook and reads what it prints.
+    /// Whether Claude Code waits for the hook and reads what it prints, if anything.
     waited_for: bool,
 }
 
@@ -292,7 +296,11 @@ const WAITING_TOOLS: &str = "AskUserQuestion|ExitPlanMode";
 const AFTER_A_CALL: [&str; 2] = ["PostToolUse", "PostToolUseFailure"];
 
 const ENTRIES: [Entry<'static>; 18] = [
-    Entry::of("SessionStart"),
+    // A session's first prompt must not overtake its registration, and what a hook that is not
+    // waited for still has to do at the end of a session may be lost with it.
+    Entry::of("SessionStart")
+        .waited_for()
+        .with_timeout(START_TIMEOUT_SECONDS),
     Entry::of("SessionStart")
         .running(Runs::StartNote)
         .waited_for()
@@ -300,7 +308,9 @@ const ENTRIES: [Entry<'static>; 18] = [
     Entry::of(SUBMITTED_PROMPT),
     Entry::of("Stop"),
     Entry::of("StopFailure"),
-    Entry::of("SessionEnd"),
+    Entry::of("SessionEnd")
+        .waited_for()
+        .with_timeout(END_TIMEOUT_SECONDS),
     Entry::of("PermissionRequest"),
     Entry::of("Notification"),
     Entry::of("TaskCreated"),
@@ -572,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn only_interrupt_and_the_start_note_have_a_timeout() {
+    fn every_hook_claude_code_waits_for_has_a_timeout() {
         let hooks = hook_set(HookSetting::Whole).unwrap();
 
         let timeouts: Vec<(&str, &Value)> = all_hooks(&hooks)
@@ -582,12 +592,17 @@ mod tests {
 
         assert_eq!(
             timeouts,
-            [("SessionStart", &json!(10)), ("Interrupt", &json!(3))]
+            [
+                ("SessionStart", &json!(10)),
+                ("SessionStart", &json!(10)),
+                ("SessionEnd", &json!(10)),
+                ("Interrupt", &json!(3)),
+            ]
         );
     }
 
     #[test]
-    fn every_hook_but_the_start_note_is_asynchronous_and_all_are_in_the_shell_form() {
+    fn only_the_hooks_of_a_sessions_start_and_end_are_waited_for_and_all_are_in_the_shell_form() {
         for command in [host_command(), cage_command()] {
             for setting in [HookSetting::Whole, HookSetting::WithoutCalls] {
                 let hooks = HookSet::new(setting, &command, &PrCommands::default()).unwrap();
@@ -603,7 +618,15 @@ mod tests {
                 }
 
                 let start_note = command.start_note();
-                assert_eq!(waited_for, [("SessionStart", start_note.as_str())]);
+                let plain = command.plain();
+                assert_eq!(
+                    waited_for,
+                    [
+                        ("SessionStart", plain.as_str()),
+                        ("SessionStart", start_note.as_str()),
+                        ("SessionEnd", plain.as_str()),
+                    ]
+                );
             }
         }
     }

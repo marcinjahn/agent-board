@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use board_core::lifeline::is_live;
 use board_core::procfs;
 use board_core::store::Store;
+use board_session_host::pty::PROGRAM_PID_VARIABLE;
 
 use crate::cage;
 use crate::context::Context;
@@ -125,12 +126,16 @@ fn claude_ancestors(
 }
 
 /// Makes sure a process holds the session's lifeline for as long as its Claude Code runs, by
-/// starting one detached unless one holds it already.
+/// starting one detached unless one holds it already. `sid` is the session this process runs in.
+///
+/// Only the session's own program has a lifeline: a `claude` that the session starts itself, or one
+/// that no session host started, gets none.
 ///
 /// This never fails the command that calls it: a session that gets no lifeline is only shown as
 /// not running.
 pub fn keep_alive(ctx: &Context, sid: &str) {
-    if env::var("SESSION_BOARD_LIFELINE").is_ok_and(|value| value == "off") {
+    let program_pid = env::var(PROGRAM_PID_VARIABLE).ok();
+    if own_session_pid(program_pid.as_deref(), session_pid_on_host).is_none() {
         return;
     }
     let store = Store::new(&ctx.endpoint.state_dir);

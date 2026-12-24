@@ -5,9 +5,8 @@ use std::process::ExitCode;
 use serde_json::json;
 
 use crate::client::Client;
-use crate::commands::{Failure, server_failure};
+use crate::commands::{Failure, current_session, server_failure};
 use crate::context::Context;
-use crate::liveness;
 
 const USAGE: &str = "usage: session-board finished [<one line>] [--session <SID>]
 quote the line, so that it is one argument";
@@ -32,7 +31,7 @@ pub fn run(
     Client::new(ctx)
         .request("POST", &format!("sessions/{sid}/finished"), Some(&body))
         .map_err(|error| server_failure(&error))?;
-    liveness::keep_alive(ctx, sid);
+    current_session::keep_alive(ctx, sid);
     println!("the board has the work of this session as finished, until its next turn");
     Ok(ExitCode::SUCCESS)
 }

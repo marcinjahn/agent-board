@@ -118,7 +118,6 @@ impl CageSession {
             Location::Cage,
             reports.path(),
             &[path_arg(reports.path())],
-            true,
         );
         wait_until(
             || world.is_controllable_and_live(CAGE_SID),

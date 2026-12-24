@@ -8,16 +8,17 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use board_core::session_event::{EventResult, HookEvent, SessionEvent, SessionEventReply};
+use board_core::store::Store;
 use board_session_host::pty::PROGRAM_PID_VARIABLE;
 use board_session_host::socket_dir::SessionName;
 use jiff::Timestamp;
 
-use super::register::{REPORT_TIMEOUT, send_registration};
 use crate::client::Client;
 use crate::context::Context;
 use crate::hook_event;
 use crate::hook_input::current_dir;
 use crate::liveness;
+use crate::registration::{REPORT_TIMEOUT, send_registration};
 
 /// What one post of an event may take.
 const POST_TIMEOUT: Duration = Duration::from_millis(800);
@@ -43,8 +44,12 @@ impl Stamp {
 }
 
 /// Posts the event the hook input is about, as one of the session called `name`, to a running
-/// board server. `further_command` is the command of a hook entry that names one. A server that has no link for the session is sent the registration report and
-/// then the event once more.
+/// board server. `further_command` is the command of a hook entry that names one.
+///
+/// The start of a session is preceded by its registration report, because a session that is
+/// started again may run under another session host than the one the server knows. For any other
+/// event the report is only sent to a server that has no link for the session, followed by the
+/// event once more. The end of a session also ends its lifeline, whether or not a server runs.
 ///
 /// A hook must not disturb its session: this prints nothing, never starts the board server and
 /// exits successfully whatever goes wrong.
@@ -72,22 +77,35 @@ fn report(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp)
 
     let event = &report.event;
     let deadline = Deadline::of(event, started);
-    if post(&ctx, &report.sid, event, deadline)? != EventResult::NoLink {
+    let register = || {
+        let cwd = report.cwd.as_deref()?;
+        let timeout = deadline.limit(REPORT_TIMEOUT)?;
+        send_registration(&ctx, &report.sid, host_pid, cwd, timeout)
+    };
+    let post = || post(&ctx, &report.sid, event, deadline);
+
+    // A subagent's event says nothing about the processes the session runs in.
+    if event.agent_id.is_some() {
+        post()?;
         return Some(());
     }
-    // The end of a session must not link it, and a subagent's event says nothing about a session
-    // that the server does not know.
-    if event.kind() == Some(HookEvent::SessionEnd) || event.agent_id.is_some() {
-        return Some(());
+    match event.kind() {
+        Some(HookEvent::SessionStart) => {
+            // The server may know the session already, so the event is worth posting either way.
+            let _ = register();
+            post()?;
+        }
+        Some(HookEvent::SessionEnd) => {
+            let _ = Store::new(&ctx.endpoint.state_dir).end_lifeline(&report.sid);
+            post()?;
+        }
+        _ => {
+            if post()? == EventResult::NoLink {
+                register()?;
+                post()?;
+            }
+        }
     }
-    send_registration(
-        &ctx,
-        &report.sid,
-        host_pid,
-        report.cwd.as_deref()?,
-        deadline.limit(REPORT_TIMEOUT)?,
-    )?;
-    post(&ctx, &report.sid, event, deadline)?;
     Some(())
 }
 

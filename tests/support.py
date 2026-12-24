@@ -55,7 +55,6 @@ class BoardTestCase(unittest.TestCase):
             "SESSION_BOARD_DEPLOY_OWNERS": DEPLOY_OWNER,
             "SESSION_BOARD_REDELIVER_AFTER_SECONDS": "1",
             # The tests may run under a Claude Code, which is not the Claude Code of their sessions.
-            "SESSION_BOARD_LIFELINE": "off",
             # No test's server shows a desktop notification on the host.
             "SESSION_BOARD_REMIND_AFTER_SECONDS": "0",
             **self.extra_env,

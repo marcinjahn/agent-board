@@ -38,8 +38,11 @@ const IN_A_CAGE: [(&str, &str); 3] = [
     ("AGENT_CAGE_HOST_PID", "4242"),
     (PROGRAM_PID, "4242"),
 ];
-/// What a run may take in all, whatever the server does.
+/// What the run of any event but a session's start may take in all, whatever the server does.
 const IN_TIME: Duration = Duration::from_secs(1);
+/// What the run of a session's start may take, whose registration has a longer limit of its own.
+/// Claude Code gives up on it after 10 seconds.
+const START_IN_TIME: Duration = Duration::from_secs(8);
 
 /// A `claude` a session host started: it notes its process id, runs the rest of its arguments
 /// with that as the program's, and notes how long they took.
@@ -139,6 +142,14 @@ fn input(event: &str, more: &Value) -> String {
 
 fn stop_input() -> String {
     input("Stop", &json!({}))
+}
+
+fn start_input() -> String {
+    input("SessionStart", &json!({"source": "resume"}))
+}
+
+fn end_input() -> String {
+    input("SessionEnd", &json!({"reason": "prompt_input_exit"}))
 }
 
 /// Runs `event <args>` under `claudes`, outermost first, and checks what every run has in common:
@@ -401,7 +412,9 @@ fn only_the_sessions_own_run_posts_anything() {
     ];
 
     for (claudes, env) in runs {
-        event_under(&board, claudes, &[NAME], &stop_input(), env);
+        for stdin in [start_input(), stop_input(), end_input()] {
+            event_under(&board, claudes, &[NAME], &stdin, env);
+        }
     }
 
     assert_eq!(server.paths(), Vec::<String>::new());
@@ -446,10 +459,12 @@ fn unusable_input_and_an_invalid_name_post_nothing() {
 fn without_a_server_nothing_is_started() {
     let board = Board::new();
 
-    let claude = event(&board, &stop_input());
+    for stdin in [start_input(), stop_input(), end_input()] {
+        let claude = event(&board, &stdin);
 
-    assert!(claude.took() < IN_TIME, "{:?}", claude.took());
-    assert!(!board.answers());
+        assert!(claude.took() < IN_TIME, "{stdin}: {:?}", claude.took());
+        assert!(!board.answers());
+    }
 }
 
 #[test]
@@ -481,6 +496,41 @@ fn a_server_that_never_answers_is_given_up_on_in_time() {
 
         assert!(claude.took() < IN_TIME, "{name}: {:?}", claude.took());
         assert_eq!(server.paths(), [EVENTS], "{name}");
+    }
+}
+
+#[test]
+fn the_start_of_a_session_is_registered_first_whatever_link_the_board_has() {
+    for reply in [TAKEN, NO_LINK] {
+        for (claude, env, host_pid) in [
+            (Claude::launched(), &[][..], None),
+            (Claude::plain(), &IN_A_CAGE[..], Some(4242)),
+        ] {
+            let board = Board::without_service();
+            let server = StandInServer::start(&board, &[reply], NOT_CONTROLLABLE);
+
+            event_under(&board, &[&claude], &[NAME], &start_input(), env);
+
+            assert_eq!(server.paths(), [REGISTRATION, EVENTS], "{reply:?}");
+            let host_pid = host_pid.unwrap_or_else(|| claude.number("pid"));
+            assert_eq!(
+                server.requests()[0].body,
+                json!({"hostPid": host_pid, "cwd": CWD})
+            );
+        }
+    }
+}
+
+#[test]
+fn a_start_is_posted_in_time_though_its_registration_failed() {
+    for registration in [Reply::Answer(500, "oops"), Reply::Silence] {
+        let board = Board::without_service();
+        let server = StandInServer::start(&board, &[Reply::Silence], registration);
+
+        let claude = event(&board, &start_input());
+
+        assert!(claude.took() < START_IN_TIME, "{:?}", claude.took());
+        assert_eq!(server.paths(), [REGISTRATION, EVENTS], "{registration:?}");
     }
 }
 
@@ -526,8 +576,9 @@ fn a_refused_registration_is_not_followed_by_the_event() {
 #[test]
 fn the_end_of_a_session_and_a_subagents_event_register_nothing() {
     for stdin in [
-        input("SessionEnd", &json!({})),
+        end_input(),
         input("Stop", &json!({"agent_id": "a1"})),
+        input("SessionStart", &json!({"agent_id": "a1"})),
     ] {
         let board = Board::without_service();
         let server = StandInServer::start(&board, &[NO_LINK], CONTROLLABLE);
@@ -611,7 +662,81 @@ fn the_further_command_reaches_the_event() {
     assert_eq!(requests[0].body["pullRequest"]["url"], address);
 }
 
-/// A launched session on the host that stays until it is dropped, with its lifelines on.
+/// Leaves a lifeline file of session `sid` that no process holds.
+fn lifeline_in(board: &Board, sid: &str) -> PathBuf {
+    let file = board.state().join("lifelines").join(sid);
+    fs::create_dir_all(file.parent().expect("a directory")).expect("the lifelines directory");
+    fs::write(&file, "").expect("a lifeline");
+    file
+}
+
+#[test]
+fn the_end_of_a_session_removes_its_lifeline_whatever_the_server_does() {
+    for reply in [
+        None,
+        Some(TAKEN),
+        Some(NO_LINK),
+        Some(Reply::Answer(500, "oops")),
+        Some(Reply::Silence),
+    ] {
+        let board = Board::without_service();
+        let _server = reply.map(|reply| StandInServer::start(&board, &[reply], CONTROLLABLE));
+        let ended = lifeline_in(&board, SID);
+        let other = lifeline_in(&board, "s2");
+
+        event(&board, &end_input());
+
+        assert!(!ended.exists(), "{reply:?}");
+        assert!(other.exists(), "{reply:?}");
+    }
+}
+
+#[test]
+fn an_end_without_a_usable_session_id_removes_no_lifeline() {
+    let board = Board::without_service();
+    let lifeline = lifeline_in(&board, SID);
+
+    for stdin in [
+        "",
+        "{",
+        "null",
+        "[1]",
+        r#"{"hook_event_name": "SessionEnd"}"#,
+        r#"{"hook_event_name": "SessionEnd", "session_id": null}"#,
+        r#"{"hook_event_name": "SessionEnd", "session_id": ""}"#,
+        &json!({"hook_event_name": "SessionEnd", "session_id": format!("../lifelines/{SID}")})
+            .to_string(),
+        r#"{"hook_event_name": "SessionEnd", "session_id": "s3"}"#,
+    ] {
+        event(&board, stdin);
+
+        assert!(lifeline.exists(), "{stdin}");
+    }
+}
+
+#[test]
+fn the_end_of_a_subagent_or_a_nested_run_leaves_the_lifeline() {
+    let board = Board::without_service();
+    let lifeline = lifeline_in(&board, SID);
+    let (launched, plain, inner) = (Claude::launched(), Claude::plain(), Claude::plain());
+
+    event(&board, &input("SessionEnd", &json!({"agent_id": "a1"})));
+    event_under(&board, &[&launched, &plain], &[NAME], &end_input(), &[]);
+    event_under(&board, &[&plain, &inner], &[NAME], &end_input(), &IN_A_CAGE);
+
+    assert!(lifeline.exists());
+}
+
+#[test]
+fn an_end_works_without_a_lifelines_directory() {
+    let board = Board::without_service();
+
+    event(&board, &end_input());
+
+    assert!(!board.state().join("lifelines").exists());
+}
+
+/// A launched session on the host that stays until it is dropped.
 struct LastingSession<'a> {
     board: &'a Board,
     claude: Claude,
@@ -619,10 +744,11 @@ struct LastingSession<'a> {
 }
 
 impl<'a> LastingSession<'a> {
-    /// Runs `event` below the stand-in `script` and waits until the stand-in has its status.
-    fn run(board: &'a Board, script: &str) -> Self {
+    /// Runs `event` with `stdin` below the stand-in `script` and waits until the stand-in has its
+    /// status.
+    fn run(board: &'a Board, script: &str, stdin: &str) -> Self {
         let claude = Claude::new(script);
-        fs::write(claude.file("stdin"), stop_input()).expect("the input is written");
+        fs::write(claude.file("stdin"), stdin).expect("the input is written");
         fs::write(claude.file("keep"), "").expect("the stand-in is kept");
         let command = board.command(&["event", NAME]);
         let process = Command::new(claude.path())
@@ -634,7 +760,6 @@ impl<'a> LastingSession<'a> {
                     .get_envs()
                     .filter_map(|(name, value)| value.map(|value| (name, value))),
             )
-            .env("SESSION_BOARD_LIFELINE", "on")
             .stdin(Stdio::null())
             .spawn()
             .expect("the stand-in runs");
@@ -697,7 +822,7 @@ fn a_repair_starts_the_lifeline_of_a_controllable_session_only() {
         let board = Board::without_service();
         let server = StandInServer::start(&board, &[NO_LINK, TAKEN], registration);
 
-        let session = LastingSession::run(&board, LASTING_CLAUDE);
+        let session = LastingSession::run(&board, LASTING_CLAUDE, &stop_input());
 
         assert_eq!(server.paths(), [EVENTS, REGISTRATION, EVENTS]);
         if controllable {
@@ -710,11 +835,25 @@ fn a_repair_starts_the_lifeline_of_a_controllable_session_only() {
 }
 
 #[test]
+fn a_start_begins_the_lifeline_of_a_session_the_board_knows_and_its_end_ends_it() {
+    let board = Board::without_service();
+    let _server = StandInServer::start(&board, &[TAKEN], CONTROLLABLE);
+
+    let session = LastingSession::run(&board, LASTING_CLAUDE, &start_input());
+    assert!(wait_until(Duration::from_secs(5), || session.lifeline_is_held()));
+
+    event(&board, &end_input());
+
+    assert!(!session.lifeline_is_held());
+    assert!(wait_until(Duration::from_secs(5), || session.lifelines() == 0));
+}
+
+#[test]
 fn register_at_the_same_time_leaves_one_lifeline() {
     let board = Board::without_service();
     let server = StandInServer::start(&board, &[NO_LINK, TAKEN], CONTROLLABLE);
 
-    let session = LastingSession::run(&board, REGISTERING_CLAUDE);
+    let session = LastingSession::run(&board, REGISTERING_CLAUDE, &stop_input());
 
     assert_eq!(
         server

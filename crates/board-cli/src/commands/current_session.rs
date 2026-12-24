@@ -1,9 +1,13 @@
 //! The current session: the session a board command runs in, unless `--session` names another.
 
+use std::env;
+
 use board_core::id::is_valid_id;
 use clap::Args;
 
 use crate::commands::Failure;
+use crate::context::Context;
+use crate::liveness;
 
 /// The variable in which Claude Code gives every command the id of the session it runs in.
 pub const ENVIRONMENT_ID: &str = "CLAUDE_CODE_SESSION_ID";
@@ -35,6 +39,14 @@ impl SessionOption {
             (None, Some(current)) if is_valid_id(current) => Ok(current.to_owned()),
             (None, _) => Err(Failure::new(OUTSIDE)),
         }
+    }
+}
+
+/// Keeps session `sid`, which a command acted on, shown as running, when it is the one the command
+/// runs in. The Claude Code process the command runs under says nothing about another session.
+pub fn keep_alive(ctx: &Context, sid: &str) {
+    if env::var(ENVIRONMENT_ID).is_ok_and(|current| current == sid) {
+        liveness::keep_alive(ctx, sid);
     }
 }
 

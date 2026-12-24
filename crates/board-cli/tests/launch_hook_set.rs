@@ -191,24 +191,27 @@ fn matchers<'a>(settings: &'a Value, event: &str) -> Vec<&'a str> {
 
 /// The command every entry of the hook set runs but the one of the start note.
 fn hook_command(settings: &Value) -> &str {
-    the_command(settings, |hook| hook["async"] == true)
+    the_command(settings, |command| !gives_the_start_note(command))
 }
 
-/// The command of the entry Claude Code waits for.
 fn start_note_command(settings: &Value) -> &str {
-    the_command(settings, |hook| hook["async"] != true)
+    the_command(settings, gives_the_start_note)
 }
 
-/// The one command of all the hooks that `wanted` picks.
-fn the_command(settings: &Value, wanted: impl Fn(&Value) -> bool) -> &str {
+fn gives_the_start_note(command: &str) -> bool {
+    command.contains(" start-note ")
+}
+
+/// The one command of the hook set among those that `wanted` picks.
+fn the_command(settings: &Value, wanted: impl Fn(&str) -> bool) -> &str {
     let mut commands: Vec<&str> = settings["hooks"]
         .as_object()
         .expect("the hooks")
         .values()
         .flat_map(|groups| groups.as_array().expect("the entries of an event"))
         .flat_map(|group| group["hooks"].as_array().expect("the hooks of an entry"))
-        .filter(|hook| wanted(hook))
         .map(|hook| hook["command"].as_str().expect("a command"))
+        .filter(|command| wanted(command))
         .collect();
     commands.dedup();
     let [command] = commands[..] else {

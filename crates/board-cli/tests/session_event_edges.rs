@@ -393,6 +393,8 @@ fn the_end_of_a_session_and_a_subagents_event_never_register() {
 
     session.fire(sample("SessionEnd--exit"));
     for name in [
+        "SessionStart--startup",
+        "SessionEnd--exit",
         "PreToolUse--bash--subagent",
         "PermissionRequest--bash--subagent",
         "SubagentStop--general-purpose--subagent",
@@ -414,7 +416,7 @@ fn the_end_of_a_session_and_a_subagents_event_never_register() {
 fn resume<'a>(world: &'a LinkedWorld, name: &str, old: &str) -> HookedSession<'a> {
     let mut resumed = HookedSession::launch(world, name, Location::Host);
     old.clone_into(&mut resumed.sid);
-    resumed.fire_with_register(sample("SessionStart--resume"));
+    resumed.fire(sample("SessionStart--resume"));
     resumed
 }
 
@@ -467,6 +469,80 @@ fn an_id_left_by_a_clear_and_resumed_after_the_session_quit_is_heard_again() {
     assert_events_are_taken_again(&world, &resumed);
     assert_nothing_private(&world);
     resumed.quit();
+}
+
+/// The name of the session host that the board has session `sid` linked to.
+fn linked_name(world: &LinkedWorld, sid: &str) -> Value {
+    board_json(world, sid)["link"]["name"].clone()
+}
+
+#[test]
+fn a_session_with_a_board_that_ended_and_is_started_again_is_live_under_its_new_host() {
+    for name in ["api", "api2"] {
+        let world = hooked_world();
+        let session = HookedSession::launch(&world, "api", Location::Host);
+        let sid = session.sid.clone();
+        session.start();
+        session.fire(sample("UserPromptSubmit--plain"));
+        world
+            .board
+            .item(&sid, "act", &json!({"kind": "action", "title": "a"}));
+
+        session.fire(sample("SessionEnd--exit"));
+        assert_eq!(world.board.page_session(&sid)["live"], false);
+        session.quit();
+
+        let resumed = resume(&world, name, &sid);
+        resumed.wait_for_lifeline();
+
+        assert_linked_and_live(&world, &sid);
+        assert_eq!(linked_name(&world, &sid), name);
+        assert_events_are_taken_again(&world, &resumed);
+        assert!(board_json(&world, &sid)["items"]["act"].is_object());
+        assert_nothing_private(&world);
+        resumed.quit();
+    }
+}
+
+#[test]
+fn the_end_of_a_session_is_recorded_with_the_server_not_running() {
+    let world = hooked_world();
+    let session = HookedSession::launch(&world, "api", Location::Host);
+    session.start();
+    session.fire(sample("UserPromptSubmit--plain"));
+    world.board.stop_serving();
+
+    session.fire(sample("SessionEnd--exit"));
+
+    assert!(!holds_lifeline(&world, &session.sid));
+    world.board.start_serving();
+    assert_eq!(world.board.page_session(&session.sid)["live"], false);
+    assert_nothing_private(&world);
+    session.quit();
+}
+
+#[test]
+fn the_start_and_the_end_of_a_subagent_or_a_nested_claude_change_neither_link_nor_lifeline() {
+    let world = hooked_world();
+    let session = HookedSession::launch(&world, "api", Location::Host);
+    session.start();
+    session.fire(sample("UserPromptSubmit--plain"));
+    let link = board_json(&world, &session.sid)["link"].clone();
+    let registrations = world.board.events(Some("registration"));
+
+    for name in ["SessionStart--startup", "SessionEnd--exit"] {
+        session.fire(by_agent(sample(name), AGENT));
+        session.fire_nested(sample(name), &session.sid);
+        session.fire_nested(sample(name), CLEARED_SID);
+    }
+
+    assert_eq!(board_names(&world), [session.sid.as_str()]);
+    assert_eq!(board_json(&world, &session.sid)["link"], link);
+    assert_eq!(world.board.events(Some("registration")), registrations);
+    assert_one_lifeline(&world, &session.sid);
+    assert_linked_and_live(&world, &session.sid);
+    assert_nothing_private(&world);
+    session.quit();
 }
 
 /// Posts an event as the `event` command does, for one that no hook can be made to send.

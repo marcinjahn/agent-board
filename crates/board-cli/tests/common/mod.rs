@@ -336,7 +336,6 @@ impl Board {
                 "SESSION_BOARD_PROJECTS_DIR",
                 self.home().join(".claude/projects"),
             )
-            .env("SESSION_BOARD_LIFELINE", "off")
             .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0");
         if self.runner == Runner::Service {
             command.env("SESSION_BOARD_SERVICE", TEST_SERVICE);

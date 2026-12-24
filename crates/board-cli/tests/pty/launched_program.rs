@@ -64,7 +64,7 @@ exec "${0%/*}/given/${0##*/}" "$@"
 pub const START_SESSION: &str = r#"read_start_command() {
   IFS= read -r settings <"${0%/*}/settings.$$"
   start_command=${settings#*'"SessionStart":[{"hooks":[{"type":"command","command":"'}
-  start_command=${start_command%%'","async":true'*}
+  start_command=${start_command%%'","timeout":'*}
   case $start_command in
     "$settings" | *\\* | *'"'*)
       printf 'no plain command for SessionStart: %s\n' "$settings" >&2

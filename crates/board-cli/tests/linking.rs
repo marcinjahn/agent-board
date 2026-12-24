@@ -68,24 +68,24 @@ fn world() -> World {
 impl World {
     /// Starts a controllable session whose program only waits to be reported by the test.
     fn start(&self, name: &str, location: Location) -> Launched {
-        self.launch(name, location, &[], false)
+        self.launch(name, location, &[])
     }
 
-    /// Starts a controllable session on the host whose program reports itself as `sid`, with the
-    /// board's lifeline for it allowed or not, and waits until it has.
-    fn start_reporting(&self, name: &str, sid: &str, lifeline: bool) -> Launched {
-        let launched = self.launch(name, Location::Host, &[sid], lifeline);
+    /// Starts a controllable session on the host whose program reports itself as `sid`, and
+    /// waits until it has.
+    fn start_reporting(&self, name: &str, sid: &str) -> Launched {
+        let launched = self.launch(name, Location::Host, &[sid]);
         launched.report("status");
         launched
     }
 
-    fn launch(&self, name: &str, location: Location, args: &[&str], lifeline: bool) -> Launched {
+    fn launch(&self, name: &str, location: Location, args: &[&str]) -> Launched {
         let reports = report_dir();
         let mut program_args = vec![path_arg(reports.path())];
         program_args.extend_from_slice(args);
-        let (terminal, process) =
-            self.linked
-                .start(name, location, reports.path(), &program_args, lifeline);
+        let (terminal, process) = self
+            .linked
+            .start(name, location, reports.path(), &program_args);
         let launched = Launched {
             reports,
             _terminal: terminal,
@@ -393,7 +393,7 @@ impl Launched {
 #[test]
 fn a_host_session_that_reports_itself_is_linked() {
     let world = world();
-    let session = world.start_reporting("api", FIRST, false);
+    let session = world.start_reporting("api", FIRST);
 
     assert_eq!(session.report("status"), "0");
     for stream in ["stdout", "stderr"] {
@@ -849,7 +849,7 @@ fn an_unwritable_event_log_does_not_change_what_a_report_does() {
 #[test]
 fn a_linked_session_with_no_items_is_live_until_its_program_ends() {
     let world = world();
-    let session = world.start_reporting("api", FIRST, true);
+    let session = world.start_reporting("api", FIRST);
 
     wait_until(
         || world.linked.board.show(FIRST)["live"] == true,

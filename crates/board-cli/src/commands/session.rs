@@ -5,9 +5,9 @@ use std::process::ExitCode;
 use board_core::id::is_valid_id;
 
 use crate::client::Client;
-use crate::commands::Failure;
+use crate::commands::{Failure, current_session};
 use crate::context::Context;
-use crate::{json_io, liveness, registry};
+use crate::{json_io, registry};
 
 const USAGE: &str = "usage: session-board session <session-id> [json]";
 
@@ -27,7 +27,7 @@ pub fn run(ctx: &Context, sid: Option<String>, json: Option<String>) -> Result<E
     Client::new(ctx)
         .request("PATCH", &format!("sessions/{sid}"), Some(&fields))
         .map_err(|error| Failure::new(error.to_string()))?;
-    liveness::keep_alive(ctx, &sid);
+    current_session::keep_alive(ctx, &sid);
     if !registry::is_registered(ctx, &sid) {
         registry::register(ctx, &sid)?;
     }

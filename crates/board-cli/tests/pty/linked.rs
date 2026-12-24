@@ -176,8 +176,7 @@ impl LinkedWorld {
         program_args: &[&str],
     ) -> LinkedSession {
         self.sandbox.stand_in(BEHAVIOUR, program);
-        let (terminal, launcher) =
-            self.start(name, location, self.board.home(), program_args, true);
+        let (terminal, launcher) = self.start(name, location, self.board.home(), program_args);
         wait_until(
             || self.is_controllable_and_live(&sid),
             PATIENCE,
@@ -192,24 +191,19 @@ impl LinkedWorld {
     }
 
     /// Runs `launch` for session `name` on a new terminal, in `directory` and with `program_args`
-    /// for the program, and returns once the session is listed. The board's lifeline for the
-    /// session is allowed or not.
+    /// for the program, and returns once the session is listed.
     pub fn start(
         &self,
         name: &str,
         location: Location,
         directory: &Path,
         program_args: &[&str],
-        lifeline: bool,
     ) -> (Terminal, Running) {
         let terminal = Terminal::new(LAUNCH_SIZE);
         let mut launch = vec!["launch", "--name", name, location.flag(), "--"];
         launch.extend_from_slice(program_args);
         let mut command = command_on_board(&self.sandbox, &self.board, &terminal, launch);
         command.current_dir(directory);
-        if !lifeline {
-            command.env("SESSION_BOARD_LIFELINE", "off");
-        }
         let launcher = Running::spawn(command);
         wait_until(
             || self.is_listed(name),

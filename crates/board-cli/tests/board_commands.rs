@@ -592,7 +592,7 @@ fn naming_an_initiative_keeps_the_session_live() {
     let output = sb_without_terminal(
         &board,
         &["initiative", "--session", "s1", path_of(&directory)],
-        &[("CLAUDE_PID", &pid), ("SESSION_BOARD_LIFELINE", "on")],
+        &own_program_of("s1", &pid),
     );
 
     ok(&output);
@@ -603,6 +603,17 @@ fn naming_an_initiative_keeps_the_session_live() {
 }
 
 // ---- the session registry --------------------------------------------------------------
+
+const PROGRAM_PID: &str = "CLAUDE_SESSION_BOARD_PROGRAM_PID";
+
+/// The environment of a command that session `sid` runs in its own program, the process `pid`.
+fn own_program_of<'a>(sid: &'a str, pid: &'a str) -> [(&'static str, &'a str); 3] {
+    [
+        ("CLAUDE_CODE_SESSION_ID", sid),
+        (PROGRAM_PID, pid),
+        ("CLAUDE_PID", pid),
+    ]
+}
 
 /// The environment a command that registers a session needs to find a terminal pid.
 const HOST_PID: &[(&str, &str)] = &[("AGENT_CAGE", "1"), ("AGENT_CAGE_HOST_PID", "4242")];
@@ -905,7 +916,7 @@ fn a_session_stays_live_while_claude_runs() {
     let output = sb_without_terminal(
         &board,
         &["session", "s1", "{}"],
-        &[("CLAUDE_PID", &pid), ("SESSION_BOARD_LIFELINE", "on")],
+        &own_program_of("s1", &pid),
     );
 
     ok(&output);
@@ -925,7 +936,7 @@ fn an_item_keeps_its_session_live_too() {
     let output = sb_without_terminal(
         &board,
         &["item", "--session", "s1", "a", r#"{"title": "A"}"#],
-        &[("CLAUDE_PID", &pid), ("SESSION_BOARD_LIFELINE", "on")],
+        &own_program_of("s1", &pid),
     );
 
     ok(&output);
@@ -936,18 +947,33 @@ fn an_item_keeps_its_session_live_too() {
 }
 
 #[test]
-fn no_lifeline_is_started_when_it_is_switched_off() {
+fn only_the_sessions_own_program_starts_its_lifeline() {
     let board = Board::new();
     let claude = Sleeper::start();
     let pid = claude.pid().to_string();
+    let foreign_pid = std::process::id().to_string();
+    let own = own_program_of("s1", &pid);
+    let [current, program_pid, claude_pid] = own;
 
-    let output = sb_without_terminal(
-        &board,
-        &["session", "s1", "{}"],
-        &[("CLAUDE_PID", &pid), ("SESSION_BOARD_LIFELINE", "off")],
-    );
+    for (what, env) in [
+        ("another session is named", &own_program_of("s2", &pid)[..]),
+        ("outside a session", &[program_pid, claude_pid]),
+        (
+            "a claude that the session started",
+            &[current, (PROGRAM_PID, &foreign_pid), claude_pid],
+        ),
+        (
+            "a claude that no session host started",
+            &[current, claude_pid],
+        ),
+    ] {
+        ok(&sb_without_terminal(&board, &["session", "s1", "{}"], env));
 
-    ok(&output);
-    assert!(!wait_until_live(&board, "s1", Duration::from_secs(1)));
-    assert!(!Store::new(board.state()).lifeline_file("s1").exists());
+        assert!(
+            !wait_until_live(&board, "s1", Duration::from_secs(1)),
+            "{what}"
+        );
+        let lifeline = Store::new(board.state()).lifeline_file("s1");
+        assert!(!lifeline.exists(), "{what}");
+    }
 }

@@ -6,9 +6,8 @@ use std::process::ExitCode;
 use serde_json::{Value, json};
 
 use crate::client::Client;
-use crate::commands::{Failure, server_failure};
+use crate::commands::{Failure, current_session, server_failure};
 use crate::context::Context;
-use crate::liveness;
 
 const USAGE: &str =
     "usage: session-board initiative <absolute directory> | --none [--session <SID>]";
@@ -41,6 +40,6 @@ pub fn run(
     Client::new(ctx)
         .request("POST", &format!("sessions/{sid}/initiative"), Some(&body))
         .map_err(|error| server_failure(&error))?;
-    liveness::keep_alive(ctx, sid);
+    current_session::keep_alive(ctx, sid);
     Ok(ExitCode::SUCCESS)
 }

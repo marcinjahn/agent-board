@@ -10,7 +10,7 @@ expression: "pretty(HookSetting::Whole, &host_command())"
           {
             "type": "command",
             "command": "'/opt/board/bin/session-board' event 'work-1' >/dev/null 2>&1 || true",
-            "async": true
+            "timeout": 10
           }
         ]
       },
@@ -63,7 +63,7 @@ expression: "pretty(HookSetting::Whole, &host_command())"
           {
             "type": "command",
             "command": "'/opt/board/bin/session-board' event 'work-1' >/dev/null 2>&1 || true",
-            "async": true
+            "timeout": 10
           }
         ]
       }

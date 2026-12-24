@@ -29,9 +29,8 @@ use self::directory::WatcherDir;
 use self::protocol::GaveUp;
 use self::reply::Ending;
 use crate::client::Client;
-use crate::commands::Failure;
+use crate::commands::{Failure, current_session};
 use crate::context::Context;
-use crate::liveness;
 
 const USAGE: &str = "usage: session-board watch <session-id>";
 const UUID_SOURCE: &str = "/proc/sys/kernel/random/uuid";
@@ -50,7 +49,7 @@ pub fn run(ctx: &Context, sid: Option<String>) -> Result<ExitCode, Failure> {
     let Some(sid) = sid.filter(|sid| is_valid_id(sid)) else {
         return Err(Failure::new(USAGE));
     };
-    liveness::keep_alive(ctx, &sid);
+    current_session::keep_alive(ctx, &sid);
     let watcher = new_watcher_id()?;
     let dir = WatcherDir::create(&ctx.endpoint.state_dir, &watcher)
         .map_err(|error| Failure::new(error.to_string()))?;

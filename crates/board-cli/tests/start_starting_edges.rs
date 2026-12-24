@@ -59,15 +59,16 @@ fn session_of(board_state: &Value, sid: &str) -> Value {
 
 #[test]
 fn a_registration_report_ends_the_start_only_once_the_sessions_lifeline_is_held() {
-    let starting = Starting::new(&[]);
-    starting
-        .desktop
-        .set_variable("SESSION_BOARD_LIFELINE", "off");
-    let asking = Asking::on(starting);
-    let mut view = asking.open_by_name();
+    let asking = Asking::start();
+    let sandbox = &asking.starting.desktop.sandbox;
+    let info = Peer::connect(sandbox, &asking.name, Role::Listing).info();
 
-    view.send_input(b"y");
-    view.wait_for_bytes(b"REGISTERED");
+    // The report alone, without the lifeline that the session's hook starts after it.
+    asking.board().api(
+        "POST",
+        &format!("sessions/{ASKED_SESSION_ID}/registration"),
+        Some(&json!({"hostPid": info.program_pid, "cwd": asking.directory})),
+    );
 
     let board = board_state(asking.board());
     assert_eq!(session_of(&board, ASKED_SESSION_ID)["live"], false);
