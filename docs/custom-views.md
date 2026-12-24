@@ -400,20 +400,62 @@ runs `session-board initiative <absolute directory>` once, and `--none` takes it
 
 - Source: the planning files, `PHASES.json` and each phase's `TASKS.json`. Only
   `board_core::initiative` reads them. The stored path, `initiativeDir`, is in `SESSION_PRIVATE`.
-- Summary: the session's `initiative`: `slug`, `stamp`, `total`, `counts`, `current`, `currentCount`
-  and `problem`.
-- Detail: `GET /api/sessions/<sid>/initiative`: `slug`, `stamp`, `problem` and `phases`.
-- Module: `views/initiative.js`. Its rules (counting, marks, rows) are in `initiative-section.js`.
+- Summary: the session's `initiative`, with the fields below.
+- Detail: `GET /api/sessions/<sid>/initiative`, with the fields below.
+- Module: `views/initiative.js`. Its rules (the line, grouping, counting, the signs of the marks,
+  rows) are in `initiative-section.js`.
+
+What a phase or a task is doing is decided in the server, by `Plan::told` in the `sentences` module
+of `board_core::initiative`, from the files, the answers of GitHub and the facts of the session. It
+is sent as `says`: `text`, the sentence, and `mark`, one of `done`, `running`, `waiting`, `open`,
+`warn` and `other`. [initiative-plan.md](initiative-plan.md) has the order of the sentences. The
+page derives none of them.
+
+The summary:
+
+| Field          | What it holds                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------ |
+| `slug`         | the initiative's name                                                                            |
+| `stamp`        | changes with what is shown of the plan: the files and every sentence                             |
+| `total`        | the phases that are counted                                                                      |
+| `counts`       | the number of phases by status                                                                   |
+| `current`      | the first phase in progress, or null: `id`, `title`, `done`, `total`, `split`, `changed`, `says` |
+| `currentCount` | the number of phases in progress                                                                 |
+| `problem`      | null, or `reason`, `since` and, when an earlier reading is shown, `readAt`                       |
+
+`done` and `total` of `current` count its tasks, `split` tells whether it has a task list, `changed`
+is when its `TASKS.json` last changed.
+
+The detail has `slug`, `stamp`, `problem` as above, `changed` (when `PHASES.json` last changed),
+`leftOut` (null, or `entries` and `fields`, the numbers that could not be used) and `phases`. Each
+phase has:
+
+- from `PHASES.json`: `id`, `title`, `status`, `blockedBy`, `upstreamGate`, `branch`, `prUrl` and
+  `commitUrl`;
+- of its `TASKS.json`: `tasks` (a list, or null), `changed`, `leftOut`, `problem` (a text, or null),
+  `problemSince` and `readAt`;
+- `says`.
+
+Each task has `id`, `title`, `type`, `model`, `status`, `blockedBy`, `outcome`, `decision` and
+`says`. `changed`, `readAt` and `problemSince` are left out where there is no time to give.
+
+The stamp is made over the sentences as well as the files, so that the page asks for the detail
+again when only an answer of GitHub or the state of the session has changed what a row says.
 
 How it uses the contract:
 
 - `startsFolded` is true: the view is one line, the initiative's name, its count of phases and, as
-  notes, the phase in progress.
+  notes, the phase in progress with its sentence and the time its files last changed.
 - `foldScope` is the slug, so the folds survive a new session id.
 - `summary` returns `null` until there is a valid summary.
 - A detail with another slug is of a directory named before, and is ignored. Until the detail is
   there, the one row says that the plan is loading.
-- A problem with the files is a note with the tone `warn` and the time `since`.
+- A problem with the files is a note with the tone `warn` and the time `since`, with `readAt` a
+  second one. What was left out of `PHASES.json` is a further note, once the detail is there.
+- What the page still decides is how the plan is laid out: the text of the line, which phases are
+  folded away (the completed ones whose mark is not `warn`), the task counts, the sign of a mark,
+  the `pr` item of a phase, and the rows' keys and folds. A step without `says`, from an earlier
+  server, shows its status as written.
 - No row is an item: there is no `search`, so a search hides the view, and there is no `label`.
 - Its rows are built with `tools.row`: phases fold their tasks, completed phases fold into one row,
   and tasks are `nested`.

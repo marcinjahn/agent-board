@@ -109,6 +109,8 @@ The first line that applies wins. The mark is one of `done`, `running`, `waiting
 | 16  | tasks left, none in progress                                                                                         | "next: Task 7 " and its title: the first that is ready, else the first left                                                                                    | `open`                           |
 | 17  | all tasks done, none of the above                                                                                    | "every task is done; the plan does not say what the phase waits for"                                                                                           | `warn`                           |
 
+- Lines 3, 4 and 13: what has not been read or cannot be read is not known, and so is a `prUrl`
+  that is not a GitHub pull request address.
 - Lines 7 and 8 end with ", not split into tasks yet" when the phase has no task list. An empty list
   counts as none.
 - Any other `status` is shown as written, with underscores as spaces, and a missing one as "no
@@ -127,7 +129,7 @@ The first line that applies wins. The mark is one of `done`, `running`, `waiting
   named the initiative. It has ended when it is not live, and is idle when its state is `your_turn`.
   Any other state, or none, adds nothing.
 - Line 15 is an item of kind `action` or `decision` that is open and not handed back yet, and whose
-  `phase` is the phase's id. Its title is cut at 300 characters.
+  `phase` is the phase's id. Its title, or without one its id, is cut at 300 characters.
 
 ## What a task's row says
 
@@ -147,9 +149,22 @@ applies wins.
 
 ## When the checks are asked for again
 
-The checks of a phase's commit are asked for while the phase is open, within the same bounds as the
-other questions to GitHub. Checks that ended as failed keep being asked for, so that a re-run on the
-same commit shows. Checks that ended successfully are final and are not asked for again.
+The board asks GitHub about the pull request of every phase that is not `dropped` or `reverted`, and
+about the checks of a phase's commit while the phase is open, within the same bounds as the other
+questions to GitHub: at most 30 addresses that only plans name in one round, the longest unasked
+first. An address that a `pr` item of the session already has is not asked for twice.
+
+- A pull request is asked for until it is merged or closed. Where an open phase has no `commitUrl`,
+  its checks are told by the pull request's, and a merged pull request is final only once those
+  checks passed or none are reported.
+- The checks of a commit are final once they passed. Checks that ended as failed keep being asked
+  for, so that a re-run on the same commit shows, and so do running ones and a commit with none
+  reported.
+- A completed phase is not asked for checks. A `delivery` task of it that is still in progress reads
+  "waits for CI: state not known", or the checks as last read, while the phase's row says by line 2
+  that it is not done.
+- The answers are kept in memory only. After a restart nothing of a plan is asked for until the plan
+  has been read again, and until then its states are not known.
 
 ## Limits
 

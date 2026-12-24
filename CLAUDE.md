@@ -133,6 +133,12 @@ On the page the initiative section is the view module `views/initiative.js`, dra
 like every custom view. Its rules are in `initiative-section.js`; `board.html` has no code of its own
 for it. `docs/custom-views.md` has its chapter.
 
+What a phase or a task is doing is decided only in the `sentences` module of
+`board_core::initiative`, from what `board_server::plan_facts` tells of the session and from
+GitHub's answers; the page derives no state. `pull_request_refresh.rs` asks GitHub, and
+`plan_answers.rs` keeps what plans asked for in memory only. `docs/initiative-plan.md` has the
+order of the sentences.
+
 ## Custom views
 
 `docs/custom-views.md` says how to add one and is the only definition of the view contract.
@@ -181,7 +187,9 @@ gets a decision there: a new directory has its constant in `board_core::state_di
 
 ## Checks
 
-CI runs these on every push to `main` and on pull requests; run them all before you finish:
+CI runs these on every push to `main` and on pull requests. They all pass before a change is
+pushed. When a task states which checks to run, that wins; otherwise run them all once at the end
+of the work, not after each step:
 
 ```sh
 cargo fmt --check
@@ -357,8 +365,8 @@ package, no `npm install`); CI runs it in the `page` job.
   at `/list-update.js` with `no-store` through `fixed_page`, like `session-follow.js`.
 - `initiative-section.js` (global `InitiativeSection`) holds the rules of the initiative section:
   which shapes of a session's `initiative` and of its plan the page knows, the section's line, the
-  grouping, counting (the server's rule) and marks of phases and tasks, the `pr` item of a phase,
-  and the flat list of rows below the line. `views/initiative.js` draws from it. It uses
+  grouping, counting (the server's rule) of phases and tasks, the signs of their marks, the `pr`
+  item of a phase, and the flat list of rows below the line. `views/initiative.js` draws from it. It uses
   `ItemRules`, so it is loaded after `item-rules.js`, and the server sends it at
   `/initiative-section.js` with `no-store` through `fixed_page`. The plan's texts come from files,
   so they are inserted as text. A plan's pull request address may be `http`, which `safeUrl`

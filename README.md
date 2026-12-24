@@ -96,10 +96,11 @@ On the host:
 - Python 3, only for the tests of skills that use the Python fixture (`deploy-watch`).
 - Node, only for the page's test (`tests/page/`). It needs no package and no `npm install`.
 - `gh`, optional, for the state and checks of the pull requests on the board (see [State and
-  checks](#state-and-checks)). The board server runs it, so it has to be on the server's `PATH` and
-  logged in (`gh auth login`) as the user the server runs as. The service's `PATH` is the user
-  manager's, which may differ from your shell's; a `PATH=` line with the whole value in the
-  environment file (see [The board service](#the-board-service)) sets another.
+  checks](#state-and-checks)) and of the pull requests and commits of an initiative's plan (see
+  [What it asks GitHub](#what-it-asks-github)). The board server runs it, so it has to be on the
+  server's `PATH` and logged in (`gh auth login`) as the user the server runs as. The service's
+  `PATH` is the user manager's, which may differ from your shell's; a `PATH=` line with the whole
+  value in the environment file (see [The board service](#the-board-service)) sets another.
 
 ## Building
 
@@ -644,16 +645,22 @@ under another id), it runs the command again.
 #### What the section shows
 
 It stands under the session's header in the Decisions view and is folded to one line: the
-initiative's name, how many phases are completed, and the first phase in progress with its task
-count, for example `40 of 52 phases` and `Phase 45: The Initiative Section, 5 of 12 tasks`. Unfolded,
-it lists the phases that are not completed, in the order of the file, then the completed ones, folded
-into one row. A phase shows its mark (`done`, `in progress`, `waiting for Phase 39`, `not started` or
-the status as written), its title, its task count or `not split yet`, and its pull request or else
-its branch. The pull request shows the state and checks of the session's `pr` item with the same
-address. A phase unfolds to its tasks with their marks, models and review results; the first phase in
-progress is unfolded at first. The browser remembers what you folded and unfolded, for the 50
-initiatives used last. The rows are not items: they have no numbers, the keyboard cursor passes them
-and the section is left out while you search.
+initiative's name, how many phases are completed, and the first phase in progress with its title,
+its task count and what it is doing, then when its files last changed, for example `40 of 52 phases`
+and `Phase 45: The Initiative Section, 5 of 12 tasks, waits for CI: running`. Further phases in
+progress are counted, and a problem with the files is named.
+
+Unfolded, it lists the phases that are not completed, in the order of the file, then the completed
+ones, folded into one row; a completed phase whose row warns stays with the others. A phase shows
+its title, what it is doing, its task count, and its pull request or else its branch and a link to
+its commit. The pull request shows the state and checks of the session's `pr` item with the same
+address. A row also says how much of the phase's files could not be read, since when a file has been
+unreadable and of when the reading shown in its place is, and, for a phase in progress, when its
+files last changed. A phase unfolds to its tasks, each with what it is doing, its type unless it is
+`implementation`, its model and its review result; the first phase in progress is unfolded at first.
+The browser remembers what you folded and unfolded, for the 50 initiatives used last. The rows are
+not items: they have no numbers, the keyboard cursor passes them and the section is left out while
+you search.
 
 Phases and tasks with the status `reverted` or `dropped` are not counted in the totals, and only
 `completed` counts as done.
@@ -663,17 +670,60 @@ those that changed. A file that can no longer be read or parsed (half written, g
 leaves what was last read on the page, with the reason and, for `PHASES.json`, since when. The
 readings are kept in memory only, so after a restart the files are read anew.
 
+#### What a phase and a task are doing
+
+Each row says it in one sentence with a mark, such as `waiting for Phase 39 to be merged`,
+`waits for you: the decision on the review`, `CI failed`, `working: ` and a task's title, or `marked
+done, but Task 13 is not`. The server derives the sentence from the files, from GitHub and from the
+session; no field of the files holds it. [docs/initiative-plan.md](docs/initiative-plan.md) has the
+tables, in the order in which they apply, and what writes each field of the files.
+
+An item can name the phase it is about, with `"phase"` in its JSON or with
+`session-board item <ID> --phase <ID of the phase>`. While such a `decision` or `action` is open and
+you have not answered it, the phase can say `waits for you: ` and the item's title.
+
+Three limits:
+
+- A step of yours that has an older task type reads `next: Task 7` and its title, not `waits for
+  you`. An open item that names the phase does say it.
+- With the gate `deployed` the board cannot know whether the deployment happened. Once the phases it
+  waits for are completed, the row says `not started`.
+- A review whose findings are all required can briefly read `waits for you: the decision on the
+  review`, until the approval is recorded.
+
+#### What it asks GitHub
+
+The server asks through `gh`, as for [the `pr` items](#state-and-checks), for the plans of sessions
+that are running and have the hook set:
+
+- the state of each phase's pull request (`prUrl`), until it is merged or closed. Where a phase that
+  is not completed has no `commitUrl`, its checks are asked too, and a merged pull request is asked
+  again until they passed or none are reported;
+- the checks of the commit (`commitUrl`) of each phase that is not completed, until they passed.
+  Checks that failed are asked again, so that a re-run shows.
+
+Nothing is asked for a phase that is `dropped` or `reverted`, and an address that the session's `pr`
+items already have is not asked for twice. A round asks at most 30 of the addresses that only plans
+name, the longest unasked first, at most 4 at a time, and the next round starts one minute later.
+
+What the board cannot tell reads "not known": without `gh` or a login, after a failed reading, and
+for a pull request address that is not one of GitHub. The answers are kept in memory only. After a
+restart a plan's addresses are asked again once the plan has been read, because a page asked for the
+board or a session named the directory, so for a moment they are not known.
+
 #### The files it reads
 
 Only these fields are read, and anything else in the files is ignored:
 
 - `<directory>/PHASES.json`: `initiative` (the name shown; without it the directory's name) and
-  `phases`, each with `id`, `title`, `dir`, `status`, `blockedBy`, `upstreamGate`, `branch` and
-  `prUrl`.
+  `phases`, each with `id`, `title`, `dir`, `status`, `blockedBy`, `upstreamGate`, `branch`,
+  `prUrl` and `commitUrl`.
 - `<directory>/<dir>/TASKS.json`: `tasks`, each with `id`, `title`, `type`, `model`, `status`,
-  `blockedBy` and `review` with `outcome` and `decision`. A phase without the file is not split yet.
+  `blockedBy` and `review` with `outcome` and `decision`. A phase without the file is not split
+  into tasks yet.
 
-A phase or task without an `id` is left out.
+A phase or task without an `id`, and a value that cannot be used, is left out, and the page says
+how many entries and fields could not be read.
 
 The limits:
 
@@ -682,7 +732,8 @@ The limits:
 - `PHASES.json` holds at most 4 MiB and 500 phases, each `TASKS.json` at most 1 MiB and 200 tasks,
   and all `TASKS.json` of one initiative at most 16 MiB together.
 - Texts are cut at 300 characters, ids, statuses and other single words at 80. `prUrl` is kept only
-  as an `http` or `https` address of at most 2,048 characters.
+  as an `http` or `https` address of at most 2,048 characters, `commitUrl` only in the form
+  `https://github.com/<owner>/<repo>/commit/<40 hexadecimal digits, lower case>`.
 - At most 4 directories are looked at at once, and 2 more are checked while being named. A reply
   waits 500 ms for a look and then shows the last reading; naming gives up after 5 seconds.
 
@@ -2009,11 +2060,14 @@ name of an initiative whose file gives none. It is stored in the session's board
 it; the planning files are never written or deleted.
 
 The board server starts `gh`, when it is installed, with the login of the user it runs as, and so
-reaches GitHub with that user's access. It only reads (`gh pr view`, for the state, draft, review
-decision and checks of a pull request). Which pull requests it reads follows from the board's open
-`pr` items, so whoever can reach the board can add one and read on the page the state and checks of
-any pull request your login can see, in private repositories too. The server's log names the
-address of a pull request that cannot be read, never what `gh` printed.
+reaches GitHub with that user's access. It only reads: `gh pr view`, for the state, draft, review
+decision and checks of a pull request, and `gh api graphql`, with a query and never a mutation, for
+the checks of a commit. Which pull requests it reads follows from the board's open `pr` items and
+from the `prUrl` of the planning files that sessions name, and which commits from their
+`commitUrl`. So whoever can reach the board can add an item and read on the page the state and
+checks of any pull request your login can see, in private repositories too, and can likewise have
+the checks of a commit named in a planning file read with that login. The server's log names the
+address of a pull request or commit that cannot be read, never what `gh` printed.
 
 They can see what each launched session is doing: its state, the description of its latest `Bash`
 or `Agent` call or the subject of its latest task, the questions and options of its open question
