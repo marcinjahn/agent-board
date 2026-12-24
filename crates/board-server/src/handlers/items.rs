@@ -283,9 +283,7 @@ fn plan_id_to_store(field: &str, of: &str, value: &Value) -> Result<Value, Error
         .as_str()
         .map(python::strip)
         .filter(|id| {
-            !id.is_empty()
-                && !id.contains(LINE_BREAKS)
-                && id.chars().count() <= PLAN_ID_MAX_CHARS
+            !id.is_empty() && !id.contains(LINE_BREAKS) && id.chars().count() <= PLAN_ID_MAX_CHARS
         })
         .map(Value::from)
         .ok_or_else(|| {

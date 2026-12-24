@@ -342,7 +342,10 @@ fn a_task_without_the_phase_option_is_refused_and_nothing_is_sent() {
     let board = board_with_items();
     let before = board.show("s1");
 
-    for fields in [r#"{"title": "After"}"#, r#"{"title": "After", "phase": "63"}"#] {
+    for fields in [
+        r#"{"title": "After"}"#,
+        r#"{"title": "After", "phase": "63"}"#,
+    ] {
         let output = board.sb(&[
             "item",
             "--session",
