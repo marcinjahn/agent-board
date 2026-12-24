@@ -7,250 +7,460 @@ const path = require("node:path");
 const SessionState = require(
   path.join(__dirname, "..", "..", "session-state.js"),
 );
-const { shown, outcome, freshAt } = SessionState;
+const { shown } = SessionState;
 
+const MINUTE = 60 * 1000;
+const NOW = Date.parse("2026-03-01T10:06:00Z");
 const SINCE = "2026-03-01T10:05:00.500Z";
+const LONG_AGO = "2026-03-01T08:00:00Z";
 const OUTCOME = "The report is written";
+const DOING = "Running the tests";
+const EXCERPT = "\u2026the last words\nof the message";
 const FINISHED = {
   finishedAt: "2026-03-01T10:05:00Z",
   finishedNote: OUTCOME,
 };
+const ERROR = { derived: { reason: "error" } };
+const OLD = { updatedAt: LONG_AGO, derived: { since: LONG_AGO } };
+
+const BAD_DELIVERY = { trouble: true, tone: "bad", text: "Could not deliver." };
+const WARN_DELIVERY = {
+  trouble: true,
+  tone: "warn",
+  text: "Sent, not confirmed.",
+};
+const GOOD_DELIVERY = { trouble: false, tone: "", text: "Delivered." };
+
+const UNREADABLE_SIGN = { text: "This board could not be read", tone: "bad" };
+const BAD_SIGN = { text: "Could not deliver.", tone: "bad" };
+const WARN_SIGN = { text: "Sent, not confirmed.", tone: "warn" };
+const FAILED_SIGN = { text: "Could not be ended", tone: "bad" };
 
 function session(state, overrides) {
   const { derived, ...own } = overrides || {};
   return {
     id: "s",
     updatedAt: "2026-03-01T10:02:00Z",
-    derivedState: {
-      state,
-      since: SINCE,
-      reason: "finished",
-      ...derived,
-    },
+    derivedState: { state, since: SINCE, reason: "finished", ...derived },
     ...own,
   };
 }
 
-function input(overrides) {
+function facts(overrides) {
   return {
-    live: true,
     ended: false,
+    ending: null,
+    over: false,
     needsYou: 0,
-    now: Date.parse("2026-03-01T10:06:00Z"),
+    count: 0,
+    deliveries: [],
+    now: NOW,
     ...overrides,
   };
 }
 
-function kind(value, overrides) {
-  return shown(value, input(overrides)).kind;
+function show(value, overrides) {
+  return shown(value, facts(overrides));
 }
 
-test("each derived state has its kind and text", () => {
+function stateOf(value, overrides) {
+  return show(value, overrides).state;
+}
+
+const STARTING = { id: "s", starting: true };
+
+/* One session and its facts for each state. */
+const EXAMPLES = {
+  ended: [session("your_turn"), { ended: true }],
+  ending: [session("your_turn"), { ending: "ending" }],
+  starting: [STARTING, {}],
+  blocked: [session("blocked"), {}],
+  quiet: [session("working", OLD), {}],
+  working: [session("working"), {}],
+  waiting: [session("your_turn"), { needsYou: 2, count: 2 }],
+  finished: [session("your_turn", FINISHED), {}],
+  error: [session("your_turn", ERROR), {}],
+  your_turn: [session("your_turn"), {}],
+  none: [{ id: "s" }, {}],
+};
+
+test("each state has its label, header text, tone and shape", () => {
+  const stopped = "Your turn: the last turn stopped on an error";
+  const quiet = "Working, no word for 30 min";
   const cases = [
-    [session("blocked"), {}, "blocked", "Blocked in the terminal"],
-    [session("working"), {}, "working", "Claude is working"],
-    [session("your_turn"), {}, "your_turn", "Your turn"],
-    [session("your_turn"), { needsYou: 2 }, "waiting", "Waiting for you"],
-    [session("your_turn", FINISHED), {}, "finished", "Finished", OUTCOME],
+    ["ended", "Ended", "Session ended", "neutral", "border"],
+    ["ending", "Ending", "Ending", "neutral", "half"],
+    ["starting", "Starting", "Starting", "neutral", "word"],
+    [
+      "blocked",
+      "Blocked in the terminal",
+      "Blocked in the terminal",
+      "warn",
+      "square",
+    ],
+    ["quiet", quiet, quiet, "neutral", "ring"],
+    ["working", "Claude is working", "Claude is working", "accent", "disc"],
+    ["waiting", "Waiting for you", "Waiting for you", "warn", "count"],
+    ["finished", "Finished", "Finished", "ok", "check"],
+    ["error", "Stopped on an error", stopped, "warn", "cross"],
+    ["your_turn", "Your turn", "Your turn", "neutral", "chevron"],
+    ["none", "", "Idle", "neutral", ""],
   ];
-  for (const [value, overrides, expectedKind, text, now] of cases) {
-    assert.deepStrictEqual(shown(value, input(overrides)), {
-      kind: expectedKind,
-      text,
-      since: SINCE,
-      error: false,
-      now: now || "",
-      excerpt: "",
+  assert.deepStrictEqual(
+    cases.map(([state]) => state),
+    Object.keys(EXAMPLES),
+  );
+  for (const [state, label, headerText, tone, shape] of cases) {
+    const result = show(...EXAMPLES[state]);
+    assert.deepStrictEqual(
+      [
+        result.state,
+        result.label,
+        result.headerText,
+        result.tone,
+        result.shape,
+      ],
+      [state, label, headerText, tone, shape],
+    );
+  }
+});
+
+test("every state but none has a label and a shape of its own", () => {
+  const results = Object.entries(EXAMPLES)
+    .filter(([state]) => state !== "none")
+    .map(([, example]) => show(...example));
+  for (const { state, label, shape } of results) {
+    assert.notStrictEqual(label, "", state);
+    assert.notStrictEqual(shape, "", state);
+  }
+  const shapes = new Set(results.map(({ shape }) => shape));
+  assert.strictEqual(shapes.size, results.length);
+});
+
+test("an ended session is ended whatever else holds", () => {
+  for (const [state, [value, own]] of Object.entries(EXAMPLES)) {
+    assert.strictEqual(stateOf(value, { ...own, ended: true }), "ended", state);
+  }
+  assert.strictEqual(stateOf(STARTING, { over: true, ended: true }), "ended");
+});
+
+test("a session being ended is ending whatever its derived state", () => {
+  for (const [state, [value, own]] of Object.entries(EXAMPLES)) {
+    if (state === "ended") continue;
+    const result = stateOf(value, { ...own, ending: "ending" });
+    assert.strictEqual(result, "ending", state);
+  }
+});
+
+test("a starting session comes before its derived state", () => {
+  for (const [state, [value, own]] of Object.entries(EXAMPLES)) {
+    if (state === "ended" || state === "ending") continue;
+    const result = stateOf({ ...value, starting: true }, own);
+    assert.strictEqual(result, "starting", state);
+  }
+});
+
+test("a starting session that is over is in no state and has no trouble", () => {
+  for (const ending of [null, "ending", "failed"]) {
+    const result = show(STARTING, {
+      over: true,
+      ending,
+      deliveries: [BAD_DELIVERY],
     });
+    assert.strictEqual(result.state, "none", String(ending));
+    assert.strictEqual(result.trouble, null, String(ending));
   }
 });
 
-test("blocked comes before the items the user owes", () => {
-  assert.strictEqual(kind(session("blocked"), { needsYou: 1 }), "blocked");
+test("over says nothing of a session that is not starting", () => {
+  assert.strictEqual(stateOf(session("working"), { over: true }), "working");
 });
 
-test("the items the user owes come after working and before finished", () => {
-  assert.strictEqual(kind(session("working"), { needsYou: 1 }), "working");
-  assert.strictEqual(kind(session("your_turn"), { needsYou: 1 }), "waiting");
-  const done = session("your_turn", FINISHED);
-  assert.strictEqual(kind(done, { needsYou: 1 }), "waiting");
-});
-
-test("finished work does not end a turn that is still running", () => {
-  for (const state of ["working", "blocked"]) {
-    assert.strictEqual(kind(session(state, FINISHED)), state);
+test("of the derived states the earlier one wins", () => {
+  const cases = [
+    ["blocked with old times", session("blocked", OLD), {}, "blocked"],
+    ["blocked, items", session("blocked"), { needsYou: 1 }, "blocked"],
+    ["blocked, finished", session("blocked", FINISHED), {}, "blocked"],
+    ["blocked, error", session("blocked", ERROR), {}, "blocked"],
+    ["quiet, items", session("working", OLD), { needsYou: 1 }, "quiet"],
+    [
+      "quiet, finished",
+      session("working", { ...OLD, ...FINISHED }),
+      {},
+      "quiet",
+    ],
+    ["working, items", session("working"), { needsYou: 1 }, "working"],
+    ["working, finished", session("working", FINISHED), {}, "working"],
+    ["working, error", session("working", ERROR), {}, "working"],
+    [
+      "items, finished",
+      session("your_turn", FINISHED),
+      { needsYou: 1 },
+      "waiting",
+    ],
+    ["items, error", session("your_turn", ERROR), { needsYou: 1 }, "waiting"],
+    [
+      "finished, error",
+      session("your_turn", { ...FINISHED, ...ERROR }),
+      {},
+      "finished",
+    ],
+    ["your turn with old times", session("your_turn", OLD), {}, "your_turn"],
+  ];
+  for (const [name, value, overrides, expected] of cases) {
+    assert.strictEqual(stateOf(value, overrides), expected, name);
   }
-});
-
-test("a turn that stopped on an error says so", () => {
-  const failed = session("your_turn", { derived: { reason: "error" } });
-  assert.deepStrictEqual(shown(failed, input()), {
-    kind: "your_turn",
-    text: "Your turn: the last turn stopped on an error",
-    since: SINCE,
-    error: true,
-    now: "",
-    excerpt: "",
-  });
 });
 
 test("finished goes when the server clears it", () => {
-  assert.strictEqual(kind(session("your_turn", FINISHED)), "finished");
   for (const finishedAt of [undefined, null, ""]) {
-    const cleared = session("your_turn", { ...FINISHED, finishedAt });
-    const result = shown(cleared, input());
-    assert.strictEqual(result.kind, "your_turn", String(finishedAt));
+    const result = show(session("your_turn", { ...FINISHED, finishedAt }));
+    assert.strictEqual(result.state, "your_turn", String(finishedAt));
     assert.strictEqual(result.now, "", String(finishedAt));
   }
+});
+
+test("a working session is quiet once nothing was heard for more than 30 minutes", () => {
+  const at = (ms) => new Date(ms).toISOString();
+  const limit = at(NOW - 30 * MINUTE);
+  const past = at(NOW - 30 * MINUTE - 1);
+  const cases = [
+    ["all at the limit", limit, limit, limit, "working"],
+    ["all past the limit", past, past, past, "quiet"],
+    ["written within it", limit, past, past, "working"],
+    ["state begun within it", past, limit, past, "working"],
+    ["now line within it", past, past, limit, "working"],
+    ["only an old write", past, undefined, undefined, "quiet"],
+    ["only an old state", undefined, past, undefined, "quiet"],
+    ["only an old now line", undefined, undefined, past, "quiet"],
+    ["unreadable beside old", "soon", past, {}, "quiet"],
+    ["unreadable beside fresh", "soon", 5, limit, "working"],
+    ["none", undefined, undefined, undefined, "working"],
+    ["none readable", "soon", 12, {}, "working"],
+  ];
+  for (const [name, updatedAt, since, heard, expected] of cases) {
+    const value = {
+      updatedAt,
+      derivedState: { state: "working", since },
+      derivedNow: { text: DOING, at: heard },
+    };
+    assert.strictEqual(stateOf(value), expected, name);
+  }
+});
+
+test("the count is given beside every state and does not change it", () => {
+  for (const [state, [value, own]] of Object.entries(EXAMPLES)) {
+    const result = show(value, { ...own, count: 3 });
+    assert.strictEqual(result.state, state);
+    assert.strictEqual(result.count, 3, state);
+  }
+  assert.strictEqual(show(session("working")).count, 0);
+});
+
+test("each trouble has its text and tone, and the first that applies is shown", () => {
+  const failed = { ending: "failed" };
+  const cases = [
+    ["nothing", false, {}, null],
+    ["unreadable", true, {}, UNREADABLE_SIGN],
+    ["bad", false, { deliveries: [BAD_DELIVERY] }, BAD_SIGN],
+    ["warn", false, { deliveries: [WARN_DELIVERY] }, WARN_SIGN],
+    ["failed ending", false, failed, FAILED_SIGN],
+    ["good", false, { deliveries: [GOOD_DELIVERY] }, null],
+    ["unreadable, bad", true, { deliveries: [BAD_DELIVERY] }, UNREADABLE_SIGN],
+    [
+      "unreadable, warn",
+      true,
+      { deliveries: [WARN_DELIVERY] },
+      UNREADABLE_SIGN,
+    ],
+    ["unreadable, failed ending", true, failed, UNREADABLE_SIGN],
+    [
+      "good, warn, bad",
+      false,
+      { deliveries: [GOOD_DELIVERY, WARN_DELIVERY, BAD_DELIVERY] },
+      BAD_SIGN,
+    ],
+    [
+      "bad, failed ending",
+      false,
+      { ...failed, deliveries: [BAD_DELIVERY] },
+      BAD_SIGN,
+    ],
+    [
+      "warn, failed ending",
+      false,
+      { ...failed, deliveries: [WARN_DELIVERY] },
+      WARN_SIGN,
+    ],
+    [
+      "good, failed ending",
+      false,
+      { ...failed, deliveries: [GOOD_DELIVERY] },
+      FAILED_SIGN,
+    ],
+    ["ending tried again", false, { ending: "ending" }, null],
+    [
+      "bad while ending",
+      false,
+      { ending: "ending", deliveries: [BAD_DELIVERY] },
+      BAD_SIGN,
+    ],
+  ];
+  for (const [name, unreadable, overrides, expected] of cases) {
+    const own = unreadable ? { unreadable: "not JSON" } : {};
+    const { trouble } = show(session("working", own), overrides);
+    assert.deepStrictEqual(trouble, expected, name);
+  }
+});
+
+test("of an ended session only an unreadable board is a trouble", () => {
+  const all = {
+    ended: true,
+    ending: "failed",
+    deliveries: [BAD_DELIVERY, WARN_DELIVERY],
+  };
+  assert.strictEqual(show(session("working"), all).trouble, null);
+  assert.deepStrictEqual(
+    show(session("working", { unreadable: "not JSON" }), all).trouble,
+    UNREADABLE_SIGN,
+  );
+});
+
+test("a failed ending changes nothing but the trouble", () => {
+  for (const [state, [value, own]] of Object.entries(EXAMPLES)) {
+    if (state === "ended" || state === "ending") continue;
+    const failed = show(value, { ...own, ending: "failed" });
+    assert.deepStrictEqual(failed.trouble, FAILED_SIGN, state);
+    assert.deepStrictEqual({ ...failed, trouble: null }, show(value, own));
+  }
+});
+
+test("each state has its time, now line and excerpt", () => {
+  const told = {
+    derivedNow: { text: DOING, at: SINCE },
+    excerpt: EXCERPT,
+  };
+  const done = { ...told, ...FINISHED };
+  const ending = { ending: "ending" };
+  const cases = [
+    ["ended", session("your_turn", done), { ended: true }, "", OUTCOME, ""],
+    ["ended", session("working", done), { ended: true }, "", OUTCOME, ""],
+    ["ended", session("working", told), { ended: true }, "", "", ""],
+    ["ending", session("working", told), ending, "", DOING, ""],
+    ["ending", session("blocked", told), ending, "", "", ""],
+    ["ending", session("your_turn", told), ending, "", "", EXCERPT],
+    ["ending", session("your_turn", done), ending, "", OUTCOME, EXCERPT],
+    ["ending", session("your_turn", { ...told, ...ERROR }), ending, "", "", ""],
+    ["starting", STARTING, {}, "", "", ""],
+    ["blocked", session("blocked", told), {}, SINCE, "", ""],
+    ["quiet", session("working", told), { now: NOW + 60 * MINUTE }, SINCE, DOING, ""],
+    ["working", session("working", told), {}, SINCE, DOING, ""],
+    ["working", session("working", done), {}, SINCE, DOING, ""],
+    ["waiting", session("your_turn", told), { needsYou: 1 }, SINCE, "", EXCERPT],
+    ["waiting", session("your_turn", done), { needsYou: 1 }, SINCE, OUTCOME, EXCERPT],
+    [
+      "waiting",
+      session("your_turn", { ...told, ...ERROR }),
+      { needsYou: 1 },
+      SINCE,
+      "",
+      EXCERPT,
+    ],
+    ["finished", session("your_turn", done), {}, SINCE, OUTCOME, EXCERPT],
+    [
+      "finished",
+      session("your_turn", { ...done, ...ERROR }),
+      {},
+      SINCE,
+      OUTCOME,
+      EXCERPT,
+    ],
+    ["error", session("your_turn", { ...told, ...ERROR }), {}, SINCE, "", ""],
+    ["your_turn", session("your_turn", told), {}, SINCE, "", EXCERPT],
+    ["none", { ...done, derivedState: null }, {}, "", OUTCOME, ""],
+    ["none", session("paused", told), {}, "", "", ""],
+  ];
+  assert.deepStrictEqual(
+    [...new Set(cases.map(([state]) => state))],
+    Object.keys(EXAMPLES),
+  );
+  cases.forEach(([state, value, own, since, now, excerpt], index) => {
+    const result = show(value, own);
+    assert.deepStrictEqual(
+      [result.state, result.since, result.now, result.excerpt],
+      [state, since, now, excerpt],
+      `${state}, case ${index}`,
+    );
+  });
 });
 
 test("a state, now and goal in the session's own words change nothing", () => {
   const own = { state: "done", now: "Own line", goal: "Own goal" };
   for (const state of ["blocked", "working", "your_turn"]) {
     assert.deepStrictEqual(
-      shown(session(state, own), input()),
-      shown(session(state), input()),
+      show(session(state, own)),
+      show(session(state)),
       state,
     );
   }
 });
 
-test("while working the now line is the derived one", () => {
-  const derivedNow = { text: "Derived line", at: "2026-03-01T09:00:00.000Z" };
-  const now = (state, overrides) =>
-    shown(session(state, overrides), input()).now;
-  assert.strictEqual(now("working", { derivedNow }), "Derived line");
-  assert.strictEqual(now("working", { ...FINISHED, derivedNow }), "Derived line");
-  assert.strictEqual(now("blocked", { derivedNow }), "");
-  assert.strictEqual(now("your_turn", { derivedNow }), "");
-  for (const none of [undefined, null, {}, { at: SINCE }]) {
-    assert.strictEqual(now("working", { derivedNow: none }), "");
-  }
-});
-
-test("finished work shows its outcome, also while items wait for the user", () => {
-  const done = session("your_turn", FINISHED);
-  assert.strictEqual(shown(done, input()).now, OUTCOME);
-  assert.strictEqual(shown(done, input({ needsYou: 1 })).now, OUTCOME);
-});
-
-test("the outcome is that of finished work and may be missing", () => {
-  assert.strictEqual(outcome(FINISHED), OUTCOME);
-  assert.strictEqual(outcome({ finishedNote: OUTCOME }), "");
-  assert.strictEqual(outcome({ ...FINISHED, finishedNote: null }), "");
-  assert.strictEqual(outcome({}), "");
-});
-
-const EXCERPT = "\u2026the last words\nof the message";
-
-test("the excerpt is shown while the turn is over", () => {
-  const cases = [
-    [session("your_turn", { excerpt: EXCERPT }), {}, "your_turn"],
-    [session("your_turn", { excerpt: EXCERPT }), { needsYou: 1 }, "waiting"],
-    [
-      session("your_turn", { excerpt: EXCERPT, ...FINISHED }),
-      {},
-      "finished",
-    ],
+test("a session without a derived state the page knows is in none", () => {
+  const unknown = [
+    undefined,
+    null,
+    "working",
+    5,
+    [],
+    {},
+    { state: "paused" },
+    { state: "constructor" },
+    { state: ["working"] },
   ];
-  for (const [value, overrides, expected] of cases) {
-    const result = shown(value, input(overrides));
-    assert.strictEqual(result.kind, expected);
-    assert.strictEqual(result.excerpt, EXCERPT, expected);
+  for (const derivedState of unknown) {
+    const result = stateOf({ id: "s", derivedState }, { needsYou: 1 });
+    assert.strictEqual(result, "none", JSON.stringify(derivedState));
   }
 });
 
-test("the excerpt is not shown while blocked or working", () => {
-  for (const state of ["blocked", "working"]) {
-    const value = session(state, { excerpt: EXCERPT });
-    assert.strictEqual(shown(value, input()).excerpt, "", state);
+test("a malformed session is in none, or ended", () => {
+  for (const value of [undefined, null, "s", 5, true, []]) {
+    assert.deepStrictEqual(show(value), show({}), String(value));
+    assert.strictEqual(stateOf(value, { ended: true }), "ended");
   }
 });
 
-test("a turn that stopped on an error shows no excerpt", () => {
-  const failed = session("your_turn", {
-    excerpt: EXCERPT,
-    derived: { reason: "error" },
-  });
-  assert.strictEqual(shown(failed, input()).excerpt, "");
-});
-
-test("a missing or malformed excerpt is empty", () => {
-  for (const excerpt of [undefined, null, 5, {}, ["words"]]) {
-    const value = session("your_turn", { excerpt });
-    assert.strictEqual(shown(value, input()).excerpt, "", String(excerpt));
-  }
-});
-
-test("a session without a derived state shows nothing of the rule", () => {
-  for (const derivedState of [undefined, null, "working", {}]) {
-    const value = { id: "s", ...FINISHED, derivedState };
-    assert.strictEqual(shown(value, input({ needsYou: 1 })), null);
-  }
-});
-
-test("an unknown derived state shows nothing of the rule", () => {
-  assert.strictEqual(shown(session("paused"), input({ needsYou: 1 })), null);
-});
-
-test("an ended session shows nothing of the rule", () => {
-  for (const state of ["working", "blocked", "your_turn"]) {
-    assert.strictEqual(
-      shown(session(state), input({ ended: true, live: false })),
-      null,
-    );
-  }
-});
-
-test("missing and unreadable times do not throw", () => {
-  const value = session("working", {
-    updatedAt: 12,
-    derivedState: { state: "working" },
-    derivedNow: { text: "Derived line", at: {} },
-  });
-  assert.deepStrictEqual(shown(value, input()), {
-    kind: "working",
-    text: "Claude is working",
-    since: "",
-    error: false,
-    now: "Derived line",
-    excerpt: "",
-  });
-  assert.strictEqual(freshAt(value), "");
-});
-
-test("freshAt is the latest of the write, the state and the derived now", () => {
-  const times = [
-    "2026-03-01T10:00:00Z",
-    "2026-03-01T10:00:00.001Z",
-    "2026-03-01T10:00:01.000Z",
+test("a malformed field reads as absent", () => {
+  const fields = [
+    ["updatedAt", "working"],
+    ["derivedNow", "working"],
+    ["finishedAt", "your_turn"],
+    ["excerpt", "your_turn"],
+    ["starting", "your_turn"],
+    ["unreadable", "your_turn"],
   ];
-  for (const [updatedAt, since, at] of [
-    [times[2], times[0], times[1]],
-    [times[0], times[2], times[1]],
-    [times[0], times[1], times[2]],
-  ]) {
-    const value = {
-      updatedAt,
-      derivedState: { state: "working", since },
-      derivedNow: { text: "Derived line", at },
-    };
-    assert.strictEqual(freshAt(value), times[2]);
+  for (const [field, state] of fields) {
+    for (const value of [null, 0, 5, {}, ["words"]]) {
+      assert.deepStrictEqual(
+        show(session(state, { [field]: value })),
+        show(session(state, { [field]: undefined })),
+        `${field}: ${JSON.stringify(value)}`,
+      );
+    }
   }
-});
-
-test("freshAt passes over missing and unreadable times", () => {
-  assert.strictEqual(freshAt({}), "");
-  assert.strictEqual(
-    freshAt({ updatedAt: "2026-03-01T10:00:00Z" }),
-    "2026-03-01T10:00:00Z",
-  );
-  assert.strictEqual(
-    freshAt({
-      updatedAt: "soon",
-      derivedState: { since: SINCE },
-      derivedNow: null,
-    }),
-    SINCE,
-  );
+  for (const value of [undefined, null, 5, {}, ["words"]]) {
+    const name = JSON.stringify(value);
+    const done = session("your_turn", { ...FINISHED, finishedNote: value });
+    assert.strictEqual(show(done).state, "finished", name);
+    assert.strictEqual(show(done).now, "", name);
+    const working = session("working", {
+      derived: { since: value },
+      derivedNow: { text: value, at: value },
+    });
+    assert.strictEqual(show(working).state, "working", name);
+    assert.strictEqual(show(working).since, "", name);
+    assert.strictEqual(show(working).now, "", name);
+    const reason = session("your_turn", { derived: { reason: value } });
+    assert.strictEqual(show(reason).state, "your_turn", name);
+  }
 });
