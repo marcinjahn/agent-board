@@ -4,7 +4,6 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::collections::BTreeSet;
-use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket as StdUdpSocket};
@@ -89,26 +88,10 @@ impl Harness {
         Self::with_name_check(adjust, unanswered_name_check())
     }
 
-    /// A board whose desktop notifications are shown by `program`.
+    /// A board that starts sessions with `launcher`, waiting as `timings` say.
     ///
     /// The application takes the default name-check settings, which ask the mDNS group, so the
     /// configuration must have no local name: without one, the name check never runs.
-    pub fn with_notify_program(
-        adjust: impl FnOnce(&mut Config),
-        program: impl Into<OsString>,
-    ) -> Self {
-        Self::build(adjust, |config| {
-            assert!(
-                config.listen.local_name().is_none(),
-                "a board with a notify program must not run the name check"
-            );
-            App::with_notify_program(config, program)
-        })
-    }
-
-    /// A board that starts sessions with `launcher`, waiting as `timings` say.
-    ///
-    /// As with [`Harness::with_notify_program`], the configuration must have no local name.
     pub fn with_start(
         adjust: impl FnOnce(&mut Config),
         launcher: impl Into<PathBuf>,
@@ -136,6 +119,12 @@ impl Harness {
         harness
     }
 
+    /// The same board, looked through for input to type every `interval`.
+    pub fn sweeping_every(mut self, interval: Duration) -> Self {
+        self.app = self.app.sweeping_every(interval);
+        self
+    }
+
     fn build(adjust: impl FnOnce(&mut Config), app: impl FnOnce(Config) -> App) -> Self {
         let dir = tempfile::tempdir().expect("a temporary state directory");
         let mut config = Config {
@@ -143,9 +132,6 @@ impl Harness {
             port: PORT,
             projects_dir: dir.path().join("projects"),
             deploy_owners: BTreeSet::from(["acmegroup".to_owned()]),
-            redeliver_after: Duration::from_secs(300),
-            unwatched_after: Duration::from_secs(60),
-            remind_after: None,
             listen: ListenAddresses::default(),
             control_sockets: None,
             search_path: None,
@@ -200,15 +186,6 @@ impl Harness {
         let text =
             fs::read_to_string(self.path(&format!("boards/{sid}.json"))).expect("board file");
         serde_json::from_str(&text).expect("board JSON")
-    }
-
-    pub fn write_events(&self, events: &[Value]) {
-        let mut lines = String::new();
-        for event in events {
-            lines.push_str(&event.to_string());
-            lines.push('\n');
-        }
-        fs::write(self.path("events.jsonl"), lines).expect("event log");
     }
 
     /// The events recorded so far, oldest first.

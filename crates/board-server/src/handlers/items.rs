@@ -130,8 +130,7 @@ fn close(
     item_view(locked, board, item_id)
 }
 
-/// Makes the item's input due again. It is typed once the request is served, unless a watcher
-/// takes it by then.
+/// Makes the item's input due again. It is typed once the request is served.
 fn send_again(
     locked: &mut Locked<'_>,
     sid: &Id,
@@ -148,7 +147,7 @@ fn send_again(
 /// Hands an action back as done for the user, on the word of an agent they gave the task to.
 ///
 /// The agent may belong to any session or to none, so this is all it can do to a board: the
-/// session that owns the item is woken with the hand-back as with a tick on the page, and checks
+/// session that owns the item is given the hand-back as with a tick on the page, and checks
 /// and closes the item itself.
 pub(crate) fn mark_done_by_agent(
     locked: &mut Locked<'_>,

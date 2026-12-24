@@ -1,8 +1,0 @@
----
-source: crates/board-cli/tests/watch.rs
-expression: ended.text(&board)
----
-status: Some(0)
---- stdout
-rotate-key: done by an agent "rotated it, the \"old\" one is revoked"
---- stderr

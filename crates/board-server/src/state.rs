@@ -1,14 +1,14 @@
 //! What every request shares, and the lock that serialises the work on the boards.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use board_core::board::{Board, Fields, Input, MalformedItem, Presence, displayed_title};
+use board_core::board::{Board, Fields, MalformedItem, displayed_title};
 use board_core::config::Config;
-use board_core::deploy::{Deploys, HubPresence};
+use board_core::deploy::Deploys;
 use board_core::events::{EventLog, PendingEvents};
 use board_core::store::{ListedBoard, LoadError, Store, StoreError, UnreadableBoard};
 use board_core::time::{epoch_seconds, format_millis, format_seconds};
@@ -30,7 +30,6 @@ use crate::initiative_readings::InitiativeReadings;
 use crate::moves::Moves;
 use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
-use crate::presence::Listeners;
 use crate::prompt_turns::PromptTurns;
 use crate::routes::Id;
 use crate::start::StartTimings;
@@ -66,7 +65,6 @@ pub(crate) struct AppState {
     pub images: Arc<ImagesDirectory>,
     events: EventLog,
     boards: Mutex<Boards>,
-    listeners: Listeners,
     endings: Endings,
     moves: Moves,
     activities: Activities,
@@ -77,8 +75,6 @@ pub(crate) struct AppState {
 struct Boards {
     store: Store,
     unreadable: UnreadableLog,
-    /// The inputs the user was reminded of, so each is announced once.
-    reminded: HashSet<(String, Input)>,
 }
 
 impl AppState {
@@ -89,9 +85,7 @@ impl AppState {
             boards: Mutex::new(Boards {
                 store: Store::new(&config.state_dir),
                 unreadable: UnreadableLog::default(),
-                reminded: HashSet::new(),
             }),
-            listeners: Listeners::new(config.unwatched_after),
             endings: Endings::default(),
             moves: Moves::default(),
             activities: Activities::default(),
@@ -124,10 +118,6 @@ impl AppState {
 
     pub const fn events(&self) -> &EventLog {
         &self.events
-    }
-
-    pub const fn listeners(&self) -> &Listeners {
-        &self.listeners
     }
 
     pub(crate) const fn endings(&self) -> &Endings {
@@ -244,59 +234,39 @@ impl<'a> Locked<'a> {
         self.boards.unreadable.clear(sid, Use::Read);
     }
 
-    /// Logs why a board that was read could not be checked for overdue input, as
+    /// Logs why a board that was read could not be checked for input to type, as
     /// `report_unreadable` does.
     pub fn report_uncheckable(&mut self, sid: &str, error: &dyn std::error::Error) {
         let reason = error.to_string();
         let details = chain(error);
         self.boards
             .unreadable
-            .report(sid, Use::Remind, &reason, || {
-                format!("cannot check the board of session {sid} for overdue input:\n{details}")
+            .report(sid, Use::Deliver, &reason, || {
+                format!("cannot check the board of session {sid} for input to type:\n{details}")
             });
     }
 
     /// Notes that the board of the session can be checked again, so a later failure is logged
     /// anew.
     pub fn forget_uncheckable(&mut self, sid: &str) {
-        self.boards.unreadable.clear(sid, Use::Remind);
+        self.boards.unreadable.clear(sid, Use::Deliver);
     }
 
-    pub fn was_reminded(&self, sid: &str, input: &Input) -> bool {
-        self.boards
-            .reminded
-            .contains(&(sid.to_owned(), input.clone()))
-    }
-
-    pub fn note_reminded(&mut self, sid: &str, input: Input) {
-        self.boards.reminded.insert((sid.to_owned(), input));
-    }
-
-    /// Writes the board of a session and wakes whoever waits for it to change.
+    /// Writes the board of a session.
     pub fn save(&self, sid: &str, board: &Board) -> Result<(), StoreError> {
-        self.boards.store.save(sid, board)?;
-        self.app.listeners.wake(sid);
-        Ok(())
+        self.boards.store.save(sid, board)
     }
 
-    /// Deletes the board of a session with its lifeline and what its events told, and wakes
-    /// whoever waits for it to change.
+    /// Deletes the board of a session with its lifeline and what its events told.
     pub fn delete(&self, sid: &str) -> Result<(), StoreError> {
         self.boards.store.delete_board(sid)?;
         self.session_deleted(sid);
         Ok(())
     }
 
-    /// Forgets what the events of a session told and wakes whoever waits for its board, which has
-    /// been deleted.
+    /// Forgets what the events of a session told, whose board has been deleted.
     pub fn session_deleted(&self, sid: &str) {
         self.app.activities.forget(sid);
-        self.app.listeners.wake(sid);
-    }
-
-    /// Wakes whoever waits on any board, after an operation that saved boards of its own.
-    pub fn wake_all(&self) {
-        self.app.listeners.wake_all();
     }
 
     pub fn record(&self, events: PendingEvents) {
@@ -331,25 +301,11 @@ impl<'a> Locked<'a> {
             .map(|(_, session)| session))
     }
 
-    /// What is known of a session apart from its board.
-    pub fn presence(&self, sid: &str) -> Result<Presence, StoreError> {
-        Ok(Presence {
-            live: self.boards.store.is_live(sid)?,
-            listening: self.app.listeners.is_listening(sid),
-            unwatched: self.app.listeners.is_unwatched(sid),
-        })
-    }
-
     /// The session as the API shows it.
     pub fn view(&self, sid: &str, board: &Board) -> Result<Fields, Error> {
-        let presence = self.presence(sid)?;
-        let ending = self.app.endings.shown(sid, presence.live, Instant::now());
-        let mut view = board.view(
-            sid,
-            presence,
-            epoch_seconds(self.at),
-            self.app.config.redeliver_after,
-        )?;
+        let live = self.boards.store.is_live(sid)?;
+        let ending = self.app.endings.shown(sid, live, Instant::now());
+        let mut view = board.view(sid, live, epoch_seconds(self.at))?;
         if let Some(ending) = ending {
             view.insert("ending".to_owned(), ending);
         }
@@ -362,7 +318,7 @@ impl<'a> Locked<'a> {
             Some(now) => view.insert("derivedNow".to_owned(), serde_json::to_value(now)?),
             None => view.remove("derivedNow"),
         };
-        if presence.live && self.can_read_images(board) {
+        if live && self.can_read_images(board) {
             view.insert("images".to_owned(), Value::Bool(true));
         } else {
             view.remove("images");
@@ -411,14 +367,10 @@ impl<'a> Locked<'a> {
 
     /// The item as the API shows it, if the board has it.
     pub fn item_view(&self, board: &Board, item_id: &str) -> Result<Option<Fields>, MalformedItem> {
-        board.item_view(
-            item_id,
-            epoch_seconds(self.at),
-            self.app.config.redeliver_after,
-        )
+        board.item_view(item_id, epoch_seconds(self.at))
     }
 
-    pub fn deploys(&self) -> Deploys<'_, impl Fn(&str, &Board) -> HubPresence> {
+    pub fn deploys(&self) -> Deploys<'_, impl Fn(&str, &Board) -> bool> {
         // The probe has no way to fail, so a lifeline that cannot be probed is taken for one of a
         // session that does not run.
         let is_live = |sid: &str| {
@@ -431,12 +383,8 @@ impl<'a> Locked<'a> {
             &self.boards.store,
             &self.app.events,
             &self.app.config.deploy_owners,
-            self.app.config.redeliver_after,
-            move |sid, board| HubPresence {
-                listening: self.app.listeners.is_listening(sid),
-                between_watchers: self.app.listeners.is_between_watchers(sid, || is_live(sid)),
-                takes_deliveries: board.link().is_some_and(|link| link.takes_deliveries)
-                    && is_live(sid),
+            move |sid, board| {
+                board.link().is_some_and(|link| link.takes_deliveries) && is_live(sid)
             },
         )
     }
@@ -456,8 +404,8 @@ pub(crate) struct LinkedSession {
 enum Use {
     /// To read it and to show it.
     Read,
-    /// To check it for overdue input.
-    Remind,
+    /// To check it for input to type.
+    Deliver,
 }
 
 /// Why each board could not be put to each use, as last logged, so a board is logged once and not
@@ -482,7 +430,6 @@ impl UnreadableLog {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::time::Duration;
 
     use board_core::config::StartSettings;
     use board_core::listen::ListenAddresses;
@@ -499,9 +446,6 @@ mod tests {
             port: 7433,
             projects_dir: state.path().join("projects"),
             deploy_owners: BTreeSet::new(),
-            redeliver_after: Duration::from_secs(300),
-            unwatched_after: Duration::from_secs(60),
-            remind_after: None,
             listen: ListenAddresses::default(),
             control_sockets: None,
             search_path: None,

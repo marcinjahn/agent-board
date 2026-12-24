@@ -67,7 +67,7 @@ impl Board {
         self.store().end_lifeline(sid).expect("the lifeline ends");
     }
 
-    fn store(&self) -> Store {
+    pub(super) fn store(&self) -> Store {
         Store::new(self.state())
     }
 }

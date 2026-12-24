@@ -452,33 +452,6 @@ async fn a_removed_session_leaves_neither_its_dialog_nor_its_last_message() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_listener_of_a_removed_session_is_woken() {
-    let desk = Desk::new();
-    let mut board = board_titled("s1");
-    board["watcher"] = json!("w");
-    board["items"] = json!({"a": {"kind": "action", "status": "open"}});
-    desk.board_of("s1", &board);
-
-    let body = json!({"watcher": "w", "wait": 30});
-    let listener = desk.board.post("/api/sessions/s1/input", &body);
-    let removal = async {
-        while desk.board.get("/api/sessions/s1").await.json()["listening"] != true {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        age(&desk.board.path("boards/s1.json"));
-        desk.remove(&["session/s1"]).await
-    };
-    let (answer, report) = tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::join!(listener, removal)
-    })
-    .await
-    .expect("the listener is answered long before its wait is over");
-
-    assert_eq!(ids(&report["removed"]), ["session/s1"]);
-    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.text());
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_removal_and_other_writes_of_boards_lose_nothing() {
     let desk = Desk::new();
     let dead: Vec<String> = (0..20).map(|number| format!("dead{number}")).collect();

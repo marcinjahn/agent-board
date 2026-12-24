@@ -37,15 +37,3 @@ exit: 1
 --- stdout ---
 --- stderr ---
 session-board: usage: session-board done <item-id> [note] [--session <SID>]
-
-["stats", ".hidden"]
-exit: 1
---- stdout ---
---- stderr ---
-session-board: usage: session-board stats [session-id]
-
-["stats", "a b"]
-exit: 1
---- stdout ---
---- stderr ---
-session-board: usage: session-board stats [session-id]

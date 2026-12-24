@@ -21,10 +21,8 @@ pub mod session_host;
 pub mod show;
 pub mod start;
 pub mod start_note;
-pub mod stats;
 pub mod stop;
 pub mod toggle;
-pub mod watch;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -389,20 +387,6 @@ pub enum ClientCommand {
         #[arg(hide = true, allow_hyphen_values = true)]
         extra: Vec<String>,
     },
-    /// Block until the user hands something back or requests a deployment
-    Watch {
-        #[arg(allow_hyphen_values = true)]
-        sid: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
-    },
-    /// Summarise how fast the user's input reached the sessions
-    Stats {
-        #[arg(allow_hyphen_values = true)]
-        sid: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
-    },
     /// Start the board server unless it runs
     Start {
         #[arg(hide = true, allow_hyphen_values = true)]
@@ -611,8 +595,6 @@ pub fn run(
             non_empty(note).as_deref(),
             &extra,
         ),
-        ClientCommand::Watch { sid, .. } => watch::run(ctx, non_empty(sid)),
-        ClientCommand::Stats { sid, .. } => stats::run(ctx, non_empty(sid)),
         ClientCommand::Start { .. } => start::run(ctx),
         ClientCommand::Stop { .. } => stop::run(ctx),
         ClientCommand::Toggle { .. } => toggle::run(ctx),
@@ -714,7 +696,7 @@ The board:
       the rows of a deploy hub: hub, add, state, run, note, list
   --session <SID>, with any of these six:
       another session than the one this runs in
-  session <sid> [json]    watch <sid>               stats [sid]
+  session <sid> [json]
   start  stop  serve  toggle  event  start-note"
         );
         assert!(USAGE.lines().all(|line| line.len() <= 80));
@@ -835,20 +817,6 @@ The board:
                 session: SessionOption::default(),
                 id: some("i"),
                 note: None,
-                _extra: vec![]
-            }
-        );
-        assert_eq!(
-            client(&["watch"]),
-            ClientCommand::Watch {
-                sid: None,
-                _extra: vec![]
-            }
-        );
-        assert_eq!(
-            client(&["stats"]),
-            ClientCommand::Stats {
-                sid: None,
                 _extra: vec![]
             }
         );
@@ -1047,9 +1015,7 @@ The board:
 
     #[test]
     fn help_is_a_value_to_every_subcommand() {
-        for name in [
-            "session", "watch", "stats", "start", "stop", "toggle", "lifeline",
-        ] {
+        for name in ["session", "start", "stop", "toggle", "lifeline"] {
             for flag in ["--help", "-h", "--version", "-V"] {
                 assert!(
                     matches!(parse_line(&[name, flag]), Ok(Command::Client(_))),
@@ -1450,13 +1416,6 @@ The board:
             ClientCommand::Session {
                 sid: some("--help"),
                 json: None,
-                _extra: vec![]
-            }
-        );
-        assert_eq!(
-            client(&["watch", "-h"]),
-            ClientCommand::Watch {
-                sid: some("-h"),
                 _extra: vec![]
             }
         );

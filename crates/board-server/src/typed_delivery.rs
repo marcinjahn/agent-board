@@ -1,5 +1,5 @@
 //! Typed delivery: hands the user's hand-backs and deploy requests to a session by having its
-//! session host type them, while no watcher listens for them.
+//! session host type them.
 //!
 //! What is due and what is recorded of it is decided in [`board_core::typed_delivery`]. Here is
 //! what carries it out: at most one run per session, which gives the due inputs one after the
@@ -25,6 +25,9 @@ use crate::error::{Error, chain};
 use crate::prompt_turns::DeliveryTurn;
 use crate::routes::Id;
 use crate::state::{AppState, Locked};
+
+/// How often the boards are looked through for input that is due.
+pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 
 /// How long a session host has to take a message.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -174,6 +177,53 @@ async fn complete_link(app: Arc<AppState>, sid: Id, link: Link) {
     }
 }
 
+/// Looks through the boards every `interval` until the server stops, and starts giving what is due.
+///
+/// What a request makes due is given at once. Only this finds input that became due in another way:
+/// input a session held before it registered with a session host that takes deliveries, and input
+/// whose run stopped because its board could not be read or written.
+pub(crate) async fn sweep(app: Arc<AppState>, interval: Duration, shutdown: CancellationToken) {
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => return,
+            () = tokio::time::sleep(interval) => {}
+        }
+        match app.with_lock(sessions_with_input_due).await {
+            Ok(sessions) => {
+                for sid in sessions {
+                    start(&app, sid);
+                }
+            }
+            Err(error) => {
+                tracing::error!("looking for input to type failed:\n{}", chain(&error));
+            }
+        }
+    }
+}
+
+/// The sessions that have input due, apart from archived ones. A board that cannot be checked is
+/// logged and passed over.
+fn sessions_with_input_due(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
+    let mut sessions = Vec::new();
+    for (sid, board) in locked.all_boards()? {
+        // One that cannot be read is logged as it is listed.
+        let Ok(board) = board else { continue };
+        if board.session().is_archived() {
+            continue;
+        }
+        match due(&board) {
+            Ok(inputs) => {
+                locked.forget_uncheckable(&sid);
+                if !inputs.is_empty() {
+                    sessions.extend(Id::parse(&sid));
+                }
+            }
+            Err(error) => locked.report_uncheckable(&sid, &error),
+        }
+    }
+    Ok(sessions)
+}
+
 /// The delivery of everything due to one session. Dropping it gives up its place.
 struct Run {
     app: Arc<AppState>,
@@ -261,10 +311,9 @@ impl Run {
     }
 }
 
-/// The first input to type now: none while a watcher listens, which takes them itself, and none
-/// once the server stops.
+/// The first input to type now, none once the server stops.
 fn next_due(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<Input>, Error> {
-    if locked.app().shutdown.is_cancelled() || locked.app().listeners().is_listening(sid.as_str()) {
+    if locked.app().shutdown.is_cancelled() {
         return Ok(None);
     }
     let board = match locked.load(sid) {
@@ -293,12 +342,8 @@ fn take_next(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<(Input, String)
     Ok(Some((input, text)))
 }
 
-/// Records that `input`, which was not sent, cannot be, unless it is not due any more or a
-/// watcher takes it by now.
+/// Records that `input`, which was not sent, cannot be, unless it is not due any more.
 fn record_undeliverable(locked: &mut Locked<'_>, sid: &Id, input: &Input) -> Result<(), Error> {
-    if locked.app().listeners().is_listening(sid.as_str()) {
-        return Ok(());
-    }
     let mut board = locked.load(sid)?;
     let now = epoch_seconds(locked.at());
     let tried = record_sent(&mut board, sid.as_str(), input, now)?;

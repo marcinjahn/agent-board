@@ -21,7 +21,6 @@ mod github;
 mod http;
 mod service;
 mod temporary;
-mod watcher;
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -45,23 +44,15 @@ pub use github::write_failing_gh;
 pub use http::agent;
 pub use service::TEST_SERVICE;
 pub use temporary::{assert_temporary, assert_temporary_board};
-pub use watcher::Watcher;
 
 use service::StandIn;
 
 pub const DEPLOY_OWNER: &str = "acmegroup";
 pub const START_TIMEOUT: Duration = Duration::from_secs(5);
-/// Far longer than a watcher takes to report: the server answers its held request at once.
+/// Far longer than the server takes to do what a request set off.
 pub const REPORT_TIMEOUT: Duration = Duration::from_secs(6);
-/// Long enough for a watcher to have asked the server, and to have ended if it had a reason to.
-pub const IDLE: Duration = Duration::from_secs(2);
 /// What "at once" may take on a busy machine: far less than any wait, pause or poll it is told from.
 pub const AT_ONCE: Duration = Duration::from_secs(2);
-/// How long a session that was woken with an input has to confirm it before it is woken again,
-/// unless a test sets its own: short, so that tests of repeated reports need not wait long.
-pub const REDELIVER_SECONDS: &str = "1";
-/// A time to confirm that no test outlasts.
-pub const NEVER_REDELIVER_SECONDS: &str = "3600";
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
@@ -158,14 +149,11 @@ impl Board {
     /// defaults of a deploy hub test. A later pair for the same name wins.
     pub fn serving_with(env: &[(&str, &str)]) -> Self {
         let mut board = Self::run_by(Runner::Test);
-        board.extra_env = [
-            ("SESSION_BOARD_DEPLOY_OWNERS", DEPLOY_OWNER),
-            ("SESSION_BOARD_REDELIVER_AFTER_SECONDS", REDELIVER_SECONDS),
-        ]
-        .iter()
-        .chain(env)
-        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
-        .collect();
+        board.extra_env = [("SESSION_BOARD_DEPLOY_OWNERS", DEPLOY_OWNER)]
+            .iter()
+            .chain(env)
+            .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
         let mut attempts = 1;
         loop {
             match board.launch() {
@@ -335,8 +323,7 @@ impl Board {
             .env(
                 "SESSION_BOARD_PROJECTS_DIR",
                 self.home().join(".claude/projects"),
-            )
-            .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0");
+            );
         if self.runner == Runner::Service {
             command.env("SESSION_BOARD_SERVICE", TEST_SERVICE);
         }

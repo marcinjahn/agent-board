@@ -281,9 +281,6 @@ mod tests {
                 .join("board-handlers-addresses-unit-tests")
                 .join("projects"),
             deploy_owners: std::collections::BTreeSet::new(),
-            redeliver_after: std::time::Duration::from_secs(300),
-            unwatched_after: std::time::Duration::from_secs(60),
-            remind_after: None,
             listen,
             control_sockets: None,
             search_path: None,

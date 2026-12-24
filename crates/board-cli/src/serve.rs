@@ -24,8 +24,8 @@ use crate::state_lock::{self, StateLockError};
 /// A dead session whose board was not written for this long is dropped at start-up.
 const BOARD_MAX_AGE: Duration = Duration::from_hours(30 * 24);
 
-/// How long a stop request lets the server finish what is in flight. Requests that a watcher
-/// holds open are not waited for; they are dropped with the process.
+/// How long a stop request lets the server finish what is in flight. Requests that take
+/// longer are not waited for; they are dropped with the process.
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 
 /// How long a stop request waits for the open pages to be closed and for the typed deliveries
@@ -128,8 +128,8 @@ async fn serve(config: Config) -> Result<(), ServeError> {
 
     let stop = app.shutdown().clone();
     // The shutdown request cancels the token inside its handler, so serving stops accepting
-    // only then and its reply is still sent. Held requests keep their connections open, which
-    // a graceful shutdown waits for, so it is given a short time and then ended.
+    // only then and its reply is still sent. A graceful shutdown waits for every request, however
+    // slow, so it is given a short time and then ended.
     let serving = axum::serve(
         RefusingListener::new(listener, refusal),
         with_peer_address(app.router()),

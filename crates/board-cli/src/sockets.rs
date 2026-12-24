@@ -106,8 +106,8 @@ impl Extra {
         self.states.set(self.address, AddressState::Listening);
         tracing::info!("listening on {}", self.url());
         tokio::spawn(async move {
-            // A held request keeps its connection open, which a graceful shutdown would wait
-            // for; the task is dropped with the runtime instead.
+            // A graceful shutdown waits for every request, however slow; the task is dropped with
+            // the runtime instead.
             let listener = RefusingListener::new(listener, self.refusal);
             let served = axum::serve(listener, with_peer_address(self.app.clone()))
                 .with_graceful_shutdown(self.stop.clone().cancelled_owned())

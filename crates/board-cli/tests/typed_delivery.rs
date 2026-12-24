@@ -13,8 +13,8 @@ use std::time::Duration;
 use board_session_host::Size;
 use board_session_host::protocol::{Role, SessionInfo};
 use pty::{
-    ControlView, FakeSessionHost, HookedSession, LinkedWorld, Location, PATIENCE, Peer, Terminal,
-    hook_sample, hooked_world, hooked_world_with, wait_until,
+    ControlView, HookedSession, LinkedWorld, Location, PATIENCE, Peer, Terminal, hook_sample,
+    hooked_world, wait_until,
 };
 use serde_json::{Value, json};
 
@@ -22,7 +22,6 @@ use serde_json::{Value, json};
 const QUIET: Duration = Duration::from_millis(500);
 /// How long before now an unconfirmed message was sent, in seconds.
 const LONG_AGO: f64 = 60.0;
-const REMIND_AFTER: &str = "SESSION_BOARD_REMIND_AFTER_SECONDS";
 
 fn launched(world: &LinkedWorld, location: Location) -> HookedSession<'_> {
     let session = HookedSession::launch(world, "work", location);
@@ -300,6 +299,43 @@ mod a_hand_back {
         assert_eq!(world.board.events(Some("typed_failed")).len(), 0);
         session.quit();
     }
+
+    #[test]
+    fn answered_with_a_note_is_typed_again_only_when_the_user_changes_it() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let first = answer(&world, &session.sid, "choice", "A");
+        assert_eq!(session.next_prompt(), first);
+
+        world
+            .board
+            .item(&session.sid, "choice", &json!({"note": "A does not fit"}));
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+
+        let second = answer_again(&world, &session.sid, "choice", "B");
+        assert_eq!(session.next_prompt(), second);
+        session.quit();
+    }
+
+    #[test]
+    fn on_a_closed_item_or_that_unchecks_an_action_is_not_typed() {
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let sid = session.sid.as_str();
+        add(&world, sid, "closed", "action");
+        add(&world, sid, "unchecked", "action");
+        world.board.item(sid, "closed", &json!({"status": "done"}));
+
+        world.board.hand_back(sid, "closed", &json!({"done": true}));
+        world
+            .board
+            .hand_back(sid, "unchecked", &json!({"done": false}));
+
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+        session.quit();
+    }
 }
 
 mod a_message_that_is_not_confirmed {
@@ -366,7 +402,7 @@ mod a_message_that_is_not_confirmed {
 }
 
 #[test]
-fn an_answer_to_an_ended_session_fails_and_goes_to_the_watcher_that_takes_it() {
+fn an_answer_to_an_ended_session_fails() {
     let world = hooked_world();
     let session = launched(&world, Location::Host);
     let sid = session.sid.clone();
@@ -378,15 +414,11 @@ fn an_answer_to_an_ended_session_fails_and_goes_to_the_watcher_that_takes_it() {
     assert_eq!(world.board.events(Some("typed_sent")).len(), 1);
     assert_eq!(world.board.events(Some("typed_failed")).len(), 1);
     assert_open(&world, &sid, "choice");
-
-    let taken = world.board.claim(&sid, None);
-    assert!(taken.to_string().contains("choice"), "{taken}");
-    assert_eq!(send_again(&world, &sid, "choice"), 409);
 }
 
 mod a_deploy_request {
     use super::*;
-    use crate::common::{REPORT_TIMEOUT, pull_url};
+    use crate::common::pull_url;
 
     const ROW: &str = "deploy-shop.api_x-1-42";
 
@@ -432,21 +464,6 @@ mod a_deploy_request {
             .board
             .item(&session.sid, ROW, &json!({"deployState": "deploying"}));
         request(&world, &session.sid);
-        thread::sleep(QUIET);
-        session.assert_nothing_more_typed();
-        session.quit();
-    }
-
-    #[test]
-    fn is_only_given_to_the_watcher_of_a_hub_that_listens() {
-        let world = hooked_world();
-        let session = launched_hub(&world);
-        let mut watcher = world.board.start_listening_watcher(&session.sid);
-
-        request(&world, &session.sid);
-
-        let told = watcher.result(REPORT_TIMEOUT).expect("the watcher reports");
-        assert!(format!("{told:?}").contains(&pull()), "{told:?}");
         thread::sleep(QUIET);
         session.assert_nothing_more_typed();
         session.quit();
@@ -591,107 +608,23 @@ mod the_prompt_a_page_holds {
     }
 }
 
-mod a_watcher {
-    use super::*;
-
-    #[test]
-    fn that_listens_takes_the_answer_and_nothing_is_typed() {
-        let world = hooked_world();
-        let session = launched(&world, Location::Host);
-        add(&world, &session.sid, "choice", "decision");
-        let mut watcher = world.board.start_listening_watcher(&session.sid);
-
-        answer_again(&world, &session.sid, "choice", "A");
-
-        let report = watcher.result(PATIENCE).expect("the watcher reports");
-        assert!(report.stdout.contains("choice"), "{report:?}");
-        thread::sleep(QUIET);
-        session.assert_nothing_more_typed();
-        assert_eq!(world.board.events(Some("typed_sent")).len(), 0);
-        session.quit();
-    }
-
-    #[test]
-    fn is_the_only_way_to_a_session_whose_session_host_does_not_announce_typed_delivery() {
-        let world = hooked_world_with(&[(REMIND_AFTER, "1")]);
-        world.sandbox.stand_in("notify-send", "#!/bin/sh\nexit 0\n");
-        let session = launched(&world, Location::Host);
-        let sid = session.sid.clone();
-        let mut info = session_info(&world);
-        assert!(info.takes_deliveries);
-        world.board.stop_serving();
-        session.quit();
-        info.takes_deliveries = false;
-        let _host = FakeSessionHost::answering_listings(&world.sandbox, info);
-        rewrite_board(&world, &sid, |board| {
-            let link = board["link"].as_object_mut();
-            let link = link.expect("the session is linked");
-            assert_eq!(link.remove("takesDeliveries"), Some(json!(true)));
-        });
-        world.board.make_live(&sid);
-        world.board.start_serving();
-
-        answer(&world, &sid, "choice", "A");
-
-        assert_eq!(
-            world.board.wait_for_events("reminded", 1, PATIENCE).len(),
-            1
-        );
-        assert_eq!(world.board.events(Some("typed_sent")).len(), 0);
-        let mut watcher = world.board.start_watcher(&sid);
-        let report = watcher.result(PATIENCE).expect("the watcher reports");
-        assert!(report.stdout.contains("choice"), "{report:?}");
-    }
-}
-
 #[test]
-fn closing_a_decision_tells_neither_a_program_nor_a_watcher() {
+fn closing_a_decision_tells_the_program_nothing() {
     let world = hooked_world();
     let session = launched(&world, Location::Host);
-    world.board.session("watched", &json!({"title": "watched"}));
-    add(&world, "watched", "other", "decision");
-    let mut watcher = world.board.start_listening_watcher("watched");
-    add(&world, &session.sid, "choice", "decision");
+    let sid = session.sid.as_str();
+    add(&world, sid, "choice", "decision");
 
-    for (sid, item) in [(session.sid.as_str(), "choice"), ("watched", "other")] {
-        world.board.hand_back(sid, item, &json!({"close": true}));
-
-        let shown = world.board.page_item(sid, item);
-        assert_eq!(shown["status"], "done", "{shown}");
-        assert_eq!(shown["note"], "closed by the user", "{shown}");
-        assert_eq!(shown.get("user"), None, "{shown}");
-    }
-    thread::sleep(QUIET);
-    session.assert_nothing_more_typed();
-    let report = watcher.result(Duration::ZERO);
-    assert!(
-        report.is_none_or(|report| !report.stdout.contains("other")),
-        "the watcher reports the closed decision"
-    );
-    session.quit();
-}
-
-#[test]
-fn the_user_is_not_reminded_of_an_answer_that_was_typed() {
-    let world = hooked_world_with(&[(REMIND_AFTER, "1")]);
-    world.sandbox.stand_in("notify-send", "#!/bin/sh\nexit 0\n");
-    let session = launched(&world, Location::Host);
     world
         .board
-        .session("without-typing", &json!({"title": "without-typing"}));
-    world.board.make_live("without-typing");
+        .hand_back(sid, "choice", &json!({"close": true}));
 
-    let message = answer(&world, &session.sid, "choice", "A");
-    assert_eq!(session.next_prompt(), message);
-    answer(&world, "without-typing", "other", "A");
-
-    let reminded = world.board.wait_for_events("reminded", 1, PATIENCE);
+    let shown = world.board.page_item(sid, "choice");
+    assert_eq!(shown["status"], "done", "{shown}");
+    assert_eq!(shown["note"], "closed by the user", "{shown}");
+    assert_eq!(shown.get("user"), None, "{shown}");
     thread::sleep(QUIET);
-    assert_eq!(world.board.events(Some("reminded")), reminded);
-    let [only] = reminded.as_slice() else {
-        panic!("one reminder: {reminded:?}");
-    };
-    assert_eq!(only["session"], "without-typing", "{only}");
+    session.assert_nothing_more_typed();
     session.quit();
 }
 

@@ -10,7 +10,7 @@ pub const SESSIONS: &str = "sessions";
 pub const LIFELINES: &str = "lifelines";
 /// Holds the images the board took, in a directory for each session host, `<session host>/`.
 pub const IMAGES: &str = "images";
-/// Holds a directory for each running watcher, `<watcher>/`.
+/// Held a directory for each running watcher, `<watcher>/`, while sessions had one.
 pub const WATCHERS: &str = "watchers";
 /// Holds the width each terminal window had before its board opened, `<window>.json`.
 pub const LAYOUTS: &str = "layouts";
@@ -21,6 +21,6 @@ pub const RECENT_DIRECTORIES: &str = "recent-directories.json";
 /// The extension of the file a write goes to before it replaces the file it is meant for.
 pub const UNFINISHED_EXTENSION: &str = "tmp";
 
-/// A running watcher marks its directory far more often than this, so one left unmarked for longer
-/// belongs to a watcher that was killed.
+/// A running watcher marked its directory far more often than this, so one left unmarked for longer
+/// belongs to a watcher that has ended.
 pub const WATCHER_STALE_AFTER: Duration = Duration::from_hours(1);

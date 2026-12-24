@@ -4,12 +4,9 @@ use std::io;
 
 use axum::http::StatusCode;
 use board_core::board::{MalformedItem, NoSuchItem};
-use board_core::delivery::WatcherEndError;
 use board_core::deploy::DeployError;
 use board_core::deployments::{DeploymentError, UnknownState};
-use board_core::events::ReadError;
 use board_core::store::{LoadError, StoreError};
-use board_core::time::InvalidTimestamp;
 use board_core::typed_delivery::{CloseError, SendAgainError};
 use tokio::task::JoinError;
 
@@ -31,8 +28,6 @@ pub(crate) enum Error {
     #[error(transparent)]
     Malformed(#[from] MalformedItem),
     #[error(transparent)]
-    WatcherEnd(#[from] WatcherEndError),
-    #[error(transparent)]
     Deploy(#[from] DeployError),
     #[error(transparent)]
     Deployment(#[from] DeploymentError),
@@ -45,11 +40,7 @@ pub(crate) enum Error {
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
-    Events(#[from] ReadError),
-    #[error(transparent)]
     UnreadableDirectory(#[from] UnreadableDirectory),
-    #[error(transparent)]
-    InvalidTimestamp(#[from] InvalidTimestamp),
     #[error(transparent)]
     Serialize(#[from] serde_json::Error),
     #[error("the file {0} that the server serves is missing")]
@@ -104,8 +95,7 @@ impl Error {
             | Self::SendAgain(SendAgainError::NothingToSendAgain(_)) => {
                 Some((StatusCode::CONFLICT, self.to_string()))
             }
-            Self::WatcherEnd(_)
-            | Self::UnknownState(_)
+            Self::UnknownState(_)
             | Self::Deployment(DeploymentError::NotDeployable | DeploymentError::NotARun) => {
                 Some((StatusCode::BAD_REQUEST, self.to_string()))
             }
@@ -122,9 +112,7 @@ impl Error {
             | Self::SendAgain(SendAgainError::Malformed(_))
             | Self::Malformed(_)
             | Self::Store(_)
-            | Self::Events(_)
             | Self::UnreadableDirectory(_)
-            | Self::InvalidTimestamp(_)
             | Self::Serialize(_)
             | Self::MissingAsset(_)
             | Self::Task(_)

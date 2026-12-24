@@ -11,8 +11,6 @@ exit: 0
   "needsYou": 1,
   "unconfirmed": 0,
   "live": false,
-  "listening": false,
-  "unwatched": false,
   "controllable": false,
   "items": [
     {

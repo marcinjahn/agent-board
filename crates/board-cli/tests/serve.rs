@@ -25,10 +25,6 @@ use tempfile::TempDir;
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 
-const OPEN_DECISION_BOARD: &str = r#"{"version": 1, "seq": 10,
-    "session": {"title": "S", "updatedAt": "2026-12-15T10:00:00Z"},
-    "items": {"pick": {"kind": "decision", "status": "open"}}, "deliveries": {}}"#;
-
 /// `serve` with nothing in its environment but what the test gives it. Its `PATH` holds no program
 /// at all: without a `PATH` it would search the system's directories, where a real `gh` may be.
 fn command(state: &Path, port: u16, home: &Path) -> Command {
@@ -42,7 +38,6 @@ fn command(state: &Path, port: u16, home: &Path) -> Command {
         .env("SESSION_BOARD_PORT", port.to_string())
         .env("SESSION_BOARD_RUNTIME_DIR", home.join("run"))
         .env("SESSION_BOARD_PROJECTS_DIR", home.join(".claude/projects"))
-        .env("SESSION_BOARD_REMIND_AFTER_SECONDS", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -341,35 +336,6 @@ fn sigterm_ends_the_server_at_once_and_a_successor_takes_over_the_port_and_state
 }
 
 #[test]
-fn the_shutdown_request_ends_the_server_with_success_while_a_watcher_is_held() {
-    let mut server = Server::start();
-    fs::create_dir_all(server.state_path("boards")).expect("boards directory");
-    fs::write(server.state_path("boards/s.json"), OPEN_DECISION_BOARD).expect("board file");
-    let _held = server.send(
-        "POST",
-        "/api/sessions/s/input",
-        r#"{"watcher": "w1", "start": true, "wait": 30}"#,
-    );
-    let deadline = Instant::now() + START_TIMEOUT;
-    while !server
-        .get("/api/sessions/s")
-        .contains(r#""listening": true"#)
-    {
-        assert!(Instant::now() < deadline, "the watcher was never held");
-        sleep(Duration::from_millis(20));
-    }
-
-    let reply = server.request("POST", "/api/shutdown", "{}");
-    let asked = Instant::now();
-    let status = server.wait_for_exit(STOP_TIMEOUT);
-
-    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
-    assert_eq!(body(&reply), r#"{"stopping": true}"#);
-    assert!(status.success(), "{status}");
-    assert!(asked.elapsed() < STOP_TIMEOUT);
-}
-
-#[test]
 fn the_shutdown_request_with_no_page_open_ends_the_server_promptly() {
     // Well below the two seconds a stop request gives the open pages to be closed.
     const PROMPTLY: Duration = Duration::from_secs(1);
@@ -379,6 +345,7 @@ fn the_shutdown_request_with_no_page_open_ends_the_server_promptly() {
     let asked = Instant::now();
     let status = server.wait_for_exit(PROMPTLY);
 
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
     assert_eq!(body(&reply), r#"{"stopping": true}"#);
     assert!(status.success(), "{status}");
     assert!(asked.elapsed() < PROMPTLY);

@@ -15,7 +15,7 @@ pub trait SessionWatch {
     ///
     /// # Errors
     ///
-    /// Returns [`Stopped`] when the watcher found its own reason to stop waiting.
+    /// Returns [`Stopped`] when the [`SessionWatch`] found its own reason to stop waiting.
     fn session_host(&mut self) -> Result<Option<Vec<u32>>, Stopped>;
 }
 
@@ -152,7 +152,7 @@ pub enum PlacementError {
     WindowTimeout,
     #[error("the session host did not come up")]
     SessionTimeout,
-    #[error("the session's watcher stopped the wait")]
+    #[error("the session's watch stopped the wait")]
     Stopped,
 }
 

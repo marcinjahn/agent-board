@@ -38,14 +38,12 @@ pub const UNNUMBERED: i64 = 0;
 pub const MAX_DELIVERIES: i64 = 3;
 
 /// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 24] = [
+pub const SESSION_DERIVED: [&str; 22] = [
     "id",
     "items",
     "needsYou",
     "updatedAt",
     "live",
-    "listening",
-    "unwatched",
     "unconfirmed",
     "unreadable",
     "controllable",
@@ -78,7 +76,7 @@ const ACCEPTS_DEPLOY_REQUESTS: &str = "acceptsDeployRequests";
 pub const SESSION_PRIVATE: [&str; 1] = [INITIATIVE_DIR];
 
 /// Fields of an item the server derives, so a session may not write them.
-pub const ITEM_DERIVED: [&str; 12] = [
+pub const ITEM_DERIVED: [&str; 11] = [
     "id",
     "user",
     "updatedAt",
@@ -86,7 +84,6 @@ pub const ITEM_DERIVED: [&str; 12] = [
     "requestSeq",
     "pending",
     "deliveries",
-    "woken",
     "unconfirmed",
     "typed",
     "automatic",
@@ -585,25 +582,11 @@ impl<F: Borrow<Fields>> Delivery<F> {
         self.at() + redeliver_after.as_secs_f64()
     }
 
-    /// Whether the session was woken with the input as often as it is going to be, and had its
-    /// time to confirm it after the last. `now` is in epoch seconds.
+    /// Whether the session was woken with the input as often as it is going to be.
     #[must_use]
-    pub fn gave_up(&self, now: f64, redeliver_after: Duration) -> bool {
-        self.count() >= MAX_DELIVERIES
-            && self.woke_session()
-            && now >= self.redelivery_due(redeliver_after)
+    pub fn gave_up(&self) -> bool {
+        self.count() >= MAX_DELIVERIES && self.woke_session()
     }
-}
-
-/// Which of a session's states the server knows from outside its board.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Presence {
-    /// Whether the session's Claude Code runs right now.
-    pub live: bool,
-    /// Whether a watcher of the session is waiting for input right now.
-    pub listening: bool,
-    /// Whether the session has gone without a watcher for too long.
-    pub unwatched: bool,
 }
 
 /// What ties a board's session to a controllable session: the session host that runs the
@@ -964,35 +947,24 @@ impl Board {
     /// # Errors
     ///
     /// Returns [`MalformedItem`] when the input the item holds cannot be told.
-    pub fn item_view(
-        &self,
-        item_id: &str,
-        now: f64,
-        redeliver_after: Duration,
-    ) -> Result<Option<Fields>, MalformedItem> {
+    pub fn item_view(&self, item_id: &str, now: f64) -> Result<Option<Fields>, MalformedItem> {
         self.item(item_id)
-            .map(|item| self.render_item(item_id, &item, now, redeliver_after))
+            .map(|item| self.render_item(item_id, &item, now))
             .transpose()
     }
 
     /// The session as the API shows it: its stored fields without the [`SESSION_PRIVATE`] ones,
-    /// then what is derived from the board and from `presence`, then its items. `now` is in epoch
-    /// seconds.
+    /// then what is derived from the board, then its items. `live` says whether the session's
+    /// Claude Code runs right now, and `now` is in epoch seconds.
     ///
     /// # Errors
     ///
     /// Returns [`MalformedItem`] for the first item whose input cannot be told.
-    pub fn view(
-        &self,
-        sid: &str,
-        presence: Presence,
-        now: f64,
-        redeliver_after: Duration,
-    ) -> Result<Fields, MalformedItem> {
+    pub fn view(&self, sid: &str, live: bool, now: f64) -> Result<Fields, MalformedItem> {
         let mut items = Vec::new();
         let mut needs_you = 0_usize;
         for (item_id, item) in self.items() {
-            items.push(self.render_item(item_id, &item, now, redeliver_after)?);
+            items.push(self.render_item(item_id, &item, now)?);
             if item.awaits_user() && !item.handed_back(item_id)? {
                 needs_you += 1;
             }
@@ -1006,9 +978,7 @@ impl Board {
         view.insert("id".to_owned(), sid.into());
         view.insert("needsYou".to_owned(), needs_you.into());
         view.insert("unconfirmed".to_owned(), unconfirmed.into());
-        view.insert("live".to_owned(), presence.live.into());
-        view.insert("listening".to_owned(), presence.listening.into());
-        view.insert("unwatched".to_owned(), presence.unwatched.into());
+        view.insert("live".to_owned(), live.into());
         let link = self.link();
         view.insert("controllable".to_owned(), link.is_some().into());
         if let Some(link) = link {
@@ -1027,7 +997,6 @@ impl Board {
         item_id: &str,
         item: &Item<&Fields>,
         now: f64,
-        redeliver_after: Duration,
     ) -> Result<Fields, MalformedItem> {
         let mut view = item.fields().clone();
         view.insert("id".to_owned(), item_id.into());
@@ -1037,11 +1006,7 @@ impl Board {
             if !delivery.confirmed() {
                 view.insert("pending".to_owned(), true.into());
                 view.insert("deliveries".to_owned(), delivery.count().into());
-                view.insert("woken".to_owned(), delivery.woke_session().into());
-                view.insert(
-                    "unconfirmed".to_owned(),
-                    delivery.gave_up(now, redeliver_after).into(),
-                );
+                view.insert("unconfirmed".to_owned(), delivery.gave_up().into());
             }
         }
         // An item that holds no input any more, such as a closed one, still tells of a delivery
@@ -1256,23 +1221,12 @@ mod tests {
                 "odd": {"kind": "action", "status": "open", "user": "not an object"},
             },
         }));
-        let presence = Presence {
-            live: false,
-            listening: false,
-            unwatched: false,
-        };
         let malformed = MalformedItem("odd".into());
-        assert_eq!(
-            board.view("s", presence, 0.0, REDELIVER_AFTER),
-            Err(malformed.clone())
-        );
-        assert_eq!(
-            board.item_view("odd", 0.0, REDELIVER_AFTER),
-            Err(malformed.clone())
-        );
+        assert_eq!(board.view("s", false, 0.0), Err(malformed.clone()));
+        assert_eq!(board.item_view("odd", 0.0), Err(malformed.clone()));
         assert!(
             board
-                .item_view("fine", 0.0, REDELIVER_AFTER)
+                .item_view("fine", 0.0)
                 .is_ok_and(|view| view.is_some())
         );
         assert_eq!(board.pending_inputs().err(), Some(malformed));
@@ -1447,23 +1401,21 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_given_up_after_the_last_delivery_had_its_time() {
+    fn a_session_is_given_up_once_it_was_woken_as_often_as_it_is_going_to_be() {
         let delivery = |count: i64, outcome: Option<&str>| {
-            let mut fields = object(json!({"count": count, "at": 1000.0}));
+            let mut fields = object(json!({"count": count}));
             if let Some(outcome) = outcome {
                 fields.insert("outcome".into(), outcome.into());
             }
             Delivery::new(fields)
         };
-        let last = delivery(3, Some("reported"));
-        assert!(!last.gave_up(1299.9, REDELIVER_AFTER));
-        assert!(last.gave_up(1300.0, REDELIVER_AFTER));
-        assert!(!delivery(2, Some("reported")).gave_up(5000.0, REDELIVER_AFTER));
-        assert!(!delivery(3, Some("lost")).gave_up(5000.0, REDELIVER_AFTER));
-        assert!(!delivery(3, None).gave_up(5000.0, REDELIVER_AFTER));
+        assert!(delivery(3, Some("reported")).gave_up());
+        assert!(!delivery(2, Some("reported")).gave_up());
+        assert!(!delivery(3, Some("lost")).gave_up());
+        assert!(!delivery(3, None).gave_up());
     }
 
-    /// Items of every state a view derives something from, at `now` = 2000 with a delay of 300.
+    /// Items of every state a view derives something from, at `now` = 2000.
     fn viewed_board() -> Board {
         board(json!({
             "version": 1,
@@ -1505,7 +1457,7 @@ mod tests {
         let board = viewed_board();
         let view = |id: &str| {
             board
-                .item_view(id, 2000.0, REDELIVER_AFTER)
+                .item_view(id, 2000.0)
                 .expect("a well-formed item")
                 .expect("item")
         };
@@ -1515,7 +1467,7 @@ mod tests {
             json!({
                 "kind": "decision", "status": "open", "title": "q1",
                 "user": {"answer": "A", "seq": 5},
-                "id": "gave-up", "pending": true, "deliveries": 3, "woken": true,
+                "id": "gave-up", "pending": true, "deliveries": 3,
                 "unconfirmed": true,
             })
         );
@@ -1529,7 +1481,6 @@ mod tests {
                 "id",
                 "pending",
                 "deliveries",
-                "woken",
                 "unconfirmed"
             ]
         );
@@ -1537,7 +1488,7 @@ mod tests {
             Value::Object(view("request")),
             json!({
                 "kind": "deploy", "status": "open", "deployState": "requested", "requestSeq": 9,
-                "id": "request", "pending": true, "deliveries": 1, "woken": false,
+                "id": "request", "pending": true, "deliveries": 1,
                 "unconfirmed": false,
             })
         );
@@ -1545,7 +1496,7 @@ mod tests {
             Value::Object(view("stale")),
             json!({
                 "kind": "decision", "status": "open", "user": {"answer": "B", "seq": 6},
-                "id": "stale", "pending": true, "deliveries": 0, "woken": false,
+                "id": "stale", "pending": true, "deliveries": 0,
                 "unconfirmed": false,
             })
         );
@@ -1556,7 +1507,7 @@ mod tests {
         }
         assert!(
             board
-                .item_view("missing", 2000.0, REDELIVER_AFTER)
+                .item_view("missing", 2000.0)
                 .is_ok_and(|view| view.is_none())
         );
     }
@@ -1568,7 +1519,7 @@ mod tests {
             "items": {"a": {"id": "old", "kind": "action", "status": "open"}},
         }));
         let view = board
-            .item_view("a", 0.0, REDELIVER_AFTER)
+            .item_view("a", 0.0)
             .expect("a well-formed item")
             .expect("item");
         assert_eq!(
@@ -1579,13 +1530,8 @@ mod tests {
 
     #[test]
     fn a_session_view_adds_what_is_derived() {
-        let presence = Presence {
-            live: true,
-            listening: false,
-            unwatched: true,
-        };
         let view = viewed_board()
-            .view("sid", presence, 2000.0, REDELIVER_AFTER)
+            .view("sid", true, 2000.0)
             .expect("well-formed items");
 
         assert_eq!(
@@ -1598,8 +1544,6 @@ mod tests {
                 "needsYou",
                 "unconfirmed",
                 "live",
-                "listening",
-                "unwatched",
                 "controllable",
                 "items",
             ]
@@ -1609,8 +1553,6 @@ mod tests {
         assert_eq!(view["needsYou"], 1);
         assert_eq!(view["unconfirmed"], 1);
         assert_eq!(view["live"], true);
-        assert_eq!(view["listening"], false);
-        assert_eq!(view["unwatched"], true);
         assert_eq!(view["controllable"], false);
         let items = view["items"].as_array().expect("items are a list");
         let ids: Vec<_> = items
@@ -1634,14 +1576,7 @@ mod tests {
             board.set_initiative_dir(directory);
             assert_eq!(board.initiative_dir(), directory);
             assert!(board.has_decided_on_initiative());
-            let presence = Presence {
-                live: false,
-                listening: false,
-                unwatched: false,
-            };
-            let view = board
-                .view("s", presence, 0.0, REDELIVER_AFTER)
-                .expect("well-formed items");
+            let view = board.view("s", false, 0.0).expect("well-formed items");
             assert_eq!(keys(&view)[..3], ["title", "note", "id"]);
         }
     }
@@ -1702,14 +1637,7 @@ mod tests {
             "session": {},
             "items": {"a": {"kind": "note", "unconfirmed": true}, "b": {"kind": "note", "unconfirmed": 0}},
         }));
-        let presence = Presence {
-            live: false,
-            listening: false,
-            unwatched: false,
-        };
-        let view = board
-            .view("s", presence, 0.0, REDELIVER_AFTER)
-            .expect("well-formed items");
+        let view = board.view("s", false, 0.0).expect("well-formed items");
         assert_eq!(view["unconfirmed"], 1);
     }
 
@@ -1775,14 +1703,6 @@ mod tests {
             location: "cage".into(),
             cwd: "/home/user/code/api".into(),
             takes_deliveries: false,
-        }
-    }
-
-    fn idle() -> Presence {
-        Presence {
-            live: true,
-            listening: false,
-            unwatched: false,
         }
     }
 
@@ -1912,7 +1832,7 @@ mod tests {
     #[test]
     fn a_board_without_a_link_is_not_controllable() {
         let view = viewed_board()
-            .view("sid", idle(), 2000.0, REDELIVER_AFTER)
+            .view("sid", true, 2000.0)
             .expect("well-formed items");
         assert_eq!(view["controllable"], false);
         assert!(!view.contains_key("location"));
@@ -1923,9 +1843,7 @@ mod tests {
     fn a_linked_board_shows_where_its_session_is_controllable() {
         let mut board = viewed_board();
         board.set_link(&api_link());
-        let view = board
-            .view("sid", idle(), 2000.0, REDELIVER_AFTER)
-            .expect("well-formed items");
+        let view = board.view("sid", true, 2000.0).expect("well-formed items");
         assert_eq!(
             keys(&view),
             [
@@ -1936,8 +1854,6 @@ mod tests {
                 "needsYou",
                 "unconfirmed",
                 "live",
-                "listening",
-                "unwatched",
                 "controllable",
                 "location",
                 "cwd",
@@ -2003,9 +1919,7 @@ mod tests {
         ] {
             let board = board(json!({"session": {}, "items": {}, "link": malformed}));
             assert_eq!(board.link(), None, "{malformed}");
-            let view = board
-                .view("sid", idle(), 0.0, REDELIVER_AFTER)
-                .expect("well-formed items");
+            let view = board.view("sid", true, 0.0).expect("well-formed items");
             assert_eq!(view["controllable"], false, "{malformed}");
             assert!(!view.contains_key("location"), "{malformed}");
         }

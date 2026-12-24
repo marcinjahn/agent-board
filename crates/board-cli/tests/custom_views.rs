@@ -9,7 +9,7 @@ mod pty;
 
 use std::fs;
 
-use common::{Board, IDLE, Output, REPORT_TIMEOUT, wait_until};
+use common::{Board, Output, REPORT_TIMEOUT, wait_until};
 use pty::{HookedSession, LinkedWorld, Location, hook_sample, hooked_world_with};
 use serde_json::{Value, json};
 
@@ -252,14 +252,7 @@ mod a_hub_that_writes_items {
     #[test]
     fn gets_every_reply_and_stored_row_as_before() {
         let board = Board::serving_with(&[OWNERS]);
-        let declared = board.sb(&[
-            "session",
-            "hub",
-            &json!({"title": "deploy hub", "acceptsDeployRequests": true}).to_string(),
-        ]);
-        assert_eq!(declared, Output::of(0, ""));
-        board.make_live("hub");
-        let mut watcher = board.start_listening_watcher("hub");
+        board.make_hub("hub");
 
         let reply = requested(&board);
 
@@ -274,25 +267,21 @@ mod a_hub_that_writes_items {
             settled(reply),
             json!({
                 "item": with(&row, &json!({
-                    "id": ROW, "pending": true, "deliveries": 0, "woken": false,
+                    "id": ROW, "pending": true, "deliveries": 0,
                     "unconfirmed": false,
                 })),
                 "session": "hub",
                 "hubListening": true,
             })
         );
-        assert_eq!(
-            watcher.result(REPORT_TIMEOUT),
-            Some(Output::of(0, &format!("{ROW}: requested {PULL}\n")))
-        );
-
+        // The hub has no session host that could take the request, so typing it fails.
+        board.wait_for_events("typed_failed", 1, REPORT_TIMEOUT);
         let queued = json!({
             "kind": "deploy", "title": "Faster search", "url": PULL, "repo": "shop",
             "number": 42, "deployState": "queued", "note": "Waits for its checks",
         });
         row = with(&row, &queued);
         assert_eq!(written(&board, &queued), row);
-        let mut watcher = board.start_listening_watcher("hub");
 
         let run = |state: &str| json!([{"url": RUN, "label": "Deploy", "state": state}]);
         for fields in [
@@ -309,7 +298,7 @@ mod a_hub_that_writes_items {
         assert_eq!(
             settled(again),
             json!({
-                "item": with(&row, &json!({"id": ROW})),
+                "item": with(&row, &json!({"id": ROW, "typed": "delivered"})),
                 "session": "hub",
                 "hubListening": true,
             })
@@ -328,16 +317,15 @@ mod a_hub_that_writes_items {
         assert_eq!(
             settled(read),
             json!({
-                "item": with(&row, &json!({"id": ROW})),
+                "item": with(&row, &json!({"id": ROW, "typed": "delivered"})),
                 "session": "hub",
                 "hubListening": true,
             })
         );
         assert_eq!(
             settled(board.board_item("hub", ROW)),
-            with(&row, &json!({"id": ROW}))
+            with(&row, &json!({"id": ROW, "typed": "delivered"}))
         );
-        assert_eq!(watcher.result(IDLE), None, "nothing is left to report");
     }
 }
 

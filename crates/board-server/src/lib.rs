@@ -13,13 +13,10 @@ mod images;
 mod initiative_readings;
 mod moves;
 mod name_check;
-mod notify;
 mod pipeline;
-mod presence;
 mod prompt_turns;
 mod pull_request_refresh;
 mod python;
-mod reminders;
 mod routes;
 mod session_hosts;
 mod start;
@@ -31,9 +28,9 @@ mod terminal;
 mod titles;
 mod typed_delivery;
 
-use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::http::HeaderValue;
@@ -49,30 +46,16 @@ pub use crate::github::{
     Checks, GithubSettings, NotRead, PrState, PullRequestReading, read_pull_request,
 };
 pub use crate::name_check::{NameCheckSettings, NameCheckSources};
-use crate::notify::Notifier;
 pub use crate::pull_request_refresh::PullRequestRefreshSettings;
 pub use crate::start::StartTimings;
 use crate::state::AppState;
 
-const DEFAULT_NOTIFY_PROGRAM: &str = "notify-send";
-
 /// What an [`App`] may be given besides its configuration.
+#[derive(Default)]
 struct Options {
-    notify_program: OsString,
     name_check: NameCheckSettings,
     launcher: Option<PathBuf>,
     start_timings: StartTimings,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            notify_program: DEFAULT_NOTIFY_PROGRAM.into(),
-            name_check: NameCheckSettings::default(),
-            launcher: None,
-            start_timings: StartTimings::default(),
-        }
-    }
 }
 
 /// The board server minus its socket: the service that answers every request, and the handle
@@ -81,8 +64,8 @@ impl Default for Options {
 pub struct App {
     router: Router,
     state: Arc<AppState>,
-    notifier: Notifier,
     pull_request_refresh: PullRequestRefreshSettings,
+    sweep_interval: Duration,
     shutdown: CancellationToken,
 }
 
@@ -92,19 +75,6 @@ impl App {
     #[must_use]
     pub fn new(config: Config) -> Self {
         Self::build(config, Options::default())
-    }
-
-    /// As [`App::new`], with desktop notifications shown by `program` in place of the
-    /// `notify-send` found on `PATH`.
-    #[must_use]
-    pub fn with_notify_program(config: Config, program: impl Into<OsString>) -> Self {
-        Self::build(
-            config,
-            Options {
-                notify_program: program.into(),
-                ..Options::default()
-            },
-        )
     }
 
     /// As [`App::new`], with the name check asking as `settings` say.
@@ -160,8 +130,8 @@ impl App {
         Self {
             router,
             state,
-            notifier: Notifier::new(options.notify_program),
             pull_request_refresh: PullRequestRefreshSettings::default(),
+            sweep_interval: typed_delivery::SWEEP_INTERVAL,
             shutdown,
         }
     }
@@ -171,6 +141,14 @@ impl App {
     #[must_use]
     pub fn refreshing_pull_requests(mut self, settings: PullRequestRefreshSettings) -> Self {
         self.pull_request_refresh = settings;
+        self
+    }
+
+    /// The application with its boards looked through for input to type every `interval`, in place
+    /// of every fifteen seconds.
+    #[must_use]
+    pub const fn sweeping_every(mut self, interval: Duration) -> Self {
+        self.sweep_interval = interval;
         self
     }
 
@@ -206,12 +184,10 @@ impl App {
 
     /// Starts what the server does on its own, apart from answering requests: keeping the titles
     /// that Claude Code gives the sessions, keeping the state and checks of open pull requests,
-    /// keeping the images directory within its limits, typing the input that is due into the
-    /// sessions that take it that way, reminding the user of other input that nobody has picked up,
-    /// unless the configuration turns that off, and checking that the local name is
-    /// answered with the board's addresses, when the machine has a local name. They run on the
-    /// current Tokio runtime until the shutdown handle is cancelled, and the handle returned
-    /// finishes once all of them have.
+    /// keeping the images directory within its limits, typing the input that is due into its
+    /// sessions, and checking that the local name is answered with the board's addresses, when the
+    /// machine has a local name. They run on the current Tokio runtime until the shutdown handle is
+    /// cancelled, and the handle returned finishes once all of them have.
     #[must_use]
     pub fn spawn_background(&self) -> Option<JoinHandle<()>> {
         let mut tasks = JoinSet::new();
@@ -232,10 +208,9 @@ impl App {
             Arc::clone(&self.state),
             self.shutdown.clone(),
         ));
-        tasks.spawn(reminders::check_forever(
+        tasks.spawn(typed_delivery::sweep(
             Arc::clone(&self.state),
-            self.notifier.clone(),
-            self.state.config.remind_after,
+            self.sweep_interval,
             self.shutdown.clone(),
         ));
         if self.state.config.listen.local_name().is_some() {

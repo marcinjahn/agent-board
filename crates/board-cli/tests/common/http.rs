@@ -81,40 +81,8 @@ impl Board {
         )
     }
 
-    /// What a watcher gets when it asks for the user's input once, by default one named `w1`.
-    pub fn claim(&self, sid: &str, body: Option<&Value>) -> Value {
-        let default = json!({"watcher": "w1"});
-        self.api(
-            "POST",
-            &format!("sessions/{sid}/input"),
-            Some(body.unwrap_or(&default)),
-        )
-    }
-
     pub fn request_deploy(&self, url: &str) -> Option<(u16, Value)> {
         self.http("POST", "/api/deploy-requests", Some(&json!({"url": url})))
-    }
-
-    /// Tells the server how a watcher that a test plays over HTTP ended, as a real one does.
-    pub fn end_watcher(&self, sid: &str, watcher: &str, reason: &str) -> Value {
-        self.api(
-            "POST",
-            &format!("sessions/{sid}/watchers/{watcher}/ended"),
-            Some(&json!({"reason": reason})),
-        )
-    }
-
-    /// What a newly started watcher of that name gets and, by ending with it, wakes its session
-    /// with.
-    pub fn woken_with(&self, sid: &str, watcher: &str) -> Value {
-        let reply = self.claim(sid, Some(&json!({"watcher": watcher, "start": true})));
-        let has = |key: &str| reply[key].as_array().is_some_and(|list| !list.is_empty());
-        if has("handedBack") {
-            self.end_watcher(sid, watcher, "handed_back");
-        } else if has("requests") {
-            self.end_watcher(sid, watcher, "requested");
-        }
-        reply
     }
 
     /// The session as the page gets it, which unlike `sb show` tells the server nothing about
@@ -135,7 +103,7 @@ impl Board {
     }
 
     /// The session as the page gets it, if it is there.
-    pub(super) fn on_page(&self, sid: &str) -> Option<Value> {
+    fn on_page(&self, sid: &str) -> Option<Value> {
         self.api("GET", "board", None)["sessions"]
             .as_array()
             .into_iter()

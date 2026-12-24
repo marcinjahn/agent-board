@@ -98,8 +98,8 @@ them apart.
 
 The rules are in `board-core/src/typed_delivery.rs`. Keep them:
 
-- One input never goes both ways: a watcher is never given an input that was sent, only one whose
-  send failed.
+- Typing is the only way an input reaches a session, and only the server does it: at once when a
+  request makes an input due, and in the sweep for what becomes due without one.
 - A send is recorded before its first byte is written and is never retried, except when the user
   asks to send again.
 - A deploy request is typed as a hand-back is, but its mark leaves the row open: the request is held

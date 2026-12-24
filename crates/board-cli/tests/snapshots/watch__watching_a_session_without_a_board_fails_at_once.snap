@@ -1,8 +1,0 @@
----
-source: crates/board-cli/tests/watch.rs
-expression: ended.text(&board)
----
-status: Some(1)
---- stdout
---- stderr
-session-board: session missing has no board yet; create it with `session-board session`

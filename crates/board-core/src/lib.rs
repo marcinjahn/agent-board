@@ -24,7 +24,6 @@ pub mod pull_request;
 pub mod recent;
 pub mod session_event;
 pub mod state_directory;
-pub mod stats;
 pub mod store;
 pub mod time;
 /// The titles of a session read from its Claude Code transcript.

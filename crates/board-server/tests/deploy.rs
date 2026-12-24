@@ -1,5 +1,7 @@
 mod common;
 
+use std::fs::{self, File};
+
 use axum::http::StatusCode;
 use common::Harness;
 use serde_json::{Value, json};
@@ -150,14 +152,14 @@ async fn the_status_tells_how_far_a_typed_request_got() {
 async fn a_request_whose_row_belongs_to_another_owner_is_a_409() {
     let board = Harness::new();
     let other = "https://github.com/example-org/shop/pull/42";
-    let hub = hub_board(other, "failed", &json!({"ref": 5, "confirmed": true}));
+    let mut hub = hub_board(other, "failed", &json!({"ref": 5, "confirmed": true}));
+    hub["link"] = json!({
+        "name": "hub", "programPid": 1, "location": "host", "cwd": "/work", "takesDeliveries": true,
+    });
     board.write_board("hub", &hub);
-    board
-        .post(
-            "/api/sessions/hub/input",
-            &json!({"watcher": "w1", "start": true}),
-        )
-        .await;
+    fs::create_dir_all(board.path("lifelines")).expect("the lifelines directory");
+    let lifeline = File::create(board.path("lifelines/hub")).expect("a lifeline");
+    lifeline.lock().expect("the lifeline is held");
     let before = board.read_board("hub");
 
     let reply = board

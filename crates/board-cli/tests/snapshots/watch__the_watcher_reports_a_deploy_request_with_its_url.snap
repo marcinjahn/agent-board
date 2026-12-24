@@ -1,8 +1,0 @@
----
-source: crates/board-cli/tests/watch.rs
-expression: watcher.ended().text(&board)
----
-status: Some(0)
---- stdout
-deploy-acme-garden-search-412: requested https://github.com/acmegroup/acme-garden-search/pull/412
---- stderr

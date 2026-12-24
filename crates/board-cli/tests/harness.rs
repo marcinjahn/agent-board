@@ -57,43 +57,13 @@ fn show_reads_a_session_written_through_session() {
 
 #[test]
 fn serving_with_sets_the_environment_of_the_server() {
-    let board = Board::serving_with(&[("SESSION_BOARD_UNWATCHED_AFTER_SECONDS", "1")]);
-    board.session("s1", &json!({"title": "test session"}));
-    board.item(
-        "s1",
-        "merge-pr-1",
-        &json!({"kind": "action", "title": "Merge #1"}),
-    );
-    let mut watcher = board.start_listening_watcher("s1");
-    assert_eq!(board.page_session("s1")["unwatched"], false);
+    let board = Board::serving_with(&[("SESSION_BOARD_DEPLOY_OWNERS", "example-org")]);
 
-    watcher.stop();
+    let (status, reply) = board
+        .request_deploy(&pull_url("repo", 1))
+        .expect("an answer");
 
-    assert!(
-        wait_until(REPORT_TIMEOUT, || {
-            board.page_session("s1")["unwatched"] == true
-        }),
-        "the session did not show as unwatched"
-    );
-}
-
-#[test]
-fn a_watcher_reports_a_hand_back() {
-    let board = Board::serving();
-    board.session("s1", &json!({"title": "test session"}));
-    board.item(
-        "s1",
-        "merge-pr-1",
-        &json!({"kind": "action", "title": "Merge #1"}),
-    );
-    let mut watcher = board.start_listening_watcher("s1");
-
-    board.hand_back("s1", "merge-pr-1", &json!({"done": true}));
-
-    assert_eq!(
-        watcher.result(REPORT_TIMEOUT),
-        Some(Output::of(0, "merge-pr-1: done\n"))
-    );
+    assert_eq!(status, 403, "{reply}");
 }
 
 #[test]

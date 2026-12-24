@@ -22,7 +22,7 @@ const ROW: &str = "deploy-shop-42";
 const RUN: &str = "https://github.com/example-org/shop/actions/runs/9001";
 
 /// What the server answered for a session without views when it knew of none.
-const SESSION_WITHOUT_VIEWS: &str = r#"{"title": "Shop", "goal": "Sell", "state": "working", "archived": false, "updatedAt": "2025-12-15T06:00:00Z", "x-own": [1], "id": "s", "needsYou": 1, "unconfirmed": 0, "live": false, "listening": false, "unwatched": false, "controllable": false, "items": [{"kind": "note", "title": "Read me", "status": "open", "order": 1, "seq": 3, "updatedAt": "2025-12-15T06:00:00Z", "id": "n"}, {"kind": "decision", "title": "Which?", "status": "open", "order": 2, "seq": 4, "updatedAt": "2025-12-15T06:00:00Z", "id": "d"}], "displayedTitle": "Shop"}"#;
+const SESSION_WITHOUT_VIEWS: &str = r#"{"title": "Shop", "goal": "Sell", "state": "working", "archived": false, "updatedAt": "2025-12-15T06:00:00Z", "x-own": [1], "id": "s", "needsYou": 1, "unconfirmed": 0, "live": false, "controllable": false, "items": [{"kind": "note", "title": "Read me", "status": "open", "order": 1, "seq": 3, "updatedAt": "2025-12-15T06:00:00Z", "id": "n"}, {"kind": "decision", "title": "Which?", "status": "open", "order": 2, "seq": 4, "updatedAt": "2025-12-15T06:00:00Z", "id": "d"}], "displayedTitle": "Shop"}"#;
 
 fn board_of(session: &Value, items: &Value) -> Value {
     json!({"version": 1, "seq": 1, "session": session, "items": items, "deliveries": {}})

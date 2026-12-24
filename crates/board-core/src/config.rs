@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::listen::ListenAddresses;
 use crate::local_name::LocalName;
@@ -24,9 +23,6 @@ pub const PROJECTS_DIR: &str = "SESSION_BOARD_PROJECTS_DIR";
 /// The variable that holds the directories programs are looked up in.
 const SEARCH_PATH: &str = "PATH";
 const DEPLOY_OWNERS: &str = "SESSION_BOARD_DEPLOY_OWNERS";
-const REDELIVER_AFTER_SECONDS: &str = "SESSION_BOARD_REDELIVER_AFTER_SECONDS";
-const UNWATCHED_AFTER_SECONDS: &str = "SESSION_BOARD_UNWATCHED_AFTER_SECONDS";
-const REMIND_AFTER_SECONDS: &str = "SESSION_BOARD_REMIND_AFTER_SECONDS";
 const LISTEN_ADDRESSES: &str = "SESSION_BOARD_LISTEN_ADDRESSES";
 const HOST_NAMES: &str = "SESSION_BOARD_HOST_NAMES";
 const ALLOW_PUBLIC_ADDRESSES: &str = "SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES";
@@ -37,9 +33,6 @@ const CAGE_WORK_ROOTS: &str = "SESSION_BOARD_CAGE_WORK_ROOTS";
 
 const DEFAULT_PORT: u16 = 7433;
 const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
-const DEFAULT_REDELIVER_AFTER: Duration = Duration::from_secs(300);
-const DEFAULT_UNWATCHED_AFTER: Duration = Duration::from_secs(60);
-const DEFAULT_REMIND_AFTER: Duration = Duration::from_secs(180);
 const DEFAULT_TERMINAL: &str = "alacritty -e";
 /// The directories under the home directory where a cage runs a session without mounting its
 /// directory; the cage's own list.
@@ -49,11 +42,6 @@ const DEFAULT_CAGE_WORK_ROOTS: [&str; 4] = ["code", "code-private", "triage-issu
 pub enum ConfigError {
     #[error("{variable} must be a port number, got {value:?}")]
     InvalidPort {
-        variable: &'static str,
-        value: String,
-    },
-    #[error("{variable} must be a non-negative number of seconds, got {value:?}")]
-    InvalidSeconds {
         variable: &'static str,
         value: String,
     },
@@ -151,13 +139,6 @@ pub struct Config {
     pub projects_dir: PathBuf,
     /// GitHub owners whose pull requests a deploy request is accepted for, lowercased.
     pub deploy_owners: BTreeSet<String>,
-    /// How long a session has to confirm an input before it is delivered again.
-    pub redeliver_after: Duration,
-    /// How long a session may be without a watcher before it is shown as not watching.
-    pub unwatched_after: Duration,
-    /// How long a hand-back may wait for a watcher before it is announced; `None` turns the
-    /// announcements off.
-    pub remind_after: Option<Duration>,
     /// The addresses to listen on besides loopback, and the host names to answer to.
     pub listen: ListenAddresses,
     /// The control-socket directory, where the board server finds the session hosts; `None` when
@@ -300,10 +281,6 @@ impl Config {
             .map(|owner| owner.trim().to_lowercase())
             .filter(|owner| !owner.is_empty())
             .collect();
-        let seconds = |variable, default| {
-            lookup(variable).map_or(Ok(default), |value| parse_seconds(variable, value))
-        };
-        let remind_after = seconds(REMIND_AFTER_SECONDS, DEFAULT_REMIND_AFTER)?;
         let allow_public_addresses = lookup(ALLOW_PUBLIC_ADDRESSES).map_or(Ok(false), |value| {
             parse_switch(ALLOW_PUBLIC_ADDRESSES, value)
         })?;
@@ -313,9 +290,6 @@ impl Config {
             port,
             projects_dir,
             deploy_owners,
-            redeliver_after: seconds(REDELIVER_AFTER_SECONDS, DEFAULT_REDELIVER_AFTER)?,
-            unwatched_after: seconds(UNWATCHED_AFTER_SECONDS, DEFAULT_UNWATCHED_AFTER)?,
-            remind_after: Some(remind_after).filter(|after| !after.is_zero()),
             listen: ListenAddresses::new(
                 parse_listen_addresses(&lookup(LISTEN_ADDRESSES).unwrap_or_default())?,
                 parse_host_names(&lookup(HOST_NAMES).unwrap_or_default())?,
@@ -359,15 +333,6 @@ pub fn parse_port(value: Option<String>) -> Result<u16, ConfigError> {
                 value,
             })
         })
-}
-
-fn parse_seconds(variable: &'static str, value: String) -> Result<Duration, ConfigError> {
-    value
-        .trim()
-        .parse()
-        .ok()
-        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
-        .ok_or(ConfigError::InvalidSeconds { variable, value })
 }
 
 /// Reads an on/off variable: `1`, `true` and `yes` switch it on, `0`, `false`, `no` and an empty
@@ -505,9 +470,6 @@ mod tests {
                 port: 7433,
                 projects_dir: PathBuf::from("/home/tester/.claude/projects"),
                 deploy_owners: owners(&["acmegroup"]),
-                redeliver_after: Duration::from_secs(300),
-                unwatched_after: Duration::from_secs(60),
-                remind_after: Some(Duration::from_secs(180)),
                 listen: ListenAddresses::default(),
                 control_sockets: None,
                 search_path: None,
@@ -594,9 +556,6 @@ mod tests {
             (PORT, ""),
             (PROJECTS_DIR, ""),
             (DEPLOY_OWNERS, ""),
-            (REDELIVER_AFTER_SECONDS, ""),
-            (UNWATCHED_AFTER_SECONDS, ""),
-            (REMIND_AFTER_SECONDS, ""),
             (LISTEN_ADDRESSES, ""),
             (HOST_NAMES, ""),
             (ALLOW_PUBLIC_ADDRESSES, ""),
@@ -670,31 +629,17 @@ mod tests {
             (STATE, "/srv/board"),
             (PORT, "8080"),
             (DEPLOY_OWNERS, "acme"),
-            (REDELIVER_AFTER_SECONDS, "12.5"),
-            (UNWATCHED_AFTER_SECONDS, "0"),
-            (REMIND_AFTER_SECONDS, "30"),
         ])
         .expect("valid values");
         assert_eq!(config.state_dir, PathBuf::from("/srv/board"));
         assert_eq!(config.port, 8080);
         assert_eq!(config.deploy_owners, owners(&["acme"]));
-        assert_eq!(config.redeliver_after, Duration::from_millis(12_500));
-        assert_eq!(config.unwatched_after, Duration::ZERO);
-        assert_eq!(config.remind_after, Some(Duration::from_secs(30)));
     }
 
     #[test]
     fn deploy_owners_are_trimmed_lowercased_and_stripped_of_empty_entries() {
         let config = load(&[(DEPLOY_OWNERS, " AcmeGroup, ,Acme ,,")]).expect("valid");
         assert_eq!(config.deploy_owners, owners(&["acme", "acmegroup"]));
-    }
-
-    #[test]
-    fn zero_disables_reminders() {
-        for zero in ["0", "0.0"] {
-            let config = load(&[(REMIND_AFTER_SECONDS, zero)]).expect("valid");
-            assert_eq!(config.remind_after, None);
-        }
     }
 
     fn endpoint(variables: &[(&str, &str)]) -> Result<Endpoint, ConfigError> {
@@ -742,9 +687,6 @@ mod tests {
     fn the_endpoint_ignores_the_server_only_variables() {
         let endpoint = endpoint(&[
             (DEPLOY_OWNERS, ","),
-            (REDELIVER_AFTER_SECONDS, "soon"),
-            (UNWATCHED_AFTER_SECONDS, "-1"),
-            (REMIND_AFTER_SECONDS, "nan"),
             (LISTEN_ADDRESSES, "board.lan"),
             (HOST_NAMES, "not a host name!"),
             (ALLOW_PUBLIC_ADDRESSES, "maybe"),
@@ -793,27 +735,9 @@ mod tests {
     }
 
     #[test]
-    fn bad_seconds_are_a_configuration_error() {
-        for variable in [
-            REDELIVER_AFTER_SECONDS,
-            UNWATCHED_AFTER_SECONDS,
-            REMIND_AFTER_SECONDS,
-        ] {
-            for bad in ["soon", "-1", "nan", "inf", "1e400"] {
-                let error = load(&[(variable, bad)]).expect_err("not a duration");
-                assert!(
-                    matches!(&error, ConfigError::InvalidSeconds { variable: reported, .. } if *reported == variable),
-                    "{variable}={bad}: {error}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn surrounding_whitespace_is_accepted_like_python_numbers() {
-        let config = load(&[(PORT, " 8080 "), (REMIND_AFTER_SECONDS, " 7 ")]).expect("valid");
+    fn whitespace_around_the_port_is_ignored() {
+        let config = load(&[(PORT, " 8080 ")]).expect("valid");
         assert_eq!(config.port, 8080);
-        assert_eq!(config.remind_after, Some(Duration::from_secs(7)));
     }
 
     fn ip(text: &str) -> IpAddr {

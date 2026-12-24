@@ -14,12 +14,6 @@ const DEFAULT_ENV_FILE: &str = "\
 #
 # GitHub owners whose pull requests a deploy request is accepted for, comma-separated.
 #SESSION_BOARD_DEPLOY_OWNERS=example-org
-# Seconds a session has to confirm an input before it is delivered again.
-#SESSION_BOARD_REDELIVER_AFTER_SECONDS=300
-# Seconds a session may be without a watcher before it counts as unwatched.
-#SESSION_BOARD_UNWATCHED_AFTER_SECONDS=60
-# Seconds a hand-back waits for a watcher before a desktop reminder; 0 turns reminders off.
-#SESSION_BOARD_REMIND_AFTER_SECONDS=180
 # Extra addresses to listen on besides 127.0.0.1, separated by commas or spaces; 0.0.0.0 listens
 # on every IPv4 interface. No authentication: see the README.
 # A tailnet address (Tailscale's 100.x.y.z, from `tailscale ip -4`) can be listed here. That makes

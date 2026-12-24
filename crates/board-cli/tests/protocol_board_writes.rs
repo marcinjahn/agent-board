@@ -87,9 +87,7 @@ mod board_writes {
                 "items": [],
                 "needsYou": 7,
                 "live": "yes",
-                "listening": "yes",
                 "unconfirmed": 7,
-                "unwatched": "yes",
                 "unreadable": "yes",
                 "controllable": true,
                 "location": "cage",
@@ -117,8 +115,6 @@ mod board_writes {
         assert_eq!(shown["needsYou"], 1);
         assert_eq!(shown["unconfirmed"], 0);
         assert!(shown["live"].is_boolean(), "live: {}", shown["live"]);
-        assert_eq!(shown["listening"], false);
-        assert_eq!(shown["unwatched"], false);
         assert!(shown.get("unreadable").is_none());
         assert_eq!(shown["controllable"], false);
         assert!(shown.get("location").is_none());
@@ -345,26 +341,6 @@ mod request_guards {
             answer,
             Some((415, json!({"error": "send application/json"})))
         );
-    }
-
-    #[test]
-    fn a_watcher_that_does_not_name_itself_is_refused() {
-        let board = Board::serving();
-
-        for body in [
-            json!({}),
-            json!({"wait": 1}),
-            json!({"watcher": ""}),
-            json!({"watcher": 7, "start": true}),
-        ] {
-            let answer = board.http("POST", "/api/sessions/s1/input", Some(&body));
-
-            assert_eq!(
-                answer,
-                Some((400, json!({"error": "name the watcher in `watcher`"}))),
-                "body {body}"
-            );
-        }
     }
 
     #[test]

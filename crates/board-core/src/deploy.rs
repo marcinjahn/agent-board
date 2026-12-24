@@ -5,10 +5,10 @@
 //! `deploy-{repo}-{number}` on every board, so the request is found again wherever it was last
 //! put. Asking for one that is under way or done changes nothing and tells where it is.
 //!
-//! A request reaches its hub through a watcher that listens, or typed into the hub's session as a
-//! message (see [`typed_delivery`](crate::typed_delivery)). One on the board of a session that
-//! neither way reaches, and that has ended or cannot have seen it, is called off, so that the pull
-//! request can be requested from a hub that can be reached.
+//! A request reaches its hub typed into the hub's session as a message (see
+//! [`typed_delivery`](crate::typed_delivery)). One on the board of a session that cannot be typed
+//! into, and that has ended or cannot have seen it, is called off, so that the pull request can be
+//! requested from a hub that can be reached.
 //!
 //! Every request is recorded as `deploy_requested`, a refusal too, and the withdrawal of a
 //! stranded one as `deploy_request_withdrawn`. Each event is recorded after the board it tells
@@ -16,7 +16,6 @@
 //! time: nothing here reads a clock.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::Serialize;
@@ -28,10 +27,6 @@ use crate::events::{EventLog, PendingEvent, PendingEvents};
 use crate::pull_request::PullRequest;
 use crate::store::{Store, StoreError};
 use crate::time::{epoch_seconds, format_seconds};
-
-/// How long a session whose watcher ended counts as between two watchers, and so as a hub that
-/// still takes requests.
-pub const HUB_GRACE: Duration = Duration::from_secs(300);
 
 /// The deploy states that end a request.
 const DEPLOY_OVER: [&str; 3] = [
@@ -77,26 +72,8 @@ pub enum DeployError {
     Malformed(#[from] MalformedItem),
 }
 
-/// The ways a deploy request can reach a session now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HubPresence {
-    /// Whether a watcher of the session is connected.
-    pub listening: bool,
-    /// Whether the session's watcher ended less than [`HUB_GRACE`] ago, other than by a signal,
-    /// and the session still runs.
-    pub between_watchers: bool,
-    /// Whether the session runs and its session host takes messages to type.
-    pub takes_deliveries: bool,
-}
-
-impl HubPresence {
-    const fn is_reachable(self) -> bool {
-        self.listening || self.between_watchers || self.takes_deliveries
-    }
-}
-
 /// Where a pull request's deployment stands: the item as the API shows it, the session whose board
-/// holds it, and whether a deploy hub can be reached now, whichever way.
+/// holds it, and whether a deploy hub can be reached now.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DeployStatus {
     pub item: Option<Fields>,
@@ -137,26 +114,22 @@ pub struct Deploys<'a, P> {
     events: &'a EventLog,
     /// GitHub owners, lowercased, whose pull requests are taken.
     owners: &'a BTreeSet<String>,
-    /// How long after its last report an input is reported once more.
-    redeliver_after: Duration,
-    /// How a session can be reached, by its id and board.
-    presence: P,
+    /// Whether a message can be typed into a session now, by its id and board.
+    is_reachable: P,
 }
 
-impl<'a, P: Fn(&str, &Board) -> HubPresence> Deploys<'a, P> {
+impl<'a, P: Fn(&str, &Board) -> bool> Deploys<'a, P> {
     pub const fn new(
         store: &'a Store,
         events: &'a EventLog,
         owners: &'a BTreeSet<String>,
-        redeliver_after: Duration,
-        presence: P,
+        is_reachable: P,
     ) -> Self {
         Self {
             store,
             events,
             owners,
-            redeliver_after,
-            presence,
+            is_reachable,
         }
     }
 
@@ -171,7 +144,13 @@ impl<'a, P: Fn(&str, &Board) -> HubPresence> Deploys<'a, P> {
         let boards = self.store.boards()?;
         let found = find_deploy(&boards, &pull);
         let hub_listening = self.hub(&boards).is_some();
-        Ok(self.deploy_status(&pull, &boards, found, hub_listening, at)?)
+        Ok(Self::deploy_status(
+            &pull,
+            &boards,
+            found,
+            hub_listening,
+            at,
+        )?)
     }
 
     /// Puts the pull request on the hub's board as requested, unless its deployment is under way
@@ -231,7 +210,7 @@ impl<'a, P: Fn(&str, &Board) -> HubPresence> Deploys<'a, P> {
             if deployed || under_way {
                 if hub.is_none() || !self.is_stranded(sid, board, &pull.item_id)? {
                     let status =
-                        self.deploy_status(&pull, &boards, Some(found), hub.is_some(), at)?;
+                        Self::deploy_status(&pull, &boards, Some(found), hub.is_some(), at)?;
                     let event = requested_event(&status, Placement::Unchanged);
                     return Ok((status, event));
                 }
@@ -251,7 +230,7 @@ impl<'a, P: Fn(&str, &Board) -> HubPresence> Deploys<'a, P> {
             self.withdraw(&mut boards[stranded], &pull.item_id, at)?;
         }
         self.put_request(&mut boards[hub], &pull, at)?;
-        let status = self.deploy_status(&pull, &boards, Some(hub), true, at)?;
+        let status = Self::deploy_status(&pull, &boards, Some(hub), true, at)?;
         let event = requested_event(&status, Placement::Queued);
         Ok((status, event))
     }
@@ -279,34 +258,29 @@ impl<'a, P: Fn(&str, &Board) -> HubPresence> Deploys<'a, P> {
         })
     }
 
-    /// The presence of the session if its board takes deploy requests and one can reach it.
-    fn hub_presence(&self, sid: &str, board: &Board) -> Option<HubPresence> {
+    /// Whether the session's board takes deploy requests and one can reach the session.
+    fn is_hub(&self, sid: &str, board: &Board) -> bool {
         let session = board.session();
-        if !session.accepts_deploy_requests() || session.is_archived() {
-            return None;
-        }
-        Some((self.presence)(sid, board)).filter(|presence| presence.is_reachable())
+        session.accepts_deploy_requests()
+            && !session.is_archived()
+            && (self.is_reachable)(sid, board)
     }
 
-    /// The board a new request goes to: that of a session whose watcher is connected before that
-    /// of one that can only be reached otherwise, and among those the one written to last.
+    /// The board a new request goes to: of those of the hubs, the one written to last.
     fn hub(&self, boards: &[(String, Board)]) -> Option<usize> {
         boards
             .iter()
             .enumerate()
-            .filter_map(|(index, (sid, board))| {
-                let presence = self.hub_presence(sid, board)?;
-                Some((index, presence.listening, board.seq(), sid.as_str()))
-            })
-            .max_by_key(|&(_, listening, seq, sid)| (listening, seq, sid))
-            .map(|(index, ..)| index)
+            .filter(|(_, (sid, board))| self.is_hub(sid, board))
+            .max_by_key(|(_, (sid, board))| (board.seq(), sid.as_str()))
+            .map(|(index, _)| index)
     }
 
     /// Whether a request waits on a board whose session is not going to take it: the board no
-    /// longer accepts deploy requests or no way leads to its session, and the session has ended or
-    /// cannot have seen the request. A running session that can have seen it, from a watcher, typed
-    /// or from `sb show`, may be deploying the pull request without having said so yet, so it keeps
-    /// the request.
+    /// longer accepts deploy requests or its session cannot be reached, and the session has ended or
+    /// cannot have seen the request. A running session that can have seen it, typed or from
+    /// `sb show`, may be deploying the pull request without having said so yet, so it keeps the
+    /// request.
     fn is_stranded(&self, sid: &str, board: &Board, item_id: &str) -> Result<bool, DeployError> {
         let held = match board.item(item_id) {
             Some(item) => item.held_input(item_id)?,
@@ -315,7 +289,7 @@ impl<'a, P: Fn(&str, &Board) -> HubPresence> Deploys<'a, P> {
         let Some(held) = held else {
             return Ok(false);
         };
-        if held.kind != InputKind::Request || self.hub_presence(sid, board).is_some() {
+        if held.kind != InputKind::Request || self.is_hub(sid, board) {
             return Ok(false);
         }
         Ok(!self.store.is_live(sid)? || board.delivery(&held).how_seen().is_none())
@@ -390,7 +364,6 @@ impl<'a, P: Fn(&str, &Board) -> HubPresence> Deploys<'a, P> {
     }
 
     fn deploy_status(
-        &self,
         pull: &Pull,
         boards: &[(String, Board)],
         found: Option<usize>,
@@ -399,9 +372,7 @@ impl<'a, P: Fn(&str, &Board) -> HubPresence> Deploys<'a, P> {
     ) -> Result<DeployStatus, MalformedItem> {
         let found = found.map(|index| &boards[index]);
         let item = found
-            .map(|(_, board)| {
-                board.item_view(&pull.item_id, epoch_seconds(at), self.redeliver_after)
-            })
+            .map(|(_, board)| board.item_view(&pull.item_id, epoch_seconds(at)))
             .transpose()?
             .flatten();
         Ok(DeployStatus {
@@ -477,27 +448,8 @@ mod tests {
         store: Store,
         events: EventLog,
         owners: BTreeSet<String>,
-        presence: Vec<(&'static str, HubPresence)>,
+        reachable: BTreeSet<&'static str>,
     }
-
-    const REDELIVER_AFTER: Duration = Duration::from_secs(300);
-    const ABSENT: HubPresence = HubPresence {
-        listening: false,
-        between_watchers: false,
-        takes_deliveries: false,
-    };
-    const LISTENING: HubPresence = HubPresence {
-        listening: true,
-        ..ABSENT
-    };
-    const BETWEEN: HubPresence = HubPresence {
-        between_watchers: true,
-        ..ABSENT
-    };
-    const TYPED_INTO: HubPresence = HubPresence {
-        takes_deliveries: true,
-        ..ABSENT
-    };
 
     impl Fixture {
         fn new() -> Self {
@@ -506,7 +458,7 @@ mod tests {
                 store: Store::new(directory.path()),
                 events: EventLog::new(directory.path()),
                 owners: BTreeSet::from(["acmegroup".to_owned()]),
-                presence: Vec::new(),
+                reachable: BTreeSet::new(),
                 _directory: directory,
             }
         }
@@ -520,23 +472,17 @@ mod tests {
             serde_json::to_value(self.store.load(sid).expect("readable")).expect("serializes")
         }
 
-        fn hub(&mut self, sid: &'static str, presence: HubPresence) {
-            self.presence.push((sid, presence));
+        /// Makes the session one that messages can be typed into.
+        fn reach(&mut self, sid: &'static str) {
+            self.reachable.insert(sid);
         }
 
-        fn desk(&self) -> Deploys<'_, impl Fn(&str, &Board) -> HubPresence> {
-            let known = self.presence.clone();
+        fn desk(&self) -> Deploys<'_, impl Fn(&str, &Board) -> bool> {
             Deploys::new(
                 &self.store,
                 &self.events,
                 &self.owners,
-                REDELIVER_AFTER,
-                move |sid: &str, _: &Board| {
-                    known
-                        .iter()
-                        .find(|(known, _)| *known == sid)
-                        .map_or(ABSENT, |(_, presence)| *presence)
-                },
+                |sid: &str, _: &Board| self.reachable.contains(sid),
             )
         }
 
@@ -739,9 +685,8 @@ mod tests {
 
     #[test]
     fn a_request_without_a_hub_is_refused_and_recorded() {
-        let mut fixture = Fixture::new();
+        let fixture = Fixture::new();
         fixture.put("idle", hub_board(1));
-        fixture.hub("idle", ABSENT);
 
         let refusal = refused(fixture.request(PULL));
 
@@ -804,7 +749,7 @@ mod tests {
     fn a_request_creates_the_item_in_the_order_the_board_always_wrote_it() {
         let mut fixture = Fixture::new();
         fixture.put("hub", hub_board(5));
-        fixture.hub("hub", LISTENING);
+        fixture.reach("hub");
 
         let status = fixture
             .request("https://github.com/acmegroup/shop/pull/42/files")
@@ -844,8 +789,7 @@ mod tests {
         assert_eq!(board["session"]["updatedAt"], AT);
         let mut shown = item.as_object().expect("an object").clone();
         let derived = json!({
-            "id": "deploy-shop-42", "pending": true, "deliveries": 0, "woken": false,
-            "unconfirmed": false,
+            "id": "deploy-shop-42", "pending": true, "deliveries": 0, "unconfirmed": false,
         });
         shown.extend(derived.as_object().expect("an object").clone());
         assert_eq!(
@@ -862,7 +806,7 @@ mod tests {
     fn a_queued_request_is_recorded_with_the_item_it_went_to() {
         let mut fixture = Fixture::new();
         fixture.put("hub", hub_board(5));
-        fixture.hub("hub", LISTENING);
+        fixture.reach("hub");
 
         fixture.request(PULL).expect("queued");
 
@@ -893,7 +837,7 @@ mod tests {
                 }),
             ),
         );
-        fixture.hub("hub", LISTENING);
+        fixture.reach("hub");
 
         fixture.request(PULL).expect("queued");
         assert_eq!(fixture.load("hub")["items"]["deploy-shop-42"]["order"], 4);
@@ -929,7 +873,7 @@ mod tests {
                 json!({"deploy-shop-42": pull_request_item(state, "open", 4)}),
             );
             fixture.put("hub", board.clone());
-            fixture.hub("hub", LISTENING);
+            fixture.reach("hub");
 
             let status = fixture.request(PULL).expect("unchanged");
 
@@ -989,7 +933,7 @@ mod tests {
                     json!({"first": {"order": 1}, "deploy-shop-42": item, "last": {"order": 90}}),
                 ),
             );
-            fixture.hub("hub", LISTENING);
+            fixture.reach("hub");
 
             fixture.request(PULL).expect("queued");
 
@@ -1045,7 +989,7 @@ mod tests {
                 json!({"deploy-shop-42": {"url": "https://github.com/acmegroup/shop/pull/43", "seq": 20}}),
             ),
         );
-        fixture.hub("a", LISTENING);
+        fixture.reach("a");
 
         let status = fixture
             .desk()
@@ -1061,7 +1005,7 @@ mod tests {
     fn a_pull_request_nobody_asked_for_has_no_item() {
         let mut fixture = Fixture::new();
         fixture.put("hub", hub_board(1));
-        fixture.hub("hub", BETWEEN);
+        fixture.reach("hub");
 
         let status = fixture.desk().status(Some(PULL), at()).expect("status");
 
@@ -1077,12 +1021,11 @@ mod tests {
     }
 
     #[test]
-    fn the_hub_is_the_listening_session_written_to_last() {
+    fn the_hub_is_the_reachable_session_written_to_last() {
         let mut fixture = Fixture::new();
-        fixture.put("between-newest", hub_board(30));
-        fixture.put("listening-old", hub_board(10));
-        fixture.put("listening-new", hub_board(20));
-        fixture.put("not-hub", with_items(hub_board(99), json!({})));
+        fixture.put("unreachable", hub_board(99));
+        fixture.put("old", hub_board(10));
+        fixture.put("new", hub_board(20));
         fixture.put(
             "archived",
             json!({"version": 1, "seq": 98, "deliveries": {}, "items": {},
@@ -1092,29 +1035,19 @@ mod tests {
             "plain",
             json!({"version": 1, "seq": 97, "deliveries": {}, "items": {}, "session": {}}),
         );
-        fixture.hub("between-newest", BETWEEN);
-        fixture.hub("listening-old", LISTENING);
-        fixture.hub("listening-new", LISTENING);
-        fixture.hub("not-hub", ABSENT);
-        fixture.hub("archived", LISTENING);
-        fixture.hub("plain", LISTENING);
+        for sid in ["old", "new", "archived", "plain"] {
+            fixture.reach(sid);
+        }
 
         let status = fixture.request(PULL).expect("queued");
-        assert_eq!(status.session.as_deref(), Some("listening-new"));
+        assert_eq!(status.session.as_deref(), Some("new"));
+        assert!(status.hub_listening);
 
-        fixture.presence.retain(|(sid, _)| *sid != "listening-new");
-        fixture.hub("listening-new", ABSENT);
+        fixture.reachable.remove("new");
         let status = fixture
             .request("https://github.com/acmegroup/shop/pull/43")
             .expect("queued");
-        assert_eq!(status.session.as_deref(), Some("listening-old"));
-
-        fixture.presence.retain(|(sid, _)| *sid != "listening-old");
-        fixture.hub("listening-old", ABSENT);
-        let status = fixture
-            .request("https://github.com/acmegroup/shop/pull/44")
-            .expect("queued");
-        assert_eq!(status.session.as_deref(), Some("between-newest"));
+        assert_eq!(status.session.as_deref(), Some("old"));
     }
 
     #[test]
@@ -1122,8 +1055,8 @@ mod tests {
         let mut fixture = Fixture::new();
         fixture.put("a", hub_board(7));
         fixture.put("b", hub_board(7));
-        fixture.hub("a", LISTENING);
-        fixture.hub("b", LISTENING);
+        fixture.reach("a");
+        fixture.reach("b");
 
         let status = fixture.request(PULL).expect("queued");
 
@@ -1143,7 +1076,7 @@ mod tests {
         let mut fixture = Fixture::new();
         fixture.put("gone", stranded_board(&json!({})));
         fixture.put("hub", hub_board(5));
-        fixture.hub("hub", LISTENING);
+        fixture.reach("hub");
 
         let status = fixture.request(PULL).expect("queued");
 
@@ -1208,7 +1141,7 @@ mod tests {
     #[test]
     fn a_request_a_running_session_can_have_seen_is_kept() {
         let mut fixture = Fixture::new();
-        fixture.hub("hub", LISTENING);
+        fixture.reach("hub");
         fixture.put("hub", hub_board(5));
         let seen = |key: &str, delivery: Value| stranded_board(&json!({ key: delivery }));
         let reported = seen(
@@ -1238,7 +1171,7 @@ mod tests {
     #[test]
     fn a_request_a_running_session_cannot_have_seen_is_withdrawn() {
         let mut fixture = Fixture::new();
-        fixture.hub("hub", LISTENING);
+        fixture.reach("hub");
         fixture.put("hub", hub_board(5));
         fixture.put("gone", stranded_board(&json!({})));
         let _lifeline = fixture.lock_lifeline("gone");
@@ -1255,7 +1188,7 @@ mod tests {
     #[test]
     fn a_request_of_an_ended_session_is_withdrawn_though_it_was_seen() {
         let mut fixture = Fixture::new();
-        fixture.hub("hub", LISTENING);
+        fixture.reach("hub");
         fixture.put("hub", hub_board(5));
         fixture.put(
             "gone",
@@ -1274,9 +1207,8 @@ mod tests {
 
     #[test]
     fn a_request_stays_where_it_is_while_no_hub_could_take_it_over() {
-        let mut fixture = Fixture::new();
+        let fixture = Fixture::new();
         fixture.put("gone", stranded_board(&json!({})));
-        fixture.hub("gone", ABSENT);
 
         let status = fixture.request(PULL).expect("unchanged");
 
@@ -1295,45 +1227,8 @@ mod tests {
         board["session"]["acceptsDeployRequests"] = json!(true);
         fixture.put("old", board.clone());
         fixture.put("hub", hub_board(50));
-        fixture.hub("old", BETWEEN);
-        fixture.hub("hub", LISTENING);
-
-        let status = fixture.request(PULL).expect("unchanged");
-
-        assert_eq!(status.session.as_deref(), Some("old"));
-        assert_eq!(fixture.load("old"), board);
-    }
-
-    #[test]
-    fn a_hub_that_is_only_typed_into_takes_requests_after_those_that_listen() {
-        let mut fixture = Fixture::new();
-        fixture.put("listening", hub_board(10));
-        fixture.put("typed-old", hub_board(20));
-        fixture.put("typed-new", hub_board(30));
-        fixture.hub("listening", LISTENING);
-        fixture.hub("typed-old", TYPED_INTO);
-        fixture.hub("typed-new", TYPED_INTO);
-
-        let status = fixture.request(PULL).expect("queued");
-        assert_eq!(status.session.as_deref(), Some("listening"));
-
-        fixture.presence.retain(|(sid, _)| *sid != "listening");
-        let status = fixture
-            .request("https://github.com/acmegroup/shop/pull/43")
-            .expect("queued");
-        assert_eq!(status.session.as_deref(), Some("typed-new"));
-        assert!(status.hub_listening);
-    }
-
-    #[test]
-    fn a_request_on_a_board_that_is_typed_into_is_not_stranded() {
-        let mut fixture = Fixture::new();
-        let mut board = stranded_board(&json!({}));
-        board["session"]["acceptsDeployRequests"] = json!(true);
-        fixture.put("old", board.clone());
-        fixture.put("hub", hub_board(50));
-        fixture.hub("old", TYPED_INTO);
-        fixture.hub("hub", LISTENING);
+        fixture.reach("old");
+        fixture.reach("hub");
 
         let status = fixture.request(PULL).expect("unchanged");
 
@@ -1351,7 +1246,7 @@ mod tests {
         }));
         fixture.put("gone", board.clone());
         fixture.put("hub", hub_board(5));
-        fixture.hub("hub", TYPED_INTO);
+        fixture.reach("hub");
         let lifeline = fixture.lock_lifeline("gone");
 
         let status = fixture.request(PULL).expect("unchanged");
@@ -1375,7 +1270,7 @@ mod tests {
             let stranded = stranded_board(&json!({}));
             fixture.put("hub", hub.clone());
             fixture.put("gone", stranded.clone());
-            fixture.hub("hub", LISTENING);
+            fixture.reach("hub");
 
             let refusal = refused(fixture.request(PULL));
 
@@ -1402,7 +1297,7 @@ mod tests {
             "hub",
             with_items(hub_board(5), json!({"deploy-shop-42": item})),
         );
-        fixture.hub("hub", TYPED_INTO);
+        fixture.reach("hub");
 
         fixture.request(PULL).expect("queued");
 
@@ -1416,7 +1311,7 @@ mod tests {
         board["items"]["deploy-shop-42"] = pull_request_item("failed", "open", 3);
         fixture.put("gone", board.clone());
         fixture.put("hub", hub_board(5));
-        fixture.hub("hub", LISTENING);
+        fixture.reach("hub");
 
         let status = fixture.request(PULL).expect("queued");
 

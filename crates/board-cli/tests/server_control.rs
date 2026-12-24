@@ -14,8 +14,6 @@ use common::*;
 const CAGE: [(&str, &str); 1] = [("AGENT_CAGE", "1")];
 /// An empty service name counts as unset, which leaves the endpoint of the process its own.
 const NO_SERVICE: [(&str, &str); 1] = [("SESSION_BOARD_SERVICE", "")];
-/// Long enough for a watcher to have made its first try and to have ended if that were final.
-const WATCHING: Duration = Duration::from_secs(4);
 const START_CALL: &str = "--user start board-test.service";
 const STOP_CALL: &str = "--user stop board-test.service";
 const CAGE_MESSAGE: &str = "session-board: no board server answers on port [port]; it runs on the \
@@ -255,28 +253,4 @@ fn a_command_of_a_board_without_a_service_fails_and_starts_none() {
     assert_eq!(output.stdout, "");
     assert_eq!(board.redact(&output.stderr), MANUAL_MESSAGE);
     assert!(!board.answers());
-}
-
-#[test]
-fn a_watcher_of_a_board_without_a_service_keeps_retrying_and_starts_no_server() {
-    let board = Board::without_service();
-    let mut watcher = board.start_watcher("s1");
-
-    sleep(WATCHING);
-
-    assert!(watcher.running(), "the watcher ended");
-    assert!(!board.answers());
-    assert!(!board.state_file("server.log").exists());
-}
-
-#[test]
-fn a_watcher_in_a_cage_keeps_retrying_and_starts_no_server() {
-    let board = Board::new();
-    let mut watcher = board.start_watcher_with("s1", &CAGE);
-
-    sleep(WATCHING);
-
-    assert!(watcher.running(), "the watcher ended");
-    assert!(!board.answers());
-    assert_eq!(board.systemctl_calls(), Vec::<String>::new());
 }

@@ -330,7 +330,7 @@ mod tests {
     fn the_state_directory_is_created_when_missing() {
         let directory = TempDir::new().expect("directory");
         let nested = directory.path().join("a").join("b");
-        EventLog::new(&nested).record(at(), "reminded", []);
+        EventLog::new(&nested).record(at(), "confirmed", []);
 
         assert!(nested.join("events.jsonl").is_file());
     }
@@ -451,7 +451,7 @@ mod tests {
         let log = log_in(&directory);
         log.record(
             at(),
-            "watcher_started",
+            "session_started",
             [("session", json!("s")), ("pid", json!(7))],
         );
 
@@ -459,7 +459,7 @@ mod tests {
 
         assert_eq!(
             Value::Object(events[0].clone()),
-            json!({"at": "2025-12-15T07:05:45.123Z", "event": "watcher_started", "session": "s", "pid": 7})
+            json!({"at": "2025-12-15T07:05:45.123Z", "event": "session_started", "session": "s", "pid": 7})
         );
         let keys: Vec<_> = events[0].keys().collect();
         assert_eq!(keys, ["at", "event", "session", "pid"]);
@@ -477,7 +477,7 @@ mod tests {
             .with_ansi(false)
             .finish();
 
-        tracing::subscriber::with_default(subscriber, || log.record(at(), "reminded", []));
+        tracing::subscriber::with_default(subscriber, || log.record(at(), "confirmed", []));
 
         let output = String::from_utf8(captured.0.lock().expect("lock").clone()).expect("text");
         let path = directory.path().join("events.jsonl");

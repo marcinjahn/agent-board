@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use board_core::board::Link;
 use serde_json::{Value, json};
 
-use super::{Board, DEPLOY_OWNER, POLL, Watcher};
+use super::{Board, DEPLOY_OWNER, POLL};
 
 /// Waits until `condition` holds, polling it; what it says at the end.
 pub fn wait_until(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
@@ -58,34 +59,28 @@ impl Board {
         self.lifelines.borrow_mut().push(lifeline);
     }
 
-    /// A deploy hub session whose Claude Code runs, and which has no watcher yet.
-    pub fn make_hub_session(&self, sid: &str) {
+    /// A deploy hub that takes requests: its Claude Code runs, and its board is linked to a session
+    /// host that takes deliveries. That session host does not exist, so typing a request fails.
+    pub fn make_hub(&self, sid: &str) {
         self.session(
             sid,
             &json!({"title": "deploy hub", "acceptsDeployRequests": true}),
         );
+        self.link(sid);
         self.make_live(sid);
     }
 
-    /// A deploy hub session that listens. Returns its watcher.
-    pub fn make_hub(&self, sid: &str) -> Watcher {
-        self.make_hub_session(sid);
-        self.start_listening_watcher(sid)
-    }
-
-    /// A deploy hub session whose watcher has just reported, and which has not started its next.
-    pub fn make_hub_between_watchers(&self, sid: &str) {
-        self.make_hub_session(sid);
-        let reported = format!("{sid}-reported");
-        self.claim(sid, Some(&json!({"watcher": reported, "start": true})));
-        self.end_watcher(sid, &reported, "requested");
-    }
-
-    /// A deploy hub session whose watcher asked for input just now and was answered at once, so
-    /// that it listens with no request held open.
-    pub fn make_hub_that_was_answered(&self, sid: &str) {
-        self.make_hub_session(sid);
-        let answered = format!("{sid}-answered");
-        self.claim(sid, Some(&json!({"watcher": answered, "start": true})));
+    /// Links the board of `sid` to a session host of the same name that takes deliveries.
+    fn link(&self, sid: &str) {
+        let store = self.store();
+        let mut board = store.load(sid).expect("the board of the session");
+        board.set_link(&Link {
+            name: sid.to_owned(),
+            program_pid: std::process::id(),
+            location: "host".to_owned(),
+            cwd: "/work".to_owned(),
+            takes_deliveries: true,
+        });
+        store.save(sid, &board).expect("the board is written");
     }
 }

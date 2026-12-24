@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use board_core::board::Link;
 use board_core::config::{Config, StartSettings};
@@ -68,9 +67,6 @@ impl Fixture {
             port: 7433,
             projects_dir: state.path().join("projects"),
             deploy_owners: BTreeSet::new(),
-            redeliver_after: Duration::from_secs(300),
-            unwatched_after: Duration::from_secs(60),
-            remind_after: None,
             listen: ListenAddresses::default(),
             control_sockets: Some(sockets.path().to_owned()),
             search_path: None,

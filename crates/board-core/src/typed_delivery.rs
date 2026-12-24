@@ -451,7 +451,7 @@ mod tests {
 
     fn typed(board: &Board, item: &str, now: f64) -> Option<String> {
         board
-            .item_view(item, now, REDELIVER_AFTER)
+            .item_view(item, now)
             .expect("a well-formed item")
             .expect("item")
             .get("typed")
@@ -633,7 +633,7 @@ mod tests {
     #[test]
     fn the_view_of_an_input_that_was_not_typed_is_unchanged() {
         let view = board()
-            .item_view("todo", NOW, REDELIVER_AFTER)
+            .item_view("todo", NOW)
             .expect("a well-formed item")
             .expect("item");
         assert_eq!(
@@ -641,7 +641,7 @@ mod tests {
             concat!(
                 r#"{"kind":"action","status":"open","title":"Log in","#,
                 r#""user":{"done":true,"at":"2026-12-15T10:00:00Z","seq":3},"id":"todo","#,
-                r#""pending":true,"deliveries":0,"woken":false,"unconfirmed":false}"#
+                r#""pending":true,"deliveries":0,"unconfirmed":false}"#
             )
         );
     }

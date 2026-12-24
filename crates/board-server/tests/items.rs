@@ -36,7 +36,6 @@ async fn patching_an_item_creates_it_open_and_ignores_what_the_server_derives() 
                 "requestSeq": 98,
                 "pending": true,
                 "deliveries": 5,
-                "woken": true,
                 "unconfirmed": true,
                 "automatic": true,
                 "prStateRead": true,
@@ -416,7 +415,7 @@ async fn handing_back_on_an_item_the_board_does_not_have_is_a_404() {
 }
 
 #[tokio::test]
-async fn an_agent_marks_an_open_action_done_and_the_session_is_woken_as_by_a_tick() {
+async fn an_agent_marks_an_open_action_done_and_it_is_recorded_as_a_tick() {
     let board = harness_with(&json!({"todo": {"kind": "action", "status": "open"}}));
     let reply = board
         .post(

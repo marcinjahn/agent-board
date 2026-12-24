@@ -6,7 +6,7 @@
 use std::io;
 use std::time::Duration;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use ureq::http::Request;
 use ureq::{Agent, Error as TransportError, http};
 
@@ -15,8 +15,6 @@ use crate::context::Context;
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long the server may hold a request open, and then the time left to answer it.
-pub const HELD_WAIT: Duration = Duration::from_secs(25);
 const SERVICE: &str = "session-board";
 /// The replies are read whole, as `curl` read them, so this only guards against a runaway server.
 const BODY_LIMIT: u64 = 64 * 1024 * 1024;
@@ -91,39 +89,6 @@ impl RequestError {
     }
 }
 
-/// Why a held request failed, and whether trying again may help.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{message}")]
-pub struct HeldFailure {
-    message: String,
-    transient: bool,
-}
-
-impl HeldFailure {
-    /// Whether the failure may pass by itself: no answer, a server error, or an answer that is
-    /// not a JSON object. Any other failure is final.
-    #[must_use]
-    pub fn transient(&self) -> bool {
-        self.transient
-    }
-}
-
-impl From<RequestError> for HeldFailure {
-    fn from(error: RequestError) -> Self {
-        let transient = !matches!(
-            error,
-            RequestError::Rejected {
-                status: 400..=499,
-                ..
-            }
-        );
-        Self {
-            message: error.to_string(),
-            transient,
-        }
-    }
-}
-
 /// A reply with a status below 400.
 struct Reply {
     status: u16,
@@ -177,21 +142,6 @@ impl<'a> Client<'a> {
     ) -> Result<String, RequestError> {
         self.ensure_server()?;
         self.api_call(method, path, body.unwrap_or("{}"), REQUEST_TIMEOUT)
-    }
-
-    /// Posts `body` to `/api/<path>`, which the server may hold open for as long as the wait
-    /// it was asked for, and returns the JSON object it answers with.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`HeldFailure`] when the request fails, or the answer is not a JSON object.
-    pub fn held_request(&self, path: &str, body: &str) -> Result<Map<String, Value>, HeldFailure> {
-        self.ensure_server().map_err(RequestError::from)?;
-        let reply = self.api_call("POST", path, body, HELD_WAIT + REQUEST_TIMEOUT)?;
-        serde_json::from_str(&reply).map_err(|_| HeldFailure {
-            message: "the board server gave an answer that is not a JSON object".to_owned(),
-            transient: true,
-        })
     }
 
     /// Posts `body` to `/api/<path>` of a board server that runs already and returns its answer.
@@ -495,7 +445,7 @@ mod tests {
     fn api_error(answer: Answer) -> RequestError {
         let server = FakeServer::start(HEALTH, answer);
         let ctx = server.context();
-        Client::new(&ctx).request("GET", "stats", None).unwrap_err()
+        Client::new(&ctx).request("GET", "board", None).unwrap_err()
     }
 
     #[test]
@@ -557,7 +507,7 @@ mod tests {
         let server = FakeServer::start(HEALTH, Answer::Reply(200, "{}"));
         let ctx = server.context();
 
-        Client::new(&ctx).request("GET", "stats", None).unwrap();
+        Client::new(&ctx).request("GET", "board", None).unwrap();
 
         let requests = server.requests();
         assert_eq!(
@@ -669,61 +619,5 @@ mod tests {
             assert_eq!(is_board_server(server.port), running, "{health}");
         }
         assert!(!is_board_server(unused_port()));
-    }
-
-    fn held(answer: Answer) -> Result<Map<String, Value>, HeldFailure> {
-        let server = FakeServer::start(HEALTH, answer);
-        let ctx = server.context();
-        Client::new(&ctx).held_request("sessions/a/watch", "{}")
-    }
-
-    #[test]
-    fn a_held_request_returns_the_object_it_is_answered_with() {
-        let reply = held(Answer::Reply(200, r#"{"event": "item"}"#)).unwrap();
-
-        assert_eq!(reply["event"], "item");
-    }
-
-    #[test]
-    fn a_held_request_fails_for_good_on_a_client_error() {
-        let failure = held(Answer::Reply(409, r#"{"error": "taken"}"#)).unwrap_err();
-
-        assert_eq!(failure.to_string(), "taken");
-        assert!(!failure.transient());
-    }
-
-    #[test]
-    fn a_missing_server_is_a_transient_failure() {
-        let error = RequestError::from(NoServer::Manual { port: 7433 });
-        let text = error.to_string();
-
-        let failure = HeldFailure::from(error);
-
-        assert_eq!(failure.to_string(), text);
-        assert!(failure.transient());
-    }
-
-    #[test]
-    fn a_held_request_may_pass_after_a_server_error_or_no_answer() {
-        for answer in [
-            Answer::Reply(500, r#"{"error": "busy"}"#),
-            Answer::Reply(503, ""),
-            Answer::Hangup,
-        ] {
-            assert!(held(answer).unwrap_err().transient());
-        }
-    }
-
-    #[test]
-    fn an_answer_that_is_no_object_is_a_transient_failure() {
-        for body in ["[]", "7", "text", ""] {
-            let failure = held(Answer::Reply(200, body)).unwrap_err();
-
-            assert_eq!(
-                failure.to_string(),
-                "the board server gave an answer that is not a JSON object"
-            );
-            assert!(failure.transient());
-        }
     }
 }

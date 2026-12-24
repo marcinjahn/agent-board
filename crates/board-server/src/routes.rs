@@ -41,13 +41,8 @@ impl fmt::Display for Id {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Route {
-    /// Reads the event log, which the board lock does not guard.
-    Stats,
     /// Reads the record of the listen addresses, which the board lock does not guard.
     Addresses,
-    /// A watcher's request for its session's input, which takes the board lock for each look at
-    /// the board and waits without it.
-    ClaimInput(Id),
     /// A session's registration report, which asks the session hosts before it takes the board
     /// lock.
     Register(Id),
@@ -92,7 +87,6 @@ pub(crate) enum LockedRoute {
     MarkDoneByAgent(Id, Id),
     SetArchived(Id),
     Finish(Id),
-    WatcherEnded(Id, Id),
     GetDeployRequest,
     DeclareDeployments(Id),
     Deployments(Id),
@@ -112,9 +106,7 @@ impl Route {
     pub fn parse(method: &Method, path: &str) -> Option<Self> {
         let segments: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
         let locked = match (method.as_str(), segments.as_slice()) {
-            ("GET", ["stats"]) => return Some(Self::Stats),
             ("GET", ["addresses"]) => return Some(Self::Addresses),
-            ("POST", ["sessions", sid, "input"]) => return Some(Self::ClaimInput(Id::parse(sid)?)),
             ("POST", ["sessions", sid, "registration"]) => {
                 return Some(Self::Register(Id::parse(sid)?));
             }
@@ -153,9 +145,6 @@ impl Route {
             }
             ("POST", ["sessions", sid, "archived"]) => LockedRoute::SetArchived(Id::parse(sid)?),
             ("POST", ["sessions", sid, "finished"]) => LockedRoute::Finish(Id::parse(sid)?),
-            ("POST", ["sessions", sid, "watchers", watcher, "ended"]) => {
-                LockedRoute::WatcherEnded(Id::parse(sid)?, Id::parse(watcher)?)
-            }
             ("POST", ["sessions", sid, "events"]) => LockedRoute::TakeEvent(Id::parse(sid)?),
             ("GET", ["sessions", sid, "deployments"]) => LockedRoute::Deployments(Id::parse(sid)?),
             ("POST", ["sessions", sid, "deployments"]) => {
@@ -190,11 +179,7 @@ impl Route {
         remote: Option<IpAddr>,
     ) -> Result<Value, Error> {
         match self {
-            Self::Stats => {
-                tokio::task::spawn_blocking(move || handlers::stats::get(&app, &input)).await?
-            }
             Self::Addresses => Ok(handlers::addresses::get(&app)),
-            Self::ClaimInput(sid) => handlers::watcher::claim_input(app, sid, &input).await,
             Self::Register(sid) => handlers::registration::register(app, sid, &input).await,
             Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
             Self::EndStarting(name) => handlers::ending::end_starting(app, name, remote).await,
@@ -225,13 +210,10 @@ impl Route {
 }
 
 impl LockedRoute {
-    /// The session that may have input due for typed delivery once the request is served: it was
-    /// given some, or lost the watcher that would have taken it.
+    /// The session that may have input due for typed delivery once the request is served.
     const fn may_make_due(&self) -> Option<&Id> {
         match self {
-            Self::SetUserInput(sid, _)
-            | Self::MarkDoneByAgent(sid, _)
-            | Self::WatcherEnded(sid, _) => Some(sid),
+            Self::SetUserInput(sid, _) | Self::MarkDoneByAgent(sid, _) => Some(sid),
             _ => None,
         }
     }
@@ -243,9 +225,6 @@ impl LockedRoute {
             Self::PatchSession(sid) => handlers::sessions::patch(locked, &sid, input),
             Self::SetArchived(sid) => handlers::sessions::set_archived(locked, &sid, input),
             Self::Finish(sid) => handlers::sessions::finish(locked, &sid, input),
-            Self::WatcherEnded(sid, watcher) => {
-                handlers::watcher::watcher_ended(locked, &sid, &watcher, input)
-            }
             Self::PatchItem(sid, item) => handlers::items::patch(locked, &sid, &item, input),
             Self::SetUserInput(sid, item) => {
                 handlers::items::set_user_input(locked, &sid, &item, input)
@@ -325,16 +304,11 @@ mod tests {
             parse(&Method::PATCH, "/api/sessions/s/items/i"),
             Some(Route::Locked(LockedRoute::PatchItem(id("s"), id("i"))))
         );
-        assert_eq!(parse(&Method::GET, "/api/stats"), Some(Route::Stats));
         assert_eq!(parse(&Method::GET, "/api/board"), Some(Route::Board));
         assert_eq!(parse(&Method::POST, "/api/cleanup"), Some(Route::Cleanup));
         assert_eq!(
             parse(&Method::GET, "/api/addresses"),
             Some(Route::Addresses)
-        );
-        assert_eq!(
-            parse(&Method::POST, "/api/sessions/s/input"),
-            Some(Route::ClaimInput(id("s")))
         );
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s/registration"),
@@ -371,10 +345,6 @@ mod tests {
             Some(Route::Locked(LockedRoute::StartedSession(
                 "app.1".to_owned()
             )))
-        );
-        assert_eq!(
-            parse(&Method::POST, "/api/sessions/s/watchers/w.1/ended"),
-            Some(Route::Locked(LockedRoute::WatcherEnded(id("s"), id("w.1"))))
         );
     }
 
@@ -503,7 +473,6 @@ mod tests {
         assert_eq!(parse(&Method::POST, "/api/addresses"), None);
         assert_eq!(parse(&Method::GET, "/api/shutdown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/shown"), None);
-        assert_eq!(parse(&Method::GET, "/api/sessions/s/input"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/registration"), None);
         for method in [Method::GET, Method::PATCH, Method::PUT, Method::DELETE] {
             assert_eq!(parse(&method, "/api/sessions/s/ending"), None, "{method}");

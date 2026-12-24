@@ -15,7 +15,7 @@ use axum::http::header::{HOST, ORIGIN};
 use board_session_host::Size;
 use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
 use board_session_host::socket_dir::{NameClaim, SessionName, SocketDirectory};
-use common::{Harness, PORT, Reply, Served};
+use common::{Harness, PORT, Reply, Served, capture_logs, logged};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -36,6 +36,8 @@ const QUIET: Duration = Duration::from_millis(300);
 /// How long a delivery may take that nothing holds up. A session host that hangs holds one up for
 /// five seconds.
 const UNHINDERED: Duration = Duration::from_secs(3);
+/// How often a server sweeps its boards in the tests of the sweep.
+const SWEEP: Duration = Duration::from_millis(20);
 const HANDED_BACK_AT: &str = "2025-12-15T10:00:00Z";
 const PULL: &str = "https://github.com/example-org/shop/pull/42";
 /// The row of the deployment of [`PULL`].
@@ -166,22 +168,22 @@ struct Desk {
 
 impl Desk {
     fn new() -> Self {
-        Self::reminding_after(None)
-    }
-
-    /// The periodic pass runs four times within `remind_after`.
-    fn reminding_after(remind_after: Option<Duration>) -> Self {
         let sockets = tempfile::tempdir().expect("a control-socket directory");
         let path = sockets.path().to_owned();
-        let board = Harness::with_notify_program(
-            |config| {
-                config.control_sockets = Some(path);
-                config.remind_after = remind_after;
-                config.deploy_owners = ["example-org".to_owned()].into();
-            },
-            sockets.path().join("no-notify-send"),
-        );
+        let board = Harness::with_config(|config| {
+            config.control_sockets = Some(path);
+            config.deploy_owners = ["example-org".to_owned()].into();
+        });
         Self { board, sockets }
+    }
+
+    /// A desk whose server looks for input that is due as often as a test can wait for.
+    fn sweeping() -> Self {
+        let Self { board, sockets } = Self::new();
+        Self {
+            board: board.sweeping_every(SWEEP),
+            sockets,
+        }
     }
 
     fn host(&self, name: &str, manner: Manner) -> Host {
@@ -461,74 +463,6 @@ async fn only_a_session_whose_link_takes_deliveries_is_typed_into() {
 }
 
 #[tokio::test]
-async fn a_listening_watcher_takes_the_input_and_nothing_is_typed() {
-    let desk = Desk::new();
-    let host = desk.host("work", Manner::Takes);
-    desk.board
-        .write_board("s", &linked("work", &json!({"pick": decision("Which?")})));
-    let _live = desk.live("s");
-    let request = json!({"watcher": "w1", "start": true, "wait": 5});
-
-    let (told, ()) = tokio::join!(desk.board.post("/api/sessions/s/input", &request), async {
-        tokio::time::sleep(QUIET).await;
-        desk.hand_back("s", "pick", &json!({"answer": "A"})).await;
-    });
-    tokio::time::sleep(QUIET).await;
-
-    assert!(told.text().contains("pick"), "{}", told.text());
-    assert_eq!(host.typed(), Vec::<String>::new());
-    assert_eq!(desk.recorded("s", "pick"), json!(null));
-}
-
-#[tokio::test]
-async fn input_is_typed_once_a_watcher_ended_without_taking_it() {
-    let desk = Desk::new();
-    let host = desk.host("work", Manner::Takes);
-    desk.board
-        .write_board("s", &linked("work", &json!({"pick": decision("Which?")})));
-    let _live = desk.live("s");
-    desk.board
-        .post(
-            "/api/sessions/s/input",
-            &json!({"watcher": "w1", "start": true}),
-        )
-        .await;
-    desk.hand_back("s", "pick", &json!({"answer": "A"})).await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(host.typed(), Vec::<String>::new());
-
-    let ended = desk
-        .board
-        .post(
-            "/api/sessions/s/watchers/w1/ended",
-            &json!({"reason": "signal"}),
-        )
-        .await;
-
-    assert_eq!(ended.status, StatusCode::OK, "{}", ended.text());
-    until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
-}
-
-#[tokio::test]
-async fn input_is_typed_after_a_watcher_fell_silent() {
-    let desk = Desk::reminding_after(Some(Duration::from_secs(1)));
-    let host = desk.host("work", Manner::Takes);
-    desk.board
-        .write_board("s", &linked("work", &json!({"pick": decision("Which?")})));
-    let _live = desk.live("s");
-    drop(desk.board.app.spawn_background());
-    desk.board
-        .post(
-            "/api/sessions/s/input",
-            &json!({"watcher": "w1", "start": true}),
-        )
-        .await;
-    desk.hand_back("s", "pick", &json!({"answer": "A"})).await;
-
-    until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
-}
-
-#[tokio::test]
 async fn the_state_of_the_session_does_not_matter() {
     let desk = Desk::new();
     let states = [
@@ -777,6 +711,97 @@ async fn a_started_server_asks_the_sessions_whose_link_lacks_the_flag() {
     assert_eq!(ended.typed(), Vec::<String>::new());
 }
 
+#[tokio::test]
+async fn an_answer_given_before_the_session_host_takes_deliveries_is_typed_once_it_does() {
+    let desk = Desk::sweeping();
+    let refuses = desk.host_that("before", Manner::Takes, false);
+    let items = json!({"pick": decision("Which?")});
+    desk.board
+        .write_board("s", &linked_without_the_flag("before", &items));
+    let _live = desk.live("s");
+    drop(desk.board.app.spawn_background());
+    desk.hand_back("s", "pick", &json!({"answer": "A"})).await;
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(desk.recorded("s", "pick"), json!(null));
+
+    let host = desk.host("after", Manner::Takes);
+    let mut board = desk.board.read_board("s");
+    board["link"] = linked("after", &json!({}))["link"].clone();
+    desk.board.write_board("s", &board);
+
+    until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
+    assert_eq!(refuses.typed(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_sweep_leaves_an_archived_board_alone() {
+    let desk = Desk::sweeping();
+    let host = desk.host("work", Manner::Takes);
+    let mut board = linked("work", &json!({"pick": answered("Which?", 4)}));
+    board["session"]["archived"] = json!(true);
+    desk.board.write_board("s", &board);
+    let _live = desk.live("s");
+    drop(desk.board.app.spawn_background());
+
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(host.typed(), Vec::<String>::new());
+    assert_eq!(desk.recorded("s", "pick"), json!(null));
+
+    board["session"]["archived"] = json!(false);
+    desk.board.write_board("s", &board);
+    until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
+}
+
+#[tokio::test]
+async fn a_board_that_cannot_be_checked_is_logged_once_and_stops_no_other() {
+    capture_logs();
+    let desk = Desk::sweeping();
+    let host = desk.host("work", Manner::Takes);
+    desk.board.write_board_text("a-unreadable", "{");
+    let odd = json!({"pick": {"kind": "decision", "status": "open", "user": "A"}});
+    desk.board.write_board("b-unchecked", &linked("odd", &odd));
+    drop(desk.board.app.spawn_background());
+    tokio::time::sleep(QUIET).await;
+
+    let good = linked("work", &json!({"pick": answered("Which?", 4)}));
+    desk.board.write_board("c-good", &good);
+    let _live = desk.live("c-good");
+
+    until_typed_texts(&host, &[answer_text("Which?", "A")]).await;
+    let log = logged();
+    let marker = "cannot check the board of session b-unchecked for input to type:\n";
+    assert_eq!(log.matches(marker).count(), 1, "{log}");
+}
+
+#[tokio::test]
+async fn nothing_is_typed_twice_when_the_sweep_and_requests_meet() {
+    let desk = Desk::new();
+    let desk = Desk {
+        board: desk.board.sweeping_every(Duration::from_millis(1)),
+        sockets: desk.sockets,
+    };
+    let host = desk.host("work", Manner::Takes);
+    let ids: Vec<String> = (0..12).map(|number| format!("pick{number}")).collect();
+    let items: Value = ids
+        .iter()
+        .map(|id| (id.clone(), decision(id)))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    desk.board.write_board("s", &linked("work", &items));
+    let _live = desk.live("s");
+    drop(desk.board.app.spawn_background());
+
+    for id in &ids {
+        desk.hand_back("s", id, &json!({"answer": "A"})).await;
+        tokio::time::sleep(Duration::from_millis(3)).await;
+    }
+    let expected: Vec<String> = ids.iter().map(|id| answer_text(id, "A")).collect();
+    until_typed_texts(&host, &expected).await;
+    tokio::time::sleep(QUIET).await;
+
+    assert_eq!(host.typed().len(), ids.len());
+}
+
 /// The row of a request that waits, as the server stores it under [`ROW`].
 fn requested_row(reference: u32) -> Value {
     json!({
@@ -955,15 +980,6 @@ impl Desk {
             .expect("the item is shown")
             .clone()
     }
-
-    /// What a watcher that starts now is given of what the user handed back.
-    async fn watch(&self, sid: &str) -> Value {
-        let path = format!("/api/sessions/{sid}/input");
-        let request = json!({"watcher": "w1", "start": true});
-        let reply = self.board.post(&path, &request).await;
-        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-        reply.json()["handedBack"].clone()
-    }
 }
 
 /// The delivery of an answer with the number `reference` that was typed long ago.
@@ -1106,9 +1122,6 @@ async fn closing_a_decision_gives_no_answer_to_a_session_of_either_kind() {
         };
         desk.board.write_board("s", &board);
         let _live = desk.live("s");
-        if !takes_deliveries {
-            assert_eq!(desk.watch("s").await, json!([]));
-        }
 
         let reply = desk.call("s", "pick", &json!({"close": true})).await;
         tokio::time::sleep(QUIET).await;
@@ -1120,7 +1133,6 @@ async fn closing_a_decision_gives_no_answer_to_a_session_of_either_kind() {
         assert!(closed["resolvedAt"].is_string());
         assert_eq!(closed.get("user"), None);
         assert_eq!(host.typed(), Vec::<String>::new());
-        assert_eq!(desk.watch("s").await, json!([]));
         let polled = desk.board.get("/api/board").await.json();
         assert_eq!(polled["closesDecisions"], true);
     }
@@ -1129,15 +1141,18 @@ async fn closing_a_decision_gives_no_answer_to_a_session_of_either_kind() {
 #[tokio::test]
 async fn an_answered_decision_that_was_not_confirmed_can_be_closed() {
     let desk = Desk::new();
+    let host = desk.host("work", Manner::Takes);
     desk.board
         .write_board("s", &board_with_typed_answer("sent"));
+    let _live = desk.live("s");
 
     let reply = desk.call("s", "pick", &json!({"close": true})).await;
+    tokio::time::sleep(QUIET).await;
 
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     assert_eq!(reply.json()["status"], "done");
     assert_eq!(reply.json().get("typed"), None);
-    assert_eq!(desk.watch("s").await, json!([]));
+    assert_eq!(host.typed(), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -1149,7 +1164,7 @@ async fn a_call_that_is_refused_leaves_the_board_as_it_was() {
         "closed": decision("Closed"),
         "sending": answered("Sending", 4),
         "delivered": answered("Delivered", 5),
-        "watched": answered("Watched", 6),
+        "waiting": answered("Waiting", 6),
     });
     items["closed"]["status"] = json!("done");
     let mut board = linked("work", &items);
@@ -1181,7 +1196,7 @@ async fn a_call_that_is_refused_leaves_the_board_as_it_was() {
         ("sendAgain", "closed", StatusCode::CONFLICT),
         ("sendAgain", "sending", StatusCode::CONFLICT),
         ("sendAgain", "delivered", StatusCode::CONFLICT),
-        ("sendAgain", "watched", StatusCode::CONFLICT),
+        ("sendAgain", "waiting", StatusCode::CONFLICT),
         ("sendAgain", "absent", StatusCode::NOT_FOUND),
     ] {
         let reply = desk.call("s", item, &json!({call: true})).await;
@@ -1206,27 +1221,6 @@ async fn a_failed_or_unconfirmed_message_is_typed_again_under_the_same_number() 
             .await;
         assert_eq!(desk.recorded("s", "pick"), "sent", "{typed}");
         assert_eq!(desk.shown("s", "pick").await["typed"], "sending");
-    }
-}
-
-#[tokio::test]
-async fn an_input_to_send_again_goes_to_a_watcher_that_listens_by_then() {
-    for typed in ["failed", "sent"] {
-        let desk = Desk::new();
-        let host = desk.host("work", Manner::Takes);
-        desk.board
-            .write_board("s", &linked("work", &json!({"pick": decision("Which?")})));
-        let _live = desk.live("s");
-        assert_eq!(desk.watch("s").await, json!([]));
-        desk.board.write_board("s", &board_with_typed_answer(typed));
-
-        let reply = desk.call("s", "pick", &json!({"sendAgain": true})).await;
-        tokio::time::sleep(QUIET).await;
-
-        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-        assert_eq!(host.typed(), Vec::<String>::new(), "{typed}");
-        assert_eq!(desk.recorded("s", "pick"), json!(null), "{typed}");
-        assert_eq!(desk.watch("s").await[0]["id"], "pick", "{typed}");
     }
 }
 
@@ -1280,7 +1274,7 @@ impl Desk {
 }
 
 #[tokio::test]
-async fn a_request_is_typed_into_a_hub_without_a_watcher_however_it_was_declared() {
+async fn a_request_is_typed_into_a_hub_however_it_was_declared() {
     let mut by_the_old_field = hub("work", 10);
     by_the_old_field["session"] = json!({"acceptsDeployRequests": true});
     for board in [hub("work", 10), by_the_old_field] {
@@ -1318,74 +1312,20 @@ async fn a_request_is_typed_into_a_hub_without_a_watcher_however_it_was_declared
 }
 
 #[tokio::test]
-async fn a_request_is_only_given_to_a_watcher_that_listens() {
+async fn of_two_hubs_the_one_written_last_is_given_the_request() {
     let desk = Desk::new();
-    let host = desk.host("work", Manner::Takes);
-    desk.board.write_board("hub", &hub("work", 10));
-    let _live = desk.live("hub");
-    let claim = json!({"watcher": "w1", "start": true, "wait": 5});
+    let older = desk.host("older", Manner::Takes);
+    let newer = desk.host("newer", Manner::Takes);
+    desk.board.write_board("older", &hub("older", 10));
+    desk.board.write_board("newer", &hub("newer", 20));
+    let _live = ["older", "newer"].map(|sid| desk.live(sid));
 
-    let (told, ()) = tokio::join!(desk.board.post("/api/sessions/hub/input", &claim), async {
-        tokio::time::sleep(QUIET).await;
-        desk.request().await;
-    });
-    tokio::time::sleep(QUIET).await;
-
-    assert!(told.text().contains(ROW), "{}", told.text());
-    assert_eq!(host.typed(), Vec::<String>::new());
-    assert_eq!(desk.recorded("hub", REQUEST), json!(null));
-}
-
-#[tokio::test]
-async fn a_request_is_typed_once_the_watcher_ended_without_taking_it() {
-    let desk = Desk::new();
-    let host = desk.host("work", Manner::Takes);
-    desk.board.write_board("hub", &hub("work", 10));
-    let _live = desk.live("hub");
-    desk.watch("hub").await;
     let placed = desk.request().await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(host.typed(), Vec::<String>::new());
 
-    let ended = desk
-        .board
-        .post(
-            "/api/sessions/hub/watchers/w1/ended",
-            &json!({"reason": "signal"}),
-        )
-        .await;
-
-    assert_eq!(ended.status, StatusCode::OK, "{}", ended.text());
-    host.until_typed(&[&request_text("hub", &placed["item"]["requestSeq"])])
-        .await;
-}
-
-#[tokio::test]
-async fn of_two_hubs_the_one_that_listens_is_preferred_and_then_the_one_written_last() {
-    for listens in [true, false] {
-        let desk = Desk::new();
-        let older = desk.host("older", Manner::Takes);
-        let newer = desk.host("newer", Manner::Takes);
-        desk.board.write_board("older", &hub("older", 10));
-        desk.board.write_board("newer", &hub("newer", 20));
-        let _live = ["older", "newer"].map(|sid| desk.live(sid));
-        if listens {
-            desk.watch("older").await;
-        }
-
-        let placed = desk.request().await;
-
-        if listens {
-            tokio::time::sleep(QUIET).await;
-            assert_eq!(placed["session"], "older");
-            assert_eq!(newer.typed(), Vec::<String>::new());
-        } else {
-            assert_eq!(placed["session"], "newer");
-            let text = request_text("newer", &placed["item"]["requestSeq"]);
-            newer.until_typed(&[&text]).await;
-        }
-        assert_eq!(older.typed(), Vec::<String>::new());
-    }
+    assert_eq!(placed["session"], "newer");
+    let text = request_text("newer", &placed["item"]["requestSeq"]);
+    newer.until_typed(&[&text]).await;
+    assert_eq!(older.typed(), Vec::<String>::new());
 }
 
 #[tokio::test]

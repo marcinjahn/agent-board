@@ -1,8 +1,0 @@
----
-source: crates/board-cli/tests/watch.rs
-expression: older.ended().text(&board)
----
-status: Some(0)
---- stdout
-superseded by a newer watcher
---- stderr

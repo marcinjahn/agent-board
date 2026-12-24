@@ -334,8 +334,6 @@ fn a_command_without_what_it_needs_prints_its_usage() {
         &["item", "--session", "s1", "bad id", "{}"],
         &["done", "--session", "s1"],
         &["done", "--session", "s1", ".a"],
-        &["stats", ".hidden"],
-        &["stats", "a b"],
     ] {
         let output = board.sb(args);
         let _ = write!(runs, "{args:?}\n{}\n", report(&board, &output));
@@ -343,20 +341,6 @@ fn a_command_without_what_it_needs_prints_its_usage() {
 
     insta::assert_snapshot!(runs);
     assert!(!board.answers(), "no server was started for a usage error");
-}
-
-#[test]
-fn stats_cover_all_sessions_or_one() {
-    let board = Board::new();
-    ok(&board.sb(&["session", "s1", "{}"]));
-
-    let all = board.sb(&["stats"]);
-    let one = board.sb(&["stats", "s1"]);
-    let none = board.sb(&["stats", "unknown"]);
-
-    insta::assert_snapshot!(report(&board, &all));
-    assert_eq!(report(&board, &one), report(&board, &all));
-    assert_eq!(report(&board, &none), report(&board, &all));
 }
 
 // ---- the initiative of a session -------------------------------------------------------
