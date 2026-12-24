@@ -43,7 +43,8 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 pub use crate::addresses::{AddressState, ListenStates};
 pub use crate::github::{
-    Checks, GithubSettings, NotRead, PrState, PullRequestReading, read_pull_request,
+    Checks, GithubSettings, NotRead, PrState, PullRequestReading, read_commit_checks,
+    read_pull_request,
 };
 pub use crate::name_check::{NameCheckSettings, NameCheckSources};
 pub use crate::pull_request_refresh::PullRequestRefreshSettings;

@@ -1,10 +1,12 @@
-//! What GitHub says of a pull request, through the `gh` of the machine the server runs on.
+//! What GitHub says of a pull request or a commit, through the `gh` of the machine the server
+//! runs on.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+use board_core::commit_address::CommitAddress;
 use board_core::pull_request::PullRequest;
 use serde::Deserialize;
 use tokio::io::AsyncReadExt;
@@ -12,6 +14,12 @@ use tokio::process::Command;
 
 /// The fields `gh` is asked for, those of [`Answer`].
 const FIELDS: &str = "state,isDraft,reviewDecision,statusCheckRollup";
+
+/// Asks for the checks of one commit, its check runs and commit statuses taken together. The
+/// address goes in as variables only, never into this text.
+const COMMIT_CHECKS_QUERY: &str = "query($owner: String!, $name: String!, $oid: GitObjectID!) \
+    { repository(owner: $owner, name: $name) { object(oid: $oid) \
+    { ... on Commit { statusCheckRollup { state } } } } }";
 
 /// Keeps `gh` from asking anything, from telling of a newer release and from colouring what it
 /// prints.
@@ -73,8 +81,8 @@ impl PrState {
     }
 }
 
-/// The checks of a pull request taken together, as the board's `checks` names them. They are
-/// ordered from the best to the worst, and the worst one stands for all.
+/// The checks of a pull request or a commit taken together, as the board's `checks` names them.
+/// They are ordered from the best to the worst, and the worst one stands for all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Checks {
     Passing,
@@ -94,7 +102,7 @@ impl Checks {
     }
 }
 
-/// Why a pull request was not read. No reason holds anything that `gh` printed.
+/// Why GitHub's answer was not read. No reason holds anything that `gh` printed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotRead {
     #[error("gh could not be started: {0}")]
@@ -119,10 +127,42 @@ pub async fn read_pull_request(
     settings: &GithubSettings,
     address: &PullRequest,
 ) -> Result<PullRequestReading, NotRead> {
+    let url = address.url();
+    let output = run(settings, ["pr", "view", &url, "--json", FIELDS]).await?;
+    reading(&output)
+}
+
+/// Asks `gh` for the checks of the commit at `address`; `None` for a commit without checks.
+///
+/// # Errors
+///
+/// [`NotRead`] as for [`read_pull_request`]; also when GitHub shows no such repository or commit.
+pub async fn read_commit_checks(
+    settings: &GithubSettings,
+    address: &CommitAddress,
+) -> Result<Option<Checks>, NotRead> {
+    let query = format!("query={COMMIT_CHECKS_QUERY}");
+    let owner = format!("owner={}", address.owner());
+    let name = format!("name={}", address.repository());
+    let oid = format!("oid={}", address.sha());
+    // `-f` takes a value as the text it is; `-F` would read a file for one that starts with `@`.
+    let output = run(
+        settings,
+        [
+            "api", "graphql", "-f", &query, "-f", &owner, "-f", &name, "-f", &oid,
+        ],
+    )
+    .await?;
+    commit_checks(&output)
+}
+
+/// Runs `gh` with `arguments` and gives what it printed, if it ended well and in time.
+async fn run(
+    settings: &GithubSettings,
+    arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
+) -> Result<Vec<u8>, NotRead> {
     let mut child = Command::new(&settings.program)
-        .args(["pr", "view"])
-        .arg(address.url())
-        .args(["--json", FIELDS])
+        .args(arguments)
         .envs(ENVIRONMENT)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -156,7 +196,7 @@ pub async fn read_pull_request(
     if !status.success() {
         return Err(NotRead::Failed(status));
     }
-    reading(&output)
+    Ok(output)
 }
 
 /// The answer of `gh pr view --json`, in the fields of [`FIELDS`].
@@ -218,6 +258,53 @@ fn outcome(check: &Check) -> Checks {
     }
 }
 
+/// The answer to [`COMMIT_CHECKS_QUERY`].
+#[derive(Deserialize)]
+struct CommitAnswer {
+    data: CommitData,
+}
+
+#[derive(Deserialize)]
+struct CommitData {
+    repository: Option<Repository>,
+}
+
+#[derive(Deserialize)]
+struct Repository {
+    object: Option<Commit>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Commit {
+    // Has to be there, though it may be null: an object that is no commit comes without it.
+    #[serde(deserialize_with = "Option::deserialize")]
+    status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Deserialize)]
+struct Rollup {
+    state: String,
+}
+
+fn commit_checks(output: &[u8]) -> Result<Option<Checks>, NotRead> {
+    let answer: CommitAnswer = serde_json::from_slice(output).map_err(|_| NotRead::Unreadable)?;
+    let commit = answer
+        .data
+        .repository
+        .and_then(|repository| repository.object)
+        .ok_or(NotRead::Unreadable)?;
+    commit
+        .status_check_rollup
+        .map(|rollup| match rollup.state.as_str() {
+            "SUCCESS" => Ok(Checks::Passing),
+            "PENDING" | "EXPECTED" => Ok(Checks::Running),
+            "FAILURE" | "ERROR" => Ok(Checks::Failing),
+            _ => Err(NotRead::UnknownState),
+        })
+        .transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -230,8 +317,24 @@ mod tests {
 
     const URL: &str = "https://github.com/example-owner/example-repo/pull/42";
 
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
     fn address() -> PullRequest {
         PullRequest::from_url(URL).expect("an address")
+    }
+
+    fn commit_address() -> CommitAddress {
+        let url = format!("https://github.com/example-owner/example-repo/commit/{SHA}");
+        CommitAddress::from_url(&url).expect("an address")
+    }
+
+    fn read_commit_object(object: &Value) -> Result<Option<Checks>, NotRead> {
+        let answer = json!({"data": {"repository": {"object": object}}});
+        commit_checks(answer.to_string().as_bytes())
+    }
+
+    fn read_rollup(state: &str) -> Result<Option<Checks>, NotRead> {
+        read_commit_object(&json!({"statusCheckRollup": {"state": state}}))
     }
 
     /// A stand-in `gh` in `directory` that runs `text`.
@@ -405,6 +508,82 @@ mod tests {
                 "{output:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_checks_of_a_commit_follow_from_the_state_of_its_rollup() {
+        let cases = [
+            ("SUCCESS", Checks::Passing),
+            ("PENDING", Checks::Running),
+            ("EXPECTED", Checks::Running),
+            ("FAILURE", Checks::Failing),
+            ("ERROR", Checks::Failing),
+        ];
+
+        for (state, expected) in cases {
+            assert_eq!(read_rollup(state), Ok(Some(expected)), "{state}");
+        }
+    }
+
+    #[test]
+    fn a_commit_without_checks_has_none() {
+        assert_eq!(
+            read_commit_object(&json!({"statusCheckRollup": null})),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn an_unknown_state_of_a_rollup_is_not_read() {
+        for state in ["NEUTRAL", "success", ""] {
+            assert_eq!(read_rollup(state), Err(NotRead::UnknownState), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn output_that_shows_no_commit_is_not_read() {
+        for output in [
+            "",
+            "{}",
+            r#"{"data": null}"#,
+            r#"{"data": {"repository": null}}"#,
+            r#"{"data": {"repository": {"object": null}}}"#,
+            // An object that is no commit.
+            r#"{"data": {"repository": {"object": {}}}}"#,
+            r#"{"data": {"repository": {"object": {"statusCheckRollup": "SUCCESS"}}}}"#,
+        ] {
+            assert_eq!(
+                commit_checks(output.as_bytes()),
+                Err(NotRead::Unreadable),
+                "{output:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn gh_is_asked_for_the_commit_with_the_address_in_variables() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let record = directory.path().join("record");
+        let settings = stand_in(
+            directory.path(),
+            &format!(
+                r#"printf '%s\n' "$@" > '{record}'
+printf '%s' '{{"data":{{"repository":{{"object":{{"statusCheckRollup":{{"state":"PENDING"}}}}}}}}}}'"#,
+                record = record.display()
+            ),
+        );
+
+        let read = read_commit_checks(&settings, &commit_address()).await;
+
+        assert_eq!(read, Ok(Some(Checks::Running)));
+        assert_eq!(
+            fs::read_to_string(record).expect("recorded"),
+            format!(
+                "api\ngraphql\n-f\nquery={COMMIT_CHECKS_QUERY}\n-f\nowner=example-owner\n\
+                 -f\nname=example-repo\n-f\noid={SHA}\n"
+            )
+        );
+        assert!(!COMMIT_CHECKS_QUERY.contains("mutation"));
     }
 
     #[tokio::test]
