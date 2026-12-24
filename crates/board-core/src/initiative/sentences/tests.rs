@@ -36,6 +36,7 @@ fn working() -> SessionFacts {
         live: true,
         condition: Some(Condition::Working(WorkingReason::Prompt)),
         open_items: Vec::new(),
+        handed_back: Vec::new(),
     }
 }
 
@@ -57,6 +58,7 @@ fn with_item(phase: &str, title: &str) -> SessionFacts {
     SessionFacts {
         open_items: vec![OpenItem {
             phase: phase.to_owned(),
+            task: None,
             title: title.to_owned(),
         }],
         ..working()
@@ -747,6 +749,329 @@ mod phase_in_progress {
             &in_progress(&json!([{"id": 3, "status": "pending"}])),
             "next: Task 3",
             "open",
+        );
+    }
+}
+
+mod unrecorded_step {
+    use super::*;
+    use UserAct::{Answered, Did};
+
+    const DID_13: &str = "you did Task 13, but the session has not recorded it";
+
+    /// A session with items of Phase 9 that the user handed back: the task, the act and whether
+    /// the item is open.
+    fn handed_back(items: &[(&str, UserAct, bool)]) -> SessionFacts {
+        let item = |&(task, act, is_open): &(&str, UserAct, bool)| HandedBackItem {
+            phase: "9".to_owned(),
+            task: task.to_owned(),
+            act,
+            is_open,
+        };
+        SessionFacts {
+            handed_back: items.iter().map(item).collect(),
+            ..working()
+        }
+    }
+
+    /// `session` with an open item of Phase 9 that names `task`.
+    fn asking(session: SessionFacts, task: Option<&str>) -> SessionFacts {
+        SessionFacts {
+            open_items: vec![OpenItem {
+                phase: "9".to_owned(),
+                task: task.map(str::to_owned),
+                title: "Choose".to_owned(),
+            }],
+            ..session
+        }
+    }
+
+    fn user_task(id: u32, status: &str) -> Value {
+        json!({"id": id, "type": "user", "title": "Try it", "status": status})
+    }
+
+    #[track_caller]
+    fn assert_phase(phases: &Value, session: &SessionFacts, text: &str, mark: &str) {
+        assert_last(phases, session, &nothing_known(), text, mark);
+    }
+
+    #[track_caller]
+    fn assert_tasks(phases: &Value, session: &SessionFacts, expected: &[Value]) {
+        assert_eq!(
+            task_sentences(phases, session, &nothing_known()),
+            expected,
+            "{phases}"
+        );
+    }
+
+    #[test]
+    fn the_act_gives_the_verb_and_a_closed_item_the_warning() {
+        let phases = in_progress(&json!([user_task(13, "pending")]));
+        for (act, phase_text, task_text) in [
+            (Did, DID_13, "done by you, not recorded"),
+            (
+                Answered,
+                "you answered Task 13, but the session has not recorded it",
+                "answered by you, not recorded",
+            ),
+        ] {
+            for (is_open, mark) in [(true, "waiting"), (false, "warn")] {
+                let session = handed_back(&[("13", act, is_open)]);
+                assert_phase(&phases, &session, phase_text, mark);
+                assert_tasks(&phases, &session, &[says(task_text, mark)]);
+            }
+        }
+    }
+
+    #[test]
+    fn any_unfinished_status_counts_and_the_task_need_not_be_ready() {
+        for status in ["pending", "in_progress", "paused"] {
+            let mut task = user_task(13, status);
+            task["blockedBy"] = json!([12]);
+            let phases = in_progress(&json!([{"id": 12, "status": "pending"}, task]));
+            let session = handed_back(&[("13", Did, true)]);
+            assert_phase(&phases, &session, DID_13, "waiting");
+            assert_tasks(
+                &phases,
+                &session,
+                &[
+                    says("not started", "open"),
+                    says("done by you, not recorded", "waiting"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn of_several_the_first_task_is_named_and_the_others_are_counted() {
+        let mut tasks = vec![user_task(13, "pending"), user_task(14, "pending")];
+        let phases = in_progress(&json!(tasks));
+        let did = "you did Task 13 and 1 more, but the session has not recorded it";
+        for (is_open_13, is_open_14, mark, mark_13, mark_14) in [
+            (true, true, "waiting", "waiting", "waiting"),
+            (true, false, "warn", "waiting", "warn"),
+            (false, true, "warn", "warn", "waiting"),
+        ] {
+            let session = handed_back(&[("14", Answered, is_open_14), ("13", Did, is_open_13)]);
+            assert_phase(&phases, &session, did, mark);
+            assert_tasks(
+                &phases,
+                &session,
+                &[
+                    says("done by you, not recorded", mark_13),
+                    says("answered by you, not recorded", mark_14),
+                ],
+            );
+        }
+        tasks.push(user_task(15, "pending"));
+        assert_phase(
+            &in_progress(&json!(tasks)),
+            &handed_back(&[("15", Did, true), ("14", Did, true), ("13", Answered, true)]),
+            "you answered Task 13 and 2 more, but the session has not recorded it",
+            "waiting",
+        );
+    }
+
+    #[test]
+    fn of_several_items_of_one_task_the_first_gives_the_verb_and_any_closed_one_the_warning() {
+        let phases = in_progress(&json!([user_task(13, "pending")]));
+        for (first, second, mark) in [
+            (true, true, "waiting"),
+            (true, false, "warn"),
+            (false, true, "warn"),
+        ] {
+            let session = handed_back(&[("13", Answered, first), ("13", Did, second)]);
+            assert_phase(
+                &phases,
+                &session,
+                "you answered Task 13, but the session has not recorded it",
+                mark,
+            );
+            assert_tasks(
+                &phases,
+                &session,
+                &[says("answered by you, not recorded", mark)],
+            );
+        }
+    }
+
+    #[test]
+    fn an_unfinished_blocker_and_a_missing_split_come_before_it() {
+        let session = handed_back(&[("13", Did, false)]);
+        assert_phase(
+            &json!([
+                {"id": 5, "status": "pending"},
+                {
+                    "id": 9, "status": "in_progress", "blockedBy": [5],
+                    "tasks": [user_task(13, "pending")],
+                },
+            ]),
+            &session,
+            "in progress, but Phase 5 is not done",
+            "warn",
+        );
+        for phases in [
+            in_progress(&json!([])),
+            json!([{"id": 9, "status": "in_progress"}]),
+        ] {
+            assert_phase(
+                &phases,
+                &session,
+                "in progress, not split into tasks yet",
+                "running",
+            );
+        }
+    }
+
+    #[test]
+    fn it_comes_before_what_else_the_phase_waits_for_or_does() {
+        let session = handed_back(&[("13", Did, true)]);
+        for (other, without) in [
+            (
+                json!({
+                    "id": 1, "type": "verification", "status": "completed",
+                    "review": {"outcome": "issues_found"},
+                }),
+                DECISION,
+            ),
+            (
+                json!({"id": 1, "type": "user", "title": "Install it", "status": "pending"}),
+                "waits for you: Install it",
+            ),
+            (
+                json!({"id": 1, "type": "delivery", "status": "in_progress"}),
+                "CI failed",
+            ),
+            (
+                json!({"id": 1, "title": "Build it", "status": "in_progress"}),
+                "working: Build it",
+            ),
+            (
+                json!({"id": 1, "title": "Build it", "status": "pending"}),
+                "next: Task 1 Build it",
+            ),
+        ] {
+            let mut waiting = user_task(13, "pending");
+            waiting["blockedBy"] = json!(["none such"]);
+            let mut phases = in_progress(&json!([other, waiting]));
+            phases[0]["commitUrl"] = json!(COMMIT);
+            let github = commit(Checks::Failing);
+            let told = told(&phases, &working(), &github);
+            assert_eq!(told["phases"][0]["says"]["text"], without);
+            assert_last(&phases, &session, &github, DID_13, "waiting");
+        }
+    }
+
+    #[test]
+    fn it_comes_before_an_open_item_about_something_else() {
+        let phases = in_progress(&json!([
+            {"id": 12, "status": "pending"}, user_task(13, "pending"),
+        ]));
+        for task in [None, Some("12")] {
+            let session = asking(handed_back(&[("13", Did, true)]), task);
+            assert_phase(&phases, &session, DID_13, "waiting");
+        }
+    }
+
+    #[test]
+    fn a_task_that_an_open_item_asks_for_again_waits_for_the_user() {
+        let phases = in_progress(&json!([user_task(13, "pending")]));
+        let session = asking(handed_back(&[("13", Did, false)]), Some("13"));
+        assert_phase(&phases, &session, "waits for you: Try it", "waiting");
+        assert_tasks(&phases, &session, &[says("waits for you", "waiting")]);
+    }
+
+    #[test]
+    fn an_open_item_of_another_phase_does_not_ask_for_the_task_again() {
+        let mut session = asking(handed_back(&[("13", Did, true)]), Some("13"));
+        session.open_items[0].phase = "8".to_owned();
+        let phases = in_progress(&json!([user_task(13, "pending")]));
+        assert_phase(&phases, &session, DID_13, "waiting");
+    }
+
+    #[test]
+    fn a_task_that_is_finished_or_no_step_of_the_user_has_none() {
+        let session = handed_back(&[("13", Did, false)]);
+        for (kind, status, phase_text, phase_mark, task_text, task_mark) in [
+            ("user", "completed", EVERY_TASK_DONE, "warn", "done", "done"),
+            (
+                "user",
+                "dropped",
+                EVERY_TASK_DONE,
+                "warn",
+                "dropped",
+                "other",
+            ),
+            (
+                "user",
+                "reverted",
+                EVERY_TASK_DONE,
+                "warn",
+                "reverted",
+                "other",
+            ),
+            (
+                "implementation",
+                "pending",
+                "next: Task 13",
+                "open",
+                "not started",
+                "open",
+            ),
+            (
+                "verification",
+                "pending",
+                "next: Task 13",
+                "open",
+                "not started",
+                "open",
+            ),
+        ] {
+            let phases = in_progress(&json!([{"id": 13, "type": kind, "status": status}]));
+            assert_phase(&phases, &session, phase_text, phase_mark);
+            assert_tasks(&phases, &session, &[says(task_text, task_mark)]);
+        }
+    }
+
+    #[test]
+    fn an_item_of_no_task_of_the_phase_says_nothing() {
+        let phases = in_progress(&json!([user_task(13, "pending")]));
+        let mut of_another_phase = handed_back(&[("13", Did, false)]);
+        of_another_phase.handed_back[0].phase = "8".to_owned();
+        for session in [handed_back(&[("99", Did, false)]), of_another_phase] {
+            assert_phase(&phases, &session, "waits for you: Try it", "waiting");
+            assert_tasks(&phases, &session, &[says("waits for you", "waiting")]);
+        }
+    }
+
+    #[test]
+    fn a_phase_that_is_not_in_progress_has_none() {
+        let session = handed_back(&[("13", Did, false)]);
+        for (status, text, mark) in [
+            ("pending", "not started", "open"),
+            ("completed", "marked done, but Task 13 is not", "warn"),
+        ] {
+            let phases = json!([
+                {"id": 9, "status": status, "tasks": [user_task(13, "pending")]},
+            ]);
+            assert_phase(&phases, &session, text, mark);
+            assert_tasks(&phases, &session, &[says("not started", "open")]);
+        }
+    }
+
+    #[test]
+    fn a_task_blocked_by_it_goes_on_waiting() {
+        let phases = in_progress(&json!([
+            user_task(13, "pending"),
+            {"id": 14, "status": "pending", "blockedBy": [13]},
+        ]));
+        assert_tasks(
+            &phases,
+            &handed_back(&[("13", Did, false)]),
+            &[
+                says("done by you, not recorded", "warn"),
+                says("waiting for Task 13", "waiting"),
+            ],
         );
     }
 }

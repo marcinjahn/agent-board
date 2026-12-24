@@ -31,13 +31,38 @@ pub struct SessionFacts {
     pub condition: Option<Condition>,
     /// Its items that wait for the user and name a phase, in the board's order.
     pub open_items: Vec<OpenItem>,
+    /// Its items that the user handed back and that name a task, in the board's order.
+    pub handed_back: Vec<HandedBackItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenItem {
     /// The id of the phase the item names.
     pub phase: String,
+    /// The id of the task of that phase the item names, if it names one.
+    pub task: Option<String>,
     pub title: String,
+}
+
+/// An item that the user ticked or answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedBackItem {
+    /// The id of the phase the item names.
+    pub phase: String,
+    /// The id of the task of that phase the item names.
+    pub task: String,
+    pub act: UserAct,
+    /// Whether the session has yet to close the item.
+    pub is_open: bool,
+}
+
+/// What the user did to hand an item back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserAct {
+    /// Ticked an action.
+    Did,
+    /// Answered a decision.
+    Answered,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -374,6 +399,19 @@ impl<'a> Facts<'a, '_> {
     }
 }
 
+/// A step of the user's that the user has done while its task is still unfinished in the plan.
+#[derive(Debug, Clone, Copy)]
+struct UnrecordedStep {
+    act: UserAct,
+    /// Whether the session closed an item of the step, and so should have recorded it.
+    is_closed: bool,
+}
+
+/// The mark of unrecorded steps, of which `is_closed` tells whether an item of any is closed.
+fn mark_of_unrecorded(is_closed: bool) -> Mark {
+    if is_closed { Mark::Warn } else { Mark::Waiting }
+}
+
 /// A phase with what the sentences about it and its tasks are decided from.
 struct Case<'a, 'f> {
     facts: &'f Facts<'a, 'f>,
@@ -401,6 +439,7 @@ impl Case<'_, '_> {
             Some(IN_PROGRESS) => self
                 .started_too_early()
                 .or_else(|| self.not_split())
+                .or_else(|| self.has_unrecorded_steps())
                 .or_else(|| self.waits_for_decision())
                 .or_else(|| self.waits_for_user_task())
                 .or_else(|| self.waits_for_ci())
@@ -416,6 +455,12 @@ impl Case<'_, '_> {
     }
 
     fn task_says(&self, task: &Task) -> Says {
+        if let Some(step) = self.unrecorded_step(task) {
+            return mark_of_unrecorded(step.is_closed).says(match step.act {
+                UserAct::Did => "done by you, not recorded",
+                UserAct::Answered => "answered by you, not recorded",
+            });
+        }
         match task.status() {
             Some(COMPLETED) => Mark::Done.says("done"),
             _ if awaits_decision(task) => decision_awaited(),
@@ -493,6 +538,25 @@ impl Case<'_, '_> {
             .then(|| Mark::Running.says(format!("in progress{}", self.words_about_split())))
     }
 
+    fn has_unrecorded_steps(&self) -> Option<Says> {
+        let steps: Vec<_> = self
+            .tasks
+            .iter()
+            .filter_map(|task| Some((task, self.unrecorded_step(task)?)))
+            .collect();
+        let ((task, first), others) = steps.split_first()?;
+        let mark = mark_of_unrecorded(steps.iter().any(|(_, step)| step.is_closed));
+        let verb = match first.act {
+            UserAct::Did => "did",
+            UserAct::Answered => "answered",
+        };
+        let id = &task.id;
+        let more = and_more(others.len());
+        Some(mark.says(format!(
+            "you {verb} Task {id}{more}, but the session has not recorded it"
+        )))
+    }
+
     fn waits_for_decision(&self) -> Option<Says> {
         self.tasks
             .iter()
@@ -520,10 +584,7 @@ impl Case<'_, '_> {
     fn works(&self) -> Option<Says> {
         let mut in_progress = self.in_progress();
         let first = name_of(in_progress.next()?);
-        let more = match in_progress.count() {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
+        let more = and_more(in_progress.count());
         let session = self.words_about_session();
         Some(Mark::Running.says(format!("working: {first}{more}{session}")))
     }
@@ -580,6 +641,35 @@ impl Case<'_, '_> {
         self.tasks
             .iter()
             .filter(|task| task.status() == Some(IN_PROGRESS))
+    }
+
+    /// The step of the user's that `task` stands for, if the user has done it and the plan does
+    /// not say so. An item that asks for it anew means that it is still to be done.
+    fn unrecorded_step(&self, task: &Task) -> Option<UnrecordedStep> {
+        if self.phase.status() != Some(IN_PROGRESS)
+            || !is_of_type(task, USER)
+            || Standing::of(task.status()) != Standing::Unfinished
+        {
+            return None;
+        }
+        let phase = &self.phase.fields.id;
+        let session = self.facts.session;
+        let is_asked_for = session
+            .open_items
+            .iter()
+            .any(|item| item.phase == *phase && item.task.as_ref() == Some(&task.id));
+        if is_asked_for {
+            return None;
+        }
+        let mut items = session
+            .handed_back
+            .iter()
+            .filter(|item| item.phase == *phase && item.task == task.id);
+        let first = items.next()?;
+        Some(UnrecordedStep {
+            act: first.act,
+            is_closed: !first.is_open || items.any(|item| !item.is_open),
+        })
     }
 
     fn is_ready(&self, task: &Task) -> bool {
@@ -647,6 +737,14 @@ fn title_of(task: &Task) -> Option<&str> {
 /// The task's title, or its id for one without a title.
 fn name_of(task: &Task) -> String {
     title_of(task).map_or_else(|| format!("Task {}", task.id), str::to_owned)
+}
+
+/// " and 2 more", or nothing for no others.
+fn and_more(others: usize) -> String {
+    match others {
+        0 => String::new(),
+        others => format!(" and {others} more"),
+    }
 }
 
 /// "Task 13 is not", "Tasks 13 and 14 are not".

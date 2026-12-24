@@ -25,8 +25,8 @@ use crate::time::format_seconds;
 
 pub use self::plan::{Plan, Summary};
 pub use self::sentences::{
-    Checks, GithubAddresses, GithubAnswers, OpenItem, PullRequestAnswer, PullRequestState,
-    SessionFacts, ToldPlan,
+    Checks, GithubAddresses, GithubAnswers, HandedBackItem, OpenItem, PullRequestAnswer,
+    PullRequestState, SessionFacts, ToldPlan, UserAct,
 };
 
 /// The most bytes read of all the `TASKS.json` of one initiative together.
