@@ -926,6 +926,262 @@
     "prompt": true,
     "shown": false
    }
+  },
+  {
+   "name": "an image pasted into the empty prompt of a subagent's view",
+   "source": "recorded",
+   "before": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "· Noodling… (1m 56s · ↓ 4.8k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage                                            ctrl+y to paste deleted text",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 2                                                         1m 56s · ↓ 4.8k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "after": {
+    "cols": 120,
+    "cursor": [
+     12,
+     4
+    ],
+    "rows": [
+     "· Noodling… (2m 2s · ↓ 4.8k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ [Image #2] ",
+     "────────",
+     "  ⏸ manual mode on · esc to stop              ",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 2                                                          2m 1s · ↓ 4.8k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "an image pasted in a subagent's view, 45 columns",
+   "source": "recorded",
+   "before": {
+    "cols": 45,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "  ⎿  Tip: Use /btw to ask a side question",
+     "     without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to ma…",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleepin… 7m 59s · ↓ 6.8k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     12,
+     4
+    ],
+    "rows": [
+     "  ⎿  Tip: Use /btw to ask a side question",
+     "     without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ [Image #3] ",
+     "────────",
+     "  ⏸ manual mode on · esc to stop",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping… 8m 5s · ↓ 6.8k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "an image pasted in the view of a subagent that has finished",
+   "source": "recorded",
+   "before": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "",
+     "● done",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  -- INSERT -- ⏸ manual mode on",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 15                                                       12m 54s · ↓ 7.7k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "after": {
+    "cols": 120,
+    "cursor": [
+     12,
+     4
+    ],
+    "rows": [
+     "",
+     "● done",
+     "",
+     "──────── wait calmly ─",
+     "❯ [Image #5] ",
+     "────────",
+     "  -- INSERT -- ⏸ manual mode on",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 15                                                       12m 54s · ↓ 7.7k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "an image pasted while the agent list has the focus in a subagent's view",
+   "source": "recorded",
+   "before": {
+    "cols": 120,
+    "cursor": [
+     0,
+     9
+    ],
+    "rows": [
+     "· Noodling… (23s · ↓ 4.5k tokens)",
+     "  ⎿  Tip: Start small, ask Claude for a plan, and check its edits",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ↑/↓ to select",
+     "",
+     "  ◯ main",
+     "❯ ● waiter  wait calmly                                                                            23s · ↓ 4.5k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "after": {
+    "cols": 120,
+    "cursor": [
+     0,
+     9
+    ],
+    "rows": [
+     "· Noodling… (33s · ↓ 4.5k tokens)",
+     "  ⎿  Tip: Start small, ask Claude for a plan, and check its edits",
+     "",
+     "──────── wait calmly ─",
+     "❯ [Image #1]",
+     "────────",
+     "  ↑/↓ to select",
+     "",
+     "  ◯ main",
+     "❯ ● waiter  Running sleep 50 seconds                                                               34s · ↓ 4.5k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "an image pasted while the agent list has the focus in the main view",
+   "source": "recorded",
+   "before": {
+    "cols": 120,
+    "cursor": [
+     0,
+     8
+    ],
+    "rows": [
+     "",
+     "✻ Waiting for 1 background agent to finish",
+     "",
+     "────────",
+     "❯ ",
+     "────────",
+     "  ↑/↓ to select",
+     "",
+     "❯ ● main",
+     "  ◯ waiter  Sleeping 50 seconds, call 10                                                        8m 38s · ↓ 7.0k tokens"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 120,
+    "cursor": [
+     0,
+     8
+    ],
+    "rows": [
+     "",
+     "✻ Waiting for 1 background agent to finish",
+     "",
+     "────────",
+     "❯ [Image #4]",
+     "────────",
+     "  ↑/↓ to select",
+     "",
+     "❯ ● main",
+     "  ◯ waiter  Sleeping 50 seconds, call 10                                                        8m 41s · ↓ 7.0k tokens"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
   }
  ],
  "secondLook": [
@@ -1118,6 +1374,1234 @@
     "shaded": []
    },
    "holds": false
+  }
+ ],
+ "prompts": [
+  {
+   "name": "the empty prompt of a new session",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.",
+     "▎ https://code.claude.com/docs/en/permission-modes",
+     "",
+     "────────",
+     "❯  ",
+     "────────",
+     "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                                                  ○ low · /effort"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": false
+   }
+  },
+  {
+   "name": "the main prompt while a subagent runs in the background",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "",
+     "✻ Waiting for 1 background agent to finish",
+     "",
+     "────────",
+     "❯  ",
+     "────────",
+     "  ⏸ manual mode on · ? for shortcuts · ↓ to manage",
+     "",
+     "  ● main",
+     "  ◯ waiter  wait calmly                                                                            13s · ↓ 4.5k tokens"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": false
+   }
+  },
+  {
+   "name": "the agent list has the focus on main in the main view",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     0,
+     8
+    ],
+    "rows": [
+     "",
+     "✻ Waiting for 1 background agent to finish",
+     "",
+     "────────",
+     "❯ ",
+     "────────",
+     "  ↑/↓ to select",
+     "",
+     "❯ ● main",
+     "  ◯ waiter  wait calmly                                                                            19s · ↓ 4.5k tokens"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": true,
+    "inView": false
+   }
+  },
+  {
+   "name": "the agent list has the focus on a subagent in the main view",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     0,
+     9
+    ],
+    "rows": [
+     "",
+     "✻ Waiting for 1 background agent to finish",
+     "",
+     "────────",
+     "❯ ",
+     "────────",
+     "  enter to view · x to stop",
+     "",
+     "  ● main",
+     "❯ ◯ waiter  wait calmly                                                                            21s · ↓ 4.5k tokens"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": true,
+    "inView": false
+   }
+  },
+  {
+   "name": "a letter typed behind a label in a subagent's view",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     14,
+     4
+    ],
+    "rows": [
+     "✽ Noodling… (44s · ↓ 4.5k tokens)",
+     "  ⎿  Tip: Start small, ask Claude for a plan, and check its edits",
+     "",
+     "──────── wait calmly ─",
+     "❯ [Image #1] W ",
+     "────────",
+     "  ⏸ manual mode on · esc to stop",
+     "",
+     "  ◯ main",
+     "  ● waiter  Running sleep 50 seconds                                                               44s · ↓ 4.5k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯[Image#1]W",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a label in the prompt of a subagent's view",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     13,
+     4
+    ],
+    "rows": [
+     "✢ Noodling… (49s · ↓ 4.5k tokens)",
+     "  ⎿  Tip: Start small, ask Claude for a plan, and check its edits",
+     "",
+     "──────── wait calmly ─",
+     "❯ [Image #1]  ",
+     "────────",
+     "  ⏸ manual mode on · esc to stop",
+     "",
+     "  ◯ main",
+     "  ● waiter  Running sleep 50 seconds                                                               49s · ↓ 4.5k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯[Image#1]",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "the empty prompt of a subagent's view",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "✶ Noodling… (54s · ↓ 4.7k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage                                            ctrl+y to paste deleted text",
+     "",
+     "  ◯ main",
+     "  ● waiter  Running sleep 50 seconds                                                               54s · ↓ 4.7k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "text typed in the prompt of a subagent's view",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     13,
+     4
+    ],
+    "rows": [
+     "✽ Noodling… (1m 51s · ↓ 4.8k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ hello there ",
+     "────────",
+     "  ⏸ manual mode on · esc to stop",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 2                                                         1m 51s · ↓ 4.8k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯hellothere",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a subagent's view with a picture's message queued",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "✶ Noodling… (2m 11s · ↓ 4.8k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 3                                              2m 11s · ↓ 4.8k tokens · 1 queued"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a subagent's view under its answer about a picture",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "✢ Noodling… (3m 12s · ↓ 5.4k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 4                                                         3m 12s · ↓ 5.4k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a subagent's view just after text was sent to it",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "✻ Noodling… (3m 31s · ↓ 5.8k tokens · thought for 1s)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 4                                                         3m 31s · ↓ 5.8k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a subagent's view under its answer to the text",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "✻ Noodling… (4m 37s · ↓ 5.9k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 5                                                         4m 37s · ↓ 5.9k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a subagent's view while its command runs",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "· Noodling… (4m 46s · ↓ 5.9k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 6                                                         4m 46s · ↓ 5.9k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a subagent's view while its command runs, a little later",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "✶ Noodling… (4m 53s · ↓ 5.9k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 6                                                         4m 52s · ↓ 5.9k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a subagent's view after a next command started",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "✶ Noodling… (6m 9s · ↓ 6.2k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 7                                                          6m 8s · ↓ 6.2k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a subagent's view while its command has run for a while",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "· Noodling… (6m 40s · ↓ 6.2k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 8                                                         6m 39s · ↓ 6.2k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a subagent's view with a board answer queued",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "✻ Noodling… (6m 43s · ↓ 6.2k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 8                                              6m 42s · ↓ 6.2k tokens · 1 queued"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a subagent's view after it took a board answer",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "✶ Noodling… (7m 49s · ↓ 6.8k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 9                                                         7m 48s · ↓ 6.8k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a subagent's view with a message queued that was sent from the agent list",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "* Noodling… (8m 24s · ↓ 6.8k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 10                                             8m 24s · ↓ 6.8k tokens · 1 queued"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "the empty main prompt with a subagent in the list",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "",
+     "✻ Waiting for 1 background agent to finish",
+     "",
+     "────────",
+     "❯  ",
+     "────────",
+     "  ⏸ manual mode on · ? for shortcuts · ↓ to manage                                        ctrl+y to paste deleted text",
+     "",
+     "  ● main",
+     "  ◯ waiter  Sleeping 50 seconds, call 10                                                        8m 46s · ↓ 7.0k tokens"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": false
+   }
+  },
+  {
+   "name": "the main prompt while a subagent runs in the background, 45 columns",
+   "source": "recorded",
+   "screen": {
+    "cols": 45,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "",
+     "✻ Waiting for 1 background agent to finish",
+     "",
+     "────────",
+     "❯  ",
+     "────────",
+     "  ⏸ manual mode on · ? for shortcuts · ↓ t…",
+     "",
+     "  ● main",
+     "  ◯ waiter  Sleepin… 8m 48s · ↓ 7.0k tokens"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": false
+   }
+  },
+  {
+   "name": "the main prompt again after Escape left the agent list",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "",
+     "✻ Waiting for 1 background agent to finish",
+     "",
+     "────────",
+     "❯  ",
+     "────────",
+     "  ⏸ manual mode on · ? for shortcuts · ↓ to manage",
+     "",
+     "  ● main",
+     "  ◯ waiter  Sleeping 50 seconds, call 11                                                        8m 59s · ↓ 7.0k tokens"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": false
+   }
+  },
+  {
+   "name": "the main prompt of a renamed session, the name in the rule",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "❯ /rename spare name ",
+     "  ⎿  Session renamed to: spare name",
+     "",
+     "──────── spare name ─",
+     "❯  ",
+     "────────",
+     "  ⏸ manual mode on · ? for shortcuts · ↓ to manage",
+     "",
+     "  ● main",
+     "  ◯ waiter  Sleeping 50 seconds, call 11                                                         9m 4s · ↓ 7.0k tokens"
+    ],
+    "shaded": [
+     0
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": false
+   }
+  },
+  {
+   "name": "a subagent's prompt again after Escape left the agent list",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "* Noodling… (9m 30s · ↓ 7.2k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ⏸ manual mode on · esc to stop · ↓ to manage",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 11                                                        9m 29s · ↓ 7.2k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "vim's insert mode with a letter in the main prompt",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     3,
+     4
+    ],
+    "rows": [
+     "❯ /config                                                                                                               ",
+     "  ⎿  Set Editor mode to vim",
+     "",
+     "──────── spare name ─",
+     "❯ a ",
+     "────────",
+     "  -- INSERT -- ⏸ manual mode on ",
+     "",
+     "  ● main ",
+     "  ◯ waiter  Sleeping 50 seconds, call 12                                                       10m 17s · ↓ 7.2k tokens"
+    ],
+    "shaded": [
+     0
+    ]
+   },
+   "expect": {
+    "text": "❯a",
+    "blank": false,
+    "inList": false,
+    "inView": false
+   }
+  },
+  {
+   "name": "vim's insert mode in a subagent's view",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "✻ Noodling… (10m 43s · ↓ 7.4k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  -- INSERT -- ⏸ manual mode on",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 12                                                       10m 42s · ↓ 7.4k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "vim's insert mode in a subagent's view, 45 columns",
+   "source": "recorded",
+   "screen": {
+    "cols": 45,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "  ⎿  Tip: Use /btw to ask a side question",
+     "     without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  -- INSERT -- ⏸ manual mode on",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleepi… 10m 45s · ↓ 7.4k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "a finished subagent's view under its answer about a picture",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "",
+     "● I can't open image files with my tools, so I can't tell you the word.",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  -- INSERT -- ⏸ manual mode on",
+     "",
+     "  ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 15                                                       14m 21s · ↓ 8.2k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": true
+   }
+  },
+  {
+   "name": "the main prompt after a subagent finished, the list gone",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "",
+     "✻ Brewed for 2s · done 12:59 PM",
+     "",
+     "──────── spare name ─",
+     "❯  ",
+     "────────",
+     "  -- INSERT -- ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": false
+   }
+  },
+  {
+   "name": "the main prompt under an answer about a picture",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "",
+     "✻ Cogitated for 1s · done 12:59 PM",
+     "",
+     "──────── spare name ─",
+     "❯  ",
+     "────────",
+     "  -- INSERT -- ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": false
+   }
+  },
+  {
+   "name": "the main prompt while a second subagent runs",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "",
+     "✻ Waiting for 1 background agent to finish",
+     "",
+     "──────── spare name ─",
+     "❯  ",
+     "────────",
+     "  -- INSERT -- ⏸ manual mode on",
+     "",
+     "  ● main",
+     "  ◯ waiter  print numbers                                                                           6s · ↓ 4.5k tokens"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false,
+    "inView": false
+   }
+  },
+  {
+   "name": "the agent list has the focus in a subagent's view, 45 columns",
+   "source": "recorded",
+   "screen": {
+    "cols": 45,
+    "cursor": [
+     0,
+     8
+    ],
+    "rows": [
+     "  ⎿  Tip: Use /btw to ask a side question",
+     "     without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ↑/↓ to select · enter to view",
+     "",
+     "❯ ◯ main",
+     "  ● waiter  Sleepin… 8m 14s · ↓ 6.8k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": true,
+    "inView": true
+   }
+  },
+  {
+   "name": "the agent list has the focus on main in a subagent's view",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     0,
+     8
+    ],
+    "rows": [
+     "✢ Noodling… (8m 18s · ↓ 6.8k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ↑/↓ to select · enter to view",
+     "",
+     "❯ ◯ main",
+     "  ● waiter  Sleeping 50 seconds, call 10                                                        8m 17s · ↓ 6.8k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": true,
+    "inView": true
+   }
+  },
+  {
+   "name": "the agent list has the focus in the main view, 45 columns",
+   "source": "recorded",
+   "screen": {
+    "cols": 45,
+    "cursor": [
+     0,
+     8
+    ],
+    "rows": [
+     "",
+     "✻ Waiting for 1 background agent to finish",
+     "",
+     "────────",
+     "❯ ",
+     "────────",
+     "  ↑/↓ to select",
+     "",
+     "❯ ● main",
+     "  ◯ waiter  Sleepin… 8m 51s · ↓ 7.0k tokens"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": true,
+    "inView": false
+   }
+  },
+  {
+   "name": "the agent list has the focus in the view of a renamed session",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     0,
+     9
+    ],
+    "rows": [
+     "✻ Noodling… (9m 25s · ↓ 7.0k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  ↑/↓ to select",
+     "",
+     "  ◯ main",
+     "❯ ● waiter  Sleeping 50 seconds, call 11                                                        9m 24s · ↓ 7.0k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": true,
+    "inView": true
+   }
+  },
+  {
+   "name": "the agent list has the focus in a subagent's view in vim",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     0,
+     9
+    ],
+    "rows": [
+     "✢ Noodling… (10m 34s · ↓ 7.4k tokens)",
+     "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+     "",
+     "──────── wait calmly ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  -- INSERT -- ↑/↓ to select",
+     "",
+     "  ◯ main",
+     "❯ ● waiter  Sleeping 50 seconds, call 12                                                       10m 33s · ↓ 7.4k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": true,
+    "inView": true
+   }
+  },
+  {
+   "name": "the agent list has the focus as a subagent is about to print",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     0,
+     9
+    ],
+    "rows": [
+     "✻ Pondering… (17s · ↓ 4.8k tokens)",
+     "  ⎿  Tip: Drag and drop images into your terminal",
+     "",
+     "──────── print numbers ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  -- INSERT -- ↑/↓ to select",
+     "",
+     "  ◯ main",
+     "❯ ● waiter  print numbers                                                                          17s · ↓ 4.9k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": true,
+    "inView": true
+   }
+  },
+  {
+   "name": "the agent list has the focus after a subagent printed",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     0,
+     9
+    ],
+    "rows": [
+     "* Pondering… (18s · ↓ 5.5k tokens)",
+     "  ⎿  Tip: Drag and drop images into your terminal",
+     "",
+     "──────── print numbers ─",
+     "❯ Message @waiter…",
+     "────────",
+     "  -- INSERT -- ↑/↓ to select",
+     "",
+     "  ◯ main",
+     "❯ ● waiter  print numbers                                                                          18s · ↓ 5.5k tokens"
+    ],
+    "shaded": [
+     3
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": true,
+    "inView": true
+   }
+  },
+  {
+   "name": "a permission question over a subagent's view",
+   "source": "recorded",
+   "screen": {
+    "cols": 120,
+    "cursor": [
+     1,
+     12
+    ],
+    "rows": [
+     "",
+     "● done",
+     "",
+     "────────",
+     " Bash command",
+     " Record task completion on the session board",
+     "  ",
+     "╌╌╌╌╌╌╌╌",
+     " │ session-board finished 'Background waiter agent finished (15 x sleep 50, reported done)'",
+     "╌╌╌╌╌╌╌╌",
+     "",
+     " Do you want to proceed?",
+     " ❯ 1. Yes",
+     "   2. Yes, and don’t ask again for: session-board finished *",
+     "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+     "   4. No",
+     "",
+     " tab to amend · esc to cancel",
+     "──────── wait calmly ─"
+    ],
+    "shaded": [
+     18
+    ]
+   },
+   "expect": {
+    "text": "╌╌╌╌╌╌╌╌Doyouwanttoproceed?",
+    "blank": true,
+    "inList": false,
+    "inView": false
+   }
   }
  ]
 }

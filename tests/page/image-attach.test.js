@@ -71,8 +71,9 @@ async function readTerminal(data, options) {
 }
 
 test("the fixtures hold every case", function () {
-  assert.strictEqual(screens.label.length, 26);
+  assert.strictEqual(screens.label.length, 31);
   assert.strictEqual(screens.secondLook.length, 6);
+  assert.strictEqual(screens.prompts.length, 39);
 });
 
 for (const screen of screens.label) {
