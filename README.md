@@ -507,8 +507,9 @@ The item shows how far your answer got, with "Copy answer" to copy it:
 | Could not deliver.   | The board could not write it to the session, for example because the program is gone. |
 | Sent, not confirmed. | It was written, and after 30 seconds the session has not shown that it got it.        |
 
-While the session has ended, an answer it did not get says so instead, and that Claude sees it only
-when the session is resumed.
+While the session has ended, an answer it did not get says so instead. One that could not be
+delivered or was not confirmed has to be sent again once the session is resumed; one that was never
+tried is typed then.
 
 The board never sends a message again by itself. "Send again", on the last two, does; an ended session
 has nothing to type into, so it is offered once the session is live again. A decision also offers

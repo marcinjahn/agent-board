@@ -297,15 +297,19 @@
 
   /* How far what the user gave on the open item got. Nothing can be typed into an ended session, so
      there its message is not offered to be sent again; the item offers that once the session is
-     live. */
+     live. A resume does not by itself type a message that failed or was not confirmed, so the text
+     says to send that one again. */
   function waiting(item, session, typed) {
     if (!item.pending) return { tone: "", text: "Claude has seen it." };
+    var said = TYPED[typed || "sending"];
     if (!session.live)
       return {
         tone: "warn",
-        text: "The session has ended. Claude sees this only when it is resumed.",
+        text: said.sendAgain
+          ? "The session has ended. Once it is resumed, send this again."
+          : "The session has ended. Claude sees this only when it is resumed.",
       };
-    return TYPED[typed || "sending"];
+    return said;
   }
 
   /* What became of the user's answer on the item, or null when there is nothing to say of one:

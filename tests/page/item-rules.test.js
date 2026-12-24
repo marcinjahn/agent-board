@@ -539,8 +539,19 @@ const TYPED_STATES = [
   ["unconfirmed", "warn", "Sent, not confirmed."],
 ];
 
-const SESSION_ENDED =
+const SEEN_ON_RESUME =
   "The session has ended. Claude sees this only when it is resumed.";
+const SEND_ON_RESUME =
+  "The session has ended. Once it is resumed, send this again.";
+
+/* The typed state of pending input and what an ended session says of it. */
+const ENDED_STATES = [
+  ["sending", SEEN_ON_RESUME],
+  ["delivered", SEEN_ON_RESUME],
+  ["failed", SEND_ON_RESUME],
+  ["unconfirmed", SEND_ON_RESUME],
+  [undefined, SEEN_ON_RESUME],
+];
 
 test("in a live session a pending answer says how far its message got", () => {
   for (const item of [answered, ticked]) {
@@ -557,15 +568,29 @@ test("in a live session a pending answer says how far its message got", () => {
   }
 });
 
-test("in an ended session a pending answer says so and is not sent again, whatever became of its message", () => {
-  for (const item of [answered, ticked]) {
-    for (const typed of ["sending", "failed", "unconfirmed", undefined]) {
-      assert.deepStrictEqual(answerDelivery(item({ typed }), ENDED), {
-        ...said(typed || null, "warn", SESSION_ENDED),
+test("in an ended session pending input says when Claude gets it and is not sent again", () => {
+  for (const [delivery, item] of [
+    [answerDelivery, answered],
+    [answerDelivery, ticked],
+    [requestDelivery, requested],
+  ]) {
+    for (const [typed, text] of ENDED_STATES) {
+      assert.deepStrictEqual(delivery(item({ typed }), ENDED), {
+        ...said(typed || null, "warn", text),
         sendAgain: false,
       });
     }
   }
+});
+
+test("a failed answer is offered to be sent again once its session is resumed", () => {
+  const item = answered({ typed: "failed" });
+  const ended = answerDelivery(item, ENDED);
+  assert.strictEqual(ended.text, SEND_ON_RESUME);
+  assert.strictEqual(ended.sendAgain, false);
+  const resumed = answerDelivery(item, LIVE);
+  assert.strictEqual(resumed.text, "Could not deliver.");
+  assert.strictEqual(resumed.sendAgain, true);
 });
 
 test("an answer that is not pending was seen, also in an ended session", () => {
@@ -758,10 +783,6 @@ test("a request says what an answer says of its delivery", () => {
     requestDelivery(requested(), LIVE),
     said(null, "", "Sending."),
   );
-  assert.deepStrictEqual(requestDelivery(requested({ typed: "failed" }), ENDED), {
-    ...said("failed", "warn", SESSION_ENDED),
-    sendAgain: false,
-  });
   assert.deepStrictEqual(
     requestDelivery(requested({ pending: undefined, typed: "delivered" }), LIVE),
     said("delivered", "", "Claude has seen it."),
