@@ -46,7 +46,8 @@ pub(super) struct ReducedPhases {
 /// The reduced `TASKS.json`.
 #[derive(Debug, Default)]
 pub(super) struct Tasks {
-    pub tasks: Vec<Task>,
+    /// The tasks of the plan.
+    pub listed: Vec<Task>,
     /// The tasks no longer part of the plan.
     pub dropped: Vec<Task>,
     pub left_out: Option<LeftOut>,
@@ -279,11 +280,11 @@ pub(super) fn phases(document: &Value) -> Result<ReducedPhases, Problem> {
 /// Reduces the content of a `TASKS.json`.
 pub(super) fn tasks(document: &Value) -> Result<Tasks, Problem> {
     let (entries, left_out) = reduce_entries(document, PlanningFile::Tasks, task)?;
-    let (dropped, tasks) = entries
+    let (dropped, listed) = entries
         .into_iter()
         .partition(|task: &Task| is_left_out(task.status()));
     Ok(Tasks {
-        tasks,
+        listed,
         dropped,
         left_out,
     })

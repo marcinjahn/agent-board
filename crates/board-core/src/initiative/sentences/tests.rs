@@ -18,7 +18,7 @@ fn plan_of(phases: &Value) -> Plan {
             let reduced = written.get("tasks").map(|_| plan::tasks(written).unwrap());
             let (tasks, dropped) = reduced.map_or_else(
                 || (None, Vec::new()),
-                |reduced| (Some(reduced.tasks), reduced.dropped),
+                |reduced| (Some(reduced.listed), reduced.dropped),
             );
             PlannedPhase {
                 fields: phase.shown,
