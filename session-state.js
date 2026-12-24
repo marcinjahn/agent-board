@@ -1,5 +1,6 @@
 /* The rule of what the page shows of the state the server derives for a session (`derivedState` and
-   `derivedNow` of a session in `GET /api/board`), beside what the session wrote itself. */
+   `derivedNow` of a session in `GET /api/board`) and of the work it finished (`finishedAt` and
+   `finishedNote`). */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.SessionState = factory();
@@ -22,13 +23,6 @@
     return typeof iso === "string" ? Date.parse(iso) : NaN;
   }
 
-  /* `updatedAt` is stored in whole seconds, so the turn's start is cut to them: a write in the same
-     second as the start counts as made in the turn. */
-  function writtenInTurn(session, derived) {
-    var start = Math.floor(time(derived.turnStartedAt) / 1000) * 1000;
-    return time(session.updatedAt) >= start;
-  }
-
   function view(kind, label) {
     return { kind: kind, text: label, error: false };
   }
@@ -48,8 +42,7 @@
     if (derived.state === "working")
       return view("working", "Claude is working");
     if (needsYou > 0) return view("waiting", "Waiting for you");
-    if (session.state === "done" && writtenInTurn(session, derived))
-      return view("finished", "Finished");
+    if (session.finishedAt) return view("finished", "Finished");
     if (derived.reason === "error") {
       return {
         kind: "your_turn",
@@ -60,23 +53,24 @@
     return view("your_turn", "Your turn");
   }
 
-  /* While Claude is working, the newer of the session's own `now` and the derived one. */
+  /* What the session said its finished work came to, or empty. */
+  function outcome(session) {
+    return session.finishedAt ? text(session.finishedNote) : "";
+  }
+
   function nowLine(session, kind) {
-    var own = text(session.now);
-    if (kind !== "working") return own;
-    var derived = object(session.derivedNow);
-    var at = time(derived.at);
-    var written = time(session.updatedAt);
-    var newer = !isNaN(at) && (isNaN(written) || at > written);
-    return text(derived.text) && (newer || !own) ? text(derived.text) : own;
+    return kind === "working"
+      ? text(object(session.derivedNow).text)
+      : outcome(session);
   }
 
   /* What the page shows of `session`, or null when it has no derived state the page knows or has
      ended. `ended`: the page takes the session for ended. `needsYou`: how many decision and action
      items the user still owes it.
      The answer is `{kind, text, since, error, now, excerpt}`: `kind` is one of blocked, working, waiting,
-     finished and your_turn; `since` is when the derived state began; `now` is the "now" line, empty
-     when there is none; `excerpt` is the end of the session's last message, several lines, or empty.
+     finished and your_turn; `since` is when the derived state began; `now` is the "now" line: while
+     Claude is working what it does, else the outcome of finished work, empty when there is none;
+     `excerpt` is the end of the session's last message, several lines, or empty.
      `now` may come from the session's tool calls and `excerpt` is Claude's words, so both are
      inserted as text, never as HTML. */
   function shown(session, input) {
@@ -106,6 +100,7 @@
 
   return {
     shown: shown,
+    outcome: outcome,
     freshAt: freshAt,
   };
 });

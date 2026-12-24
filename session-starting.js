@@ -6,12 +6,6 @@
 })(this, function () {
   "use strict";
 
-  /* What the page does after `POST /api/start` answered with `reply`: "starting" opens the starting
-     view of the session, "wait" keeps the waiting line for a server that does not offer one. */
-  function afterStart(reply) {
-    return reply && reply.startingTerminal === true ? "starting" : "wait";
-  }
-
   /* What the page does with the starting session it shows, on one board poll.
      `listed`: the name is in the `starting` list of the poll. `lookup`: null when
      `GET /api/start/<name>` was not asked or failed, else its answer `{sid, running}`. `sidLive`:
@@ -36,7 +30,6 @@
   }
 
   return {
-    afterStart: afterStart,
     decide: decide,
   };
 });

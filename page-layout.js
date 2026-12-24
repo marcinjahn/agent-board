@@ -181,7 +181,7 @@
   }
 
   /* What to show for the selected, readable session. `state` is the session's control state
-     ("live", "ended" or "not controllable") and `view` the view the address or the remembered view
+     ("live", "ended" or "unlinked") and `view` the view the address or the remembered view
      names. Side by side, only a live session gets the terminal half; any other session gets the
      Decisions view alone, with no empty half. A starting session (`starting`) has only the Control
      view, with no switcher, at every width. */

@@ -42,8 +42,7 @@ async fn an_empty_state_directory_has_an_empty_board() {
         concat!(
             r#"{"sessions": [], "unreadable": [], "moved": {}, "starting": [], "#,
             r#""images": {"maxBytes": 5242880, "#,
-            r#""types": ["image/png", "image/jpeg", "image/gif", "image/webp"]}, "#,
-            r#""closesDecisions": true}"#,
+            r#""types": ["image/png", "image/jpeg", "image/gif", "image/webp"]}}"#,
         )
     );
 }

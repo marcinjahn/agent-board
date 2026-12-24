@@ -415,7 +415,7 @@ async fn a_session_without_views_is_sent_as_it_was_before_there_were_any() {
     assert_eq!(
         polled.text(),
         format!(
-            r#"{{"sessions": [{SESSION_WITHOUT_VIEWS}], "unreadable": [], "moved": {{}}, "starting": [], "images": {{"maxBytes": 5242880, "types": ["image/png", "image/jpeg", "image/gif", "image/webp"]}}, "closesDecisions": true}}"#
+            r#"{{"sessions": [{SESSION_WITHOUT_VIEWS}], "unreadable": [], "moved": {{}}, "starting": [], "images": {{"maxBytes": 5242880, "types": ["image/png", "image/jpeg", "image/gif", "image/webp"]}}}}"#
         )
     );
 }

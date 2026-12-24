@@ -4,10 +4,9 @@ const test = require("node:test");
 const assert = require("node:assert");
 const path = require("node:path");
 
-const SessionStarting = require(
+const { decide } = require(
   path.join(__dirname, "..", "..", "session-starting.js"),
 );
-const { afterStart, decide } = SessionStarting;
 
 function input(overrides) {
   return {
@@ -19,33 +18,6 @@ function input(overrides) {
     ...overrides,
   };
 }
-
-test("a start reply with startingTerminal true opens the starting view", () => {
-  assert.strictEqual(
-    afterStart({ name: "a", startingTerminal: true }),
-    "starting",
-  );
-  assert.strictEqual(
-    afterStart({ name: "a", warning: "w", startingTerminal: true }),
-    "starting",
-  );
-});
-
-test("a start reply without startingTerminal keeps the waiting line", () => {
-  assert.strictEqual(afterStart({ name: "a" }), "wait");
-  assert.strictEqual(afterStart({}), "wait");
-  assert.strictEqual(afterStart(null), "wait");
-});
-
-test("a startingTerminal that is not true keeps the waiting line", () => {
-  for (const value of ["true", 1, null, false, {}, []]) {
-    assert.strictEqual(
-      afterStart({ name: "a", startingTerminal: value }),
-      "wait",
-      JSON.stringify(value),
-    );
-  }
-});
 
 test("a session that ended is reported with its exit status", () => {
   assert.deepStrictEqual(decide(input({ ended: { exitCode: 1 } })), {

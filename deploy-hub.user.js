@@ -2,7 +2,7 @@
 // @name        Send to deploy-hub
 // @namespace   session-board
 // @description Adds a button to GitHub pull requests that hands the PR to the running deploy hub.
-// @version     1.3.0
+// @version     1.3.1
 // @match       https://github.com/*
 // @grant       GM_xmlhttpRequest
 // @connect     127.0.0.1
@@ -96,7 +96,7 @@
         onerror: function () {
           reject(
             new Error(
-              "the board server is not running; any /deploy-hub session starts it",
+              "the board server is not running; start it with: systemctl --user start session-board.service",
             ),
           );
         },

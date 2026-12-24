@@ -1157,8 +1157,6 @@ async fn closing_a_decision_gives_no_answer_to_a_session_of_either_kind() {
         assert!(closed["resolvedAt"].is_string());
         assert_eq!(closed.get("user"), None);
         assert_eq!(host.typed(), Vec::<String>::new());
-        let polled = desk.board.get("/api/board").await.json();
-        assert_eq!(polled["closesDecisions"], true);
     }
 }
 

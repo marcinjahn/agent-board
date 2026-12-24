@@ -119,7 +119,12 @@ test("only a requested row says how the request is delivered", () => {
   const session = { live: true };
   const [requested, queued] = rowsOf(
     [
-      deploy("a", { order: 1, deployState: "requested", typed: "failed" }),
+      deploy("a", {
+        order: 1,
+        deployState: "requested",
+        pending: true,
+        typed: "failed",
+      }),
       deploy("b", { order: 2, typed: "delivered" }),
     ],
     session,

@@ -26,6 +26,8 @@ const {
   answerDelivery,
   requestDelivery,
   handedBack,
+  tick,
+  tickTakenBack,
   offersClose,
 } = ItemRules;
 
@@ -502,9 +504,8 @@ test("the list helpers order, date and number items", () => {
   );
 });
 
-const WATCHED = { live: true, unwatched: false };
-const UNWATCHED = { live: true, unwatched: true };
-const ENDED = { live: false, unwatched: true };
+const LIVE = { live: true };
+const ENDED = { live: false };
 
 function answered(overrides) {
   return {
@@ -513,7 +514,6 @@ function answered(overrides) {
     status: "open",
     user: { answer: "Yes" },
     pending: true,
-    deliveries: 0,
     ...overrides,
   };
 }
@@ -539,19 +539,43 @@ const TYPED_STATES = [
   ["unconfirmed", "warn", "Sent, not confirmed."],
 ];
 
-test("with a typed delivery its state alone decides what is said", () => {
-  const rest = [
-    {},
-    { pending: false },
-    { unconfirmed: true, woken: true, deliveries: 3 },
-  ];
-  for (const [typed, tone, text] of TYPED_STATES) {
-    for (const item of [answered, ticked]) {
-      for (const session of [ENDED, WATCHED, UNWATCHED]) {
-        for (const overrides of rest) {
+const SESSION_ENDED =
+  "The session has ended. Claude sees this only when it is resumed.";
+
+test("in a live session a pending answer says how far its message got", () => {
+  for (const item of [answered, ticked]) {
+    for (const [typed, tone, text] of TYPED_STATES) {
+      assert.deepStrictEqual(
+        answerDelivery(item({ typed }), LIVE),
+        said(typed, tone, text),
+      );
+    }
+    assert.deepStrictEqual(
+      answerDelivery(item(), LIVE),
+      said(null, "", "Sending."),
+    );
+  }
+});
+
+test("in an ended session a pending answer says so and is not sent again, whatever became of its message", () => {
+  for (const item of [answered, ticked]) {
+    for (const typed of ["sending", "failed", "unconfirmed", undefined]) {
+      assert.deepStrictEqual(answerDelivery(item({ typed }), ENDED), {
+        ...said(typed || null, "warn", SESSION_ENDED),
+        sendAgain: false,
+      });
+    }
+  }
+});
+
+test("an answer that is not pending was seen, also in an ended session", () => {
+  for (const item of [answered, ticked]) {
+    for (const pending of [false, undefined]) {
+      for (const typed of ["delivered", undefined]) {
+        for (const session of [LIVE, ENDED]) {
           assert.deepStrictEqual(
-            answerDelivery(item({ typed, ...overrides }), session),
-            said(typed, tone, text),
+            answerDelivery(item({ pending, typed }), session),
+            said(typed || null, "", "Claude has seen it."),
           );
         }
       }
@@ -559,68 +583,16 @@ test("with a typed delivery its state alone decides what is said", () => {
   }
 });
 
-test("an answer no watcher was given reads as sending", () => {
-  for (const item of [answered, ticked]) {
-    for (const session of [WATCHED, UNWATCHED, ENDED]) {
-      for (const deliveries of [0, undefined]) {
-        assert.deepStrictEqual(
-          answerDelivery(item({ deliveries }), session),
-          said(null, "", "Sending."),
-        );
-      }
-    }
-  }
-});
-
-test("without a typed state the texts follow how far a watcher got", () => {
-  for (const [overrides, session, tone, text] of [
-    [{ pending: false }, ENDED, "", "Claude has seen it."],
-    [{ pending: undefined }, WATCHED, "", "Claude has seen it."],
-    [
-      { unconfirmed: true, deliveries: 3, woken: true },
-      ENDED,
-      "bad",
-      "Claude was told 3 times and has not responded. Tell it in its terminal.",
-    ],
-    [
-      { woken: true, deliveries: 1 },
-      ENDED,
-      "warn",
-      "The session has ended. Claude sees this only when it is resumed.",
-    ],
-    [
-      { woken: true, deliveries: 1 },
-      UNWATCHED,
-      "",
-      "Delivered. Waiting for Claude to confirm.",
-    ],
-    [{ deliveries: 1 }, WATCHED, "", "Claude gets it in a moment."],
-    [
-      { deliveries: 1 },
-      UNWATCHED,
-      "warn",
-      "Claude's watcher took this and stopped before telling Claude. Tell it in its terminal.",
-    ],
-  ]) {
-    for (const item of [answered, ticked]) {
-      assert.deepStrictEqual(
-        answerDelivery(item(overrides), session),
-        said(null, tone, text),
-      );
-    }
-  }
-});
-
 test("an unknown typed state reads as none", () => {
   for (const typed of ["queued", "", null, 1, {}, "toString", "__proto__"]) {
-    for (const session of [WATCHED, UNWATCHED]) {
+    for (const session of [LIVE, ENDED]) {
       assert.deepStrictEqual(
         answerDelivery(answered({ typed }), session),
         answerDelivery(answered(), session),
       );
     }
     assert.strictEqual(
-      answerDelivery(answered({ status: "done", typed }), WATCHED),
+      answerDelivery(answered({ status: "done", typed }), LIVE),
       null,
     );
   }
@@ -636,7 +608,7 @@ test("of a closed item only an arrived typed delivery is said", () => {
       );
       for (const typed of ["sending", "failed", "unconfirmed", undefined]) {
         assert.strictEqual(
-          answerDelivery(item({ ...closed, typed }), WATCHED),
+          answerDelivery(item({ ...closed, typed }), LIVE),
           null,
         );
       }
@@ -654,7 +626,7 @@ test("there is nothing to say without an answer", () => {
     null,
     "item",
   ]) {
-    assert.strictEqual(answerDelivery(item, WATCHED), null);
+    assert.strictEqual(answerDelivery(item, LIVE), null);
   }
 });
 
@@ -662,28 +634,86 @@ test("an item opened again asks anew once the answer it was closed with is gone"
   for (const item of [answered, ticked]) {
     const closed = { status: "done", pending: undefined, typed: "delivered" };
     assert.strictEqual(
-      answerDelivery(item(closed), WATCHED).text,
+      answerDelivery(item(closed), LIVE).text,
       "Delivered.",
     );
     const reopened = item({ user: undefined, pending: undefined, note: "no" });
     assert.strictEqual(handedBack(reopened), false);
-    assert.strictEqual(answerDelivery(reopened, WATCHED), null);
+    assert.strictEqual(answerDelivery(reopened, LIVE), null);
   }
 });
 
-test("a decision is closed only where the server knows how", () => {
-  const open = { id: "d", kind: "decision", status: "open" };
-  assert.strictEqual(offersClose(open, null, true), true);
-  for (const closesDecisions of [undefined, false, "true"]) {
-    assert.strictEqual(offersClose(open, null, closesDecisions), false);
+/* An action as the row on screen was drawn from it, its message confirmed, and as the session opened
+   it again. */
+const CONFIRMED = ticked({ pending: false, typed: "delivered" });
+const REOPENED = ticked({ user: undefined, pending: undefined });
+
+/* The board's part in a click on an action's box: takes the page's requests and keeps the tick. */
+function boardWith(item) {
+  const requests = [];
+  return {
+    item: () => item,
+    requests,
+    click(checked) {
+      const patch = tick(item, checked);
+      requests.push(patch);
+      item = { ...item, user: patch, pending: true };
+    },
+  };
+}
+
+test("an action opened again is shown without its tick and without a word on it", () => {
+  assert.strictEqual(
+    answerDelivery(CONFIRMED, LIVE).text,
+    "Claude has seen it.",
+  );
+  assert.strictEqual(handedBack(REOPENED), false);
+  for (const session of [LIVE, ENDED]) {
+    assert.strictEqual(answerDelivery(REOPENED, session), null);
   }
+});
+
+test("one click ticks an action opened again and sends one request", () => {
+  /* A click on a box drawn anew leaves it checked, one on a box that still shows the old tick
+     leaves it unchecked. */
+  for (const checked of [true, false]) {
+    const board = boardWith(REOPENED);
+    board.click(checked);
+    assert.deepStrictEqual(board.requests, [{ done: true }], String(checked));
+    assert.strictEqual(handedBack(board.item()), true);
+  }
+});
+
+test("a click on a ticked action takes the tick back", () => {
+  assert.deepStrictEqual(tick(ticked(), false), { done: false });
+  assert.deepStrictEqual(tick(ticked(), true), { done: true });
+});
+
+test("a tick is taken back only where the open action has none any more", () => {
+  assert.strictEqual(tickTakenBack(CONFIRMED, REOPENED), true);
+  assert.strictEqual(tickTakenBack(ticked(), REOPENED), true);
+  for (const [drawn, item] of [
+    [CONFIRMED, CONFIRMED],
+    [REOPENED, REOPENED],
+    [REOPENED, CONFIRMED],
+    [CONFIRMED, { ...REOPENED, status: "done" }],
+    [CONFIRMED, null],
+    [answered(), answered({ user: undefined })],
+  ]) {
+    assert.strictEqual(tickTakenBack(drawn, item), false);
+  }
+});
+
+test("only an open decision can be closed", () => {
+  const open = { id: "d", kind: "decision", status: "open" };
+  assert.strictEqual(offersClose(open, null), true);
   for (const item of [
     { ...open, kind: "action" },
     { ...open, status: "done" },
     { ...open, status: "dropped" },
     null,
   ]) {
-    assert.strictEqual(offersClose(item, null, true), false);
+    assert.strictEqual(offersClose(item, null), false);
   }
 });
 
@@ -696,9 +726,13 @@ test("an answered decision is closed only while its answer did not arrive", () =
     [undefined, false],
   ]) {
     const item = answered({ typed });
-    const shown = answerDelivery(item, WATCHED);
-    assert.strictEqual(offersClose(item, shown, true), offered, typed);
-    assert.strictEqual(offersClose(item, null, true), true, typed);
+    const shown = answerDelivery(item, LIVE);
+    assert.strictEqual(offersClose(item, shown), offered, typed);
+    assert.strictEqual(offersClose(item, null), true, typed);
+    if (typed !== "delivered") {
+      const ended = answerDelivery(item, ENDED);
+      assert.strictEqual(offersClose(item, ended), true, typed);
+    }
   }
 });
 
@@ -709,7 +743,6 @@ function requested(overrides) {
     status: "open",
     deployState: "requested",
     pending: true,
-    deliveries: 0,
     ...overrides,
   };
 }
@@ -717,17 +750,21 @@ function requested(overrides) {
 test("a request says what an answer says of its delivery", () => {
   for (const [typed, tone, text] of TYPED_STATES) {
     assert.deepStrictEqual(
-      requestDelivery(requested({ typed }), WATCHED),
+      requestDelivery(requested({ typed }), LIVE),
       said(typed, tone, text),
     );
   }
   assert.deepStrictEqual(
-    requestDelivery(requested(), WATCHED),
+    requestDelivery(requested(), LIVE),
     said(null, "", "Sending."),
   );
+  assert.deepStrictEqual(requestDelivery(requested({ typed: "failed" }), ENDED), {
+    ...said("failed", "warn", SESSION_ENDED),
+    sendAgain: false,
+  });
   assert.deepStrictEqual(
-    requestDelivery(requested({ deliveries: 1 }), WATCHED),
-    said(null, "", "Claude gets it in a moment."),
+    requestDelivery(requested({ pending: undefined, typed: "delivered" }), LIVE),
+    said("delivered", "", "Claude has seen it."),
   );
 });
 
@@ -739,7 +776,7 @@ test("there is no request to speak of once the row has moved on", () => {
     requested({ kind: "action" }),
     null,
   ]) {
-    assert.strictEqual(requestDelivery(item, WATCHED), null);
+    assert.strictEqual(requestDelivery(item, LIVE), null);
   }
 });
 
@@ -747,14 +784,17 @@ test("nothing a stored board can hold makes the delivery rules throw", () => {
   const hostile = { toString: 1, valueOf: 1 };
   const item = answered({
     typed: hostile,
-    deliveries: hostile,
+    pending: hostile,
     user: { answer: hostile, done: hostile },
     status: hostile,
   });
-  for (const value of [item, answered({ deliveries: hostile }), 4, null]) {
-    answerDelivery(value, UNWATCHED);
+  for (const value of [item, answered({ pending: hostile }), 4, null]) {
+    answerDelivery(value, LIVE);
     answerDelivery(value, hostile);
-    offersClose(value, null, true);
+    tick(value, false);
+    tickTakenBack(value, item);
+    tickTakenBack(item, value);
+    offersClose(value, null);
   }
 });
 

@@ -413,8 +413,8 @@ test("a live session is shown in both views side by side whatever view is select
   }
 });
 
-test("a session that has ended or is not controllable is shown in the Decisions view alone side by side", function () {
-  for (const state of ["ended", "not controllable"]) {
+test("a session that has ended or is unlinked is shown in the Decisions view alone side by side", function () {
+  for (const state of ["ended", "unlinked"]) {
     for (const view of ["decisions", "control"]) {
       assert.deepStrictEqual(
         views({ wide: true, state: state, view: view }),
@@ -426,7 +426,7 @@ test("a session that has ended or is not controllable is shown in the Decisions 
 });
 
 test("a narrow window shows the Control view with the switch when the Control view is selected", function () {
-  for (const state of ["live", "ended", "not controllable"]) {
+  for (const state of ["live", "ended", "unlinked"]) {
     assert.deepStrictEqual(
       views({ wide: false, state: state, view: "control" }),
       { decisions: false, control: true, switcher: true },
@@ -436,7 +436,7 @@ test("a narrow window shows the Control view with the switch when the Control vi
 });
 
 test("a narrow window shows the Decisions view with the switch when the Decisions view is selected", function () {
-  for (const state of ["live", "ended", "not controllable"]) {
+  for (const state of ["live", "ended", "unlinked"]) {
     assert.deepStrictEqual(
       views({ wide: false, state: state, view: "decisions" }),
       { decisions: true, control: false, switcher: true },
@@ -448,7 +448,7 @@ test("a narrow window shows the Decisions view with the switch when the Decision
 test("a starting session has the Control view alone, with no switcher, at every width", function () {
   for (const wideWindow of [false, true]) {
     for (const view of ["decisions", "control"]) {
-      for (const state of ["live", "ended", "not controllable"]) {
+      for (const state of ["live", "ended", "unlinked"]) {
         assert.deepStrictEqual(
           views({ wide: wideWindow, state: state, view: view, starting: true }),
           { decisions: false, control: true, switcher: false },

@@ -484,14 +484,20 @@ The item shows how far your answer got, with "Copy answer" to copy it:
 
 | Shown                | Meaning                                                                               |
 |----------------------|---------------------------------------------------------------------------------------|
+| Claude has seen it.  | The session got it, and the item is still open.                                       |
 | Sending.             | The message is on its way.                                                            |
-| Delivered.           | The session got it.                                                                   |
+| Delivered.           | The session got it, and the item is closed.                                           |
 | Could not deliver.   | The board could not write it to the session, for example because the program is gone. |
 | Sent, not confirmed. | It was written, and after 30 seconds the session has not shown that it got it.        |
 
-The board never sends a message again by itself. "Send again", on the last two, does. A decision also
-offers "Close" while it waits for your answer and on the last two states: it closes the item with the
-note "closed by the user", records no answer and types nothing. A decision you settle in the terminal
+While the session has ended, an answer it did not get says so instead, and that Claude sees it only
+when the session is resumed.
+
+The board never sends a message again by itself. "Send again", on the last two, does; an ended session
+has nothing to type into, so it is offered once the session is live again. A decision also offers
+"Close" while it waits for your answer, on the last two states and while an ended session did not get
+the answer: it closes the item with the note "closed by the user", records no answer and types
+nothing. A decision you settle in the terminal
 stays open on the board until you close it there or the session closes it.
 
 After a restart of the board server, what is still due is typed then. A message that was already on
@@ -756,11 +762,8 @@ move is not a link: the link is in the board file, and `moved` decides nothing b
 `GET /api/board` also gives a top-level `starting`, the starting sessions (see [When the session asks
 something first](#when-the-session-asks-something-first)) as `{"name", "location", "directory"}`
 objects sorted by name, `location` being `host` or `cage` and `directory` the one the start asked for
-(`[]` when there is none). A starting session is never among `sessions`. The reply of `POST
-/api/start` carries `"startingTerminal": true` when the board server remembered the start, so that
-the session's terminal can be opened by name; without the field (the session host did not report its
-process id) the page waits on the form until the session registers. When a starting session
-registers, the page on its terminal opens the Control view of the new `sid` in its place, rewrites
+(`[]` when there is none). A starting session is never among `sessions`. Once `POST /api/start` has
+answered, the page opens the session's terminal by its name. When a starting session registers, the page on its terminal opens the Control view of the new `sid` in its place, rewrites
 the address to `#<sid>/control` and hands the terminal over as it does when it follows a move, so
 the session size does not go back to the window's in between. It changes once, to fit the Control
 view, which has the message box and, in a wide window, the Decisions view beside it. If the focus was
@@ -943,12 +946,11 @@ tab. The first line that applies wins:
 | Blocked in the terminal                      | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents. |
 | Claude is working                            | A turn is running, or it ended while a background task still runs.                                                                 |
 | Waiting for you                              | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                     |
-| Finished                                     | It is your turn, the session's own `state` is `done`, and the session wrote to its board during the turn that ended.               |
+| Finished                                     | It is your turn, and the session reported its work finished (`session-board finished`) and has begun no new turn since.            |
 | Your turn                                    | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                 |
 | Your turn: the last turn stopped on an error | The turn ended on an error.                                                                                                        |
 
-A session with the hook set is told not to set `state`, so "Finished" shows only for one that sets it
-all the same; `session-board finished` does not change what the page shows. A session that has ended, or has reported nothing yet, is shown as it was before.
+A session that has ended shows "Session ended", and one that has reported nothing yet "Idle".
 
 "Blocked in the terminal" ends when the dialog is seen to be over:
 
@@ -1000,10 +1002,10 @@ it.
 
 While Claude is working, the "now" line is the latest thing the session said it is doing: the
 description of a `Bash` or `Agent` call, a subagent's included, or the subject of a task it created.
-When the session has a `now` of its own and has written to its board since then, its own is shown
-instead. In every other state the line is the session's own `now`. What comes from the calls is kept in the server's memory only, so a restart of
-the server forgets it until the next call. The state itself is in the board file and survives a
-restart.
+In every other state the line is the outcome the session gave with `session-board finished`, until a
+new turn begins; without one there is no line. What comes from the calls is kept in the server's
+memory only, so a restart of the server forgets it until the next call. The state itself is in the
+board file and survives a restart.
 
 #### A `--settings` of your own
 
@@ -1157,12 +1159,11 @@ first](#when-the-session-asks-something-first)). When a session's link moves to 
 form, `#<new sid>/control` included (see [Linking to the board](#linking-to-the-board)). In the
 side-by-side layout both addresses show both views.
 
-- **A session that is not controllable** has no terminal. The Control view says so: only sessions
-  started with `session-board launch` can be watched and typed into (see [Sessions you can leave and
-  rejoin](#sessions-you-can-leave-and-rejoin)).
+- **A session that has not reported its terminal yet** cannot be reached, and the Control view says
+  so. This passes with the session's next report.
 - **A session that has ended** shows "This session has ended." To start a new one, see [Starting a
   session from the page](#starting-a-session-from-the-page).
-- **A live controllable session** shows its terminal and the message box, and on a phone or tablet
+- **A live session** shows its terminal and the message box, and on a phone or tablet
   the key row too, under a bar with the state of the connection (see [On a desk and on a
   phone](#on-a-desk-and-on-a-phone)).
 
@@ -1264,8 +1265,8 @@ The Control view is arranged by the pointer. With a mouse or trackpad (a fine po
 - **The message box** is one line, and grows while it has the focus or holds text. There is no key
   row.
 - **Below the side-by-side width** the Control view's header is one line: the session's displayed
-  title and the Decisions/Control switch. The goal, the state and what the session is doing now are
-  in the Decisions view.
+  title and the Decisions/Control switch. The state and what the session is doing now are in the
+  Decisions view.
 - **The terminal** ends at the bottom of the window.
 
 Without a fine pointer (a phone or tablet), the Control view of a live session fills the visible
@@ -1297,7 +1298,7 @@ viewport, the part of the window the on-screen keyboard does not cover:
   before and with the field keeping the focus, still counts as open (the bar stays away) until the
   focus leaves the field or you have opened and closed the keyboard again.
 
-A session that has ended, or is not controllable, keeps the tab strip and the full header with the
+A session that has ended, or cannot be reached yet, keeps the tab strip and the full header with the
 switch in its Control view on a phone as well, so there is a way back to the Decisions view.
 
 ### Both views side by side
@@ -1337,7 +1338,7 @@ does not depend on where the divider is, and phones, tablets and narrow windows 
   known at another or in another browser. Other open tabs at the same address follow. A browser that
   refuses storage keeps the split until the page is closed.
 
-- **A session that is not controllable, or has ended,** shows its Decisions view alone in the
+- **A session that has ended, or cannot be reached yet,** shows its Decisions view alone in the
   side-by-side width, with no switch and no empty half. Below that width it keeps its Control view
   with the hint.
 - **The address** is not rewritten in the side-by-side layout, and neither is the remembered view:
@@ -1352,8 +1353,7 @@ does not depend on where the divider is, and phones, tablets and narrow windows 
   with the focus outside the terminal. When it follows a session to a new `sid`, the focus stays in
   the terminal only if it was there.
 - **The End session control** stays in the control bar of the Control view, in the right half.
-- **The header** stays full, with the goal, the state and what the session is doing now, in
-  the left half.
+- **The header** stays full, with the state and what the session is doing now, in the left half.
 
 ### Images
 
@@ -1918,7 +1918,7 @@ installed.
 
 The board has no authentication and speaks plain HTTP, with no TLS, pairing or token. That is a
 decision, not an omission. Whoever can reach the board can read every session's board (titles,
-goals, items and answers), answer decisions, tick actions as done, archive sessions, and request
+items and answers), answer decisions, tick actions as done, archive sessions, and request
 deployments through the deploy hub. In a session with typed delivery, an answer or a tick is also
 typed into the session as a message (see [Answers from the page](#answers-from-the-page)), which
 allows no more than the Control view already does; they can also close an open decision. Titles from

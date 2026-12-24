@@ -290,7 +290,7 @@ test("no item has a delivery status or is closed or sent again from the page", (
         assert.deepStrictEqual(listed(session, false), [value]);
         const said = `${kind} ${how} ${typed}`;
         assert.strictEqual(answerDelivery(value, session), null, said);
-        assert.strictEqual(offersClose(value, null, true), false, said);
+        assert.strictEqual(offersClose(value, null), false, said);
       }
     }
   }

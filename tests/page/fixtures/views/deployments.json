@@ -5,7 +5,6 @@
     "views": ["deployments"],
     "declaredViews": ["deployments"],
     "live": true,
-    "unwatched": false,
     "items": [
       {
         "id": "deploy-example-repo-3",
@@ -19,8 +18,7 @@
         "deployState": "requested",
         "note": "Asked for from outside",
         "typed": "failed",
-        "pending": true,
-        "deliveries": 1
+        "pending": true
       },
       {
         "id": "deploy-example-repo-run-7",

@@ -93,10 +93,9 @@ fn started_with_warning(reply: &(u16, Value)) -> (&str, &str) {
     assert_eq!(*status, 200, "{body}");
     assert_eq!(
         body.as_object().map(serde_json::Map::len),
-        Some(3),
+        Some(2),
         "{body}"
     );
-    assert_eq!(body["startingTerminal"], true, "{body}");
     (
         body["name"].as_str().expect("a name"),
         body["warning"].as_str().expect("a warning"),

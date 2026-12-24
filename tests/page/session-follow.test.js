@@ -297,7 +297,7 @@ for (const [name, overrides] of [
   ["no session", { from: null, state: null }],
   ["a session that ended", { from: null, state: "ended" }],
   ["a followed session that has ended", { state: "ended" }],
-  ["a Control view without a terminal", { state: "not controllable" }],
+  ["a Control view without a terminal", { state: "unlinked" }],
   ["a follow from a session that was not on screen", { shown: "C" }],
 ]) {
   test(`${name} takes over neither size, focus nor message`, () => {
@@ -395,6 +395,17 @@ test("the focus goes to the item's row when its control is gone or disabled", ()
   assert.strictEqual(focused(rowElements("A", true)), "it-first");
   const { "it-first": row } = rowElements("A", false);
   assert.strictEqual(focused({ "it-first": row }), "it-first");
+});
+
+test("while a row is replaced, the focus in another item's answer field stays with that field", () => {
+  const item = itemKey("A", "second");
+  const memo = { id: "ans-second", row: "it-second", item };
+  const elements = {
+    ...rowElements("A", false),
+    "ans-second": { item, disabled: false },
+    "it-second": { item, disabled: false },
+  };
+  assert.strictEqual(focused(elements, memo), "ans-second");
 });
 
 test("the focus never goes to an item of the same id in another session", () => {

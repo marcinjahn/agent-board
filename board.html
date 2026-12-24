@@ -1877,7 +1877,6 @@
       phoneOpen: false,
       phoneSelected: "",
       images: null, // the board's {maxBytes, types} for images, if it takes any
-      closesDecisions: false, // whether the server takes the closing of a decision
       intake: new ImageAttach.ImageIntake(prepareImage), // the shown session's, too
       pending: new ImageAttach.PendingImages(), // the shown session's, like the message box's text
       sending: false, // a Send is putting images into the prompt
@@ -1947,7 +1946,6 @@
       start: {
         open: false,
         generation: 0, // counts the openings and closings, so a late reply finds its panel gone
-        timer: 0, // the next look for the started session's link, while one is awaited
       },
       showEnded: false,
       shownTabs: "",
@@ -2709,9 +2707,48 @@
     function requestRender() {
       if (document.hidden || typingInApp() || S.pressed) {
         S.renderDeferred = true;
+        if (!S.pressed) drawTakenBack();
         return;
       }
       render();
+    }
+
+    /* The part or row of `list` with this key, or undefined. */
+    function withKey(list, key) {
+      return list.filter(function (child) {
+        return child.key === key;
+      })[0];
+    }
+
+    /* While the redraw waits, draws anew only the rows whose tick the session has taken back: such
+       a row would go on saying that Claude has seen what it asks for again. The row of an action
+       has no text field, so nothing typed is lost with it, and its focus goes to the new row. */
+    function drawTakenBack() {
+      if (!S.lists || S.lists.sid !== S.sid) return;
+      var part = withKey(S.lists.parts, "queue");
+      if (!part) return;
+      var stale = part.rows.filter(function (row) {
+        return ItemRules.tickTakenBack(row.item, itemAt(row.el));
+      });
+      if (!stale.length) return;
+      var queue = withKey(wantedParts(), "queue");
+      var wanted = queue ? queue.rows : [];
+      keepPlace(function () {
+        var memo = rememberFocus();
+        var update = updateChildren(
+          part.el.querySelector(".list"),
+          part.rows,
+          part.rows.map(function (row) {
+            return (stale.indexOf(row) >= 0 && withKey(wanted, row.key)) || row;
+          }),
+        );
+        part.rows = update.drawn;
+        part.rows.forEach(function (row) {
+          writeCopyLabels(row.item);
+        });
+        restoreFocus(memo);
+        return update.steps;
+      });
     }
 
     /* The timer lets the focus reach the next field, and the click that follows a release its
@@ -2937,9 +2974,9 @@
         h(
           "p",
           { class: "goal" },
-          "Run ",
-          h("code", { text: "/board" }),
-          " in a Claude Code session, or start one with new session. Its queue of things you need to do, decide and merge will appear here.",
+          "Start one with new session, or with ",
+          h("code", { text: "session-board launch" }),
+          " in a terminal. Its queue of things you need to do, decide and merge will appear here.",
         ),
       );
     }
@@ -2966,7 +3003,6 @@
       });
       list.forEach(function (s) {
         var n = waitingCount(s);
-        var flag = deliveryTrouble(s);
         var state = derivedShown(s);
         nav.insertBefore(
           h(
@@ -2988,11 +3024,11 @@
                 })
               : null,
             h("span", { text: displayedTitle(s) }),
-            flag
+            s.unreadable
               ? h("span", {
-                  class: "dot " + flag[0],
-                  title: flag[1],
-                  "aria-label": flag[1],
+                  class: "dot bad",
+                  title: "This board could not be read",
+                  "aria-label": "This board could not be read",
                 })
               : null,
             n > 0
@@ -3112,21 +3148,6 @@
       current.replaceWith(next);
     }
 
-    /* Why the user's input may not have reached the session. */
-    function deliveryTrouble(session) {
-      if (session.unreadable) return ["bad", "This board could not be read"];
-      var unconfirmed = Number(session.unconfirmed) || 0;
-      if (unconfirmed > 0)
-        return ["bad", unconfirmed + " not confirmed by Claude"];
-      return null;
-    }
-
-    var SESSION_STATE = {
-      working: ["accent", "Claude is working"],
-      waiting_for_you: ["warn", "Waiting for you"],
-      done: ["ok", "Finished"],
-    };
-
     var DERIVED_TONE = {
       blocked: "warn",
       waiting: "warn",
@@ -3135,7 +3156,7 @@
       your_turn: "",
     };
 
-    /* What the server derived of the session, or null when the page goes by what the session wrote. */
+    /* What the page shows of the state the server derived of the session, or null without one. */
     function derivedShown(session) {
       return SessionState.shown(session, {
         ended: isEnded(session),
@@ -3175,30 +3196,27 @@
         };
       var derived = derivedShown(session);
       var since = derived ? derived.since : "";
-      var heard = derived ? SessionState.freshAt(session) : session.updatedAt;
-      var working = derived ? derived.kind === "working" : session.state === "working";
+      var working = !!derived && derived.kind === "working";
       return {
         drawn: {
           form: form,
           sid: session.id,
           title: title,
           view: view,
-          goal: str(session.goal),
           state: derived
             ? [stateTone(derived), derived.text]
             : isEnded(session)
               ? ["", "Session ended"]
-              : SESSION_STATE[session.state] || ["", "Idle"],
+              : ["", "Idle"],
           since: !!ago(since),
-          trouble: deliveryTrouble(session),
-          now: derived ? derived.now : str(session.now),
+          now: derived ? derived.now : SessionState.outcome(session),
           /* The Control view shows the message itself. */
           excerpt: derived && S.shown.decisions ? derived.excerpt : "",
         },
         count: count,
         since: since,
         updated: session.updatedAt,
-        stale: !isEnded(session) && working && minutesSince(heard) > STALE_AFTER_MIN,
+        stale: working && minutesSince(SessionState.freshAt(session)) > STALE_AFTER_MIN,
       };
     }
 
@@ -3255,15 +3273,11 @@
       return [
         views,
         title,
-        drawn.goal ? h("p", { class: "goal", text: drawn.goal }) : null,
         h(
           "div",
           { class: "status" },
           h("span", { class: "chip " + drawn.state[0], text: drawn.state[1] }),
           drawn.since ? h("span", { class: "since" }) : null,
-          drawn.trouble
-            ? h("span", { class: "chip " + drawn.trouble[0], text: drawn.trouble[1] })
-            : null,
           drawn.now ? h("span", { class: "now", text: drawn.now }) : null,
           h("span", { class: "ago" }),
         ),
@@ -3302,23 +3316,17 @@
       writeText(badge, count);
     }
 
-    /* not controllable | ended | live */
+    /* unlinked | ended | live */
     function controlState(session) {
       if (S.held && S.held.sid === session.id && S.terminalEnded !== session.id) return "live";
-      if (!session.controllable) return "not controllable";
       var ending = session.ending && session.ending.state;
-      return isEnded(session) || S.terminalEnded === session.id || ending === "ended"
-        ? "ended"
-        : "live";
+      if (isEnded(session) || S.terminalEnded === session.id || ending === "ended") return "ended";
+      return session.controllable ? "live" : "unlinked";
     }
 
     function controlHint(state) {
-      if (state === "not controllable")
-        return [
-          "This session is not controllable. Sessions started with ",
-          h("code", { text: "session-board launch" }),
-          " can be watched and typed into here.",
-        ];
+      if (state === "unlinked")
+        return "This session has not reported its terminal to the board yet, so it cannot be reached here.";
       if (state === "ended") return "This session has ended.";
       return null;
     }
@@ -6167,7 +6175,7 @@
         : ItemRules.answerDelivery(item, currentSession());
       return {
         delivery: delivery,
-        close: ItemRules.offersClose(item, delivery, S.closesDecisions),
+        close: ItemRules.offersClose(item, delivery),
       };
     }
 
@@ -6319,7 +6327,8 @@
               checked: !!u.done,
               disabled: busy,
               onchange: function (e) {
-                save(rowOf(e.currentTarget), { done: e.currentTarget.checked });
+                var box = e.currentTarget;
+                save(rowOf(box), ItemRules.tick(itemAt(box), box.checked));
               },
             }),
             h("span", { class: "title", text: str(item.title) }),
@@ -7171,7 +7180,6 @@
       if (S.startingShown) S.startingShown.session = sessionOf(S.startingShown.session.id);
       S.phase = "ready";
       S.images = board.images || null;
-      S.closesDecisions = board.closesDecisions === true;
       S.moved =
         board.moved && typeof board.moved === "object" && !Array.isArray(board.moved)
           ? board.moved
@@ -7191,7 +7199,7 @@
       S.itemsBy[broken.id] = [];
       return {
         id: broken.id,
-        title: "Unreadable board",
+        displayedTitle: "Unreadable board",
         live: broken.live,
         unreadable: str(broken.error) || "The server could not read it.",
         items: [],
@@ -7510,7 +7518,6 @@
     }
 
     function dismissStartPanel() {
-      clearTimeout(S.start.timer);
       showStartPanel(false);
       $("start-panel").replaceChildren();
     }
@@ -7775,8 +7782,8 @@
       return request;
     }
 
-    /* The fields and the Start button are locked from the submit until the start fails or the
-       session ends unregistered; the Close button stays usable. */
+    /* The fields and the Start button are locked from the submit until the start fails; the Close
+       button stays usable. */
     function setStartBusy(busy) {
       $("start-fields").disabled = busy;
       $("start-submit").disabled = busy;
@@ -7809,11 +7816,7 @@
           var body = reply.body || {};
           var name = str(body.name);
           if (reply.ok && name) {
-            var open =
-              SessionStarting.afterStart(body) === "starting"
-                ? openStartingSession
-                : awaitStartedSession;
-            open(name, request.directory, str(body.warning), generation);
+            openStartingSession(name, request.directory, str(body.warning), generation);
           } else {
             startFailure(
               str(body.error) || "The board server could not start the session (HTTP " + reply.status + ")",
@@ -7846,65 +7849,6 @@
           if (warning) setNote(warning);
           followStarting(null);
         });
-    }
-
-    /* A late link is not a failure (a cage can take tens of seconds to start its agent), so the
-       wait has no time limit; it ends when the session registers, when the session host is gone
-       without a link, or when the panel is closed. */
-    function awaitStartedSession(name, asked, warning, generation) {
-      showStartStatus(
-        warning ? h("p", { class: "note", text: warning }) : null,
-        startHint(name + " started, waiting for the session to register"),
-      );
-      function wait() {
-        S.start.timer = setTimeout(look, 2000);
-      }
-      function look() {
-        getJson("api/start/" + encodeURIComponent(name))
-          .then(function (found) {
-            if (generation !== S.start.generation) return true;
-            var sid = str(found.sid);
-            if (sid) {
-              return openStartedSession(
-                sid,
-                name,
-                asked,
-                str(found.directory),
-                warning,
-                generation,
-              );
-            }
-            if (found.running !== false) return false;
-            showStartStatus(startHint(name + " ended before it registered"));
-            setStartBusy(false);
-            return true;
-          })
-          .catch(function () {
-            return false;
-          })
-          .then(function (done) {
-            if (!done && generation === S.start.generation) wait();
-          });
-      }
-      wait();
-    }
-
-    /* Resolves to whether the wait is over: the board may not list the session yet, and the
-       panel may have been closed while it was asked. */
-    function openStartedSession(sid, name, asked, directory, warning, generation) {
-      function listed() {
-        return S.sessions.some(function (s) {
-          return s.id === sid;
-        });
-      }
-      return (listed() ? Promise.resolve() : refresh().catch(function () {})).then(function () {
-        if (generation !== S.start.generation) return true;
-        if (!listed()) return false;
-        closeStartPanel();
-        openSession(sid, "control");
-        noteStarted(name, asked, directory, warning);
-        return true;
-      });
     }
 
     /* What the user should know about a started session once it has registered. */
@@ -7967,7 +7911,7 @@
           if (S.offline) return;
           S.offline = true;
           setNote(
-            "The board server is not running. Start it with: ~/code-private/claude-code-board/bin/session-board start",
+            "The board server is not running. Start it with: systemctl --user start session-board.service",
           );
         })
         .then(function () {

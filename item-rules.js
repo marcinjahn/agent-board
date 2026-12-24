@@ -274,35 +274,38 @@
     return item.kind === "decision" ? !!str(user.answer) : !!user.done;
   }
 
-  /* How far the server got in handing an answer to the session, where typed delivery has not
-     said. */
-  function waiting(item, session) {
-    var deliveries = Number(str(item.deliveries)) || 0;
+  /* What a click that left an action's box `checked` asks of the server. The box can still show a
+     tick the session has taken back by opening the item again, so of an `item` without a tick every
+     click is a tick. */
+  function tick(item, checked) {
+    return { done: checked || !handedBack(record(item)) };
+  }
+
+  /* Whether the session has taken back the tick that the row of an action still shows: `drawn` is
+     the item the row was built from, `item` the one the board has now. */
+  function tickTakenBack(drawn, item) {
+    var was = record(drawn);
+    var now = record(item);
+    return (
+      was.kind === "action" &&
+      handedBack(was) &&
+      now.kind === "action" &&
+      !isClosed(now) &&
+      !handedBack(now)
+    );
+  }
+
+  /* How far what the user gave on the open item got. Nothing can be typed into an ended session, so
+     there its message is not offered to be sent again; the item offers that once the session is
+     live. */
+  function waiting(item, session, typed) {
     if (!item.pending) return { tone: "", text: "Claude has seen it." };
-    if (!deliveries) return TYPED.sending;
-    if (item.unconfirmed)
-      return {
-        tone: "bad",
-        text:
-          "Claude was told " +
-          deliveries +
-          " times and has not responded. Tell it in its terminal.",
-      };
     if (!session.live)
       return {
         tone: "warn",
         text: "The session has ended. Claude sees this only when it is resumed.",
       };
-    if (item.woken)
-      return { tone: "", text: "Delivered. Waiting for Claude to confirm." };
-    /* A watcher has it and has not ended with it. A session without a watcher is between two
-       for a moment after every report, so this warns only of one that stays without. */
-    if (!session.unwatched)
-      return { tone: "", text: "Claude gets it in a moment." };
-    return {
-      tone: "warn",
-      text: "Claude's watcher took this and stopped before telling Claude. Tell it in its terminal.",
-    };
+    return TYPED[typed || "sending"];
   }
 
   /* What became of the user's answer on the item, or null when there is nothing to say of one:
@@ -328,7 +331,9 @@
 
   function deliveryOf(item, session) {
     var typed = typedState(item);
-    var said = typed ? TYPED[typed] : waiting(item, record(session));
+    var said = isClosed(item)
+      ? TYPED[typed]
+      : waiting(item, record(session), typed);
     return {
       typed: typed,
       tone: said.tone,
@@ -339,15 +344,13 @@
   }
 
   /* Whether the user may close the decision without answering it. `shown` is the answerDelivery()
-     the row shows, or null while it shows the answer controls. An earlier server would take the
-     call for an empty answer, so `closesDecisions` is the board payload's word that it does not. */
-  function offersClose(item, shown, closesDecisions) {
+     the row shows, or null while it shows the answer controls. */
+  function offersClose(item, shown) {
     var it = record(item);
     return (
-      closesDecisions === true &&
       it.kind === "decision" &&
       !isClosed(it) &&
-      (!shown || shown.sendAgain)
+      (!shown || shown.trouble)
     );
   }
 
@@ -362,6 +365,8 @@
     idControl: idControl,
     answerControl: answerControl,
     handedBack: handedBack,
+    tick: tick,
+    tickTakenBack: tickTakenBack,
     blockControls: blockControls,
     agentControl: agentControl,
     isCopied: isCopied,

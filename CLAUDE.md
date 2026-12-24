@@ -271,8 +271,7 @@ package, no `npm install`); CI runs it in the `page` job.
   `moved` decides nothing but where a page looks.
 - `session-starting.js` (global `SessionStarting`) holds the rule for a starting session on screen,
   a session host the board server started through `POST /api/start` to which no live session is
-  linked yet: what the page does after a start (`afterStart()`) and, on each poll, whether it stays
-  on the terminal, asks `GET /api/start/<name>`, follows the session to its `sid`, or reports that
+  linked yet: on each poll, whether the page stays on the terminal, asks `GET /api/start/<name>`, follows the session to its `sid`, or reports that
   it ended or that the board server forgot it (`decide()`). The page loads it before its own script,
   and the server sends it at `/session-starting.js` with `no-store` through `fixed_page`, like
   `session-follow.js`.
@@ -300,9 +299,10 @@ package, no `npm install`); CI runs it in the `page` job.
     `board_server::cleanup` removes there, the directories of session hosts that are gone.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
 - `session-state.js` (global `SessionState`) holds the rule for what the page shows of
-  `derivedState` and `derivedNow`: the state and its text, since when, the "now" line, the
-  `excerpt` while the turn is over, and the time
-  by which the session was last heard of (`freshAt()`). The page loads it before its own script, and
+  `derivedState`, `derivedNow` and `finishedAt`: the state and its text ("Finished" only by
+  `finishedAt`), since when, the "now" line (`derivedNow` while Claude works, else `outcome()`, the
+  `finishedNote` of finished work), the `excerpt` while the turn is over, and the time by which the
+  session was last heard of (`freshAt()`). The page loads it before its own script, and
   the server sends it at `/session-state.js` with `no-store` through `fixed_page`, like
   `session-follow.js`. `derivedNow` can hold a tool call's words and `excerpt` is Claude's, so both
   are inserted as text. No other code reads `session.excerpt`.
@@ -341,7 +341,8 @@ package, no `npm install`); CI runs it in the `page` job.
   pull requests are finished, and the order and numbering of list rows. `answerDelivery()` alone says
   what became of an answer on an item, and `requestDelivery()` of a requested deployment; whatever
   shows that reads it and not the item's delivery
-  fields. A stored item is not taken to
+  fields. `tick()` says what a click on an action's box asks of the server, and `tickTakenBack()`
+  whether its row still shows a tick the session has taken back. A stored item is not taken to
   be well formed. The page loads it before its own script, and the server sends it at
   `/item-rules.js` with `no-store` through `fixed_page`, like `session-follow.js`. Which `commands`
   the server accepts is `board_core::commands`.
@@ -390,7 +391,9 @@ package, no `npm install`); CI runs it in the `page` job.
   the item except those `list-update.js` names as drawing nothing. Its handlers ask `itemAt()` or
   `placeOf()` when they are used, and never act on the item the row was built from, nor on `S.sid` or
   `S.items`: while the user types, or presses a control with the mouse (`SessionFollow.pressed()`),
-  the redraw waits in `requestRender()`, and another session may be selected by then.
+  the redraw waits in `requestRender()`, and another session may be selected by then. While the user
+  types, `drawTakenBack()` alone still replaces rows, by key: those whose tick the session has taken
+  back.
   Drafts, editing and writing are kept by `itemKey()`, the session and the item, and a draft goes
   only once its answer is saved.
   A mirrored item's row is keyed and marked the same way, but it is no item: `itemAt()` finds none

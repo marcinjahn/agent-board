@@ -39,15 +39,10 @@ pub(crate) async fn start(
     Ok(reply_of(&started))
 }
 
-/// The reply to a start that succeeded. `startingTerminal` says that the session's terminal can be
-/// opened by name, which only a remembered start allows.
 fn reply_of(started: &Started) -> Value {
     let mut reply = json!({"name": started.name.as_str()});
     if let Some(warning) = started.warning() {
         reply["warning"] = warning.into();
-    }
-    if started.identity.is_some() {
-        reply["startingTerminal"] = true.into();
     }
     reply
 }
@@ -231,7 +226,6 @@ mod tests {
 
     use super::*;
     use crate::start::command::CageMode;
-    use crate::starting::HostIdentity;
 
     fn started() -> Started {
         Started {
@@ -240,24 +234,6 @@ mod tests {
             fallback: None,
             identity: None,
         }
-    }
-
-    #[test]
-    fn a_start_reply_offers_the_terminal_only_of_a_remembered_start() {
-        let unremembered = started();
-        let remembered = Started {
-            identity: Some(HostIdentity {
-                session_host_pid: 4240,
-                program_pid: 4242,
-            }),
-            ..started()
-        };
-
-        assert_eq!(reply_of(&unremembered), json!({"name": "app"}));
-        assert_eq!(
-            reply_of(&remembered),
-            json!({"name": "app", "startingTerminal": true})
-        );
     }
 
     fn keys(fields: &[(&'static str, Value)]) -> Vec<&'static str> {

@@ -600,10 +600,9 @@ fn a_window_that_opens_on_another_workspace_is_reported_and_left_there() {
     );
     assert_eq!(
         reply.as_object().map(serde_json::Map::len),
-        Some(3),
+        Some(2),
         "{reply}"
     );
-    assert_eq!(reply["startingTerminal"], true, "{reply}");
     assert_requests(
         desktop,
         &starting.terminal_words(),
@@ -678,10 +677,9 @@ fn two_starts_at_once_run_one_after_the_other_while_the_board_answers() {
         assert_eq!(*status, 200, "{reply}");
         assert_eq!(
             reply.as_object().map(serde_json::Map::len),
-            Some(2),
+            Some(1),
             "{reply}"
         );
-        assert_eq!(reply["startingTerminal"], true, "{reply}");
     }
     assert_eq!(first_reply.1["name"], "first-app");
     assert_eq!(second_reply.1["name"], "second-app");
