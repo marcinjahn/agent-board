@@ -1,0 +1,23 @@
+{
+  "initiative": "cross-repo-search-revamp",
+  "prd": "/absolute/initiatives-root/cross-repo-search-revamp/PRD.md",
+  "phases": [
+    {
+      "id": 1,
+      "title": "Publish Search Contract",
+      "dir": "phase-1-search-contract",
+      "repository": "/absolute/repo/path",
+      "blockedBy": [],
+      "upstreamGate": "none",
+      "produces": ["tmp/search-api.openapi.json"],
+      "consumes": [],
+      "deployability": "New endpoint behind flag search_v2, default off. No consumers yet; no existing behaviour changes.",
+      "userStories": [1, 2, 5],
+      "status": "pending",
+      "branch": null,
+      "prUrl": null,
+      "jiraKey": null,
+      "deviations": []
+    }
+  ]
+}

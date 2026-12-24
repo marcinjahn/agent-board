@@ -1,0 +1,75 @@
+{
+  "initiative": "cross-repo-search-revamp",
+  "phaseId": 1,
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Short Title",
+      "file": "01-short-title.md",
+      "repository": "/absolute/repo/path",
+      "type": "implementation",
+      "model": "sonnet",
+      "validation": "deferred",
+      "blockedBy": [],
+      "canRunInParallelWith": [],
+      "commitMessage": "Task 1: Short Title",
+      "status": "pending"
+    },
+    {
+      "id": 2,
+      "title": "Build and Test Phase",
+      "file": "02-build-test-phase.md",
+      "repository": "/absolute/repo/path",
+      "type": "implementation",
+      "model": "sonnet",
+      "validation": "full",
+      "blockedBy": [1],
+      "canRunInParallelWith": [],
+      "commitMessage": "Task 2: Build and Test Phase",
+      "status": "pending"
+    },
+    {
+      "id": 3,
+      "title": "Verify Phase",
+      "file": "03-verify-phase.md",
+      "repository": "/absolute/repo/path",
+      "type": "verification",
+      "model": "opus",
+      "blockedBy": [1, 2],
+      "canRunInParallelWith": [],
+      "commitMessage": "Task 3: Verify Phase",
+      "status": "pending"
+    },
+    {
+      "id": 4,
+      "title": "Push And Watch CI",
+      "file": "04-push-watch-ci.md",
+      "repository": "/absolute/repo/path",
+      "type": "delivery",
+      "blockedBy": [3],
+      "canRunInParallelWith": [],
+      "status": "pending"
+    },
+    {
+      "id": 5,
+      "title": "Install On The Host",
+      "file": "05-install-host.md",
+      "repository": "/absolute/repo/path",
+      "type": "user",
+      "blockedBy": [4],
+      "canRunInParallelWith": [],
+      "status": "pending"
+    },
+    {
+      "id": 6,
+      "title": "Check The Host",
+      "file": "06-check-host.md",
+      "repository": "/absolute/repo/path",
+      "type": "check",
+      "model": "sonnet",
+      "blockedBy": [5],
+      "canRunInParallelWith": [],
+      "status": "pending"
+    }
+  ]
+}
