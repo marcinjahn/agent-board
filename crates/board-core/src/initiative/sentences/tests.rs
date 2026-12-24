@@ -759,8 +759,8 @@ mod unrecorded_step {
 
     const DID_13: &str = "you did Task 13, but the session has not recorded it";
 
-    /// A session with items of Phase 9 that the user handed back: the task, the act and whether
-    /// the item is open.
+    /// A working session with items of Phase 9 that the user handed back: the task, the act and
+    /// whether the item is open.
     fn handed_back(items: &[(&str, UserAct, bool)]) -> SessionFacts {
         let item = |&(task, act, is_open): &(&str, UserAct, bool)| HandedBackItem {
             phase: "9".to_owned(),
@@ -770,6 +770,22 @@ mod unrecorded_step {
         };
         SessionFacts {
             handed_back: items.iter().map(item).collect(),
+            ..working()
+        }
+    }
+
+    /// `state` with the items that `session` has handed back.
+    fn in_state(state: SessionFacts, session: SessionFacts) -> SessionFacts {
+        SessionFacts {
+            handed_back: session.handed_back,
+            ..state
+        }
+    }
+
+    /// A live session of which no state is known.
+    fn stateless() -> SessionFacts {
+        SessionFacts {
+            condition: None,
             ..working()
         }
     }
@@ -805,7 +821,7 @@ mod unrecorded_step {
     }
 
     #[test]
-    fn the_act_gives_the_verb_and_a_closed_item_the_warning() {
+    fn the_act_gives_the_verb_and_a_closed_item_of_a_stopped_session_the_warning() {
         let phases = in_progress(&json!([user_task(13, "pending")]));
         for (act, phase_text, task_text) in [
             (Did, DID_13, "done by you, not recorded"),
@@ -815,8 +831,16 @@ mod unrecorded_step {
                 "answered by you, not recorded",
             ),
         ] {
-            for (is_open, mark) in [(true, "waiting"), (false, "warn")] {
-                let session = handed_back(&[("13", act, is_open)]);
+            for (state, is_open, mark) in [
+                (working(), true, "waiting"),
+                (idle(), true, "waiting"),
+                (ended(), true, "waiting"),
+                (working(), false, "waiting"),
+                (stateless(), false, "waiting"),
+                (idle(), false, "warn"),
+                (ended(), false, "warn"),
+            ] {
+                let session = in_state(state, handed_back(&[("13", act, is_open)]));
                 assert_phase(&phases, &session, phase_text, mark);
                 assert_tasks(&phases, &session, &[says(task_text, mark)]);
             }
@@ -847,12 +871,15 @@ mod unrecorded_step {
         let mut tasks = vec![user_task(13, "pending"), user_task(14, "pending")];
         let phases = in_progress(&json!(tasks));
         let did = "you did Task 13 and 1 more, but the session has not recorded it";
-        for (is_open_13, is_open_14, mark, mark_13, mark_14) in [
-            (true, true, "waiting", "waiting", "waiting"),
-            (true, false, "warn", "waiting", "warn"),
-            (false, true, "warn", "warn", "waiting"),
+        for (state, is_open_13, is_open_14, mark, mark_13, mark_14) in [
+            (idle(), true, true, "waiting", "waiting", "waiting"),
+            (idle(), true, false, "warn", "waiting", "warn"),
+            (idle(), false, true, "warn", "warn", "waiting"),
+            (working(), true, false, "waiting", "waiting", "waiting"),
+            (working(), false, true, "waiting", "waiting", "waiting"),
         ] {
-            let session = handed_back(&[("14", Answered, is_open_14), ("13", Did, is_open_13)]);
+            let items = [("14", Answered, is_open_14), ("13", Did, is_open_13)];
+            let session = in_state(state, handed_back(&items));
             assert_phase(&phases, &session, did, mark);
             assert_tasks(
                 &phases,
@@ -875,12 +902,15 @@ mod unrecorded_step {
     #[test]
     fn of_several_items_of_one_task_the_first_gives_the_verb_and_any_closed_one_the_warning() {
         let phases = in_progress(&json!([user_task(13, "pending")]));
-        for (first, second, mark) in [
-            (true, true, "waiting"),
-            (true, false, "warn"),
-            (false, true, "warn"),
+        for (state, first, second, mark) in [
+            (idle(), true, true, "waiting"),
+            (idle(), true, false, "warn"),
+            (idle(), false, true, "warn"),
+            (working(), true, false, "waiting"),
+            (working(), false, true, "waiting"),
         ] {
-            let session = handed_back(&[("13", Answered, first), ("13", Did, second)]);
+            let items = [("13", Answered, first), ("13", Did, second)];
+            let session = in_state(state, handed_back(&items));
             assert_phase(
                 &phases,
                 &session,
@@ -1067,7 +1097,7 @@ mod unrecorded_step {
         ]));
         assert_tasks(
             &phases,
-            &handed_back(&[("13", Did, false)]),
+            &in_state(idle(), handed_back(&[("13", Did, false)])),
             &[
                 says("done by you, not recorded", "warn"),
                 says("waiting for Task 13", "waiting"),

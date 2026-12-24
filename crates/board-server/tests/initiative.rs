@@ -462,6 +462,7 @@ async fn a_step_the_user_did_is_told_until_the_session_records_it() {
         ]}),
     );
     desk.name("s", &directory).await;
+    let _lifeline = desk.hold_lifeline("s");
     let item = json!({"kind": "action", "title": "Press it", "phase": "2", "task": "2"});
     let written = desk.board.patch("/api/sessions/s/items/press", &item).await;
     assert_eq!(written.status, StatusCode::OK);
@@ -491,11 +492,40 @@ async fn a_step_the_user_did_is_told_until_the_session_records_it() {
     );
     assert_ne!(handed_back["stamp"], asked["stamp"]);
 
-    let closed = desk
-        .board
-        .patch("/api/sessions/s/items/press", &json!({"status": "done"}))
-        .await;
-    assert_eq!(closed.status, StatusCode::OK);
+    // The message with the tick, typed into the session and not yet reported back by it.
+    let reference = desk.board.read_board("s")["items"]["press"]["user"]["seq"].clone();
+    desk.edit_board("s", |board| {
+        board["link"] = json!({
+            "name": "work", "programPid": std::process::id(), "location": "host", "cwd": "/work",
+            "takesDeliveries": true,
+        });
+        board["deliveries"]["press"] =
+            json!({"ref": reference, "confirmed": false, "typed": "sent", "typedAt": 1.0});
+    });
+    let prompted = json!({
+        "name": "work", "event": "UserPromptSubmit", "at": "2025-12-15T11:00:00.000Z",
+        "marks": [format!("[[board:s-{reference}]]")],
+    });
+    report(&desk, &prompted).await;
+    assert_eq!(desk.view("s").await["items"][0]["status"], "done");
+    assert_eq!(
+        desk.board.read_board("s")["session"]["derivedState"]["state"],
+        "working"
+    );
+    let (taken_up, plan) = desk.told("s").await;
+    let says = json!({"text": phase_says, "mark": "waiting"});
+    assert_eq!(taken_up["current"]["says"], says);
+    assert_eq!(plan["phases"][1]["says"], says);
+    assert_eq!(
+        plan["phases"][1]["tasks"][1]["says"],
+        json!({"text": "done by you, not recorded", "mark": "waiting"})
+    );
+
+    report(
+        &desk,
+        &json!({"name": "work", "event": "Stop", "at": "2025-12-15T11:00:01.000Z"}),
+    )
+    .await;
     let (unrecorded, plan) = desk.told("s").await;
     let says = json!({"text": phase_says, "mark": "warn"});
     assert_eq!(unrecorded["current"]["says"], says);
@@ -504,7 +534,13 @@ async fn a_step_the_user_did_is_told_until_the_session_records_it() {
         plan["phases"][1]["tasks"][1]["says"],
         json!({"text": "done by you, not recorded", "mark": "warn"})
     );
-    assert_ne!(unrecorded["stamp"], handed_back["stamp"]);
+    assert_ne!(unrecorded["stamp"], taken_up["stamp"]);
+}
+
+/// The session `s` reports an event.
+async fn report(desk: &Desk, event: &Value) {
+    let reply = desk.board.post("/api/sessions/s/events", event).await;
+    assert_eq!(reply.json()["result"], "taken", "{event}");
 }
 
 #[tokio::test]

@@ -35,6 +35,23 @@ pub struct SessionFacts {
     pub handed_back: Vec<HandedBackItem>,
 }
 
+/// Why a session is not at work.
+#[derive(Debug, Clone, Copy)]
+enum Stop {
+    Ended,
+    Idle,
+}
+
+impl SessionFacts {
+    /// `None` while the session is at work, or may be for all that is known.
+    fn stop(&self) -> Option<Stop> {
+        if !self.live {
+            return Some(Stop::Ended);
+        }
+        matches!(self.condition, Some(Condition::YourTurn(_))).then_some(Stop::Idle)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenItem {
     /// The id of the phase the item names.
@@ -52,7 +69,6 @@ pub struct HandedBackItem {
     /// The id of the task of that phase the item names.
     pub task: String,
     pub act: UserAct,
-    /// Whether the session has yet to close the item.
     pub is_open: bool,
 }
 
@@ -403,13 +419,8 @@ impl<'a> Facts<'a, '_> {
 #[derive(Debug, Clone, Copy)]
 struct UnrecordedStep {
     act: UserAct,
-    /// Whether the session closed an item of the step, and so should have recorded it.
+    /// Whether any item of the step is closed.
     is_closed: bool,
-}
-
-/// The mark of unrecorded steps, of which `is_closed` tells whether an item of any is closed.
-fn mark_of_unrecorded(is_closed: bool) -> Mark {
-    if is_closed { Mark::Warn } else { Mark::Waiting }
 }
 
 /// A phase with what the sentences about it and its tasks are decided from.
@@ -456,10 +467,12 @@ impl Case<'_, '_> {
 
     fn task_says(&self, task: &Task) -> Says {
         if let Some(step) = self.unrecorded_step(task) {
-            return mark_of_unrecorded(step.is_closed).says(match step.act {
-                UserAct::Did => "done by you, not recorded",
-                UserAct::Answered => "answered by you, not recorded",
-            });
+            return self
+                .mark_of_unrecorded(step.is_closed)
+                .says(match step.act {
+                    UserAct::Did => "done by you, not recorded",
+                    UserAct::Answered => "answered by you, not recorded",
+                });
         }
         match task.status() {
             Some(COMPLETED) => Mark::Done.says("done"),
@@ -545,7 +558,7 @@ impl Case<'_, '_> {
             .filter_map(|task| Some((task, self.unrecorded_step(task)?)))
             .collect();
         let ((task, first), others) = steps.split_first()?;
-        let mark = mark_of_unrecorded(steps.iter().any(|(_, step)| step.is_closed));
+        let mark = self.mark_of_unrecorded(steps.iter().any(|(_, step)| step.is_closed));
         let verb = match first.act {
             UserAct::Did => "did",
             UserAct::Answered => "answered",
@@ -672,6 +685,16 @@ impl Case<'_, '_> {
         })
     }
 
+    /// The mark of unrecorded steps, of which `is_closed` tells whether an item of any is closed.
+    /// A session at work may yet record them.
+    fn mark_of_unrecorded(&self, is_closed: bool) -> Mark {
+        if is_closed && self.facts.session.stop().is_some() {
+            Mark::Warn
+        } else {
+            Mark::Waiting
+        }
+    }
+
     fn is_ready(&self, task: &Task) -> bool {
         matches!(task.status(), Some(PENDING | IN_PROGRESS))
             && self.waits_for.is_empty()
@@ -691,13 +714,10 @@ impl Case<'_, '_> {
     }
 
     fn words_about_session(&self) -> &'static str {
-        match self.facts.session {
-            SessionFacts { live: false, .. } => ", its session has ended",
-            SessionFacts {
-                condition: Some(Condition::YourTurn(_)),
-                ..
-            } => ", its session is idle",
-            _ => "",
+        match self.facts.session.stop() {
+            Some(Stop::Ended) => ", its session has ended",
+            Some(Stop::Idle) => ", its session is idle",
+            None => "",
         }
     }
 }
