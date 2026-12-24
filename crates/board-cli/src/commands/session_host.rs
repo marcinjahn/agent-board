@@ -29,7 +29,9 @@ use board_session_host::socket_dir::{
 };
 use futures_util::future::join_all;
 
+use crate::checkout::Checkout;
 use crate::commands::{Failure, refuse_in_cage};
+use program::NoHookSet;
 
 /// The exit status of a shell for a program that is not found.
 const NOT_FOUND_EXIT: u8 = 127;
@@ -52,13 +54,14 @@ const COLUMN_GAP: &str = "  ";
 /// # Errors
 ///
 /// Fails inside a cage, without a runtime directory, for a name that is not valid, when the
-/// directory cannot be entered, and when the session cannot be hosted.
+/// directory cannot be entered, when the program cannot be given the hook set, and when the session
+/// cannot be hosted.
 pub fn run_launch(
     name: Option<&str>,
     cwd: Option<&Path>,
     record: Option<PathBuf>,
     location: SessionLocation,
-    args: Vec<OsString>,
+    args: &[OsString],
 ) -> Result<ExitCode, Failure> {
     refuse_in_cage(
         "launch",
@@ -95,10 +98,17 @@ enum LaunchFailure {
         directory: PathBuf,
         source: io::Error,
     },
-    #[error("cannot find the session-board executable: {0}")]
+    #[error("cannot find the session-board executable: {0}; build it again with scripts/build")]
     Executable(io::Error),
+    #[error(
+        "the session-board executable {} is gone; build it again with scripts/build",
+        path.display()
+    )]
+    ExecutableGone { path: PathBuf },
     #[error("cannot read the current directory: {0}")]
     CurrentDirectory(io::Error),
+    #[error(transparent)]
+    HookSet(#[from] NoHookSet),
     #[error(transparent)]
     Host(#[from] host::LaunchError),
 }
@@ -117,7 +127,7 @@ fn host_session(
     cwd: Option<&Path>,
     record: Option<PathBuf>,
     location: SessionLocation,
-    args: Vec<OsString>,
+    args: &[OsString],
 ) -> Result<u8, LaunchFailure> {
     // A relative recording directory is relative to where the launcher was run.
     let record = record
@@ -132,14 +142,15 @@ fn host_session(
             source,
         })?;
     }
-    let trampoline = env::current_exe().map_err(LaunchFailure::Executable)?;
+    let trampoline = own_executable()?;
     let directory = env::current_dir().map_err(LaunchFailure::CurrentDirectory)?;
     let naming = match name {
         Some(name) => SessionNaming::Given(name),
         None => SessionNaming::from_directory(&directory),
     };
 
-    let prepare = program::prepare(location, args, &directory, socket_dir);
+    let session_board = Checkout::of_binary(&trampoline).session_board();
+    let prepare = program::prepare(location, args, &directory, socket_dir, session_board)?;
 
     Ok(host::launch(LaunchOptions {
         naming,
@@ -152,6 +163,17 @@ fn host_session(
         directory,
         session_host_pids: procfs::self_and_ancestors(std::process::id(), procfs::parent),
     })?)
+}
+
+/// The path of the running binary, by which the session host and the session's hooks run it again.
+fn own_executable() -> Result<PathBuf, LaunchFailure> {
+    let path = env::current_exe().map_err(LaunchFailure::Executable)?;
+    // The kernel still gives a path for a binary that was removed or replaced since it was started.
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(LaunchFailure::ExecutableGone { path })
+    }
 }
 
 /// Prints the running controllable sessions, or says that there are none.

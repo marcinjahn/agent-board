@@ -206,7 +206,6 @@
     name: "deployments",
     label: "Deploy hub",
     itemKind: ITEM_KIND,
-    takesRequests: true,
     folds: "session-board.deployments-folds",
     summary: summary,
     model: model,

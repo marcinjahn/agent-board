@@ -4,6 +4,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use board_session_host::protocol::SessionLocation;
@@ -53,8 +54,7 @@ impl UserArguments {
     ///
     /// # Errors
     ///
-    /// Returns [`UnusableSettings`] when the user's value cannot take the hook set, so `args` have
-    /// to be passed on as they are.
+    /// Returns [`UnusableSettings`] when the user's value cannot take the hook set.
     pub fn read(
         location: SessionLocation,
         args: &[OsString],
@@ -123,10 +123,11 @@ fn take_settings(args: &[OsString]) -> Result<(Option<&OsStr>, Vec<&OsString>), 
             let next = options.next().ok_or(UnusableSettings::NoValue)?;
             value = Some(next.as_os_str());
         } else if let Some(attached) = arg
-            .to_str()
-            .and_then(|arg| arg.strip_prefix(OPTION)?.strip_prefix('='))
+            .as_bytes()
+            .strip_prefix(OPTION.as_bytes())
+            .and_then(|rest| rest.strip_prefix(b"="))
         {
-            value = Some(OsStr::new(attached));
+            value = Some(OsStr::from_bytes(attached));
         } else {
             others.push(arg);
         }
@@ -199,7 +200,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::hook_set::{HookCommand, HookPlace, HookSetting};
+    use crate::hook_set::{HookCommand, HookPlace, hooked_events};
     use crate::pr_commands::PrCommands;
 
     const LOCATIONS: [SessionLocation; 2] = [SessionLocation::Host, SessionLocation::Cage];
@@ -210,7 +211,7 @@ mod tests {
             &"work-1".parse().unwrap(),
             HookPlace::Host,
         );
-        HookSet::new(HookSetting::Whole, &command, &PrCommands::default()).unwrap()
+        HookSet::new(&command, &PrCommands::default())
     }
 
     fn with_hook_set(
@@ -219,7 +220,7 @@ mod tests {
         directory: &Path,
         hooks: &HookSet,
     ) -> Result<Vec<OsString>, UnusableSettings> {
-        UserArguments::read(location, args, directory, HookSetting::Whole.events())
+        UserArguments::read(location, args, directory, hooked_events())
             .map(|arguments| arguments.with_hook_set(hooks))
     }
 
@@ -438,7 +439,7 @@ mod tests {
 
     #[test]
     fn an_argument_that_is_not_utf_8_is_passed_on_untouched() {
-        let odd = OsString::from_vec(b"--settings=\xff".to_vec());
+        let odd = OsString::from_vec(b"--name=\xff".to_vec());
 
         for location in LOCATIONS {
             let mut args = args_for(location, &[]);
@@ -461,6 +462,20 @@ mod tests {
 
                 assert!(matches!(refused, Err(UnusableSettings::NoValue)));
             }
+        }
+    }
+
+    #[test]
+    fn a_value_that_is_not_utf_8_is_read_as_the_file_it_names() {
+        let odd = OsString::from_vec(b"--settings=\xff".to_vec());
+
+        for location in LOCATIONS {
+            let mut args = args_for(location, &[]);
+            args.push(odd.clone());
+
+            let refused = with_hook_set(location, &args, Path::new("/nonexistent"), &hooks());
+
+            assert!(matches!(refused, Err(UnusableSettings::Unreadable(_))));
         }
     }
 

@@ -17,17 +17,6 @@ use crate::common::Board;
 pub const LAUNCH_SIZE: Size = Size { cols: 80, rows: 24 };
 /// The stand-in program that does what a test asks, after the session is reported to the board.
 const BEHAVIOUR: &str = "stand-in-program";
-/// What `claude` does in a session without the hook set: it reports the session with `register`,
-/// given the session id and the binary to report with, and then becomes the program of the test
-/// with the rest of its arguments.
-const REGISTERING_CLAUDE: &str = "#!/bin/sh\n\
-    sid=$1\n\
-    binary=$2\n\
-    shift 2\n\
-    printf '{\"session_id\": \"%s\", \"cwd\": \"%s\"}' \"$sid\" \"$(pwd -P)\" |\n\
-      \"$binary\" register >/dev/null 2>&1\n\
-    exec stand-in-program \"$@\"\n";
-
 /// What a launched program does: it starts the session whose id is its first argument with
 /// `start`, one of the functions of [`START_SESSION`], and then becomes the program of the test
 /// with the rest of its arguments.
@@ -148,35 +137,8 @@ impl LinkedWorld {
         self.sandbox.stand_in(stand_in, &starting_program(start));
         let sid = self.next_sid();
         let program_args = [&[sid.as_str()], args].concat();
-        self.launch_linked(location, name, program, sid.clone(), &program_args)
-    }
-
-    /// Like [`launch`](Self::launch), in a world whose setting turns the hook set off: the session
-    /// is reported with `register`.
-    pub fn launch_without_hook_set(
-        &self,
-        name: &str,
-        program: &str,
-        args: &[&str],
-    ) -> LinkedSession {
-        self.sandbox.stand_in_as_given("claude", REGISTERING_CLAUDE);
-        let sid = self.next_sid();
-        let binary = self.board.entry();
-        let program_args = [&[sid.as_str(), path_arg(&binary)], args].concat();
-        self.launch_linked(Location::Host, name, program, sid.clone(), &program_args)
-    }
-
-    /// Launches the session `name`, whose stand-in reports it as `sid` and becomes `program`.
-    fn launch_linked(
-        &self,
-        location: Location,
-        name: &str,
-        program: &str,
-        sid: String,
-        program_args: &[&str],
-    ) -> LinkedSession {
         self.sandbox.stand_in(BEHAVIOUR, program);
-        let (terminal, launcher) = self.start(name, location, self.board.home(), program_args);
+        let (terminal, launcher) = self.start(name, location, self.board.home(), &program_args);
         wait_until(
             || self.is_controllable_and_live(&sid),
             PATIENCE,

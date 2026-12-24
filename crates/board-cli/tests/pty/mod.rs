@@ -331,6 +331,21 @@ pub fn path_arg(path: &Path) -> &str {
     path.to_str().expect("a UTF-8 path")
 }
 
+/// A script that runs `binary` from a link, `<binary>.run`, that is removed before it starts, which
+/// is how a binary runs that was removed or replaced in the meantime.
+pub fn unlinked_run_of(binary: &Path) -> String {
+    format!(
+        "#!/bin/sh\n\
+         link='{}.run'\n\
+         /bin/ln '{}' \"$link\" || exit\n\
+         exec 3<\"$link\"\n\
+         /bin/rm \"$link\"\n\
+         exec /proc/self/fd/3 \"$@\"\n",
+        binary.display(),
+        binary.display()
+    )
+}
+
 /// Waits until the file at `path` holds a line equal to `line`.
 pub fn wait_for_line(path: &Path, line: &str) {
     let deadline = Instant::now() + PATIENCE;
@@ -438,13 +453,8 @@ impl Sandbox {
         sandbox
     }
 
-    /// Sets `SESSION_BOARD_HOOK_SET` in the board's environment file, which every launch in the
-    /// sandbox reads. A new sandbox has no such file, so its sessions are given the whole hook set.
-    pub fn choose_hook_set(&self, value: &str) {
-        self.write_env_file(&format!("SESSION_BOARD_HOOK_SET={value}\n"));
-    }
-
-    /// Replaces the board's environment file.
+    /// Replaces the board's environment file, which every launch in the sandbox reads. A new
+    /// sandbox has none.
     pub fn write_env_file(&self, content: &str) {
         let path = self.env_file();
         fs::create_dir_all(path.parent().expect("its directory")).expect("a config directory");

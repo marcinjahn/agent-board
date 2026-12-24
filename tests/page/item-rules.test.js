@@ -27,7 +27,6 @@ const {
   requestDelivery,
   handedBack,
   offersClose,
-  isNotWatching,
 } = ItemRules;
 
 const SENTENCE =
@@ -506,7 +505,6 @@ test("the list helpers order, date and number items", () => {
 const WATCHED = { live: true, unwatched: false };
 const UNWATCHED = { live: true, unwatched: true };
 const ENDED = { live: false, unwatched: true };
-const TYPING = { live: true, unwatched: true, typedDelivery: true };
 
 function answered(overrides) {
   return {
@@ -549,7 +547,7 @@ test("with a typed delivery its state alone decides what is said", () => {
   ];
   for (const [typed, tone, text] of TYPED_STATES) {
     for (const item of [answered, ticked]) {
-      for (const session of [TYPING, ENDED, WATCHED, UNWATCHED]) {
+      for (const session of [ENDED, WATCHED, UNWATCHED]) {
         for (const overrides of rest) {
           assert.deepStrictEqual(
             answerDelivery(item({ typed, ...overrides }), session),
@@ -561,9 +559,9 @@ test("with a typed delivery its state alone decides what is said", () => {
   }
 });
 
-test("with typed delivery an answer no watcher was given reads as sending", () => {
+test("an answer no watcher was given reads as sending", () => {
   for (const item of [answered, ticked]) {
-    for (const session of [TYPING, { ...TYPING, live: false }]) {
+    for (const session of [WATCHED, UNWATCHED, ENDED]) {
       for (const deliveries of [0, undefined]) {
         assert.deepStrictEqual(
           answerDelivery(item({ deliveries }), session),
@@ -572,17 +570,9 @@ test("with typed delivery an answer no watcher was given reads as sending", () =
       }
     }
   }
-  assert.strictEqual(
-    answerDelivery(answered({ deliveries: 1 }), TYPING).text,
-    "Claude's watcher took this and stopped before telling Claude. Tell it in its terminal.",
-  );
-  assert.strictEqual(
-    answerDelivery(answered({ pending: false }), TYPING).text,
-    "Claude has seen it.",
-  );
 });
 
-test("without typed delivery the texts follow how far a watcher got", () => {
+test("without a typed state the texts follow how far a watcher got", () => {
   for (const [overrides, session, tone, text] of [
     [{ pending: false }, ENDED, "", "Claude has seen it."],
     [{ pending: undefined }, WATCHED, "", "Claude has seen it."],
@@ -604,19 +594,12 @@ test("without typed delivery the texts follow how far a watcher got", () => {
       "",
       "Delivered. Waiting for Claude to confirm.",
     ],
-    [{}, WATCHED, "", "Claude gets it in a moment."],
     [{ deliveries: 1 }, WATCHED, "", "Claude gets it in a moment."],
     [
       { deliveries: 1 },
       UNWATCHED,
       "warn",
       "Claude's watcher took this and stopped before telling Claude. Tell it in its terminal.",
-    ],
-    [
-      {},
-      UNWATCHED,
-      "warn",
-      "Claude is working but not watching the board. It sees this when it next checks.",
     ],
   ]) {
     for (const item of [answered, ticked]) {
@@ -630,14 +613,14 @@ test("without typed delivery the texts follow how far a watcher got", () => {
 
 test("an unknown typed state reads as none", () => {
   for (const typed of ["queued", "", null, 1, {}, "toString", "__proto__"]) {
-    for (const session of [TYPING, UNWATCHED]) {
+    for (const session of [WATCHED, UNWATCHED]) {
       assert.deepStrictEqual(
         answerDelivery(answered({ typed }), session),
         answerDelivery(answered(), session),
       );
     }
     assert.strictEqual(
-      answerDelivery(answered({ status: "done", typed }), TYPING),
+      answerDelivery(answered({ status: "done", typed }), WATCHED),
       null,
     );
   }
@@ -653,7 +636,7 @@ test("of a closed item only an arrived typed delivery is said", () => {
       );
       for (const typed of ["sending", "failed", "unconfirmed", undefined]) {
         assert.strictEqual(
-          answerDelivery(item({ ...closed, typed }), TYPING),
+          answerDelivery(item({ ...closed, typed }), WATCHED),
           null,
         );
       }
@@ -671,7 +654,7 @@ test("there is nothing to say without an answer", () => {
     null,
     "item",
   ]) {
-    assert.strictEqual(answerDelivery(item, TYPING), null);
+    assert.strictEqual(answerDelivery(item, WATCHED), null);
   }
 });
 
@@ -679,12 +662,12 @@ test("an item opened again asks anew once the answer it was closed with is gone"
   for (const item of [answered, ticked]) {
     const closed = { status: "done", pending: undefined, typed: "delivered" };
     assert.strictEqual(
-      answerDelivery(item(closed), TYPING).text,
+      answerDelivery(item(closed), WATCHED).text,
       "Delivered.",
     );
     const reopened = item({ user: undefined, pending: undefined, note: "no" });
     assert.strictEqual(handedBack(reopened), false);
-    assert.strictEqual(answerDelivery(reopened, TYPING), null);
+    assert.strictEqual(answerDelivery(reopened, WATCHED), null);
   }
 });
 
@@ -713,7 +696,7 @@ test("an answered decision is closed only while its answer did not arrive", () =
     [undefined, false],
   ]) {
     const item = answered({ typed });
-    const shown = answerDelivery(item, TYPING);
+    const shown = answerDelivery(item, WATCHED);
     assert.strictEqual(offersClose(item, shown, true), offered, typed);
     assert.strictEqual(offersClose(item, null, true), true, typed);
   }
@@ -734,16 +717,16 @@ function requested(overrides) {
 test("a request says what an answer says of its delivery", () => {
   for (const [typed, tone, text] of TYPED_STATES) {
     assert.deepStrictEqual(
-      requestDelivery(requested({ typed }), TYPING),
+      requestDelivery(requested({ typed }), WATCHED),
       said(typed, tone, text),
     );
   }
   assert.deepStrictEqual(
-    requestDelivery(requested(), TYPING),
+    requestDelivery(requested(), WATCHED),
     said(null, "", "Sending."),
   );
   assert.deepStrictEqual(
-    requestDelivery(requested(), WATCHED),
+    requestDelivery(requested({ deliveries: 1 }), WATCHED),
     said(null, "", "Claude gets it in a moment."),
   );
 });
@@ -756,16 +739,8 @@ test("there is no request to speak of once the row has moved on", () => {
     requested({ kind: "action" }),
     null,
   ]) {
-    assert.strictEqual(requestDelivery(item, TYPING), null);
+    assert.strictEqual(requestDelivery(item, WATCHED), null);
   }
-});
-
-test("a session with typed delivery is never one that does not watch", () => {
-  assert.strictEqual(isNotWatching(UNWATCHED), true);
-  assert.strictEqual(isNotWatching(TYPING), false);
-  assert.strictEqual(isNotWatching(WATCHED), false);
-  assert.strictEqual(isNotWatching(ENDED), false);
-  assert.strictEqual(isNotWatching(undefined), false);
 });
 
 test("nothing a stored board can hold makes the delivery rules throw", () => {

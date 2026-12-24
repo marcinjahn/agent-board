@@ -279,7 +279,7 @@
   function waiting(item, session) {
     var deliveries = Number(str(item.deliveries)) || 0;
     if (!item.pending) return { tone: "", text: "Claude has seen it." };
-    if (session.typedDelivery === true && !deliveries) return TYPED.sending;
+    if (!deliveries) return TYPED.sending;
     if (item.unconfirmed)
       return {
         tone: "bad",
@@ -295,19 +295,13 @@
       };
     if (item.woken)
       return { tone: "", text: "Delivered. Waiting for Claude to confirm." };
-    /* Not yet with Claude: no watcher has it, or one has it and has not ended with it. A
-       session without a watcher is between two for a moment after every report, so this
-       warns only when the tab says "Not watching the board" too. */
+    /* A watcher has it and has not ended with it. A session without a watcher is between two
+       for a moment after every report, so this warns only of one that stays without. */
     if (!session.unwatched)
       return { tone: "", text: "Claude gets it in a moment." };
-    if (deliveries > 0)
-      return {
-        tone: "warn",
-        text: "Claude's watcher took this and stopped before telling Claude. Tell it in its terminal.",
-      };
     return {
       tone: "warn",
-      text: "Claude is working but not watching the board. It sees this when it next checks.",
+      text: "Claude's watcher took this and stopped before telling Claude. Tell it in its terminal.",
     };
   }
 
@@ -357,18 +351,10 @@
     );
   }
 
-  /* Whether the session is one that does not watch its board. With typed delivery no answer waits
-     for a watcher. */
-  function isNotWatching(session) {
-    var s = record(session);
-    return !!s.live && !!s.unwatched && s.typedDelivery !== true;
-  }
-
   return {
     answerDelivery: answerDelivery,
     requestDelivery: requestDelivery,
     offersClose: offersClose,
-    isNotWatching: isNotWatching,
     commandBlocks: commandBlocks,
     shownBlocks: shownBlocks,
     options: options,

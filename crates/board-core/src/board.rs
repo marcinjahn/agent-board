@@ -38,7 +38,7 @@ pub const UNNUMBERED: i64 = 0;
 pub const MAX_DELIVERIES: i64 = 3;
 
 /// Fields the server derives or that belong to the page, so a session may not write them.
-pub const SESSION_DERIVED: [&str; 25] = [
+pub const SESSION_DERIVED: [&str; 24] = [
     "id",
     "items",
     "needsYou",
@@ -51,7 +51,6 @@ pub const SESSION_DERIVED: [&str; 25] = [
     "controllable",
     "location",
     "cwd",
-    "typedDelivery",
     "ending",
     "displayedTitle",
     "derivedState",
@@ -1015,9 +1014,6 @@ impl Board {
         if let Some(link) = link {
             view.insert("location".to_owned(), link.location.into());
             view.insert("cwd".to_owned(), link.cwd.into());
-            if link.takes_deliveries {
-                view.insert("typedDelivery".to_owned(), true.into());
-            }
         }
         view.insert(
             "items".to_owned(),
@@ -1966,20 +1962,12 @@ mod tests {
             serde_json::to_string(&board.get("link")).expect("serializes"),
             r#"{"name":"api","programPid":48211,"location":"cage","cwd":"/home/user/code/api","takesDeliveries":true}"#
         );
-        let view = board
-            .view("sid", idle(), 2000.0, REDELIVER_AFTER)
-            .expect("well-formed items");
-        assert_eq!(view["typedDelivery"], true);
 
         for other in [json!("true"), json!(1), json!(null), json!(false)] {
             let mut stored = board.clone();
             let link = stored.0.get_mut("link").expect("linked");
             link["takesDeliveries"] = other.clone();
             assert_eq!(stored.link(), Some(api_link()), "{other}");
-            let view = stored
-                .view("sid", idle(), 2000.0, REDELIVER_AFTER)
-                .expect("well-formed items");
-            assert!(!view.contains_key("typedDelivery"), "{other}");
         }
     }
 

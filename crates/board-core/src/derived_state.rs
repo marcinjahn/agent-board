@@ -531,8 +531,8 @@ impl Dialog {
 
     /// Whether an event of the dialog's own thread closes it.
     fn is_closed_by_own(&self, kind: HookEvent, thread: &Thread, event: &SessionEvent) -> bool {
-        // Not every hook set reports batches, and without them nothing else tells of a call that
-        // was refused or failed, so the end of the turn closes its dialog too.
+        // Only a batch tells of a call that was refused or failed, and its report can be lost, so
+        // the end of the turn closes the dialog too.
         thread.ends_turn_with(kind)
             || (kind == HookEvent::PostToolBatch
                 && self

@@ -196,14 +196,6 @@ impl<'a> Started<'a> {
     }
 }
 
-/// What a user-settings entry runs for the board instruction.
-fn instruction(world: &LinkedWorld) -> String {
-    format!(
-        "'{}' instruction 2>/dev/null || true",
-        path_arg(&world.board.entry())
-    )
-}
-
 #[test]
 fn a_launched_session_runs_the_calls_of_the_note_as_they_are_written() {
     for location in PLACES {
@@ -261,51 +253,6 @@ fn a_session_that_starts_again_finds_the_same_commands() {
     let path = once.stdout.split(' ').next().expect("the PATH");
     let last = path.rsplit(':').next().expect("a directory");
     assert_eq!(Some(Path::new(last)), world.board.entry().parent());
-}
-
-#[test]
-fn a_session_with_the_start_note_is_not_given_the_board_instruction_besides() {
-    for location in PLACES {
-        let world = hooked_world();
-        let started = Started::launch(&world, location, &[]);
-        let instruction = instruction(&world);
-
-        let notes: Vec<Output> = started
-            .start_hooks()
-            .into_iter()
-            .chain([started.start_hook(&instruction)])
-            .filter(|output| !output.stdout.is_empty())
-            .collect();
-
-        assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(context(&notes[0]).contains("`session-board` is on your PATH"));
-        // Only the capability's name keeps the instruction silent here.
-        let without_the_name = started.start_hook(&format!(
-            "export CLAUDE_SESSION_BOARD_CAPABILITIES=events,typing; {instruction}"
-        ));
-        assert!(context(&without_the_name).contains(&started.session.sid));
-    }
-}
-
-#[test]
-fn a_session_without_a_hook_set_is_given_the_board_instruction() {
-    for location in PLACES {
-        let world = hooked_world();
-        world.sandbox.choose_hook_set("none");
-        let started = Started::launch(&world, location, &[]);
-
-        assert_eq!(started.start_hooks(), []);
-        let text = context(&started.start_hook(&instruction(&world)));
-
-        let opening = format!(
-            "This session's id is `{}`; the board helper is `{}`",
-            started.session.sid,
-            path_arg(&world.board.entry())
-        );
-        assert!(text.contains(&opening), "{text}");
-        assert!(text.contains("create its tab"), "{text}");
-        assert!(!started.file.exists());
-    }
 }
 
 #[test]

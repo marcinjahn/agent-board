@@ -6,7 +6,6 @@
     "declaredViews": ["deployments"],
     "live": true,
     "unwatched": false,
-    "typedDelivery": true,
     "items": [
       {
         "id": "deploy-example-repo-3",

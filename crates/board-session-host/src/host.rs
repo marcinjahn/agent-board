@@ -28,7 +28,7 @@ use tokio::sync::mpsc;
 
 use crate::error_file;
 use crate::protocol::SessionLocation;
-use crate::pty::{CAPABILITIES_VARIABLE, Pty};
+use crate::pty::Pty;
 use crate::recording::{Recorder, RecordingError};
 use crate::socket_dir::{SessionName, SessionNaming, SocketDirectory};
 use crate::terminal::{self, RawMode, TerminalLink};
@@ -46,8 +46,6 @@ const QUEUED_REQUESTS: usize = 64;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProgramSetup {
     pub args: Vec<OsString>,
-    /// Given to the program in [`CAPABILITIES_VARIABLE`].
-    pub capabilities: Vec<String>,
     /// Whether the session takes the board server's [`Deliver`](crate::protocol::Message::Deliver)
     /// messages.
     pub takes_deliveries: bool,
@@ -148,13 +146,7 @@ async fn run(
         .transpose()?;
     let pty = Pty::open_with_settings(size, &settings).map_err(LaunchError::Start)?;
     let setup = (options.prepare)(&name);
-    let mut command = pty.program_command(&options.trampoline, &options.program, &setup.args);
-    if setup.capabilities.is_empty() {
-        // A launcher run from inside another session has that session's.
-        command.env_remove(CAPABILITIES_VARIABLE);
-    } else {
-        command.env(CAPABILITIES_VARIABLE, setup.capabilities.join(","));
-    }
+    let command = pty.program_command(&options.trampoline, &options.program, &setup.args);
     let master = Arc::new(Master::new(pty.into_master()).map_err(LaunchError::Start)?);
     let signals = Signals::install().map_err(LaunchError::Internal)?;
     let guard = Guard::start(&options.trampoline, stdout)

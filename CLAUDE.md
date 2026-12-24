@@ -7,7 +7,7 @@ A session started with `session-board launch` is told how to use the board by on
 
 ## The start note
 
-A session with a hook set gets the start note from the `start-note` entry of that set
+A launched session gets the start note from the `start-note` entry of the hook set
 (`hook_set.rs`). Claude Code waits for it, with a timeout, as for the `event` entries of a session's
 start and end, and unlike theirs its standard output is kept. The note's text is the `NOTE` constant
 of `commands/start_note.rs`, and nowhere else; `SKILL.md` need not agree with it. The hook also
@@ -16,25 +16,21 @@ appends to the file Claude Code names in `CLAUDE_ENV_FILE` (`bash_environment.rs
 a cage. Other hooks write that file too, so it is only ever appended to. `session_start.rs` holds
 what the two hooks share.
 
-The hook set adds the capability name `start-note`, which only `commands/instruction.rs` reads, to
-stay silent. The watcher, the `instruction` entry and that name go together when they go.
-
 ## The older instruction
 
-`session-board instruction`, which the install step registers as a SessionStart hook, speaks to a
-launched session that has no start note. The session host's trampoline gives the program its own
-process id as `CLAUDE_SESSION_BOARD_PROGRAM_PID` (`board_session_host::pty`), and the hook compares
-it with the session's process id on the host as `register` finds it
+`session-board instruction`, which the install step registers as a SessionStart hook, speaks to
+every launched session, besides the start note. The session host's trampoline gives the program its
+own process id as `CLAUDE_SESSION_BOARD_PROGRAM_PID` (`board_session_host::pty`), and the hook
+compares it with the session's process id on the host as `register` finds it
 (`liveness::session_pid_on_host`), which also leaves out nested runs. The `CLAUDE_` prefix is what
-lets agent-cage pass it into a cage, so do not rename it to another prefix. The instruction's text is
-composed in that subcommand's Rust module, and nowhere else, from string constants according to the
-session's capability names (see "Session events"), and `SKILL.md` must agree with it. Its tests use
-the test harness's temporary home, state and port, and run the command detached
-(`Board::sb_detached_under`, below stand-in `claude` processes), since it looks at the processes
-above it. Headless runs (`claude -p`) are skipped by both hooks by the undocumented
-`CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or renames it, a headless run that is
-a launcher's own program gets the text until the check in `session_start.rs` is updated; nothing
-breaks.
+lets agent-cage pass it into a cage, so do not rename it to another prefix. The instruction's text
+is composed in that subcommand's Rust module, and nowhere else, from string constants, and
+`SKILL.md` must agree with it. Its tests use the test harness's temporary home, state and port, and
+run the command detached (`Board::sb_detached_under`, below stand-in `claude` processes), since it
+looks at the processes above it. Headless runs (`claude -p`) are skipped by both hooks by the
+undocumented `CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or renames it, a
+headless run that is a launcher's own program gets the text until the check in `session_start.rs` is
+updated; nothing breaks.
 
 ## The current session
 
@@ -48,7 +44,9 @@ walk of processes. The older form, with the session's id first, is one function 
 ## Session events
 
 A launched session reports what it is doing through the hook set, hooks the launcher gives it in the
-program's one `--settings`.
+program's one `--settings`. There is one hook set and no setting for it: a launch that cannot give it
+fails before the session host starts anything (`LaunchFailure` in `commands/session_host.rs`), with
+a sentence that names the reason and what to change.
 
 - `board-core`: `session_event.rs` is the event as posted, which only ever gains fields, with the
   limits of its texts (`Line`, `Passage`); `dialog.rs` the questions and answers of a question
@@ -58,19 +56,19 @@ program's one `--settings`.
   server makes from events, `delivery_mark.rs` the mark a submitted prompt is searched for, and
   `typed_delivery.rs` the rules of typing the user's input into the session as a message, all without
   I/O.
-- `board-cli`: `hook_set.rs` (the entries and the setting `SESSION_BOARD_HOOK_SET`; its
-  `PostToolBatch` entry is there because no other event reports a plan refused with feedback or a
-  subagent's denied prompt), `claude_settings.rs` (merging with the user's `--settings`),
-  `env_file.rs` (the board's environment file), `pr_commands.rs` (the setting
-  `SESSION_BOARD_PR_COMMANDS`), `commands/session_host/program.rs` (what `launch` gives the
-  program), `hook_event.rs` (reducing a hook's input; a refusal in a batch is known by the start of
-  Claude Code's own text, and one worded otherwise ends its item as `Closed`),
-  `pull_request_call.rs` (the pull request taken from a `Bash` call) and `commands/event.rs` (the
-  `event` hook, which prints nothing, never starts the server and always exits successfully; it sends
-  the registration report of `registration.rs` before a session's start and ends the lifeline at its
-  end; the `start-note` entry is described in "The start note").
-- `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments and capability names to the
-  program, and whether the session takes `Deliver` messages.
+- `board-cli`: `hook_set.rs` (the entries, all added in `HookSet::new`; its `PostToolBatch` entry is
+  there because no other event reports a plan refused with feedback or a subagent's denied prompt),
+  `claude_settings.rs` (merging with the user's `--settings`), `env_file.rs` (the board's
+  environment file), `pr_commands.rs` (the setting `SESSION_BOARD_PR_COMMANDS`),
+  `commands/session_host/program.rs` (what `launch` gives the program), `hook_event.rs` (reducing a
+  hook's input; a refusal in a batch is known by the start of Claude Code's own text, and one worded
+  otherwise ends its item as `Closed`), `pull_request_call.rs` (the pull request taken from a `Bash`
+  call) and `commands/event.rs` (the `event` hook, which prints nothing, never starts the server and
+  always exits successfully; it sends the registration report of `registration.rs` before a
+  session's start and ends the lifeline at its end; the `start-note` entry is described in "The
+  start note").
+- `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments to the program, and
+  whether the session takes `Deliver` messages.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
   activity in memory, `handlers/board.rs` puts `mirroredItems` and `excerpt` into the payload (not
   into the session route, so not into `sb show`), `github.rs` runs `gh`, and
@@ -100,20 +98,11 @@ round.
 The pull request refresh holds the board-write lock to list the pull requests and to write each
 answer, never while `gh` runs or across a spawn, so it looks each item up again before writing.
 
-`CLAUDE_SESSION_BOARD_CAPABILITIES` holds the capability names of a session, separated by commas.
-Sessions keep the names they were launched with while the binary changes under them, so a name's
-meaning never changes and names are only added. `events` means the session has a hook set, whole or
-without calls; `pr-commands` that its hook set reports the commands of `SESSION_BOARD_PR_COMMANDS`
-too; `typing` that its session host takes deliveries, which `ProgramSetup` tells it from the same
-hook set and which only a hook set with the submitted-prompt entry does, since that entry confirms
-them; `start-note` that its hook set gives it the start note.
-
 A session a test launches is given the whole hook set, as every session is. The `claude` and
 `claude-cage` that `Sandbox::stand_in` writes (`crates/board-cli/tests/pty/mod.rs`) take the
 launcher's own arguments before the test's script sees the rest, and end with 97 when they were given
 none. A test of what the launcher gives uses `stand_in_as_given`, and `LaunchedArguments` to take
-them apart. Only a test about a session without the hook set, or about the setting, writes
-`SESSION_BOARD_HOOK_SET`.
+them apart.
 
 ## Typed delivery
 

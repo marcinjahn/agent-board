@@ -13,8 +13,8 @@ use std::time::Duration;
 use board_session_host::Size;
 use board_session_host::protocol::{Role, SessionInfo};
 use pty::{
-    ControlView, FakeSessionHost, HookedSession, LINE_PROGRAM, LinkedWorld, Location, PATIENCE,
-    Peer, Terminal, hook_sample, hooked_world, hooked_world_with, path_arg, report_dir, wait_until,
+    ControlView, FakeSessionHost, HookedSession, LinkedWorld, Location, PATIENCE, Peer, Terminal,
+    hook_sample, hooked_world, hooked_world_with, wait_until,
 };
 use serde_json::{Value, json};
 
@@ -609,39 +609,6 @@ mod a_watcher {
         session.quit();
     }
 
-    /// Asserts that an answer to session `sid` is not typed, that the user is reminded of it and
-    /// that a watcher is given it.
-    fn assert_it_is_the_only_way(world: &LinkedWorld, sid: &str) {
-        let shown = world.board.page_session(sid);
-        assert_eq!(shown.get("typedDelivery"), None, "{shown}");
-
-        answer(world, sid, "choice", "A");
-
-        assert_eq!(
-            world.board.wait_for_events("reminded", 1, PATIENCE).len(),
-            1
-        );
-        assert_eq!(world.board.events(Some("typed_sent")).len(), 0);
-        let mut watcher = world.board.start_watcher(sid);
-        let report = watcher.result(PATIENCE).expect("the watcher reports");
-        assert!(report.stdout.contains("choice"), "{report:?}");
-    }
-
-    #[test]
-    fn is_the_only_way_to_a_session_without_the_hook_set() {
-        let world = LinkedWorld::with_env(&[(REMIND_AFTER, "1")]);
-        world.sandbox.choose_hook_set("none");
-        world.sandbox.stand_in("notify-send", "#!/bin/sh\nexit 0\n");
-        let reports = report_dir();
-        let session =
-            world.launch_without_hook_set("work", LINE_PROGRAM, &[path_arg(reports.path())]);
-        session.terminal.wait_for(b"READY");
-
-        assert_it_is_the_only_way(&world, &session.sid);
-
-        assert!(!reports.path().join("input").exists());
-    }
-
     #[test]
     fn is_the_only_way_to_a_session_whose_session_host_does_not_announce_typed_delivery() {
         let world = hooked_world_with(&[(REMIND_AFTER, "1")]);
@@ -662,7 +629,16 @@ mod a_watcher {
         world.board.make_live(&sid);
         world.board.start_serving();
 
-        assert_it_is_the_only_way(&world, &sid);
+        answer(&world, &sid, "choice", "A");
+
+        assert_eq!(
+            world.board.wait_for_events("reminded", 1, PATIENCE).len(),
+            1
+        );
+        assert_eq!(world.board.events(Some("typed_sent")).len(), 0);
+        let mut watcher = world.board.start_watcher(&sid);
+        let report = watcher.result(PATIENCE).expect("the watcher reports");
+        assert!(report.stdout.contains("choice"), "{report:?}");
     }
 }
 

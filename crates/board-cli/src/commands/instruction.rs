@@ -3,13 +3,10 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use board_session_host::pty::{CAPABILITIES_VARIABLE, PROGRAM_PID_VARIABLE};
+use board_session_host::pty::PROGRAM_PID_VARIABLE;
 
 use crate::checkout::Checkout;
 use crate::hook_input::read_valid_session_id;
-use crate::hook_set::{
-    EVENTS_CAPABILITY, PR_COMMANDS_CAPABILITY, START_NOTE_CAPABILITY, TYPING_CAPABILITY,
-};
 use crate::liveness;
 use crate::session_start::{adding_context, entrypoint, is_headless};
 
@@ -25,34 +22,7 @@ const CREATE_THE_TAB: &str = r#"- At this session's first task, before other wor
 
 const KEEP_THE_TAB_CURRENT: &str = "- Keep `now` current at each new stage of work. Set `state` to `waiting_for_you` while blocked on the user, and to `done` (with `now` as a one-line outcome) when the work is finished; a new task sets it back to `working`.";
 
-const TRACKED_BY_THE_BOARD: &str = "The board tracks this session's state and activity and its pull requests by itself: do not create its tab and do not set `title`, `goal`, `state` or `now`.";
-
 const WHEN_THE_USER_OWES: &str = "- When the user owes this session something (a decision, an action only they can do, a PR to merge), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.";
-
-const WHEN_THE_USER_OWES_BESIDES_PULL_REQUESTS: &str = "- When the user owes this session something (a decision, an action only they can do), load the `board` skill first and follow it: it adds the item and keeps a watcher for their answer on the page.";
-
-const HOW_PULL_REQUESTS_GET_LISTED: &str = r#"- A pull request opened with `gh pr create` lists itself. List one opened another way with one call: `sb item {sid} pr-<number>` with `{"kind": "pr", "url": "<its address>"}` on stdin."#;
-
-const RECORD_A_DECISION: &str = r#"- A decision you need from the user: record it with one call, then ask in plain text, not with a question dialog:
-  {sb} item {sid} <id> <<'JSON'
-  {"kind": "decision", "title": "...", "options": [{"label": "..."}]}
-  JSON
-  `<id>` is a new short slug; leave out `options` if there are none."#;
-
-const RECORD_AN_ACTION: &str = r#"- Something only the user can do: the same call with `kind` `action`. Commands they must run go in the item's `commands` (`[{"text": "..."}]`), not in prose, for a decision too."#;
-
-const THE_ANSWER_ARRIVES_AS_A_MESSAGE: &str = "- Their answer or tick arrives as a message from them that begins `Board:` and ends with a `[[...]]` mark needing no reply; the item closes by itself. If an action turns out not done, set its `status` to `open` again with a `note`. For all this, start no watcher and do not load the `board` skill.";
-
-const GET_A_PULL_REQUEST_MERGED: &str = "- A pull request for the user to merge: load the `board` skill first and follow it, but start no watcher.";
-
-/// What takes the place of the line on what the user owes when the board can type their answer
-/// into the session.
-const WHEN_ANSWERS_ARE_TYPED: [&str; 4] = [
-    RECORD_A_DECISION,
-    RECORD_AN_ACTION,
-    THE_ANSWER_ARRIVES_AS_A_MESSAGE,
-    GET_A_PULL_REQUEST_MERGED,
-];
 
 const ONLY_THE_MAIN_SESSION: &str =
     "- Only this main session writes to the board. Subagents, forks included, never write to it.";
@@ -60,7 +30,7 @@ const ONLY_THE_MAIN_SESSION: &str =
 const NO_SECRETS: &str =
     "- The board has no authentication: never put secrets, tokens or passwords on it.";
 
-/// The lines below the opening paragraph for a session without capabilities, in order.
+/// The lines below the opening paragraph, in order.
 const LINES: [&str; 5] = [
     CREATE_THE_TAB,
     KEEP_THE_TAB_CURRENT,
@@ -69,81 +39,15 @@ const LINES: [&str; 5] = [
     NO_SECRETS,
 ];
 
-/// A change a capability makes to the lines: `line` gives way to the lines of `with`, none of
-/// which drops it and several of which add to it.
-struct Change {
-    line: &'static str,
-    with: &'static [&'static str],
-}
-
-/// What each capability that matters to the instruction changes in it. The changes are applied in
-/// this order, whatever the order of the session's names, so a later one sees what an earlier one
-/// left.
-const CHANGES: [(&str, &[Change]); 3] = [
-    (
-        EVENTS_CAPABILITY,
-        &[
-            Change {
-                line: CREATE_THE_TAB,
-                with: &[TRACKED_BY_THE_BOARD],
-            },
-            Change {
-                line: KEEP_THE_TAB_CURRENT,
-                with: &[],
-            },
-            Change {
-                line: WHEN_THE_USER_OWES,
-                with: &[
-                    WHEN_THE_USER_OWES_BESIDES_PULL_REQUESTS,
-                    HOW_PULL_REQUESTS_GET_LISTED,
-                ],
-            },
-        ],
-    ),
-    (
-        TYPING_CAPABILITY,
-        &[
-            Change {
-                line: WHEN_THE_USER_OWES,
-                with: &WHEN_ANSWERS_ARE_TYPED,
-            },
-            Change {
-                line: WHEN_THE_USER_OWES_BESIDES_PULL_REQUESTS,
-                with: &WHEN_ANSWERS_ARE_TYPED,
-            },
-        ],
-    ),
-    // The further commands are the ones that open pull requests another way, so with them
-    // reported the board lists every pull request by itself.
-    (
-        PR_COMMANDS_CAPABILITY,
-        &[
-            Change {
-                line: HOW_PULL_REQUESTS_GET_LISTED,
-                with: &[],
-            },
-            Change {
-                line: GET_A_PULL_REQUEST_MERGED,
-                with: &[],
-            },
-        ],
-    ),
-];
-
 /// Prints the board instruction for the session the hook input is about, in the form a
 /// `SessionStart` hook adds to the session's context, when the session was started by
-/// `session-board launch` and gets no start note, which takes the instruction's place.
+/// `session-board launch`.
 ///
 /// A hook must not disturb its session: this prints nothing, never contacts the board server or
 /// its service and exits successfully whatever goes wrong.
 pub fn run() -> ExitCode {
     let program_pid = std::env::var(PROGRAM_PID_VARIABLE).ok();
-    let capabilities = std::env::var(CAPABILITIES_VARIABLE).unwrap_or_default();
-    if let Some(output) = output(
-        entrypoint().as_deref(),
-        program_pid.as_deref(),
-        &capabilities,
-    ) {
+    if let Some(output) = output(entrypoint().as_deref(), program_pid.as_deref()) {
         // A closed standard output leaves the session without the note, nothing more.
         let _ = io::stdout().lock().write_all(output.as_bytes());
     }
@@ -151,17 +55,10 @@ pub fn run() -> ExitCode {
 }
 
 /// The steps of [`run`] for a run started as `entrypoint`, given `program_pid` as the program of a
-/// session host whose capability names are `capabilities`, each of which gives up silently by
-/// returning `None`.
-fn output(
-    entrypoint: Option<&str>,
-    program_pid: Option<&str>,
-    capabilities: &str,
-) -> Option<String> {
+/// session host, each of which gives up silently by returning `None`.
+fn output(entrypoint: Option<&str>, program_pid: Option<&str>) -> Option<String> {
     let sid = read_valid_session_id(io::stdin().lock())?;
-    if names(capabilities).any(|name| name == START_NOTE_CAPABILITY)
-        || !gets_instruction(entrypoint, program_pid, liveness::session_pid_on_host)
-    {
+    if !gets_instruction(entrypoint, program_pid, liveness::session_pid_on_host) {
         return None;
     }
     let launcher = Checkout::from_current_exe()
@@ -170,11 +67,7 @@ fn output(
         .into_os_string()
         .into_string()
         .ok()?;
-    Some(adding_context(&filled(
-        &composed(capabilities),
-        &sid,
-        &launcher,
-    )))
+    Some(adding_context(&filled(&composed(), &sid, &launcher)))
 }
 
 /// Whether a run of Claude Code started as `entrypoint` is given the instruction: only the main
@@ -188,24 +81,9 @@ fn gets_instruction(
     !is_headless(entrypoint) && liveness::own_session_pid(program_pid, session_pid).is_some()
 }
 
-/// The comma-separated capability names of `capabilities`.
-fn names(capabilities: &str) -> impl Iterator<Item = &str> {
-    capabilities.split(',').map(str::trim)
-}
-
-/// The instruction, not yet filled in, for a session with the comma-separated capability names of
-/// `capabilities`. A name that changes nothing is ignored.
-fn composed(capabilities: &str) -> String {
-    let names: Vec<&str> = names(capabilities).collect();
-    let mut lines = LINES.to_vec();
-    for (_, changes) in CHANGES.iter().filter(|(name, _)| names.contains(name)) {
-        for change in *changes {
-            if let Some(at) = lines.iter().position(|line| *line == change.line) {
-                lines.splice(at..=at, change.with.iter().copied());
-            }
-        }
-    }
-    format!("{OPENING}\n\n{}", lines.join("\n"))
+/// The instruction, not yet filled in.
+fn composed() -> String {
+    format!("{OPENING}\n\n{}", LINES.join("\n"))
 }
 
 /// `instruction` for session `sid`, which tells it to call `launcher`. The launcher is filled
@@ -271,7 +149,7 @@ mod tests {
 
     #[test]
     fn a_launcher_path_that_looks_like_a_placeholder_is_left_alone() {
-        let text = filled(&composed(""), "s1", "/{sid}/bin/{sb}");
+        let text = filled(&composed(), "s1", "/{sid}/bin/{sb}");
 
         assert!(text.contains("the board helper is `/{sid}/bin/{sb}`"));
         assert!(text.contains("\n  /{sid}/bin/{sb} session s1 <<'JSON'\n"));

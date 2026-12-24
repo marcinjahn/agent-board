@@ -4,7 +4,7 @@
 use board_core::pull_request::PullRequest;
 use serde_json::{Map, Value};
 
-/// The command that opens a pull request, whose calls every hook set reports.
+/// The command that opens a pull request, whose calls the hook set always reports.
 const CREATE_COMMAND: &str = "gh pr create";
 
 /// The pull request of a call that succeeded. `further_command` is the command the hook entry

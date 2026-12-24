@@ -52,7 +52,7 @@ fn main() -> ExitCode {
                 cwd.as_deref(),
                 record,
                 location,
-                args,
+                &args,
             ))
         }
         Command::List => finish(session_host::run_list()),

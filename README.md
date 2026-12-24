@@ -156,10 +156,10 @@ are available; if they are not, it stops there. Then it does the following:
    and changes nothing.
 5. Adds a second `SessionStart` hook, with no matcher, right after the `register` hook, that runs
    the checkout's `bin/session-board instruction 2>/dev/null || true` with a timeout of 5 seconds.
-   It gives a session started with `session-board launch` that gets no start note the older board
-   instruction (see "The board in every launched session"). The hook is
-   added once; when it is already there, `install` says so and writes nothing, and the rest of
-   `~/.claude/settings.json` is left as it was.
+   It gives a session started with `session-board launch` the older board instruction, besides the
+   start note (see "The board in every launched session"). The hook is added once; when it is
+   already there, `install` says so and writes nothing, and the rest of `~/.claude/settings.json` is
+   left as it was.
 6. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
    at the checkout's `tests/support.py`, the Python fixture, by its absolute path.
 7. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
@@ -578,13 +578,11 @@ the pull request's address on its standard output. A failed call counts only whe
 `a pull request for branch ... already exists` and gives the address after that.
 
 To see that it works, launch a new session and have it open a pull request with the script: the pull
-request appears on the board although the session did not add it. In that session,
-`$CLAUDE_SESSION_BOARD_CAPABILITIES` is `events,pr-commands,typing,start-note`.
+request appears on the board although the session did not add it.
 
 A value of another form never stops a launch: the session gets its hook set without the further
 commands, and one line on standard error says why before it starts: `launch: no further pull request
-commands for this session: <reason>`. With `SESSION_BOARD_HOOK_SET=none` the setting does nothing;
-with `without-calls` it works.
+commands for this session: <reason>`.
 
 #### State and checks
 
@@ -698,13 +696,12 @@ says what each write leaves alone.
 `session-board launch` starts Claude Code in the terminal you are in, as a session you can leave and
 rejoin. The program is `claude-cage` by default, or `claude` with `--host`. It runs as without the
 launcher: nothing is reserved or drawn around it. The environment is the same but for
-`CLAUDE_SESSION_BOARD_PROGRAM_PID`, the program's process id, which tells the session it was launched
-(see "The board in every launched session"). A session that is given the hook set, which makes it
-report its state to the board (see [What a launched session
-reports](#what-a-launched-session-reports)), also gets `CLAUDE_SESSION_BOARD_CAPABILITIES` and one
-`--settings` argument, and its Bash commands find `session-board` on their `PATH`. What the launcher
-adds is control: the session survives the terminal closing,
-and you can list it, join it from another terminal and let go of it.
+`CLAUDE_SESSION_BOARD_PROGRAM_PID`, the program's process id, which tells the session it was
+launched (see "The board in every launched session"). The session is also given the hook set, which
+makes it report its state to the board (see [What a launched session
+reports](#what-a-launched-session-reports)), in one `--settings` argument, and its Bash commands
+find `session-board` on their `PATH`. What the launcher adds is control: the session survives the
+terminal closing, and you can list it, join it from another terminal and let go of it.
 
 ```text
 session-board launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
@@ -862,8 +859,7 @@ cages, without anyone turning it on. A session started with a plain `claude` (or
 nothing and stays off the board; `/board` still puts it there, as before.
 
 A launched session has the hook set (see [What a launched session
-reports](#what-a-launched-session-reports)) unless that is switched off or cannot be set up. With it,
-the board does this by itself:
+reports](#what-a-launched-session-reports)). With it, the board does this by itself:
 
 - the session's tab and its title;
 - its state and the "now" line;
@@ -928,20 +924,19 @@ the note does not name was mostly left out.
 The note costs 528 input tokens at every start, measured in one run on each of the two models, and no
 skill is loaded for it.
 
-#### A session without the start note
+#### The older instruction
 
-A session without the hook set, or one launched before the update, is given the older board
-instruction, unchanged, with its session id and the command's full path, by the `instruction` hook
-that `install` adds. It has the session keep its own tab where there is no hook set and, where the
-board cannot type your answers, load the `board` skill for what you owe it. It cost 590 input tokens
-a start, and the skill a further 6,800 to 7,100 once loaded.
+The `instruction` hook that `install` adds gives every launched session the older board instruction
+too, with its session id and the command's full path. It has the session keep its own tab and load
+the `board` skill for what you owe it. It cost 590 input tokens a start, and the skill a further
+6,800 to 7,100 once loaded.
 
 `instruction` speaks only to the program the launcher started: `launch` gives it its process id in
 `CLAUDE_SESSION_BOARD_PROGRAM_PID`, so a `claude` that the session starts itself is given nothing.
 Neither is a headless run, which Claude Code marks with the undocumented
 `CLAUDE_CODE_ENTRYPOINT=sdk-cli`: should a later version drop that, a launched headless run would be
 given what an interactive one is, and nothing else would break. The command contacts nothing and
-succeeds whatever goes wrong. A session with the start note gets nothing from it.
+succeeds whatever goes wrong.
 
 Skills of your own that tell a session to use the board (`implement-initiative`, `handle-task`) keep
 working, and can be shortened now.
@@ -1040,30 +1035,6 @@ instead. In every other state the line is the session's own `now`. What comes fr
 the server forgets it until the next call. The state itself is in the board file and survives a
 restart.
 
-#### Switching the reports off
-
-`SESSION_BOARD_HOOK_SET` in the board's environment file
-(`~/.config/session-board/session-board.env`, under `$XDG_CONFIG_HOME` when it is set) chooses the
-hook set:
-
-| Value           | Effect                                                                                                                                                                                                                                                                                           |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `whole`         | The default, also when the setting is unset or empty or there is no file.                                                                                                                                                                                                                        |
-| `without-calls` | No hook before each `Bash` and `Agent` call, and none after each batch of calls. "Now" then comes only from tasks. A permission prompt is seen to end only at a question, a plan, a task or the end of the turn, and a question or plan refused with typed feedback only at the end of the turn. |
-| `none`          | No hook set and no start note: your arguments are passed exactly as you gave them, the session is told to keep its tab itself, and no pull request lists itself.                                                                                                                                                   |
-
-The launcher reads the file at each launch (the variable in its own environment is not looked at), so
-a change applies to the sessions launched from then on, with no restart. `install` never changes an
-existing environment file, so it does not add the setting to yours; to use another value than the
-default, add a line such as
-
-```sh
-SESSION_BOARD_HOOK_SET=without-calls
-```
-
-A file that cannot be read, or a value that is none of the three, never stops a launch: the session
-starts without the hook set, and one line on standard error says why before it does.
-
 #### A `--settings` of your own
 
 Claude Code uses only the last `--settings` it is given, so the launcher passes exactly one. Yours,
@@ -1073,11 +1044,20 @@ it was. Of several `--settings` the last one counts. For `claude-cage`, `claude`
 those after the first `--`, and the `--settings` goes right after it (the launcher appends the `--`
 when there is none).
 
-When yours cannot take the hook set, your arguments are passed exactly as given, the session starts
-without it, and one line on standard error says why before it does: `launch: no hook set for this
-session: <reason>`. That is so when `--settings` has no value, its file cannot be read, it is not a
-JSON object, it is over 100 KiB, it sets `disableAllHooks` to `true`, or its `hooks` is not an object
-or holds something else than a list for an event of the hook set.
+#### When a session cannot be given the hook set
+
+Every launched session gets the hook set; there is no setting for it. A launch that cannot give it
+starts nothing: it ends with exit status 1 and one line on standard error, `session-board: launch:
+<reason>`, which also says what to change. A start from the page shows the same reason. It fails
+when
+
+- your `--settings` cannot take the hook set: it has no value, its file cannot be read, it is not a
+  JSON object, it is over 100 KiB, it sets `disableAllHooks` to `true`, or its `hooks` is not an
+  object or holds something else than a list for an event of the hook set;
+- the session is to run in a cage and `SESSION_BOARD_PORT`, `SESSION_BOARD_STATE` or `HOME` does not
+  say where the board is;
+- the launcher's own executable is gone, because the binary was removed or replaced while it
+  started.
 
 ### Names
 
@@ -1766,9 +1746,7 @@ at a time; the board keeps answering meanwhile. A failed start is written to the
 ### Settings of starting a session
 
 They go into the environment file `~/.config/session-board/session-board.env`; then run `systemctl
---user restart session-board.service`. An empty value counts as unset. `SESSION_BOARD_HOOK_SET` lives
-in the same file but is read by the launcher at each launch and needs no restart (see [Switching the
-reports off](#switching-the-reports-off)).
+--user restart session-board.service`. An empty value counts as unset.
 
 | Setting                         | Default                                                              | Meaning                                                                                                                                                                                                                                                                                     |
 | ------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

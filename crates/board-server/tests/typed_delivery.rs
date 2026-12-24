@@ -610,7 +610,6 @@ async fn a_dialog_or_an_ended_turn_neither_starts_a_delivery_nor_holds_one_up() 
         }
         let session = desk.board.get("/api/board").await.json()["sessions"][0].clone();
         assert!(session.get(shown_as).is_some(), "{session}");
-        assert_eq!(session["typedDelivery"], true, "{session}");
 
         tokio::time::sleep(QUIET).await;
         assert_eq!(host.typed(), Vec::<String>::new(), "{session}");

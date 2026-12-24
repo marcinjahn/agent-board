@@ -9,7 +9,8 @@ mod common;
 mod pty;
 
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,7 +18,7 @@ use std::time::{Duration, Instant};
 use pty::{
     Desktop, DesktopOutput, FIRST_OUTPUT, PATIENCE, SECOND_OUTPUT, Spawning, Starting, Switching,
     WindowOpening, assert_requests, focus, path_arg, post_start, post_start_unanswered,
-    separate_spawn, switch, wait_until, words,
+    separate_spawn, switch, unlinked_run_of, wait_until, words,
 };
 use serde_json::{Value, json};
 
@@ -447,6 +448,93 @@ fn a_launcher_that_cannot_run_without_a_terminal_reports_why_and_leaves_no_repor
     assert_eq!(Shown::of(desktop), shown);
     assert_eq!(left_by_sessions(desktop), Vec::<OsString>::new());
     assert!(!desktop.sandbox.a_default_stand_in_ran());
+}
+
+/// Puts a script in the place of the board's binary, which the terminal of a start runs. `script`
+/// is given the path the binary is moved to.
+fn run_in_place_of_the_binary(starting: &Starting, script: impl FnOnce(&Path) -> String) {
+    let binary = starting.board.checkout().join(".bin/session-board");
+    let moved = binary.with_file_name("the-binary");
+    fs::rename(&binary, &moved).expect("the binary is moved");
+    fs::write(&binary, script(&moved)).expect("a script in its place");
+    fs::set_permissions(&binary, Permissions::from_mode(0o755)).expect("it is runnable");
+}
+
+/// Asserts that a start in `location`, whose launcher `script` runs, fails with `reason` of the
+/// binary's path, with no program run and nothing left.
+fn assert_start_without_the_hook_set_fails(
+    location: &str,
+    script: impl FnOnce(&Path) -> String,
+    reason: impl FnOnce(&Path) -> String,
+) {
+    let starting = Starting::new(&[]);
+    let desktop = &starting.desktop;
+    desktop.add_window(FIRST_OUTPUT);
+    let shown = Shown::of(desktop);
+    run_in_place_of_the_binary(&starting, script);
+    let directory = starting.directory_in_work_root("harbor-app");
+
+    let reply = starting.start(&json!({"directory": path_arg(&directory), "location": location}));
+
+    let binary = starting.board.checkout().join(".bin/the-binary");
+    assert_eq!(
+        failure(&reply),
+        (
+            503,
+            format!("the launcher failed: {}", reason(&binary)).as_str(),
+            None
+        )
+    );
+    assert_eq!(Shown::of(desktop), shown);
+    assert_eq!(left_by_sessions(desktop), Vec::<OsString>::new());
+    assert!(!desktop.sandbox.a_default_stand_in_ran());
+}
+
+#[test]
+fn a_launcher_whose_settings_cannot_take_the_hook_set_fails_the_start() {
+    assert_start_without_the_hook_set_fails(
+        "host",
+        |binary| {
+            format!(
+                "#!/bin/sh\nexec '{}' \"$@\" --settings '{{'\n",
+                binary.display()
+            )
+        },
+        |_| {
+            "the --settings value is not a JSON object; correct what --settings is given, or leave \
+             it out"
+                .to_owned()
+        },
+    );
+}
+
+#[test]
+fn a_launcher_that_cannot_tell_a_cage_where_the_board_is_fails_the_start() {
+    assert_start_without_the_hook_set_fails(
+        "cage",
+        |binary| {
+            format!(
+                "#!/bin/sh\nSESSION_BOARD_PORT=x exec '{}' \"$@\"\n",
+                binary.display()
+            )
+        },
+        |_| {
+            "a cage's hooks cannot be told where the board is: SESSION_BOARD_PORT must be a port \
+             number, got \"x\"; correct SESSION_BOARD_PORT, SESSION_BOARD_STATE or HOME"
+                .to_owned()
+        },
+    );
+}
+
+#[test]
+fn a_launcher_whose_executable_is_gone_fails_the_start() {
+    assert_start_without_the_hook_set_fails("host", unlinked_run_of, |binary| {
+        format!(
+            "the session-board executable {}.run (deleted) is gone; build it again with \
+             scripts/build",
+            binary.display()
+        )
+    });
 }
 
 #[test]

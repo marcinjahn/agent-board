@@ -274,7 +274,6 @@ test("no item has a delivery status or is closed or sent again from the page", (
     "failed",
     "unconfirmed",
   ];
-  const typing = { live: true, unwatched: true, typedDelivery: true };
   for (const kind of ["question", "plan", "permission"]) {
     for (const how of endings) {
       for (const typed of typedStates) {
@@ -287,7 +286,7 @@ test("no item has a delivery status or is closed or sent again from the page", (
         const value = how
           ? ended(kind, how, handedBack)
           : item(kind, handedBack);
-        const session = { ...typing, mirroredItems: [value] };
+        const session = { live: true, mirroredItems: [value] };
         assert.deepStrictEqual(listed(session, false), [value]);
         const said = `${kind} ${how} ${typed}`;
         assert.strictEqual(answerDelivery(value, session), null, said);

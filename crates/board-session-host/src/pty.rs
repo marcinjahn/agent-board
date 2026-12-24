@@ -25,12 +25,6 @@ pub const TRAMPOLINE_COMMAND: &str = "pty-trampoline";
 /// `claude` inside a cage the session host started has it as well.
 pub const PROGRAM_PID_VARIABLE: &str = "CLAUDE_SESSION_BOARD_PROGRAM_PID";
 
-/// The variable that gives the program its capability names, separated by commas. A program
-/// without any does not have the variable.
-///
-/// Its name starts with `CLAUDE_` for the same reason as [`PROGRAM_PID_VARIABLE`].
-pub const CAPABILITIES_VARIABLE: &str = "CLAUDE_SESSION_BOARD_CAPABILITIES";
-
 /// The master side of a session's pseudo-terminal, and the path of its slave side.
 ///
 /// The session host never opens the slave itself. Once every process that holds it has closed it,

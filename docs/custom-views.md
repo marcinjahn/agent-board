@@ -250,7 +250,6 @@ to keep a trial off the board of the session you are in.
 | `folds`                         | no     | The `localStorage` key under which the page remembers what was folded, such as `session-board.reviews-folds`. Without it the choice lasts until the page is loaded again.                                      |
 | `foldScope(summary)`            | no     | What the folds are remembered for. Without it, the session's id. The last 50 scopes are kept.                                                                                                                  |
 | `itemKind`                      | no     | The `kind` of the items that are the view's rows, the same word as `item_kind` in `views.rs`. The page's own lists leave these items out. Needed when a row has an `itemId`. |
-| `takesRequests`                 | no     | `true` for a view that takes requests from outside. A session that declared it waits on input, so the page says when it is not watching the board. |
 | `startsFolded`                  | no     | `true` for a view that is one line until the user unfolds it.                                                                                                                                                  |
 | `detail.url(session)`           | no     | With `detail`: the path of the detail below `api/`.                                                                                                                                                            |
 | `detail.stamp(summary)`         | no     | With `detail`: the stamp of the detail that the summary speaks of.                                                                                                                                             |
@@ -307,8 +306,7 @@ from it, without a line in the module:
 - the hiding of rows that do not match a search,
 - the loading of the detail,
 - the label in the header,
-- its items left out of the page's own lists, and the "Not watching the board" warning of a view
-  that takes requests,
+- its items left out of the page's own lists,
 - updates of single rows by key, which keep the reader's place and focus.
 
 ## Tests
@@ -353,8 +351,7 @@ A new or changed help text fails its snapshot in `crates/board-cli/tests/help.rs
 ## Requests from outside
 
 Only `deployments` takes requests. What follows is server code of that view alone, and the stored
-`acceptsDeployRequests` declares no other view. Another view that takes requests needs its own, and
-sets `takesRequests` in its module.
+`acceptsDeployRequests` declares no other view. Another view that takes requests needs its own.
 
 A userscript on GitHub's pull request pages sends `POST /api/deploy-requests` with `{"url": ...}`,
 and reads with `GET /api/deploy-requests?url=...`. The server takes only pull request addresses of the
@@ -448,7 +445,7 @@ What a write leaves alone or removes:
 
 How `views/deployments.js` uses the contract:
 
-- `itemKind` is `deploy` and `takesRequests` is true.
+- `itemKind` is `deploy`.
 - `summary` takes the items of kind `deploy` that are not `dropped`.
 - Unfinished rows stand first, numbered in their `order`. The count on the title line is theirs.
 - Finished rows (`succeeded`, or `done`) stand newest first under one group row, `<n> deployed`,

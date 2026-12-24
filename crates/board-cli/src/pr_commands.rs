@@ -56,11 +56,6 @@ impl FromStr for PrCommand {
 pub struct PrCommands(Vec<PrCommand>);
 
 impl PrCommands {
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = &PrCommand> {
         self.0.iter()
     }
@@ -222,7 +217,7 @@ mod tests {
             assert_eq!(setting_of(text).unwrap(), expected, "{text:?}");
         }
         for text in ["SESSION_BOARD_PR_COMMANDS=\n", "SESSION_BOARD_PORT=1\n"] {
-            assert!(setting_of(text).unwrap().is_empty(), "{text:?}");
+            assert_eq!(setting_of(text).unwrap(), PrCommands::default(), "{text:?}");
         }
     }
 
@@ -232,7 +227,7 @@ mod tests {
 
         let commands = read_setting(&scratch.path().join("session-board.env"));
 
-        assert!(commands.unwrap().is_empty());
+        assert_eq!(commands.unwrap(), PrCommands::default());
     }
 
     #[test]

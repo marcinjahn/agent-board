@@ -3112,21 +3112,12 @@
       current.replaceWith(next);
     }
 
-    /* Why the user's input may not reach the session, for a session that waits on it at all:
-       one with open actions or decisions, or one that takes requests from outside. An ended
-       session says so already.
-       `unwatched` rather than `!listening`: a session is without a watcher for a moment each
-       time one has reported, and only one that stays without is not watching. */
+    /* Why the user's input may not have reached the session. */
     function deliveryTrouble(session) {
       if (session.unreadable) return ["bad", "This board could not be read"];
       var unconfirmed = Number(session.unconfirmed) || 0;
       if (unconfirmed > 0)
         return ["bad", unconfirmed + " not confirmed by Claude"];
-      var waitsOnInput =
-        Views.takesRequests(session, Views.registered()) ||
-        openActionsAndDecisions(S.itemsBy[session.id] || []).length > 0;
-      if (ItemRules.isNotWatching(session) && waitsOnInput)
-        return ["warn", "Not watching the board"];
       return null;
     }
 

@@ -118,13 +118,11 @@ pub struct HookedSession<'a> {
 impl<'a> HookedSession<'a> {
     /// Launches the session `name`. Nothing is reported to the board until a hook runs.
     pub fn launch(world: &'a LinkedWorld, name: &str, location: Location) -> Self {
-        let session = Self::launch_with(world, name, location, &[]);
-        assert!(session.hooks.is_object(), "the program is given --settings");
-        session
+        Self::launch_with(world, name, location, &[])
     }
 
     /// Like [`launch`](Self::launch), with `launch_args` behind the `--` of the launcher's own
-    /// arguments. The program may be given no hook set.
+    /// arguments.
     pub fn launch_with(
         world: &'a LinkedWorld,
         name: &str,
@@ -143,7 +141,9 @@ impl<'a> HookedSession<'a> {
             .map(str::to_owned)
             .collect();
         let hooks = LaunchedArguments::of(location, &args)
-            .map_or(Value::Null, |mut given| given.settings["hooks"].take());
+            .expect("the program is given the hook set")
+            .settings["hooks"]
+            .take();
         Self {
             sid: format!("{:08x}-9b1d-4e6a-8c3f-2a7d5e0b4c19", std::process::id()),
             world,

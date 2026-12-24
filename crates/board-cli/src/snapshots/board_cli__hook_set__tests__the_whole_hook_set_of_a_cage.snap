@@ -1,6 +1,6 @@
 ---
 source: crates/board-cli/src/hook_set.rs
-expression: "pretty(HookSetting::Whole, &cage_command())"
+expression: "pretty(&cage_command())"
 ---
 {
   "hooks": {

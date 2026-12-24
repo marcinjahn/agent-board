@@ -86,14 +86,6 @@
       .filter(Boolean);
   }
 
-  /* Whether the session declared a view that takes requests from outside, so that it waits on
-     input. */
-  function takesRequests(session, views) {
-    return declared(session, views).some(function (view) {
-      return !!view.takesRequests;
-    });
-  }
-
   /* The kinds of the items that are rows of a view, which the page's own lists leave out. */
   function itemKinds(views) {
     return views
@@ -254,7 +246,6 @@
     registered: registered,
     compose: compose,
     labels: labels,
-    takesRequests: takesRequests,
     itemKinds: itemKinds,
     FRAME_KEYS: FRAME_KEYS,
     framed: framed,

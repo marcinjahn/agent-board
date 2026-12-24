@@ -116,7 +116,7 @@ test("an unknown state is shown as its text", () => {
 });
 
 test("only a requested row says how the request is delivered", () => {
-  const session = { live: true, typedDelivery: true };
+  const session = { live: true };
   const [requested, queued] = rowsOf(
     [
       deploy("a", { order: 1, deployState: "requested", typed: "failed" }),

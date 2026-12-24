@@ -7,6 +7,7 @@ mod common;
 mod pty;
 
 use std::fs;
+use std::process::Command;
 
 use board_session_host::Size;
 use pty::{LaunchedArguments, Location, NO_HOOK_SET_EXIT, Sandbox, Terminal, path_arg, report_dir};
@@ -86,19 +87,22 @@ fn a_script_and_the_recorded_arguments_hold_what_the_test_gave() {
 }
 
 #[test]
-fn a_launch_without_the_hook_set_is_an_error() {
-    for location in LOCATIONS {
+fn a_stand_in_that_is_not_given_the_hook_set_ends_with_an_error() {
+    for (location, program) in LOCATIONS.into_iter().zip(["claude", "claude-cage"]) {
         for given in [&[][..], &["hello"], &["--", "hello"], &["--", "--settings"]] {
             let sandbox = Sandbox::new();
-            sandbox.choose_hook_set("none");
+            sandbox.stand_in(program, "#!/bin/sh\nprintf 'the script ran'\n");
 
-            let (code, by_script) = launch(&sandbox, Sandbox::stand_in, location, given);
-            let (_, recorded) = launch(&sandbox, Sandbox::stand_in_as_given, location, given);
+            let output = Command::new(program)
+                .args(given)
+                .env_clear()
+                .envs(sandbox.env())
+                .output()
+                .expect("the stand-in runs");
 
-            assert_eq!(code, Some(NO_HOOK_SET_EXIT), "{given:?}");
-            assert_eq!(by_script, None, "{given:?}");
-            let recorded = recorded.expect("the script ran");
-            assert_eq!(recorded, given);
+            assert_eq!(output.status.code(), Some(NO_HOOK_SET_EXIT), "{given:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            let recorded: Vec<String> = given.iter().map(|&word| word.to_owned()).collect();
             let error = LaunchedArguments::of(location, &recorded).expect_err("no hook set");
             assert!(error.contains("no hook set"), "{error}");
         }

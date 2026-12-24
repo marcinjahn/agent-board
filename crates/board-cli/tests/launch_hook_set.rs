@@ -1,6 +1,6 @@
-//! The hook set and the capability names `launch` gives the program, seen from the program: the
-//! arguments and the environment it is started with, and what a shell makes of the hook commands.
-//! And whether the session host announces that the session takes deliveries.
+//! The hook set `launch` gives the program, seen from the program: the arguments it is started
+//! with, and what a shell makes of the hook commands. Whether the session host announces that the
+//! session takes deliveries. And that a launch that cannot give the hook set starts nothing.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -18,17 +18,17 @@ use board_session_host::protocol::Role;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use pty::{LaunchedArguments, Location, Peer, Running, Sandbox, Terminal, path_arg, report_dir};
+use pty::{
+    LaunchedArguments, Location, Peer, Running, Sandbox, Terminal, path_arg, report_dir,
+    unlinked_run_of,
+};
 
 const SIZE: Size = Size { cols: 97, rows: 31 };
-const CAPABILITIES: &str = "CLAUDE_SESSION_BOARD_CAPABILITIES";
-/// How the line that says why there is no hook set starts.
-const NO_HOOK_SET: &str = "launch: no hook set for this session: ";
 /// How the line that says why the further commands are left out starts.
 const NO_PR_COMMANDS: &str = "launch: no further pull request commands for this session: ";
 /// What the recording program prints first.
 const STARTED: &str = "READY";
-/// The events the whole hook set has entries for.
+/// The events the hook set has entries for.
 const EVENTS: [&str; 15] = [
     "Interrupt",
     "Notification",
@@ -47,20 +47,11 @@ const EVENTS: [&str; 15] = [
     "UserPromptSubmit",
 ];
 
-/// The events the hook set has entries for when the setting leaves the calls out.
-fn events_without_calls() -> Vec<&'static str> {
-    EVENTS
-        .into_iter()
-        .filter(|event| *event != "PostToolBatch")
-        .collect()
-}
-
 /// What the program of a launch was started with.
 struct Started {
     location: Location,
     /// All arguments, the launcher's own included.
     args: Vec<String>,
-    environment: Vec<String>,
     /// What the terminal showed until the program's first output.
     shown_before: String,
     /// The names of the sessions that ran.
@@ -70,27 +61,9 @@ struct Started {
 }
 
 impl Started {
-    fn capabilities(&self) -> Option<&str> {
-        self.environment
-            .iter()
-            .find_map(|entry| entry.strip_prefix(CAPABILITIES)?.strip_prefix('='))
-    }
-
     /// The arguments with the launcher's own taken out, which have to be there.
     fn given(&self) -> LaunchedArguments {
         LaunchedArguments::of(self.location, &self.args).expect("the hook set")
-    }
-
-    fn assert_untouched(&self, args: &[&str]) {
-        assert_eq!(self.args, args);
-        assert_eq!(self.capabilities(), None);
-        assert!(!self.takes_deliveries);
-    }
-
-    /// The reason in the one line shown before the program started, which says there is no hook
-    /// set.
-    fn reason(&self) -> &str {
-        self.reason_after(NO_HOOK_SET)
     }
 
     /// The reason in the one line shown before the program started, which starts with `start`.
@@ -116,7 +89,6 @@ fn launch(sandbox: &Sandbox, words: &[&str], adjust: impl FnOnce(&mut Command)) 
         "#!/bin/sh\n\
          : >'{reports}/args'\n\
          [ $# -eq 0 ] || printf '%s\\000' \"$@\" >'{reports}/args'\n\
-         cat /proc/$$/environ >'{reports}/environ'\n\
          printf {STARTED}\n\
          head -c 1 >/dev/null\n",
         reports = path_arg(reports.path()),
@@ -148,7 +120,6 @@ fn launch(sandbox: &Sandbox, words: &[&str], adjust: impl FnOnce(&mut Command)) 
             Location::Host
         },
         args: nul_separated(&reports.path().join("args")),
-        environment: nul_separated(&reports.path().join("environ")),
         shown_before: shown_before.to_owned(),
         sessions,
         takes_deliveries,
@@ -165,12 +136,6 @@ fn session_names(sandbox: &Sandbox) -> Vec<String> {
             name.to_str()?.strip_suffix(".sock").map(str::to_owned)
         })
         .collect()
-}
-
-fn with_hook_set(value: &str) -> Sandbox {
-    let sandbox = Sandbox::new();
-    sandbox.choose_hook_set(value);
-    sandbox
 }
 
 fn events(settings: &Value) -> Vec<&str> {
@@ -234,7 +199,6 @@ fn a_host_session_started_with_a_prompt_gets_the_hook_set_before_everything_else
     assert_eq!(own, ["--", "--settings are odd"]);
     assert_eq!(events(&settings), EVENTS);
     assert!(hook_command(&settings).contains("event 'api' "));
-    assert_eq!(started.capabilities(), Some("events,typing,start-note"));
     assert_eq!(started.shown_before, "");
 }
 
@@ -256,7 +220,6 @@ fn a_cage_session_started_with_a_prompt_gets_the_hook_set_behind_the_options_of_
         assert_eq!(events(&settings), EVENTS);
         assert!(hook_command(&settings).contains("event 'api' "));
         assert_eq!(given.own, [own, &["--", "--", "hello"]].concat());
-        assert_eq!(started.capabilities(), Some("events,typing,start-note"));
         assert_eq!(started.shown_before, "");
     }
 }
@@ -273,41 +236,22 @@ fn a_cage_without_a_separator_gets_one_before_the_hook_set() {
 }
 
 #[test]
-fn the_setting_chooses_the_entries_and_the_capability_names() {
-    const WAITING: &str = "AskUserQuestion|ExitPlanMode";
-    let every_call: &[&str] = &["Bash|Agent", WAITING];
+fn every_session_gets_the_one_hook_set_and_takes_deliveries() {
+    for location in ["--host", "--cage"] {
+        let sandbox = Sandbox::new();
+        sandbox.write_env_file("SESSION_BOARD_PORT=1\n");
 
-    for (env_file, named, before_calls) in [
-        (
-            "SESSION_BOARD_HOOK_SET=whole\n",
-            EVENTS.to_vec(),
-            every_call,
-        ),
-        ("SESSION_BOARD_HOOK_SET=\n", EVENTS.to_vec(), every_call),
-        ("SESSION_BOARD_PORT=1\n", EVENTS.to_vec(), every_call),
-        (
-            "SESSION_BOARD_HOOK_SET=without-calls\n",
-            events_without_calls(),
-            &[WAITING],
-        ),
-    ] {
-        for location in ["--host", "--cage"] {
-            let sandbox = Sandbox::new();
-            sandbox.write_env_file(env_file);
+        let started = launch(&sandbox, &[location], unchanged);
 
-            let started = launch(&sandbox, &[location], unchanged);
-
-            let settings = started.given().settings;
-            assert_eq!(events(&settings), named, "{env_file:?} {location}");
-            assert_eq!(
-                matchers(&settings, "PreToolUse"),
-                before_calls,
-                "{env_file:?} {location}"
-            );
-            assert_eq!(started.capabilities(), Some("events,typing,start-note"));
-            assert!(started.takes_deliveries, "{env_file:?} {location}");
-            assert_eq!(started.shown_before, "");
-        }
+        let settings = started.given().settings;
+        assert_eq!(events(&settings), EVENTS, "{location}");
+        assert_eq!(
+            matchers(&settings, "PreToolUse"),
+            ["Bash|Agent", "AskUserQuestion|ExitPlanMode"],
+            "{location}"
+        );
+        assert!(started.takes_deliveries, "{location}");
+        assert_eq!(started.shown_before, "");
     }
 }
 
@@ -329,7 +273,7 @@ fn bash_entries<'a>(settings: &'a Value, event: &str) -> Vec<(&'a str, &'a str)>
 }
 
 #[test]
-fn further_commands_get_their_entries_and_the_session_the_capability() {
+fn further_commands_get_their_entries() {
     const GH: (&str, &str) = ("Bash(gh pr create *)", "'api' >/dev/null 2>&1 || true");
     const PLAIN: (&str, &str) = (
         "Bash(create-pr *)",
@@ -340,34 +284,24 @@ fn further_commands_get_their_entries_and_the_session_the_capability() {
         "'api' 'open pr' >/dev/null 2>&1 || true",
     );
 
-    for (hook_set, named) in [
-        ("whole", EVENTS.to_vec()),
-        ("without-calls", events_without_calls()),
-    ] {
-        for location in ["--host", "--cage"] {
-            let sandbox = Sandbox::new();
-            sandbox.write_env_file(&format!(
-                "SESSION_BOARD_HOOK_SET={hook_set}\n\
-                 SESSION_BOARD_PR_COMMANDS=Bash(create-pr *), Bash(*/open pr *),Bash(create-pr *)\n"
-            ));
+    for location in ["--host", "--cage"] {
+        let sandbox = Sandbox::new();
+        sandbox.write_env_file(
+            "SESSION_BOARD_PR_COMMANDS=Bash(create-pr *), Bash(*/open pr *),Bash(create-pr *)\n",
+        );
 
-            let started = launch(&sandbox, &[location, "--name", "api"], unchanged);
+        let started = launch(&sandbox, &[location, "--name", "api"], unchanged);
 
-            let settings = started.given().settings;
-            assert_eq!(events(&settings), named, "{hook_set} {location}");
-            for event in ["PostToolUse", "PostToolUseFailure"] {
-                assert_eq!(
-                    bash_entries(&settings, event),
-                    [GH, PLAIN, PATHED],
-                    "{hook_set} {location} {event}"
-                );
-            }
+        let settings = started.given().settings;
+        assert_eq!(events(&settings), EVENTS, "{location}");
+        for event in ["PostToolUse", "PostToolUseFailure"] {
             assert_eq!(
-                started.capabilities(),
-                Some("events,pr-commands,typing,start-note")
+                bash_entries(&settings, event),
+                [GH, PLAIN, PATHED],
+                "{location} {event}"
             );
-            assert_eq!(started.shown_before, "");
         }
+        assert_eq!(started.shown_before, "");
     }
 }
 
@@ -383,7 +317,6 @@ fn further_commands_of_another_form_are_left_out_behind_one_line() {
         assert_eq!(events(&settings), EVENTS, "{location}");
         assert!(hook_command(&settings).contains("event 'api' "));
         assert_eq!(bash_entries(&settings, "PostToolUse").len(), 1);
-        assert_eq!(started.capabilities(), Some("events,typing,start-note"));
         let reason = started.reason_after(NO_PR_COMMANDS);
         assert!(reason.starts_with("SESSION_BOARD_PR_COMMANDS "), "{reason}");
         assert!(reason.contains("Bash(<command> *)"), "{reason}");
@@ -392,33 +325,17 @@ fn further_commands_of_another_form_are_left_out_behind_one_line() {
 }
 
 #[test]
-fn further_commands_do_nothing_without_a_hook_set() {
-    for value in ["Bash(create-pr *)", "hidden"] {
-        let sandbox = Sandbox::new();
-        sandbox.write_env_file(&format!(
-            "SESSION_BOARD_HOOK_SET=none\nSESSION_BOARD_PR_COMMANDS={value}\n"
-        ));
-
-        let started = launch(&sandbox, &["--host", "--", "hello"], unchanged);
-
-        started.assert_untouched(&["hello"]);
-        assert_eq!(started.shown_before, "", "{value}");
-    }
-}
-
-#[test]
-fn without_an_environment_file_the_hook_set_is_whole() {
+fn without_an_environment_file_the_hook_set_is_the_same() {
     let sandbox = Sandbox::new();
     assert!(!sandbox.env_file().exists());
 
     let started = launch(&sandbox, &["--host"], unchanged);
 
     assert_eq!(events(&started.given().settings), EVENTS);
-    assert_eq!(started.capabilities(), Some("events,typing,start-note"));
 }
 
 #[test]
-fn a_launcher_without_a_home_gives_a_host_session_the_whole_hook_set() {
+fn a_launcher_without_a_home_gives_a_host_session_the_hook_set() {
     let sandbox = Sandbox::new();
 
     let started = launch(&sandbox, &["--host"], |command| {
@@ -427,35 +344,6 @@ fn a_launcher_without_a_home_gives_a_host_session_the_whole_hook_set() {
 
     assert_eq!(events(&started.given().settings), EVENTS);
     assert_eq!(started.shown_before, "");
-}
-
-#[test]
-fn the_value_none_passes_the_arguments_through_in_silence() {
-    let args = ["--settings", "{\"broken", "--settings=x", "", "--", "a b"];
-
-    for location in ["--host", "--cage"] {
-        let sandbox = with_hook_set("none");
-
-        let started = launch(
-            &sandbox,
-            &[&[location, "--"], &args[..]].concat(),
-            unchanged,
-        );
-
-        started.assert_untouched(&args);
-        assert_eq!(started.shown_before, "");
-    }
-}
-
-#[test]
-fn the_setting_is_not_read_from_the_launchers_environment() {
-    let sandbox = with_hook_set("none");
-
-    let started = launch(&sandbox, &["--host", "--", "hello"], |command| {
-        command.env("SESSION_BOARD_HOOK_SET", "whole");
-    });
-
-    started.assert_untouched(&["hello"]);
 }
 
 #[test]
@@ -506,76 +394,133 @@ fn the_users_settings_file_is_found_from_the_directory_of_the_session() {
         assert_eq!(stop.len(), 2, "{stop:?}");
         assert_eq!(stop[0], own_entry);
         assert_eq!(given.own, [own, &["--continue", "--", "hello"]].concat());
-        assert_eq!(started.capabilities(), Some("events,typing,start-note"));
     }
 }
 
 #[test]
-fn settings_that_cannot_take_the_hook_set_reach_the_program_as_they_are_behind_one_line() {
+fn an_environment_file_that_cannot_be_read_leaves_out_only_the_further_commands() {
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(sandbox.env_file()).expect("a directory in its place");
+
+    for location in ["--host", "--cage"] {
+        let started = launch(&sandbox, &[location], unchanged);
+
+        assert_eq!(events(&started.given().settings), EVENTS, "{location}");
+        let reason = started.reason_after(NO_PR_COMMANDS);
+        assert!(reason.starts_with("cannot read "), "{reason}");
+    }
+}
+
+/// Asserts that `launch` with `words` says in one line that it fails with `message` and exits with
+/// status 1, and that it neither ran a program nor left anything in the runtime directory. `adjust`
+/// changes the launcher's surroundings.
+fn assert_launch_fails(
+    sandbox: &Sandbox,
+    words: &[&str],
+    message: &str,
+    adjust: impl FnOnce(&mut Command),
+) {
+    let terminal = Terminal::new(SIZE);
+    let mut command = sandbox.session_command(&terminal, [&["launch"], words].concat());
+    adjust(&mut command);
+
+    let status = Running::spawn(command).wait();
+
+    terminal.wait_for(b"\n");
+    assert_eq!(
+        String::from_utf8_lossy(&terminal.output()),
+        format!("session-board: launch: {message}\r\n"),
+        "{words:?}"
+    );
+    assert_eq!(status.code(), Some(1), "{words:?}");
+    assert!(!sandbox.a_default_stand_in_ran(), "{words:?}");
+    let sockets = sandbox.socket_dir();
+    let runtime = sockets.parent().expect("the runtime directory");
+    let left: Vec<PathBuf> = fs::read_dir(runtime)
+        .expect("the runtime directory")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    assert_eq!(left, Vec::<PathBuf>::new(), "{words:?}");
+}
+
+#[test]
+fn settings_that_cannot_take_the_hook_set_fail_the_launch() {
+    const CORRECT: &str = "correct what --settings is given, or leave it out";
+
     for (location, own) in [("--host", &[][..]), ("--cage", &["--mode", "plan", "--"])] {
-        for value in [
-            "{\"hidden\": ",
-            "missing-hidden.json",
-            "{\"hooks\": \"hidden\"}",
+        for (value, reason) in [
+            ("{\"hidden\": ", "the --settings value is not a JSON object"),
+            (
+                "missing-hidden.json",
+                "cannot read the file given to --settings: No such file or directory (os error 2)",
+            ),
+            (
+                "{\"hooks\": \"hidden\"}",
+                "hooks in the --settings value is not an object",
+            ),
         ] {
             let sandbox = Sandbox::new();
-            let args = [own, &["--settings", value, "-c", "--", "hello"]].concat();
+            // The launch says only why it failed, not also what else it would have left out.
+            sandbox.write_env_file("SESSION_BOARD_PR_COMMANDS=unusable\n");
+            let words = [
+                &[location, "--"],
+                own,
+                &["--settings", value, "-c", "--", "hello"],
+            ]
+            .concat();
 
-            let started = launch(
-                &sandbox,
-                &[&[location, "--"], &args[..]].concat(),
-                unchanged,
-            );
-
-            started.assert_untouched(&args);
-            assert!(started.reason().contains("--settings"), "{value}");
-            assert!(!started.reason().contains("hidden"), "{value}");
+            assert_launch_fails(&sandbox, &words, &format!("{reason}; {CORRECT}"), unchanged);
         }
     }
 }
 
 #[test]
-fn a_setting_that_cannot_be_used_leaves_the_program_as_it_is_behind_one_line() {
-    let unknown = with_hook_set("everything");
-    let unreadable = Sandbox::new();
-    fs::create_dir_all(unreadable.env_file()).expect("a directory in its place");
+fn a_cage_whose_hooks_cannot_be_told_where_the_board_is_fails_the_launch() {
+    const CANNOT: &str = "a cage's hooks cannot be told where the board is";
+    const CORRECT: &str = "correct SESSION_BOARD_PORT, SESSION_BOARD_STATE or HOME";
+    let sandbox = Sandbox::new();
 
-    for (sandbox, reason) in [
-        (unknown, "SESSION_BOARD_HOOK_SET is not one of"),
-        (unreadable, "cannot read "),
-    ] {
-        for location in ["--host", "--cage"] {
-            let started = launch(&sandbox, &[location, "--", "--", "hello"], unchanged);
-
-            started.assert_untouched(&["--", "hello"]);
-            assert!(started.reason().starts_with(reason), "{}", started.reason());
-        }
-    }
+    assert_launch_fails(
+        &sandbox,
+        &["--cage"],
+        &format!("{CANNOT}: SESSION_BOARD_PORT must be a port number, got \"x\"; {CORRECT}"),
+        |command| {
+            command.env("SESSION_BOARD_PORT", "x");
+        },
+    );
+    assert_launch_fails(
+        &sandbox,
+        &["--cage"],
+        &format!(
+            "{CANNOT}: the home directory is unknown, so the default state or projects directory \
+             cannot be placed; {CORRECT}"
+        ),
+        |command| {
+            command.env_remove("HOME").env_remove("SESSION_BOARD_STATE");
+        },
+    );
 }
 
 #[test]
-fn capability_names_in_the_launchers_environment_do_not_reach_the_program() {
-    for (hook_set, args, capabilities) in [
-        ("none", &["hello"][..], None),
-        ("unknown", &["hello"], None),
-        ("whole", &["--settings", "{"], None),
-        ("whole", &["hello"], Some("events,typing,start-note")),
-    ] {
-        for location in ["--host", "--cage"] {
-            let sandbox = with_hook_set(hook_set);
-            let separator: &[&str] = if location == "--cage" { &["--"] } else { &[] };
-            let words = [&[location, "--"], separator, args].concat();
+fn a_launcher_whose_executable_is_gone_fails_the_launch() {
+    for location in ["--host", "--cage"] {
+        let checkout = BoardCheckout::new();
+        let launcher = checkout.dir.path().join("launcher");
+        fs::write(&launcher, unlinked_run_of(&checkout.binary())).expect("a launcher");
+        fs::set_permissions(&launcher, Permissions::from_mode(0o755)).expect("it is runnable");
+        let mut sandbox = Sandbox::new();
+        sandbox.run_binary(launcher);
 
-            let started = launch(&sandbox, &words, |command| {
-                command.env(CAPABILITIES, "stale");
-            });
-
-            assert_eq!(
-                started.capabilities(),
-                capabilities,
-                "{hook_set} {location}"
-            );
-        }
+        assert_launch_fails(
+            &sandbox,
+            &[location],
+            &format!(
+                "the session-board executable {}.run (deleted) is gone; build it again with \
+                 scripts/build",
+                checkout.binary().display()
+            ),
+            unchanged,
+        );
     }
 }
 

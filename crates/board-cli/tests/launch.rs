@@ -105,10 +105,7 @@ fn the_program_gets_a_controlling_terminal_the_terminal_size_and_the_launchers_e
         .env()
         .iter()
         .map(|(name, value)| [name.as_bytes(), b"=", value.as_bytes()].concat())
-        .chain([
-            format!("CLAUDE_SESSION_BOARD_PROGRAM_PID={pid}").into_bytes(),
-            b"CLAUDE_SESSION_BOARD_CAPABILITIES=events,typing,start-note".to_vec(),
-        ])
+        .chain([format!("CLAUDE_SESSION_BOARD_PROGRAM_PID={pid}").into_bytes()])
         .collect();
     let expected: BTreeSet<&[u8]> = given.iter().map(Vec::as_slice).collect();
     assert_eq!(environment, expected);
@@ -545,10 +542,8 @@ fn launch_gives_the_program_its_process_id_on_the_host_and_in_a_cage() {
 }
 
 #[test]
-fn a_claude_launched_without_the_hook_set_is_given_the_board_instruction_and_a_claude_it_starts_is_not()
- {
+fn a_launched_claude_is_given_the_board_instruction_and_a_claude_it_starts_is_not() {
     let sandbox = Sandbox::new();
-    sandbox.choose_hook_set("none");
     let reports = report_dir();
     let nested_dir = reports.path().join("started-by-the-program");
     fs::create_dir(&nested_dir).expect("a directory for the nested claude");

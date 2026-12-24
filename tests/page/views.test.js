@@ -9,7 +9,6 @@ const {
   registered,
   compose,
   labels,
-  takesRequests,
   itemKinds,
   framed,
   rowMark,
@@ -84,15 +83,6 @@ test("the declared views add their labels to the title", () => {
     ["Hub"],
   );
   assert.deepStrictEqual(labels({ views: ["hub"] }, all), []);
-});
-
-test("a session takes requests when a view it declared does", () => {
-  const all = [view("plain"), view("hub", { takesRequests: true })];
-
-  assert.ok(takesRequests({ declaredViews: ["newer", "plain", "hub"] }, all));
-  for (const session of [{}, { declaredViews: ["plain"] }, { views: ["hub"] }]) {
-    assert.ok(!takesRequests(session, all), JSON.stringify(session));
-  }
 });
 
 test("the kinds of the items that views own are those their modules name", () => {
