@@ -12,7 +12,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use super::linked::{LAUNCH_SIZE, command_on_board};
-use super::{Desktop, PATIENCE, Running, Terminal, path_arg, wait_until};
+use super::{Desktop, PATIENCE, Running, START_SESSION, Terminal, path_arg, wait_until};
 use crate::common::Board;
 
 pub const SECOND_OUTPUT: &str = "DP-3";
@@ -22,17 +22,6 @@ pub const TERMINAL: &str = "alacritty -e ";
 const SLOW_START: Duration = Duration::from_secs(40);
 /// What the stand-in of [`Starting::ask_before_registering`] asks.
 pub const QUESTION: &str = "QUESTION: trust? y/n";
-
-/// The line of a stand-in's script that reports the session `session_id` to the board as Claude
-/// Code's hook does, with `binary`. The hook finds `setsid`, which starts the session's lifeline, on
-/// the system's directories, which the desktop's own `PATH` does not hold.
-pub fn report_to_board(session_id: &str, binary: &Path) -> String {
-    format!(
-        "printf '{{\"session_id\": \"{session_id}\", \"cwd\": \"%s\"}}' \"$(pwd -P)\" |\n\
-           PATH=\"$PATH:/usr/bin:/bin\" '{binary}' register >/dev/null 2>&1\n",
-        binary = binary.display(),
-    )
-}
 
 /// What a recording stand-in saw when the session host ran it.
 #[derive(Debug, PartialEq, Eq)]
@@ -57,7 +46,7 @@ impl Starting {
     }
 
     /// Like [`Starting::new`], on `desktop`.
-    pub fn on(desktop: Desktop, settings: &[(&str, &str)]) -> Self {
+    pub fn on(mut desktop: Desktop, settings: &[(&str, &str)]) -> Self {
         let projects = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a projects directory");
         let work = projects.path().join("work");
         fs::create_dir(&work).expect("the work root");
@@ -65,6 +54,9 @@ impl Starting {
         let mut all = vec![("SESSION_BOARD_CAGE_WORK_ROOTS", path_arg(&work))];
         all.extend_from_slice(settings);
         let board = desktop.serve_board(&all);
+        desktop
+            .sandbox
+            .run_binary(board.checkout().join(".bin/session-board"));
         Self {
             desktop,
             board,
@@ -112,11 +104,11 @@ impl Starting {
     /// goes on; on `n` it exits with status 3; any other key it prints as `heard:` and the key in
     /// hex. It ends by itself once its records are removed.
     pub fn ask_before_registering(&self, session_id: &str) {
-        let report = report_to_board(session_id, &self.board.entry());
         self.desktop.sandbox.stand_in(
             "claude",
             &format!(
                 "#!/bin/sh\n\
+                 {START_SESSION}\
                  keys='{keys}'\n\
                  sizes='{sizes}'\n\
                  trap 'resized=1' WINCH\n\
@@ -130,7 +122,7 @@ impl Starting {
                    printf '%s\\n' \"$key\" >>\"$keys\"\n\
                    case $key in\n\
                      79)\n\
-                       {report}\
+                       start_session {session_id}\n\
                        printf REGISTERED ;;\n\
                      6e) exit 3 ;;\n\
                      *) printf 'heard:%s' \"$key\" ;;\n\

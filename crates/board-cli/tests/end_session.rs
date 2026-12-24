@@ -14,8 +14,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use pty::{
-    ControlView, LinkedWorld, Location, Lookup, PATIENCE, Removal, Running, Terminal, ViewFrame,
-    lookup_and_removal, path_arg, podman_stand_in, report_dir, wait_until,
+    ControlView, LinkedWorld, Location, Lookup, PATIENCE, Removal, Running, START_SESSION,
+    Terminal, ViewFrame, lookup_and_removal, path_arg, podman_stand_in, report_dir, wait_until,
 };
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
@@ -35,23 +35,18 @@ const CAGE_SID: &str = "5e1f0a2c-9b7d-4c3e-8a6f-0d1e2f3a4b5c";
 const SLOW_TO_END: &str =
     "#!/bin/sh\ntrap 'sleep 1; exit 143' TERM\nprintf READY\nwhile :; do sleep 0.05; done\n";
 /// What `claude-cage` does in a launched session: it writes its process ID into the directory
-/// given as its first argument, reports the session as Claude Code's hook does inside a cage whose
-/// wrapper it is, given the session id and the binary to report with, and then ignores SIGTERM, so
-/// only the forced stage ends it. The report runs in a process tree of its own, so no `claude` is
-/// above it and the lifeline follows `CLAUDE_PID`, this stand-in.
-const STUBBORN_IN_CAGE: &str = "#!/bin/sh\n\
-    dir=$1\n\
-    sid=$2\n\
-    binary=$3\n\
-    trap '' TERM\n\
-    echo $$ >\"$dir/pid\"\n\
-    printf '{\"session_id\": \"%s\", \"cwd\": \"%s\"}' \"$sid\" \"$(pwd)\" >\"$dir/input\"\n\
-    CLAUDE_PID=$$ AGENT_CAGE=1 AGENT_CAGE_HOST_PID=$$ setsid -f sh -c \
-      '\"$1\" register <\"$2/input\" >/dev/null 2>&1; : >\"$2/registered\"' sh \"$binary\" \"$dir\"\n\
-    i=0\n\
-    while [ ! -e \"$dir/registered\" ] && [ \"$i\" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done\n\
-    printf READY\n\
-    while :; do sleep 0.05; done\n";
+/// given as its first argument, starts the session under [`CAGE_SID`], and then ignores SIGTERM,
+/// so only the forced stage ends it.
+fn stubborn_in_cage() -> String {
+    format!(
+        "#!/bin/sh\n\
+         {START_SESSION}\
+         trap '' TERM\n\
+         echo $$ >\"$1/pid\"\n\
+         start_session_in_cage {CAGE_SID}\n\
+         while :; do sleep 0.05; done\n"
+    )
+}
 
 /// The programs the board's launcher script needs, which the server's `PATH` must still find.
 const LAUNCHER_TOOLS: [&str; 2] = ["dirname", "readlink"];
@@ -116,14 +111,13 @@ struct CageSession {
 impl CageSession {
     /// Launches the session, and returns once the board shows it controllable and live.
     fn start(world: &LinkedWorld, name: &'static str) -> Self {
-        world.sandbox.stand_in("claude-cage", STUBBORN_IN_CAGE);
+        world.sandbox.stand_in("claude-cage", &stubborn_in_cage());
         let reports = report_dir();
-        let binary = world.board.entry();
         let (terminal, launcher) = world.start(
             name,
             Location::Cage,
             reports.path(),
-            &[path_arg(reports.path()), CAGE_SID, path_arg(&binary)],
+            &[path_arg(reports.path())],
             true,
         );
         wait_until(

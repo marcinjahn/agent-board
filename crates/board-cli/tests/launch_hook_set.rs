@@ -18,7 +18,7 @@ use board_session_host::protocol::Role;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use pty::{Peer, Running, Sandbox, Terminal, path_arg, report_dir};
+use pty::{LaunchedArguments, Location, Peer, Running, Sandbox, Terminal, path_arg, report_dir};
 
 const SIZE: Size = Size { cols: 97, rows: 31 };
 const CAPABILITIES: &str = "CLAUDE_SESSION_BOARD_CAPABILITIES";
@@ -57,6 +57,8 @@ fn events_without_calls() -> Vec<&'static str> {
 
 /// What the program of a launch was started with.
 struct Started {
+    location: Location,
+    /// All arguments, the launcher's own included.
     args: Vec<String>,
     environment: Vec<String>,
     /// What the terminal showed until the program's first output.
@@ -74,20 +76,9 @@ impl Started {
             .find_map(|entry| entry.strip_prefix(CAPABILITIES)?.strip_prefix('='))
     }
 
-    /// The settings in the only `--settings`, which has to be the argument at `index`.
-    fn settings_at(&self, index: usize) -> Value {
-        let places: Vec<usize> = (0..self.args.len())
-            .filter(|&place| self.args[place].starts_with("--settings"))
-            .collect();
-        assert_eq!(places, [index], "{:?}", self.args);
-        serde_json::from_str(&self.args[index + 1]).expect("the settings are JSON")
-    }
-
-    /// The arguments without the `--settings` at `index` and its value.
-    fn args_without_settings_at(&self, index: usize) -> Vec<&str> {
-        let mut args: Vec<&str> = self.args.iter().map(String::as_str).collect();
-        args.drain(index..index + 2);
-        args
+    /// The arguments with the launcher's own taken out, which have to be there.
+    fn given(&self) -> LaunchedArguments {
+        LaunchedArguments::of(self.location, &self.args).expect("the hook set")
     }
 
     fn assert_untouched(&self, args: &[&str]) {
@@ -130,8 +121,8 @@ fn launch(sandbox: &Sandbox, words: &[&str], adjust: impl FnOnce(&mut Command)) 
          head -c 1 >/dev/null\n",
         reports = path_arg(reports.path()),
     );
-    sandbox.stand_in("claude", &recorder);
-    sandbox.stand_in("claude-cage", &recorder);
+    sandbox.stand_in_as_given("claude", &recorder);
+    sandbox.stand_in_as_given("claude-cage", &recorder);
     let terminal = Terminal::new(SIZE);
     let mut command = sandbox.session_command(&terminal, [&["launch"], words].concat());
     adjust(&mut command);
@@ -151,6 +142,11 @@ fn launch(sandbox: &Sandbox, words: &[&str], adjust: impl FnOnce(&mut Command)) 
     let output = String::from_utf8(output).expect("the output is text");
     let (shown_before, _) = output.split_once(STARTED).expect("the program's output");
     Started {
+        location: if words.contains(&"--cage") {
+            Location::Cage
+        } else {
+            Location::Host
+        },
         args: nul_separated(&reports.path().join("args")),
         environment: nul_separated(&reports.path().join("environ")),
         shown_before: shown_before.to_owned(),
@@ -223,7 +219,7 @@ fn the_command(settings: &Value, wanted: impl Fn(&Value) -> bool) -> &str {
 
 #[test]
 fn a_host_session_started_with_a_prompt_gets_the_hook_set_before_everything_else() {
-    let sandbox = with_hook_set("whole");
+    let sandbox = Sandbox::new();
 
     let started = launch(
         &sandbox,
@@ -231,11 +227,8 @@ fn a_host_session_started_with_a_prompt_gets_the_hook_set_before_everything_else
         unchanged,
     );
 
-    let prompt_at = started.args.len() - 1;
-    assert_eq!(started.args[prompt_at], "--settings are odd");
-    assert_eq!(started.args[0], "--settings");
-    assert_eq!(started.args[2..prompt_at], ["--"]);
-    let settings: Value = serde_json::from_str(&started.args[1]).expect("the settings are JSON");
+    let LaunchedArguments { own, settings } = started.given();
+    assert_eq!(own, ["--", "--settings are odd"]);
     assert_eq!(events(&settings), EVENTS);
     assert!(hook_command(&settings).contains("event 'api' "));
     assert_eq!(started.capabilities(), Some("events,typing,start-note"));
@@ -245,7 +238,7 @@ fn a_host_session_started_with_a_prompt_gets_the_hook_set_before_everything_else
 #[test]
 fn a_cage_session_started_with_a_prompt_gets_the_hook_set_behind_the_options_of_the_cage() {
     for own in [&["--mode", "plan"][..], &["--mode", "auto", "--mount-cwd"]] {
-        let sandbox = with_hook_set("whole");
+        let sandbox = Sandbox::new();
         let words = [
             &["--cage", "--name", "api", "--"],
             own,
@@ -255,14 +248,11 @@ fn a_cage_session_started_with_a_prompt_gets_the_hook_set_behind_the_options_of_
 
         let started = launch(&sandbox, &words, unchanged);
 
-        let settings_at = own.len() + 1;
-        let settings = started.settings_at(settings_at);
+        let given = started.given();
+        let settings = given.settings;
         assert_eq!(events(&settings), EVENTS);
         assert!(hook_command(&settings).contains("event 'api' "));
-        assert_eq!(
-            started.args_without_settings_at(settings_at),
-            [own, &["--", "--", "hello"]].concat()
-        );
+        assert_eq!(given.own, [own, &["--", "--", "hello"]].concat());
         assert_eq!(started.capabilities(), Some("events,typing,start-note"));
         assert_eq!(started.shown_before, "");
     }
@@ -270,15 +260,13 @@ fn a_cage_session_started_with_a_prompt_gets_the_hook_set_behind_the_options_of_
 
 #[test]
 fn a_cage_without_a_separator_gets_one_before_the_hook_set() {
-    let sandbox = with_hook_set("whole");
+    let sandbox = Sandbox::new();
 
     let started = launch(&sandbox, &["--cage", "--", "--mode", "plan"], unchanged);
 
-    assert_eq!(events(&started.settings_at(3)), EVENTS);
-    assert_eq!(
-        started.args_without_settings_at(3),
-        ["--mode", "plan", "--"]
-    );
+    let given = started.given();
+    assert_eq!(events(&given.settings), EVENTS);
+    assert_eq!(given.own, ["--mode", "plan", "--"]);
 }
 
 #[test]
@@ -300,13 +288,13 @@ fn the_setting_chooses_the_entries_and_the_capability_names() {
             &[WAITING],
         ),
     ] {
-        for (location, settings_at) in [("--host", 0), ("--cage", 1)] {
+        for location in ["--host", "--cage"] {
             let sandbox = Sandbox::new();
             sandbox.write_env_file(env_file);
 
             let started = launch(&sandbox, &[location], unchanged);
 
-            let settings = started.settings_at(settings_at);
+            let settings = started.given().settings;
             assert_eq!(events(&settings), named, "{env_file:?} {location}");
             assert_eq!(
                 matchers(&settings, "PreToolUse"),
@@ -353,7 +341,7 @@ fn further_commands_get_their_entries_and_the_session_the_capability() {
         ("whole", EVENTS.to_vec()),
         ("without-calls", events_without_calls()),
     ] {
-        for (location, settings_at) in [("--host", 0), ("--cage", 1)] {
+        for location in ["--host", "--cage"] {
             let sandbox = Sandbox::new();
             sandbox.write_env_file(&format!(
                 "SESSION_BOARD_HOOK_SET={hook_set}\n\
@@ -362,7 +350,7 @@ fn further_commands_get_their_entries_and_the_session_the_capability() {
 
             let started = launch(&sandbox, &[location, "--name", "api"], unchanged);
 
-            let settings = started.settings_at(settings_at);
+            let settings = started.given().settings;
             assert_eq!(events(&settings), named, "{hook_set} {location}");
             for event in ["PostToolUse", "PostToolUseFailure"] {
                 assert_eq!(
@@ -382,13 +370,13 @@ fn further_commands_get_their_entries_and_the_session_the_capability() {
 
 #[test]
 fn further_commands_of_another_form_are_left_out_behind_one_line() {
-    for (location, settings_at) in [("--host", 0), ("--cage", 1)] {
+    for location in ["--host", "--cage"] {
         let sandbox = Sandbox::new();
         sandbox.write_env_file("SESSION_BOARD_PR_COMMANDS=Bash(create-pr *),hidden\n");
 
         let started = launch(&sandbox, &[location, "--name", "api"], unchanged);
 
-        let settings = started.settings_at(settings_at);
+        let settings = started.given().settings;
         assert_eq!(events(&settings), EVENTS, "{location}");
         assert!(hook_command(&settings).contains("event 'api' "));
         assert_eq!(bash_entries(&settings, "PostToolUse").len(), 1);
@@ -418,11 +406,11 @@ fn further_commands_do_nothing_without_a_hook_set() {
 #[test]
 fn without_an_environment_file_the_hook_set_is_whole() {
     let sandbox = Sandbox::new();
-    fs::remove_file(sandbox.env_file()).expect("the environment file is removed");
+    assert!(!sandbox.env_file().exists());
 
     let started = launch(&sandbox, &["--host"], unchanged);
 
-    assert_eq!(events(&started.settings_at(0)), EVENTS);
+    assert_eq!(events(&started.given().settings), EVENTS);
     assert_eq!(started.capabilities(), Some("events,typing,start-note"));
 }
 
@@ -434,7 +422,7 @@ fn a_launcher_without_a_home_gives_a_host_session_the_whole_hook_set() {
         command.env_remove("HOME");
     });
 
-    assert_eq!(events(&started.settings_at(0)), EVENTS);
+    assert_eq!(events(&started.given().settings), EVENTS);
     assert_eq!(started.shown_before, "");
 }
 
@@ -469,7 +457,7 @@ fn the_setting_is_not_read_from_the_launchers_environment() {
 
 #[test]
 fn a_name_the_launcher_chose_is_the_one_the_hooks_report() {
-    let sandbox = with_hook_set("whole");
+    let sandbox = Sandbox::new();
     let parent = report_dir();
     let project = parent.path().join("harbor");
     fs::create_dir(&project).expect("a project directory");
@@ -482,13 +470,13 @@ fn a_name_the_launcher_chose_is_the_one_the_hooks_report() {
         panic!("one session: {:?}", started.sessions);
     };
     assert!(name.contains("harbor"), "{name}");
-    let settings = started.settings_at(0);
+    let settings = started.given().settings;
     assert!(hook_command(&settings).contains(&format!("event '{name}' ")));
 }
 
 #[test]
 fn the_users_settings_file_is_found_from_the_directory_of_the_session() {
-    let sandbox = with_hook_set("whole");
+    let sandbox = Sandbox::new();
     let project = report_dir();
     let own_entry = json!({"hooks": [{"type": "command", "command": "true"}]});
     fs::write(
@@ -498,7 +486,7 @@ fn the_users_settings_file_is_found_from_the_directory_of_the_session() {
     .expect("the user's settings");
     let cwd = path_arg(project.path());
 
-    for (location, own, settings_at) in [("--host", &[][..], 0), ("--cage", &["--"][..], 1)] {
+    for (location, own) in [("--host", &[][..]), ("--cage", &["--"][..])] {
         let words = [
             &[location, "--cwd", cwd, "--"],
             own,
@@ -508,15 +496,13 @@ fn the_users_settings_file_is_found_from_the_directory_of_the_session() {
 
         let started = launch(&sandbox, &words, unchanged);
 
-        let settings = started.settings_at(settings_at);
+        let given = started.given();
+        let settings = given.settings;
         assert_eq!(settings["model"], "opus");
         let stop = settings["hooks"]["Stop"].as_array().expect("the entries");
         assert_eq!(stop.len(), 2, "{stop:?}");
         assert_eq!(stop[0], own_entry);
-        assert_eq!(
-            started.args_without_settings_at(settings_at),
-            [own, &["--continue", "--", "hello"]].concat()
-        );
+        assert_eq!(given.own, [own, &["--continue", "--", "hello"]].concat());
         assert_eq!(started.capabilities(), Some("events,typing,start-note"));
     }
 }
@@ -529,7 +515,7 @@ fn settings_that_cannot_take_the_hook_set_reach_the_program_as_they_are_behind_o
             "missing-hidden.json",
             "{\"hooks\": \"hidden\"}",
         ] {
-            let sandbox = with_hook_set("whole");
+            let sandbox = Sandbox::new();
             let args = [own, &["--settings", value, "-c", "--", "hello"]].concat();
 
             let started = launch(
@@ -549,8 +535,7 @@ fn settings_that_cannot_take_the_hook_set_reach_the_program_as_they_are_behind_o
 fn a_setting_that_cannot_be_used_leaves_the_program_as_it_is_behind_one_line() {
     let unknown = with_hook_set("everything");
     let unreadable = Sandbox::new();
-    fs::remove_file(unreadable.env_file()).expect("the environment file is removed");
-    fs::create_dir(unreadable.env_file()).expect("a directory in its place");
+    fs::create_dir_all(unreadable.env_file()).expect("a directory in its place");
 
     for (sandbox, reason) in [
         (unknown, "SESSION_BOARD_HOOK_SET is not one of"),
@@ -656,12 +641,12 @@ fn assert_quiet_success(output: &Output) {
 
 #[test]
 fn a_hook_ends_quietly_and_successfully_without_its_binary_and_with_one_that_does_not_know_event() {
-    for (location, settings_at) in [("--host", 0), ("--cage", 1)] {
+    for location in ["--host", "--cage"] {
         let checkout = BoardCheckout::new();
-        let mut sandbox = with_hook_set("whole");
+        let mut sandbox = Sandbox::new();
         sandbox.run_binary(checkout.binary());
         let started = launch(&sandbox, &[location, "--name", "api"], unchanged);
-        let settings = started.settings_at(settings_at);
+        let settings = started.given().settings;
         let command = hook_command(&settings);
         let scratch = report_dir();
         let called = scratch.path().join("called");

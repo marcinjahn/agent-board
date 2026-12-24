@@ -37,6 +37,7 @@ mod asking;
 mod control_view;
 mod desktop;
 mod hooked;
+mod launched_program;
 mod linked;
 mod peer;
 mod podman;
@@ -74,6 +75,11 @@ pub use hooked::{
     unused_imports,
     reason = "each test file uses its own part of the support"
 )]
+pub use launched_program::{LaunchedArguments, NO_HOOK_SET_EXIT, START_SESSION};
+#[allow(
+    unused_imports,
+    reason = "each test file uses its own part of the support"
+)]
 pub use linked::{LAUNCH_SIZE, LinkedSession, LinkedWorld, Location};
 #[allow(
     unused_imports,
@@ -91,8 +97,8 @@ pub use podman::{Lookup, REMOVAL_FAILURE, Removal, call, lookup_and_removal, pod
 )]
 pub use starting::{
     QUESTION, Recorded, SECOND_OUTPUT, Starting, TERMINAL, assert_only_known_requests,
-    assert_requests, canonical, focus, post_start, post_start_unanswered, report_to_board,
-    separate_spawn, switch, words,
+    assert_requests, canonical, focus, post_start, post_start_unanswered, separate_spawn, switch,
+    words,
 };
 #[allow(
     unused_imports,
@@ -425,17 +431,15 @@ impl Sandbox {
             runtime: TempDir::new().expect("a runtime directory"),
             port: unused_port(),
         };
-        sandbox.stand_in("claude", NOT_REPLACED);
-        sandbox.stand_in("claude-cage", NOT_REPLACED);
-        sandbox.stand_in("podman", NOT_REPLACED);
-        sandbox.stand_in("gh", NOT_REPLACED);
-        sandbox.choose_hook_set("none");
+        fs::create_dir(sandbox.given_scripts()).expect("a directory for the scripts");
+        for program in ["claude", "claude-cage", "podman", "gh"] {
+            sandbox.stand_in_as_given(program, NOT_REPLACED);
+        }
         sandbox
     }
 
     /// Sets `SESSION_BOARD_HOOK_SET` in the board's environment file, which every launch in the
-    /// sandbox reads. A new sandbox has `none`, so that programs get exactly the arguments a test
-    /// gives them.
+    /// sandbox reads. A new sandbox has no such file, so its sessions are given the whole hook set.
     pub fn choose_hook_set(&self, value: &str) {
         self.write_env_file(&format!("SESSION_BOARD_HOOK_SET={value}\n"));
     }
@@ -469,11 +473,27 @@ impl Sandbox {
         self.binary = binary;
     }
 
-    /// Writes the stand-in program `name`, a `/bin/sh` script.
+    /// Writes the stand-in program `name`, a `/bin/sh` script. A `claude` and a `claude-cage` have
+    /// to be given the hook set, as every launched session is, and end with [`NO_HOOK_SET_EXIT`]
+    /// without it; the script sees the arguments without the launcher's own.
     pub fn stand_in(&self, name: &str, script: &str) {
-        let path = self.stand_ins.path().join(name);
-        fs::write(&path, script).expect("a stand-in is written");
-        fs::set_permissions(&path, Permissions::from_mode(0o755)).expect("a stand-in is runnable");
+        if let Some(program) = launched_program::in_place_of(name) {
+            write_program(&self.given_scripts().join(name), script);
+            self.stand_in_as_given(name, &program);
+        } else {
+            self.stand_in_as_given(name, script);
+        }
+    }
+
+    /// Writes the stand-in program `name`, whose script sees all arguments it is started with, for
+    /// a test of what the launcher gives. [`LaunchedArguments`] takes the launcher's own out.
+    pub fn stand_in_as_given(&self, name: &str, script: &str) {
+        write_program(&self.stand_ins.path().join(name), script);
+    }
+
+    /// Where the scripts are that get their arguments without the launcher's own.
+    fn given_scripts(&self) -> PathBuf {
+        self.stand_ins.path().join("given")
     }
 
     /// Whether a stand-in that no test replaced has run.
@@ -608,6 +628,11 @@ fn joined_or_ended(
 
 fn same_settings(left: &Termios, right: &Termios) -> bool {
     format!("{left:?}") == format!("{right:?}")
+}
+
+fn write_program(path: &Path, script: &str) {
+    fs::write(path, script).expect("a stand-in is written");
+    fs::set_permissions(path, Permissions::from_mode(0o755)).expect("a stand-in is runnable");
 }
 
 fn temp_dir() -> TempDir {

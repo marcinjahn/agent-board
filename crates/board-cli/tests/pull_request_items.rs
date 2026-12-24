@@ -189,9 +189,9 @@ fn a_script_lists_its_pull_request_only_when_the_setting_names_it(location: Loca
     assert!(!unnamed.hears(&script_call()));
     unnamed.quit();
 
-    world.sandbox.write_env_file(
-        "SESSION_BOARD_HOOK_SET=whole\nSESSION_BOARD_PR_COMMANDS=Bash(*/create-pr *)\n",
-    );
+    world
+        .sandbox
+        .write_env_file("SESSION_BOARD_PR_COMMANDS=Bash(*/create-pr *)\n");
     let session = launch(&world, location);
     session.fire(script_call());
 

@@ -179,7 +179,7 @@ mod a_hub_that_uses_the_verbs {
             "7c1f4e2a-5b8d-4f30-9a6e-1d2c3b4a5f60".to_owned(),
         );
 
-        session.fire_with_register(hook_sample("SessionStart--clear"));
+        session.fire(hook_sample("SessionStart--clear"));
         session.wait_for_lifeline();
 
         assert!(

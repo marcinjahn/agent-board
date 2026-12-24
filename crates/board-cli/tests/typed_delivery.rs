@@ -630,9 +630,11 @@ mod a_watcher {
     #[test]
     fn is_the_only_way_to_a_session_without_the_hook_set() {
         let world = LinkedWorld::with_env(&[(REMIND_AFTER, "1")]);
+        world.sandbox.choose_hook_set("none");
         world.sandbox.stand_in("notify-send", "#!/bin/sh\nexit 0\n");
         let reports = report_dir();
-        let session = world.launch("work", LINE_PROGRAM, &[path_arg(reports.path())]);
+        let session =
+            world.launch_without_hook_set("work", LINE_PROGRAM, &[path_arg(reports.path())]);
         session.terminal.wait_for(b"READY");
 
         assert_it_is_the_only_way(&world, &session.sid);
@@ -726,7 +728,7 @@ fn a_cleared_session_takes_answers_on_its_new_board_and_only_marks_of_that_board
         &mut session.sid,
         "7c1f4e2a-5b8d-4f30-9a6e-1d2c3b4a5f60".to_owned(),
     );
-    session.fire_with_register(hook_sample("SessionStart--clear"));
+    session.fire(hook_sample("SessionStart--clear"));
 
     let message = answer(&world, &session.sid, "choice", "A");
     assert_eq!(session.next_prompt(), message);

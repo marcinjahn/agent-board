@@ -51,22 +51,24 @@ fn after<'a>(haystack: &'a [u8], marker: &[u8]) -> &'a [u8] {
 fn the_program_gets_a_controlling_terminal_the_terminal_size_and_the_launchers_environment_with_its_process_id()
  {
     let sandbox = Sandbox::new();
-    sandbox.stand_in(
-        "claude",
-        "#!/bin/sh\n\
-         cut -d' ' -f6-8 /proc/$$/stat >\"$1/stat\"\n\
-         echo $$ >\"$1/pid\"\n\
-         stty size >\"$1/size\"\n\
-         pwd -P >\"$1/pwd\"\n\
-         cat /proc/$$/environ >\"$1/environ\"\n",
-    );
     let reports = report_dir();
+    // As given, because a shell in between would add variables of its own.
+    sandbox.stand_in_as_given(
+        "claude",
+        &format!(
+            "#!/bin/sh\n\
+             pwd -P >'{reports}/pwd'\n\
+             cd '{reports}'\n\
+             cut -d' ' -f6-8 /proc/$$/stat >stat\n\
+             echo $$ >pid\n\
+             stty size >size\n\
+             cat /proc/$$/environ >environ\n",
+            reports = path_arg(reports.path())
+        ),
+    );
     let working_dir = report_dir();
     let terminal = Terminal::new(SIZE);
-    let mut command = sandbox.session_command(
-        &terminal,
-        launch_args("environment", &[path_arg(reports.path())]),
-    );
+    let mut command = sandbox.session_command(&terminal, launch_args("environment", &[]));
     command.current_dir(working_dir.path());
     let mut launcher = Running::spawn(command);
 
@@ -103,7 +105,10 @@ fn the_program_gets_a_controlling_terminal_the_terminal_size_and_the_launchers_e
         .env()
         .iter()
         .map(|(name, value)| [name.as_bytes(), b"=", value.as_bytes()].concat())
-        .chain([format!("CLAUDE_SESSION_BOARD_PROGRAM_PID={pid}").into_bytes()])
+        .chain([
+            format!("CLAUDE_SESSION_BOARD_PROGRAM_PID={pid}").into_bytes(),
+            b"CLAUDE_SESSION_BOARD_CAPABILITIES=events,typing,start-note".to_vec(),
+        ])
         .collect();
     let expected: BTreeSet<&[u8]> = given.iter().map(Vec::as_slice).collect();
     assert_eq!(environment, expected);
@@ -457,7 +462,7 @@ fn recording_stand_ins() -> (Sandbox, TempDir) {
 }
 
 /// Runs `launch` with `words` on a terminal and returns the program that ran, followed by what it
-/// was given.
+/// was given besides the hook set.
 fn launched(words: &[&str]) -> Vec<String> {
     let (sandbox, reports) = recording_stand_ins();
     let terminal = Terminal::new(SIZE);
@@ -475,8 +480,8 @@ fn launched(words: &[&str]) -> Vec<String> {
 
 #[test]
 fn launch_runs_the_cage_program_unless_told_otherwise() {
-    assert_eq!(launched(&[]), ["claude-cage"]);
-    assert_eq!(launched(&["--cage"]), ["claude-cage"]);
+    assert_eq!(launched(&[]), ["claude-cage", "--"]);
+    assert_eq!(launched(&["--cage"]), ["claude-cage", "--"]);
     assert_eq!(launched(&["--host"]), ["claude"]);
 }
 
@@ -484,13 +489,13 @@ fn launch_runs_the_cage_program_unless_told_otherwise() {
 fn launch_gives_the_program_the_arguments_from_the_first_word_that_is_not_its_option() {
     assert_eq!(
         launched(&["--resume", "x"]),
-        ["claude-cage", "--resume", "x"]
+        ["claude-cage", "--resume", "x", "--"]
     );
     assert_eq!(
         launched(&["--host", "-c", "fix it"]),
         ["claude", "-c", "fix it"]
     );
-    assert_eq!(launched(&["--hots"]), ["claude-cage", "--hots"]);
+    assert_eq!(launched(&["--hots"]), ["claude-cage", "--hots", "--"]);
     assert_eq!(
         launched(&["--host", "foo", "--name", "x"]),
         ["claude", "foo", "--name", "x"]
@@ -540,8 +545,10 @@ fn launch_gives_the_program_its_process_id_on_the_host_and_in_a_cage() {
 }
 
 #[test]
-fn a_launched_claude_is_given_the_board_instruction_and_a_claude_it_starts_is_not() {
+fn a_claude_launched_without_the_hook_set_is_given_the_board_instruction_and_a_claude_it_starts_is_not()
+ {
     let sandbox = Sandbox::new();
+    sandbox.choose_hook_set("none");
     let reports = report_dir();
     let nested_dir = reports.path().join("started-by-the-program");
     fs::create_dir(&nested_dir).expect("a directory for the nested claude");
@@ -555,7 +562,7 @@ fn a_launched_claude_is_given_the_board_instruction_and_a_claude_it_starts_is_no
     let nested = nested_dir.join("claude");
     fs::write(&nested, format!("#!/bin/sh\n{}", hook("nested"))).expect("the nested claude");
     fs::set_permissions(&nested, fs::Permissions::from_mode(0o755)).expect("it is runnable");
-    sandbox.stand_in(
+    sandbox.stand_in_as_given(
         "claude",
         &format!("#!/bin/sh\n{}'{}'\n", hook("main"), nested.display()),
     );
@@ -577,8 +584,8 @@ fn a_launched_claude_is_given_the_board_instruction_and_a_claude_it_starts_is_no
 
 #[test]
 fn a_leading_double_hyphen_ends_the_options_of_launch() {
-    assert_eq!(launched(&["--", "host"]), ["claude-cage", "host"]);
-    assert_eq!(launched(&["--", "--help"]), ["claude-cage", "--help"]);
+    assert_eq!(launched(&["--", "host"]), ["claude-cage", "host", "--"]);
+    assert_eq!(launched(&["--", "--help"]), ["claude-cage", "--help", "--"]);
 }
 
 #[test]
@@ -599,5 +606,5 @@ fn launch_names_the_session_before_a_double_hyphen_and_not_after_it() {
     assert!(!sandbox.socket_path("y").exists());
     terminal.write(b"\r");
     assert_eq!(launcher.wait().code(), Some(0));
-    assert_eq!(read(&reports.path().join("ran")), "--name\ny\n");
+    assert_eq!(read(&reports.path().join("ran")), "--name\ny\n--\n");
 }

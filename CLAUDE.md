@@ -106,8 +106,12 @@ too; `typing` that its session host takes deliveries, which `ProgramSetup` tells
 hook set and which only a hook set with the submitted-prompt entry does, since that entry confirms
 them; `start-note` that its hook set gives it the start note.
 
-A test that launches a session has the hook set off (`SESSION_BOARD_HOOK_SET=none`, which `Sandbox`
-in `crates/board-cli/tests/pty/mod.rs` writes) unless it needs it.
+A session a test launches is given the whole hook set, as every session is. The `claude` and
+`claude-cage` that `Sandbox::stand_in` writes (`crates/board-cli/tests/pty/mod.rs`) take the
+launcher's own arguments before the test's script sees the rest, and end with 97 when they were given
+none. A test of what the launcher gives uses `stand_in_as_given`, and `LaunchedArguments` to take
+them apart. Only a test about a session without the hook set, or about the setting, writes
+`SESSION_BOARD_HOOK_SET`.
 
 ## Typed delivery
 

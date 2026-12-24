@@ -10,34 +10,36 @@ use std::process::Command;
 use board_session_host::Size;
 use serde_json::Value;
 
-use super::{PATIENCE, Running, Sandbox, Terminal, path_arg, wait_until};
+use super::{PATIENCE, Running, START_SESSION, Sandbox, Terminal, path_arg, wait_until};
 use crate::common::Board;
 
 /// The size of the terminal a session is launched on.
 pub const LAUNCH_SIZE: Size = Size { cols: 80, rows: 24 };
 /// The stand-in program that does what a test asks, after the session is reported to the board.
 const BEHAVIOUR: &str = "stand-in-program";
-/// What `claude` does in a launched session: it reports the session as Claude Code's hook does,
+/// What `claude` does in a session without the hook set: it reports the session with `register`,
 /// given the session id and the binary to report with, and then becomes the program of the test
-/// with the rest of its arguments. A launch with the hook set puts its settings first.
-const REPORTING_CLAUDE: &str = "#!/bin/sh\n\
-    [ \"$1\" = --settings ] && shift 2\n\
+/// with the rest of its arguments.
+const REGISTERING_CLAUDE: &str = "#!/bin/sh\n\
     sid=$1\n\
     binary=$2\n\
     shift 2\n\
-    printf '{\"session_id\": \"%s\", \"cwd\": \"%s\"}' \"$sid\" \"$(pwd)\" |\n\
+    printf '{\"session_id\": \"%s\", \"cwd\": \"%s\"}' \"$sid\" \"$(pwd -P)\" |\n\
       \"$binary\" register >/dev/null 2>&1\n\
     exec stand-in-program \"$@\"\n";
-/// What `claude-cage` does in a launched session: the same, as Claude Code's hook reports it inside
-/// a cage whose wrapper the stand-in is. The report runs in a process tree of its own, so no
-/// `claude` above the test run is taken for the session's.
-const REPORTING_CAGE: &str = "#!/bin/sh\n\
-    sid=$1\n\
-    binary=$2\n\
-    shift 2\n\
-    printf '{\"session_id\": \"%s\", \"cwd\": \"%s\"}' \"$sid\" \"$(pwd)\" |\n\
-      CLAUDE_PID=$$ AGENT_CAGE=1 AGENT_CAGE_HOST_PID=$$ setsid -f \"$binary\" register >/dev/null 2>&1\n\
-    exec stand-in-program \"$@\"\n";
+
+/// What a launched program does: it starts the session whose id is its first argument with
+/// `start`, one of the functions of [`START_SESSION`], and then becomes the program of the test
+/// with the rest of its arguments.
+fn starting_program(start: &str) -> String {
+    format!(
+        "#!/bin/sh\n\
+         {START_SESSION}\
+         {start} \"$1\"\n\
+         shift\n\
+         exec stand-in-program \"$@\"\n"
+    )
+}
 
 /// Where a session's program runs.
 #[derive(Clone, Copy)]
@@ -99,9 +101,10 @@ impl LinkedWorld {
 
     /// A world whose board server and every run of the binary have `env` on top of the board's
     /// defaults. The server's `PATH` is the sandbox's, so a `podman` it finds is the sandbox's
-    /// stand-in, unless `env` gives a `PATH` of its own.
+    /// stand-in, unless `env` gives a `PATH` of its own. Sessions are launched from the board's
+    /// checkout, which is the one their hook commands name.
     pub fn with_env(env: &[(&str, &str)]) -> Self {
-        let sandbox = Sandbox::new();
+        let mut sandbox = Sandbox::new();
         let runtime = sandbox.socket_dir();
         let runtime = runtime.parent().expect("the runtime directory");
         let path = sandbox.search_path();
@@ -111,6 +114,7 @@ impl LinkedWorld {
         ];
         board_env.extend_from_slice(env);
         let board = Board::serving_with(&board_env);
+        sandbox.run_binary(board.checkout().join(".bin/session-board"));
         Self {
             sandbox,
             board,
@@ -137,17 +141,43 @@ impl LinkedWorld {
         program: &str,
         args: &[&str],
     ) -> LinkedSession {
-        match location {
-            Location::Host => self.sandbox.stand_in("claude", REPORTING_CLAUDE),
-            Location::Cage => self.sandbox.stand_in("claude-cage", REPORTING_CAGE),
-        }
-        self.sandbox.stand_in(BEHAVIOUR, program);
+        let (stand_in, start) = match location {
+            Location::Host => ("claude", "start_session"),
+            Location::Cage => ("claude-cage", "start_session_in_cage"),
+        };
+        self.sandbox.stand_in(stand_in, &starting_program(start));
+        let sid = self.next_sid();
+        let program_args = [&[sid.as_str()], args].concat();
+        self.launch_linked(location, name, program, sid.clone(), &program_args)
+    }
+
+    /// Like [`launch`](Self::launch), in a world whose setting turns the hook set off: the session
+    /// is reported with `register`.
+    pub fn launch_without_hook_set(
+        &self,
+        name: &str,
+        program: &str,
+        args: &[&str],
+    ) -> LinkedSession {
+        self.sandbox.stand_in_as_given("claude", REGISTERING_CLAUDE);
         let sid = self.next_sid();
         let binary = self.board.entry();
-        let mut program_args = vec![sid.as_str(), path_arg(&binary)];
-        program_args.extend_from_slice(args);
+        let program_args = [&[sid.as_str(), path_arg(&binary)], args].concat();
+        self.launch_linked(Location::Host, name, program, sid.clone(), &program_args)
+    }
+
+    /// Launches the session `name`, whose stand-in reports it as `sid` and becomes `program`.
+    fn launch_linked(
+        &self,
+        location: Location,
+        name: &str,
+        program: &str,
+        sid: String,
+        program_args: &[&str],
+    ) -> LinkedSession {
+        self.sandbox.stand_in(BEHAVIOUR, program);
         let (terminal, launcher) =
-            self.start(name, location, self.board.home(), &program_args, true);
+            self.start(name, location, self.board.home(), program_args, true);
         wait_until(
             || self.is_controllable_and_live(&sid),
             PATIENCE,

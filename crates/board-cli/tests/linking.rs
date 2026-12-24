@@ -1,6 +1,6 @@
 //! A board server linking sessions to the controllable sessions they run in, end to end: real
-//! session hosts running stand-in programs, a real board server, and the `register` hook as the
-//! sessions run it.
+//! session hosts running stand-in programs, a real board server, and the hook commands that report a
+//! session, as the sessions run them.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -15,7 +15,10 @@ use std::process::{Child, Command, Stdio};
 use board_core::json::to_file_text;
 use board_core::store::Store;
 use common::Output;
-use pty::{LinkedWorld, Location, PATIENCE, Running, Terminal, path_arg, report_dir, wait_until};
+use pty::{
+    LinkedWorld, Location, PATIENCE, Running, START_SESSION, Terminal, path_arg, report_dir,
+    wait_until,
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -26,36 +29,38 @@ const FOURTH: &str = "5e8c4b72-91a3-4d06-b7f5-3a2c8d1e6f90";
 const REPORTED_CWD: &str = "/home/user/code/api";
 
 /// The program of every session host: it records its process id, its working directory and the
-/// process id of a child it starts, and reports its session to the board server as Claude Code's
-/// hook does when it is given a session id and a binary to do so with. It runs until it is told to
-/// stop, or until its report directory is gone, so that a failed test leaves nothing behind.
-const PROGRAM: &str = "#!/bin/sh\n\
-    dir=$1\n\
-    sid=$2\n\
-    binary=$3\n\
-    sleep 300 &\n\
-    child=$!\n\
-    pwd >\"$dir/cwd\"\n\
-    echo \"$child\" >\"$dir/descendant\"\n\
-    if [ -n \"$sid\" ]; then\n\
-      printf '{\"session_id\": \"%s\", \"cwd\": \"%s\"}' \"$sid\" \"$(pwd)\" |\n\
-        \"$binary\" register >\"$dir/stdout\" 2>\"$dir/stderr\"\n\
-      echo \"$?\" >\"$dir/status\"\n\
-    fi\n\
-    echo \"$$\" >\"$dir/pid\"\n\
-    while [ -d \"$dir\" ] && [ ! -e \"$dir/stop\" ]; do sleep 0.05; done\n\
-    kill \"$child\"\n\
-    exit 0\n";
+/// process id of a child it starts, and starts its session as Claude Code does when it is given a
+/// session id. It runs until it is told to stop, or until its report directory is gone, so that a failed test leaves nothing behind.
+fn program() -> String {
+    format!(
+        "#!/bin/sh\n\
+         {START_SESSION}\
+         dir=$1\n\
+         sid=$2\n\
+         sleep 300 &\n\
+         child=$!\n\
+         pwd >\"$dir/cwd\"\n\
+         echo \"$child\" >\"$dir/descendant\"\n\
+         if [ -n \"$sid\" ]; then\n\
+           start_session \"$sid\" >\"$dir/stdout\" 2>\"$dir/stderr\"\n\
+           echo \"$?\" >\"$dir/status\"\n\
+         fi\n\
+         echo \"$$\" >\"$dir/pid\"\n\
+         while [ -d \"$dir\" ] && [ ! -e \"$dir/stop\" ]; do sleep 0.05; done\n\
+         kill \"$child\"\n\
+         exit 0\n"
+    )
+}
 
-/// The linked world, whose session hosts run [`PROGRAM`].
+/// The linked world, whose session hosts run [`program`].
 struct World {
     linked: LinkedWorld,
 }
 
 fn world() -> World {
     let linked = LinkedWorld::new();
-    for program in ["claude", "claude-cage"] {
-        linked.sandbox.stand_in(program, PROGRAM);
+    for name in ["claude", "claude-cage"] {
+        linked.sandbox.stand_in(name, &program());
     }
     World { linked }
 }
@@ -69,8 +74,7 @@ impl World {
     /// Starts a controllable session on the host whose program reports itself as `sid`, with the
     /// board's lifeline for it allowed or not, and waits until it has.
     fn start_reporting(&self, name: &str, sid: &str, lifeline: bool) -> Launched {
-        let binary = self.linked.board.entry();
-        let launched = self.launch(name, Location::Host, &[sid, path_arg(&binary)], lifeline);
+        let launched = self.launch(name, Location::Host, &[sid], lifeline);
         launched.report("status");
         launched
     }
@@ -279,6 +283,7 @@ impl World {
                 "programPid": program_pid,
                 "location": location.text(),
                 "cwd": cwd,
+                "takesDeliveries": true,
             })
         );
         let view = self.linked.board.show(sid);
@@ -395,7 +400,7 @@ fn a_host_session_that_reports_itself_is_linked() {
         let written = fs::read(session.reports.path().join(stream)).expect("a stream");
         assert!(
             written.is_empty(),
-            "register wrote to {stream}: {written:?}"
+            "the hook wrote to {stream}: {written:?}"
         );
     }
     world.assert_linked(
@@ -580,6 +585,7 @@ fn a_link_move_releases_only_the_session_id_that_loses_the_link() {
         "programPid": api_pid,
         "location": Location::Host.text(),
         "cwd": REPORTED_CWD,
+        "takesDeliveries": true,
     });
     expected["seq"] = world.board_file(SECOND)["seq"].clone();
     assert_eq!(world.board_file(SECOND), expected);

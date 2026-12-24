@@ -14,8 +14,8 @@ use std::path::Path;
 use board_desktop::umbriel::test_support::powered_off;
 use common::Board;
 use pty::{
-    Desktop, FIRST_OUTPUT, PATIENCE, SECOND_OUTPUT, Spawning, Starting, WindowOpening, canonical,
-    path_arg, report_to_board, wait_until,
+    Desktop, FIRST_OUTPUT, PATIENCE, SECOND_OUTPUT, START_SESSION, Spawning, Starting,
+    WindowOpening, canonical, path_arg, wait_until,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -34,14 +34,14 @@ const SESSION_ID: &str = "00000001-5c3e-4f71-a8d2-6e4b0c9f1a35";
 
 /// What `claude` does in a started session: it waits for the test to open the gate, then reports
 /// itself to the board as Claude Code's hook does, and stays running.
-fn reporting_claude(gate: &Path, binary: &Path) -> String {
+fn reporting_claude(gate: &Path) -> String {
     format!(
         "#!/bin/sh\n\
+         {START_SESSION}\
          while [ ! -e '{gate}' ]; do /bin/sleep 0.05; done\n\
-         {report}\
+         start_session {SESSION_ID}\n\
          exec /bin/sleep 600\n",
         gate = gate.display(),
-        report = report_to_board(SESSION_ID, binary),
     )
 }
 
@@ -478,7 +478,7 @@ mod lookup {
         starting
             .desktop
             .sandbox
-            .stand_in("claude", &reporting_claude(&gate, &starting.board.entry()));
+            .stand_in("claude", &reporting_claude(&gate));
         let directory = starting.directory_outside_work_roots("harbor-app");
 
         let name = starting.start_cleanly(&host_request(&directory));

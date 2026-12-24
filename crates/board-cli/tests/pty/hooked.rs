@@ -1,6 +1,6 @@
-//! Linked sessions with the hook set: the real launcher gives a stand-in `claude` its `--settings`,
-//! and the stand-in runs the hook commands found there, as Claude Code runs them, so that they
-//! run the real `event` command against a real board server.
+//! Linked sessions that fire their hooks: the real launcher gives a stand-in `claude` its
+//! `--settings`, and the stand-in runs the hook commands found there, as Claude Code runs them, so
+//! that they run the real `event` command against a real board server.
 
 use std::cell::Cell;
 use std::fs::{self, OpenOptions, Permissions};
@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::{
-    LinkedWorld, Location, PATIENCE, Running, Terminal, report_dir, shell_quote, wait_for_line,
-    wait_until,
+    LaunchedArguments, LinkedWorld, Location, PATIENCE, Running, Terminal, report_dir, shell_quote,
+    wait_for_line, wait_until,
 };
 use crate::common::Output;
 
@@ -58,19 +58,14 @@ observe() {\n\
   printf '%s' \"$?\" >\"$dir/$1.status\"\n\
 }\n";
 
-/// A board whose sessions are launched with the whole hook set, from a checkout the hook commands
-/// can name.
+/// A board for sessions that fire their hooks.
 pub fn hooked_world() -> LinkedWorld {
     hooked_world_with(&[])
 }
 
 /// A [`hooked_world`] whose board server has `env`, as [`LinkedWorld::with_env`] gives it.
 pub fn hooked_world_with(env: &[(&str, &str)]) -> LinkedWorld {
-    let mut world = LinkedWorld::with_env(env);
-    let binary = world.board.checkout().join(".bin/session-board");
-    world.sandbox.run_binary(binary);
-    world.sandbox.choose_hook_set("whole");
-    world
+    LinkedWorld::with_env(env)
 }
 
 /// The recorded hook input called `name`.
@@ -143,16 +138,13 @@ impl<'a> HookedSession<'a> {
         let args = dir.path().join("args");
         wait_until(|| args.exists(), PATIENCE, "the program to start");
         terminal.wait_for(READY.as_bytes());
-        let args = fs::read_to_string(args).expect("the arguments");
-        let hooks = args
+        let args: Vec<String> = fs::read_to_string(args)
+            .expect("the arguments")
             .split_terminator('\0')
-            .skip_while(|&argument| argument != "--settings")
-            .nth(1)
-            .map_or(Value::Null, |settings| {
-                let mut settings: Value =
-                    serde_json::from_str(settings).expect("the settings are JSON");
-                settings["hooks"].take()
-            });
+            .map(str::to_owned)
+            .collect();
+        let hooks = LaunchedArguments::of(location, &args)
+            .map_or(Value::Null, |mut given| given.settings["hooks"].take());
         Self {
             sid: format!("{:08x}-9b1d-4e6a-8c3f-2a7d5e0b4c19", std::process::id()),
             world,
@@ -260,9 +252,9 @@ impl<'a> HookedSession<'a> {
         self.order(Runner::AtOnce, hooks);
     }
 
-    /// Runs the hooks for `input` with `register` beside them, as a session of an installed board
-    /// does when it starts. Only for a session on the host, where the command finds the board by
-    /// the variables of the program.
+    /// Runs the hooks for `input` with `register` beside them, which links a session again whose id
+    /// the board has moved away from; an event of that id alone does not. Only for a session on the
+    /// host, where the command finds the board by the variables of the program.
     pub fn fire_with_register(&self, input: Value) {
         let mut hooks = self.hooks_for(input.clone(), &self.sid);
         hooks.push(self.registration(input));
@@ -489,7 +481,7 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
     )
     .expect("the nested claude");
     fs::set_permissions(&nested, Permissions::from_mode(0o755)).expect("it is runnable");
-    world.sandbox.stand_in(
+    world.sandbox.stand_in_as_given(
         "claude",
         &format!(
             "#!/bin/sh\n\
@@ -532,7 +524,7 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
     // The wrapper stays, and the process id it gives the cage is its own. A cage's process tree
     // ends at its container, so `claude` is detached from whatever runs the tests, which may
     // itself be a `claude`; the wrapper waits until nothing holds the pipe to `cat`.
-    world.sandbox.stand_in(
+    world.sandbox.stand_in_as_given(
         "claude-cage",
         &format!(
             "#!/bin/sh\n\

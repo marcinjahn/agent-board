@@ -275,7 +275,7 @@ fn two_first_events_at_once_leave_one_link_and_one_lifeline() {
 fn clear(world: &LinkedWorld, session: &mut HookedSession<'_>) -> String {
     session.fire(sample("SessionEnd--clear"));
     let old = std::mem::replace(&mut session.sid, CLEARED_SID.to_owned());
-    session.fire_with_register(sample("SessionStart--clear"));
+    session.fire(sample("SessionStart--clear"));
 
     assert_state(world, CLEARED_SID, "your_turn", "started");
     assert_eq!(board_json(world, CLEARED_SID)["link"]["name"], "api");
