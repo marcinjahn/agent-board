@@ -126,6 +126,11 @@ impl PlanAnswers {
         }
     }
 
+    /// Every answer known now.
+    pub fn known(&self) -> GithubAnswers {
+        self.lock().answers.clone()
+    }
+
     /// Nothing that can panic runs while the lock is held with an entry half changed.
     fn lock(&self) -> MutexGuard<'_, Kept> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)

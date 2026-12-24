@@ -150,7 +150,6 @@ pub struct Reading {
     tasks: Vec<PhaseTasks>,
     problem: Option<Failure>,
     plan: Plan,
-    summary: Summary,
 }
 
 /// The reduced content of a file, which file it was and when it was read.
@@ -204,7 +203,6 @@ impl Reading {
             phases: None,
             tasks: Vec::new(),
             problem: None,
-            summary: plan.summary(),
             plan,
         }
     }
@@ -221,19 +219,12 @@ impl Reading {
             .err()
             .map(|problem| Failure::following(self.problem, problem, now));
         self.plan = self.reduced();
-        self.summary = self.plan.summary();
     }
 
     /// The plan as of the last look.
     #[must_use]
     pub fn plan(&self) -> &Plan {
         &self.plan
-    }
-
-    /// The summary of [`plan`](Self::plan).
-    #[must_use]
-    pub fn summary(&self) -> &Summary {
-        &self.summary
     }
 
     fn look_at_tasks(&mut self, directory: &Directory, now: Timestamp) {

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
-use board_core::initiative::{self, Plan, Problem, Reading, Summary};
+use board_core::initiative::{self, Plan, Problem, Reading};
 use jiff::Timestamp;
 use tokio::sync::{Semaphore, watch};
 
@@ -74,26 +74,11 @@ struct Entry {
     number: u64,
     /// `None` while a look has it.
     reading: Option<Reading>,
-    /// What the last look that finished read.
-    shown: Option<Shown>,
+    /// The plan as the last look that finished read it.
+    shown: Option<Arc<Plan>>,
     look_began: Option<Instant>,
     /// Closed when the look that runs is over; `None` when none runs.
     running: Option<watch::Receiver<()>>,
-}
-
-#[derive(Clone)]
-struct Shown {
-    plan: Arc<Plan>,
-    summary: Summary,
-}
-
-impl Shown {
-    fn of(reading: &Reading) -> Self {
-        Self {
-            plan: Arc::new(reading.plan().clone()),
-            summary: reading.summary().clone(),
-        }
-    }
 }
 
 /// A directory that was checked and read to be named.
@@ -163,16 +148,7 @@ impl InitiativeReadings {
 
     /// The plan of the directory as last read, or `None` if it has not been read.
     pub fn plan(&self, directory: &str) -> Option<Arc<Plan>> {
-        let kept = lock(&self.kept);
-        let shown = kept.entries.get(directory)?.shown.as_ref()?;
-        Some(Arc::clone(&shown.plan))
-    }
-
-    /// The summary of [`plan`](Self::plan).
-    pub fn summary(&self, directory: &str) -> Option<Summary> {
-        let kept = lock(&self.kept);
-        let shown = kept.entries.get(directory)?.shown.as_ref()?;
-        Some(shown.summary.clone())
+        lock(&self.kept).entries.get(directory)?.shown.clone()
     }
 
     /// Checks and reads a directory that is being named. Nothing of it is kept until it is given
@@ -213,7 +189,7 @@ impl InitiativeReadings {
         let mut kept = lock(&self.kept);
         let entry = Entry {
             number: kept.next_number(),
-            shown: Some(Shown::of(&named.reading)),
+            shown: Some(Arc::new(named.reading.plan().clone())),
             reading: Some(named.reading),
             look_began: Some(named.look_began),
             running: None,
@@ -298,7 +274,7 @@ impl Look {
         let looked = catch_unwind(AssertUnwindSafe(|| {
             files.look(&mut reading, Timestamp::now());
         }));
-        let shown = looked.is_ok().then(|| Shown::of(&reading));
+        let shown = looked.is_ok().then(|| Arc::new(reading.plan().clone()));
         if shown.is_none() {
             tracing::error!("a look at an initiative directory panicked");
         }
@@ -421,7 +397,7 @@ mod tests {
         let (_dir, path) = initiative("Named");
         let (readings, files) = watched(|_| {});
         let read = readings.read_named(path.clone()).await.unwrap();
-        assert!(readings.summary(&path).is_none());
+        assert!(readings.plan(&path).is_none());
 
         readings.keep(read);
         assert_eq!(title(&readings, &path), "Named");

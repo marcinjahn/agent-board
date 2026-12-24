@@ -4,13 +4,15 @@
 
 mod common;
 
-use std::fs;
-use std::os::unix::fs::symlink;
+use std::fs::{self, File};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
+use board_server::{GithubSettings, PullRequestRefreshSettings};
 use common::{Harness, Reply};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -27,7 +29,10 @@ fn route(sid: &str) -> String {
 
 impl Desk {
     fn new(sessions: &[&str]) -> Self {
-        let board = Harness::new();
+        Self::over(Harness::new(), sessions)
+    }
+
+    fn over(board: Harness, sessions: &[&str]) -> Self {
         for sid in sessions {
             board.write_board(sid, &board_of(&json!({"title": sid})));
         }
@@ -56,6 +61,38 @@ impl Desk {
             ]}),
         );
         directory
+    }
+
+    /// Changes the stored board of the session.
+    fn edit_board(&self, sid: &str, edit: impl FnOnce(&mut Value)) {
+        let mut board = self.board.read_board(sid);
+        edit(&mut board);
+        self.board.write_board(sid, &board);
+    }
+
+    /// Makes the session live for as long as the returned lifeline is kept.
+    fn hold_lifeline(&self, sid: &str) -> File {
+        let lifelines = self.board.path("lifelines");
+        fs::create_dir_all(&lifelines).expect("the lifelines directory");
+        let lifeline = File::create(lifelines.join(sid)).expect("a lifeline");
+        lifeline.try_lock().expect("nothing else locks it");
+        lifeline
+    }
+
+    /// The session's initiative in the board's payload, and its plan, whose stamps are equal.
+    async fn told(&self, sid: &str) -> (Value, Value) {
+        let polled = self.board.get("/api/board").await;
+        self.assert_tells_no_path(&polled);
+        let polled = polled.json();
+        let sessions = polled["sessions"].as_array().expect("a list");
+        let session = sessions.iter().find(|session| session["id"] == sid);
+        let summary = session.expect("the session")["initiative"].clone();
+        let plan = self.plan(sid).await;
+        self.assert_tells_no_path(&plan);
+        let plan = plan.json();
+        assert!(plan["stamp"].is_string(), "{plan}");
+        assert_eq!(summary["stamp"], plan["stamp"]);
+        (summary, plan)
     }
 
     async fn name(&self, sid: &str, directory: &Path) -> Reply {
@@ -111,14 +148,18 @@ async fn a_session_that_names_its_initiative_shows_its_summary_and_plan() {
     let summary = reply.json()["initiative"].clone();
     assert_eq!(summary["slug"], "walk");
     assert_eq!(summary["total"], 2);
-    assert_eq!(
-        summary["current"],
-        json!({"id": "2", "title": "Second", "done": 1, "total": 2, "split": true})
-    );
     assert_eq!(desk.view("s").await["initiative"], summary);
     let plan = desk.plan("s").await;
     assert_eq!(plan.status, StatusCode::OK);
     let plan = plan.json();
+    assert_eq!(
+        summary["current"],
+        json!({
+            "id": "2", "title": "Second", "done": 1, "total": 2, "split": true,
+            "changed": plan["phases"][1]["changed"],
+            "says": {"text": "next: Task 2 Open", "mark": "open"},
+        })
+    );
     assert_eq!(plan["stamp"], summary["stamp"]);
     assert_eq!(plan["phases"][1]["tasks"][1]["title"], "Open");
 }
@@ -231,7 +272,7 @@ async fn no_reply_tells_the_path_of_the_directory() {
     let board = &desk.board;
     let directory = desk.initiative("walk");
     let missing = desk.initiatives.path().join("missing");
-    let item = json!({"kind": "action", "title": "T"});
+    let item = json!({"kind": "action", "title": "T", "phase": "2"});
 
     for reply in [
         desk.name("s", &directory).await,
@@ -240,6 +281,7 @@ async fn no_reply_tells_the_path_of_the_directory() {
         board.get("/api/board").await,
         board.get("/api/sessions/s").await,
         board.patch("/api/sessions/s/items/i", &item).await,
+        desk.plan("s").await,
         board.post("/api/sessions/s/archived", &json!({})).await,
     ] {
         desk.assert_tells_no_path(&reply);
@@ -334,6 +376,227 @@ async fn sessions_with_one_directory_share_its_reading() {
     assert_eq!(shown("none"), None);
     let stored = |sid| desk.board.read_board(sid)["session"]["initiativeDir"].clone();
     assert_eq!(stored("one"), stored("two"));
+}
+
+#[tokio::test]
+async fn each_session_is_told_the_plan_by_its_own_state() {
+    let desk = Desk::new(&["idle", "working", "ended"]);
+    let directory = desk.initiative("walk");
+    write_json(
+        &directory.join("two/TASKS.json"),
+        &json!({"tasks": [{"id": 1, "title": "Build", "status": "in_progress"}]}),
+    );
+    let _lifelines = ["idle", "working"].map(|sid| desk.hold_lifeline(sid));
+    for (sid, state, reason) in [
+        ("idle", "your_turn", "finished"),
+        ("working", "working", "prompt"),
+    ] {
+        desk.edit_board(sid, |board| {
+            board["session"]["derivedState"] =
+                json!({"state": state, "reason": reason, "since": "2025-12-15T07:00:00.000Z"});
+        });
+    }
+
+    let mut stamps = Vec::new();
+    for (sid, phase, task) in [
+        (
+            "idle",
+            "working: Build, its session is idle",
+            "in progress, its session is idle",
+        ),
+        ("working", "working: Build", "in progress"),
+        (
+            "ended",
+            "working: Build, its session has ended",
+            "in progress, its session has ended",
+        ),
+    ] {
+        desk.name(sid, &directory).await;
+        let (summary, plan) = desk.told(sid).await;
+        let says = json!({"text": phase, "mark": "running"});
+        assert_eq!(summary["current"]["says"], says);
+        assert_eq!(plan["phases"][1]["says"], says);
+        assert_eq!(plan["phases"][1]["tasks"][0]["says"]["text"], task);
+        assert!(!stamps.contains(&plan["stamp"]), "{sid}");
+        stamps.push(plan["stamp"].clone());
+    }
+}
+
+#[tokio::test]
+async fn an_open_item_that_names_the_phase_is_told_until_it_is_answered() {
+    let desk = Desk::new(&["s"]);
+    desk.name("s", &desk.initiative("walk")).await;
+    let next = json!({"text": "next: Task 2 Open", "mark": "open"});
+    let (before, _) = desk.told("s").await;
+    assert_eq!(before["current"]["says"], next);
+
+    let item = json!({"kind": "decision", "title": "Pick a colour", "phase": "2"});
+    let written = desk.board.patch("/api/sessions/s/items/pick", &item).await;
+    assert_eq!(written.status, StatusCode::OK);
+    let (waiting, plan) = desk.told("s").await;
+    let says = json!({"text": "waits for you: Pick a colour", "mark": "waiting"});
+    assert_eq!(waiting["current"]["says"], says);
+    assert_eq!(plan["phases"][1]["says"], says);
+    assert_ne!(waiting["stamp"], before["stamp"]);
+
+    let answered = desk
+        .board
+        .post("/api/sessions/s/items/pick/user", &json!({"answer": "Red"}))
+        .await;
+    assert_eq!(answered.status, StatusCode::OK);
+    let (after, plan) = desk.told("s").await;
+    assert_eq!(after["current"]["says"], next);
+    assert_eq!(plan["phases"][1]["says"], next);
+    assert_eq!(after["stamp"], before["stamp"]);
+}
+
+#[tokio::test]
+async fn a_malformed_item_does_not_keep_the_plan_from_being_told() {
+    let desk = Desk::new(&["s"]);
+    desk.name("s", &desk.initiative("walk")).await;
+    desk.edit_board("s", |board| {
+        board["items"] = json!({
+            "bad": {"kind": "action", "title": "Bad", "phase": "2", "user": "done"},
+            "good": {"kind": "action", "title": "Good", "phase": " 2 "},
+        });
+    });
+
+    let plan = desk.plan("s").await;
+
+    assert_eq!(plan.status, StatusCode::OK);
+    assert_eq!(
+        plan.json()["phases"][1]["says"]["text"],
+        "waits for you: Good"
+    );
+}
+
+#[tokio::test]
+async fn a_new_answer_of_github_alone_changes_the_stamp() {
+    let github = tempfile::tempdir().expect("a directory for gh");
+    let program = github.path().join("gh");
+    let script = format!("#!/bin/sh\n. '{}/answer'\n", github.path().display());
+    fs::write(&program, script).expect("the stand-in");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("an executable");
+    let answer = |state: &str| {
+        let checks = json!({"data": {"repository": {"object": {
+            "statusCheckRollup": {"state": state},
+        }}}});
+        let part = github.path().join("answer.part");
+        fs::write(&part, format!("printf '%s' '{checks}'")).expect("an answer");
+        fs::rename(part, github.path().join("answer")).expect("the answer in place");
+    };
+    answer("PENDING");
+
+    let board = Harness::with_pull_request_refresh(PullRequestRefreshSettings {
+        github: GithubSettings {
+            program: program.into(),
+            timeout: Duration::from_secs(60),
+        },
+        pause: Duration::from_millis(20),
+    });
+    let desk = Desk::over(board, &["s"]);
+    let _lifeline = desk.hold_lifeline("s");
+    desk.edit_board("s", |board| {
+        board["session"]["derivedState"] = json!({
+            "state": "working", "reason": "prompt", "since": "2025-12-15T07:00:00.000Z",
+        });
+        board["link"] = json!({
+            "name": "work", "programPid": std::process::id(), "location": "cage", "cwd": "/work",
+        });
+    });
+    let directory = desk.initiative("walk");
+    let commit = format!("https://github.com/example-owner/example-repo/commit/{:040}", 1);
+    write_json(
+        &directory.join("PHASES.json"),
+        &json!({"phases": [
+            {"id": 1, "dir": "two", "status": "in_progress", "commitUrl": commit},
+        ]}),
+    );
+    write_json(
+        &directory.join("two/TASKS.json"),
+        &json!({"tasks": [{"id": 1, "title": "Done", "status": "completed"}]}),
+    );
+    desk.name("s", &directory).await;
+    let refreshing = desk.board.app.spawn_background().expect("background tasks");
+
+    until_told(&desk, "waits for CI: running").await;
+    let (running, _) = desk.told("s").await;
+    answer("FAILURE");
+    until_told(&desk, "CI failed").await;
+    let (failed, plan) = desk.told("s").await;
+
+    assert_ne!(failed["stamp"], running["stamp"]);
+    assert_eq!(failed["current"]["changed"], running["current"]["changed"]);
+    assert_eq!(
+        plan["phases"][0]["says"],
+        json!({"text": "CI failed", "mark": "warn"})
+    );
+    refreshing.abort();
+}
+
+/// Waits until the current phase of the session `s` says `text`.
+async fn until_told(desk: &Desk, text: &str) {
+    let told = async {
+        while desk.view("s").await["initiative"]["current"]["says"]["text"] != text {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let told = tokio::time::timeout(Duration::from_secs(10), told).await;
+    assert!(told.is_ok(), "waited in vain for {text}");
+}
+
+#[tokio::test]
+async fn a_manifest_without_the_newer_fields_gives_what_it_gave_and_what_is_told() {
+    let desk = Desk::new(&["s"]);
+    desk.name("s", &desk.initiative("walk")).await;
+
+    let (summary, plan) = desk.told("s").await;
+
+    let changed = &plan["phases"][1]["changed"];
+    assert!(plan["changed"].is_string() && changed.is_string(), "{plan}");
+    let task = |id: &str, title: &str, status: &str, says: Value| {
+        json!({
+            "id": id, "title": title, "type": null, "model": null, "status": status,
+            "blockedBy": [], "outcome": null, "decision": null, "says": says,
+        })
+    };
+    let done = json!({"text": "done", "mark": "done"});
+    let next = json!({"text": "next: Task 2 Open", "mark": "open"});
+    assert_eq!(
+        plan,
+        json!({
+            "slug": "walk", "stamp": plan["stamp"], "changed": plan["changed"],
+            "leftOut": null, "problem": null,
+            "phases": [
+                {
+                    "id": "1", "title": "First", "status": "completed", "blockedBy": [],
+                    "upstreamGate": null, "branch": null, "prUrl": null, "commitUrl": null,
+                    "tasks": null, "leftOut": null, "problem": null, "says": done,
+                },
+                {
+                    "id": "2", "title": "Second", "status": "in_progress", "blockedBy": [],
+                    "upstreamGate": null, "branch": null, "prUrl": null, "commitUrl": null,
+                    "changed": changed, "leftOut": null, "problem": null, "says": next,
+                    "tasks": [
+                        task("1", "Done", "completed", done.clone()),
+                        task("2", "Open", "pending", json!({"text": "not started", "mark": "open"})),
+                    ],
+                },
+            ],
+        })
+    );
+    assert_eq!(
+        summary,
+        json!({
+            "slug": "walk", "stamp": plan["stamp"], "total": 2,
+            "counts": {"completed": 1, "in_progress": 1},
+            "current": {
+                "id": "2", "title": "Second", "done": 1, "total": 2, "split": true,
+                "changed": changed, "says": next,
+            },
+            "currentCount": 1, "problem": null,
+        })
+    );
 }
 
 #[tokio::test]

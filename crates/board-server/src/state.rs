@@ -31,6 +31,7 @@ use crate::moves::Moves;
 use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
 use crate::plan_answers::PlanAnswers;
+use crate::plan_facts::PlanFacts;
 use crate::prompt_turns::PromptTurns;
 use crate::routes::Id;
 use crate::start::StartTimings;
@@ -326,12 +327,12 @@ impl<'a> Locked<'a> {
         } else {
             view.remove("images");
         }
-        let initiative = board
+        let plan = board
             .initiative_dir()
-            .and_then(|directory| self.app.initiatives.summary(directory));
+            .and_then(|directory| self.app.initiatives.plan(directory));
         let session = board.session();
         let items = board.items().map(|(_, item)| item);
-        let to_draw = views::to_draw(&session, items, initiative.is_some());
+        let to_draw = views::to_draw(&session, items, plan.is_some());
         for (key, names) in [
             ("views", to_draw),
             ("declaredViews", views::declared(&session)),
@@ -342,11 +343,20 @@ impl<'a> Locked<'a> {
                 view.insert(key.to_owned(), names.into());
             }
         }
-        match initiative {
-            Some(summary) => view.insert("initiative".to_owned(), serde_json::to_value(summary)?),
+        match plan {
+            Some(plan) => {
+                let summary = self.plan_facts(board, live).tell(&plan).summary();
+                view.insert("initiative".to_owned(), serde_json::to_value(summary)?)
+            }
             None => view.shift_remove("initiative"),
         };
         Ok(view)
+    }
+
+    /// What the plan of the session's initiative is told with. `live` says whether the session
+    /// runs right now.
+    pub fn plan_facts(&self, board: &Board, live: bool) -> PlanFacts {
+        PlanFacts::gather(board, live, &self.app.plan_answers)
     }
 
     /// Whether the session is controllable and runs where the images directory can be read.

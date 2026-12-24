@@ -15,6 +15,7 @@ mod moves;
 mod name_check;
 mod pipeline;
 mod plan_answers;
+mod plan_facts;
 mod prompt_turns;
 mod pull_request_refresh;
 mod python;

@@ -110,7 +110,7 @@ fn plan(reading: &Reading) -> Value {
 }
 
 fn summary(reading: &Reading) -> Value {
-    serde_json::to_value(reading.summary()).unwrap()
+    serde_json::to_value(reading.plan().summary()).unwrap()
 }
 
 /// The time `at(second)` as the plan has it.

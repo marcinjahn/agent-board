@@ -179,6 +179,8 @@ fn a_named_initiative_is_answered_with_its_summary_and_plan() {
             "counts": {"completed": 40, "in_progress": 4, "pending": 8},
             "current": {
                 "id": "41", "title": "Phase title 41", "done": 5, "total": 12, "split": true,
+                "changed": plan["phases"][SPLIT]["changed"],
+                "says": {"text": "next: Task 6 Task title 6", "mark": "open"},
             },
             "currentCount": 4,
             "problem": null,
@@ -205,6 +207,7 @@ fn a_named_initiative_is_answered_with_its_summary_and_plan() {
             "blockedBy": [],
             "outcome": "issues_found",
             "decision": "approved",
+            "says": {"text": "not started", "mark": "open"},
         })
     );
 }

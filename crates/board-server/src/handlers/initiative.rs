@@ -16,28 +16,41 @@ use crate::handlers::sessions;
 use crate::routes::Id;
 use crate::state::{AppState, Locked};
 
-/// The plan of the initiative the session names, looked at again if that is due.
+/// The plan of the initiative the session names, looked at again if that is due, with what is true
+/// of it for this session.
 pub(crate) async fn get(app: Arc<AppState>, sid: Id) -> Result<Value, Error> {
-    let (directory, looks) = app
+    let looked_at = sid.clone();
+    let looks = app
         .with_lock(move |locked| {
-            let board = locked.load(&sid)?;
-            let directory = named_directory(&board)
-                .ok_or_else(|| Error::not_found("this session names no initiative"))?;
-            let looks = locked
+            let board = locked.load(&looked_at)?;
+            let directory = directory_to_show(&board)?;
+            Ok(locked
                 .app()
                 .initiatives
-                .refresh_one(directory, Instant::now());
-            Ok((directory.to_owned(), looks))
+                .refresh_one(directory, Instant::now()))
         })
         .await?;
     looks.finished().await;
-    let plan = app.initiatives.plan(&directory).ok_or_else(|| {
-        Error::rejected(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "the initiative has not been read yet",
-        )
-    })?;
-    Ok(serde_json::to_value(&*plan)?)
+    // The board may have changed during the look, so nothing of it is taken over from before.
+    let (plan, facts) = app
+        .with_lock(move |locked| {
+            let board = locked.load(&sid)?;
+            let directory = directory_to_show(&board)?;
+            let plan = locked.app().initiatives.plan(directory).ok_or_else(|| {
+                Error::rejected(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the initiative has not been read yet",
+                )
+            })?;
+            let live = locked.store().is_live(sid.as_str())?;
+            Ok((plan, locked.plan_facts(&board, live)))
+        })
+        .await?;
+    Ok(serde_json::to_value(facts.tell(&plan))?)
+}
+
+fn directory_to_show(board: &Board) -> Result<&str, Error> {
+    named_directory(board).ok_or_else(|| Error::not_found("this session names no initiative"))
 }
 
 /// Names the initiative directory of the session, or takes it back with `directory: null`, and
@@ -163,6 +176,39 @@ mod tests {
 
         let refused = get(Arc::clone(&fixture.app), sid()).await.unwrap_err();
         assert_eq!(refused.reply().unwrap().0, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn a_plan_is_answered_for_what_the_session_names_after_the_look() {
+        for (now_names, status) in [
+            (Some("/work/other"), StatusCode::SERVICE_UNAVAILABLE),
+            (None, StatusCode::NOT_FOUND),
+        ] {
+            let (fixture, release) = over_hanging_files();
+            let asked = tokio::spawn(get(Arc::clone(&fixture.app), sid()));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+
+            let mut board = new_board();
+            board.set_initiative_dir(now_names);
+            fixture.app.lock().save("s", &board).unwrap();
+            drop(release);
+
+            let refused = asked.await.unwrap().unwrap_err();
+            assert_eq!(refused.reply().unwrap().0, status, "{now_names:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_deleted_during_the_look_has_no_plan() {
+        let (fixture, release) = over_hanging_files();
+        let asked = tokio::spawn(get(Arc::clone(&fixture.app), sid()));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        fixture.app.lock().delete("s").unwrap();
+        drop(release);
+
+        let refused = asked.await.unwrap().unwrap_err();
+        assert_eq!(refused.reply().unwrap().0, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
