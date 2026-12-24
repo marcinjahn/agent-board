@@ -191,9 +191,9 @@ mod a_hand_back {
     fn is_delivered_whatever_the_session_is_doing() {
         let world = hooked_world();
         let session = HookedSession::launch(&world, "work", Location::Host);
-        session.register();
+        session.start();
         for (item, sample, state) in [
-            ("before-any-event", None, None),
+            ("at-the-start", None, Some("your_turn")),
             ("on-your-turn", Some("Stop--plain"), Some("your_turn")),
             ("at-work", Some("UserPromptSubmit--plain"), Some("working")),
             (

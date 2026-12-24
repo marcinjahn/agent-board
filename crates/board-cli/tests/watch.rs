@@ -19,7 +19,7 @@ use serde_json::json;
 /// A running board with session `s1`, which has an action and a decision open.
 fn board_with_session() -> Board {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
     board.session("s1", &json!({"title": "test session"}));
     board.item(
         "s1",
@@ -106,7 +106,7 @@ fn the_watcher_reports_an_action_done_by_an_agent_without_a_note() {
 #[test]
 fn the_watcher_reports_a_deploy_request_with_its_url() {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
     let mut watcher = board.make_hub("hub");
 
     let reply = board.api(
@@ -144,7 +144,7 @@ fn a_newer_watcher_supersedes_the_older_one() {
 #[test]
 fn watching_a_session_without_a_board_fails_at_once() {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
 
     let mut watcher = board.start_watcher("missing");
     let ended = ended(&mut watcher);

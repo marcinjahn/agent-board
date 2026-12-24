@@ -251,19 +251,6 @@ impl<'a> HookedSession<'a> {
         self.order(Runner::AtOnce, hooks);
     }
 
-    /// Links the session with `register` alone, so that the board knows it before any event of
-    /// it. Only for a session on the host, where the command finds the board by the variables of
-    /// the program.
-    pub fn register(&self) {
-        let binary = self.world.board.checkout().join(".bin/session-board");
-        let registration = Hook {
-            command: format!("{} register >/dev/null 2>&1 || true", shell_quote(&binary)),
-            input: with_sid(hook_sample("SessionStart--startup"), &self.sid),
-        };
-        self.order(Runner::Program, vec![registration]);
-        self.wait_for_lifeline();
-    }
-
     /// Runs the same hooks for `input` as a `claude` of session `sid` that the program started.
     pub fn fire_nested(&self, input: Value, sid: &str) {
         self.order(Runner::Nested, self.hooks_for(input, sid));

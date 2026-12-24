@@ -713,7 +713,7 @@ fn a_new_session_is_registered_with_the_pid_of_claude_when_there_is_no_terminal(
 #[test]
 fn a_session_that_is_registered_keeps_its_registry_file() {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
     ok(&board.sb_with(&["session", "s1", "{}"], "", HOST_PID));
     let file = read_registry(&board, "s1");
 
@@ -729,7 +729,7 @@ fn a_session_that_is_registered_keeps_its_registry_file() {
 #[test]
 fn a_cage_hands_in_the_terminal_pid() {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
 
     ok(&board.sb_with(&["session", "s1", "{}"], "", HOST_PID));
 
@@ -740,7 +740,7 @@ fn a_cage_hands_in_the_terminal_pid() {
 #[test]
 fn a_cage_without_a_host_pid_registers_nothing_and_says_so() {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
 
     let output = board.sb_with(&["session", "s1", "{}"], "", &[("AGENT_CAGE", "1")]);
 
@@ -753,7 +753,7 @@ fn a_cage_without_a_host_pid_registers_nothing_and_says_so() {
 #[test]
 fn a_terminal_pid_that_is_no_number_registers_nothing() {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
 
     let output = board.sb_with(
         &["session", "s1", "{}"],
@@ -768,7 +768,7 @@ fn a_terminal_pid_that_is_no_number_registers_nothing() {
 #[test]
 fn registering_removes_files_not_written_for_more_than_thirty_days() {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
     let sessions = board.state_file("sessions");
     fs::create_dir(&sessions).expect("the registry directory");
     for name in ["old.json", "almost-old.json", "recent.json", "old.txt"] {

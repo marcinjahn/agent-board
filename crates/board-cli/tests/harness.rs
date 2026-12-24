@@ -144,7 +144,7 @@ mod the_service_stand_in {
         let board = Board::new();
         assert!(!board.answers());
 
-        board.start_server();
+        board.sb_ok(&["start"]);
 
         assert!(board.answers());
         assert_eq!(board.systemctl_calls(), [START]);
@@ -153,9 +153,9 @@ mod the_service_stand_in {
     #[test]
     fn is_not_run_again_by_a_second_start() {
         let board = Board::new();
-        board.start_server();
+        board.sb_ok(&["start"]);
 
-        board.start_server();
+        board.sb_ok(&["start"]);
 
         assert_eq!(board.systemctl_calls(), [START]);
     }
@@ -163,7 +163,7 @@ mod the_service_stand_in {
     #[test]
     fn stops_the_server_on_sb_stop() {
         let board = Board::new();
-        board.start_server();
+        board.sb_ok(&["start"]);
 
         let output = board.sb(&["stop"]);
 
@@ -193,7 +193,7 @@ mod the_service_stand_in {
     #[test]
     fn leaves_the_port_silent_when_its_board_is_dropped() {
         let board = Board::new();
-        board.start_server();
+        board.sb_ok(&["start"]);
         let port = board.port;
 
         drop(board);

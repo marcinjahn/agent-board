@@ -2,8 +2,8 @@
 
 Every test runs the real board on a free port with a fresh state directory, started with
 `bin/session-board serve`, and drives it over HTTP, as the page and the userscript do, and through
-the real `session-board` CLI, as the sessions do. Nothing touches the board of a running
-installation.
+the real `session-board` CLI, as the sessions do. What no command writes, the fixture writes into
+the board files itself. Nothing touches the board of a running installation.
 
 Load it by file path, as `deploy-watch` does:
 
@@ -15,6 +15,7 @@ import http.client
 import json
 import os
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -28,10 +29,26 @@ BIN = pathlib.Path(__file__).resolve().parent.parent / "bin"
 CLI = BIN / "session-board"
 DEPLOY_OWNER = "acmegroup"
 START_SECONDS = 5
+BOARD_VERSION = 1
+# The states of a deployment row that `session-board deployment state` sets.
+ROW_STATES = ("queued", "merging", "deploying", "needs_you", "succeeded", "failed", "cancelled")
 
 
 def pull_url(repo="acme-garden-search", number=412, owner=DEPLOY_OWNER):
     return f"https://github.com/{owner}/{repo}/pull/{number}"
+
+
+def _row_id(url):
+    """The id `session-board deployment add` gives the row of `url`, or None if it takes no such address."""
+    address = re.fullmatch(r"https://github\.com/[^/]+/([^/]+)/(pull|actions/runs)/(\d+)", url or "")
+    if address is None:
+        return None
+    repository, kind, number = address.groups()
+    return f"deploy-{repository}-{number}" if kind == "pull" else f"deploy-{repository}-run-{number}"
+
+
+def _now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 class BoardTestCase(unittest.TestCase):
@@ -53,12 +70,9 @@ class BoardTestCase(unittest.TestCase):
             "SESSION_BOARD_RUNTIME_DIR": str(self.state / "run"),
             "SESSION_BOARD_PROJECTS_DIR": str(self.state / "home" / ".claude" / "projects"),
             "SESSION_BOARD_DEPLOY_OWNERS": DEPLOY_OWNER,
-            "SESSION_BOARD_REDELIVER_AFTER_SECONDS": "1",
-            # The tests may run under a Claude Code, which is not the Claude Code of their sessions.
-            # No test's server shows a desktop notification on the host.
-            "SESSION_BOARD_REMIND_AFTER_SECONDS": "0",
             **self.extra_env,
         }
+        # The tests may run under a Claude Code, which is not the Claude Code of their sessions.
         self.env.pop("CLAUDE_PID", None)
         self.server_log = self.state / "server.log"
         self.start_server()
@@ -122,7 +136,7 @@ class BoardTestCase(unittest.TestCase):
     def request_deploy(self, url):
         return self.http("POST", "/api/deploy-requests", {"url": url})
 
-    # ---- through the CLI, as the sessions ---------------------------------------------------
+    # ---- what the sessions write ------------------------------------------------------------
 
     def sb(self, *args, stdin=None):
         return subprocess.run(
@@ -135,10 +149,45 @@ class BoardTestCase(unittest.TestCase):
         return result.stdout
 
     def session(self, sid, **fields):
-        self.sb_ok("session", sid, json.dumps(fields or {"title": "test session"}))
+        """Sets fields on the session's board, which is created if there is none."""
+        board = self._read_board(sid) or {
+            "version": BOARD_VERSION,
+            "session": {"archived": False},
+            "items": {},
+            "deliveries": {},
+        }
+        board["session"].update(fields or {"title": "test session"}, updatedAt=_now())
+        self._write_board(sid, board)
 
     def item(self, sid, item_id, **fields):
-        self.sb_ok("item", "--session", sid, item_id, json.dumps(fields))
+        """Writes an item of the session's board, a `deploy` item as the row of a deploy hub."""
+        if fields.get("kind") == "deploy":
+            self._deployment_row(sid, item_id, fields)
+        else:
+            self.sb_ok("item", "--session", sid, item_id, json.dumps(fields))
+
+    def _deployment_row(self, sid, item_id, fields):
+        """Writes what the `deployment` verbs can through them, and the rest into the board file."""
+        rest = {key: value for key, value in fields.items() if key != "kind"}
+        if _row_id(rest.get("url")) == item_id:
+            title = ("--title", rest["title"]) if "title" in rest else ()
+            self.sb_ok("deployment", "add", "--session", sid, rest.pop("url"), *title)
+        board = self._read_board(sid)
+        self.assertIsNotNone(board, f"session {sid} has no board")
+        if item_id in board["items"]:
+            row = ("--session", sid, item_id)
+            if rest.get("deployState") in ROW_STATES:
+                note = ("--note", rest.pop("note")) if "note" in rest else ()
+                self.sb_ok("deployment", "state", *row, rest.pop("deployState"), *note)
+            elif "note" in rest:
+                self.sb_ok("deployment", "note", *row, rest.pop("note"))
+            board = self._read_board(sid)
+        written = board["items"].get(item_id, {})
+        rest = {key: value for key, value in rest.items() if written.get(key) != value}
+        if rest or item_id not in board["items"]:
+            item = board["items"].setdefault(item_id, {"kind": "deploy", "status": "open"})
+            item.update(rest, updatedAt=_now())
+            self._write_board(sid, board)
 
     def show(self, sid):
         return json.loads(self.sb_ok("show", "--session", sid))
@@ -147,6 +196,23 @@ class BoardTestCase(unittest.TestCase):
 
     def board_file(self, sid):
         return self.state / "boards" / f"{sid}.json"
+
+    def _read_board(self, sid):
+        file = self.board_file(sid)
+        return json.loads(file.read_text()) if file.exists() else None
+
+    def _write_board(self, sid, board):
+        """Replaces the session's board file.
+
+        The running server reads it again at every request, but does not wait for this write: call
+        this only while no request that writes the board is under way. A board or item made here
+        has no sequence number, which only the server gives out.
+        """
+        file = self.board_file(sid)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        partial = file.with_suffix(".partial")
+        partial.write_text(json.dumps(board))
+        partial.replace(file)
 
     def events(self, name=None):
         log = self.state / "events.jsonl"
@@ -166,7 +232,7 @@ class BoardTestCase(unittest.TestCase):
 
     def make_ended(self, sid):
         """Marks the session's Claude Code as ended, as the SessionEnd hook does."""
-        self.sb_ok("ended", stdin=json.dumps({"session_id": sid}))
+        (self.state / "lifelines" / sid).unlink(missing_ok=True)
 
 
 def free_port():

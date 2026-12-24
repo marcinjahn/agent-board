@@ -8,10 +8,16 @@ use serde_json::{Value, json};
 mod board_writes {
     use super::*;
 
+    /// Writes through the `session` command, which the server answers for.
+    fn write_session(board: &Board, sid: &str, fields: &Value) {
+        board.sb_ok(&["session", sid, &fields.to_string()]);
+    }
+
     #[test]
     fn session_and_item_fields_are_stored_and_read_back() {
         let board = Board::serving();
-        board.session(
+        write_session(
+            &board,
             "s1",
             &json!({
                 "title": "updating icons",
@@ -52,14 +58,14 @@ mod board_writes {
     #[test]
     fn a_write_changes_only_the_fields_it_holds() {
         let board = Board::serving();
-        board.session("s1", &json!({"title": "first", "goal": "the goal"}));
+        write_session(&board, "s1", &json!({"title": "first", "goal": "the goal"}));
         board.item(
             "s1",
             "a",
             &json!({"kind": "action", "title": "Do it", "why": "because"}),
         );
 
-        board.session("s1", &json!({"title": "second"}));
+        write_session(&board, "s1", &json!({"title": "second"}));
         board.item("s1", "a", &json!({"why": "changed"}));
 
         let shown = board.show("s1");
@@ -72,7 +78,8 @@ mod board_writes {
     #[test]
     fn fields_the_server_derives_cannot_be_written_by_a_session() {
         let board = Board::serving();
-        board.session(
+        write_session(
+            &board,
             "s1",
             &json!({
                 "title": "t",

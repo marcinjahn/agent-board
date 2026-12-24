@@ -117,7 +117,7 @@ mod a_board_written_before_board_files_had_a_version {
             before
         );
 
-        board.session("s1", &json!({"now": "resumed"}));
+        board.sb_ok(&["session", "s1", r#"{"now": "resumed"}"#]);
         let after = stored(&board, "s1");
         assert_eq!(after["version"], BOARD_VERSION);
         assert_eq!(after["session"]["title"], "from before");
@@ -206,7 +206,7 @@ mod a_write_that_a_crash_interrupted {
     fn keeps_no_later_write_from_its_board() {
         let board = setup();
 
-        board.session("s1", &json!({"title": "after the crash"}));
+        board.sb_ok(&["session", "s1", r#"{"title": "after the crash"}"#]);
 
         assert_eq!(board.show("s1")["title"], "after the crash");
     }

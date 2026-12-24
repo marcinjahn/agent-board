@@ -49,7 +49,7 @@ fn start_starts_the_service_and_prints_the_address() {
 #[test]
 fn start_leaves_a_server_that_runs_alone() {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
 
     let output = board.sb(&["start"]);
 
@@ -72,7 +72,7 @@ fn a_command_that_needs_the_server_starts_the_service() {
 #[test]
 fn stop_stops_the_service() {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
 
     let output = board.sb(&["stop"]);
 
@@ -130,7 +130,7 @@ fn a_service_that_starts_but_never_answers_is_reported_after_five_seconds() {
 #[test]
 fn serve_refuses_to_run_beside_a_server_on_its_port() {
     let board = Board::new();
-    board.start_server();
+    board.start_serving();
 
     let output = board.sb(&["serve"]);
 
@@ -171,7 +171,7 @@ fn a_cage_does_not_start_the_service_for_start() {
 #[test]
 fn a_cage_start_prints_the_address_of_a_server_that_runs() {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
 
     let output = board.sb_with(&["start"], "", &CAGE);
 
@@ -184,7 +184,7 @@ fn a_cage_start_prints_the_address_of_a_server_that_runs() {
 #[test]
 fn a_cage_cannot_stop_the_service() {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
 
     let output = board.sb_with(&["stop"], "", &CAGE);
 

@@ -478,11 +478,6 @@ impl Board {
         }
     }
 
-    pub fn start_server(&self) {
-        let output = self.sb(&["start"]);
-        assert!(output.success(), "the server starts: {output:?}");
-    }
-
     /// Whether anything accepts connections on the board's port.
     pub fn answers(&self) -> bool {
         TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).is_ok()
@@ -500,16 +495,17 @@ impl Board {
 
 impl Drop for Board {
     fn drop(&mut self) {
-        if self.runner == Runner::Test {
-            self.stop_serving();
-            return;
-        }
-        // The server is stopped through the binary, as a user stops it, and the stand-in's
-        // server is killed if that did not end it, so that no server outlives its test.
-        self.sb(&["stop"]);
-        let deadline = Instant::now() + STOP_TIMEOUT;
-        while self.answers() && Instant::now() < deadline {
-            sleep(POLL);
+        self.stop_serving();
+        // A server that a command or the stand-in started is no child of the test: it is asked to
+        // shut down, and the stand-in's is killed if that did not end it.
+        if self.is_healthy() {
+            let _ = self.request(
+                "POST",
+                "/api/shutdown",
+                &[("Content-Type", "application/json")],
+                "{}",
+            );
+            wait_until(STOP_TIMEOUT, || !self.answers());
         }
         if self.runner == Runner::Service {
             self.stand_in.kill_server();

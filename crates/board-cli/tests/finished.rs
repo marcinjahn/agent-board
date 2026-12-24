@@ -120,18 +120,14 @@ fn a_line_that_was_not_quoted_is_refused() {
 fn a_session_write_sets_neither_field() {
     let board = board_with_a_session();
 
-    board.session(
-        "s1",
-        &json!({"finishedAt": "2026-01-01T00:00:00.000Z", "finishedNote": "made up"}),
-    );
+    let written = json!({"finishedAt": "2026-01-01T00:00:00.000Z", "finishedNote": "made up"});
+    board.sb_ok(&["session", "s1", &written.to_string()]);
     assert_not_finished(&board, "s1");
 
     say_finished(&board, "s1", &["the session's own"]);
     let before = fields(&board, "s1");
-    board.session(
-        "s1",
-        &json!({"finishedAt": null, "finishedNote": "made up"}),
-    );
+    let cleared = json!({"finishedAt": null, "finishedNote": "made up"});
+    board.sb_ok(&["session", "s1", &cleared.to_string()]);
     assert_eq!(fields(&board, "s1"), before);
 }
 

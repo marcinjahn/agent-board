@@ -71,6 +71,17 @@ class FixtureTest(board_support.BoardTestCase):
         self.assertEqual(items["deploy-shop-42"]["deployState"], "deploying")
         self.assertIn(row, self.board_file("hub").read_text())
 
+    def test_a_deploy_item_is_a_row_in_whatever_state_it_is_written(self):
+        self.session("hub", title="deploy hub")
+        url = board_support.pull_url("shop", 42, "example-org")
+        for state, note in (("queued", ""), ("needs_you", "approve"), ("requested", ""), ("failed", "red")):
+            self.item("hub", "deploy-shop-42", kind="deploy", url=url, deployState=state, note=note)
+            [row] = self.show("hub")["items"]
+            self.assertEqual(
+                (row["kind"], row["url"], row["deployState"], row.get("note", "")),
+                ("deploy", url, state, note),
+            )
+
     def test_a_free_port_can_be_bound(self):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", board_support.free_port()))
@@ -158,7 +169,7 @@ fn the_fixture_runs_a_real_board_for_the_tests_that_load_it() {
     );
     assert_eq!(
         run.ports.len(),
-        6,
+        7,
         "every test printed its port: {:?}",
         run.output
     );

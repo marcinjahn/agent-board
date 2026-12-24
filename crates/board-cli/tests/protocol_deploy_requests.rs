@@ -83,7 +83,11 @@ mod deploy_requests {
         let board = Board::serving();
         let _hub_a = board.make_hub("hub-a");
         let _hub_b = board.make_hub("hub-b");
-        board.session("hub-a", &json!({"now": "still here"}));
+        board.item(
+            "hub-a",
+            "note",
+            &json!({"kind": "action", "title": "still here"}),
+        );
 
         let (_, reply) = requested(&board, &pull());
 
@@ -95,7 +99,11 @@ mod deploy_requests {
         let board = Board::serving();
         let _hub_b = board.make_hub("hub-b");
         board.make_hub_between_watchers("hub-a");
-        board.session("hub-a", &json!({"now": "written to last"}));
+        board.item(
+            "hub-a",
+            "note",
+            &json!({"kind": "action", "title": "written to last"}),
+        );
 
         let (_, reply) = requested(&board, &pull());
 

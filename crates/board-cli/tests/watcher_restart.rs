@@ -24,7 +24,7 @@ const STOP: &str = "--user stop board-test.service";
 /// holding its request at the server.
 fn board_with_watcher(watcher_env: &[(&str, &str)]) -> (Board, Watcher) {
     let board = Board::new();
-    board.start_server();
+    board.sb_ok(&["start"]);
     board.session("s1", &json!({"title": "test session"}));
     board.item(
         "s1",
@@ -88,7 +88,7 @@ fn a_watcher_in_a_cage_waits_for_the_server_and_starts_nothing() {
     assert!(watcher.running(), "the watcher ended without the server");
     assert!(!board.answers(), "the watcher started the server");
 
-    board.start_server();
+    board.sb_ok(&["start"]);
 
     assert_reports_the_action_done(&board, &mut watcher);
     assert_eq!(board.systemctl_calls(), [START, STOP, START]);
