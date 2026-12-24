@@ -881,11 +881,12 @@ page shows the session as "Finished", with the line.
 #### The start note
 
 The launcher tells the session all this in the start note, which a hook of the hook set adds to its
-context at every start, resume, `/clear` and compaction. The text is the same for every session: it
-holds no session id. It also has the session ask its decisions in plain text (an open question
-dialog would take a typed answer as its own), put the commands you must run on the item, and never
-put secrets on the board. Only the main session writes to the board; a subagent does so only for a
-row a skill hands it. You see nothing of the note in the terminal.
+context. The hook runs at every start, resume, `/clear` and compaction. On a resume Claude Code adds
+the note only if the conversation does not already hold the same text. The text is the same for every
+session: it holds no session id. It also has the session ask its decisions in plain text (an open
+question dialog would take a typed answer as its own), put the commands you must run on the item, and
+never put secrets on the board. Only the main session writes to the board; a subagent does so only
+for a row a skill hands it. You see nothing of the note in the terminal.
 
 The same hook adds the checkout's `bin` directory to the end of `PATH` for the session's later Bash
 commands, on the host and in a cage, through the file Claude Code names in `CLAUDE_ENV_FILE`, so the
@@ -922,7 +923,8 @@ nothing, and that items reach the right board after `/clear` and after `/compact
 run each, on sonnet only: that is not enough to rely on. The sessions rarely ran `--help`, so a field
 the note does not name was mostly left out.
 
-The note costs 528 input tokens at every start, measured in one run on each of the two models.
+The note costs 528 input tokens at every start, measured in one run on each of the two models. A
+resume of a conversation that already holds the note adds none.
 
 ### What a launched session reports
 

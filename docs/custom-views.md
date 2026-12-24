@@ -342,7 +342,7 @@ The contract test demands of a module:
 ```sh
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
-cargo nextest run --locked --workspace
+cargo nextest run --locked --workspace --no-fail-fast
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
 node --test tests/page/*.test.js
