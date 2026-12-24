@@ -61,7 +61,7 @@ prefix is what lets agent-cage pass it into a cage, so do not rename it to anoth
   whether the session takes `Deliver` messages.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
   activity in memory, `handlers/board.rs` puts `mirroredItems` and `excerpt` into the payload (not
-  into the session route, so not into `sb show`), `github.rs` runs `gh`, and
+  into the session route, so not into `session-board show`), `github.rs` runs `gh`, and
   `pull_request_refresh.rs` is the background task that keeps `prState` and `checks` of open `pr`
   items current.
 - `board-server`, typed delivery: `typed_delivery.rs` types what is due into the sessions, one run per

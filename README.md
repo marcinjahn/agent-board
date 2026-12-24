@@ -2,7 +2,7 @@
 
 The session board is a live page that shows what you owe each Claude Code session: pull requests to
 merge, decisions to make, things only you can do. One local server holds the boards of all sessions,
-and agents read and write them through the `session-board` command (`sb` for short).
+and agents read and write them through the `session-board` command.
 This repository holds the server and the tools that build and install it.
 
 ## Repository layout
@@ -48,8 +48,8 @@ This repository holds the server and the tools that build and install it.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
 - `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
   `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
-- `bin/session-board`: a shim that runs `.bin/session-board`, the CLI that agents and hooks call; on
-  the host it starts the board service when it is needed and not running.
+- `bin/session-board`: a shim that runs `.bin/session-board`, the CLI that sessions and their hooks
+  call.
 - `crates/`: the Cargo workspace that builds the `session-board` binary: `board-core` (the board's
   model and storage), `board-server` (the HTTP server), `board-session-host` (the session host:
   runs a program on a pseudo-terminal, passes the launching terminal through to it, keeps what a
@@ -57,7 +57,7 @@ This repository holds the server and the tools that build and install it.
   session's control socket to several viewers), `board-desktop` (the desktop the board opens session
   windows on: the umbriel client, running a program with a deadline, the user manager's environment,
   the terminal command and the placement of a window) and `board-cli` (the executable: it builds the
-  one `session-board` binary, with every `sb` subcommand as well as `serve`, `install` and
+  one `session-board` binary, with the commands of sessions as well as `serve`, `install` and
   `cleanup`).
 - `vendor/vt100/`: a patched copy of the `vt100` crate 0.18.1, used through `[patch.crates-io]` in
   `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
@@ -151,7 +151,8 @@ for one that does not answer). Then it does the following:
    at the checkout's `tests/support.py`, the Python fixture, by its absolute path.
 2. Removes from `~/.claude/settings.json` the four hooks that earlier versions of `install` added:
    `relink`, `ended`, `register` and `instruction`. Only a command exactly as an earlier `install`
-   wrote it is removed; the rest of the file is left as it was.
+   wrote it is removed; the rest of the file is left as it was. A hook that names another
+   checkout's path is not recognised and stays.
 3. Removes `~/.claude/skills/board` when it is a link to this checkout, and otherwise leaves it as it
    is and says so.
 4. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
@@ -169,20 +170,20 @@ directory (`~/.claude/session-board`).
 ### The board service
 
 - Status: `systemctl --user status session-board.service`.
-- Logs: `journalctl --user -u session-board.service`. A server started by hand with `sb serve` logs
-  to its standard error.
+- Logs: `journalctl --user -u session-board.service`. A server started by hand with
+  `session-board serve` logs to its standard error.
 - Settings go into the environment file `~/.config/session-board/session-board.env`; then run
   `systemctl --user restart session-board.service`.
 - The service restarts by itself after a crash and after `POST /api/shutdown`.
-- On the host, `sb start` and `sb stop` map onto the service, and an `sb` command starts it when the
-  server does not answer. Inside a cage `sb` only talks to the server: `sb stop` refuses there, and
-  the other commands fail with a message naming the service when the server does not answer.
+- On the host, a `session-board` command that needs the board server starts the service when the
+  server does not answer. Inside a cage it only talks to the server, and fails with a message naming
+  the service.
 - `SESSION_BOARD_SERVICE` names the service explicitly. A process with its own `SESSION_BOARD_STATE`
   or `SESSION_BOARD_PORT` and no `SESSION_BOARD_SERVICE` never starts, stops or restarts a service;
-  run `sb serve` for such a board, which runs a server in the foreground. That is about service
-  control only: any board server reads the user manager's environment
-  (`systemctl --user show-environment`) when a session is started from the page (see [Starting a
-  session from the page](#starting-a-session-from-the-page)).
+  run `session-board serve` for such a board, which runs a server in the foreground. That is about
+  service control only: any board server reads the user manager's environment
+  (`systemctl --user show-environment`) when a session is started from the page (see
+  [Starting a session from the page](#starting-a-session-from-the-page)).
 - `SESSION_BOARD_PROJECTS_DIR`: Claude Code's projects directory, where the board looks for session
   titles (see [Session titles](#session-titles)). The default is `~/.claude/projects`; the service
   unit does not change.
@@ -190,6 +191,8 @@ directory (`~/.claude/session-board`).
   `SESSION_BOARD_CAGE_WORK_ROOTS` are the settings of starting a session from the page (see
   [Settings of starting a session](#settings-of-starting-a-session)). `install` lists them,
   commented out, in a new environment file.
+- `SESSION_BOARD_DEPLOY_OWNERS`: the GitHub owners, separated by commas, whose pull requests a deploy
+  request is accepted for. Without it, a built-in default owner. `install` lists it too.
 
 ### Opening the board on a phone
 
@@ -425,15 +428,13 @@ browser's permission.
   computer that runs the board, not on a phone or over the LAN, where the control says why. The two
   loopback names are separate origins to the browser, so a board open under both can notify once
   from each.
-- They come only from an open board tab, with no service worker or push, and are independent of the
-  desktop reminders.
+- They come only from an open board tab, with no service worker or push.
 
 ### Session titles
 
-For a session's title the board shows, in this order: the name you gave it with Claude Code's
-`/rename`, else the `title` the session set, else the title Claude Code makes up for it. With none of
-them, the page says "Untitled session". A rename shows within a few seconds, and nothing is asked of
-the session.
+For a session's title the board shows the name you gave it with Claude Code's `/rename`, else the
+title Claude Code makes up for it. With neither, the page says "Untitled session". A rename shows
+within a few seconds, and nothing is asked of the session.
 
 The board server finds the session's transcript as `<project>/<sid>.jsonl` under the projects
 directory (`~/.claude/projects`, or `SESSION_BOARD_PROJECTS_DIR`), for cage sessions too, because
@@ -445,7 +446,7 @@ titles are read again after a restart.
 
 A transcript that is missing, cannot be read or has a form the board does not know gives no title,
 and the board is as before. If an update of Claude Code changes that form, titles stop following
-renames and nothing else changes. Reminders name the session by the same title.
+renames and nothing else changes.
 
 ### Items on the page
 
@@ -463,9 +464,10 @@ collapsed until you open it.
 
 The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
 under "Needs you", marked `•` instead of a number. While open they count like the items that need
-you: on the session's tab, on the "Decisions" button, in the needs-you count, on the badge and in the
-title. The session does not write them and they are not stored, so they are not in `sb show`. They
-have none of the controls of the session's own items, and nothing is delivered for them.
+you: on the session's tab, on the "Decisions" button, in the needs-you count, on the badge and in
+the title. The session does not write them and they are not stored, so they are not in
+`session-board show`. They have none of the controls of the session's own items, and nothing is
+delivered for them.
 
 ### Answers from the page
 
@@ -476,6 +478,10 @@ and an agent's "done" on an action arrive as `Board: ...` with a short `[[board:
 end. When the prompt with the mark reaches Claude Code, the item closes by itself, however late that
 is. A session that finds an action not done opens it again with a note: the tick is gone, and
 ticking it again sends a new message.
+
+Besides the mark, a write of the session confirms an answer only when it ends it: it closes the
+item, or opens the action or decision again. A write that leaves the answer on the item, such as a
+note, confirms nothing.
 
 A deploy request is typed into a deploy hub in the same way, and its row stays open until the hub
 takes it up.
@@ -745,14 +751,12 @@ session-board launch --name api --cwd ~/code/api
 ### Linking to the board
 
 A session started with `session-board launch` is linked to its board session, so it has a tab on the
-board while it runs, also before the session has created one itself, and the board's session carries
-`controllable`, `location` and `cwd`. At every session start it reports its id, directory and the
-process id of the nearest `claude` above it to the board server, which looks for the session host in
-the control-socket directory and links the session only when that process is the host's program. The
-report prints nothing, never starts the board server and never fails the session, so it does nothing
-while the server is not running. A session started in a terminal without the launcher is not linked,
-gets no start note and stays off the board until it creates its tab with `sb session`, as it does
-when you invoke `/board` in it. A session event of a launched session that has no link yet (see
+board while it runs, and the board's session carries `controllable`, `location` and `cwd`. At every
+session start it reports its id, directory and the process id of the nearest `claude` above it to
+the board server, which looks for the session host in the control-socket directory and links the
+session only when that process is the host's program. The report prints nothing, never starts the
+board server and never fails the session, so it does nothing while the server is not running. A
+session event of a launched session that has no link yet (see
 [What a launched session reports](#what-a-launched-session-reports)) sends the same report, unless
 it is the session's end or comes from a subagent, and the session's start sends it whatever link the
 session has. `/clear` and resuming give the session a new id in the same session host, and the
@@ -812,9 +816,7 @@ controllable and changes nothing (no board, no link moved or removed, no lifelin
 keeps its tab and its Control view. In a cage every report carries the wrapper's process id, so the
 hook decides there: `event` looks at the processes above it and, when a second process named
 `claude` is above the nearest one, sends no report. The cage's process tree ends at the cage's first
-process, so nothing outside the cage counts; on the host the hook does not apply this rule. A nested
-run that creates a tab itself (`sb session`, `/board`) gets a board like any session that is
-not controllable.
+process, so nothing outside the cage counts; on the host the hook does not apply this rule.
 
 When the server starts, it removes the dead sessions whose board was not changed for 30 days, with
 their registration records and lifeline files (see [Cleaning up](#cleaning-up) for what a dead
@@ -823,13 +825,11 @@ be read as a session board. The start also removes every board that is bare (it 
 what a registration report creates), holds no link and is not live, together with its lifeline file.
 A bare board that holds a link is kept by this, as is a board that cannot be read and a board whose
 lifeline cannot be checked; a failed removal is logged and does not stop the start. Removed boards
-do not come back when an earlier binary is run. A session that was wrongly linked at the update gets
-its link back at its next start event (`/clear`, resuming or compacting). Every registration report
-for a controllable session starts a lifeline again, and so does every command with which a launched
-session writes to its own board or watches it, so a session released by mistake comes back by
-itself. A command that names another session, or that a nested run gives, starts none. The links are
-kept in the board files, so a server restart does not lose them. A session launched before the
-update that added the hook is linked at its next start event.
+do not come back when an earlier binary is run. Every registration report for a controllable session
+starts a lifeline again, and so does every command with which a launched session writes to its own
+board, so a session released by mistake comes back by itself. A command that names another session,
+or that a nested run gives, starts none. The links are kept in the board files, so a server restart
+does not lose them.
 
 Every report is recorded in `events.jsonl` as a `registration` event (see [Security](#security)), so
 you can see afterwards why a session was or was not linked.
@@ -857,8 +857,8 @@ has `owner` events.
 ### The board in every launched session
 
 Every interactive session started with `session-board launch` keeps its board, on the host and in
-cages, without anyone turning it on. A session started with a plain `claude` (or `claude-cage`) gets
-nothing and stays off the board; `/board` still puts it there, as before.
+cages, without anyone turning it on. The launcher has no way to start a session without its reports:
+a session meant to stay off the board is started with plain `claude`.
 
 A launched session has the hook set (see [What a launched session
 reports](#what-a-launched-session-reports)). With it, the board does this by itself:
@@ -875,17 +875,16 @@ you can take (merging a pull request is one), and to say that it is finished, wi
 finished ['<one line>']`. `finished` means that the session's own part is done; items for you can
 still be open. The board stores it, with the line (cut at 500 characters), until the session's next
 turn begins. A message sent while the session is still working begins no turn, so it stays then. The
-page does not show it yet.
+page shows the session as "Finished", with the line.
 
 #### The start note
 
 The launcher tells the session all this in the start note, which a hook of the hook set adds to its
 context at every start, resume, `/clear` and compaction. The text is the same for every session: it
-holds no session id, names no skill and says nothing about watching. It also has the session ask its
-decisions in plain text (an open question dialog would take a typed answer as its own), put the
-commands you must run on the item, and never put secrets on the board. Only the main session writes
-to the board; a subagent does so only for a row a skill hands it. You see nothing of the note in the
-terminal.
+holds no session id. It also has the session ask its decisions in plain text (an open question
+dialog would take a typed answer as its own), put the commands you must run on the item, and never
+put secrets on the board. Only the main session writes to the board; a subagent does so only for a
+row a skill hands it. You see nothing of the note in the terminal.
 
 The same hook adds the checkout's `bin` directory to the end of `PATH` for the session's later Bash
 commands, on the host and in a cage, through the file Claude Code names in `CLAUDE_ENV_FILE`, so the
@@ -922,16 +921,13 @@ nothing, and that items reach the right board after `/clear` and after `/compact
 run each, on sonnet only: that is not enough to rely on. The sessions rarely ran `--help`, so a field
 the note does not name was mostly left out.
 
-The note costs 528 input tokens at every start, measured in one run on each of the two models, and no
-skill is loaded for it.
+The note costs 528 input tokens at every start, measured in one run on each of the two models.
 
 ### What a launched session reports
 
 A session started with `session-board launch`, or [from the page](#starting-a-session-from-the-page),
 reports its state to the board by itself, on the host and in a cage. It costs the session no tool
-call and no tokens. A session started any other way reports nothing and looks on the page as it
-always did. So does a session that was already running at an update: it keeps working as before
-until you end it and launch it again.
+call and no tokens.
 
 The reports come from Claude Code hooks that the launcher gives the session in a `--settings`
 argument (the hook set), not from `~/.claude/settings.json`. All but the one of [the start
@@ -994,8 +990,7 @@ An item ends when its dialog is seen to be over, by the rules of [when "Blocked 
 ends](#the-states). Claude Code says nothing at the moment you allow a permission prompt, so an
 allowed prompt stays listed until its command ends or the session or subagent that asked takes its
 next such step, and it then says "Closed in the terminal". So does a dialog that gave way to another
-one of the same session or subagent. A session launched before an update keeps the hooks it was
-launched with, so its dialogs end by what those report. A refusal that no interrupt reports is known
+one of the same session or subagent. A refusal that no interrupt reports is known
 by the fixed words Claude Code begins the call's result with; if a version words it otherwise, the
 item still ends at that moment, but as "Closed in the terminal". An ended item counts nowhere and
 stays for a minute, at most the latest five of a session. After a restart of the board server the
@@ -1100,8 +1095,7 @@ running session it says so and succeeds. Names together with `--all`, or neither
 and nothing is ended.
 
 The program is not asked about unsaved work. To end a session politely instead, attach to it and
-exit the program. `kill` also works on sessions started before it existed, and it needs neither the
-board server nor a terminal.
+exit the program. `kill` needs neither the board server nor a terminal.
 
 A session whose session host is silent, speaks another protocol version, cannot be read or does not
 go is not ended, and the error names `session-board kill --force <name>`, which ends it. `--force`
@@ -1224,10 +1218,6 @@ into its window while the program has focus reporting on.
   scaled picture in the page.
 - **Every hand-over is a size change** that the program redraws for. With the classic renderer each
   redraw prints the screen again into the scrollback.
-- **Sessions launched before this update** keep their old session host until they end. There the
-  page still takes the size by itself, but the size stays with the browser until a key is typed at
-  the desk. A page loaded before the update keeps its old button for fitting the size until you
-  reload it.
 
 To type, tap or click the terminal and use the keyboard; what you type goes to the session as typed.
 Two inputs help on a phone:
@@ -1772,7 +1762,7 @@ Every start is also recorded in the event log (see [Security](#security)).
 
 `session-board cleanup` removes what the board keeps for sessions that are gone. It lists what it
 would remove, with sizes and a total, and asks before it removes exactly that. Each session is listed
-with its title, last change, size and id, and with "archived" when it is archived on the board. Run
+with its last change, size and id, and with "archived" when it is archived on the board. Run
 it on the host; it refuses inside a cage, which cannot tell which of the host's sessions are running.
 
 ```sh
@@ -1824,10 +1814,10 @@ it needed `--yes`, or when it could not do its work at all (a cage, a server tha
 | What                  | Where                                                                               | What bounds it                                                                           | Removed by `cleanup`                                 |
 | --------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | Boards                | `<state>/boards/<sid>.json`                                                         | The server's start removes bare ones and those of sessions dead for 30 days.             | Yes, of dead sessions.                               |
-| Registration records  | `<state>/sessions/<sid>.json`                                                       | Writing a new one removes those older than 30 days.                                      | Yes, with a dead session, or when there is no board. |
+| Registration records  | `<state>/sessions/<sid>.json`                                                       | Nothing writes them any more.                                                            | Yes, with a dead session, or when there is no board. |
 | Lifeline files        | `<state>/lifelines/<sid>`                                                           | They go with a board the server removes.                                                 | Yes, with a dead session, or when there is no board. |
 | Images                | `<state>/images/<session host>/`                                                    | See [Images](#images): 24 hours, 20 per session host, 200 MiB in all.                    | Yes, with a dead session, or when no board links it. |
-| Watcher directories   | `<state>/watchers/<watcher>/`                                                       | A watcher removes its own when it ends, and a new one those unmarked for over an hour.   | Yes, when unmarked for over an hour.                 |
+| Watcher directories   | `<state>/watchers/<watcher>/`                                                       | Nothing writes them any more.                                                            | Yes, when unmarked for over an hour.                 |
 | Window layout notes   | `<state>/layouts/<window>.json`                                                     | Nothing writes them any more.                                                            | Yes.                                                 |
 | Unfinished writes     | `*.tmp` in `boards`, `sessions` and `layouts`, and `<state>/recent-directories.tmp` | The server's start removes those of boards.                                              | Yes.                                                 |
 | Session host files    | `<runtime>/<name>.sock`, `.lock`, `.error`, and an unfinished `.<name>.error.<pid>` | A session host removes its own when it ends; the runtime directory is emptied at logout. | Yes, when nothing holds or answers to the name.      |
@@ -1847,6 +1837,9 @@ the server is stopped keeps every board that has a link.
 
 ## Updating
 
+Before an update that changes what the board stores or how sessions are started, copy the state
+directory first (see [Going back](#going-back)).
+
 Build the new version before moving the default checkout to it, so the binary is already in place
 when the checkout changes. On the host:
 
@@ -1861,48 +1854,38 @@ jj workspace forget board-build
 rm -rf ~/code-private/claude-code-board-build
 ```
 
-`install` needs every controllable session ended first, and so does `scripts/build` while the binary
-it replaces is from before this rule (see [Building](#building)). If either refuses, end the sessions
-and run that step again; keep the build workspace until both have succeeded.
+When the build or `install` asks you to end the sessions (see [Building](#building) and
+[Installing](#installing)), end them and run that step again. Keep the build workspace until both
+have succeeded.
 
-`install` restarts the service, which runs the new build; watchers reconnect by themselves.
+`install` restarts the service, which runs the new build. Reload board pages that are open.
 
-Reload board pages that are open: a page from before the update does not show what the new one does
-(command blocks, for example).
+## Going back
 
-## First adoption from the Python board
+Before an update that changes what the board stores or how sessions are started, the first step is a
+copy of the state directory:
 
-The first commit of this repository, `1c536224a332f317406fdcafb3bbcab0ec340701`, is the skill as it
-was before the Rust server. It has no ignore rule for `.bin/` and `target/`, and jj tracks every new
-file, so a binary placed into a checkout that is still on that commit would be recorded in its
-working-copy change, and deleted again when you move the workspace. The first adoption therefore
-moves first and builds second. Nothing runs from the checkout yet, because the skill directory is
-still a plain copy.
+```sh
+cp -a ~/.claude/session-board ~/session-board-copy
+```
+
+To go back to an earlier version:
+
+1. End every controllable session (`session-board kill <name>`, or `session-board kill --force
+   <name>` for one that does not answer).
+2. Put the checkout back to the earlier commit. This comes first, because an older build script looks
+   for a file that the newer checkout does not have.
+3. Build it, and run that build's `install`, which puts back the hooks and the skill link that
+   version uses.
 
 ```sh
 cd ~/code-private/claude-code-board
-jj git fetch
-jj new main@origin
+jj new <earlier commit>
 scripts/build
 .bin/session-board install
 ```
 
-Every update after that uses the procedure above.
-
-## Rolling back
-
-### To the previous Rust release
-
-This works. A board file may now hold a `link` (the controllable session its session belongs to); the
-field is optional and the previous release ignores it. End every controllable session, move the
-checkout to the earlier commit first, build it, and then run that build's `install`, which puts back
-the hooks and the skill link that release uses.
-
-### To the Python board
-
-This is no longer supported. From this release the board files can hold a `link`, which the Python
-server was never written to keep, so a board file written by this release is not guaranteed to work
-with it. Go back to the previous Rust release instead.
+The earlier binary reads boards that the newer one saved.
 
 ## Running the tests
 
@@ -1928,15 +1911,15 @@ installed.
 ## Security
 
 The board has no authentication and speaks plain HTTP, with no TLS, pairing or token. That is a
-decision, not an omission. Whoever can reach the board can read every session's board (titles,
-items and answers), answer decisions, tick actions as done, archive sessions, and request
-deployments through the deploy hub. In a session with typed delivery, an answer or a tick is also
-typed into the session as a message (see [Answers from the page](#answers-from-the-page)), which
-allows no more than the Control view already does; they can also close an open decision. Titles from
-Claude Code (the names you give with `/rename` and Claude Code's automatic titles) appear on the
-board too, read from the transcripts. Through the Control view they can also watch the terminal of
-every controllable session, host sessions included, and type into it: a host session runs what they
-type as you, on the host. A process in a cage that can reach the board can do the same.
+decision, not an omission. Whoever can reach the board can read every session's board (titles, items
+and answers), answer decisions, tick actions as done, archive sessions, and request deployments
+through the deploy hub. An answer or a tick is also typed into a session with the hook set as a
+message (see [Answers from the page](#answers-from-the-page)), which allows no more than the Control
+view already does; they can also close an open decision. Titles from Claude Code (the names you give
+with `/rename` and Claude Code's automatic titles) appear on the board too, read from the
+transcripts. Through the Control view they can also watch the terminal of every controllable
+session, host sessions included, and type into it: a host session runs what they type as you, on the
+host. A process in a cage that can reach the board can do the same.
 
 They can also end any controllable session, host sessions included, with `POST
 /api/sessions/<sid>/ending` (the End session control of the Control view): the program is asked to
@@ -2029,7 +2012,7 @@ of a pull request, its `pr` item. The event log records each event taken as a `s
 the `session`, the `hook_event` and, when there is one, the `tool`. The line of `session-board
 finished`, posted to `POST /api/sessions/<sid>/finished`, is stored in the board file too, and anyone
 who can reach the board can post one. These entries are frequent, so
-the log moves to `events.jsonl.1` sooner and the statistics reach less far back. An event is accepted
+the log moves to `events.jsonl.1` sooner and reaches less far back. An event is accepted
 only for a session that is linked, under the name in its link, and with no authentication, like
 everything else: whoever can reach the board can post one and change what is shown.
 

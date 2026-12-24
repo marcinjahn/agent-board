@@ -77,7 +77,7 @@ a session's new id. Nothing has to be added there.
    the detail (`handlers/initiative.rs`, `routes.rs`). `Locked::view` in `state.rs` adds the summary
    to the session.
 4. `crates/board-core/src/board.rs`: the stored source goes into `SESSION_PRIVATE` when no reply may
-   carry it, and the summary's field into `SESSION_DERIVED`, so that no write can set it.
+   carry it.
 5. `crates/board-server/src/handlers/registration.rs`: `Carried` takes the source to a new session id.
 6. The subcommand that names the source (`crates/board-cli/src/commands/initiative.rs`), registered
    as in step 7 above.
@@ -224,11 +224,15 @@ Its sample, `tests/page/fixtures/views/reviews.json`:
 To see it, run the build with `session-board serve` on a temporary board: set `SESSION_BOARD_STATE`,
 `SESSION_BOARD_PORT`, `SESSION_BOARD_RUNTIME_DIR` (a short path), `SESSION_BOARD_PROJECTS_DIR` and
 `HOME` to temporary values, for the server and for every command. Never try a view on the live board.
-A debug build reads the page's files from disk. Then give a session its tab and a row:
+A debug build reads the page's files from disk. A session gets its tab when it is started with
+`session-board launch`, so for a trial write an empty board into the temporary state directory, then
+give it a row:
 
 ```sh
-session-board session <session-id> '{"title": "Trial", "state": "working"}'
-session-board item review-12 --session <session-id> '{"kind": "review", "title": "Check the parser"}'
+mkdir -p "$SESSION_BOARD_STATE/boards"
+echo '{"version": 1, "session": {"archived": false}, "items": {}, "deliveries": {}}' \
+  > "$SESSION_BOARD_STATE/boards/trial.json"
+session-board item review-12 --session trial '{"kind": "review", "title": "Check the parser"}'
 ```
 
 `item` acts on the session it runs in; `--session` is needed here because this is run outside one, or
