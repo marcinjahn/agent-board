@@ -116,7 +116,7 @@ fn list_itself(world: &LinkedWorld, session: &HookedSession<'_>, item_id: &str, 
     let item = json!({"kind": "pr", "url": url(number)}).to_string();
     let written = world
         .board
-        .sb_with(&["item", &session.sid, item_id], &item, &[]);
+        .sb_with(&["item", "--session", &session.sid, item_id], &item, &[]);
     assert!(written.success(), "{written:?}");
 }
 

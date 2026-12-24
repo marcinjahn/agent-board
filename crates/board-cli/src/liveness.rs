@@ -245,6 +245,28 @@ mod tests {
     }
 
     #[test]
+    fn only_the_program_of_its_session_host_has_its_own_session_pid() {
+        let own = |program_pid, session| own_session_pid(program_pid, || session);
+
+        assert_eq!(own(Some("4242"), Some(4242)), Some(4242));
+        assert_eq!(own(Some("4294967295"), Some(u32::MAX)), Some(u32::MAX));
+        assert_eq!(own(Some("4242"), Some(5151)), None);
+        assert_eq!(own(Some("4242"), None), None);
+        for text in ["", "0", "-5", "12x", "x", " 7", "4.2", "4294967296"] {
+            assert_eq!(own(Some(text), Some(0)), None, "{text:?}");
+            assert_eq!(own(Some(text), Some(7)), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_processes_are_looked_at_only_for_a_run_given_a_program_pid() {
+        let not_looked_at = || panic!("no need to look at the processes");
+
+        assert_eq!(own_session_pid(None, not_looked_at), None);
+        assert_eq!(own_session_pid(Some("x"), not_looked_at), None);
+    }
+
+    #[test]
     fn the_nearest_claude_ancestor_wins() {
         let processes = Processes::new(&[
             (50, "session-board", 40),

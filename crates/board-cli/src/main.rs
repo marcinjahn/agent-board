@@ -74,8 +74,6 @@ fn main() -> ExitCode {
             program_and_args,
         } => finish(session_host::run_pty_trampoline(&slave, program_and_args)),
         Command::TerminalGuard => session_host::run_terminal_guard(),
-        Command::Register { .. } => commands::register::run(),
-        Command::Instruction { .. } => commands::instruction::run(),
         Command::StartNote { .. } => commands::start_note::run(),
         Command::Event {
             name,

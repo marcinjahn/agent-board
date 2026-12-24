@@ -25,19 +25,16 @@ enum Naming {
     Environment,
     /// With the option, in another session.
     Option,
-    /// With the id first, in another session.
-    OlderForm,
 }
 
 impl Naming {
-    const ALL: [Self; 3] = [Self::Environment, Self::Option, Self::OlderForm];
+    const ALL: [Self; 2] = [Self::Environment, Self::Option];
 
     /// Runs the line of `command` and `rest` for the session `sid`, and returns what it prints.
     fn run(self, board: &Board, sid: &str, command: &[&str], rest: &[&str]) -> String {
         let (named, environment): (&[&str], _) = match self {
             Self::Environment => (&[], sid),
             Self::Option => (&["--session", sid], other_than(sid)),
-            Self::OlderForm => (&[sid], other_than(sid)),
         };
         let line = [command, named, rest].concat();
         let output = run_in(board, environment, &line);
@@ -120,10 +117,9 @@ fn item_show_and_done_act_on_the_session_however_it_is_named() {
     }
 }
 
-/// `finished` came after the older form and does not have it.
 #[test]
 fn finished_acts_on_the_session_it_runs_in_or_the_named_one() {
-    for naming in [Naming::Environment, Naming::Option] {
+    for naming in Naming::ALL {
         let board = board_with_both_sessions();
 
         naming.run(&board, CURRENT, &["finished"], &["shipped"]);
@@ -177,43 +173,6 @@ fn every_verb_of_deployment_acts_on_the_session_however_it_is_named() {
         assert_ne!(views(OTHER), json!(["deployments"]), "{naming:?}");
         assert_eq!(items_of(&board, OTHER), json!([]), "{naming:?}");
     }
-}
-
-/// The line the page puts under "Copy for agent" and the ones the documents show, word for word
-/// but for the id and the values.
-#[test]
-fn whole_lines_of_the_older_form_still_work() {
-    let board = board_with_both_sessions();
-    let directory = initiative_directory();
-    let ok = |line: &[&str], stdin: &str| {
-        let output = board.sb_with(line, stdin, &[]);
-        assert!(output.success(), "{line:?}: {output:?}");
-    };
-
-    ok(
-        &["item", CURRENT, "merge-pr-412"],
-        r#"{"kind": "action", "title": "Merge the pull request"}"#,
-    );
-    ok(
-        &[
-            "item",
-            CURRENT,
-            "review-12",
-            r#"{"kind": "review", "title": "Check the parser"}"#,
-        ],
-        "",
-    );
-    ok(&["show", CURRENT], "");
-    ok(&["done", CURRENT, "merge-pr-412", "<what you did>"], "");
-    ok(&["initiative", CURRENT, text_of(directory.path())], "");
-    ok(&["initiative", CURRENT, "--none"], "");
-    ok(&["deployment", "hub", CURRENT], "");
-    ok(&["deployment", "hub", CURRENT, "--none"], "");
-
-    assert_eq!(
-        board.board_item(CURRENT, "merge-pr-412")["user"]["note"],
-        "<what you did>"
-    );
 }
 
 /// One line of every command and verb, without a session.

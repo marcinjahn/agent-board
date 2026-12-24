@@ -95,24 +95,31 @@ impl World {
         launched
     }
 
-    /// Runs `register` cut off from the test run's processes, as a session in a cage whose
-    /// wrapper has the process id `host_pid` on the host does, and checks that it says nothing and
-    /// succeeds.
+    /// Runs the `SessionStart` hook that reports session `sid` from a session in a cage whose
+    /// wrapper has the process id `host_pid` on the host.
     fn register(&self, sid: &str, host_pid: &str) {
-        let input = json!({"session_id": sid, "cwd": REPORTED_CWD}).to_string();
-        let output = self.linked.board.sb_detached(
-            &["register"],
-            &input,
-            &[("AGENT_CAGE", "1"), ("AGENT_CAGE_HOST_PID", host_pid)],
-        );
-        assert_eq!(output, Output::of(0, ""));
+        self.hook("SessionStart", sid, host_pid);
     }
 
-    /// Runs `ended` as the `SessionEnd` hook of the session does, cut off from the test run's
-    /// processes like `register`, and checks that it says nothing and succeeds.
-    fn ended(&self, sid: &str) {
-        let input = json!({"session_id": sid, "cwd": REPORTED_CWD}).to_string();
-        let output = self.linked.board.sb_detached(&["ended"], &input, &[]);
+    /// Runs the `SessionEnd` hook of that session.
+    fn ended(&self, sid: &str, host_pid: &str) {
+        self.hook("SessionEnd", sid, host_pid);
+    }
+
+    /// Runs `event` as the hook set does for `event_name`, cut off from the test run's
+    /// processes, and checks that it says nothing and succeeds.
+    fn hook(&self, event_name: &str, sid: &str, host_pid: &str) {
+        let input = json!({"session_id": sid, "cwd": REPORTED_CWD, "hook_event_name": event_name})
+            .to_string();
+        let output = self.linked.board.sb_detached(
+            &["event", "api"],
+            &input,
+            &[
+                ("AGENT_CAGE", "1"),
+                ("AGENT_CAGE_HOST_PID", host_pid),
+                ("CLAUDE_SESSION_BOARD_PROGRAM_PID", host_pid),
+            ],
+        );
         assert_eq!(output, Output::of(0, ""));
     }
 
@@ -919,7 +926,7 @@ fn a_bare_old_session_id_is_reported_as_moved_to_the_new_one() {
     world.register(FIRST, &host_pid);
     let mut lifeline = world.hold_lifeline(FIRST);
 
-    world.ended(FIRST);
+    world.ended(FIRST, &host_pid);
     assert_ended_but_still_linked_and_not_moved(&world, FIRST, &mut lifeline);
     world.register(SECOND, &host_pid);
 
@@ -942,7 +949,7 @@ fn a_kept_old_session_id_is_reported_as_moved_to_the_new_one() {
     );
     let mut lifeline = world.hold_lifeline(FIRST);
 
-    world.ended(FIRST);
+    world.ended(FIRST, &host_pid);
     assert_ended_but_still_linked_and_not_moved(&world, FIRST, &mut lifeline);
     world.register(SECOND, &host_pid);
 
@@ -1059,7 +1066,7 @@ fn a_session_goes_on_with_its_initiative_under_each_new_id() {
     let named = world
         .linked
         .board
-        .sb(&["initiative", FIRST, path_arg(&directory)]);
+        .sb(&["initiative", "--session", FIRST, path_arg(&directory)]);
     assert_eq!(named, Output::of(0, ""));
 
     world.register(SECOND, &host_pid);

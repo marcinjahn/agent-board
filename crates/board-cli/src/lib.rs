@@ -24,6 +24,5 @@ pub mod registry;
 pub mod running_sessions;
 pub mod serve;
 pub mod service;
-mod session_start;
 mod sockets;
 pub mod state_lock;

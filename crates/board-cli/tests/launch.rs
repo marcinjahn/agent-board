@@ -542,42 +542,6 @@ fn launch_gives_the_program_its_process_id_on_the_host_and_in_a_cage() {
 }
 
 #[test]
-fn a_launched_claude_is_given_the_board_instruction_and_a_claude_it_starts_is_not() {
-    let sandbox = Sandbox::new();
-    let reports = report_dir();
-    let nested_dir = reports.path().join("started-by-the-program");
-    fs::create_dir(&nested_dir).expect("a directory for the nested claude");
-    let hook = |report: &str| {
-        format!(
-            "printf '%s' '{{\"session_id\": \"s1\"}}' | '{}' instruction >'{}'\n",
-            env!("CARGO_BIN_EXE_session-board"),
-            reports.path().join(report).display()
-        )
-    };
-    let nested = nested_dir.join("claude");
-    fs::write(&nested, format!("#!/bin/sh\n{}", hook("nested"))).expect("the nested claude");
-    fs::set_permissions(&nested, fs::Permissions::from_mode(0o755)).expect("it is runnable");
-    sandbox.stand_in_as_given(
-        "claude",
-        &format!("#!/bin/sh\n{}'{}'\n", hook("main"), nested.display()),
-    );
-    let terminal = Terminal::new(SIZE);
-
-    let status = sandbox
-        .start(&terminal, ["launch", "--name", "instructed", "--host"])
-        .wait();
-
-    assert_eq!(status.code(), Some(0));
-    let main = read(&reports.path().join("main"));
-    assert!(
-        main.contains(r#""additionalContext":"Session board:"#),
-        "{main}"
-    );
-    assert!(main.contains("This session's id is `s1`"), "{main}");
-    assert_eq!(read(&reports.path().join("nested")), "");
-}
-
-#[test]
 fn a_leading_double_hyphen_ends_the_options_of_launch() {
     assert_eq!(launched(&["--", "host"]), ["claude-cage", "host", "--"]);
     assert_eq!(launched(&["--", "--help"]), ["claude-cage", "--help", "--"]);

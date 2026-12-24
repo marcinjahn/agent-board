@@ -135,7 +135,9 @@ mod a_hand_back {
             world.board.hand_back(sid, item, &input);
         };
         let agent = |item: &str, note: &[&str]| {
-            world.board.sb_ok(&[&["done", sid, item], note].concat());
+            world
+                .board
+                .sb_ok(&[&["done", "--session", sid, item], note].concat());
         };
         for (item, kind) in [
             ("choice", "decision"),

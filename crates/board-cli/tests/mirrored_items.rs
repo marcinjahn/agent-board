@@ -452,7 +452,7 @@ fn dialogs_and_excerpts_are_neither_stored_nor_open_to_the_session() {
     let world = hooked_world();
     let session = working_session(&world);
     let assert_kept_private = || {
-        let shown = world.board.sb_ok(&["show", &session.sid]);
+        let shown = world.board.sb_ok(&["show", "--session", &session.sid]);
         assert_none_of(&shown, &TEXTS);
         assert_none_of(&shown, &["mirroredItems", "excerpt", "dialog:"]);
         assert_none_of(&file_texts(world.board.state()), &TEXTS);
@@ -472,6 +472,7 @@ fn dialogs_and_excerpts_are_neither_stored_nor_open_to_the_session() {
     let before = shown(&world, &session);
     let written = world.board.sb(&[
         "item",
+        "--session",
         &session.sid,
         id,
         &json!({"kind": "action", "title": "Allow it"}).to_string(),

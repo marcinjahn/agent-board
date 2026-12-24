@@ -73,17 +73,17 @@ printf '%s' "$?" > "$dir/status.part"
 mv "$dir/status.part" "$dir/status"
 while [ -e "$dir/keep" ]; do sleep 0.05; done
 "#;
-/// Like [`LASTING_CLAUDE`], with `register` run next to the command.
-const REGISTERING_CLAUDE: &str = r#"#!/bin/sh
+/// Like [`LASTING_CLAUDE`], with the hook of the session's start run next to the command.
+const STARTING_CLAUDE: &str = r#"#!/bin/sh
 dir=${0%/*}
 export CLAUDE_SESSION_BOARD_PROGRAM_PID=$$
 "$@" <"$dir/stdin" >"$dir/stdout" 2>&1 &
 event=$!
-"$1" register <"$dir/stdin" >>"$dir/stdout" 2>&1 &
-register=$!
+"$1" event api <"$dir/start" >>"$dir/stdout" 2>&1 &
+start=$!
 wait "$event"
 event_status=$?
-wait "$register"
+wait "$start"
 printf '%s' "$((event_status + $?))" > "$dir/status.part"
 mv "$dir/status.part" "$dir/status"
 while [ -e "$dir/keep" ]; do sleep 0.05; done
@@ -294,6 +294,8 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         };
         if name.eq_ignore_ascii_case("content-length") {
             length = value.trim().parse().expect("a length");
+        } else if name.eq_ignore_ascii_case("content-type") {
+            assert_eq!(value.trim(), "application/json");
         }
     }
     let mut body = vec![0; length];
@@ -401,11 +403,19 @@ fn only_the_sessions_own_run_posts_anything() {
         ("AGENT_CAGE_HOST_PID", "4242"),
         (PROGRAM_PID, "5151"),
     ];
-    let runs: [Run; 6] = [
+    let without_host_pid = [("AGENT_CAGE", "1"), (PROGRAM_PID, "4242")];
+    let zero_host_pid = [
+        ("AGENT_CAGE", "1"),
+        ("AGENT_CAGE_HOST_PID", "0"),
+        (PROGRAM_PID, "0"),
+    ];
+    let runs: [Run; 8] = [
         (&[&plain], &[]),
         (&[&plain], &[(PROGRAM_PID, "1")]),
         (&[&plain], &without_marker),
         (&[&plain], &foreign_marker),
+        (&[&plain], &without_host_pid),
+        (&[&plain], &zero_host_pid),
         // A nested run on the host, then one in a cage.
         (&[&launched, &plain], &[]),
         (&[&plain, &inner], &IN_A_CAGE),
@@ -464,6 +474,40 @@ fn without_a_server_nothing_is_started() {
 
         assert!(claude.took() < IN_TIME, "{stdin}: {:?}", claude.took());
         assert!(!board.answers());
+    }
+}
+
+#[test]
+fn an_invalid_service_setting_posts_nothing() {
+    let board = Board::new();
+    let server = StandInServer::start(&board, &[NO_LINK], CONTROLLABLE);
+    let env = [("SESSION_BOARD_SERVICE", "not a service")];
+
+    event_under(
+        &board,
+        &[&Claude::launched()],
+        &[NAME],
+        &start_input(),
+        &env,
+    );
+
+    assert_eq!(server.paths(), Vec::<String>::new());
+}
+
+#[test]
+fn a_real_server_that_finds_no_session_host_leaves_the_state_alone() {
+    let board = Board::serving();
+
+    for stdin in [start_input(), stop_input()] {
+        event(&board, &stdin);
+        event_under(&board, &[&Claude::plain()], &[NAME], &stdin, &IN_A_CAGE);
+    }
+
+    let state = board.state();
+    assert!(!state.join("boards").join(format!("{SID}.json")).exists());
+    for directory in ["lifelines", "sessions"] {
+        let entries = fs::read_dir(state.join(directory)).map_or(0, Iterator::count);
+        assert_eq!(entries, 0, "{directory}");
     }
 }
 
@@ -749,6 +793,7 @@ impl<'a> LastingSession<'a> {
     fn run(board: &'a Board, script: &str, stdin: &str) -> Self {
         let claude = Claude::new(script);
         fs::write(claude.file("stdin"), stdin).expect("the input is written");
+        fs::write(claude.file("start"), start_input()).expect("the input is written");
         fs::write(claude.file("keep"), "").expect("the stand-in is kept");
         let command = board.command(&["event", NAME]);
         let process = Command::new(claude.path())
@@ -849,11 +894,11 @@ fn a_start_begins_the_lifeline_of_a_session_the_board_knows_and_its_end_ends_it(
 }
 
 #[test]
-fn register_at_the_same_time_leaves_one_lifeline() {
+fn two_registrations_at_the_same_time_leave_one_lifeline() {
     let board = Board::without_service();
-    let server = StandInServer::start(&board, &[NO_LINK, TAKEN], CONTROLLABLE);
+    let server = StandInServer::start(&board, &[NO_LINK], CONTROLLABLE);
 
-    let session = LastingSession::run(&board, REGISTERING_CLAUDE, &stop_input());
+    let session = LastingSession::run(&board, STARTING_CLAUDE, &stop_input());
 
     assert_eq!(
         server

@@ -2,7 +2,6 @@
 //! the terminal window the session runs in, which is how `toggle` finds the board of a window.
 
 use std::env;
-use std::fmt::Display;
 use std::fs::{self, DirEntry};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,10 +9,10 @@ use std::process;
 use std::time::SystemTime;
 
 use board_core::procfs;
-use board_core::state_directory::{SESSIONS, UNFINISHED_EXTENSION};
+use board_core::state_directory::SESSIONS;
 use board_core::time::format_seconds;
 use jiff::Timestamp;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::cage;
 use crate::commands::Failure;
@@ -127,46 +126,12 @@ pub fn register(ctx: &Context, sid: &str) -> Result<(), Failure> {
     fs::write(&path, pretty(&session)).map_err(|error| cannot_write(&path, &error))
 }
 
-/// Ties the registered session `sid`, which keeps its id and its board when it is resumed, to the
-/// terminal it runs in now. Every other field of its registry file is kept as it is.
-///
-/// # Errors
-///
-/// Fails when the registry file cannot be read, is not a JSON object, or cannot be written.
-pub fn relink(ctx: &Context, sid: &str) -> Result<(), Failure> {
-    let Some(terminal_pid) = terminal_number() else {
-        return Ok(());
-    };
-    let path = file(ctx, sid);
-    let text = fs::read_to_string(&path).map_err(|error| cannot_read(&path, &error))?;
-    let mut session = match serde_json::from_str(&text) {
-        Ok(Value::Object(fields)) => fields,
-        Ok(Value::Null) => Map::new(),
-        Ok(_) => return Err(cannot_read(&path, &"not a JSON object")),
-        Err(error) => return Err(cannot_read(&path, &error)),
-    };
-    session.insert("registered_at".to_owned(), Value::String(now()));
-    session.insert("terminal_pid".to_owned(), terminal_pid);
-
-    // A rename keeps toggle from reading a file that is half written.
-    let mut unfinished = path.clone().into_os_string();
-    unfinished.push(format!(".{UNFINISHED_EXTENSION}"));
-    let unfinished = PathBuf::from(unfinished);
-    fs::write(&unfinished, pretty(&Value::Object(session)))
-        .and_then(|()| fs::rename(&unfinished, &path))
-        .map_err(|error| cannot_write(&path, &error))
-}
-
 fn now() -> String {
     format_seconds(Timestamp::now())
 }
 
 fn pretty(session: &Value) -> String {
     format!("{session:#}\n")
-}
-
-fn cannot_read(path: &Path, reason: &impl Display) -> Failure {
-    Failure::new(format!("cannot read {}: {reason}", path.display()))
 }
 
 fn cannot_write(path: &Path, error: &io::Error) -> Failure {

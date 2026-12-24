@@ -799,7 +799,7 @@ the session's Bash tool. It never takes the link. On the host the server decides
 nearest `claude` runs under the session host's program, not as that program, is answered as not
 controllable and changes nothing (no board, no link moved or removed, no lifeline), so the session
 keeps its tab and its Control view. In a cage every report carries the wrapper's process id, so the
-hook decides there: `register` looks at the processes above it and, when a second process named
+hook decides there: `event` looks at the processes above it and, when a second process named
 `claude` is above the nearest one, sends no report. The cage's process tree ends at the cage's first
 process, so nothing outside the cage counts; on the host the hook does not apply this rule. A nested
 run that creates a tab itself (`sb session`, `/board`) gets a board like any session that is
@@ -889,8 +889,7 @@ for at most 10 seconds. It contacts nothing, starts nothing and always succeeds.
 `item`, `show`, `done`, `finished`, `initiative` and `deployment` act on the session they run in,
 which Claude Code names in `CLAUDE_CODE_SESSION_ID`; in a subagent that is the main session's id.
 `--session <SID>` names another session, and outside a session it is required.
-`session-board <command> --help` is the reference for each of them. The older form, with the
-session's id first (`session-board item <SID> ...`), keeps working.
+`session-board <command> --help` is the reference for each of them.
 
 #### What still depends on the session
 

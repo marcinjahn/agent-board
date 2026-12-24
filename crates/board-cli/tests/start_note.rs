@@ -128,7 +128,16 @@ fn bad_input_and_a_headless_run_give_nothing_and_leave_the_file_alone() {
     let (_scratch, file) = environment_file();
     let named = ("CLAUDE_ENV_FILE", path_arg(&file));
 
-    for stdin in ["", "not json", "[]", "null", r#"{"source": "startup"}"#] {
+    let too_long = json!({"session_id": SID, "pad": "x".repeat(1 << 20)}).to_string();
+    for stdin in [
+        "",
+        "not json",
+        "[]",
+        "null",
+        r#"{"source": "startup"}"#,
+        r#"{"session_id": "../etc"}"#,
+        &too_long,
+    ] {
         let output = start_note(&board, stdin, &[named]);
 
         assert_eq!(output, Output::of(0, ""), "{stdin:?}");
@@ -140,6 +149,22 @@ fn bad_input_and_a_headless_run_give_nothing_and_leave_the_file_alone() {
     let interactive = [named, ("CLAUDE_CODE_ENTRYPOINT", "cli")];
     assert_ne!(context(&start_note(&board, &input(), &interactive)), "");
     assert!(file.exists());
+}
+
+#[test]
+fn any_run_that_is_not_headless_is_given_the_note_for_an_input_that_has_only_the_id() {
+    let board = Board::without_service();
+    let stdin = json!({"session_id": SID}).to_string();
+
+    for entrypoint in ["", "SDK-CLI", "sdk-cli ", "sdk-ts", "mcp"] {
+        let env = [("CLAUDE_CODE_ENTRYPOINT", entrypoint)];
+        let note = context(&start_note(&board, &stdin, &env));
+
+        assert!(
+            note.starts_with("Session board: "),
+            "{entrypoint:?}: {note}"
+        );
+    }
 }
 
 /// A launched session with the file that Claude Code names to its `SessionStart` hooks.

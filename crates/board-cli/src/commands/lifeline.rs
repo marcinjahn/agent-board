@@ -28,7 +28,7 @@ const LOCK_RETRY: Duration = Duration::from_millis(100);
 const ATTEMPTS: usize = 5;
 
 /// Holds the lifeline of session `sid` until process `pid` is gone or the lifeline file is removed
-/// or replaced, which is how `ended` takes a lifeline away.
+/// or replaced, which is how the end of a session takes a lifeline away.
 ///
 /// # Errors
 ///

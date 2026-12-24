@@ -9,17 +9,12 @@ pub mod cleanup;
 pub mod current_session;
 pub mod deployment;
 pub mod done;
-pub mod ended;
 pub mod event;
 pub mod finished;
 mod help;
 pub mod initiative;
-pub mod instruction;
 pub mod item;
 pub mod lifeline;
-mod older_form;
-pub mod register;
-pub mod relink;
 pub mod serve;
 pub mod session;
 pub mod session_host;
@@ -253,16 +248,6 @@ pub enum Command {
     /// host
     #[command(hide = true)]
     TerminalGuard,
-    /// `SessionStart` hook: links a session started by `session-board launch` to its tab
-    Register {
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
-    },
-    /// `SessionStart` hook: tells the session how to use the board
-    Instruction {
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
-    },
     /// `SessionStart` hook of a launched session: gives the session its start note
     StartNote {
         #[arg(hide = true, allow_hyphen_values = true)]
@@ -433,16 +418,6 @@ pub enum ClientCommand {
         #[arg(hide = true, allow_hyphen_values = true)]
         _extra: Vec<String>,
     },
-    /// `SessionStart` hook: tie a resumed session's board to its new terminal
-    Relink {
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
-    },
-    /// `SessionEnd` hook: take the session off the board's tabs
-    Ended {
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
-    },
     /// Keep a session's lifeline held for as long as the process runs
     #[command(hide = true)]
     Lifeline {
@@ -498,7 +473,7 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    let args = older_form::with_session_option(args.into_iter().map(Into::into).collect());
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
     if is_top_level_help(&args) {
         return Ok(Parsed::Help(USAGE.to_owned()));
     }
@@ -641,8 +616,6 @@ pub fn run(
         ClientCommand::Start { .. } => start::run(ctx),
         ClientCommand::Stop { .. } => stop::run(ctx),
         ClientCommand::Toggle { .. } => toggle::run(ctx),
-        ClientCommand::Relink { .. } => relink::run(ctx),
-        ClientCommand::Ended { .. } => ended::run(ctx),
         ClientCommand::Lifeline { sid, pid, .. } => {
             lifeline::run(ctx, non_empty(sid), non_empty(pid))
         }
@@ -742,8 +715,7 @@ The board:
   --session <SID>, with any of these six:
       another session than the one this runs in
   session <sid> [json]    watch <sid>               stats [sid]
-  start  stop  serve  toggle  relink  ended  register  instruction  event
-  start-note"
+  start  stop  serve  toggle  event  start-note"
         );
         assert!(USAGE.lines().all(|line| line.len() <= 80));
     }
@@ -786,48 +758,9 @@ The board:
     }
 
     #[test]
-    fn register_is_a_command_of_its_own_that_ignores_its_arguments() {
-        assert_eq!(
-            parse_line(&["register"]).expect("a command"),
-            Command::Register { _extra: vec![] }
-        );
-        assert_eq!(
-            parse_line(&["register", "a", "--b", "-c"]).expect("a command"),
-            Command::Register {
-                _extra: extra(&["a", "--b", "-c"])
-            }
-        );
-        for flag in ["--help", "-h", "--version", "-V"] {
-            assert!(
-                matches!(
-                    parse_line(&["register", flag]),
-                    Ok(Command::Register { .. })
-                ),
-                "register {flag}"
-            );
-        }
-    }
-
-    #[test]
-    fn instruction_is_a_command_of_its_own_that_ignores_its_arguments() {
-        assert_eq!(
-            parse_line(&["instruction"]).expect("a command"),
-            Command::Instruction { _extra: vec![] }
-        );
-        assert_eq!(
-            parse_line(&["instruction", "a", "--b", "-c"]).expect("a command"),
-            Command::Instruction {
-                _extra: extra(&["a", "--b", "-c"])
-            }
-        );
-        for flag in ["--help", "-h", "--version", "-V"] {
-            assert!(
-                matches!(
-                    parse_line(&["instruction", flag]),
-                    Ok(Command::Instruction { .. })
-                ),
-                "instruction {flag}"
-            );
+    fn the_commands_of_the_hooks_in_the_users_settings_are_gone() {
+        for name in ["relink", "ended", "register", "instruction"] {
+            assert_usage_error(&[name]);
         }
     }
 
@@ -993,8 +926,6 @@ The board:
             ("start", ClientCommand::Start { _extra: rest() }),
             ("stop", ClientCommand::Stop { _extra: rest() }),
             ("toggle", ClientCommand::Toggle { _extra: rest() }),
-            ("relink", ClientCommand::Relink { _extra: rest() }),
-            ("ended", ClientCommand::Ended { _extra: rest() }),
         ] {
             assert_eq!(client(&[name, "a", "--b", "-c"]), expected, "{name}");
         }
@@ -1005,6 +936,7 @@ The board:
         const SID: &str = "3f1c2a9e-7b4d-4e2a-9c61-5d8f0a1b2c3d";
         for line in [
             &["show", "s"][..],
+            &["show", SID],
             &["show", ""],
             &["show", "--all"],
             &["show", SID, "more"],
@@ -1104,17 +1036,6 @@ The board:
         for (line, name) in [
             (&["item", "a", "{}", "more", "--session", "s"][..], "item"),
             (&["done", "a", "did", "it", "--session=s"], "done"),
-            (
-                &[
-                    "done",
-                    "3f1c2a9e-7b4d-4e2a-9c61-5d8f0a1b2c3d",
-                    "a",
-                    "did",
-                    "it",
-                    "--session=s",
-                ],
-                "done",
-            ),
         ] {
             let message = launcher_error(&line[1..], name);
             assert!(
@@ -1125,64 +1046,9 @@ The board:
     }
 
     #[test]
-    fn a_line_with_the_older_id_and_the_option_is_a_usage_error() {
-        const SID: &str = "3f1c2a9e-7b4d-4e2a-9c61-5d8f0a1b2c3d";
-        for (line, name) in [
-            (&["item", SID, "a", "--session", "s"][..], "item"),
-            (&["show", SID, "--session", SID], "show"),
-            (&["done", SID, "--session=s", "a"], "done"),
-            (
-                &["initiative", SID, "--session", "s", "/plan"],
-                "initiative",
-            ),
-            (
-                &["deployment", "hub", SID, "--session", "s"],
-                "deployment hub",
-            ),
-            (
-                &["deployment", "add", SID, "u", "--session", "s"],
-                "deployment add",
-            ),
-            (
-                &["deployment", "state", SID, "--session", "s", "r", "queued"],
-                "deployment state",
-            ),
-            (
-                &[
-                    "deployment",
-                    "run",
-                    SID,
-                    "r",
-                    "u",
-                    "queued",
-                    "--session",
-                    "s",
-                ],
-                "deployment run",
-            ),
-            (
-                &["deployment", "note", SID, "r", "text", "--session", "s"],
-                "deployment note",
-            ),
-            (
-                &["deployment", "list", SID, "--session", "s"],
-                "deployment list",
-            ),
-        ] {
-            let failure = parse_line(line).expect_err("not a command line");
-            let message = failure.message().expect("a message");
-            let start =
-                format!("{name}: the argument '--session <SID>' cannot be used multiple times\n");
-            assert!(message.starts_with(&start), "{line:?}: {message}");
-            let end = format!("\nsee 'session-board {name} --help'");
-            assert!(message.ends_with(&end), "{line:?}: {message}");
-        }
-    }
-
-    #[test]
     fn help_is_a_value_to_every_subcommand() {
         for name in [
-            "session", "watch", "stats", "start", "stop", "toggle", "relink", "ended", "lifeline",
+            "session", "watch", "stats", "start", "stop", "toggle", "lifeline",
         ] {
             for flag in ["--help", "-h", "--version", "-V"] {
                 assert!(

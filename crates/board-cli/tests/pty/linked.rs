@@ -178,7 +178,7 @@ impl LinkedWorld {
     /// Whether the board has a session `sid` that is linked to a session host and live; a session
     /// the board knows nothing of yet is not.
     pub fn is_controllable_and_live(&self, sid: &str) -> bool {
-        let shown = self.board.sb(&["show", sid]);
+        let shown = self.board.sb(&["show", "--session", sid]);
         shown.success()
             && serde_json::from_str::<Value>(&shown.stdout)
                 .is_ok_and(|view| view["controllable"] == true && view["live"] == true)

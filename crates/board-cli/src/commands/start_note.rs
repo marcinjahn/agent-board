@@ -7,13 +7,14 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use serde_json::json;
+
 use board_core::config::{PORT, RUNTIME_DIR_VARIABLE, STATE};
 use board_desktop::terminal::shell_quote;
 
 use crate::bash_environment;
 use crate::checkout::Checkout;
 use crate::hook_input::read_valid_session_id;
-use crate::session_start::{adding_context, entrypoint, is_headless};
 
 /// The start note. `{sb}` stands for the board's command and `{command}` for the words that
 /// introduce it.
@@ -38,6 +39,15 @@ const BY_ITS_PATH: &str = "The board's command is `{sb}`";
 /// The launcher's name.
 const SHORT_COMMAND: &str = "session-board";
 
+/// The environment variable in which Claude Code names how it was started. It is not documented:
+/// should a later Claude Code drop or rename it, a headless run is given what any other run is and
+/// nothing else breaks.
+const ENTRYPOINT_VARIABLE: &str = "CLAUDE_CODE_ENTRYPOINT";
+
+/// The value of [`ENTRYPOINT_VARIABLE`] under `claude -p`, which is a headless run, with no user
+/// to owe anything to.
+const HEADLESS_ENTRYPOINT: &str = "sdk-cli";
+
 /// The environment variable in which Claude Code names the file it reads before each Bash command.
 const ENVIRONMENT_FILE_VARIABLE: &str = "CLAUDE_ENV_FILE";
 
@@ -61,7 +71,7 @@ pub fn run() -> ExitCode {
 /// What [`run`] prints: nothing without a valid hook input and in a headless run.
 fn output() -> Option<String> {
     read_valid_session_id(io::stdin().lock())?;
-    if is_headless(entrypoint().as_deref()) {
+    if env::var(ENTRYPOINT_VARIABLE).is_ok_and(|entrypoint| entrypoint == HEADLESS_ENTRYPOINT) {
         return None;
     }
     let checkout = Checkout::from_current_exe().ok()?;
@@ -72,6 +82,19 @@ fn output() -> Option<String> {
         note(BY_ITS_PATH, &shell_word(launcher.to_str()?))
     };
     Some(adding_context(&note))
+}
+
+/// What the hook prints to add `text` to the session's context: JSON that ends with a newline.
+fn adding_context(text: &str) -> String {
+    let mut output = json!({
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": text,
+        }
+    })
+    .to_string();
+    output.push('\n');
+    output
 }
 
 /// Lets the session's Bash commands find the launcher by its name, and the launcher the board.

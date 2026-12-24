@@ -13,32 +13,17 @@ and unlike theirs its standard output is kept. The note's text is the `NOTE` con
 `commands/start_note.rs`, and nowhere else. The hook also appends to the file Claude Code names in
 `CLAUDE_ENV_FILE` (`bash_environment.rs`): the checkout's `bin` at the end of `PATH`, and the
 board's variables that reach only the hook's own command line in a cage. Other hooks write that file
-too, so it is only ever appended to. `session_start.rs` holds what the two hooks share.
-
-## The older instruction
-
-`session-board instruction` is a SessionStart hook command that earlier versions of `install`
-registered and that `install` now removes. Where it is registered, it speaks to every launched
-session, besides the start note. The session host's trampoline gives the program its own process id
-as `CLAUDE_SESSION_BOARD_PROGRAM_PID` (`board_session_host::pty`), and the hook compares it with the
-session's process id on the host as `register` finds it (`liveness::session_pid_on_host`), which
-also leaves out nested runs. The `CLAUDE_` prefix is what lets agent-cage pass it into a cage, so do
-not rename it to another prefix. The instruction's text is composed in that subcommand's Rust
-module, and nowhere else, from string constants. Its tests use the test harness's temporary home,
-state and port, and run the command detached (`Board::sb_detached_under`, below stand-in `claude`
-processes), since it looks at the processes above it. Headless runs (`claude -p`) are skipped by
-both hooks by the undocumented `CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or
-renames it, a headless run that is a launcher's own program gets the text until the check in
-`session_start.rs` is updated; nothing breaks.
+too, so it is only ever appended to. A headless run (`claude -p`) gets no note, told by the
+undocumented `CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or renames it, a
+headless run that is a launcher's own program gets the note until `start_note.rs` is updated;
+nothing breaks.
 
 ## The current session
 
 The commands on the board of a session (`item`, `show`, `done`, `finished`, `initiative` and every
 verb of `deployment`) act on the session they run in, read from `CLAUDE_CODE_SESSION_ID`, or on the
 one `--session <SID>` names (`commands/current_session.rs`). There is no lookup at the server and no
-walk of processes. The older form, with the session's id first, is one function in
-`commands/older_form.rs`: before `clap` reads the line it turns a UUID in that place into
-`--session`. Nothing else knows the older form, so that it can be removed in one piece.
+walk of processes.
 
 ## Session events
 
@@ -46,6 +31,12 @@ A launched session reports what it is doing through the hook set, hooks the laun
 program's one `--settings`. There is one hook set and no setting for it: a launch that cannot give it
 fails before the session host starts anything (`LaunchFailure` in `commands/session_host.rs`), with
 a sentence that names the reason and what to change.
+
+`event`, and the lifeline every launched session's own writes start, act only for the launcher's own
+program. The session host's trampoline gives that program its process id as
+`CLAUDE_SESSION_BOARD_PROGRAM_PID` (`board_session_host::pty`), and `liveness::own_session_pid`
+compares it with the session's process id on the host, which leaves out nested runs. The `CLAUDE_`
+prefix is what lets agent-cage pass it into a cage, so do not rename it to another prefix.
 
 - `board-core`: `session_event.rs` is the event as posted, which only ever gains fields, with the
   limits of its texts (`Line`, `Passage`); `dialog.rs` the questions and answers of a question
@@ -533,11 +524,11 @@ package, no `npm install`); CI runs it in the `page` job.
   real `$XDG_RUNTIME_DIR`. The linking tests are in `crates/board-cli/tests/linking.rs`; they also
   cover releasing the session id that loses a link, each holding a real lifeline: the `lifeline`
   subcommand following a `sleep` the test started.
-- No test may depend on a `claude` or `CLAUDE_PID` above the test run, because `register` and
-  `instruction` look at the processes above them. End-to-end tests that run the real `register` use
-  `Board::sb_detached` (`crates/board-cli/tests/common/mod.rs`), which starts it through `setsid -f`
-  so its ancestors are not the test run's. Before every push run the full suite detached and without
-  `CLAUDE_PID`:
+- No test may depend on a `claude` or `CLAUDE_PID` above the test run, because `event` looks at the
+  processes above it. End-to-end tests that run the real `event` use `Board::sb_detached`, or
+  `Board::sb_detached_under` below stand-in `claude` processes
+  (`crates/board-cli/tests/common/mod.rs`), which start it through `setsid -f` so its ancestors are
+  not the test run's. Before every push run the full suite detached and without `CLAUDE_PID`:
   `setsid -f env -u CLAUDE_PID sh -c 'cargo nextest run --locked --workspace > <log> 2>&1; echo "exit $?" >> <log>'`
 - Tests never read the real `~/.claude`, including `~/.claude/projects`. The projects directory
   (`SESSION_BOARD_PROJECTS_DIR`) in a test is a temporary one: `Harness` and the `Config` literals set

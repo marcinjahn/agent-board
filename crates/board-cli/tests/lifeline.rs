@@ -1,9 +1,8 @@
-//! The `lifeline` and `ended` commands, run as the binary with a state directory of their own.
+//! The `lifeline` command, run as the binary with a state directory of their own.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::fs::{self, File};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread::sleep;
@@ -371,102 +370,5 @@ fn a_lifeline_with_wrong_arguments_is_a_usage_error() {
         assert_eq!(stderr(&output), USAGE, "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
     }
-    assert!(!env.state.path().join("lifelines").exists());
-}
-
-fn run_ended(env: &Env, input: &str) -> Output {
-    let mut child = env
-        .command(env.state.path(), &["ended"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("the binary runs");
-    child
-        .stdin
-        .take()
-        .expect("a pipe")
-        .write_all(input.as_bytes())
-        .expect("the input is written");
-    child.wait_with_output().expect("the binary ends")
-}
-
-fn lifeline_in(env: &Env, sid: &str) -> PathBuf {
-    let file = env.lifeline_file(sid);
-    fs::create_dir_all(file.parent().expect("a directory")).expect("the lifelines directory");
-    File::create(&file).expect("a lifeline");
-    file
-}
-
-#[test]
-fn ended_removes_the_lifeline_of_the_session() {
-    let env = Env::new();
-    let file = lifeline_in(&env, "s1");
-    let other = lifeline_in(&env, "s2");
-
-    let output = run_ended(&env, r#"{"session_id": "s1", "reason": "exit"}"#);
-
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(output.stdout, b"");
-    assert_eq!(stderr(&output), "");
-    assert!(!file.exists());
-    assert!(other.exists());
-}
-
-#[test]
-fn ended_ends_a_running_lifeline() {
-    let mut env = Env::new();
-    let claude = env.spawn_sleeper();
-    let lifeline = env.spawn_lifeline("s1", env.pid(claude));
-    assert!(wait_until(Duration::from_secs(1), || lifeline_is_held(
-        &env.lifeline_file("s1")
-    )));
-
-    assert!(run_ended(&env, r#"{"session_id": "s1"}"#).status.success());
-
-    let status = env.wait_for_exit(lifeline, Duration::from_secs(4));
-    assert!(status.is_some_and(|status| status.success()));
-}
-
-#[test]
-fn ended_without_a_usable_session_id_removes_nothing() {
-    let env = Env::new();
-    let file = lifeline_in(&env, "s1");
-
-    for input in [
-        "{}",
-        "",
-        "null",
-        r#"{"session_id": null}"#,
-        r#"{"session_id": ""}"#,
-        r#"{"session_id": "../s1"}"#,
-        r#"{"session_id": "s3"}"#,
-    ] {
-        let output = run_ended(&env, input);
-
-        assert_eq!(output.status.code(), Some(0), "{input}");
-        assert!(output.stdout.is_empty(), "{input}");
-    }
-    assert!(file.exists());
-}
-
-#[test]
-fn ended_fails_like_jq_on_input_that_is_not_an_object() {
-    let env = Env::new();
-    let file = lifeline_in(&env, "s1");
-
-    for (input, code) in [("{", 2), ("nope", 2), ("[1]", 5), ("\"s1\"", 5)] {
-        let output = run_ended(&env, input);
-
-        assert_eq!(output.status.code(), Some(code), "{input}");
-    }
-    assert!(file.exists());
-}
-
-#[test]
-fn ended_works_without_a_lifelines_directory() {
-    let env = Env::new();
-
-    let output = run_ended(&env, r#"{"session_id": "s1"}"#);
-
-    assert_eq!(output.status.code(), Some(0));
     assert!(!env.state.path().join("lifelines").exists());
 }
