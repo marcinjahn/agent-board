@@ -289,6 +289,82 @@ fn a_phase_given_twice_is_refused_and_nothing_is_sent() {
 }
 
 #[test]
+fn the_task_option_sets_the_task_beside_the_phase() {
+    let board = board_with_items();
+
+    let output = board.sb(&[
+        "item",
+        "--session",
+        "s1",
+        "rotate-key",
+        "{}",
+        "--phase",
+        "63",
+        "--task",
+        "13",
+    ]);
+
+    ok(&output);
+    let item = board.board_item("s1", "rotate-key");
+    assert_eq!(item["phase"], "63");
+    assert_eq!(item["task"], "13");
+}
+
+#[test]
+fn a_task_given_twice_is_refused_and_nothing_is_sent() {
+    let board = board_with_items();
+    let before = board.show("s1");
+
+    let output = board.sb(&[
+        "item",
+        "--session",
+        "s1",
+        "rotate-key",
+        r#"{"title": "After", "task": "7"}"#,
+        "--phase",
+        "63",
+        "--task",
+        "13",
+    ]);
+
+    assert_eq!(output.code, Some(1), "{output:?}");
+    assert!(
+        output
+            .stderr
+            .contains(r#"give the task once, with --task or as "task" in the JSON"#),
+        "{output:?}"
+    );
+    assert_eq!(board.show("s1"), before);
+}
+
+#[test]
+fn a_task_without_the_phase_option_is_refused_and_nothing_is_sent() {
+    let board = board_with_items();
+    let before = board.show("s1");
+
+    for fields in [r#"{"title": "After"}"#, r#"{"title": "After", "phase": "63"}"#] {
+        let output = board.sb(&[
+            "item",
+            "--session",
+            "s1",
+            "rotate-key",
+            fields,
+            "--task",
+            "13",
+        ]);
+
+        assert_eq!(output.code, Some(1), "{output:?}");
+        assert!(
+            output
+                .stderr
+                .contains("--task goes with --phase, which names the phase the task is of"),
+            "{output:?}"
+        );
+        assert_eq!(board.show("s1"), before);
+    }
+}
+
+#[test]
 fn asking_for_the_help_of_a_command_writes_nothing() {
     let board = board_with_items();
     let before = (board.show("s1"), board.page_session("s1"));

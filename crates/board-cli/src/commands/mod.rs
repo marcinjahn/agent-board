@@ -317,6 +317,9 @@ pub enum ClientCommand {
         /// The phase of the session's initiative the item belongs to
         #[arg(long, value_name = "ID")]
         phase: Option<String>,
+        /// The task of that phase the item stands for
+        #[arg(long, value_name = "ID")]
+        task: Option<String>,
         #[arg(
             hide = true,
             value_name = "IGNORED",
@@ -545,14 +548,16 @@ pub fn run(
             id,
             json,
             phase,
+            task,
             ..
         } => item::run(
             ctx,
             &session.resolve(environment)?,
             non_empty(id),
             non_empty(json),
-            // An empty phase is sent, for the server to refuse.
+            // An empty phase or task is sent, for the server to refuse.
             phase,
+            task,
         ),
         ClientCommand::Show { session } => show::run(ctx, &session.resolve(environment)?),
         ClientCommand::Done {
@@ -776,6 +781,7 @@ The board:
                 id: None,
                 json: None,
                 phase: None,
+                task: None,
                 _extra: vec![]
             }
         );
@@ -833,6 +839,7 @@ The board:
                 id: some(""),
                 json: some("{}"),
                 phase: None,
+                task: None,
                 _extra: vec![]
             }
         );
@@ -898,6 +905,7 @@ The board:
                 id: some("--id"),
                 json: some("-j"),
                 phase: None,
+                task: None,
                 _extra: vec![]
             }
         );
@@ -983,6 +991,7 @@ The board:
                     id: some("a"),
                     json: some("{}"),
                     phase: some("63"),
+                    task: None,
                     _extra: vec![]
                 },
                 "{line:?}"
@@ -999,6 +1008,42 @@ The board:
             let message = launcher_error(line, "item");
             assert!(
                 message.contains("--phase goes before the arguments that are ignored"),
+                "{line:?}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn item_takes_a_task_before_between_and_after_its_arguments() {
+        for line in [
+            &["item", "--task", "13", "--phase", "63", "a", "{}"][..],
+            &["item", "--phase=63", "a", "--task=13", "{}"],
+            &["item", "a", "{}", "--phase", "63", "--task", "13"],
+        ] {
+            assert_eq!(
+                client(line),
+                ClientCommand::Item {
+                    session: SessionOption::default(),
+                    id: some("a"),
+                    json: some("{}"),
+                    phase: some("63"),
+                    task: some("13"),
+                    _extra: vec![]
+                },
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_task_option_is_refused_where_it_would_be_ignored() {
+        for line in [
+            &["a", "{}", "more", "--task", "13"][..],
+            &["a", "{}", "more", "--task=13"],
+        ] {
+            let message = launcher_error(line, "item");
+            assert!(
+                message.contains("--task goes before the arguments that are ignored"),
                 "{line:?}: {message}"
             );
         }

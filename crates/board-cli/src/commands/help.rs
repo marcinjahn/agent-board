@@ -239,6 +239,7 @@ pub const ITEM_AFTER_HELP: &str = r#"  <ID>             a short slug such as mer
                    fields left out keep their values
   --session <SID>  another session than the one this runs in
   --phase <ID>     the phase of the session's initiative it belongs to
+  --task <ID>      the task of that phase it stands for
 
 Kinds (kind):
   decision     the user chooses
