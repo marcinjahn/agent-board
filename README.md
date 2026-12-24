@@ -25,9 +25,8 @@ This repository holds the server and the tools that build and install it.
 - `item-rules.js`: the page's rules on items (which command blocks an item shows, what its copy
   controls copy, what a search looks through, and which pull requests are finished), served and
   loaded the same way.
-- `session-state.js`: the page's rule for what it shows of the state the server derives from a
-  session's events (which state, since when, which "now" line and which end of the last message),
-  served and loaded the same way.
+- `session-state.js`: the page's one rule for which state a session is in and what its tab, its
+  header and the phone's bar show of it, served and loaded the same way.
 - `mirrored-items.js`: the page's rules for the items that stand for dialogs open in a session's
   terminal (which are open or just ended, and what is written and searched for each), served and
   loaded the same way.
@@ -999,19 +998,42 @@ never fail the session, so what happens while the server is not running is not r
 
 #### The states
 
-The page shows the state in the session's header, with how long ago it began, and as a dot on its
-tab. The first line that applies wins:
+The page shows the state on the session's tab as a state mark, in the session's header as text, with
+how long ago it began, and on a phone or tablet in the bar above the terminal (see [On a desk and on
+a phone](#on-a-desk-and-on-a-phone)). The first line that applies wins:
 
-| State                                        | Meaning                                                                                                                            |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Blocked in the terminal                      | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents. |
-| Claude is working                            | A turn is running, or it ended while a background task still runs.                                                                 |
-| Waiting for you                              | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                     |
-| Finished                                     | It is your turn, and the session reported its work finished (`session-board finished`) and has begun no new turn since.            |
-| Your turn                                    | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                 |
-| Your turn: the last turn stopped on an error | The turn ended on an error.                                                                                                        |
+| State                       | Meaning                                                                                                                                                   | Mark on the tab             | Header, where it differs                     |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | -------------------------------------------- |
+| Ended                       | The session has ended.                                                                                                                                    | The tab's dashed border     | Session ended                                |
+| Ending                      | The session is being ended.                                                                                                                               | Half-filled circle          |                                              |
+| Starting                    | Started [from the page](#starting-a-session-from-the-page) and not registered yet.                                                                        | The word "starting"         |                                              |
+| Blocked in the terminal     | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Square                      |                                              |
+| Working, no word for 30 min | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board, its state or its "now" line. | Open circle                 |                                              |
+| Claude is working           | A turn is running, or it ended while a background task still runs.                                                                                        | Filled circle               |                                              |
+| Waiting for you             | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | The count of what needs you |                                              |
+| Finished                    | It is your turn, and the session reported its work finished (`session-board finished`) and has begun no new turn since.                                   | Check mark                  |                                              |
+| Stopped on an error         | It is your turn, and the turn ended on an error.                                                                                                          | Cross                       | Your turn: the last turn stopped on an error |
+| Your turn                   | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Chevron                     |                                              |
+| (no label)                  | None of the above: the session has reported nothing yet. Also a starting session whose terminal may not be connected again, whatever else is known of it. | None                        | Idle                                         |
 
-A session that has ended shows "Session ended", and one that has reported nothing yet "Idle".
+The header says "may be out of date" in "Working, no word for 30 min" only, and no "how long ago" in
+"Ended", "Ending", "Starting" and "Idle". The header of a starting session is its name alone, and a
+board that cannot be read has a header of its own. A state that time alone changes shows within 30
+seconds, also while no board changes.
+
+Beside the mark, a tab has the count of what needs you when there is any: a working session with open
+items stays "Claude is working". In "Waiting for you" the count is the mark, one element.
+
+After the title, a tab has at most one trouble sign, a triangle, for the first of these that applies:
+
+1. the board could not be read: "This board could not be read";
+2. an answer or a deploy request could not be delivered: "Could not deliver.";
+3. one was sent and not confirmed: "Sent, not confirmed.";
+4. the board reports that the session could not be ended: "Could not be ended".
+
+Only the first also shows on an ended session. A failed ending is a trouble sign, not a state, so it
+never hides the state. The name and tooltip of a mark and of the trouble sign say its label; a count
+that is the mark is named "Waiting for you, N need you", and any other count "N need you".
 
 "Blocked in the terminal" ends when the dialog is seen to be over:
 
@@ -1307,10 +1329,11 @@ What the page sends and the session shows is recorded as described under [Securi
 
 The Control view is arranged by the pointer. With a mouse or trackpad (a fine pointer):
 
-- **The tab strip** is one row in every view. A tab narrows to 120 px, and then the row scrolls
-  sideways: the mouse wheel over it turns it, and the selected tab stays in view. The wheel over the
-  strip never scrolls the page, also when the strip is at its end or all tabs fit. With Ctrl or Meta
-  held it is left to the browser (Ctrl zooms), and a sideways gesture scrolls the strip only.
+- **The tab strip** is one row in every view. A tab narrows only while at least about eight
+  characters of its title stay readable, and then the row scrolls sideways: the mouse wheel over it
+  turns it, and the selected tab stays in view. The wheel over the strip never scrolls the page, also
+  when the strip is at its end or all tabs fit. With Ctrl or Meta held it is left to the browser
+  (Ctrl zooms), and a sideways gesture scrolls the strip only.
 - **The "new session" button** is in the tab strip only while a terminal is on screen (the Control
   view of a live or starting session, or both views side by side), at the strip's right edge, where
   it stays while the tabs scroll under it. Otherwise it is above the session tabs, also on
@@ -1327,10 +1350,13 @@ The Control view is arranged by the pointer. With a mouse or trackpad (a fine po
 Without a fine pointer (a phone or tablet), the Control view of a live session fills the visible
 viewport, the part of the window the on-screen keyboard does not cover:
 
-- **A one-line bar** at the top has the session's displayed title (or the state of the connection
-  while the terminal is not connected), the Decisions/Control switch with the count of items that
-  need you, and a menu button `⋯`. The menu holds the state of the connection and the End session
-  control (see [Ending a session from the Control view](#ending-a-session-from-the-control-view)).
+- **A bar** at the top has the session's displayed title, under it the state mark with its label in
+  small type, the Decisions/Control switch with the count of items that need you, and a menu button
+  `⋯`. "Waiting for you" is marked with a diamond here, since the count is on the switch; a label too
+  long ends in an ellipsis, and a session without a state shows the title alone. While the terminal
+  is not connected, the state of the connection stands in place of title and state. The menu holds
+  the state of the connection and the End session control (see [Ending a session from the Control
+  view](#ending-a-session-from-the-control-view)).
 - **There is no tab strip and no session header** in the Control view; choose another session from
   the Decisions view.
 - **The terminal** takes the height between the bar and the bottom, where the message box (one line,
@@ -1551,11 +1577,14 @@ manager's `PATH`.
   session or another view, it turns back into "End session".
 - The control then shows "Ending…" until the session is gone, and the message box and the key row
   are off meanwhile. The terminal stays visible and live. Every page showing the session shows the
-  same, because the board server holds the ending, not the page that asked.
+  same, because the board server holds the ending, not the page that asked. The session's tab and
+  header say "Ending" meanwhile.
 - When the session has ended, the Control view shows "This session has ended."
 - When it could not be ended, the control says "Could not end this session:" with the reason, the
   "End session" button comes back, and the message box and the key row work again. Using the control
   again clears the reason. A page that cannot reach the board says so, and the control comes back.
+  A failure that the board reports is also marked on the session's tab (see [The
+  states](#the-states)).
 
 A window the board opened for the session closes because its launcher exits. A session that is not
 linked to a tab has no Control view, unless it is a starting session; end it with `session-board
@@ -1636,11 +1665,13 @@ folder, and it does not recognise what is asked. A first prompt from the form go
 its argument, not through the terminal.
 
 - **The tab.** Every open page shows a tab for each starting session, after the session tabs, with
-  the name and the mark "starting". It has no dot and no count. Its address is `#starting:<name>`,
-  which survives a reload. On a phone or tablet the view of a starting session has no
-  Decisions/Control switch. The tab strip is shown above the terminal while the on-screen keyboard
-  is closed, when there is another tab, and the line above the terminal is a shorter one, with the
-  whole line in the session menu.
+  the name and the word "starting", which is its state mark. It has no count. While it is being ended
+  the "Ending" mark stands instead of the word, and once its terminal may not be connected again, it
+  has neither. Its address is `#starting:<name>`, which survives a reload. On a phone or tablet the
+  view of a starting session has no Decisions/Control switch. The tab strip is shown above the
+  terminal while the on-screen keyboard is closed, when there is another tab, and the line above the
+  terminal is a shorter one, with the whole
+  line in the session menu.
 - **Ending it.** "End session", then "End `<name>`?", ends it as `session-board kill` does. If it is
   still running 20 seconds later, the control says "Could not end this session: it is still
   running".

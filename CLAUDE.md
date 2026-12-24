@@ -309,14 +309,17 @@ package, no `npm install`); CI runs it in the `page` job.
     limits, under a lock of its own and without following links; beside it only
     `board_server::cleanup` removes there, the directories of session hosts that are gone.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
-- `session-state.js` (global `SessionState`) holds the rule for what the page shows of
-  `derivedState`, `derivedNow` and `finishedAt`: the state and its text ("Finished" only by
-  `finishedAt`), since when, the "now" line (`derivedNow` while Claude works, else `outcome()`, the
-  `finishedNote` of finished work), the `excerpt` while the turn is over, and the time by which the
-  session was last heard of (`freshAt()`). The page loads it before its own script, and
-  the server sends it at `/session-state.js` with `no-store` through `fixed_page`, like
-  `session-follow.js`. `derivedNow` can hold a tool call's words and `excerpt` is Claude's, so both
-  are inserted as text. No other code reads `session.excerpt`.
+- `session-state.js` (global `SessionState`) holds the one rule for the state of a session and for
+  what its tab, the header and the phone's bar show of it: the first state that applies, its texts,
+  tone and shape (the `mark-*` classes), the count, the one trouble sign, since when, the "now" line
+  (`derivedNow` while Claude works, else the `finishedNote` of finished work) and the `excerpt`
+  while the turn is over. "Finished" is told only by `finishedAt`. `shown()` is all it exports and
+  reads no DOM or clock; `board.html` gathers its facts in one place (`sessionShown()`) and only
+  draws. Time alone can make a session quiet, so the page's 30-second timer redraws when a tab's
+  state changed (`tabStates()`). The page loads it before its own script, and the server sends it at
+  `/session-state.js` with `no-store` through `fixed_page`, like `session-follow.js`. `derivedNow`
+  can hold a tool call's words and `excerpt` is Claude's, so both are inserted as text. No other
+  code reads `session.excerpt`.
 - `mirrored-items.js` (global `MirroredItems`) holds the page's rules on the `mirroredItems` of a
   session: which are open or just ended (`open()`, `listed()`), what a row shows of one (`lines()`),
   its one line for a notification (`summary()`) and what the search looks through (`searchText()`).
