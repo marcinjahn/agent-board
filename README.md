@@ -661,8 +661,8 @@ The browser remembers what you folded and unfolded, for the 50 initiatives used 
 not items: they have no numbers, the keyboard cursor passes them and the section is left out while
 you search.
 
-Phases and tasks with the status `reverted` or `dropped` are not counted in the totals, and only
-`completed` counts as done.
+A task with the status `reverted` or `dropped` is not shown at all. A phase with such a status is
+listed but not counted. Only `completed` counts as done.
 
 While a page asks, the server looks at the files at most once every 2 seconds and reads again only
 those that changed. A file that can no longer be read or parsed (half written, gone, too large)

@@ -13,7 +13,6 @@ const {
   isPlan,
   lineOf,
   groups,
-  countTasks,
   taskCountText,
   leftOutText,
   stepMark,
@@ -25,6 +24,8 @@ const view = require(path.join(__dirname, "..", "..", "views", "initiative.js"))
 const { folds } = require(path.join(__dirname, "..", "..", "views.js"));
 
 const rows = (plan, chosen, items) => section.rows(plan, folds(chosen), items);
+
+const fixture = require("./fixtures/views/initiative.json");
 
 const URL = "https://github.com/example-owner/example-repo/pull/42";
 
@@ -235,7 +236,7 @@ test("the line with a problem, with and without phases", () => {
   assert.deepStrictEqual(held.problem, problem);
 });
 
-test("reverted and dropped count in no total, and only completed is done", () => {
+test("every task sent is counted, and only completed is done", () => {
   const tasks = [
     "completed",
     "reverted",
@@ -244,10 +245,9 @@ test("reverted and dropped count in no total, and only completed is done", () =>
     "odd",
     null,
   ].map((status, index) => task(String(index), status));
-  assert.deepStrictEqual(countTasks(tasks), { done: 1, total: 4 });
   assert.strictEqual(
     taskCountText(phase("1", "pending", { tasks })),
-    "1 of 4 tasks",
+    "1 of 6 tasks",
   );
   assert.strictEqual(
     taskCountText(phase("1", "pending", { tasks: [task("1", "completed")] })),
@@ -258,6 +258,40 @@ test("reverted and dropped count in no total, and only completed is done", () =>
     taskCountText(phase("1", "pending", { tasks: [] })),
     null,
   );
+});
+
+test("a row's count is of the task rows under it", () => {
+  const { detail, session } = fixture;
+  const unfolded = Object.fromEntries(
+    detail.phases.map((p) => [`phase/${p.id}`, true]),
+  );
+  const drawn = rows(detail, { ...unfolded, completed: true }, []);
+  const phaseRows = drawn.filter((row) => row.kind === "phase");
+  assert.strictEqual(phaseRows.length, detail.phases.length);
+  for (const row of phaseRows) {
+    const listed = drawn.filter(
+      (other) => other.kind === "task" && other.key.startsWith(`${row.key}/`),
+    );
+    const total = row.tasks ? Number(/ of (\d+) /.exec(row.tasks)[1]) : 0;
+    assert.strictEqual(listed.length, total, row.key);
+  }
+  const { current } = session.initiative;
+  assert.strictEqual(
+    phaseRows.find((row) => row.key === `phase/${current.id}`).tasks,
+    `${current.done} of ${current.total} tasks`,
+  );
+});
+
+test("a phase with an empty list has no count and does not unfold", () => {
+  const drawn = rows(
+    plan(phase("1", "in_progress", { tasks: [] })),
+    { "phase/1": true },
+    [],
+  );
+  assert.strictEqual(drawn.length, 1);
+  assert.strictEqual(drawn[0].tasks, null);
+  assert.strictEqual(drawn[0].foldable, false);
+  assert.strictEqual(drawn[0].open, false);
 });
 
 test("completed phases are grouped apart, in file order", () => {

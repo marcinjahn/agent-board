@@ -67,7 +67,8 @@ fields as the splitter.
   reviewed work needs it. It never needs a closing step closed.
 - A `user` task is set `completed` only on the user's word or on a fact that shows it, noted with the
   task. A step the user declines, and a closing step replaced by a fix round, is `dropped`. The board
-  leaves a dropped task out of its counts, and it satisfies a `blockedBy` as a completed one does.
+  does not show a dropped task, in no list and no count; it stays in the file, and it satisfies a
+  `blockedBy` as a completed one does.
 - A phase is `in_progress` from the moment its first task is. It is `completed` only when every task
   is `completed` or `dropped`, the closing steps and the user's among them.
 - **A phase starts only once each phase in its `blockedBy` is fully finished**, that is `completed`.
@@ -112,11 +113,14 @@ The first line that applies wins. The mark is one of `done`, `running`, `waiting
 
 - Lines 3, 4 and 14: what has not been read or cannot be read is not known, and so is a `prUrl`
   that is not a GitHub pull request address.
-- Lines 7 and 8 end with ", not split into tasks yet" when the phase has no task list. An empty list
-  counts as none.
+- Lines 7 and 8 end with ", not split into tasks yet" when the phase has no task list. A list that is
+  empty in the file counts as none. A phase whose tasks were all dropped is split: it does not say
+  so, and in progress it says line 18 unless an earlier line applies. Both are sent as an empty list;
+  the sentence tells them apart.
 - Any other `status` is shown as written, with underscores as spaces, and a missing one as "no
   status". The mark is `other`.
 - `completed` is done. `dropped` is neither left nor open, and a task `reverted` counts as `dropped`.
+  A dropped task has no row.
 - A task is ready when it is `pending` or `in_progress`, each of its blockers is `completed` or
   `dropped`, and the phase itself has nothing to wait for by line 7. A blocker that no entry has is
   not satisfied.
@@ -154,7 +158,8 @@ The first line that applies wins. The mark is one of `done`, `running`, `waiting
 
 The task's title is on its row already, so the text does not repeat it. Again the first line that
 applies wins. The row of an unrecorded step has the mark of its own item, by the rule of the note on
-line 11. A task blocked by that step keeps "waiting for Task 13".
+line 11. A task blocked by that step keeps "waiting for Task 13". A dropped task has no row, so "the
+status as written" is never said of one.
 
 | When                                         | Text                                                                          |
 | -------------------------------------------- | ----------------------------------------------------------------------------- |

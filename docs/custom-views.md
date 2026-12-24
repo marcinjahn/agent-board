@@ -423,8 +423,9 @@ The summary:
 | `currentCount` | the number of phases in progress                                                                 |
 | `problem`      | null, or `reason`, `since` and, when an earlier reading is shown, `readAt`                       |
 
-`done` and `total` of `current` count its tasks, `split` tells whether it has a task list, `changed`
-is when its `TASKS.json` last changed.
+`done` and `total` of `current` count the tasks that the detail lists. `split` tells whether it has a
+task list and is also true for an empty one; the phase's sentence says whether it is not split or its
+tasks were all dropped. `changed` is when its `TASKS.json` last changed.
 
 The detail has `slug`, `stamp`, `problem` as above, `changed` (when `PHASES.json` last changed),
 `leftOut` (null, or `entries` and `fields`, the numbers that could not be used) and `phases`. Each
@@ -432,7 +433,7 @@ phase has:
 
 - from `PHASES.json`: `id`, `title`, `status`, `blockedBy`, `upstreamGate`, `branch`, `prUrl` and
   `commitUrl`;
-- of its `TASKS.json`: `tasks` (a list, or null), `changed`, `leftOut`, `problem` (a text, or null),
+- of its `TASKS.json`: `tasks` (the list without the dropped and reverted ones, or null), `changed`, `leftOut`, `problem` (a text, or null),
   `problemSince` and `readAt`;
 - `says`.
 

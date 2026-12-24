@@ -25,7 +25,6 @@
     warn: "!",
     other: "•",
   };
-  var UNCOUNTED = ["reverted", "dropped"];
   var PULL_URL =
     /^https?:\/\/github\.com\/([^\/?#]+\/[^\/?#]+)\/pull\/(\d+)\/?$/;
   var COMMIT_URL =
@@ -164,22 +163,11 @@
     return done + " of " + counted(total, one);
   }
 
-  /* The server's rule of counting: what was reverted or dropped is not part of the total, and only
-     what is completed is done. */
-  function countTasks(tasks) {
-    return {
-      done: tasks.filter(isCompleted).length,
-      total: tasks.filter(function (task) {
-        return UNCOUNTED.indexOf(task.status) < 0;
-      }).length,
-    };
-  }
-
   /* Null for a phase without tasks: its sentence says why it has none. */
   function taskCountText(phase) {
     if (!phase.tasks || !phase.tasks.length) return null;
-    var count = countTasks(phase.tasks);
-    return progress(count.done, count.total, "task");
+    var done = phase.tasks.filter(isCompleted).length;
+    return progress(done, phase.tasks.length, "task");
   }
 
   /* "2 entries and 1 field could not be read", or null where nothing was left out. */
@@ -425,7 +413,6 @@
     isPlan: isPlan,
     lineOf: lineOf,
     groups: groups,
-    countTasks: countTasks,
     taskCountText: taskCountText,
     leftOutText: leftOutText,
     stepMark: stepMark,
