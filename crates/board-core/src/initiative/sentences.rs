@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use super::plan::{
     COMPLETED, IN_PROGRESS, LEFT_OUT, LeftOut, PhaseFields, Plan, PlannedPhase, ShownProblem,
-    Summary, TEXT_CHARS, Task, TasksFile, cut,
+    Summary, TEXT_CHARS, Task, TasksFile, cut, is_left_out,
 };
 use crate::commit_address::CommitAddress;
 use crate::derived_state::Condition;
@@ -315,10 +315,6 @@ fn is_unmerged(phase: &PlannedPhase, github: &GithubAnswers) -> bool {
         .is_some_and(|answer| answer.state != PullRequestState::Merged)
 }
 
-fn is_left_out(status: Option<&str>) -> bool {
-    status.is_some_and(|status| LEFT_OUT.contains(&status))
-}
-
 /// How a blocker stands, from the best to the worst.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Standing<'a> {
@@ -383,7 +379,12 @@ impl<'a> Facts<'a, '_> {
             facts: self,
             phase,
             tasks,
-            standings: Standings::of(tasks.iter().map(|task| (task.id.as_str(), task.status()))),
+            standings: Standings::of(
+                tasks
+                    .iter()
+                    .chain(&phase.dropped)
+                    .map(|task| (task.id.as_str(), task.status())),
+            ),
             waits_for: self.waits_for(&phase.fields),
         };
         ToldPhase {
@@ -427,7 +428,8 @@ struct UnrecordedStep {
 struct Case<'a, 'f> {
     facts: &'f Facts<'a, 'f>,
     phase: &'a PlannedPhase,
-    /// Empty also for a phase that is not split into tasks.
+    /// Those that are part of the plan: none for a phase that is not split into tasks, and none
+    /// for one whose tasks were all dropped.
     tasks: &'a [Task],
     standings: Standings<'a>,
     waits_for: Vec<String>,
@@ -546,8 +548,7 @@ impl Case<'_, '_> {
     }
 
     fn not_split(&self) -> Option<Says> {
-        self.tasks
-            .is_empty()
+        (!self.is_split())
             .then(|| Mark::Running.says(format!("in progress{}", self.words_about_split())))
     }
 
@@ -705,11 +706,16 @@ impl Case<'_, '_> {
         is_of_type(task, USER) && self.is_ready(task)
     }
 
+    /// Whether the phase has tasks, be they part of the plan or not.
+    fn is_split(&self) -> bool {
+        !self.tasks.is_empty() || !self.phase.dropped.is_empty()
+    }
+
     fn words_about_split(&self) -> &'static str {
-        if self.tasks.is_empty() {
-            ", not split into tasks yet"
-        } else {
+        if self.is_split() {
             ""
+        } else {
+            ", not split into tasks yet"
         }
     }
 
@@ -730,7 +736,6 @@ fn is_of_type(task: &Task, name: &str) -> bool {
 /// word that stands for a missing one is a decision.
 fn awaits_decision(task: &Task) -> bool {
     is_of_type(task, VERIFICATION)
-        && !is_left_out(task.status())
         && task.outcome.as_deref().is_some_and(|it| it != "passed")
         && task.decision.as_deref().is_none_or(|it| it == "pending")
 }

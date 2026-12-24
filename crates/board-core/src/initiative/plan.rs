@@ -47,6 +47,8 @@ pub(super) struct ReducedPhases {
 #[derive(Debug, Default)]
 pub(super) struct Tasks {
     pub tasks: Vec<Task>,
+    /// The tasks no longer part of the plan.
+    pub dropped: Vec<Task>,
     pub left_out: Option<LeftOut>,
 }
 
@@ -100,6 +102,9 @@ pub(super) struct PlannedPhase {
     #[serde(flatten)]
     pub fields: PhaseFields,
     pub tasks: Option<Vec<Task>>,
+    /// The tasks no longer part of the plan: known to the rule, never sent.
+    #[serde(skip)]
+    pub dropped: Vec<Task>,
     #[serde(flatten)]
     pub file: TasksFile,
 }
@@ -196,7 +201,7 @@ impl Plan {
         Summary {
             slug: self.slug.clone(),
             stamp: self.stamp.clone(),
-            total: total(self.phases.iter().map(PlannedPhase::status)),
+            total: total(&self.phases),
             counts,
             current: current.map(PlannedPhase::as_current),
             current_count: usize::from(current.is_some()) + in_progress.count(),
@@ -229,14 +234,14 @@ impl PlannedPhase {
 
     fn as_current(&self) -> CurrentPhase {
         let tasks = self.tasks.as_deref().unwrap_or_default();
-        let statuses = || tasks.iter().map(Task::status);
         CurrentPhase {
             id: self.fields.id.clone(),
             title: self.fields.title.clone(),
-            done: statuses()
-                .filter(|status| *status == Some(COMPLETED))
+            done: tasks
+                .iter()
+                .filter(|task| task.status() == Some(COMPLETED))
                 .count(),
-            total: total(statuses()),
+            total: tasks.len(),
             split: self.tasks.is_some(),
             changed: self.file.changed.clone(),
             says: None,
@@ -244,10 +249,16 @@ impl PlannedPhase {
     }
 }
 
-/// How many of the phases or tasks with these statuses count.
-fn total<'a>(statuses: impl Iterator<Item = Option<&'a str>>) -> usize {
-    statuses
-        .filter(|status| status.is_none_or(|status| !LEFT_OUT.contains(&status)))
+/// Whether what has this status is no longer part of the plan.
+pub(super) fn is_left_out(status: Option<&str>) -> bool {
+    status.is_some_and(|status| LEFT_OUT.contains(&status))
+}
+
+/// How many of the phases count.
+fn total(phases: &[PlannedPhase]) -> usize {
+    phases
+        .iter()
+        .filter(|phase| !is_left_out(phase.status()))
         .count()
 }
 
@@ -267,8 +278,15 @@ pub(super) fn phases(document: &Value) -> Result<ReducedPhases, Problem> {
 
 /// Reduces the content of a `TASKS.json`.
 pub(super) fn tasks(document: &Value) -> Result<Tasks, Problem> {
-    let (tasks, left_out) = reduce_entries(document, PlanningFile::Tasks, task)?;
-    Ok(Tasks { tasks, left_out })
+    let (entries, left_out) = reduce_entries(document, PlanningFile::Tasks, task)?;
+    let (dropped, tasks) = entries
+        .into_iter()
+        .partition(|task: &Task| is_left_out(task.status()));
+    Ok(Tasks {
+        tasks,
+        dropped,
+        left_out,
+    })
 }
 
 /// The name of an initiative that names itself by its directory only.

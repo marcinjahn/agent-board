@@ -615,9 +615,35 @@ mod counting {
                 {"id": 5, "status": "in_progress"}, {"id": 6, "status": "done"}, {"id": 7},
             ]),
         );
-        let current = &summary(&fixture.read())["current"];
+        let reading = fixture.read();
+        let current = &summary(&reading)["current"];
         assert_eq!(current["done"], 2);
         assert_eq!(current["total"], 5);
+        assert_eq!(current["split"], true);
+        let phase = &plan(&reading)["phases"][0];
+        let tasks = phase["tasks"].as_array().unwrap();
+        let ids: Vec<_> = tasks.iter().map(|task| &task["id"]).collect();
+        assert_eq!(ids, ["1", "2", "5", "6", "7"]);
+        assert_eq!(phase.get("dropped"), None);
+    }
+
+    #[test]
+    fn a_phase_whose_tasks_were_all_dropped_is_split_and_has_none() {
+        let fixture =
+            Fixture::with_phases(&json!([{"id": 1, "dir": "one", "status": "in_progress"}]));
+        fixture.write_tasks(
+            "one",
+            &json!([
+                {"id": 1, "status": "dropped", "title": 5}, {"id": 2, "status": "reverted"},
+            ]),
+        );
+        let reading = fixture.read();
+        let phase = &plan(&reading)["phases"][0];
+        assert_eq!(phase["tasks"], json!([]));
+        assert_eq!(phase["leftOut"], json!({"entries": 0, "fields": 1}));
+        let current = &summary(&reading)["current"];
+        assert_eq!(current["done"], 0);
+        assert_eq!(current["total"], 0);
         assert_eq!(current["split"], true);
     }
 

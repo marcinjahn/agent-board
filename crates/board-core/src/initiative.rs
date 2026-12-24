@@ -285,6 +285,7 @@ impl Reading {
                 PlannedPhase {
                     fields: phase.shown.clone(),
                     tasks: good.map(|good| good.content.tasks.clone()),
+                    dropped: good.map_or_else(Vec::new, |good| good.content.dropped.clone()),
                     file: TasksFile {
                         changed: good.and_then(Good::changed),
                         left_out: good.and_then(|good| good.content.left_out),

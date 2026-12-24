@@ -14,18 +14,24 @@ fn plan_of(phases: &Value) -> Plan {
     let planned = reduced
         .into_iter()
         .zip(phases.as_array().unwrap())
-        .map(|(phase, written)| PlannedPhase {
-            fields: phase.shown,
-            tasks: written
-                .get("tasks")
-                .map(|_| plan::tasks(written).unwrap().tasks),
-            file: TasksFile {
-                changed: None,
-                left_out: None,
-                problem: written["problem"].as_str().map(str::to_owned),
-                problem_since: None,
-                read_at: None,
-            },
+        .map(|(phase, written)| {
+            let reduced = written.get("tasks").map(|_| plan::tasks(written).unwrap());
+            let (tasks, dropped) = reduced.map_or_else(
+                || (None, Vec::new()),
+                |reduced| (Some(reduced.tasks), reduced.dropped),
+            );
+            PlannedPhase {
+                fields: phase.shown,
+                tasks,
+                dropped,
+                file: TasksFile {
+                    changed: None,
+                    left_out: None,
+                    problem: written["problem"].as_str().map(str::to_owned),
+                    problem_since: None,
+                    read_at: None,
+                },
+            }
         })
         .collect();
     Plan::new("made-up".to_owned(), None, None, None, planned)
@@ -1022,45 +1028,38 @@ mod unrecorded_step {
     #[test]
     fn a_task_that_is_finished_or_no_step_of_the_user_has_none() {
         let session = handed_back(&[("13", Did, false)]);
-        for (kind, status, phase_text, phase_mark, task_text, task_mark) in [
-            ("user", "completed", EVERY_TASK_DONE, "warn", "done", "done"),
-            (
-                "user",
-                "dropped",
-                EVERY_TASK_DONE,
-                "warn",
-                "dropped",
-                "other",
-            ),
-            (
-                "user",
-                "reverted",
-                EVERY_TASK_DONE,
-                "warn",
-                "reverted",
-                "other",
-            ),
+        let done = Some(says("done", "done"));
+        let not_started = Some(says("not started", "open"));
+        for (kind, status, phase_text, phase_mark, row) in [
+            ("user", "completed", EVERY_TASK_DONE, "warn", done),
+            ("user", "dropped", EVERY_TASK_DONE, "warn", None),
+            ("user", "reverted", EVERY_TASK_DONE, "warn", None),
             (
                 "implementation",
                 "pending",
                 "next: Task 13",
                 "open",
-                "not started",
-                "open",
+                not_started.clone(),
             ),
             (
                 "verification",
                 "pending",
                 "next: Task 13",
                 "open",
-                "not started",
-                "open",
+                not_started,
             ),
         ] {
             let phases = in_progress(&json!([{"id": 13, "type": kind, "status": status}]));
             assert_phase(&phases, &session, phase_text, phase_mark);
-            assert_tasks(&phases, &session, &[says(task_text, task_mark)]);
+            assert_tasks(&phases, &session, row.as_slice());
         }
+    }
+
+    #[test]
+    fn an_open_item_that_names_a_dropped_task_still_waits_for_the_user() {
+        let phases = in_progress(&json!([user_task(13, "dropped")]));
+        let session = asking(working(), Some("13"));
+        assert_phase(&phases, &session, "waits for you: Choose", "waiting");
     }
 
     #[test]
@@ -1139,7 +1138,6 @@ mod task {
                 says("waits for you", "waiting"),
                 says("waiting for Task 3 and 4", "waiting"),
                 says("in progress", "running"),
-                says("dropped", "other"),
                 says("not started", "open"),
                 says("waiting for Task none such", "waiting"),
                 says("on hold", "other"),
@@ -1191,6 +1189,57 @@ mod task {
                     says("in progress", "running"),
                 ]
             );
+        }
+    }
+}
+
+mod dropped_task {
+    use super::*;
+
+    #[test]
+    fn a_phase_whose_tasks_were_all_dropped_is_split_and_lists_none() {
+        let phases = |status: &str, blockers: Value| {
+            json!([
+                {"id": 5, "status": "in_progress"},
+                {"id": 9, "status": status, "blockedBy": blockers, "tasks": [
+                    {"id": 1, "status": "dropped"}, {"id": 2, "status": "reverted"},
+                ]},
+            ])
+        };
+        for (status, blockers, text, mark) in [
+            ("pending", json!([]), "not started", "open"),
+            ("pending", json!([5]), "waiting for Phase 5", "waiting"),
+            ("in_progress", json!([]), EVERY_TASK_DONE, "warn"),
+            ("completed", json!([]), "done", "done"),
+            ("dropped", json!([]), "dropped", "other"),
+        ] {
+            let phases = phases(status, blockers);
+            assert_says(&phases, text, mark);
+            let told = told(&phases, &working(), &nothing_known());
+            assert_eq!(told["phases"][1]["tasks"], json!([]), "{phases}");
+        }
+        assert_last(
+            &phases("in_progress", json!([])),
+            &with_item("9", "Choose"),
+            &nothing_known(),
+            "waits for you: Choose",
+            "waiting",
+        );
+    }
+
+    #[test]
+    fn of_a_repeated_id_the_worst_entry_still_counts() {
+        for (status, text, mark) in [
+            ("pending", "waiting for Task 1", "waiting"),
+            ("completed", "not started", "open"),
+        ] {
+            let phases = in_progress(&json!([
+                {"id": 1, "status": "dropped"},
+                {"id": 1, "status": status},
+                {"id": 2, "status": "pending", "blockedBy": [1]},
+            ]));
+            let sentences = task_sentences(&phases, &working(), &nothing_known());
+            assert_eq!(sentences.last(), Some(&says(text, mark)), "{phases}");
         }
     }
 }
@@ -1255,6 +1304,17 @@ mod result {
         assert_ne!(stamp(&working(), &open), first);
         let still_open = known(PullRequestState::Open, Checks::Failing);
         assert_eq!(stamp(&working(), &still_open), stamp(&working(), &open));
+    }
+
+    #[test]
+    fn a_task_that_is_dropped_changes_the_stamp() {
+        let stamp = |status: &str| {
+            let phases = in_progress(&json!([
+                {"id": 1, "status": "pending"}, {"id": 2, "status": status},
+            ]));
+            told(&phases, &working(), &nothing_known())["stamp"].clone()
+        };
+        assert_ne!(stamp("dropped"), stamp("pending"));
     }
 
     #[test]
