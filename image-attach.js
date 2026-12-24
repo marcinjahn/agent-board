@@ -15,10 +15,9 @@
   var LABEL_AT_END = /\[Image#\d+\]$/;
   /* The mark of the lines Claude Code prints under the echo of a sent prompt. */
   var UNDER_ECHO = /^\s*⎿/;
-  /* A row of the agent list, the main session and a subagent below the prompt. The mark is filled
-     for the one whose view is open. */
+  /* A row of the agent list, the main session and a subagent below the prompt. */
   var AGENT_ROW = /^[❯\s]\s[●◯]\s\S/;
-  var MAIN_ROW = /^[❯\s]\s([●◯])\smain\s*$/;
+  var MAIN_ROW = /^[❯\s]\s[●◯]\smain\s*$/;
   /* What the empty prompt of a subagent's view shows, without blanks. */
   var AGENT_PLACEHOLDER = /^❯Message@[^…]+…$/;
 
@@ -77,9 +76,6 @@
     inAgentList:
       "The images are in the prompt, but the cursor is in the list of agents below it, where " +
       "Enter would not send them. Press Escape in the terminal, then Enter.",
-    toSubagent:
-      "The image went to the subagent whose view is open. It gets the file's path, not the " +
-      "picture, and must read the file itself.",
     lateLabel: "The session took the image after all. It is in the prompt.",
     noPaste: "the session's program takes no paste at the moment",
     notRegistered: "a session that has not registered yet takes no images",
@@ -404,8 +400,7 @@
 
   /* The agent list at the end of the screen with the prompt box above it, or null. Only the shape
      measured on real Claude Code is known, a list of `main` and one subagent; any other is null.
-     `focused` is the list's row with the focus, or -1; `first` and `last` are the prompt's rows;
-     `inView` says that a subagent's view is open. */
+     `focused` is the list's row with the focus, or -1; `first` and `last` are the prompt's rows. */
   function findAgentList(buffer) {
     var top = buffer.baseY;
     var end = buffer.length - 1;
@@ -415,8 +410,7 @@
     var last = main - 4;
     if (last <= top) return null;
 
-    var mainRow = MAIN_ROW.exec(rowText(buffer, main));
-    if (!mainRow || !AGENT_ROW.test(rowText(buffer, end))) return null;
+    if (!MAIN_ROW.test(rowText(buffer, main)) || !AGENT_ROW.test(rowText(buffer, end))) return null;
     var focused = [main, end].filter(function (y) {
       return rowText(buffer, y).charAt(0) === "❯";
     });
@@ -431,12 +425,7 @@
     if (first === top || rowText(buffer, first).charAt(0) !== "❯") return null;
     if (rowText(buffer, first - 1).charAt(0) !== "─") return null;
 
-    return {
-      focused: focused.length ? focused[0] : -1,
-      first: first,
-      last: last,
-      inView: mainRow[1] === "◯",
-    };
+    return { focused: focused.length ? focused[0] : -1, first: first, last: last };
   }
 
   /* The prompt while the agent list below it has the focus. Claude Code still puts a paste into the
@@ -456,7 +445,6 @@
       plain: !!buffer.getLine(list.first).getCell(0).isBgDefault(),
       underEcho: underEcho,
       inList: true,
-      inView: list.inView,
     };
   }
 
@@ -467,9 +455,8 @@
      at its own space. `blank`: nothing stands left of the cursor in its row, so this is no prompt
      that can take an image. `plain`: the cell left of the cursor, or the prompt's mark above a
      focused list, has the default background, which the echo of a sent prompt has not. `underEcho`:
-     one of the rows is a line under such an echo. `inList`: the agent list has the focus. `inView`: a
-     subagent's view is open. The last two are for what the page says; no comparison of readings uses
-     them, because the focus may move between two readings. */
+     one of the rows is a line under such an echo. `inList`: the agent list has the focus, which no
+     comparison of readings uses, because the focus may move between two readings. */
   function readPrompt(buffer) {
     var cursorRow = buffer.baseY + buffer.cursorY;
     var list = findAgentList(buffer);
@@ -496,7 +483,6 @@
       plain: !!left && !!left.isBgDefault(),
       underEcho: underEcho,
       inList: false,
-      inView: !!list && list.inView,
     };
   }
 
@@ -568,8 +554,6 @@
     this.progress = null;
     /* Whether the line has pasted an image since it was last idle. */
     this.pasted = false;
-    /* Whether an image of the line went into the prompt of a subagent's view. */
-    this.toSubagent = false;
     /* Whether the line holds the prompt, from before it reads it for a path to paste until it
        ends. */
     this.holding = false;
@@ -839,7 +823,6 @@
     if (readable) {
       var reading = this.page.read();
       if (labelShown(phase.before, reading)) {
-        if (reading.inView) this.toSubagent = true;
         this.labelled(this.steps[0].image, reading);
         return;
       }
@@ -934,7 +917,6 @@
     this.steps = [];
     this.phase = null;
     this.pasted = false;
-    this.toSubagent = false;
     this.wakeAt();
     if (this.holding) {
       this.holding = false;
@@ -944,11 +926,10 @@
   };
 
   ImageLine.prototype.finish = function () {
-    var note = this.toSubagent ? SENTENCES.toSubagent : null;
     this.halt();
-    if (this.progress || note) {
+    if (this.progress) {
       this.progress = null;
-      this.page.status(note);
+      this.page.status(null);
     }
     this.page.idle();
   };

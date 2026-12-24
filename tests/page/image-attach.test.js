@@ -99,8 +99,8 @@ for (const screen of screens.secondLook) {
 
 for (const screen of screens.prompts) {
   test("prompt: " + screen.name, function () {
-    const { text, blank, inList, inView } = read(screen.screen);
-    assert.deepStrictEqual({ text, blank, inList, inView }, screen.expect);
+    const { text, blank, inList } = read(screen.screen);
+    assert.deepStrictEqual({ text, blank, inList }, screen.expect);
   });
 }
 
@@ -125,7 +125,6 @@ test("the prompt above a focused agent list is read whole", function () {
     plain: true,
     underEcho: false,
     inList: true,
-    inView: true,
   });
 });
 
@@ -140,7 +139,6 @@ for (const [name, parts] of [
     const reading = read(listScreen(parts));
     assert.strictEqual(reading.blank, true);
     assert.strictEqual(reading.inList, false);
-    assert.strictEqual(reading.inView, false);
   });
 }
 
@@ -205,7 +203,6 @@ test("with the cursor at column 0 there is no prompt", function () {
     plain: false,
     underEcho: false,
     inList: false,
-    inView: false,
   });
 });
 
@@ -217,7 +214,6 @@ test("an empty buffer holds no prompt", function () {
     plain: false,
     underEcho: false,
     inList: false,
-    inView: false,
   });
 });
 
@@ -229,7 +225,6 @@ test("wide characters before the cursor are read up to the cursor and no further
     plain: true,
     underEcho: false,
     inList: false,
-    inView: false,
   });
 
   const now = await readTerminal("❯ 日本 [Image #1]");
@@ -864,8 +859,6 @@ test("the sentences are the ones shown", function () {
       "The image's label showed, then the prompt changed. Nothing more was sent; look at the terminal.",
     inAgentList:
       "The images are in the prompt, but the cursor is in the list of agents below it, where Enter would not send them. Press Escape in the terminal, then Enter.",
-    toSubagent:
-      "The image went to the subagent whose view is open. It gets the file's path, not the picture, and must read the file itself.",
     lateLabel: "The session took the image after all. It is in the prompt.",
     noPaste: "the session's program takes no paste at the moment",
     notRegistered: "a session that has not registered yet takes no images",
@@ -2491,68 +2484,16 @@ for (const name of [LIST_IN_VIEW, LIST_IN_MAIN]) {
   });
 }
 
-for (const [name, note] of [
-  ["an image pasted into the empty prompt of a subagent's view", SENTENCES.toSubagent],
-  ["an image pasted in a subagent's view, 45 columns", SENTENCES.toSubagent],
-  ["an image pasted in the view of a subagent that has finished", SENTENCES.toSubagent],
-  [LIST_IN_VIEW, SENTENCES.toSubagent],
-  [LIST_IN_MAIN, null],
-]) {
-  lineTest("the end says where the image went: " + name, function (world, line, clock) {
+lineTest("an image into a subagent's view ends as one into the main prompt does", function (world, line, clock) {
+  for (const name of [
+    "a label in an empty prompt, older labels printed above",
+    "an image pasted into the empty prompt of a subagent's view",
+  ]) {
     world.screen = labelCase(name).before;
     line.pasteImages([A]);
     takeRecorded(world, name);
     assert.deepStrictEqual(world.take(), [SENDING, "upload a", "paste a", "taken a"]);
     clock.advance(500);
-    assert.deepStrictEqual(world.take(), [status(note), "idle"]);
-    assert.deepStrictEqual(world.statuses.at(-1), [note, false]);
-  });
-}
-
-const IN_VIEW = "an image pasted into the empty prompt of a subagent's view";
-
-for (const [text, call] of [
-  ["look", "message look"],
-  ["", "enter"],
-]) {
-  lineTest("the note about a subagent comes after the " + call, function (world, line, clock) {
-    world.screen = labelCase(IN_VIEW).before;
-    world.send([A], text);
-    takeRecorded(world, IN_VIEW);
-    world.take();
-    clock.advance(500);
-    assert.deepStrictEqual(world.take(), [call, "sent", status(SENTENCES.toSubagent), "idle"]);
-  });
-}
-
-lineTest("the note about a subagent is not said of the next line", function (world, line, clock) {
-  world.screen = labelCase(IN_VIEW).before;
-  line.pasteImages([A]);
-  takeRecorded(world, IN_VIEW);
-  clock.advance(500);
-  world.take();
-  world.labelAfter = 40;
-  world.type("", "");
-  line.pasteImages([B]);
-  clock.advance(60000);
-  assert.deepStrictEqual(world.take().slice(-3), ["taken b", ...DONE]);
-});
-
-lineTest("a stop after an image went to a subagent says only why it stopped", function (world, line, clock) {
-  world.screen = labelCase(IN_VIEW).before;
-  line.pasteImages([A, B]);
-  takeRecorded(world, IN_VIEW);
-  world.take();
-  line.interrupted();
-  assert.deepStrictEqual(world.take(), [...stopped("b", SENTENCES.promptChanged), "idle"]);
-});
-
-lineTest("a label that comes late in a subagent's view gets no note", function (world, line, clock) {
-  const { before, after } = labelCase(IN_VIEW);
-  world.screen = before;
-  missOne(world);
-  world.show(after);
-  assert.deepStrictEqual(world.take(), ["taken a", status(SENTENCES.lateLabel)]);
-  clock.advance(60000);
-  assert.deepStrictEqual(world.take(), ["idle"]);
+    assert.deepStrictEqual(world.take(), DONE);
+  }
 });

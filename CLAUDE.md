@@ -281,8 +281,8 @@ package, no `npm install`); CI runs it in the `page` job.
   sends it at `/image-attach.js` with `no-store` through `fixed_page`, like `session-starting.js`.
   - Whether Claude Code took an image is read from the screen (`readPrompt`, `labelShown`,
     `labelHolds`), by a rule measured on real Claude Code 2.1.355, which a new release can break.
-    The agent list below the prompt and a subagent's view were measured on 2.1.358, with one
-    subagent; a reading says of them `inList` (the list has the focus) and `inView`.
+    The agent list below the prompt was measured on 2.1.358, with one subagent; `inList` in a
+    reading says that the list has the focus.
     The cases of `tests/page/fixtures/prompt-screens.json` marked `recorded` come from real
     sessions. A new case is written there by hand: only the screens it compares (`cols`, `cursor`,
     `rows` of one-cell characters, and `shaded`, the rows with a background of their own), from a

@@ -1423,25 +1423,16 @@ image's label showed, then the prompt changed."). A label that shows late, befor
 written to the terminal, still counts: "The session took the image after all." The line about a stop
 stays until you close it, or until your next paste, drop, choice of files or "Send".
 
-**A subagent's view.** While Claude Code shows the view of a running or finished subagent, an image,
-and the text sent with it, go to that subagent, as what you type there does. The subagent does not get
-the picture: it gets the path of the image's file and must read the file itself, and whether it can
-depends on its tools. After such an image the page says "The image went to the subagent whose view is
-open. It gets the file's path, not the picture, and must read the file itself."
+**The board types into whichever view is open.** The board types messages, answers and images into
+whichever view is open in the session's terminal, and a subagent receives a pasted image as a file
+path that it must read itself.
 
-This works also while the cursor is still in the list of agents below the prompt, as right after you
-open a view. An image sent without text is then put into the prompt but not sent, because Enter would
-act on the list: "The images are in the prompt, but the cursor is in the list of agents below it,
-where Enter would not send them. Press Escape in the terminal, then Enter." Press Escape only once:
-with the cursor in the prompt, Claude Code offers Escape to stop the subagent. The main view does the
-same while its list has the focus. To go back to the main session, choose `main` in the list and press
-Enter.
+**The list of agents.** An image is also taken while the cursor is in the list of agents below the
+prompt. An image sent without text is then put into the prompt but not sent, because Enter would act
+on the list: "The images are in the prompt, but the cursor is in the list of agents below it, where
+Enter would not send them. Press Escape in the terminal, then Enter."
 
-**A message without an image is sent without a look,** into whatever the terminal shows, so with a
-subagent's view open it goes to that subagent. So does an answer you give on the board, which the
-board server types (see [Answers from the
-page](#answers-from-the-page)): the main session never gets it, and the item stays open as
-"Sent, not confirmed." Go back to the main session, then use "Send again".
+**A message without an image is sent without a look,** into whatever the terminal shows.
 
 **Ctrl+V** in the terminal of a session that takes images is now the browser's paste. A clipboard with
 text pastes its text; one with an image and no text pastes the image. With a clipboard that gives the
@@ -1461,9 +1452,8 @@ Known limits:
   agents has the focus, a prompt whose upper line has scrolled off the screen takes no image.
 - While the list of agents has the focus, only the `Message @<name>…` hint counts as an empty prompt;
   with another hint in the prompt, the page may not see the label.
-- Subagent views were measured with one subagent. With more than one, or a list of agents cut short,
-  an image is refused while the list has the focus; with the cursor in the prompt it is taken as
-  usual, without the sentence about the subagent. The fullscreen renderer has not been measured.
+- While the list of agents has the focus, an image is refused if the list holds more than one
+  subagent or is cut short. The fullscreen renderer has not been measured.
 - Resizing (the window, the divider, a phone's keyboard) or a lost connection ends the wait for a
   label, and after the first image is pasted it ends the whole run.
 - A path that arrives as plain text is not attached. The model may then read the file without asking
