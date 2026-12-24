@@ -12,7 +12,8 @@ pub const LIFELINES: &str = "lifelines";
 pub const IMAGES: &str = "images";
 /// Held a directory for each running watcher, `<watcher>/`, while sessions had one.
 pub const WATCHERS: &str = "watchers";
-/// Holds the width each terminal window had before its board opened, `<window>.json`.
+/// Held the width each terminal window had before its board opened, `<window>.json`, while a
+/// desktop shortcut opened boards beside them.
 pub const LAYOUTS: &str = "layouts";
 
 /// The directories sessions were recently started in.

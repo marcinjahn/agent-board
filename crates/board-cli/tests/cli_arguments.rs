@@ -32,7 +32,7 @@ The board:
       the rows of a deploy hub: hub, add, state, run, note, list
   --session <SID>, with any of these six:
       another session than the one this runs in
-  start  stop  serve  toggle  event  start-note
+  serve  event  start-note
 ";
 
 fn session_board(args: &[&str], port: &str) -> Output {

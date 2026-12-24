@@ -32,7 +32,7 @@ The board:
       the rows of a deploy hub: hub, add, state, run, note, list
   --session <SID>, with any of these six:
       another session than the one this runs in
-  start  stop  serve  toggle  event  start-note";
+  serve  event  start-note";
 
 pub const LAUNCH_ABOUT: &str =
     "Start Claude Code in this terminal as a session you can leave and rejoin.";

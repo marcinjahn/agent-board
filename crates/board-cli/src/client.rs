@@ -32,12 +32,6 @@ pub struct NoAnswer {
 }
 
 impl NoAnswer {
-    /// The exit status `curl` gave for the same failure.
-    #[must_use]
-    pub fn curl_exit(self) -> u8 {
-        self.curl_exit
-    }
-
     fn of(error: &TransportError) -> Self {
         let curl_exit = match error {
             TransportError::Timeout(_) => CURL_TIMED_OUT,
@@ -89,7 +83,7 @@ impl RequestError {
     }
 }
 
-/// A reply with a status below 400.
+/// A reply of the server.
 struct Reply {
     status: u16,
     body: String,
@@ -117,16 +111,6 @@ impl<'a> Client<'a> {
         probe(&self.agent, self.ctx.endpoint.port)
     }
 
-    /// Makes sure the board server answers, starting its service when that is done from here.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`NoServer`] when no server answers and none can be started, or the service does
-    /// not answer in time.
-    pub fn ensure_server(&self) -> Result<(), NoServer> {
-        availability::ensure_server(self.ctx, self)
-    }
-
     /// Sends `body`, a JSON text that is `{}` by default, to `/api/<path>` and returns the
     /// server's answer.
     ///
@@ -140,7 +124,7 @@ impl<'a> Client<'a> {
         path: &str,
         body: Option<&str>,
     ) -> Result<String, RequestError> {
-        self.ensure_server()?;
+        availability::ensure_server(self.ctx, self)?;
         self.api_call(method, path, body.unwrap_or("{}"), REQUEST_TIMEOUT)
     }
 
@@ -159,17 +143,6 @@ impl<'a> Client<'a> {
         timeout: Duration,
     ) -> Result<String, RequestError> {
         self.api_call("POST", path, body, timeout)
-    }
-
-    /// Asks a running board server to stop.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`NoAnswer`] when the request does not succeed.
-    pub fn shutdown(&self) -> Result<(), NoAnswer> {
-        self.exchange("POST", "/api/shutdown", "{}", Duration::from_secs(5))
-            .and_then(Reply::succeeded)
-            .map(drop)
     }
 
     fn api_call(
@@ -208,18 +181,6 @@ impl<'a> Client<'a> {
             .timeout_global(Some(timeout))
             .build();
         read(self.agent.run(request)).map_err(|error| NoAnswer::of(&error))
-    }
-}
-
-impl Reply {
-    /// Turns a reply with an error status into the failure `curl --fail` made of it.
-    fn succeeded(self) -> Result<Self, NoAnswer> {
-        if self.status >= 400 {
-            return Err(NoAnswer {
-                curl_exit: CURL_HTTP_ERROR,
-            });
-        }
-        Ok(self)
     }
 }
 
@@ -568,14 +529,14 @@ mod tests {
     #[test]
     fn curl_exit_codes_follow_the_kind_of_failure() {
         let hangup = api_error(Answer::Hangup);
-        assert!(matches!(hangup, RequestError::NoAnswer(error) if error.curl_exit() == 56));
+        assert!(matches!(hangup, RequestError::NoAnswer(error) if error.curl_exit == 56));
 
         let server = FakeServer::start(HEALTH, Answer::Silence);
         let ctx = server.context();
         let silent = Client::new(&ctx)
             .exchange("POST", "/api/x", "{}", Duration::from_millis(200))
             .err();
-        assert_eq!(silent.map(NoAnswer::curl_exit), Some(28));
+        assert_eq!(silent.map(|error| error.curl_exit), Some(28));
 
         let ctx = Context {
             endpoint: Endpoint {
@@ -587,21 +548,7 @@ mod tests {
         let refused = Client::new(&ctx)
             .exchange("POST", "/api/x", "{}", REQUEST_TIMEOUT)
             .err();
-        assert_eq!(refused.map(NoAnswer::curl_exit), Some(7));
-    }
-
-    #[test]
-    fn a_shutdown_that_is_refused_fails_as_curl_does() {
-        let server = FakeServer::start(HEALTH, Answer::Reply(500, "{}"));
-        let ctx = server.context();
-
-        let failure = Client::new(&ctx).shutdown().unwrap_err();
-
-        assert_eq!(failure.curl_exit(), 22);
-        assert_eq!(
-            failure.to_string(),
-            "the board server did not answer (curl exit 22)"
-        );
+        assert_eq!(refused.map(|error| error.curl_exit), Some(7));
     }
 
     #[test]

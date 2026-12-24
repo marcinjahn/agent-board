@@ -112,42 +112,33 @@ mod the_service_stand_in {
     use super::*;
 
     const START: &str = "--user start board-test.service";
-    const STOP: &str = "--user stop board-test.service";
+    const ASKS_THE_SERVER: [&str; 3] = ["show", "--session", "s1"];
+
+    fn board_with_a_session() -> Board {
+        let board = Board::new();
+        board.session("s1", &json!({}));
+        board
+    }
 
     #[test]
-    fn starts_the_server_on_sb_start() {
-        let board = Board::new();
+    fn starts_the_server_for_a_command_that_needs_it() {
+        let board = board_with_a_session();
         assert!(!board.answers());
 
-        board.sb_ok(&["start"]);
+        board.sb_ok(&ASKS_THE_SERVER);
 
         assert!(board.answers());
         assert_eq!(board.systemctl_calls(), [START]);
     }
 
     #[test]
-    fn is_not_run_again_by_a_second_start() {
-        let board = Board::new();
-        board.sb_ok(&["start"]);
+    fn is_not_run_again_while_the_server_runs() {
+        let board = board_with_a_session();
+        board.sb_ok(&ASKS_THE_SERVER);
 
-        board.sb_ok(&["start"]);
+        board.sb_ok(&ASKS_THE_SERVER);
 
         assert_eq!(board.systemctl_calls(), [START]);
-    }
-
-    #[test]
-    fn stops_the_server_on_sb_stop() {
-        let board = Board::new();
-        board.sb_ok(&["start"]);
-
-        let output = board.sb(&["stop"]);
-
-        assert!(output.success(), "{output:?}");
-        assert_eq!(board.systemctl_calls(), [START, STOP]);
-        assert!(
-            wait_until(START_TIMEOUT, || !board.answers()),
-            "the server still answers"
-        );
     }
 
     #[test]
@@ -155,7 +146,7 @@ mod the_service_stand_in {
         let board = Board::new();
         board.service_fails_to_start("Job for board-test.service failed.");
 
-        let output = board.sb(&["start"]);
+        let output = board.sb(&ASKS_THE_SERVER);
 
         assert!(!output.success(), "{output:?}");
         assert!(
@@ -167,8 +158,8 @@ mod the_service_stand_in {
 
     #[test]
     fn leaves_the_port_silent_when_its_board_is_dropped() {
-        let board = Board::new();
-        board.sb_ok(&["start"]);
+        let board = board_with_a_session();
+        board.sb_ok(&ASKS_THE_SERVER);
         let port = board.port;
 
         drop(board);

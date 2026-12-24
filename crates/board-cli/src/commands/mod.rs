@@ -18,10 +18,7 @@ pub mod lifeline;
 pub mod serve;
 pub mod session_host;
 pub mod show;
-pub mod start;
 pub mod start_note;
-pub mod stop;
-pub mod toggle;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -377,21 +374,6 @@ pub enum ClientCommand {
         #[arg(hide = true, allow_hyphen_values = true)]
         extra: Vec<String>,
     },
-    /// Start the board server unless it runs
-    Start {
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
-    },
-    /// Stop the board server
-    Stop {
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
-    },
-    /// Open or close the board of the session in view
-    Toggle {
-        #[arg(hide = true, allow_hyphen_values = true)]
-        _extra: Vec<String>,
-    },
     /// Keep a session's lifeline held for as long as the process runs
     #[command(hide = true)]
     Lifeline {
@@ -582,9 +564,6 @@ pub fn run(
             non_empty(note).as_deref(),
             &extra,
         ),
-        ClientCommand::Start { .. } => start::run(ctx),
-        ClientCommand::Stop { .. } => stop::run(ctx),
-        ClientCommand::Toggle { .. } => toggle::run(ctx),
         ClientCommand::Lifeline { sid, pid, .. } => {
             lifeline::run(ctx, non_empty(sid), non_empty(pid))
         }
@@ -683,7 +662,7 @@ The board:
       the rows of a deploy hub: hub, add, state, run, note, list
   --session <SID>, with any of these six:
       another session than the one this runs in
-  start  stop  serve  toggle  event  start-note"
+  serve  event  start-note"
         );
         assert!(USAGE.lines().all(|line| line.len() <= 80));
     }
@@ -728,6 +707,13 @@ The board:
     #[test]
     fn the_commands_of_the_hooks_in_the_users_settings_are_gone() {
         for name in ["relink", "ended", "register", "instruction"] {
+            assert_usage_error(&[name]);
+        }
+    }
+
+    #[test]
+    fn the_server_is_not_started_or_stopped_by_a_command_and_no_shortcut_opens_a_board() {
+        for name in ["start", "stop", "toggle"] {
             assert_usage_error(&[name]);
         }
     }
@@ -858,18 +844,6 @@ The board:
     }
 
     #[test]
-    fn arguments_beyond_the_command_s_own_are_ignored() {
-        let rest = || extra(&["a", "--b", "-c"]);
-        for (name, expected) in [
-            ("start", ClientCommand::Start { _extra: rest() }),
-            ("stop", ClientCommand::Stop { _extra: rest() }),
-            ("toggle", ClientCommand::Toggle { _extra: rest() }),
-        ] {
-            assert_eq!(client(&[name, "a", "--b", "-c"]), expected, "{name}");
-        }
-    }
-
-    #[test]
     fn show_takes_no_argument_but_the_session() {
         const SID: &str = "3f1c2a9e-7b4d-4e2a-9c61-5d8f0a1b2c3d";
         for line in [
@@ -984,14 +958,12 @@ The board:
     }
 
     #[test]
-    fn help_is_a_value_to_every_subcommand() {
-        for name in ["start", "stop", "toggle", "lifeline"] {
-            for flag in ["--help", "-h", "--version", "-V"] {
-                assert!(
-                    matches!(parse_line(&[name, flag]), Ok(Command::Client(_))),
-                    "{name} {flag}"
-                );
-            }
+    fn help_is_a_value_to_the_lifeline() {
+        for flag in ["--help", "-h", "--version", "-V"] {
+            assert!(
+                matches!(parse_line(&["lifeline", flag]), Ok(Command::Client(_))),
+                "{flag}"
+            );
         }
     }
 

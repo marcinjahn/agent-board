@@ -1134,9 +1134,6 @@ only.
 > **Do not press Ctrl+Z in a launched session.** It does not suspend to the shell as it does with
 > plain `claude`. It can hang the session or leave the terminal broken, on the host and in a cage.
 
-> **The board's desktop `toggle` finds the window the session was launched in**, never a terminal
-> that joined with `attach`.
-
 ## The Control view
 
 The board page can show a controllable session's terminal, live, and type into it. Every session has
@@ -1504,9 +1501,8 @@ the terminal, Escape goes to the session); a click beside it does not. It asks f
 "Start" runs the checkout's own `session-board launch` (see [Sessions you can leave and
 rejoin](#sessions-you-can-leave-and-rejoin)) in a terminal window of its own, so a started session is
 an ordinary launched session: it has a name, it is listed by `session-board list`, it links to the
-board when it registers, and `toggle` and notifications find it like any other (`toggle` only after
-`/board` was run in it, as for any session). As soon as the session is up, the page closes the form
-and shows its terminal (see [When the session asks something
+board when it registers, and notifications find it like any other. As soon as the session is up, the
+page closes the form and shows its terminal (see [When the session asks something
 first](#when-the-session-asks-something-first)), and once the session has registered, its Control
 view. That can take a while, because a cage may need tens of seconds to start its agent, and there
 is no time limit; if the session ends before it registered, the page says so. When the session's
@@ -1821,18 +1817,14 @@ it needed `--yes`, or when it could not do its work at all (a cage, a server tha
 | Lifeline files        | `<state>/lifelines/<sid>`                                                           | They go with a board the server removes.                                                 | Yes, with a dead session, or when there is no board. |
 | Images                | `<state>/images/<session host>/`                                                    | See [Images](#images): 24 hours, 20 per session host, 200 MiB in all.                    | Yes, with a dead session, or when no board links it. |
 | Watcher directories   | `<state>/watchers/<watcher>/`                                                       | A watcher removes its own when it ends, and a new one those unmarked for over an hour.   | Yes, when unmarked for over an hour.                 |
-| Window layout notes   | `<state>/layouts/<window>.json`                                                     | Closing the board removes its note; writing a note removes those older than 30 days.     | Yes.                                                 |
+| Window layout notes   | `<state>/layouts/<window>.json`                                                     | Nothing writes them any more.                                                            | Yes.                                                 |
 | Unfinished writes     | `*.tmp` in `boards`, `sessions` and `layouts`, and `<state>/recent-directories.tmp` | The server's start removes those of boards.                                              | Yes.                                                 |
 | Session host files    | `<runtime>/<name>.sock`, `.lock`, `.error`, and an unfinished `.<name>.error.<pid>` | A session host removes its own when it ends; the runtime directory is emptied at logout. | Yes, when nothing holds or answers to the name.      |
 | Event log             | `<state>/events.jsonl`, `events.jsonl.1`                                            | Rotated at 4 MiB, with one previous file.                                                | No.                                                  |
 | Recent directories    | `<state>/recent-directories.json`                                                   | The ten most recent.                                                                     | No.                                                  |
 | Server lock           | `<state>/server.lock`                                                               | One empty file.                                                                          | No.                                                  |
 | Settings and the unit | `~/.config/session-board/`, `~/.config/systemd/user/`                               | One file each.                                                                           | No.                                                  |
-| Browser profile       | `~/.local/share/session-board/profiles/`                                            | One profile.                                                                             | No.                                                  |
 | Recordings            | the directory given to `launch --record`                                            | Nothing.                                                                                 | No.                                                  |
-
-The browser profile is elsewhere with the Zen flatpak (in the flatpak's data directory), with
-`XDG_DATA_HOME` or with `SESSION_BOARD_PROFILES`.
 
 `cleanup` also never removes what is not the board's own: Claude Code's files (its settings and
 transcripts, for example) and the files of other tools.

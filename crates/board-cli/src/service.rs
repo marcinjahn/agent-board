@@ -70,8 +70,7 @@ impl fmt::Display for Service {
 /// Who runs the board server for a process, decided once from the environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerControl {
-    /// The server is the host's service, and this process starts and stops it through
-    /// `systemctl --user`.
+    /// The server is the host's service, and this process starts it through `systemctl --user`.
     Unit(Service),
     /// The server is the host's service, but this process runs in an agent cage: it only talks
     /// to the server and never starts or stops it.
@@ -160,13 +159,6 @@ impl Systemctl {
     /// Returns [`SystemctlError`] when `systemctl` cannot run or exits with a failure.
     pub fn start(&self, service: &Service) -> Result<(), SystemctlError> {
         self.succeed(&["start", service.name()])
-    }
-
-    /// # Errors
-    ///
-    /// Returns [`SystemctlError`] when `systemctl` cannot run or exits with a failure.
-    pub fn stop(&self, service: &Service) -> Result<(), SystemctlError> {
-        self.succeed(&["stop", service.name()])
     }
 
     /// # Errors
@@ -432,7 +424,6 @@ mod tests {
         let systemctl = stand_in.systemctl();
         let unit = service("x.service");
         systemctl.start(&unit).expect("start");
-        systemctl.stop(&unit).expect("stop");
         systemctl.restart(&unit).expect("restart");
         systemctl.enable(&unit).expect("enable");
         systemctl.daemon_reload().expect("daemon-reload");
@@ -443,7 +434,6 @@ mod tests {
             stand_in.calls(),
             [
                 "--user start x.service",
-                "--user stop x.service",
                 "--user restart x.service",
                 "--user enable x.service",
                 "--user daemon-reload",

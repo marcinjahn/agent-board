@@ -5,40 +5,10 @@
 
 use std::fs;
 
-use rustix::param::clock_ticks_per_second;
 use rustix::process::{Pid, test_kill_process};
 
 /// The process id of `init`, the root of every process tree.
 const INIT_PID: u32 = 1;
-
-/// The fields of `/proc/PID/stat` this module needs.
-#[derive(Debug, PartialEq, Eq)]
-struct Stat {
-    parent: u32,
-    /// Start time in clock ticks after boot.
-    start_ticks: u64,
-}
-
-impl Stat {
-    fn read(pid: u32) -> Option<Self> {
-        Self::parse(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
-    }
-
-    fn parse(content: &str) -> Option<Self> {
-        // The command name sits in parentheses and may itself contain spaces
-        // and parentheses, so only the last `)` reliably ends it.
-        let (_, after_command) = content.rsplit_once(')')?;
-        let mut fields = after_command.split_whitespace();
-        // Fields after the command: state, ppid, ..., with starttime as field 22 overall,
-        // i.e. the 20th after the command.
-        let parent = fields.nth(1)?.parse().ok()?;
-        let start_ticks = fields.nth(17)?.parse().ok()?;
-        Some(Self {
-            parent,
-            start_ticks,
-        })
-    }
-}
 
 /// The process's command name, as `ps -o comm=` prints it (at most 15 characters).
 #[must_use]
@@ -53,18 +23,7 @@ pub fn command_name(pid: u32) -> Option<String> {
 /// The pid of the process's parent.
 #[must_use]
 pub fn parent(pid: u32) -> Option<u32> {
-    Stat::read(pid).map(|stat| stat.parent)
-}
-
-/// Whole seconds since the process started, as `ps -o etimes=` prints them.
-#[must_use]
-pub fn elapsed_seconds(pid: u32) -> Option<u64> {
-    let start_ticks = Stat::read(pid)?.start_ticks;
-    let boot_time = boot_time_seconds()?;
-    let started_at = boot_time.checked_add(start_ticks / clock_ticks_per_second())?;
-    let now = u64::try_from(jiff::Timestamp::now().as_second()).ok()?;
-    // A start time slightly ahead of the clock still reads as just started.
-    Some(now.saturating_sub(started_at))
+    parse_parent(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
 /// Whether signal 0 can be sent to the process, which is what `kill -0` tests.
@@ -97,15 +56,13 @@ pub fn self_and_ancestors(pid: u32, parent: impl Fn(u32) -> Option<u32>) -> Vec<
     pids
 }
 
-/// The system boot time as seconds since the epoch.
-fn boot_time_seconds() -> Option<u64> {
-    fs::read_to_string("/proc/stat")
-        .ok()?
-        .lines()
-        .find_map(|line| line.strip_prefix("btime "))?
-        .trim()
-        .parse()
-        .ok()
+/// The parent's pid as `/proc/PID/stat` gives it.
+fn parse_parent(stat: &str) -> Option<u32> {
+    // The command name sits in parentheses and may itself contain spaces
+    // and parentheses, so only the last `)` reliably ends it.
+    let (_, after_command) = stat.rsplit_once(')')?;
+    // Fields after the command: state, ppid, ...
+    after_command.split_whitespace().nth(1)?.parse().ok()
 }
 
 #[cfg(test)]
@@ -137,7 +94,6 @@ mod tests {
 
         assert_eq!(command_name(pid).as_deref(), Some("sleep"));
         assert_eq!(parent(pid), Some(std::process::id()));
-        assert!(elapsed_seconds(pid).is_some_and(|seconds| seconds < 5));
         assert!(can_signal(pid));
 
         child.kill().expect("child is killed");
@@ -153,7 +109,6 @@ mod tests {
 
         assert_eq!(command_name(pid), None);
         assert_eq!(parent(pid), None);
-        assert_eq!(elapsed_seconds(pid), None);
         assert!(!can_signal(pid));
     }
 
@@ -163,7 +118,6 @@ mod tests {
 
         assert_eq!(command_name(pid), None);
         assert_eq!(parent(pid), None);
-        assert_eq!(elapsed_seconds(pid), None);
         assert!(!can_signal(pid));
     }
 
@@ -203,21 +157,14 @@ mod tests {
 
     #[test]
     fn stat_parser_splits_after_the_last_parenthesis() {
-        let line = "4242 (odd) (name) S 17 4242 99 34816 4242 4194304 100 0 0 0 1 2 0 0 20 0 1 0 \
-                    123456 1000 10 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 3 0 0 0 0 0";
+        let line = "4242 (odd) (name) S 17 4242 99 34816 4242 4194304 100 0";
 
-        assert_eq!(
-            Stat::parse(line),
-            Some(Stat {
-                parent: 17,
-                start_ticks: 123_456,
-            })
-        );
+        assert_eq!(parse_parent(line), Some(17));
     }
 
     #[test]
     fn stat_parser_rejects_truncated_input() {
-        assert_eq!(Stat::parse("4242 (short) S 17"), None);
-        assert_eq!(Stat::parse("no parentheses"), None);
+        assert_eq!(parse_parent("4242 (short) S"), None);
+        assert_eq!(parse_parent("no parentheses"), None);
     }
 }

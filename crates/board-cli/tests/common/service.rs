@@ -1,5 +1,5 @@
 //! A `systemctl` that plays the board's systemd user service, as `sb` finds it on the host: it
-//! starts the checkout's server in the background on `--user start` and stops it on `--user stop`.
+//! starts the checkout's server in the background on `--user start`.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -106,13 +106,6 @@ case "$*" in
     set -m
     {entry} serve < /dev/null >> {log} 2>&1 &
     printf '%s\n' "$!" > "$pid_file"
-    exit 0
-    ;;
-  "--user stop {TEST_SERVICE}")
-    if running; then
-      kill -TERM "$pid"
-    fi
-    : > "$pid_file"
     exit 0
     ;;
 esac
