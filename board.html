@@ -37,6 +37,8 @@
     --reading-width: 760px;
     --side-column: 560px;
     --half-gap: 24px;
+    --mark-size: 10px;
+    --mark-gap: 8px;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
@@ -243,12 +245,13 @@
   .tabs::-webkit-scrollbar {
     display: none;
   }
+  /* Each part of a tab has a column of its own, so that a missing one shifts none. The automatic
+     minimum width keeps some of the title readable: the strip scrolls before a tab gets narrower. */
   .tab {
     flex: 0 1 auto;
-    min-width: 120px;
-    display: flex;
+    display: grid;
+    grid-template-columns: auto minmax(10ch, max-content) auto;
     align-items: center;
-    gap: 8px;
     max-width: min(100%, 420px);
     min-height: 36px;
     padding: 6px 12px;
@@ -258,11 +261,24 @@
     color: var(--muted);
     cursor: pointer;
   }
-  .tab span:first-of-type {
-    min-width: 0;
+  .tab-lead {
+    grid-column: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--mark-gap);
+    margin-inline-end: var(--mark-gap);
+  }
+  .tab-title {
+    grid-column: 2;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    text-align: start;
+  }
+  .tab .trouble,
+  .starting-mark {
+    grid-column: 3;
+    margin-inline-start: var(--mark-gap);
   }
   .tab[aria-current="true"] {
     background: var(--surface);
@@ -274,13 +290,12 @@
     border-style: dashed;
   }
   .starting-mark {
-    flex: none;
     font-size: 12px;
     font-style: italic;
   }
   .tab.more {
     flex: none;
-    min-width: 0;
+    display: flex;
     border-color: transparent;
     font-size: 13px;
   }
@@ -296,24 +311,70 @@
     z-index: 1;
     box-shadow: 0 0 0 8px var(--bg);
   }
-  .dot {
+  /* The state marks and the trouble sign, all of one size. A mark's tone is its `color`, which
+     every shape is drawn in. The shape `border` draws nothing: the tab's dashed border shows it. */
+  .mark,
+  .trouble {
+    display: inline-block;
     flex: none;
-    width: 8px;
-    height: 8px;
+    box-sizing: border-box;
+    width: var(--mark-size);
+    height: var(--mark-size);
+  }
+  .mark {
+    color: var(--muted);
+  }
+  .mark.accent {
+    color: var(--accent);
+  }
+  .mark.ok {
+    color: var(--ok);
+  }
+  .mark.warn,
+  .trouble.warn {
+    color: var(--warn);
+  }
+  .trouble.bad {
+    color: var(--bad);
+  }
+  .mark-disc,
+  .mark-ring,
+  .mark-half {
     border-radius: 50%;
-    background: var(--warn);
   }
-  .dot.bad {
-    background: var(--bad);
+  .mark-disc,
+  .mark-square,
+  .mark-diamond,
+  .mark-check,
+  .mark-cross,
+  .mark-chevron,
+  .trouble {
+    background: currentColor;
   }
-  .dot.accent {
-    background: var(--accent);
+  .mark-ring {
+    border: 2px solid currentColor;
   }
-  .dot.ok {
-    background: var(--ok);
+  .mark-half {
+    border: 1px solid currentColor;
+    background: linear-gradient(to right, currentColor 50%, transparent 50%);
   }
-  .dot.neutral {
-    background: var(--muted);
+  .mark-diamond {
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  }
+  .mark-check {
+    clip-path: polygon(0 55%, 16% 39%, 38% 61%, 84% 15%, 100% 31%, 38% 93%);
+  }
+  .mark-cross {
+    clip-path: polygon(
+      0 18%, 18% 0, 50% 32%, 82% 0, 100% 18%, 68% 50%,
+      100% 82%, 82% 100%, 50% 68%, 18% 100%, 0 82%, 32% 50%
+    );
+  }
+  .mark-chevron {
+    clip-path: polygon(12% 18%, 30% 0, 80% 50%, 30% 100%, 12% 82%, 44% 50%);
+  }
+  .trouble {
+    clip-path: polygon(50% 0, 100% 100%, 0 100%);
   }
   .count {
     flex: none;
@@ -326,6 +387,11 @@
     font-weight: 600;
     text-align: center;
     font-variant-numeric: tabular-nums;
+  }
+  /* A count that is the state mark is wider by a mark and its gap, so that a tab keeps its width
+     when the mark and count turn into it. */
+  .count-mark {
+    padding-inline: calc(6px + (var(--mark-size) + var(--mark-gap)) / 2);
   }
 
   /* Session summary */
@@ -1437,7 +1503,6 @@
     }
     .tab {
       flex: none;
-      min-width: 0;
       min-height: 44px;
       max-width: 75vw;
     }
@@ -2993,6 +3058,73 @@
       return tabbedSessions().length + (endedSessions().length ? 1 : 0) > 1;
     }
 
+    /* The mark of a state, as SessionState.shown() gives it, drawn in `shape`. */
+    function stateMark(shown, shape) {
+      return h("i", {
+        class: "mark mark-" + shape + " " + shown.tone,
+        role: "img",
+        title: shown.label,
+        "aria-label": shown.label,
+      });
+    }
+
+    /* The count of a tab; `isMark` says that it stands for the state too. */
+    function tabCount(shown, isMark) {
+      var needs = shown.count + " need you";
+      return h("span", {
+        class: isMark ? "count count-mark" : "count",
+        role: "img",
+        title: isMark ? shown.label : "Needs you",
+        "aria-label": isMark ? shown.label + ", " + needs : needs,
+        text: shown.count,
+      });
+    }
+
+    /* The state mark and the count at the start of a tab, or null without either. The shape
+       `count` is the count itself, and `word` is written after the title. */
+    function tabLead(shown) {
+      var counted = shown.shape === "count";
+      var drawn = !!shown.shape && shown.shape !== "word" && !counted;
+      var parts = [
+        drawn ? stateMark(shown, shown.shape) : null,
+        counted || shown.count > 0 ? tabCount(shown, counted) : null,
+      ];
+      return parts.some(Boolean) ? h("span", { class: "tab-lead" }, parts) : null;
+    }
+
+    function tabTrail(shown) {
+      if (shown.trouble)
+        return h("i", {
+          class: "trouble " + shown.trouble.tone,
+          role: "img",
+          title: shown.trouble.text,
+          "aria-label": shown.trouble.text,
+        });
+      return shown.shape === "word"
+        ? h("span", { class: "starting-mark", title: shown.label, text: "starting" })
+        : null;
+    }
+
+    /* The tab of a session or of a starting session. */
+    function sessionTab(session) {
+      var shown = sessionShown(session);
+      return h(
+        "button",
+        {
+          class:
+            "tab" + (session.starting ? " starting" : "") + (isEnded(session) ? " ended" : ""),
+          type: "button",
+          "aria-current": session.id === S.sid ? "true" : null,
+          onclick: function () {
+            openSession(session.id);
+          },
+        },
+        tabLead(shown),
+        h("span", { class: "tab-title", text: displayedTitle(session) }),
+        tabTrail(shown),
+      );
+    }
+
     function renderTabs() {
       var nav = $("tabs");
       var list = visibleSessions();
@@ -3001,67 +3133,8 @@
       [].slice.call(nav.children).forEach(function (child) {
         if (child !== end) child.remove();
       });
-      list.forEach(function (s) {
-        var n = waitingCount(s);
-        var state = derivedShown(s);
-        nav.insertBefore(
-          h(
-            "button",
-            {
-              class: "tab" + (isEnded(s) ? " ended" : ""),
-              type: "button",
-              "aria-current": s.id === S.sid ? "true" : null,
-              onclick: function () {
-                openSession(s.id);
-              },
-            },
-            state
-              ? h("i", {
-                  class: "dot " + (stateTone(state) || "neutral"),
-                  role: "img",
-                  title: state.text,
-                  "aria-label": state.text,
-                })
-              : null,
-            h("span", { text: displayedTitle(s) }),
-            s.unreadable
-              ? h("span", {
-                  class: "dot bad",
-                  title: "This board could not be read",
-                  "aria-label": "This board could not be read",
-                })
-              : null,
-            n > 0
-              ? h("span", {
-                  class: "count",
-                  title: "Needs you",
-                  "aria-label": n + " need you",
-                  text: n,
-                })
-              : null,
-          ),
-          end,
-        );
-      });
-      startingSessions().forEach(function (s) {
-        nav.insertBefore(
-          h(
-            "button",
-            {
-              class: "tab starting",
-              type: "button",
-              "aria-current": s.id === S.sid ? "true" : null,
-              onclick: function () {
-                openSession(s.id);
-              },
-            },
-            h("span", { text: displayedTitle(s) }),
-            startingOver(s.id)
-              ? null
-              : h("span", { class: "starting-mark", text: "starting" }),
-          ),
-          end,
-        );
+      list.concat(startingSessions()).forEach(function (s) {
+        nav.insertBefore(sessionTab(s), end);
       });
       if (ended)
         nav.insertBefore(
@@ -3156,11 +3229,28 @@
       your_turn: "",
     };
 
-    /* What the page shows of the state the server derived of the session, or null without one. */
-    function derivedShown(session) {
+    /* What the page shows of the state of `session`, from SessionState.shown(). Its `ending` fact
+       is only what the board or a request under way says: a failure that the page alone knows of
+       stands at the End session control and is forgotten with it. */
+    function sessionShown(session) {
+      var ended = isEnded(session);
+      var ending = session.ending && session.ending.state;
+      /* An end the board reports while the session is still listed as live is not over yet. */
+      var underWay = endStage(session) === "ending" || (ending === "ended" && !ended);
+      var deliveries = (S.itemsBy[session.id] || []).reduce(function (all, item) {
+        return all.concat(
+          ItemRules.answerDelivery(item, session),
+          ItemRules.requestDelivery(item, session),
+        );
+      }, []);
       return SessionState.shown(session, {
-        ended: isEnded(session),
+        ended: ended,
+        ending: underWay ? "ending" : ending === "failed" ? "failed" : null,
+        over: !!startingOver(session.id),
         needsYou: needsYou(session).length,
+        count: waitingCount(session),
+        deliveries: deliveries.filter(Boolean),
+        now: Date.now(),
       });
     }
 
