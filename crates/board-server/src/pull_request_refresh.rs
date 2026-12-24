@@ -108,7 +108,7 @@ async fn refresh(
             }
             Read::Commit(commit, reading) => {
                 failing.note(&Address::Commit(commit.clone()), reading.as_ref().err());
-                state.plan_answers.note_commit(&commit, reading.ok());
+                state.plan_answers.note_commit(&commit, reading);
             }
         }
     }

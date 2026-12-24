@@ -273,7 +273,12 @@ fn a_half_written_file_leaves_the_last_plan_with_a_problem_until_it_is_whole() {
 
     fs::write(initiative.phases_file(), text).expect("the whole phases");
     desk.summary_once("s", |summary| summary["problem"].is_null());
-    assert_eq!(desk.plan("s"), whole);
+    let mut mended = desk.plan("s");
+    // The file was written again, so only when it changed, and the stamp over that, may differ.
+    for told_anew in ["changed", "stamp"] {
+        mended[told_anew] = whole[told_anew].clone();
+    }
+    assert_eq!(mended, whole);
 }
 
 #[test]

@@ -143,7 +143,11 @@ mod any_phase {
 
     #[test]
     fn another_status_is_shown_as_written() {
-        assert_says(&json!([{"id": 1, "status": "on_hold_now"}]), "on hold now", "other");
+        assert_says(
+            &json!([{"id": 1, "status": "on_hold_now"}]),
+            "on hold now",
+            "other",
+        );
         assert_says(&json!([{"id": 1, "status": "dropped"}]), "dropped", "other");
         assert_says(&json!([{"id": 1}]), "no status", "other");
     }
@@ -154,9 +158,7 @@ mod completed_phase {
 
     #[test]
     fn tasks_that_are_left_contradict_it() {
-        let phase = |tasks| {
-            json!([{"id": 1, "status": "completed", "prUrl": PULL_REQUEST, "tasks": tasks}])
-        };
+        let phase = |tasks| json!([{"id": 1, "status": "completed", "prUrl": PULL_REQUEST, "tasks": tasks}]);
         assert_says(
             &phase(json!([
                 {"id": 12, "status": "completed"}, {"id": 13, "status": "pending"},
@@ -223,9 +225,7 @@ mod pending_phase {
 
     #[test]
     fn a_started_task_contradicts_it() {
-        let phase = |tasks| {
-            json!([{"id": 1, "status": "pending", "blockedBy": ["none such"], "tasks": tasks}])
-        };
+        let phase = |tasks| json!([{"id": 1, "status": "pending", "blockedBy": ["none such"], "tasks": tasks}]);
         assert_says(
             &phase(json!([
                 {"id": 1, "status": "completed"},
@@ -266,10 +266,18 @@ mod pending_phase {
         for (blockers, gate, text) in [
             (json!([4]), "none", "waiting for Phase 4"),
             (json!([3, 4, 5, 4]), "none", "waiting for Phase 4 and 5"),
-            (json!([4, 5, "x"]), "merged", "waiting for Phase 4, 5 and x to be merged"),
+            (
+                json!([4, 5, "x"]),
+                "merged",
+                "waiting for Phase 4, 5 and x to be merged",
+            ),
             (json!([5]), "deployed", "waiting for Phase 5 to be deployed"),
             (json!([6]), "none", "waiting for Phase 6 (dropped)"),
-            (json!([4, 7]), "none", "waiting for Phase 4 and 7 (reverted)"),
+            (
+                json!([4, 7]),
+                "none",
+                "waiting for Phase 4 and 7 (reverted)",
+            ),
         ] {
             assert_says(&blocked(&blockers, gate), text, "waiting");
         }
@@ -349,8 +357,14 @@ mod phase_in_progress {
         };
         for (blockers, text) in [
             (json!([3, 5, 6]), "in progress, but Phase 5 is not done"),
-            (json!([4, 5, 4]), "in progress, but Phases 4 and 5 are not done"),
-            (json!([4, 5, "x"]), "in progress, but Phases 4, 5 and x are not done"),
+            (
+                json!([4, 5, 4]),
+                "in progress, but Phases 4 and 5 are not done",
+            ),
+            (
+                json!([4, 5, "x"]),
+                "in progress, but Phases 4, 5 and x are not done",
+            ),
         ] {
             assert_says(&phases(blockers), text, "warn");
         }
@@ -403,15 +417,31 @@ mod phase_in_progress {
     fn a_review_that_is_decided_passed_dropped_or_none_does_not_wait() {
         let open = json!({"outcome": "issues_found", "decision": "pending"});
         for (kind, status, review) in [
-            ("verification", "completed", json!({"outcome": "issues_found", "decision": "approved"})),
-            ("verification", "completed", json!({"outcome": "issues_found", "decision": "ignored"})),
-            ("verification", "completed", json!({"outcome": "issues_found", "decision": "revised"})),
+            (
+                "verification",
+                "completed",
+                json!({"outcome": "issues_found", "decision": "approved"}),
+            ),
+            (
+                "verification",
+                "completed",
+                json!({"outcome": "issues_found", "decision": "ignored"}),
+            ),
+            (
+                "verification",
+                "completed",
+                json!({"outcome": "issues_found", "decision": "revised"}),
+            ),
             (
                 "verification",
                 "completed",
                 json!({"outcome": "issues_found", "decision": "Approved, but rename the field."}),
             ),
-            ("verification", "completed", json!({"outcome": "passed", "decision": "pending"})),
+            (
+                "verification",
+                "completed",
+                json!({"outcome": "passed", "decision": "pending"}),
+            ),
             ("verification", "completed", json!({"decision": "pending"})),
             ("verification", "completed", json!(null)),
             ("verification", "dropped", open.clone()),
@@ -485,7 +515,13 @@ mod phase_in_progress {
         let merged = pull_request(PullRequestState::Merged, Checks::Passing);
         let open = pull_request(PullRequestState::Open, Checks::Passing);
         let session = working();
-        assert_last(&phases(1), &session, &merged, "waits for you: Choose", "waiting");
+        assert_last(
+            &phases(1),
+            &session,
+            &merged,
+            "waits for you: Choose",
+            "waiting",
+        );
         assert_last(&phases(1), &session, &open, "next: Task 1 Later", "open");
         assert_last(&phases(2), &session, &merged, "next: Task 1 Later", "open");
     }
@@ -550,13 +586,25 @@ mod phase_in_progress {
         };
         let pushed = phase(json!({"commitUrl": COMMIT}));
         for (checks, text, mark) in CHECKS {
-            assert_last(&pushed, &with_item("9", "Choose"), &commit(checks), text, mark);
+            assert_last(
+                &pushed,
+                &with_item("9", "Choose"),
+                &commit(checks),
+                text,
+                mark,
+            );
         }
         let green = commit(Checks::Passing);
         assert_last(&pushed, &working(), &green, EVERY_TASK_DONE, "warn");
         let failing = pull_request(PullRequestState::Open, Checks::Failing);
         let with_pull_request = phase(json!({"prUrl": PULL_REQUEST}));
-        assert_last(&with_pull_request, &working(), &failing, EVERY_TASK_DONE, "warn");
+        assert_last(
+            &with_pull_request,
+            &working(),
+            &failing,
+            EVERY_TASK_DONE,
+            "warn",
+        );
     }
 
     #[test]
@@ -579,7 +627,11 @@ mod phase_in_progress {
             json!({"id": 2, "title": "Build it", "status": "in_progress"}),
             json!({"id": 3, "title": "Test it", "status": "in_progress"}),
         ];
-        assert_says(&in_progress(&json!(tasks)), "working: Build it and 1 more", "running");
+        assert_says(
+            &in_progress(&json!(tasks)),
+            "working: Build it and 1 more",
+            "running",
+        );
         tasks.push(json!({"id": 4, "status": "in_progress"}));
         assert_last(
             &in_progress(&json!(tasks)),
@@ -617,17 +669,40 @@ mod phase_in_progress {
 
     #[test]
     fn an_open_item_that_names_it_waits_for_the_user() {
-        let tasks = |status| in_progress(&json!([{"id": 1, "title": "Build it", "status": status}]));
+        let tasks =
+            |status| in_progress(&json!([{"id": 1, "title": "Build it", "status": status}]));
         let mut session = with_item("8", "Of another phase");
-        session.open_items.extend(with_item("9", "Choose").open_items);
-        session.open_items.extend(with_item("9", "Second").open_items);
+        session
+            .open_items
+            .extend(with_item("9", "Choose").open_items);
+        session
+            .open_items
+            .extend(with_item("9", "Second").open_items);
         let github = nothing_known();
         for status in ["pending", "completed"] {
-            assert_last(&tasks(status), &session, &github, "waits for you: Choose", "waiting");
+            assert_last(
+                &tasks(status),
+                &session,
+                &github,
+                "waits for you: Choose",
+                "waiting",
+            );
         }
-        assert_last(&tasks("in_progress"), &session, &github, "working: Build it", "running");
+        assert_last(
+            &tasks("in_progress"),
+            &session,
+            &github,
+            "working: Build it",
+            "running",
+        );
         let other = with_item("8", "Of another phase");
-        assert_last(&tasks("pending"), &other, &github, "next: Task 1 Build it", "open");
+        assert_last(
+            &tasks("pending"),
+            &other,
+            &github,
+            "next: Task 1 Build it",
+            "open",
+        );
     }
 
     #[test]
@@ -637,7 +712,13 @@ mod phase_in_progress {
         let cut = format!("{}…", "ż".repeat(299));
         for (title, shown) in [(whole.clone(), &whole), (format!("{whole}ż"), &cut)] {
             let text = format!("waits for you: {shown}");
-            assert_last(&phase, &with_item("9", &title), &nothing_known(), &text, "waiting");
+            assert_last(
+                &phase,
+                &with_item("9", &title),
+                &nothing_known(),
+                &text,
+                "waiting",
+            );
         }
     }
 
@@ -826,7 +907,8 @@ mod result {
         let phases = json!([{"id": 1, "status": "paused", "tasks": [
             {"id": 1, "status": "in_progress"},
         ]}]);
-        let stamp = |session: &SessionFacts| told(&phases, session, &nothing_known())["stamp"].clone();
+        let stamp =
+            |session: &SessionFacts| told(&phases, session, &nothing_known())["stamp"].clone();
         assert_ne!(stamp(&working()), stamp(&idle()));
     }
 }
@@ -850,7 +932,11 @@ mod github {
             {"id": 8, "status": "pending", "prUrl": "https://example.org/pull/8"},
         ]))
         .github_addresses();
-        let pull_requests: Vec<_> = addresses.pull_requests.iter().map(PullRequest::url).collect();
+        let pull_requests: Vec<_> = addresses
+            .pull_requests
+            .iter()
+            .map(PullRequest::url)
+            .collect();
         assert_eq!(
             pull_requests,
             [PULL_REQUEST, "https://github.com/made-up/walks/pull/7"]

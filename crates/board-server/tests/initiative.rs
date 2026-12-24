@@ -505,7 +505,10 @@ async fn a_new_answer_of_github_alone_changes_the_stamp() {
         });
     });
     let directory = desk.initiative("walk");
-    let commit = format!("https://github.com/example-owner/example-repo/commit/{:040}", 1);
+    let commit = format!(
+        "https://github.com/example-owner/example-repo/commit/{:040}",
+        1
+    );
     write_json(
         &directory.join("PHASES.json"),
         &json!({"phases": [

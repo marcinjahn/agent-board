@@ -108,6 +108,7 @@ mod tests {
     use board_core::initiative::{Problem, Reading};
     use jiff::Timestamp;
     use serde_json::json;
+    use tokio::sync::Notify;
 
     use super::*;
     use crate::handlers::{board, new_board};
@@ -115,16 +116,25 @@ mod tests {
     use crate::starting_fixture::Fixture;
 
     /// Files on a disk that does not answer until the sender is dropped.
-    struct HangingFiles(Mutex<Receiver<()>>);
+    struct HangingFiles {
+        held: Mutex<Receiver<()>>,
+        /// Notified when a call has arrived at the disk.
+        begun: Arc<Notify>,
+    }
 
     impl HangingFiles {
         fn new() -> (Sender<()>, Self) {
             let (release, held) = channel();
-            (release, Self(Mutex::new(held)))
+            let files = Self {
+                held: Mutex::new(held),
+                begun: Arc::default(),
+            };
+            (release, files)
         }
 
         fn hang(&self) {
-            let _ = self.0.lock().unwrap().recv();
+            self.begun.notify_one();
+            let _ = self.held.lock().unwrap().recv();
         }
     }
 
@@ -140,15 +150,16 @@ mod tests {
     }
 
     /// A state over hanging files, and a session `s` that names a directory on them.
-    fn over_hanging_files() -> (Fixture, Sender<()>) {
+    fn over_hanging_files() -> (Fixture, Sender<()>, Arc<Notify>) {
         let mut fixture = Fixture::new();
         let (release, files) = HangingFiles::new();
+        let begun = Arc::clone(&files.begun);
         Arc::get_mut(&mut fixture.app).unwrap().initiatives =
             InitiativeReadings::over(Arc::new(files), Duration::from_millis(50));
         let mut board = new_board();
         board.set_initiative_dir(Some("/work/plan"));
         fixture.app.lock().store().save("s", &board).unwrap();
-        (fixture, release)
+        (fixture, release, begun)
     }
 
     fn sid() -> Id {
@@ -157,7 +168,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_disk_that_hangs_holds_up_no_reply_and_not_the_board() {
-        let (fixture, _release) = over_hanging_files();
+        let (fixture, _release, _) = over_hanging_files();
         let begun = Instant::now();
 
         let shown = tokio::spawn(board::get(Arc::clone(&fixture.app)));
@@ -184,9 +195,9 @@ mod tests {
             (Some("/work/other"), StatusCode::SERVICE_UNAVAILABLE),
             (None, StatusCode::NOT_FOUND),
         ] {
-            let (fixture, release) = over_hanging_files();
+            let (fixture, release, look_began) = over_hanging_files();
             let asked = tokio::spawn(get(Arc::clone(&fixture.app), sid()));
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            look_began.notified().await;
 
             let mut board = new_board();
             board.set_initiative_dir(now_names);
@@ -200,9 +211,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_deleted_during_the_look_has_no_plan() {
-        let (fixture, release) = over_hanging_files();
+        let (fixture, release, look_began) = over_hanging_files();
         let asked = tokio::spawn(get(Arc::clone(&fixture.app), sid()));
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        look_began.notified().await;
 
         fixture.app.lock().delete("s").unwrap();
         drop(release);
@@ -213,7 +224,7 @@ mod tests {
 
     #[tokio::test]
     async fn naming_a_directory_on_a_disk_that_hangs_is_given_up() {
-        let (fixture, _release) = over_hanging_files();
+        let (fixture, _release, _) = over_hanging_files();
         let body = json!({"directory": "/work/other"});
 
         let refused = name(Arc::clone(&fixture.app), sid(), body.as_object().unwrap())

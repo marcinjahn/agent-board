@@ -72,7 +72,10 @@ fn the_example_as_planned_is_read_whole_and_has_not_started() {
     let told = told(fixture());
 
     let phase = &told["phases"][0];
-    assert_eq!(phase["says"], json!({"text": "not started", "mark": "open"}));
+    assert_eq!(
+        phase["says"],
+        json!({"text": "not started", "mark": "open"})
+    );
     let types: Vec<_> = phase["tasks"]
         .as_array()
         .expect("tasks")

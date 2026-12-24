@@ -12,7 +12,7 @@ use board_core::initiative::{
 };
 use board_core::pull_request::PullRequest;
 
-use crate::github::{Checks, PrState, PullRequestReading};
+use crate::github::{Checks, NotRead, PrState, PullRequestReading};
 
 /// How many addresses that only plans name are asked about in one round.
 const ASKED_PER_ROUND: usize = 30;
@@ -119,10 +119,11 @@ impl PlanAnswers {
 
     /// As [`note_pull_request`](Self::note_pull_request) for the checks of a commit, of which a
     /// reading may find none.
-    pub fn note_commit(&self, address: &CommitAddress, reading: Option<Option<Checks>>) {
+    pub fn note_commit(&self, address: &CommitAddress, reading: Result<Option<Checks>, NotRead>) {
         let mut kept = self.lock();
-        if kept.takes(&Address::Commit(address.clone()), reading.is_some()) {
-            kept.answers.set_commit(address, reading.map(told_checks));
+        if kept.takes(&Address::Commit(address.clone()), reading.is_ok()) {
+            kept.answers
+                .set_commit(address, reading.ok().map(told_checks));
         }
     }
 
@@ -176,17 +177,16 @@ impl Kept {
     /// request may go on after it was merged; one without any by then is taken to have none.
     fn is_final(&self, address: &Address) -> bool {
         match address {
-            Address::PullRequest(address) => self
-                .answers
-                .pull_request(address)
-                .is_some_and(|answer| {
+            Address::PullRequest(address) => {
+                self.answers.pull_request(address).is_some_and(|answer| {
                     answer.state != PullRequestState::Open
                         && (!self.checked.contains(address)
                             || matches!(
                                 answer.checks,
                                 initiative::Checks::Passing | initiative::Checks::NoneReported
                             ))
-                }),
+                })
+            }
             Address::Commit(address) => {
                 self.answers.commit(address) == Some(initiative::Checks::Passing)
             }
@@ -266,20 +266,11 @@ mod tests {
         let begin = || begin_round(&answers, vec![Address::Commit(address.clone())], &[]);
 
         for (reading, told) in [
-            (None, None),
-            (Some(None), Some(initiative::Checks::NoneReported)),
-            (
-                Some(Some(Checks::Running)),
-                Some(initiative::Checks::Running),
-            ),
-            (
-                Some(Some(Checks::Failing)),
-                Some(initiative::Checks::Failing),
-            ),
-            (
-                Some(Some(Checks::Passing)),
-                Some(initiative::Checks::Passing),
-            ),
+            (Err(NotRead::TimedOut), None),
+            (Ok(None), Some(initiative::Checks::NoneReported)),
+            (Ok(Some(Checks::Running)), Some(initiative::Checks::Running)),
+            (Ok(Some(Checks::Failing)), Some(initiative::Checks::Failing)),
+            (Ok(Some(Checks::Passing)), Some(initiative::Checks::Passing)),
         ] {
             assert_eq!(begin(), [Address::Commit(address.clone())], "{reading:?}");
             answers.note_commit(&address, reading);
@@ -360,13 +351,13 @@ mod tests {
             ],
             &[],
         );
-        answers.note_commit(&failed, Some(Some(Checks::Failing)));
-        answers.note_commit(&passed, Some(Some(Checks::Passing)));
+        answers.note_commit(&failed, Ok(Some(Checks::Failing)));
+        answers.note_commit(&passed, Ok(Some(Checks::Passing)));
         answers.note_pull_request(&open, Some(reading(PrState::Open)));
         answers.note_pull_request(&merged, Some(reading(PrState::Merged)));
 
         for address in [&failed, &passed] {
-            answers.note_commit(address, None);
+            answers.note_commit(address, Err(NotRead::TimedOut));
         }
         for address in [&open, &merged] {
             answers.note_pull_request(address, None);
@@ -390,12 +381,12 @@ mod tests {
         let address = commit(1);
         let needed = || vec![Address::Commit(address.clone())];
         begin_round(&answers, needed(), &[]);
-        answers.note_commit(&address, Some(Some(Checks::Passing)));
+        answers.note_commit(&address, Ok(Some(Checks::Passing)));
         assert_eq!(begin_round(&answers, needed(), &[]), []);
 
         assert_eq!(begin_round(&answers, Vec::new(), &[]), []);
         assert_eq!(known_commit(&answers, &address), None);
-        answers.note_commit(&address, Some(Some(Checks::Passing)));
+        answers.note_commit(&address, Ok(Some(Checks::Passing)));
         assert_eq!(known_commit(&answers, &address), None);
 
         assert_eq!(begin_round(&answers, needed(), &[]), needed());
@@ -413,7 +404,10 @@ mod tests {
         );
 
         answers.note_pull_request(&address, Some(reading(PrState::Open)));
-        assert_eq!(known_state(&answers, &address), Some(PullRequestState::Open));
+        assert_eq!(
+            known_state(&answers, &address),
+            Some(PullRequestState::Open)
+        );
     }
 
     #[test]
@@ -429,11 +423,11 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(begin_round(&answers, needed(), &[]), as_asked(unreadable));
             for address in unreadable {
-                answers.note_commit(address, None);
+                answers.note_commit(address, Err(NotRead::TimedOut));
             }
             assert_eq!(begin_round(&answers, needed(), &[]), as_asked(others));
             for address in others {
-                answers.note_commit(address, Some(Some(Checks::Running)));
+                answers.note_commit(address, Ok(Some(Checks::Running)));
             }
         }
     }

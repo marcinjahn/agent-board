@@ -284,7 +284,10 @@ impl Desk {
         )
         .expect("the phases");
         let path = format!("/api/sessions/{sid}/initiative");
-        let reply = self.board.post(&path, &json!({"directory": directory})).await;
+        let reply = self
+            .board
+            .post(&path, &json!({"directory": directory}))
+            .await;
         assert_eq!(reply.status, StatusCode::OK);
     }
 
@@ -730,8 +733,11 @@ async fn failed_checks_are_asked_about_until_a_new_run_has_passed() {
 #[tokio::test]
 async fn one_reading_serves_an_item_and_a_plan() {
     let desk = Desk::with_items(SHORT_PAUSE, &json!({"pr": pull_request(42)}));
-    desk.name_plan("s", &json!([phase_of_pull_request(42), phase_of_commit(501)]))
-        .await;
+    desk.name_plan(
+        "s",
+        &json!([phase_of_pull_request(42), phase_of_commit(501)]),
+    )
+    .await;
     desk.gh.answers(42, &json!({"state": "MERGED"}));
     desk.gh.answers(501, &commit_with_checks("PENDING"));
     let _server = desk.start();
@@ -814,8 +820,11 @@ async fn the_plan_of_a_session_that_is_not_live_is_not_read_for() {
     let desk = Desk::with_items(SHORT_PAUSE, &json!({}));
     desk.name_plan("s", &json!([phase_of_commit(501)])).await;
     desk.board.write_board("ended", &hooked(&json!({})));
-    desk.name_plan("ended", &json!([phase_of_commit(502), phase_of_pull_request(2)]))
-        .await;
+    desk.name_plan(
+        "ended",
+        &json!([phase_of_commit(502), phase_of_pull_request(2)]),
+    )
+    .await;
     desk.gh.answers(501, &commit_with_checks("PENDING"));
     let _server = desk.start();
 

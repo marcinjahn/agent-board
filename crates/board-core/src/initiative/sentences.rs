@@ -501,14 +501,15 @@ impl Case<'_, '_> {
     }
 
     fn waits_for_user_task(&self) -> Option<Says> {
-        let task = self.tasks.iter().find(|task| self.is_ready_for_user(task))?;
+        let task = self
+            .tasks
+            .iter()
+            .find(|task| self.is_ready_for_user(task))?;
         Some(waits_for_you(&name_of(task)))
     }
 
     fn waits_for_ci(&self) -> Option<Says> {
-        let delivers = self
-            .in_progress()
-            .any(|task| is_of_type(task, DELIVERY));
+        let delivers = self.in_progress().any(|task| is_of_type(task, DELIVERY));
         let delivered =
             self.phase.fields.commit_url.is_some() && self.tasks_left().next().is_none();
         (delivers || delivered)
@@ -661,7 +662,11 @@ fn listed<T: AsRef<str>>(ids: &[T]) -> String {
     let mut text = String::new();
     for (index, id) in ids.iter().enumerate() {
         if index > 0 {
-            text.push_str(if index + 1 == ids.len() { " and " } else { ", " });
+            text.push_str(if index + 1 == ids.len() {
+                " and "
+            } else {
+                ", "
+            });
         }
         text.push_str(id.as_ref());
     }

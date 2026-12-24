@@ -378,7 +378,11 @@ mod reduction {
             let fixture = Fixture::with_phases(&json!([{"id": 1, "commitUrl": address}]));
             let plan = plan(&fixture.read());
             assert_eq!(plan["phases"][0]["commitUrl"], Value::Null, "{address}");
-            assert_eq!(plan["leftOut"], json!({"entries": 0, "fields": 1}), "{address}");
+            assert_eq!(
+                plan["leftOut"],
+                json!({"entries": 0, "fields": 1}),
+                "{address}"
+            );
         }
     }
 

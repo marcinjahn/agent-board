@@ -20,7 +20,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use self::open::{Directory, Identity, OpenFile};
-use self::plan::{Phases, PlannedPhase, ShownProblem, Tasks, TasksFile};
+use self::plan::{PlannedPhase, ReducedPhases, ShownProblem, Tasks, TasksFile};
 use crate::time::format_seconds;
 
 pub use self::plan::{Plan, Summary};
@@ -145,7 +145,7 @@ pub fn check(directory: &str) -> Result<String, Problem> {
 #[derive(Debug)]
 pub struct Reading {
     directory: PathBuf,
-    phases: Option<Good<Phases>>,
+    phases: Option<Good<ReducedPhases>>,
     /// The tasks of each phase, in the order of `phases`.
     tasks: Vec<PhaseTasks>,
     problem: Option<Failure>,
@@ -233,7 +233,10 @@ impl Reading {
         // towards the total, so that a single file cannot be multiplied beyond it.
         let mut before: HashMap<Option<String>, VecDeque<PhaseTasks>> = HashMap::new();
         for tasks in self.tasks.drain(..) {
-            before.entry(tasks.dir.clone()).or_default().push_back(tasks);
+            before
+                .entry(tasks.dir.clone())
+                .or_default()
+                .push_back(tasks);
         }
         let mut bytes_left = MAX_BYTES_OF_ALL_TASKS;
         let phases = self.phases.iter().flat_map(|good| &good.content.phases);
@@ -304,7 +307,7 @@ impl Reading {
 
 fn look_at_phases(
     directory: &Directory,
-    good: &mut Option<Good<Phases>>,
+    good: &mut Option<Good<ReducedPhases>>,
     now: Timestamp,
 ) -> Result<(), Problem> {
     let file = directory

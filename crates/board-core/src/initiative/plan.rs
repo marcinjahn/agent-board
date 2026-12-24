@@ -37,7 +37,7 @@ pub(super) struct LeftOut {
 
 /// The reduced `PHASES.json`.
 #[derive(Debug, Default)]
-pub(super) struct Phases {
+pub(super) struct ReducedPhases {
     pub initiative: Option<String>,
     pub phases: Vec<Phase>,
     pub left_out: Option<LeftOut>,
@@ -252,9 +252,9 @@ fn total<'a>(statuses: impl Iterator<Item = Option<&'a str>>) -> usize {
 }
 
 /// Reduces the content of a `PHASES.json`.
-pub(super) fn phases(document: &Value) -> Result<Phases, Problem> {
+pub(super) fn phases(document: &Value) -> Result<ReducedPhases, Problem> {
     let (phases, left_out) = reduce_entries(document, PlanningFile::Phases, phase)?;
-    Ok(Phases {
+    Ok(ReducedPhases {
         initiative: document
             .get("initiative")
             .and_then(Value::as_str)
@@ -334,7 +334,11 @@ impl<'a> Entry<'a> {
     fn blocked_by(&mut self, file: PlanningFile) -> Vec<String> {
         let values = self.take("blockedBy", Value::as_array);
         let mut ids = Vec::new();
-        for value in values.into_iter().flatten().filter(|value| !value.is_null()) {
+        for value in values
+            .into_iter()
+            .flatten()
+            .filter(|value| !value.is_null())
+        {
             match id(value) {
                 Some(id) if ids.len() < file.max_entries() => ids.push(id),
                 Some(_) => {}
