@@ -681,6 +681,13 @@ An item can name the phase it is about, with `"phase"` in its JSON or with
 `session-board item <ID> --phase <ID of the phase>`. While such a `decision` or `action` is open and
 you have not answered it, the phase can say `waits for you: ` and the item's title.
 
+It can also name a task of that phase, with `"task"` in its JSON or with
+`session-board item <ID> --phase <ID of the phase> --task <ID of the task>`. Once you have ticked or
+answered such an item for a task of type `user` in a phase in progress, the phase and the task say
+that you did or answered it and that this is not recorded yet, such as `you did Task 13, but the
+session has not recorded it`. Recording it is up to the session: the board never writes the planning
+files.
+
 Three limits:
 
 - A step of yours that has an older task type reads `next: Task 7` and its title, not `waits for

@@ -89,27 +89,28 @@ fields as the splitter.
 The first line that applies wins. The mark is one of `done`, `running`, `waiting`, `open`, `warn` and
 `other`.
 
-| #   | When                                                                                                                 | Text                                                                                                                                                           | Mark                             |
-| --- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| 1   | its `TASKS.json` cannot be read                                                                                      | the problem's text and since when; if an earlier reading is shown, also its time                                                                               | `warn`                           |
-| 2   | `completed`, a task neither `completed` nor `dropped`                                                                | "marked done, but Task 13 is not", "marked done, but Tasks 13 and 14 are not"                                                                                  | `warn`                           |
-| 3   | `completed`, GitHub says its pull request is open or closed unmerged                                                 | "done, pull request not merged", "done, pull request closed"                                                                                                   | `done`                           |
-| 4   | `completed`, its pull request's state could not be read                                                              | "done, state of the pull request not known"                                                                                                                    | `done`                           |
-| 5   | `completed`                                                                                                          | "done"                                                                                                                                                         | `done`                           |
-| 6   | `pending`, a task in progress or done                                                                                | "marked not started, but Task 2 is in progress", "marked not started, but Task 1 is done": the first in progress, else the first done                          | `warn`                           |
-| 7   | `pending`, a blocker not `completed`, or the gate is `merged` and GitHub says a blocker's pull request is not merged | "waiting for Phase 4 and 5", with " to be merged" or " to be deployed" by the gate; a dropped or reverted blocker is named so: "waiting for Phase 5 (dropped)" | `waiting`                        |
-| 8   | `pending`                                                                                                            | "not started"                                                                                                                                                  | `open`                           |
-| 9   | `in_progress`, a blocker not finished                                                                                | "in progress, but Phase 5 is not done", "in progress, but Phases 4 and 5 are not done": every unfinished blocker is named                                      | `warn`                           |
-| 10  | `in_progress`, no task list                                                                                          | "in progress, not split into tasks yet"                                                                                                                        | `running`                        |
-| 11  | a review with findings and no decision                                                                               | "waits for you: the decision on the review"                                                                                                                    | `waiting`                        |
-| 12  | a `user` task that is ready                                                                                          | "waits for you: " and the task's title                                                                                                                         | `waiting`                        |
-| 13  | a `delivery` task in progress, or all tasks done with a `commitUrl`; the checks are not green                        | "waits for CI: running", "CI failed", "no checks reported yet", "waits for CI: state not known"                                                                | `waiting`; "CI failed" is `warn` |
-| 14  | a task in progress                                                                                                   | "working: " and the task's title, then ", its session has ended" or ", its session is idle"                                                                    | `running`                        |
-| 15  | an open item of the session names the phase                                                                          | "waits for you: " and the item's title                                                                                                                         | `waiting`                        |
-| 16  | tasks left, none in progress                                                                                         | "next: Task 7 " and its title: the first that is ready, else the first left                                                                                    | `open`                           |
-| 17  | all tasks done, none of the above                                                                                    | "every task is done; the plan does not say what the phase waits for"                                                                                           | `warn`                           |
+| #  | When                                                                                                                 | Text                                                                                                                                                                                                                  | Mark                             |
+| -- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| 1  | its `TASKS.json` cannot be read                                                                                      | the problem's text and since when; if an earlier reading is shown, also its time                                                                                                                                      | `warn`                           |
+| 2  | `completed`, a task neither `completed` nor `dropped`                                                                | "marked done, but Task 13 is not", "marked done, but Tasks 13 and 14 are not"                                                                                                                                         | `warn`                           |
+| 3  | `completed`, GitHub says its pull request is open or closed unmerged                                                 | "done, pull request not merged", "done, pull request closed"                                                                                                                                                          | `done`                           |
+| 4  | `completed`, its pull request's state could not be read                                                              | "done, state of the pull request not known"                                                                                                                                                                           | `done`                           |
+| 5  | `completed`                                                                                                          | "done"                                                                                                                                                                                                                | `done`                           |
+| 6  | `pending`, a task in progress or done                                                                                | "marked not started, but Task 2 is in progress", "marked not started, but Task 1 is done": the first in progress, else the first done                                                                                 | `warn`                           |
+| 7  | `pending`, a blocker not `completed`, or the gate is `merged` and GitHub says a blocker's pull request is not merged | "waiting for Phase 4 and 5", with " to be merged" or " to be deployed" by the gate; a dropped or reverted blocker is named so: "waiting for Phase 5 (dropped)"                                                        | `waiting`                        |
+| 8  | `pending`                                                                                                            | "not started"                                                                                                                                                                                                         | `open`                           |
+| 9  | `in_progress`, a blocker not finished                                                                                | "in progress, but Phase 5 is not done", "in progress, but Phases 4 and 5 are not done": every unfinished blocker is named                                                                                             | `warn`                           |
+| 10 | `in_progress`, no task list                                                                                          | "in progress, not split into tasks yet"                                                                                                                                                                               | `running`                        |
+| 11 | `in_progress`, an unrecorded step (see the note on line 11)                                                          | "you did Task 13, but the session has not recorded it", for a `decision` "you answered Task 14, but the session has not recorded it"; with several, "you did Task 13 and 1 more, but the session has not recorded it" | `waiting`; `warn` once closed    |
+| 12 | a review with findings and no decision                                                                               | "waits for you: the decision on the review"                                                                                                                                                                           | `waiting`                        |
+| 13 | a `user` task that is ready                                                                                          | "waits for you: " and the task's title                                                                                                                                                                                | `waiting`                        |
+| 14 | a `delivery` task in progress, or all tasks done with a `commitUrl`; the checks are not green                        | "waits for CI: running", "CI failed", "no checks reported yet", "waits for CI: state not known"                                                                                                                       | `waiting`; "CI failed" is `warn` |
+| 15 | a task in progress                                                                                                   | "working: " and the task's title, then ", its session has ended" or ", its session is idle"                                                                                                                           | `running`                        |
+| 16 | an open item of the session names the phase                                                                          | "waits for you: " and the item's title                                                                                                                                                                                | `waiting`                        |
+| 17 | tasks left, none in progress                                                                                         | "next: Task 7 " and its title: the first that is ready, else the first left                                                                                                                                           | `open`                           |
+| 18 | all tasks done, none of the above                                                                                    | "every task is done; the plan does not say what the phase waits for"                                                                                                                                                  | `warn`                           |
 
-- Lines 3, 4 and 13: what has not been read or cannot be read is not known, and so is a `prUrl`
+- Lines 3, 4 and 14: what has not been read or cannot be read is not known, and so is a `prUrl`
   that is not a GitHub pull request address.
 - Lines 7 and 8 end with ", not split into tasks yet" when the phase has no task list. An empty list
   counts as none.
@@ -121,31 +122,49 @@ The first line that applies wins. The mark is one of `done`, `running`, `waiting
   not satisfied.
 - Line 9: a blocker is finished when it is `completed`, `dropped` or `reverted`. One that no entry has
   is not finished. The gate plays no part.
-- Line 11 is a `verification`, not dropped, whose review has an `outcome` other than `passed` and
+- Line 11: an item can name, with `task`, the id of a task of the phase it names with `phase`. A step
+  is unrecorded when its `user` task is neither `completed` nor `dropped` (`reverted` counts as
+  `dropped`), an item of the phase which the user handed back (ticked or answered) names it, and no
+  open item of the phase which the user has not handed back does: the open question wins, by the lines
+  that say "waits for you". The task need not be ready.
+  - An item counts as handed back when its kind is `action` or `decision`, it names both `phase` and
+    `task`, the user handed it back and its `status` is not `dropped`.
+  - Left out are an action an agent marked done (`user.by` is `agent`), an item of which it cannot be
+    told whether it was handed back, one whose `task` is the id of no task of the phase, and one of a
+    phase without a task list.
+  - With several such tasks, the first in the order of the task list gives the verb, followed by
+    " and 1 more" with the number of the others.
+  - The mark is `waiting` while the item is open and `warn` once it is closed (`status` `done`); with
+    several tasks it is `warn` if any of their items is closed. Where several handed-back items name
+    one task, the first in the board's order gives the verb, and the mark is `warn` if any of them is
+    closed.
+- Line 12 is a `verification`, not dropped, whose review has an `outcome` other than `passed` and
   whose `decision` is absent or `pending`.
-- Line 13 asks for the checks of `commitUrl`, without one for those of `prUrl`. Without either it does
+- Line 14 asks for the checks of `commitUrl`, without one for those of `prUrl`. Without either it does
   not apply. Green checks say nothing, and the next lines are tried.
-- Line 14: several tasks in progress give the first and " and 2 more". The session is the one that
+- Line 15: several tasks in progress give the first and " and 2 more". The session is the one that
   named the initiative. It has ended when it is not live, and is idle when its state is `your_turn`.
   Any other state, or none, adds nothing.
-- Line 15 is an item of kind `action` or `decision` that is open and not handed back yet, and whose
+- Line 16 is an item of kind `action` or `decision` that is open and not handed back yet, and whose
   `phase` is the phase's id. Its title, or without one its id, is cut at 300 characters.
 
 ## What a task's row says
 
 The task's title is on its row already, so the text does not repeat it. Again the first line that
-applies wins.
+applies wins. The row of an unrecorded step has the mark of its own item, by the rule of the note on
+line 11. A task blocked by that step keeps "waiting for Task 13".
 
-| When                                         | Text                                                                     |
-| -------------------------------------------- | ------------------------------------------------------------------------ |
-| `completed`                                  | "done"                                                                   |
-| its own review has findings and no decision  | "waits for you: the decision on the review"                              |
-| a ready `user` task of a phase `in_progress` | "waits for you"                                                          |
-| a `delivery` task in progress                | the text of line 13, else "in progress"                                  |
-| any other task in progress                   | "in progress", with the words of line 14 about the session               |
-| `pending` with unsatisfied blockers          | "waiting for Task 3 and 4"; a dropped blocker is satisfied and not named |
-| `pending`                                    | "not started"                                                            |
-| anything else                                | the status as written                                                    |
+| When                                         | Text                                                                          |
+| -------------------------------------------- | ----------------------------------------------------------------------------- |
+| `completed`                                  | "done"                                                                        |
+| an unrecorded step of a phase `in_progress`  | "done by you, not recorded", for a `decision` "answered by you, not recorded" |
+| its own review has findings and no decision  | "waits for you: the decision on the review"                                   |
+| a ready `user` task of a phase `in_progress` | "waits for you"                                                               |
+| a `delivery` task in progress                | the text of line 14, else "in progress"                                       |
+| any other task in progress                   | "in progress", with the words of line 15 about the session                    |
+| `pending` with unsatisfied blockers          | "waiting for Task 3 and 4"; a dropped blocker is satisfied and not named      |
+| `pending`                                    | "not started"                                                                 |
+| anything else                                | the status as written                                                         |
 
 ## When the checks are asked for again
 
@@ -169,8 +188,12 @@ first. An address that a `pr` item of the session already has is not asked for t
 ## Limits
 
 - A step of the user that has an older task type reads "next: Task 7" and its title, not "waits for
-  you". An open item that names the phase does say it, since line 15 comes before line 16. Once such
-  a task is in progress, the row says "working" by line 14.
+  you". An open item that names the phase does say it, since line 16 comes before line 17. Once such
+  a task is in progress, the row says "working" by line 15.
+- The board can tell that the user did a step and the session has not recorded it only for a `user`
+  task, in a phase `in_progress`, that an item still on the board names. A step of the user's with an
+  older task type and a phase still `pending` are not covered; such a phase goes on reading "not
+  started".
 - With the gate `deployed` the board cannot know whether the deployment happened. Once the blockers
   are `completed`, the row says "not started".
 - A review whose findings are all required can briefly read "waits for you: the decision on the
