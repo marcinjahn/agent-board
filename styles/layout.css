@@ -34,7 +34,7 @@
   .wrap > :not(.tabs) {
     box-sizing: border-box;
     width: 100%;
-    max-width: var(--reading-width);
+    max-width: var(--measure);
     margin-inline: auto;
   }
 
@@ -140,7 +140,7 @@
     max-height: calc(100dvh - var(--form-top) - 12px);
     overflow-y: auto;
     overscroll-behavior: contain;
-    box-shadow: 0 6px 20px rgb(0 0 0 / 25%);
+    border-color: var(--edge);
   }
 
   .control-input {

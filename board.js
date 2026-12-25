@@ -40,8 +40,26 @@
   var TERMINAL_MIN_ROWS = 5;
   var CONTROL_BOTTOM_GAP = 8;
   var START_FORM_GAP = 8;
-  var TERMINAL_FONT_SIZE = 13;
   var TERMINAL_TAP_SLOP = 10;
+  /* The names of xterm.js's theme; the token of `brightRed` is --term-bright-red. */
+  var TERMINAL_COLOURS = [
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "brightBlack",
+    "brightRed",
+    "brightGreen",
+    "brightYellow",
+    "brightBlue",
+    "brightMagenta",
+    "brightCyan",
+    "brightWhite",
+  ];
   var KEYS = [
     { label: "Esc", name: "Escape", key: "Escape", code: "Escape", keyCode: 27 },
     { label: "Tab", name: "Tab", key: "Tab", code: "Tab", keyCode: 9 },
@@ -1793,9 +1811,11 @@
       column: parseFloat(cssValue("--side-column")),
       gap: parseFloat(cssValue("--half-gap")),
       frameBorders: parseFloat(frame.borderLeftWidth) + parseFloat(frame.borderRightWidth),
-      cellWidth: cellWidth(TERMINAL_FONT_SIZE, cssValue("--terminal-font")),
+      cellWidth: cellWidth(terminalFontSize(), cssValue("--terminal-font")),
       scrollbar: scrollbarWidth(),
     };
+    /* The size differs between the window sizes, and the line height follows the zoom. */
+    if (S.terminal) sizeTerminalFont(S.terminal.term);
     S.needed = PageLayout.sideBySideWidth(S.measures);
     var wide = PageLayout.wide({
       windowWidth: window.innerWidth,
@@ -2276,7 +2296,7 @@
         vtExtensions: { kittyKeyboard: true },
         scrollback: 5000,
         fontFamily: cssValue("--terminal-font"),
-        fontSize: TERMINAL_FONT_SIZE,
+        theme: terminalTheme(),
         cursorBlink: false,
       }),
       scaled: scaled,
@@ -2295,6 +2315,7 @@
       pasteKey: null, // the ImageAttach.PasteKey of such a session
       pastingPath: false, // the line's own paste is on its way through the emulator
     };
+    sizeTerminalFont(t.term);
     t.term.open(scaled);
     /* The chord that leaves the terminal reaches xterm.js for every event type of the key; none of
        them may send anything to the program. */
@@ -2415,6 +2436,50 @@
 
   function cssValue(name) {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function terminalFontSize() {
+    return parseFloat(cssValue("--term-size"));
+  }
+
+  /* xterm.js takes the line height as a multiple of the font's height, which it rounds up to
+     whole device pixels, and rounds the product down to them. */
+  function terminalLineHeight(fontSize, fontFamily) {
+    characters.font = fontSize + "px " + fontFamily;
+    var metrics = characters.measureText("W");
+    var font = Math.ceil(
+      (metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent) * devicePixelRatio,
+    );
+    var line = Math.round(parseFloat(cssValue("--term-leading")) * devicePixelRatio);
+    /* The half pixel keeps the rounding down from losing a whole one; 1 is the least allowed. */
+    return font ? Math.max(1, (line + 0.5) / font) : 1;
+  }
+
+  function sizeTerminalFont(term) {
+    var size = terminalFontSize();
+    term.options.fontSize = size;
+    term.options.lineHeight = terminalLineHeight(size, term.options.fontFamily);
+  }
+
+  function terminalTheme() {
+    var theme = {
+      background: cssValue("--term-bg"),
+      foreground: cssValue("--term-fg"),
+      cursor: cssValue("--term-fg"),
+      cursorAccent: cssValue("--term-bg"),
+      selectionBackground: cssValue("--term-selection"),
+    };
+    TERMINAL_COLOURS.forEach(function (name) {
+      var token = name.replace(/[A-Z]/, function (letter) {
+        return "-" + letter.toLowerCase();
+      });
+      theme[name] = cssValue("--term-" + token);
+    });
+    return theme;
+  }
+
+  function paintTerminal() {
+    if (S.terminal) S.terminal.term.options.theme = terminalTheme();
   }
 
   function connectTerminal(t) {
@@ -6217,6 +6282,10 @@
   }
   window.addEventListener("resize", updateLayout);
   finePointer.addEventListener("change", updateLayout);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintTerminal);
+  new MutationObserver(paintTerminal).observe(document.documentElement, {
+    attributeFilter: ["data-theme"],
+  });
   if (document.fonts) {
     document.fonts.ready.then(updateLayout);
     document.fonts.addEventListener("loadingdone", updateLayout);

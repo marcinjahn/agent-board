@@ -10,9 +10,9 @@
     min-height: 36px;
     padding: 6px 12px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius);
     background: transparent;
-    color: var(--muted);
+    color: var(--ink-2);
     cursor: pointer;
   }
 
@@ -20,8 +20,8 @@
     grid-column: 1;
     display: flex;
     align-items: center;
-    gap: var(--mark-gap);
-    margin-inline-end: var(--mark-gap);
+    gap: var(--space-2);
+    margin-inline-end: var(--space-2);
   }
 
   .tab-title {
@@ -35,11 +35,11 @@
   .tab .trouble,
   .starting-mark {
     grid-column: 3;
-    margin-inline-start: var(--mark-gap);
+    margin-inline-start: var(--space-2);
   }
 
   .tab[aria-current="true"] {
-    background: var(--surface);
+    background: var(--bg);
     color: var(--ink);
     border-color: var(--ink);
     font-weight: 500;
@@ -50,7 +50,7 @@
   }
 
   .starting-mark {
-    font-size: 12px;
+    font-size: var(--text-micro);
     font-style: italic;
   }
 
@@ -58,7 +58,7 @@
     flex: none;
     display: flex;
     border-color: transparent;
-    font-size: 13px;
+    font-size: var(--text-small);
   }
 
   /* The new session button sits at the strip's right edge, also when the tabs leave room. It stays
@@ -81,12 +81,12 @@
     display: inline-block;
     flex: none;
     box-sizing: border-box;
-    width: var(--mark-size);
-    height: var(--mark-size);
+    width: var(--space-3);
+    height: var(--space-3);
   }
 
   .mark {
-    color: var(--muted);
+    color: var(--ink-2);
   }
 
   .mark.accent {
@@ -94,22 +94,22 @@
   }
 
   .mark.ok {
-    color: var(--ok);
+    color: var(--mark-good);
   }
 
   .mark.warn,
   .trouble.warn {
-    color: var(--warn);
+    color: var(--mark-warn);
   }
 
   .trouble.bad {
-    color: var(--bad);
+    color: var(--mark-bad);
   }
 
   .mark-disc,
   .mark-ring,
   .mark-half {
-    border-radius: 50%;
+    border-radius: var(--radius-round);
   }
 
   .mark-disc,
@@ -158,10 +158,10 @@
     flex: none;
     min-width: 22px;
     padding: 0 6px;
-    border-radius: 11px;
-    background: var(--warn-soft);
-    color: var(--warn);
-    font-size: 12px;
+    border-radius: var(--radius-round);
+    background: var(--bg-needs);
+    color: var(--mark-warn);
+    font-size: var(--text-micro);
     font-weight: 600;
     text-align: center;
     font-variant-numeric: tabular-nums;
@@ -170,7 +170,7 @@
   /* A count that is the state mark is wider by a mark and its gap, so that a tab keeps its width
      when the mark and count turn into it. */
   .count-mark {
-    padding-inline: calc(6px + (var(--mark-size) + var(--mark-gap)) / 2);
+    padding-inline: calc(6px + (var(--space-3) + var(--space-2)) / 2);
   }
 
   /* Session summary */
@@ -196,11 +196,16 @@
     padding-top: 0;
   }
 
+  .head h1 {
+    font-size: var(--text-title);
+    line-height: var(--leading-title);
+    text-wrap: balance;
+  }
+
   .head.line h1 {
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
-    font-size: 18px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -211,8 +216,8 @@
 
   .goal {
     margin: 0;
-    color: var(--muted);
-    font-size: 16px;
+    color: var(--ink-2);
+    font-size: var(--text-body);
     max-width: 65ch;
   }
 
@@ -232,49 +237,49 @@
 
   .ago,
   .since {
-    color: var(--muted);
-    font-size: 13px;
+    color: var(--ink-2);
+    font-size: var(--text-small);
     white-space: nowrap;
   }
 
   .ago.stale {
-    color: var(--warn);
+    color: var(--mark-warn);
   }
 
   .chip {
     display: inline-block;
     padding: 2px 9px;
-    border-radius: 5px;
-    font-size: 13px;
+    border-radius: var(--radius);
+    font-size: var(--text-small);
     font-weight: 500;
     white-space: nowrap;
-    background: var(--neutral-soft);
-    color: var(--muted);
+    background: var(--bg-head);
+    color: var(--ink-2);
   }
 
   .chip.accent {
-    background: var(--accent-soft);
+    background: var(--bg-selected);
     color: var(--accent);
   }
 
   .chip.ok {
-    background: var(--ok-soft);
-    color: var(--ok);
+    background: var(--bg-head);
+    color: var(--mark-good);
   }
 
   .chip.warn {
-    background: var(--warn-soft);
-    color: var(--warn);
+    background: var(--bg-needs);
+    color: var(--mark-warn);
   }
 
   .chip.bad {
-    background: var(--bad-soft);
-    color: var(--bad);
+    background: var(--bg-head);
+    color: var(--mark-bad);
   }
 
   .chip.merged {
-    background: var(--merged-soft);
-    color: var(--merged);
+    background: var(--bg-head);
+    color: var(--mark-turn);
   }
 
   /* Decisions / Control switch */
@@ -289,11 +294,11 @@
     align-items: center;
     gap: 8px;
     background: transparent;
-    color: var(--muted);
+    color: var(--ink-2);
   }
 
   .btn.view[aria-pressed="true"] {
-    background: var(--surface);
+    background: var(--bg);
     color: var(--ink);
     border-color: var(--ink);
   }
@@ -322,14 +327,10 @@
     box-sizing: border-box;
     height: var(--control);
     padding: 0 40px 0 12px;
-    font-size: 16px;
-    background: var(--surface);
+    font-size: var(--text-field);
+    background: var(--bg);
     border: 1px solid var(--line);
-    border-radius: 8px;
-  }
-
-  .search input::placeholder {
-    color: var(--muted);
+    border-radius: var(--radius);
   }
 
   .search kbd {
@@ -351,7 +352,7 @@
 
   .empty {
     margin: 0;
-    color: var(--muted);
+    color: var(--ink-2);
   }
 
   .list {
@@ -370,16 +371,14 @@
   }
 
   .list > li:focus-visible {
-    outline: 2px solid var(--accent);
     outline-offset: -1px;
-    border-radius: 10px;
   }
 
   .ord {
-    font-family: var(--mono);
-    font-size: 13px;
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
     line-height: 24px;
-    color: var(--muted);
+    color: var(--ink-2);
     text-align: right;
   }
 
@@ -390,9 +389,9 @@
 
   .queue > li {
     padding: 16px 18px;
-    background: var(--surface);
+    background: var(--bg);
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius);
   }
 
   .body {
@@ -403,7 +402,7 @@
   }
 
   .title {
-    font-size: 16px;
+    font-size: var(--text-body);
     font-weight: 600;
     line-height: 1.5;
     overflow-wrap: anywhere;
@@ -426,13 +425,13 @@
 
   .handed .title {
     text-decoration: line-through;
-    color: var(--muted);
+    color: var(--ink-2);
   }
 
   .why {
     margin: 0;
     max-width: 68ch;
-    color: var(--muted);
+    color: var(--ink-2);
     overflow-wrap: anywhere;
     white-space: pre-wrap;
   }
@@ -450,16 +449,16 @@
   }
 
   .hint {
-    font-size: 13px;
-    color: var(--muted);
+    font-size: var(--text-small);
+    color: var(--ink-2);
   }
 
   .hint.warn {
-    color: var(--warn);
+    color: var(--mark-warn);
   }
 
   .hint.bad {
-    color: var(--bad);
+    color: var(--mark-bad);
   }
 
   .options {
@@ -478,7 +477,7 @@
     text-align: left;
     background: transparent;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius);
     cursor: pointer;
   }
 
@@ -491,14 +490,14 @@
   }
 
   .opt .det {
-    color: var(--muted);
-    font-size: 14px;
+    color: var(--ink-2);
+    font-size: var(--text-small);
     white-space: pre-wrap;
   }
 
   .opt .rec {
-    color: var(--ok);
-    font-size: 13px;
+    color: var(--mark-good);
+    font-size: var(--text-small);
     font-weight: 500;
   }
 
@@ -520,10 +519,10 @@
     height: var(--control);
     box-sizing: border-box;
     padding: 0 12px;
-    font-size: 16px;
+    font-size: var(--text-field);
     background: var(--bg);
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius);
   }
 
   .btn {
@@ -531,8 +530,8 @@
     min-height: var(--control);
     padding: 0 14px;
     border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--surface);
+    border-radius: var(--radius);
+    background: var(--bg);
     font-weight: 500;
     cursor: pointer;
   }
@@ -544,9 +543,9 @@
   .btn.quiet {
     min-height: 32px;
     padding: 0 10px;
-    font-size: 13px;
+    font-size: var(--text-small);
     font-weight: 400;
-    color: var(--muted);
+    color: var(--ink-2);
   }
 
   .idc {
@@ -558,10 +557,10 @@
     min-height: 32px;
     padding: 0 6px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius);
     background: transparent;
-    font-size: 12px;
-    color: var(--muted);
+    font-size: var(--text-micro);
+    color: var(--ink-2);
     cursor: pointer;
   }
 
@@ -578,7 +577,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: var(--mono);
+    font-family: var(--font-mono);
   }
 
   /* Two overlapping sheets: the front one whole, the back one only where it shows. */
@@ -603,13 +602,13 @@
     top: 0;
     left: 0;
     border-width: 1px 0 0 1px;
-    border-top-left-radius: 2px;
+    border-top-left-radius: var(--radius);
   }
 
   .copy-glyph::after {
     right: 0;
     bottom: 0;
-    border-radius: 2px;
+    border-radius: var(--radius);
   }
 
   .cmd {
@@ -629,8 +628,8 @@
   .cmd-label {
     flex: 1;
     min-width: 0;
-    font-size: 13px;
-    color: var(--muted);
+    font-size: var(--text-small);
+    color: var(--ink-2);
     overflow-wrap: anywhere;
   }
 
@@ -643,17 +642,17 @@
     padding: 10px 12px;
     overflow: auto;
     overscroll-behavior-x: contain;
-    border-radius: 8px;
-    background: var(--neutral-soft);
-    font-family: var(--mono);
-    font-size: 13px;
+    border-radius: var(--radius);
+    background: var(--bg-head);
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
     line-height: 1.5;
     white-space: pre;
   }
 
   .btn.danger {
-    border-color: var(--bad);
-    color: var(--bad);
+    border-color: var(--danger);
+    color: var(--danger);
   }
 
   .btn[aria-disabled="true"] {
@@ -674,8 +673,8 @@
 
   .picked {
     padding: 10px 14px;
-    border-radius: 8px;
-    background: var(--accent-soft);
+    border-radius: var(--radius);
+    background: var(--bg-selected);
     overflow-wrap: anywhere;
   }
 
@@ -690,21 +689,21 @@
   }
 
   .ref {
-    font-family: var(--mono);
-    font-size: 14px;
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
   }
 
   .track .title {
-    font-size: 15px;
+    font-size: var(--text-body);
     font-weight: 500;
   }
 
   .gone .title {
-    color: var(--muted);
+    color: var(--ink-2);
   }
 
   .queue > li.gone {
-    color: var(--muted);
+    color: var(--ink-2);
   }
 
   /* A question a dialog in the terminal asks, with its options. */
@@ -727,8 +726,8 @@
 
   .choices .det {
     display: block;
-    color: var(--muted);
-    font-size: 14px;
+    color: var(--ink-2);
+    font-size: var(--text-small);
     white-space: pre-wrap;
   }
 
@@ -753,7 +752,6 @@
     box-sizing: border-box;
     padding: 0;
     border: 0;
-    border-radius: 6px;
     background: transparent;
     text-align: left;
     scroll-margin: 84px 0 24px;
@@ -771,8 +769,8 @@
     content: "";
     flex: none;
     width: 14px;
-    font-family: var(--mono);
-    color: var(--muted);
+    font-family: var(--font-mono);
+    color: var(--ink-2);
   }
 
   .fold[aria-expanded="false"]::before {
@@ -806,21 +804,21 @@
 
   .stage {
     min-width: 0;
-    font-size: 14px;
-    color: var(--muted);
+    font-size: var(--text-small);
+    color: var(--ink-2);
     overflow-wrap: anywhere;
   }
 
   .note {
     padding: 10px 14px;
-    border-radius: 8px;
-    background: var(--warn-soft);
-    color: var(--warn);
+    border-radius: var(--radius);
+    background: var(--bg-needs);
+    color: var(--mark-warn);
   }
 
   .reach {
-    font-size: 13px;
-    color: var(--muted);
+    font-size: var(--text-small);
+    color: var(--ink-2);
   }
 
   .reach-warnings {
@@ -828,7 +826,7 @@
     flex-direction: column;
     gap: 8px;
     margin-top: 4px;
-    font-size: 13px;
+    font-size: var(--text-small);
   }
 
   .open-on-phone,
@@ -850,9 +848,9 @@
       margin-top: 8px;
       padding: 12px 14px;
       border: 1px solid var(--line);
-      border-radius: 8px;
-      background: var(--surface);
-      font-size: 13px;
+      border-radius: var(--radius);
+      background: var(--bg);
+      font-size: var(--text-small);
     }
     .phone-panel[hidden] {
       display: none;
@@ -873,20 +871,20 @@
   .phone-qr {
     box-sizing: content-box;
     padding: 12px;
-    border-radius: 8px;
-    background: #fff;
+    border-radius: var(--radius);
+    background: var(--qr-bg);
   }
 
   .phone-url {
-    font-family: var(--mono);
+    font-family: var(--font-mono);
     overflow-wrap: anywhere;
   }
 
   .start-panel {
     padding: 12px 14px;
     border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--surface);
+    border-radius: var(--radius);
+    background: var(--bg);
   }
 
   .start-form,
@@ -912,8 +910,8 @@
   .start-field > label,
   .start-field > legend {
     padding: 0;
-    font-size: 13px;
-    color: var(--muted);
+    font-size: var(--text-small);
+    color: var(--ink-2);
   }
 
   .start-input {
@@ -923,11 +921,11 @@
     min-height: var(--control);
     padding: 0 12px;
     font: inherit;
-    font-size: 16px;
+    font-size: var(--text-field);
     color: inherit;
     background: var(--bg);
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius);
   }
 
   textarea.start-input {
@@ -944,7 +942,7 @@
   .start-directory .start-input {
     flex: 1 1 200px;
     width: auto;
-    font-family: var(--mono);
+    font-family: var(--font-mono);
   }
 
   .start-recent,
@@ -971,7 +969,7 @@
   .start-browser > .btn,
   .start-dirs .btn {
     max-width: 100%;
-    font-family: var(--mono);
+    font-family: var(--font-mono);
     text-align: left;
     overflow-wrap: anywhere;
   }
@@ -989,14 +987,14 @@
   .start-browser {
     padding: 10px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius);
     background: var(--bg);
   }
 
   .start-path {
     margin: 0;
-    font-family: var(--mono);
-    font-size: 13px;
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
     font-weight: 500;
     overflow-wrap: anywhere;
   }
@@ -1054,13 +1052,13 @@
     padding: 8px 10px;
     max-height: 16rem;
     overflow: auto;
-    font-family: var(--mono);
-    font-size: 13px;
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     background: var(--bg);
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius);
   }
 
   .notify {
@@ -1068,8 +1066,8 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
-    font-size: 13px;
-    color: var(--muted);
+    font-size: var(--text-small);
+    color: var(--ink-2);
   }
 
   .notify > div {
@@ -1096,8 +1094,8 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px 16px;
-    font-size: 13px;
-    color: var(--muted);
+    font-size: var(--text-small);
+    color: var(--ink-2);
   }
 
   .keys span {
@@ -1114,7 +1112,7 @@
     position: fixed;
     top: 0;
     left: -9999px;
-    font-size: 16px;
+    font-size: var(--text-field);
   }
 
   .blank {
@@ -1126,8 +1124,8 @@
   }
 
   .blank code {
-    font-family: var(--mono);
-    font-size: 14px;
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
   }
 
   /* Control view */
@@ -1140,8 +1138,8 @@
   }
 
   .control code {
-    font-family: var(--mono);
-    font-size: 14px;
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
   }
 
   .control-bar {
@@ -1153,13 +1151,13 @@
 
   .control-state {
     flex: 1 1 auto;
-    font-size: 13px;
-    color: var(--muted);
+    font-size: var(--text-small);
+    color: var(--ink-2);
   }
 
   .control-keys {
-    font-size: 13px;
-    color: var(--muted);
+    font-size: var(--text-small);
+    color: var(--ink-2);
   }
 
   .control-actions {
@@ -1178,16 +1176,16 @@
 
   .end-status,
   .end-reason {
-    font-size: 13px;
+    font-size: var(--text-small);
     overflow-wrap: anywhere;
   }
 
   .end-status {
-    color: var(--muted);
+    color: var(--ink-2);
   }
 
   .end-reason {
-    color: var(--bad);
+    color: var(--mark-bad);
   }
 
   .control-actions:empty,
@@ -1198,15 +1196,15 @@
 
   .terminal-frame {
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius);
     padding-bottom: 4px;
-    background: #000;
+    background: var(--term-bg);
     overflow: hidden;
     touch-action: none;
   }
 
   .wrap.side-by-side .terminal-frame:focus-within {
-    border-color: var(--accent);
+    border-color: var(--term-focus);
   }
 
   .drop-target {
@@ -1232,13 +1230,13 @@
     min-height: calc(1.4em + 18px);
     max-height: calc(6 * 1.4em + 18px);
     padding: 8px 12px;
-    font-family: var(--font);
-    font-size: 16px;
+    font-family: var(--font-sans);
+    font-size: var(--text-field);
     line-height: 1.4;
     color: var(--ink);
     background: var(--bg);
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius);
     resize: none;
   }
 
@@ -1286,8 +1284,8 @@
     display: flex;
     align-items: center;
     border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--surface);
+    border-radius: var(--radius);
+    background: var(--bg);
     overflow: hidden;
   }
 
@@ -1308,8 +1306,8 @@
   }
 
   .pending-image[data-state="failed"] {
-    border-color: var(--bad);
-    box-shadow: inset 0 0 0 1px var(--bad);
+    border-color: var(--mark-bad);
+    box-shadow: inset 0 0 0 1px var(--mark-bad);
   }
 
   .pending-image .pending-remove {
@@ -1317,7 +1315,7 @@
     padding: 0;
     border: 0;
     background: none;
-    font-size: 20px;
+    font-size: var(--text-title);
     line-height: 1;
   }
 
@@ -1339,7 +1337,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
+    font-size: var(--text-small);
     overflow-wrap: anywhere;
     pointer-events: none;
   }
@@ -1347,8 +1345,8 @@
   .image-status.shown {
     padding: 6px 10px;
     border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--surface);
+    border-radius: var(--radius);
+    background: var(--bg);
   }
 
   .image-status-text {
@@ -1384,7 +1382,7 @@
       max-width: 75vw;
     }
     .tab.more {
-      font-size: 14px;
+      font-size: var(--text-small);
     }
     .list > li {
       scroll-margin-top: calc(96px + env(safe-area-inset-top, 0px));
@@ -1500,9 +1498,9 @@
   .compact-state {
     display: flex;
     align-items: center;
-    gap: var(--mark-gap);
-    color: var(--muted);
-    font-size: 12px;
+    gap: var(--space-2);
+    color: var(--ink-2);
+    font-size: var(--text-micro);
     line-height: 16px;
   }
 
@@ -1522,7 +1520,7 @@
   .compact-bar > .btn.quiet {
     min-width: var(--control);
     padding: 0;
-    font-size: 20px;
+    font-size: var(--text-title);
     line-height: 1;
   }
 
@@ -1535,9 +1533,9 @@
     z-index: 6;
     padding: 12px;
     border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--surface);
-    box-shadow: 0 6px 20px rgb(0 0 0 / 25%);
+    border-radius: var(--radius);
+    background: var(--bg);
+    border-color: var(--edge);
   }
 
   .wrap.compact .control-bar:not(.open) {
@@ -1602,7 +1600,6 @@
     .terminal-frame {
       margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
       border-inline: 0;
-      border-radius: 0;
     }
     .queue > li {
       padding: 14px;

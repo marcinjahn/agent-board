@@ -432,7 +432,7 @@ package, no `npm install`); CI runs it in the `page` job.
 - `vendor/nerd-fonts/` holds the unmodified Nerd Fonts symbols-only font (`SymbolsNerdFontMono-Regular.ttf`),
   which the server embeds and serves at `/symbols.ttf`. The page's `@font-face` names it
   "Symbols Nerd Font Mono" with a `unicode-range` of the Nerd Font code points, and
-  `--terminal-font` in `:root` of `board.html` lists that family last, after `var(--mono)`. Never
+  `--terminal-font` in `styles/tokens.css` lists that family last, after `var(--font-mono)`. Never
   edit or reformat the font, keep `jj fix` away from it, and check the checksums in
   `vendor/nerd-fonts/README.md` after a commit. To update it, fetch the release asset with
   `gh release download <version> -R ryanoasis/nerd-fonts -p NerdFontsSymbolsOnly.tar.xz`, extract
