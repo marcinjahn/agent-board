@@ -176,8 +176,10 @@ state directory or the real unit.
 Never use the real `$XDG_RUNTIME_DIR/agent-board` directory either: the control sockets of the
 user's own sessions live there.
 
-To run a server yourself, give it its own `AGENT_BOARD_STATE` and `AGENT_BOARD_PORT`, and stop
-only the processes you started.
+To run a server yourself, give it its own `AGENT_BOARD_STATE`, `AGENT_BOARD_PORT` and
+`AGENT_BOARD_PRIVATE_DIR`, and stop only the processes you started. Without its own private
+directory a server with push notifications not switched on still reads, and can remove, the subscriptions of the
+user's board.
 
 ## Changes under running sessions
 
@@ -190,9 +192,23 @@ built binary's `list`, so its empty-listing line and the way on it prints follow
 What goes when a session is gone is decided in `board_server::cleanup` only, for the `cleanup`
 command, `POST /api/cleanup` and the server's start. Whether a request comes from this machine is
 answered by `Caller` (`crates/board-server/src/caller.rs`) only, and a header only ever refuses.
-A new file or directory in the state directory
+That holds for the forwarded addresses too: `handlers/push.rs` reads them only to refuse a
+subscription of this machine. A new file or directory in the state directory
 gets a decision there: a new directory has its constant in `board_core::state_directory` and a row
 (`OWNED`, `UNOWNED`) or a decision to keep it, and the README's "What the board writes" says so.
+
+## Push notifications
+
+The server's push notifications are in `crates/board-server/src/push/`: what is due (`decision.rs`),
+the engine that sends it (`engine.rs`), what a notification says (`notification.rs`), the request and
+its sending (`message.rs`, `sender.rs`), and the key and the subscriptions in the private directory
+(`key.rs`, `subscriptions.rs`, `kept.rs`). Only `push/tls.rs` names the TLS provider. The signal of
+the user's presence is in `board_desktop::presence`.
+
+A test never sends a push and never contacts Apple's or Google's push hosts, not even for a plain
+request. Tests of the server use `board_server::test_support::PushStandIn` in place of the push
+services and the presence signal. The binary has the real sender, so a test that starts it never
+makes it send while it holds a subscription.
 
 ## Checks
 
@@ -372,9 +388,12 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   before its own script, and the server sends it at `/mirrored-items.js` with `no-store` through
   `fixed_page`, like `session-follow.js`.
 - `notification-rules.js` (global `NotificationRules`) holds the rules of which browser notifications
-  are due, in three kinds: items that need the user, a blocked session and an ended turn. It gives
-  the `notices` of a board with the keys the shared record knows them by (`notices()`), what one poll
-  leads to (`poll()`), what is left to raise after the settle time (`settle()`), and the title, body,
+  are due, in three kinds: items that need the user, a blocked session and an ended turn. `input()`
+  makes what `notices()` takes from a session of `GET /api/board` and its stored items. The server
+  makes the same notices in Rust (`crates/board-core/src/notices.rs`), and the cases in
+  `tests/page/fixtures/notices/` hold both together: change one side with the other and the cases.
+  It gives the `notices` of a board with the keys the shared record knows them by (`notices()`), what
+  one poll leads to (`poll()`), what is left to raise after the settle time (`settle()`), and the title, body,
   tag and view of one (`shown()`). It touches no storage, timer or clock: the record and the times
   come in and a new record goes out. The page keeps the record (`agent-board.notified`) and the two
   switches (`NOTIFY_SWITCHES`), and forgets the record only when both are off. The page loads it
@@ -556,7 +575,8 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   read or write the clipboard.
 - `cleanup` and the server's start delete. Every test that starts the binary sets
   `AGENT_BOARD_STATE`, `AGENT_BOARD_PORT`, `AGENT_BOARD_RUNTIME_DIR` and
-  `AGENT_BOARD_PROJECTS_DIR` below a temporary root, and `HOME` to a temporary directory, and checks
+  `AGENT_BOARD_PROJECTS_DIR` and `AGENT_BOARD_PRIVATE_DIR` below a temporary root, and `HOME` to
+  a temporary directory, and checks
   its directories with the assertions of `crates/board-cli/tests/common/temporary.rs`: a cleared
   environment alone would leave the binary free to delete the user's data.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.

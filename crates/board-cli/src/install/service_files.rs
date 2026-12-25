@@ -45,6 +45,11 @@ const DEFAULT_ENV_FILE: &str = "\
 #AGENT_BOARD_SESSION_OUTPUT=
 # The cage's work roots, separated by commas or spaces; a cage started outside them gets --mount-cwd.
 #AGENT_BOARD_CAGE_WORK_ROOTS=~/code ~/code-private ~/triage-issues ~/tmp
+# Push notifications to subscribed devices while nobody uses this computer. 1 turns them on: the
+# board then sends encrypted messages to Apple's and Google's push services (see the README).
+#AGENT_BOARD_PUSH_NOTIFICATIONS=1
+# How many seconds without input count as away.
+#AGENT_BOARD_AWAY_AFTER_SECONDS=120
 ";
 
 /// Writes the board service's unit, and creates its environment file when there is none.

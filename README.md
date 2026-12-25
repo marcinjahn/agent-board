@@ -38,7 +38,8 @@ This repository holds the server and the tools that build and install it.
   terminal (which are open or just ended, and what is written and searched for each), served and
   loaded the same way.
 - `notification-rules.js`: the page's rules for browser notifications (which are due, once across
-  tabs, and what each says), served and loaded the same way.
+  tabs, and what each says), served and loaded the same way. The server has the same notices in Rust,
+  for push notifications.
 - `list-update.js`: the page's rules for bringing its lists up to date by key without building them
   again, and for keeping what is on screen where it was, served and loaded the same way.
 - `image-attach.js`: the page's rules for giving a session an image (what a paste or a drop holds,
@@ -62,9 +63,9 @@ This repository holds the server and the tools that build and install it.
   terminal that joins later needs to show the screen (a mode ledger and a snapshot) and serves the
   session's control socket to several viewers), `board-desktop` (the desktop the board opens session
   windows on: the umbriel client, running a program with a deadline, the user manager's environment,
-  the terminal command and the placement of a window) and `board-cli` (the executable: it builds the
-  one `agent-board` binary, with the commands of sessions as well as `serve`, `install` and
-  `cleanup`).
+  the terminal command, the placement of a window and the signal of the user's presence) and
+  `board-cli` (the executable: it builds the one `agent-board` binary, with the commands of sessions
+  as well as `serve`, `install` and `cleanup`).
 - `vendor/vt100/`: a patched copy of the `vt100` crate 0.18.1, used through `[patch.crates-io]` in
   `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
   (DECSTBM homes it, and an invalid region is ignored). It is removed once upstream releases the fix
@@ -210,6 +211,17 @@ the old state path go on working for now. As before every `install`, end the run
   commented out, in a new environment file.
 - `AGENT_BOARD_DEPLOY_OWNERS`: the GitHub owners, separated by commas, whose pull requests a deploy
   request is accepted for. Without it, a built-in default owner. `install` lists it too.
+- `AGENT_BOARD_PUSH_NOTIFICATIONS`: `1`, `true` or `yes` turns [push
+  notifications](#push-notifications) on; `0`, `false`, `no` or no value leaves them off; any other
+  value stops the server with a configuration error.
+- `AGENT_BOARD_AWAY_AFTER_SECONDS`: after how many seconds without input you count as away, for push
+  notifications: a whole number from 1 to 86400, 120 by default.
+- `AGENT_BOARD_PRIVATE_DIR`: the absolute path of the directory with the push key and the
+  subscriptions, `~/.local/state/agent-board` by default. A server with its own `AGENT_BOARD_STATE`
+  needs its own `AGENT_BOARD_PRIVATE_DIR` for push notifications; without it they stay off.
+
+The server reads its settings when it starts. A new environment file from `install` lists the first
+two of these three, commented out.
 
 ### Opening the board on a phone
 
@@ -334,8 +346,9 @@ local-name entry in `GET /api/addresses`:
   responder renamed the machine to `<host name>-2` after a name conflict.
 - `not answered`: nothing answered.
 
-That query on the local network is the only outbound traffic of the board, and it stays on the local
-link.
+That query stays on the local link. Beyond the local networks the board itself connects only to send
+[push notifications](#push-notifications), to Apple's or Google's push service, and only when they
+are on. The `gh` it runs reaches GitHub (see [Security](#security)).
 
 The local-name entry exists only when the board listens on a private IPv4 address other than
 loopback and tailnet addresses. In `GET /api/addresses`, every entry that can go on a phone has a
@@ -484,7 +497,96 @@ browser's permission.
   serve](#over-tailscale-serve)), not over plain HTTP from elsewhere, where the control says why.
   Many phone browsers do not raise them even over https. Each address is a separate origin to the
   browser, so a board open under two can notify once from each.
-- They come only from an open board tab, with no service worker or push.
+- They come only from an open board tab, with no service worker. [Push
+  notifications](#push-notifications) are separate: the server sends them, with or without a tab.
+
+### Push notifications
+
+The board's server can send Web Push notifications to subscribed devices, a phone for example, while
+nobody uses the PC. It is off until you set `AGENT_BOARD_PUSH_NOTIFICATIONS=1` (see [The board
+service](#the-board-service)) and restart the board. The host's side is there; the page's switch that
+subscribes a phone comes with a later version, so the page does not offer a subscription yet.
+
+A device can subscribe only with the board open at an https address under a name of
+`AGENT_BOARD_HOST_NAMES`, on port 443 or the board's port (see [Over tailscale
+serve](#over-tailscale-serve)), and only with a subscription at Apple's (`web.push.apple.com`) or
+Google's (`fcm.googleapis.com`) push service. No setting adds another. Sending needs a processor with
+the AES, AVX2, ADX and BMI2 instructions and their like, which the TLS library `graviola` uses; on
+one without them nothing is sent, and `agent-board push status` names a missing one.
+
+#### When one is sent
+
+- A device is told of what [browser notifications](#browser-notifications) tell of, in live sessions
+  that are not archived: items that need you and blocked sessions, unless that switch of its
+  subscription is off, and ended turns, only when that switch is on. Blocked sessions and ended turns
+  need the hook set.
+- Only while you are away: nobody gave the PC keyboard or mouse input for 120 s
+  (`AGENT_BOARD_AWAY_AFTER_SECONDS`), as the compositor's idle signal tells it. **A locked screen
+  alone does not count as away.** With no signal from the compositor you count as away, and every
+  notification is sent. With a compositor that has only the first version of the signal, whatever
+  keeps it from going idle, a playing video for example, counts as use too.
+- A notification waits 10 seconds, and as the server looks at the boards every 2 seconds it goes out
+  10 to about 14 seconds after its cause. There is one for each session and kind, with what else of
+  them began in those seconds. While you use the PC it is held, and sent once you are away if it
+  still holds then. Whether a board tab is open or visible makes no difference.
+- Each thing is sent once to a device; one that ends and comes back is new. What already waits when
+  the server starts, or when a device subscribes or subscribes again, is not sent.
+- The PC must reach the internet. When it cannot, only push notifications are affected. A send that
+  fails is tried again after 5, 30 and 120 seconds, as long as its cause holds and you are away, and
+  is then given up. What a push service has accepted but cannot deliver to the device it drops after
+  24 hours, or 4 hours for an ended turn.
+- A notification that is no longer true is not withdrawn. The device's settings decide its sound.
+- A device whose subscription the push service reports as ended is removed. One that subscribed at an
+  address that is no longer configured gets nothing.
+
+#### What leaves the PC
+
+With push notifications off, nothing is sent to a push service. With them on, each notification is a request to the device's
+push service, Apple's or Google's. That service gets:
+
+- the text, encrypted so that it cannot read it;
+- the subscription's address, the time and size of the message, how long to keep it, its urgency, a
+  hashed topic, the public push key with a signature, the program's name (`agent-board`) and the PC's
+  public internet address.
+
+Inside the encryption are the text shown (for a session its title and what waits, such as an item's
+title, a dialog's question, or the tool and description of a permission prompt), the board's https
+address, and for a session its id, the view to open and a tag that names it. No contact address is
+sent, there is no relay and no account, and nothing goes to GitHub.
+
+#### Who can subscribe and manage
+
+The board has no sign-in yet, so:
+
+- any device that can open the board at its https address can subscribe, at most 8 devices, and then
+  gets the notifications, wherever it is, until its subscription ends;
+- any program or session on the PC, cages included, can list the subscriptions;
+- any program or session on the PC, cages included, can remove them;
+- any program or session on the PC, cages included, can send the test notification.
+
+The board tells a request of this machine from another's to keep the PC from subscribing and the
+managing on the PC, but that rule is not a security barrier: a program can make its request look like
+that of another device.
+
+On the PC, open the board at its loopback address, `http://127.0.0.1:7433/`: a browser on the PC is
+never subscribed.
+
+#### The `push` command
+
+```sh
+agent-board push status         # whether devices can be notified, and why not
+agent-board push list           # the devices, with the address each has the board at
+agent-board push test [<id>]    # send the test notification to one device, or to every one
+agent-board push remove <id>    # end a subscription
+```
+
+The commands ask the running server and never start it. The output of `status` can be shared as it
+is; `list` shows the address, which holds the PC's name. `test` needs push notifications on, sends at
+once wherever you are, and exits with 1 when no send was accepted. The others work with push
+notifications off too.
+
+With the page's switch, which comes later, a device that still has it on subscribes again when it
+next opens the board, which undoes `remove`: switch it off on that device, or turn the setting off.
 
 ### Session titles
 
@@ -2027,7 +2129,9 @@ it needed `--yes`, or when it could not do its work at all (a cage, a server tha
 ### What the board writes
 
 `<state>` is the state directory (`~/.claude/agent-board`), `<runtime>` is
-`$XDG_RUNTIME_DIR/agent-board`.
+`$XDG_RUNTIME_DIR/agent-board`, `<private>` is the private directory (`~/.local/state/agent-board`,
+or `AGENT_BOARD_PRIVATE_DIR`), which is made with mode 0700, its files with mode 0600, only once
+something is written there.
 
 | What                  | Where                                                                               | What bounds it                                                                           | Removed by `cleanup`                                 |
 | --------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------- |
@@ -2043,6 +2147,8 @@ it needed `--yes`, or when it could not do its work at all (a cage, a server tha
 | Recent directories    | `<state>/recent-directories.json`                                                   | The ten most recent.                                                                     | No.                                                  |
 | Server lock           | `<state>/server.lock`                                                               | One empty file.                                                                          | No.                                                  |
 | Settings and the unit | `~/.config/agent-board/`, `~/.config/systemd/user/`                                 | One file each.                                                                           | No.                                                  |
+| Push key              | `<private>/push-key.json`                                                           | One file, made on first use and never replaced.                                          | No.                                                  |
+| Push subscriptions    | `<private>/push-subscriptions.json`                                                 | At most 8; see [Push notifications](#push-notifications).                                | No.                                                  |
 | Recordings            | the directory given to `launch --record`                                            | Nothing.                                                                                 | No.                                                  |
 
 `cleanup` also never removes what is not the board's own: Claude Code's files (its settings and
@@ -2263,7 +2369,9 @@ of a tool's output, the text of a plan and any other part of Claude's messages a
 
 The questions, options, answers, the prompt's tool and description, the end of the message, the
 description and the subject are kept in the server's memory only, and so are the turn and the open
-dialogs. None of those texts is stored in a board file or written to a log. The board file stores the
+dialogs. None of those texts is stored in a board file or written to a log; with [push
+notifications](#push-notifications) on, what a blocked session asks is also sent, encrypted, to the
+push services of the subscribed devices. The board file stores the
 derived state (the state, its reason, when it began and when the turn started) and, from the address
 of a pull request, its `pr` item. The event log records each event taken as a `session_event` with
 the `session`, the `hook_event` and, when there is one, the `tool`. The line of `agent-board
@@ -2285,8 +2393,10 @@ Never put secrets, tokens or passwords on the board, and listen only on networks
 
 Can the internet reach it? Not by default. The board listens only on loopback and the addresses you
 configure. It never asks the router for a port mapping (UPnP, NAT-PMP or any other), and it makes no
-outbound connection to announce itself. A board on a private address behind a router is reachable
-from the internet only if the router forwards its port to it, which the board neither does nor can
+outbound connection to announce itself. With [push notifications](#push-notifications) on, it does
+connect to Apple's or Google's push service to send them, and a subscribed device gets them even
+where it cannot reach the board; see [Who can subscribe and manage](#who-can-subscribe-and-manage).
+A board on a private address behind a router is reachable from the internet only if the router forwards its port to it, which the board neither does nor can
 see, or if `AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES` is set and the machine has a public address. Public
 addresses are refused otherwise; see [Address classes and the public-address
 refusal](#address-classes-and-the-public-address-refusal). A board that was listening on a public
