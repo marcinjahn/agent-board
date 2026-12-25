@@ -1,0 +1,17 @@
+---
+source: crates/board-cli/tests/help.rs
+expression: "help_of(&[\"push\", \"--help\"], false)"
+---
+The devices subscribed to the board's push notifications.
+
+Usage: agent-board push <VERB> ...
+
+  list           each subscription, with the address its device has the board at
+  status         whether devices can be notified, and why not
+  test [<ID>]    send the test notification to one device, or to every one
+  remove <ID>    end the subscription of a device
+
+<ID> is the first field of a subscription, as list and status print it.
+status shows no key, no push address past its host and no address of the board,
+so its output can be shared as it is.
+These commands never start the board server.

@@ -16,6 +16,10 @@ Tidying up:
 See 'agent-board <command> --help' for any of these six, and for item,
 show, done, finished, initiative and deployment below.
 
+Push notifications:
+  push list | status | test [<id>] | remove <id>
+      the devices subscribed to them; see 'agent-board push --help'
+
 The board:
   item <id> [json]        show                      done <id> [note]
   finished [<one line>]

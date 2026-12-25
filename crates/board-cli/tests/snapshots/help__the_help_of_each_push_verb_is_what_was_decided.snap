@@ -1,0 +1,41 @@
+---
+source: crates/board-cli/tests/help.rs
+expression: "texts.join(\"----\\n\")"
+---
+List the subscribed devices, with the address each has the board at
+
+Usage: agent-board push list
+
+Options:
+  -h, --help  Print this help
+
+The address holds this computer's name: leave it out of what you share.
+----
+End the subscription of a device
+
+Usage: agent-board push remove <ID>
+
+Arguments:
+  <ID>  The subscription's id, as list and status print it
+
+Options:
+  -h, --help  Print this help
+
+A device whose switch is still on subscribes again when it next opens the board.
+----
+Send the test notification to one subscribed device, or to every one
+
+Usage: agent-board push test [ID]
+
+Arguments:
+  [ID]  The subscription's id; every subscription when left out
+
+Options:
+  -h, --help  Print this help
+----
+Say whether devices can be notified, and why not, for sharing as it is
+
+Usage: agent-board push status
+
+Options:
+  -h, --help  Print this help

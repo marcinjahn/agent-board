@@ -55,6 +55,7 @@ pub use crate::github::{
 };
 pub use crate::name_check::{NameCheckSettings, NameCheckSources};
 pub use crate::pull_request_refresh::PullRequestRefreshSettings;
+pub use crate::push::subscriptions::MAX_SUBSCRIPTIONS as MAX_PUSH_SUBSCRIPTIONS;
 pub use crate::start::StartTimings;
 use crate::push::engine::PushParts;
 use crate::state::AppState;

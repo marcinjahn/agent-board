@@ -21,6 +21,10 @@ Tidying up:
 See 'agent-board <command> --help' for any of these six, and for item,
 show, done, finished, initiative and deployment below.
 
+Push notifications:
+  push list | status | test [<id>] | remove <id>
+      the devices subscribed to them; see 'agent-board push --help'
+
 The board:
   item <id> [json]        show                      done <id> [note]
   finished [<one line>]
@@ -395,3 +399,24 @@ Example:
   agent-board deployment state deploy-shop-12 succeeded"
     )
 }
+
+pub const PUSH_ABOUT: &str = "The devices subscribed to the board's push notifications.";
+
+pub const PUSH_USAGE: &str = "agent-board push <VERB> ...";
+
+pub const PUSH_AFTER_HELP: &str =
+    "  list           each subscription, with the address its device has the board at
+  status         whether devices can be notified, and why not
+  test [<ID>]    send the test notification to one device, or to every one
+  remove <ID>    end the subscription of a device
+
+<ID> is the first field of a subscription, as list and status print it.
+status shows no key, no push address past its host and no address of the board,
+so its output can be shared as it is.
+These commands never start the board server.";
+
+pub const PUSH_LIST_AFTER_HELP: &str =
+    "The address holds this computer's name: leave it out of what you share.";
+
+pub const PUSH_REMOVE_AFTER_HELP: &str =
+    "A device whose switch is still on subscribes again when it next opens the board.";

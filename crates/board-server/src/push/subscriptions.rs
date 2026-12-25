@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 /// requests to whatever endpoint it holds.
 const PUSH_SERVICE_HOSTS: [&str; 2] = ["web.push.apple.com", "fcm.googleapis.com"];
 const MAX_ENDPOINT_CHARS: usize = 1000;
-const MAX_SUBSCRIPTIONS: usize = 8;
+pub const MAX_SUBSCRIPTIONS: usize = 8;
 
 const UNCOMPRESSED_POINT_BYTES: usize = 65;
 const UNCOMPRESSED_POINT_TAG: u8 = 0x04;

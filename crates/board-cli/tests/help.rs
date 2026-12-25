@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-const COMMANDS_WITH_HELP: [&str; 12] = [
+const COMMANDS_WITH_HELP: [&str; 13] = [
     "launch",
     "list",
     "attach",
@@ -20,8 +20,10 @@ const COMMANDS_WITH_HELP: [&str; 12] = [
     "finished",
     "initiative",
     "deployment",
+    "push",
 ];
 const VERBS: [&str; 6] = ["hub", "add", "state", "run", "note", "list"];
+const PUSH_VERBS: [&str; 4] = ["list", "remove", "test", "status"];
 
 fn agent_board(args: &[&str], in_cage: bool) -> Output {
     let home = TempDir::new().expect("a temporary directory");
@@ -138,6 +140,20 @@ fn the_help_of_deployment_fits_on_one_screen_and_names_every_verb() {
 }
 
 #[test]
+fn the_help_of_push_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["push", "--help"], false));
+}
+
+#[test]
+fn the_help_of_each_push_verb_is_what_was_decided() {
+    let texts: Vec<String> = PUSH_VERBS
+        .iter()
+        .map(|verb| help_of(&["push", verb, "--help"], false))
+        .collect();
+    insta::assert_snapshot!(texts.join("----\n"));
+}
+
+#[test]
 fn the_top_level_help_is_what_was_decided() {
     insta::assert_snapshot!(help_of(&["--help"], false));
 }
@@ -158,6 +174,8 @@ fn the_short_flag_is_the_same_help() {
         &["initiative"],
         &["deployment"],
         &["deployment", "add"],
+        &["push"],
+        &["push", "remove"],
         &[],
     ] {
         let mut long = args.to_vec();
@@ -185,6 +203,8 @@ fn help_needs_no_terminal_no_server_and_works_inside_a_cage() {
         &["initiative", "--help"],
         &["deployment", "--help"],
         &["deployment", "state", "--help"],
+        &["push", "--help"],
+        &["push", "status", "--help"],
     ] {
         let outside = help_of(args, false);
         assert!(!outside.is_empty(), "{args:?}");
@@ -220,6 +240,11 @@ fn no_line_of_any_help_is_longer_than_80_columns() {
         VERBS
             .iter()
             .map(|verb| help_of(&["deployment", verb, "--help"], false)),
+    );
+    texts.extend(
+        PUSH_VERBS
+            .iter()
+            .map(|verb| help_of(&["push", verb, "--help"], false)),
     );
     for text in texts {
         for line in text.lines() {

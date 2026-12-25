@@ -12,11 +12,7 @@ mod pty;
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, SystemTime};
 
 use board_cli::state_lock;
@@ -24,7 +20,7 @@ use board_session_host::Size;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use common::{Board, Output, assert_temporary};
+use common::{Board, FakeServer, Output, assert_temporary};
 use pty::{Sandbox, Terminal};
 
 const DAY: Duration = Duration::from_hours(24);
@@ -92,75 +88,6 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, String> {
 fn assert_failed(output: &Output, message: &str) {
     assert_eq!(output.code, Some(1), "{output:?}");
     assert_eq!(output.stderr, format!("agent-board: {message}\n"));
-}
-
-/// A server on a board's port that answers the health check as a board server does, every
-/// `POST /api/cleanup` with the next of the replies it was given, and keeps what was asked.
-struct FakeServer {
-    requests: Arc<Mutex<Vec<(String, String)>>>,
-}
-
-impl FakeServer {
-    fn start(port: u16, replies: Vec<(u16, Value)>) -> Self {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).expect("the port is free");
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let seen = Arc::clone(&requests);
-        thread::spawn(move || {
-            let mut replies = replies.into_iter();
-            for stream in listener.incoming() {
-                let mut reader = BufReader::new(stream.expect("a connection"));
-                let mut request_line = String::new();
-                reader.read_line(&mut request_line).expect("the request");
-                let mut length = 0;
-                loop {
-                    let mut header = String::new();
-                    reader.read_line(&mut header).expect("a header");
-                    if header.trim().is_empty() {
-                        break;
-                    }
-                    if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:")
-                    {
-                        length = value.trim().parse().expect("a length");
-                    }
-                }
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).expect("the body");
-                let path = request_line
-                    .split_whitespace()
-                    .nth(1)
-                    .unwrap_or_default()
-                    .to_owned();
-                let (status, reply) = if path == "/health" {
-                    (200, json!({"service": "session-board"}))
-                } else {
-                    seen.lock()
-                        .expect("the requests")
-                        .push((path, String::from_utf8(body).expect("UTF-8")));
-                    replies
-                        .next()
-                        .unwrap_or_else(|| (500, json!({"error": "not expected"})))
-                };
-                let reply = reply.to_string();
-                let _ = write!(
-                    reader.get_mut(),
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-                    reply.len()
-                );
-            }
-        });
-        Self { requests }
-    }
-
-    /// The paths and bodies of the requests other than health checks.
-    fn requests(&self) -> Vec<(String, Value)> {
-        self.requests
-            .lock()
-            .expect("the requests")
-            .iter()
-            .map(|(path, body)| (path.clone(), serde_json::from_str(body).expect("JSON")))
-            .collect()
-    }
 }
 
 fn listed(id: &str) -> Value {

@@ -147,6 +147,21 @@ impl<'a> Client<'a> {
         self.api_call("POST", path, body, timeout)
     }
 
+    /// Gets `/api/<path>` of a board server that runs already, as
+    /// [`Client::post_without_starting`] posts to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RequestError`] when no server answers in `timeout` or the answer is an error
+    /// status.
+    pub fn get_without_starting(
+        &self,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<String, RequestError> {
+        self.api_call("GET", path, "{}", timeout)
+    }
+
     fn api_call(
         &self,
         method: &str,

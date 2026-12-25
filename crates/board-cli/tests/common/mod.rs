@@ -16,6 +16,7 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 mod cli;
+mod fake_server;
 mod fixtures;
 mod github;
 mod http;
@@ -40,6 +41,7 @@ use serde_json::json;
 use tempfile::TempDir;
 use ureq::Agent;
 
+pub use fake_server::FakeServer;
 pub use fixtures::{pull_url, wait_until};
 pub use github::write_failing_gh;
 pub use http::agent;

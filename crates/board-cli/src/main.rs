@@ -9,6 +9,7 @@ use board_cli::cage;
 use board_cli::commands::cleanup;
 use board_cli::commands::current_session::ENVIRONMENT_ID;
 use board_cli::commands::event::Stamp;
+use board_cli::commands::push;
 use board_cli::commands::{self, ClientCommand, Command, Failure, Parsed, session_host};
 use board_cli::context::Context;
 use board_cli::install::{self, InstallContext};
@@ -70,6 +71,7 @@ fn main() -> ExitCode {
             dry_run,
             yes,
         })),
+        Command::Push { verb } => finish(push::run(verb)),
         Command::PtyTrampoline {
             slave,
             program_and_args,

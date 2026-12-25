@@ -15,6 +15,7 @@ mod help;
 pub mod initiative;
 pub mod item;
 pub mod lifeline;
+pub mod push;
 pub mod serve;
 pub mod session_host;
 pub mod show;
@@ -33,7 +34,7 @@ use current_session::{SessionOption, ignored_argument};
 use help::USAGE;
 
 /// The commands that have a `--help` and usage errors of their own.
-const COMMANDS_WITH_HELP: [&str; 12] = [
+const COMMANDS_WITH_HELP: [&str; 13] = [
     "launch",
     "list",
     "attach",
@@ -46,6 +47,7 @@ const COMMANDS_WITH_HELP: [&str; 12] = [
     "finished",
     "initiative",
     "deployment",
+    "push",
 ];
 
 const OLDER_SERVER: &str = "the board server is older than this command and has to be restarted";
@@ -229,6 +231,19 @@ pub enum Command {
         dry_run: bool,
         #[arg(long, help = help::CLEANUP_YES_HELP)]
         yes: bool,
+    },
+    #[command(
+        about = help::PUSH_ABOUT,
+        override_usage = help::PUSH_USAGE,
+        help_template = help::BOARD_TEMPLATE,
+        after_help = help::PUSH_AFTER_HELP,
+        arg_required_else_help = false,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Push {
+        #[command(subcommand)]
+        verb: push::Verb,
     },
     /// Make a pseudo-terminal the terminal of a program and run it, for the session host
     #[command(hide = true)]
@@ -664,6 +679,10 @@ Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
 See 'agent-board <command> --help' for any of these six, and for item,
 show, done, finished, initiative and deployment below.
+
+Push notifications:
+  push list | status | test [<id>] | remove <id>
+      the devices subscribed to them; see 'agent-board push --help'
 
 The board:
   item <id> [json]        show                      done <id> [note]
