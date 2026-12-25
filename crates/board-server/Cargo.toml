@@ -15,6 +15,7 @@ form_urlencoded.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 jiff.workspace = true
+p256.workspace = true
 qrcode.workspace = true
 rust-embed.workspace = true
 rustix.workspace = true
