@@ -27,7 +27,8 @@ pub const PROJECTS_DIR: &str = "AGENT_BOARD_PROJECTS_DIR";
 const SEARCH_PATH: &str = "PATH";
 const DEPLOY_OWNERS: &str = "AGENT_BOARD_DEPLOY_OWNERS";
 const LISTEN_ADDRESSES: &str = "AGENT_BOARD_LISTEN_ADDRESSES";
-const HOST_NAMES: &str = "AGENT_BOARD_HOST_NAMES";
+/// The variable that lists the host names the board is served under.
+pub const HOST_NAMES_VARIABLE: &str = "AGENT_BOARD_HOST_NAMES";
 const ALLOW_PUBLIC_ADDRESSES: &str = "AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES";
 const TERMINAL: &str = "AGENT_BOARD_TERMINAL";
 const WINDOW_MANAGER: &str = "AGENT_BOARD_WINDOW_MANAGER";
@@ -295,7 +296,7 @@ impl Config {
                     .get(LISTEN_ADDRESSES)
                     .map_or_else(|| Ok(Vec::new()), |list| parse_listen_addresses(&list))?,
                 settings
-                    .get(HOST_NAMES)
+                    .get(HOST_NAMES_VARIABLE)
                     .map_or_else(|| Ok(Vec::new()), |list| parse_host_names(&list))?,
             )
             .allow_public_addresses(allow_public_addresses),
@@ -434,15 +435,22 @@ fn parse_listen_addresses(list: &Setting<String>) -> Result<Vec<IpAddr>, ConfigE
     Ok(addresses)
 }
 
+/// Whether `name` is written only with the characters of a host name: ASCII letters, digits, `-`
+/// and `.`.
+#[must_use]
+pub fn is_host_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '.'))
+}
+
 /// Reads the host names, lowercased and without duplicates.
 fn parse_host_names(list: &Setting<String>) -> Result<Vec<String>, ConfigError> {
     let mut names = Vec::new();
     for entry in entries(&list.value) {
         let name = entry.to_lowercase();
-        if !name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '.'))
-        {
+        if !is_host_name(&name) {
             return Err(ConfigError::InvalidHostName {
                 variable: list.variable.clone(),
                 value: entry.to_owned(),
@@ -577,7 +585,7 @@ mod tests {
             (PROJECTS_DIR, ""),
             (DEPLOY_OWNERS, ""),
             (LISTEN_ADDRESSES, ""),
-            (HOST_NAMES, ""),
+            (HOST_NAMES_VARIABLE, ""),
             (ALLOW_PUBLIC_ADDRESSES, ""),
             (TERMINAL, ""),
             (WINDOW_MANAGER, ""),
@@ -708,7 +716,7 @@ mod tests {
         let endpoint = endpoint(&[
             (DEPLOY_OWNERS, ","),
             (LISTEN_ADDRESSES, "board.lan"),
-            (HOST_NAMES, "not a host name!"),
+            (HOST_NAMES_VARIABLE, "not a host name!"),
             (ALLOW_PUBLIC_ADDRESSES, "maybe"),
         ]);
         assert_eq!(
@@ -774,7 +782,7 @@ mod tests {
     fn listen_addresses_and_host_names_are_split_on_commas_and_whitespace() {
         let config = load(&[
             (LISTEN_ADDRESSES, " 192.168.1.5,fd00::5 ,, 10.0.0.2\t::\n,"),
-            (HOST_NAMES, "board.lan,laptop  phone-1.local ,"),
+            (HOST_NAMES_VARIABLE, "board.lan,laptop  phone-1.local ,"),
         ])
         .expect("valid values");
         assert_eq!(
@@ -815,7 +823,7 @@ mod tests {
     #[test]
     fn host_names_are_lowercased_and_deduplicated() {
         let config = load(&[(
-            HOST_NAMES,
+            HOST_NAMES_VARIABLE,
             "Board.LAN laptop BOARD.lan 192.168.1.5 192.168.1.5",
         )])
         .expect("valid values");
@@ -867,19 +875,19 @@ mod tests {
             "bärd.lan",
             "*.lan",
         ] {
-            let error =
-                load(&[(HOST_NAMES, &format!("board.lan {bad}"))]).expect_err("not a host name");
+            let error = load(&[(HOST_NAMES_VARIABLE, &format!("board.lan {bad}"))])
+                .expect_err("not a host name");
             assert!(
                 matches!(
                     &error,
                     ConfigError::InvalidHostName { variable, value }
-                        if variable == HOST_NAMES && value == bad
+                        if variable == HOST_NAMES_VARIABLE && value == bad
                 ),
                 "{bad}: {error}"
             );
         }
         assert_eq!(
-            load(&[(HOST_NAMES, "board.lan, Bad_Name")])
+            load(&[(HOST_NAMES_VARIABLE, "board.lan, Bad_Name")])
                 .expect_err("not a host name")
                 .to_string(),
             "AGENT_BOARD_HOST_NAMES must list host names, got \"Bad_Name\""

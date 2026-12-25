@@ -82,7 +82,7 @@ pub(crate) async fn open_by_name(
 
 /// The checks of a request to open a terminal that come before the session is looked at.
 async fn accept_upgrade(app: &AppState, parts: &mut Parts) -> Result<WebSocketUpgrade, Error> {
-    check_host(&parts.headers, &app.config)?;
+    check_host(&parts.headers, app)?;
     check_origin(parts, app)?;
     WebSocketUpgrade::from_request_parts(parts, &())
         .await

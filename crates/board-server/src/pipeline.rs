@@ -13,7 +13,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use board_core::board::Fields;
-use board_core::config::Config;
+use board_core::config::{HOST_NAMES_VARIABLE, is_host_name};
 use board_core::json::to_compact_text;
 use serde_json::{Value, json};
 
@@ -138,7 +138,7 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
     } else {
         json_input(&parts.headers, &raw)?
     };
-    check_host(&parts.headers, &app.config)?;
+    check_host(&parts.headers, app)?;
 
     let path = parts.uri.path();
     if method == Method::GET {
@@ -328,16 +328,39 @@ fn json_input(headers: &HeaderMap, raw: &Bytes) -> Result<Fields, Error> {
 /// A page on another site can reach this port under its own host name (DNS rebinding), so only
 /// the loopback names of this machine and the addresses and host names the configuration lists
 /// are served.
-pub(crate) fn check_host(headers: &HeaderMap, config: &Config) -> Result<(), Error> {
+pub(crate) fn check_host(headers: &HeaderMap, app: &AppState) -> Result<(), Error> {
+    let config = &app.config;
     let host = headers.get(HOST).map(HeaderValue::as_bytes);
     if host.is_some_and(|host| config.listen.accepts_host(host, config.port)) {
-        Ok(())
-    } else {
-        Err(Error::rejected(
-            StatusCode::FORBIDDEN,
-            "open the board at http://127.0.0.1",
-        ))
+        return Ok(());
     }
+    if let Some(name) = host
+        .and_then(|host| admissible_name(host, config.port))
+        .and_then(|name| app.refused_names.note(name))
+    {
+        tracing::warn!(
+            "refused a request to the host name {name}; if this name is yours, add it to \
+             {HOST_NAMES_VARIABLE} and restart the board"
+        );
+    }
+    Err(Error::rejected(
+        StatusCode::FORBIDDEN,
+        "open the board at http://127.0.0.1",
+    ))
+}
+
+/// The name in a refused `Host` value, if listing it as a host name would have the value accepted.
+fn admissible_name(host: &[u8], port: u16) -> Option<&str> {
+    let host = std::str::from_utf8(host).ok()?;
+    let name = match host.rsplit_once(':') {
+        Some((name, host_port)) => (host_port == port.to_string()).then_some(name)?,
+        None => host,
+    };
+    // Loopback and addresses are not admitted by listing them as host names.
+    (is_host_name(name)
+        && name.parse::<IpAddr>().is_err()
+        && !name.eq_ignore_ascii_case("localhost"))
+    .then_some(name)
 }
 
 #[cfg(test)]

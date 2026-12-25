@@ -3,8 +3,97 @@ mod common;
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
 use board_core::listen::ListenAddresses;
-use common::{Harness, PORT, repository_file};
+use common::{Harness, PORT, capture_logs, logged, repository_file};
 use serde_json::json;
+
+/// The lines of the log that mention `text`. The log holds what every test of this process logged.
+fn logged_lines_with(text: &str) -> Vec<String> {
+    logged()
+        .lines()
+        .filter(|line| line.contains(text))
+        .map(str::to_owned)
+        .collect()
+}
+
+async fn health_under(board: &Harness, host: &str) -> common::Reply {
+    let request = Harness::request_to(host, Method::GET, "/health")
+        .body(Body::empty())
+        .unwrap();
+    board.send(request).await
+}
+
+fn assert_refused(reply: &common::Reply, host: &str) {
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{host}");
+    assert_eq!(
+        reply.headers[header::CONTENT_TYPE],
+        "application/json",
+        "{host}"
+    );
+    assert_eq!(
+        reply.body, br#"{"error": "open the board at http://127.0.0.1"}"#,
+        "{host}"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_host_name_is_logged_once_with_the_setting_that_admits_it() {
+    capture_logs();
+    let board = Harness::new();
+    let name = "unlisted.check.test";
+    for host in [
+        format!("{name}:{PORT}"),
+        format!("{name}:{PORT}"),
+        name.to_owned(),
+        name.to_uppercase(),
+    ] {
+        assert_refused(&health_under(&board, &host).await, &host);
+    }
+
+    let lines = logged_lines_with(name);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(
+        lines[0].trim(),
+        "refused a request to the host name unlisted.check.test; if this name is yours, add it \
+         to AGENT_BOARD_HOST_NAMES and restart the board"
+    );
+}
+
+#[tokio::test]
+async fn a_host_that_the_setting_would_not_admit_is_not_logged() {
+    capture_logs();
+    let board = Harness::with_config(|config| {
+        config.listen = ListenAddresses::new(Vec::new(), vec!["listed.check.test".to_owned()]);
+    });
+
+    let accepted = format!("listed.check.test:{PORT}");
+    assert_eq!(health_under(&board, &accepted).await.status, StatusCode::OK);
+
+    let suffix = ".long.check.test";
+    let too_long = format!("{}{suffix}", "a".repeat(254 - suffix.len()));
+    for host in [
+        "192.0.2.77".to_owned(),
+        format!("192.0.2.77:{PORT}"),
+        "localhost".to_owned(),
+        "other-port.check.test:1".to_owned(),
+        format!("under_score.check.test:{PORT}"),
+        format!("{too_long}:{PORT}"),
+        too_long,
+    ] {
+        assert_refused(&health_under(&board, &host).await, &host);
+    }
+
+    for unlogged in [
+        "listed.check.test",
+        "192.0.2.77",
+        "host name localhost",
+        "other-port.check.test",
+        "under_score.check.test",
+        suffix,
+    ] {
+        let lines = logged_lines_with(unlogged);
+        assert!(lines.is_empty(), "{unlogged}: {lines:?}");
+    }
+}
 
 #[tokio::test]
 async fn a_post_to_an_unknown_path_without_json_is_a_415_not_a_404() {

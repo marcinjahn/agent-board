@@ -33,6 +33,7 @@ use crate::name_check::schedule::NameCheck;
 use crate::plan_answers::PlanAnswers;
 use crate::plan_facts::PlanFacts;
 use crate::prompt_turns::PromptTurns;
+use crate::refused_names::RefusedNames;
 use crate::routes::Id;
 use crate::start::StartTimings;
 use crate::starting::StartingSessions;
@@ -64,6 +65,7 @@ pub(crate) struct AppState {
     /// Told whenever an automatic PR item was made. It keeps the news for one who is not waiting
     /// yet.
     pub automatic_pr_listed: Notify,
+    pub refused_names: RefusedNames,
     /// Shared, as its work blocks and so runs on other threads; it has a lock of its own.
     pub images: Arc<ImagesDirectory>,
     events: EventLog,
@@ -106,6 +108,7 @@ impl AppState {
             typed_deliveries: TypedDeliveries::default(),
             starting: StartingSessions::default(),
             automatic_pr_listed: Notify::new(),
+            refused_names: RefusedNames::default(),
             images: Arc::new(ImagesDirectory::new(&config.state_dir)),
             shutdown,
             config,
