@@ -9,8 +9,7 @@ use crate::client::Client;
 use crate::commands::{Failure, current_session, server_failure};
 use crate::context::Context;
 
-const USAGE: &str =
-    "usage: agent-board initiative <absolute directory> | --none [--session <SID>]";
+const USAGE: &str = "usage: agent-board initiative <absolute directory> | --none [--session <SID>]";
 /// Given in place of the directory to take it back.
 const NONE: &str = "--none";
 

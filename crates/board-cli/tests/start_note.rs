@@ -160,10 +160,7 @@ fn any_run_that_is_not_headless_is_given_the_note_for_an_input_that_has_only_the
         let env = [("CLAUDE_CODE_ENTRYPOINT", entrypoint)];
         let note = context(&start_note(&board, &stdin, &env));
 
-        assert!(
-            note.starts_with("agent-board: "),
-            "{entrypoint:?}: {note}"
-        );
+        assert!(note.starts_with("agent-board: "), "{entrypoint:?}: {note}");
     }
 }
 

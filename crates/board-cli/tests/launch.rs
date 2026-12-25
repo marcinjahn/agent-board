@@ -387,8 +387,7 @@ fn launch_is_refused_for_the_name_of_a_running_session() {
         .wait();
 
     assert_eq!(status.code(), Some(1));
-    second_terminal
-        .wait_for(b"agent-board: launch: a session named taken is already running\r\n");
+    second_terminal.wait_for(b"agent-board: launch: a session named taken is already running\r\n");
     assert!(first.try_wait().is_none(), "the first session runs on");
     assert!(sandbox.socket_path("taken").exists());
     first.signal(Signal::TERM);

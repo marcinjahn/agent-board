@@ -239,12 +239,7 @@ mod tests {
 
         /// An `agent-board COMMAND` that holds the lock of `name`: a shell of that name which runs
         /// `script`, in place of the `flock` that took the lock.
-        fn agent_board(
-            fixture: &Fixture,
-            name: &SessionName,
-            command: &str,
-            script: &str,
-        ) -> Self {
+        fn agent_board(fixture: &Fixture, name: &SessionName, command: &str, script: &str) -> Self {
             Self::program("agent-board", fixture, name, command, script)
         }
 
@@ -534,8 +529,7 @@ mod tests {
         let fixture = Fixture::new();
         let api = name("api");
         fixture.leave_socket(&api);
-        let mut host =
-            StandIn::program("session-board", &fixture, &api, LAUNCH_COMMAND, WAITS);
+        let mut host = StandIn::program("session-board", &fixture, &api, LAUNCH_COMMAND, WAITS);
         host.wait_for("ready");
 
         let result = force(&fixture, &api, FORCE).await;

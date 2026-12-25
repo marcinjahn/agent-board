@@ -463,9 +463,7 @@ impl Sandbox {
 
     /// The board's environment file, below the sandbox's home.
     pub fn env_file(&self) -> PathBuf {
-        self.home
-            .path()
-            .join(".config/agent-board/agent-board.env")
+        self.home.path().join(".config/agent-board/agent-board.env")
     }
 
     /// The state directory of the board in the sandbox.

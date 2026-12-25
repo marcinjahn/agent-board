@@ -181,10 +181,7 @@ fn a_dry_run_makes_no_missing_directory() {
     assert_temporary(&runtime);
     let overridden = [
         ("AGENT_BOARD_STATE", state.to_str().expect("UTF-8")),
-        (
-            "AGENT_BOARD_RUNTIME_DIR",
-            runtime.to_str().expect("UTF-8"),
-        ),
+        ("AGENT_BOARD_RUNTIME_DIR", runtime.to_str().expect("UTF-8")),
     ];
     let before = world.snapshot();
 

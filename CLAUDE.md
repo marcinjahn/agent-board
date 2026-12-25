@@ -241,8 +241,9 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   needs its own line there, a view module in `views/` none (see `docs/custom-views.md`). Debug builds read the files from disk,
   release builds embed them.
 - `storage-carry-over.js` (global `StorageCarryOver`) copies what the browser stored under the keys
-  of the page's earlier name to the present keys. The page loads it before its own script, and the
-  server sends it at `/storage-carry-over.js` with `no-store` through `fixed_page`.
+  of the page's earlier name to the present keys, once in each browser. The page loads it before its
+  own script, and the server sends it at `/storage-carry-over.js` with `no-store` through
+  `fixed_page`.
 - `terminal-queue.js` is the page's ordered queue of the terminal WebSocket's frames. The page loads
   it before its own script, and the server sends it with `no-store` through `fixed_page`. It is a
   top-level file because `vendor/` holds only unmodified third-party files. Anything that reacts to

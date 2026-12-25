@@ -171,11 +171,7 @@ mod tests {
 
     #[test]
     fn a_session_on_the_host_reads_every_images_directory() {
-        for state_dir in [
-            "/home/tester/.claude/agent-board",
-            "/var/board",
-            "/a/../b",
-        ] {
+        for state_dir in ["/home/tester/.claude/agent-board", "/var/board", "/a/../b"] {
             let config = config(state_dir, Some("/home/tester"));
             assert!(readable_from(&config, SessionLocation::Host), "{state_dir}");
         }

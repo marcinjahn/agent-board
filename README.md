@@ -1,4 +1,4 @@
-# Claude Code board
+# agent-board
 
 agent-board is a live page that shows what you owe each Claude Code session: pull requests to
 merge, decisions to make, things only you can do. One local server holds the boards of all sessions,
@@ -17,6 +17,8 @@ This repository holds the server and the tools that build and install it.
   the page and loaded before the page's own script.
 - `terminal-size.js`: the page's side of the terminal size (the arithmetic from the room the terminal
   has to a size, and when the page takes the size and gives it up), served and loaded the same way.
+- `storage-carry-over.js`: copies once the values the browser remembers for the page from the keys
+  of the board's earlier name to the present ones, served and loaded the same way.
 - `page-layout.js`: the page's layout rules (the window width at which the Decisions view and the
   Control view sit side by side, what to show for a session, which parts of the page surround the
   terminal, how high the terminal's frame, the message box and the status line are, when the
@@ -81,14 +83,14 @@ This repository holds the server and the tools that build and install it.
 - `tests/page/`: the Node tests of page logic that lives outside `board.js` and of the page's files,
   and in `third-view/` a check in a browser that a further custom view finds its place on the page
   (`terminal-queue.test.js` runs against the vendored xterm.js itself; `terminal-size.test.js`,
-  `page-layout.test.js`,
-  `session-follow.test.js`, `session-starting.test.js`, `item-rules.test.js`,
-  `session-state.test.js`, `mirrored-items.test.js`, `notification-rules.test.js`,
-  `list-update.test.js`, `image-attach.test.js`, `initiative-section.test.js` and `views.test.js`
-  test the twelve other scripts; `view-contract.test.js` runs every view module of `views/` through
-  the same checks and `view-document.test.js` checks that `docs/custom-views.md` names every member of a
-  view module; the screens `image-attach.test.js` reads and the samples of the view modules are
-  in `tests/page/fixtures/`).
+  `storage-carry-over.test.js`, `page-layout.test.js`, `session-follow.test.js`,
+  `session-starting.test.js`, `item-rules.test.js`, `session-state.test.js`,
+  `mirrored-items.test.js`, `notification-rules.test.js`, `list-update.test.js`,
+  `image-attach.test.js`, `initiative-section.test.js` and `views.test.js` test the thirteen other
+  scripts; `view-contract.test.js` runs every view module of `views/` through the same checks and
+  `view-document.test.js` checks that `docs/custom-views.md` names every member of a view module;
+  the screens `image-attach.test.js` reads and the samples of the view modules are in
+  `tests/page/fixtures/`).
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 

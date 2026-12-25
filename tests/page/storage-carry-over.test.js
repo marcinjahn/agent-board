@@ -34,6 +34,7 @@ test("every remembered value is copied and its old key is left", () => {
     ...Object.fromEntries(
       NAMES.map((name) => [`agent-board.${name}`, `value of ${name}`]),
     ),
+    "agent-board.carried-over": "yes",
   });
 });
 
@@ -45,6 +46,7 @@ test("only the keys there are values for are written", () => {
   assert.deepStrictEqual(contents(stored), {
     "session-board.terminal": "closed",
     "agent-board.terminal": "closed",
+    "agent-board.carried-over": "yes",
   });
 });
 
@@ -59,7 +61,10 @@ test("a value stored under the new key is not copied over", () => {
 
   carryOver(stored.read, stored.write);
 
-  assert.deepStrictEqual(contents(stored), entries);
+  assert.deepStrictEqual(contents(stored), {
+    ...entries,
+    "agent-board.carried-over": "yes",
+  });
 });
 
 test("a second run changes nothing", () => {
@@ -70,6 +75,19 @@ test("a second run changes nothing", () => {
   carryOver(stored.read, stored.write);
 
   assert.strictEqual(stored.values.get("agent-board.sessions"), "300");
+});
+
+test("a value removed after the copying does not come back", () => {
+  const stored = storage({ "session-board.turn-notifications": "on" });
+
+  carryOver(stored.read, stored.write);
+  stored.values.delete("agent-board.turn-notifications");
+  carryOver(stored.read, stored.write);
+
+  assert.strictEqual(
+    stored.values.has("agent-board.turn-notifications"),
+    false,
+  );
 });
 
 test("a storage that refuses is survived", () => {

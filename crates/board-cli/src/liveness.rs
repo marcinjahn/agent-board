@@ -351,11 +351,8 @@ mod tests {
 
     #[test]
     fn one_claude_above_is_not_a_nested_run() {
-        let processes = Processes::new(&[
-            (50, "agent-board", 40),
-            (40, "bash", 30),
-            (30, "claude", 1),
-        ]);
+        let processes =
+            Processes::new(&[(50, "agent-board", 40), (40, "bash", 30), (30, "claude", 1)]);
 
         assert!(!processes.is_nested_run(50));
     }

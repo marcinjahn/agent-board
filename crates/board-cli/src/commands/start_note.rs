@@ -141,16 +141,18 @@ mod tests {
     #[test]
     fn the_two_forms_differ_only_in_the_command_and_its_introduction() {
         let path = "/opt/board/bin/agent-board";
+        let by_name = note(ON_THE_PATH, SHORT_COMMAND);
+        // The note begins with the board's name, which is not the command.
+        let (board, text) = by_name.split_once(": ").unwrap();
 
-        assert_eq!(
-            note(ON_THE_PATH, SHORT_COMMAND)
-                .replace(
-                    "`agent-board` is on your PATH",
-                    "The board's command is `agent-board`"
-                )
-                .replace("agent-board", path),
-            note(BY_ITS_PATH, path)
-        );
+        let text = text
+            .replace(
+                "`agent-board` is on your PATH",
+                "The board's command is `agent-board`",
+            )
+            .replace("agent-board", path);
+
+        assert_eq!(format!("{board}: {text}"), note(BY_ITS_PATH, path));
     }
 
     #[test]
