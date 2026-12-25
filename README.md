@@ -249,7 +249,8 @@ yet: <reason>; trying again every 2 s`. It never stops the board from serving on
 To listen on every interface, write `0.0.0.0` (all IPv4 interfaces, loopback included) or `::` (all
 IPv6 interfaces) explicitly; the board never does it on its own. The `Host` header check accepts
 `127.0.0.1`, `localhost`, each configured listen address, each host name, the local name and the
-bare host name, always with the port. Names match in any letter case; addresses match exactly.
+bare host name, with the port; a name of `AGENT_BOARD_HOST_NAMES` also without it, unless it is an
+IP address or `localhost`. Names match in any letter case; addresses match exactly.
 It does not accept `0.0.0.0` or `::` as a name, so with them you must list the address the phone
 uses: under `0.0.0.0`, its IPv4 address in either `AGENT_BOARD_LISTEN_ADDRESSES` or
 `AGENT_BOARD_HOST_NAMES`; under `::`, its IPv6 address in `AGENT_BOARD_LISTEN_ADDRESSES`, because
@@ -258,7 +259,8 @@ and gets no socket of its own. An IP address given in `AGENT_BOARD_HOST_NAMES` i
 a listen address (see below); a public one gets no link on the page.
 
 The Control view's terminal WebSocket checks its `Origin` header against the same names and
-addresses (see [Security](#security)).
+addresses; an `https` origin is accepted for the names of `AGENT_BOARD_HOST_NAMES` only (see
+[Security](#security)).
 
 `install` creates the environment file only when there is none, and never changes an existing one.
 If your file is older, add the lines by hand. A fresh file has them commented out.
@@ -312,7 +314,8 @@ as `pc.example.com`, its first label) and accepts two names without any setting:
 - the bare host name, `http://<host name>:7433/`.
 
 Nothing is written to the environment file. Names in the `Host` header match in any letter case, and
-the port is always required. A host name that is not a valid DNS name, and `localhost`, give no
+these two need the port unless you also list them in `AGENT_BOARD_HOST_NAMES`. A host name
+that is not a valid DNS name, and `localhost`, give no
 local name. After renaming the machine, run `systemctl --user restart agent-board.service`.
 
 The board publishes nothing through mDNS. The name is answered by the PC's own mDNS responder, which
@@ -417,6 +420,39 @@ tell them apart from the number and does not try, so an address in that range is
 belongs to, when you list it or when a wildcard is configured. With explicit listen addresses only
 the listed one is served, which is the setup to use.
 
+#### Over tailscale serve
+
+`tailscale serve` can put https in front of the board: it serves it at the machine's tailnet name,
+with a certificate from Tailscale. The board itself still speaks plain HTTP.
+
+Put the full name in `AGENT_BOARD_HOST_NAMES`, for example
+`AGENT_BOARD_HOST_NAMES=mypc.tail1234.ts.net`, and run
+`systemctl --user restart agent-board.service`. `AGENT_BOARD_LISTEN_ADDRESSES` is not needed for
+this. Then serve the board on one of two https ports; any other is refused:
+
+```sh
+tailscale serve --bg --https=7433 http://127.0.0.1:7433   # https://mypc.tail1234.ts.net:7433/
+tailscale serve --bg --https=443 http://127.0.0.1:7433    # https://mypc.tail1234.ts.net/
+```
+
+On Linux this may need `sudo`, or your user set as Tailscale's operator. On the board's port, serve
+needs that port on the machine's tailnet address, so it clashes with a board that listens on that
+address, on `0.0.0.0` or on `::`; then use 443.
+
+- There is no sign-in: every device and user of the tailnet can read and steer every session.
+- `agent-board cleanup` works on the machine itself only.
+- Never use `tailscale funnel`: it puts the board on the public internet.
+- Never use `--tcp` or `--tls-terminated-tcp`: they pass raw bytes on from loopback, so the board
+  cannot tell a device of the tailnet from a program on this machine.
+- Do not use the board where `tailscaled` runs in userspace networking mode
+  (`--tun=userspace-networking`). There, whenever serve is not serving the board's own port (serve
+  on 443 only, or turned off), a device of the tailnet that the access rules allow reaches the board
+  on that port and can pass for a program on this machine.
+
+If the page answers "open the board at http://127.0.0.1" at one of the two addresses, check the
+setting and restart the board. The journal names each refused name and the setting, once for each
+name.
+
 ### Browser notifications
 
 The board page can raise a browser notification about a live session that is not archived, for three
@@ -444,9 +480,10 @@ browser's permission.
   each thing notifies once. Clicking a notification brings up the board on that session. There is no
   sound.
 - They need a secure origin: they work at `http://127.0.0.1:7433/` or `http://localhost:7433/` on the
-  computer that runs the board, not on a phone or over the LAN, where the control says why. The two
-  loopback names are separate origins to the browser, so a board open under both can notify once
-  from each.
+  computer that runs the board, and at an https address (see [Over tailscale
+  serve](#over-tailscale-serve)), not over plain HTTP from elsewhere, where the control says why.
+  Many phone browsers do not raise them even over https. Each address is a separate origin to the
+  browser, so a board open under two can notify once from each.
 - They come only from an open board tab, with no service worker or push.
 
 ### Session titles
@@ -2123,7 +2160,8 @@ picture of each arrangement. The second takes pictures of the page; `--help` lis
 
 ## Security
 
-The board has no authentication and speaks plain HTTP, with no TLS, pairing or token. That is a
+The board has no authentication and speaks plain HTTP, with no TLS, pairing or token, though
+[`tailscale serve`](#over-tailscale-serve) can put https in front of it. That is a
 decision, not an omission. Whoever can reach the board can read every session's board (titles, items
 and answers), answer decisions, tick actions as done, archive sessions, and request deployments
 through the deploy hub. An answer or a tick is also typed into a session with the hook set as a
@@ -2141,9 +2179,12 @@ asked anything and without any unsaved work being saved. Like every endpoint tha
 only JSON and goes through the `Host` header check, which keep web pages out and nothing else.
 
 `POST /api/cleanup` (see [Cleaning up](#cleaning-up)) lists and removes what the board keeps for dead
-sessions and its leftovers, and nothing else. It answers only a caller whose address is the machine
-itself (loopback) and answers 403 to any other. This does not keep out a process in a cage, which
-reaches the board on such an address too, nor anything that a proxy on the machine passes on.
+sessions and its leftovers, and nothing else. It answers only a request from this machine itself:
+the caller's address is loopback, the `Host` is `127.0.0.1`, `[::1]` or `localhost` with the port,
+and there is no `Forwarded`, `X-Real-IP`, `X-Forwarded-*` or `Tailscale-*` header. Any other request
+gets 403, so one that a proxy on the machine marks with such a header, as `tailscale serve` does,
+or passes on with a `Host` other than those is refused. This does not keep out a process in a cage,
+which reaches the board on loopback too, nor a proxy that passes raw bytes on.
 
 They can also start sessions: `POST /api/start` opens a terminal window on the desktop of the machine
 the board runs on (see [Starting a session from the page](#starting-a-session-from-the-page)) and
@@ -2256,7 +2297,8 @@ The refusal does not make a wildcard safe on a cafe, hotel or office network, wh
 private too. List specific addresses there.
 
 If you listen on a tailnet address (see [Reaching the board over
-Tailscale](#reaching-the-board-over-tailscale)), every device and user in the tailnet can read and
+Tailscale](#reaching-the-board-over-tailscale)) or use
+[`tailscale serve`](#over-tailscale-serve), every device and user in the tailnet can read and
 drive every session, from outside your local network. Tailnet membership is then the only barrier.
 
 The `Host` header check and the requirement that requests carry JSON only keep web pages in a
@@ -2268,8 +2310,10 @@ The JSON-only rule cannot protect a WebSocket, because a page on another site ma
 board without the browser asking first. The terminal WebSocket (`GET /api/sessions/<sid>/terminal`,
 and `GET /api/start/<name>/terminal` for a starting session) therefore checks the `Origin` header,
 which the browser sets to the page that opens it, and refuses with 403 unless it is `http://`
-followed by a name or address the `Host` header check accepts. An origin with `https`, with no
-`Origin` header at all, or the origin `null` is refused. This keeps web pages out; like the other
+followed by a name or address the `Host` header check accepts, with the port (none means port 80),
+or `https://` followed by a name of `AGENT_BOARD_HOST_NAMES` that is not an IP address or
+`localhost`, with the board's port or none. Any other `https` origin, a request with no `Origin`
+header at all and the origin `null` are refused. This keeps web pages out; like the other
 checks, it does not stop a program that sends any `Origin` it likes.
 
 Typed delivery is recorded in the event log too, as `typed_sent`, `typed_failed`, `sent_again`,

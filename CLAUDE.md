@@ -188,7 +188,9 @@ built binary's `list`, so its empty-listing line and the way on it prints follow
 ## Cleaning up
 
 What goes when a session is gone is decided in `board_server::cleanup` only, for the `cleanup`
-command, `POST /api/cleanup` and the server's start. A new file or directory in the state directory
+command, `POST /api/cleanup` and the server's start. Whether a request comes from this machine is
+answered by `Caller` (`crates/board-server/src/caller.rs`) only, and a header only ever refuses.
+A new file or directory in the state directory
 gets a decision there: a new directory has its constant in `board_core::state_directory` and a row
 (`OWNED`, `UNOWNED`) or a decision to keep it, and the README's "What the board writes" says so.
 
@@ -235,7 +237,8 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   (`layout.css` the arrangement's rules, `page-layout.js` the decisions behind them), in the layers
   declared atop `styles/tokens.css`. Other stylesheets take colours, corners and type sizes from its
   tokens. In `board.js` requests go through `request`, the terminal's WebSocket is opened in
-  `connectTerminal` and the browser's storage is used through `storedValue` and `storeValue`.
+  `connectTerminal`, its address made in `terminalUrl` only, and the browser's storage is used
+  through `storedValue` and `storeValue`.
   `tests/page/page-sources.test.js` and `page-styles.test.js` hold these rules.
 - `crates/board-server/src/assets.rs` embeds each asset by name (`#[include = ...]`); a new asset
   needs its own line there, a view module in `views/` none (see `docs/custom-views.md`). Debug builds read the files from disk,
