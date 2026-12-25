@@ -1007,8 +1007,8 @@ never fail the session, so what happens while the server is not running is not r
 #### The states
 
 The page shows the state on the session's tab as a state mark, in the session's header as text, with
-how long ago it began, and on a phone or tablet in the bar above the terminal (see [On a desk and on
-a phone](#on-a-desk-and-on-a-phone)). The first line that applies wins:
+how long ago it began, and on a phone or tablet in the bar at the top of the page (see [On a desk and
+on a phone](#on-a-desk-and-on-a-phone)). The first line that applies wins:
 
 | State                       | Meaning                                                                                                                                                   | Mark on the tab             | Header, where it differs                     |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | -------------------------------------------- |
@@ -1231,8 +1231,8 @@ The board page can show a controllable session's terminal, live, and type into i
 two views, chosen with the "Decisions" and "Control" buttons at the top of the session's header: the
 Decisions view is the board's items, as always, and the Control view is the terminal. The "Decisions" button
 shows how many items need you, so the count stays in sight in the Control view, where the sessions
-keep their counts too (on a phone or tablet the Control view of a live session has no tab strip, and
-the switch in its bar keeps the count). The Control view has no search, and the page's keyboard shortcuts are off while
+listed at the side keep their counts too (on a phone or tablet and in a narrow window the switch is in
+the bar at the top of the page). The Control view has no search, and the page's keyboard shortcuts are off while
 the focus is in the terminal, the message box or the key row. On a wide screen with a mouse or
 trackpad the two views are shown side by side and the buttons are not shown (see [Both views side by
 side](#both-views-side-by-side)).
@@ -1253,8 +1253,8 @@ side-by-side layout both addresses show both views.
 - **A session that has ended** shows "This session has ended." To start a new one, see [Starting a
   session from the page](#starting-a-session-from-the-page).
 - **A live session** shows its terminal and the message box, and on a phone or tablet
-  the key row too, under a bar with the state of the connection (see [On a desk and on a
-  phone](#on-a-desk-and-on-a-phone)).
+  the key row too, under the bar at the top of the page, which shows the state of the connection
+  while there is none (see [On a desk and on a phone](#on-a-desk-and-on-a-phone)).
 
 The terminal shows the session as it is now, at the session size, scaled down to fit the width of
 the screen. A session that was started before you opened the page shows its current screen, with no
@@ -1335,7 +1335,8 @@ What the page sends and the session shows is recorded as described under [Securi
 
 ### On a desk and on a phone
 
-The Control view is arranged by the pointer. With a mouse or trackpad (a fine pointer):
+The page is arranged by the window's width and the pointer. With a mouse or trackpad (a fine
+pointer) in a window wider than 700 px:
 
 - **The sessions** stand in a list at the side, headed by the "New session" button. A title takes
   at most two lines and shows whole as a tooltip, with the state mark before it and the count and
@@ -1343,34 +1344,37 @@ The Control view is arranged by the pointer. With a mouse or trackpad (a fine po
   are below and how many of those wait for you; a press on it scrolls on. At the foot are the
   keyboard shortcuts (folded while the list does not fit), the notification switches and "Open on
   phone".
-- **In a small window** (and on a phone or tablet) the sessions are a strip above the page instead,
-  one row in every view. A tab narrows only while at least about eight characters of its title stay
-  readable, and then the row scrolls sideways: the mouse wheel over it turns it, and the selected
-  tab stays in view. The wheel over the strip never scrolls the page, also when the strip is at its
-  end or all tabs fit. With Ctrl or Meta held it is left to the browser (Ctrl zooms), and a sideways
-  gesture scrolls the strip only.
-- **The "New session" button** of a strip is in it only while a terminal is on screen, at its right
-  edge, where it stays while the tabs scroll under it; otherwise it is above the strip. On a phone
-  or tablet the Control view has none.
+
+On a phone or tablet, and in a window of 700 px or less, **a bar** stands at the top in both views
+and stays there while the page scrolls:
+
+- It has the count of what waits for you, the session's displayed title on two lines at most with
+  the state mark and its label under it, the Decisions/Control switch with the count of items that
+  need you, and a menu button `⋯`. `+N` beside the title says that N other sessions wait for you.
+  "Waiting for you" is marked with its count alone; a label too long ends in an ellipsis, and a
+  session without a state shows the title alone. While the terminal of the open Control view is not
+  connected, the state of the connection stands in place of the state.
+- **The title** opens the sessions page, below the bar: the same rows as the list at the side, "N
+  ended", and "New session" at its end. Choosing a session shows it; the title again or Escape closes
+  the page without a choice. The Decisions view keeps its place meanwhile.
+- **The menu** holds the state of the connection and the End session control (see [Ending a session
+  from the Control view](#ending-a-session-from-the-control-view)). It is off for a session that is
+  not live.
+- The keyboard shortcuts, the notification switches, "Open on phone" and the warnings are at the
+  foot of the page, except under the terminal of a live session.
+
+With a fine pointer the Control view is also:
+
 - **The message box** is one line, and grows while it has the focus or holds text. There is no key
   row.
-- **Below the side-by-side width** the Control view's header is one line: the session's displayed
-  title and the Decisions/Control switch. The state and what the session is doing now are in the
-  Decisions view.
+- **Below the side-by-side width**, with the sessions at the side, the Control view's header is one
+  line: the session's displayed title and the Decisions/Control switch. The state and what the
+  session is doing now are in the Decisions view. Under the bar it has no header.
 - **The terminal** ends at the bottom of the window.
 
 Without a fine pointer (a phone or tablet), the Control view of a live session fills the visible
 viewport, the part of the window the on-screen keyboard does not cover:
 
-- **A bar** at the top has the session's displayed title, under it the state mark with its label in
-  small type, the Decisions/Control switch with the count of items that need you, and a menu button
-  `⋯`. "Waiting for you" is marked with a square here, since the count is on the switch; a label too
-  long ends in an ellipsis, and a session without a state shows the title alone. While the terminal
-  is not connected, the state of the connection stands in place of title and state. The menu holds
-  the state of the connection and the End session control (see [Ending a session from the Control
-  view](#ending-a-session-from-the-control-view)).
-- **There is no tab strip and no session header** in the Control view; choose another session from
-  the Decisions view.
 - **The terminal** takes the height between the bar and the bottom, where the message box (one line,
   growing while it has the focus) and the key row (one line that scrolls sideways) sit.
 - **While the on-screen keyboard is open** the bar goes. The message box and the key row stay, above
@@ -1391,8 +1395,8 @@ viewport, the part of the window the on-screen keyboard does not cover:
   before and with the field keeping the focus, still counts as open (the bar stays away) until the
   focus leaves the field or you have opened and closed the keyboard again.
 
-A session that has ended, or cannot be reached yet, keeps the tab strip and the full header with the
-switch in its Control view on a phone as well, so there is a way back to the Decisions view.
+A session that has ended, or cannot be reached yet, shows only why in its Control view, under the
+bar, whose switch leads back to the Decisions view.
 
 ### Both views side by side
 
@@ -1583,8 +1587,8 @@ state directory holds a quote, a backslash or a control character: the board ref
 The End session control is in the control bar of the Control view of a live controllable session
 (and of a starting session, see [When the session asks something
 first](#when-the-session-asks-something-first)), away from the message box and the key row (on a
-phone or tablet, in the menu `⋯` of the bar above the terminal); the session list and the Decisions
-view have none. It
+phone or tablet and in a narrow window, in the menu `⋯` of the bar at the top, in either view); the
+session list and the Decisions view have none. It
 does exactly what `session-board kill` does (see [Ending a session](#ending-a-session)): the
 polite stage, a grace period of 10 seconds, then the forced stage. For a cage session the container
 is removed, which needs `podman` on the `PATH` of the board service; the service has the user
@@ -1614,15 +1618,14 @@ available.
 ## Starting a session from the page
 
 The "New session" button opens a form that starts a session on the desktop of the machine the board
-runs on. The button heads the sessions list. Where the sessions are a strip, it is above the strip,
-or at the strip's right edge while a terminal is on screen, so that it takes no row from the
-terminal. On a phone or tablet the Control view has no button; open the Decisions view.
+runs on. The button heads the sessions list; under the bar it ends the sessions page, which the
+title opens.
 
 At a desk with a terminal on screen the form opens over the page, beside the sessions list (or below
-the strip of tabs or the button's own row): nothing moves, the terminal keeps its size, and the session gets no
+the bar, as it does in the Control view of a phone or tablet): nothing moves, the terminal keeps its size, and the session gets no
 size change from it. A form taller than the window scrolls inside itself, and the wheel over it
 never scrolls the page behind it. Everywhere else it opens as a part of the page, above the session's
-header, and above a strip of tabs. Its Close button closes it, and so does Escape while the focus is outside the Control view (in
+header. Its Close button closes it, and so does Escape while the focus is outside the Control view (in
 the terminal, Escape goes to the session); a click beside it does not. It asks for:
 
 - **Directory.** Type an absolute path (`~` and `~/...` stand for the home directory), pick one of
@@ -1684,10 +1687,8 @@ its argument, not through the terminal.
   the name and the "Starting" mark. It has no count. While it is being ended the "Ending" mark stands
   instead, and once its terminal may not be connected again, it
   has neither. Its address is `#starting:<name>`, which survives a reload. On a phone or tablet the
-  view of a starting session has no Decisions/Control switch. The tab strip is shown above the
-  terminal while the on-screen keyboard is closed, when there is another tab, and the line above the
-  terminal is a shorter one, with the whole
-  line in the session menu.
+  view of a starting session has no Decisions/Control switch, and the bar shows a shorter form of the
+  line above the terminal, with the whole line in the session menu.
 - **Ending it.** "End session", then "End `<name>`?", ends it as `session-board kill` does. If it is
   still running 20 seconds later, the control says "Could not end this session: it is still
   running".

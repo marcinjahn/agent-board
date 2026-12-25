@@ -82,11 +82,11 @@
     border-top: 1px solid var(--line-strong);
   }
 
-  .wrap:not([data-arrangement="phone"]) .tabs > * {
+  .tabs > * {
     flex: none;
   }
 
-  .wrap:not([data-arrangement="phone"]) .tab-list {
+  .tab-list {
     display: flex;
     flex-direction: column;
   }
@@ -250,7 +250,8 @@
   /* ---------- phone ---------- */
 
   .wrap[data-arrangement="phone"] {
-    margin: 8px;
+    --page-margin: 8px;
+    margin: var(--page-margin);
     padding-top: env(safe-area-inset-top, 0px);
     padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px));
     padding-left: var(--pad-left);
@@ -262,17 +263,12 @@
 
   /* The columns' own boxes go, so that what they hold stands in the one column of the page. */
   .wrap[data-arrangement="phone"]
-    :is(.sessions, .sessions-foot, .tab-list, .workspace, .main-scroll) {
+    :is(.sessions, .sessions-foot, .workspace, .main-scroll) {
     display: contents;
-  }
-
-  .wrap[data-arrangement="phone"] .sessions-title {
-    display: none;
   }
 
   .wrap[data-arrangement="phone"]
     :is(
-      .start-bar,
       .start-panel,
       .note,
       main,
@@ -294,16 +290,8 @@
     max-width: none;
   }
 
-  .wrap[data-arrangement="phone"] .start-bar {
-    order: -3;
-  }
-
   .wrap[data-arrangement="phone"] .start-panel {
     order: -2;
-  }
-
-  .wrap[data-arrangement="phone"] .tabs {
-    order: -1;
   }
 
   .wrap[data-arrangement="phone"]
@@ -312,38 +300,57 @@
   }
 
   /* The view ends with the terminal's input, so the window holds it without scrolling. */
-  .wrap[data-arrangement="phone"][data-view="control"] {
+  .wrap[data-arrangement="phone"][data-view="control"]:has(#control-live:not([hidden])) {
     padding-bottom: 0;
   }
 
-  .wrap[data-arrangement="phone"][data-view="control"]
-    :is(.key-hints, .notify, .reach, .phone-panel, .reach-warnings) {
-    display: none;
-  }
-
-  /* The strip of session tabs */
-  .wrap[data-arrangement="phone"] .tabs {
+  /* The bar heads the page from edge to edge and stays while the page scrolls under it. */
+  .wrap[data-arrangement="phone"] .phone-bar {
     position: sticky;
     top: env(safe-area-inset-top, 0px);
-    z-index: 5;
-    background: var(--bg);
-    display: flex;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    gap: 8px;
-    padding-block: 12px;
-    scroll-padding-right: var(--start-reserve, 0px);
-    border-bottom: 1px solid var(--line);
+    z-index: 8;
+    order: -3;
+    box-sizing: border-box;
+    height: var(--bar);
+    margin: calc(-1 * var(--page-margin)) calc(-1 * (var(--page-margin) + var(--pad-right))) 0
+      calc(-1 * (var(--page-margin) + var(--pad-left)));
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
   }
 
-  .wrap[data-arrangement="phone"] .tabs::-webkit-scrollbar {
-    display: none;
+  .wrap[data-arrangement="phone"] .start-panel {
+    order: -2;
+  }
+
+  /* The sessions page covers everything below the bar and scrolls by itself. */
+  .wrap[data-arrangement="phone"] .tabs {
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + var(--bar));
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 7;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--page);
+  }
+
+  .wrap[data-arrangement="phone"] .tabs > * {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--measure);
+    margin-inline: auto;
+  }
+
+  /* The page behind keeps its place. */
+  html:has(.wrap[data-sessions-open]) {
+    overflow: hidden;
   }
 
   /* With a terminal on screen the start form opens over the page, so that the terminal keeps its
-     size. --form-top is set where the form opens below the strip of tabs. */
+     size. --form-top is set where the form opens below the bar. */
   .wrap .start-panel.over {
     --form-left: calc(var(--sessions-width) + var(--handle) + var(--space-3));
     box-sizing: border-box;
@@ -368,13 +375,7 @@
     position: relative;
   }
 
-  /* Keyed on the pointer, not the width: a small desktop window gets the same strip. */
   @media (pointer: coarse) {
-    .wrap[data-arrangement="phone"] .tabs {
-      margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
-      padding-inline: var(--pad-left) var(--pad-right);
-      scroll-padding-inline: var(--pad-left) var(--pad-right);
-    }
     /* The message box and the key row stay at the bottom edge of the view, above the on-screen
        keyboard, whatever the terminal above does while it rescales. */
     .control-input {
@@ -388,34 +389,42 @@
     }
   }
 
-  /* The compact Control view, without a fine pointer: the view fills the visible viewport, with a
-     one-line bar at the top, the message box and the key row at the bottom, and the terminal in
-     the height between. */
+  /* The compact Control view, without a fine pointer: the view fills the visible viewport, with
+     the bar at the top, the message box and the key row at the bottom, and the terminal in the
+     height between. */
   html.compact {
     overflow: hidden;
   }
 
-  /* The tab strip, where the compact view has one, takes the top edge, and the view what is left
-     below it. --strip-height is the strip's height, safe area included, and 0 without a strip. */
-  .wrap.compact .tabs {
+  /* The bar takes the top edge, and the view what is left below it. --bar-height is the bar's
+     height, safe area included, and 0 without a bar. */
+  .wrap.compact .phone-bar {
     position: fixed;
     top: var(--visible-top, 0px);
-    left: 0;
     right: 0;
-    z-index: 6;
-    margin-inline: 0;
-    padding: calc(env(safe-area-inset-top, 0px) + 6px) var(--pad-right) 6px var(--pad-left);
+    left: 0;
+    height: calc(var(--bar) + env(safe-area-inset-top, 0px));
+    margin: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .wrap.compact .tabs {
+    top: calc(var(--visible-top, 0px) + env(safe-area-inset-top, 0px) + var(--bar));
+  }
+
+  .wrap.compact .start-panel.over {
+    z-index: 7;
   }
 
   .wrap.compact .control {
     position: fixed;
-    top: calc(var(--visible-top, 0px) + var(--strip-height, 0px));
+    top: calc(var(--visible-top, 0px) + var(--bar-height, 0px));
     left: 0;
     right: 0;
     z-index: 6;
     width: auto;
-    height: calc(var(--visible-height, 100%) - var(--strip-height, 0px));
-    padding: max(0px, env(safe-area-inset-top, 0px) - var(--strip-height, 0px)) var(--pad-right) 0
+    height: calc(var(--visible-height, 100%) - var(--bar-height, 0px));
+    padding: max(0px, env(safe-area-inset-top, 0px) - var(--bar-height, 0px)) var(--pad-right) 0
       var(--pad-left);
     background: var(--bg);
   }

@@ -3,8 +3,8 @@
    layout), the width of the sessions list, the split between the two views and what the keys and
    values of the two dividers are, what to show for a session, which parts of the page surround the
    terminal, what a low screen or an open on-screen keyboard leaves of them, how high the terminal's
-   frame and the message box are, where the wheel goes over the tab strip and the start form, and
-   which key chord leaves the terminal. */
+   frame and the message box are, where the wheel goes over the start form, and which key chord
+   leaves the terminal. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.PageLayout = factory();
@@ -44,7 +44,7 @@
      keyboard. */
   var SQUEEZED_HEIGHT = 120;
 
-  /* The visible viewport's height, in CSS pixels, that the compact bar, the message box, the key row
+  /* The visible viewport's height, in CSS pixels, that the bar, the message box, the key row
      and five rows of the terminal need together above an open on-screen keyboard. */
   var LOW_WITH_KEYBOARD_HEIGHT = 220;
 
@@ -471,7 +471,7 @@
     );
   }
 
-  /* Whether the on-screen keyboard leaves too little for the compact bar beside the inputs and the
+  /* Whether the on-screen keyboard leaves too little for the bar beside the inputs and the
      terminal. */
   function lowWithKeyboard(input) {
     return (
@@ -490,29 +490,22 @@
     );
   }
 
-  /* Which parts of the page show with a session on screen. With a fine pointer the tab strip is
-     always there, there is no key row and the message box is one line that grows while focused or
-     holding text; side by side the header stays full, below that width the Control view has a
-     one-line header and the Decisions view the full one and no message box. Without a fine pointer
-     the Decisions view is unchanged, and the Control view drops the tab strip and the header for a
-     compact bar, a key row and a message box. All of them stay while the on-screen keyboard is open,
-     unless it leaves little: with `low` (lowWithKeyboard()) the bar goes, and with `messageFocused`
-     the key row too; with `squeezed` the part being typed in is all there is, which is the message
-     box with `messageFocused` and the terminal otherwise.
-     `start` says where the button that starts a new session goes: "bar", its own row above the
-     tab strip; "tabs", the end of the tab strip, so that it costs the terminal no row; "none",
-     nowhere. Where the tabs are a list at the side, the page puts "tabs" in the bar too. With a
-     fine pointer it is in the strip while a terminal is on screen (`terminal`: side
-     by side with a live session, or the Control view of one) and in the bar otherwise, whatever the
-     window width; without one the Decisions view has the bar and the compact Control view no
-     button.
+  /* Which parts of the page show with a session on screen. `bar` says whether the bar heads the
+     page, which it does in the `phone` arrangement (`phone`) and always without a fine pointer.
+     With a fine pointer there is no key row and the message box is one line that grows while
+     focused or holding text; side by side the header stays full, below that width the Control view
+     has a one-line header, or none under the bar, and the Decisions view the full one and no
+     message box. Without a fine pointer the Decisions view has the full header, and the Control
+     view is the compact one: the bar, a key row and a message box. All of them stay while the
+     on-screen keyboard is open, unless it leaves little: with `low` (lowWithKeyboard()) the bar
+     goes, and with `messageFocused` the key row too; with `squeezed` the part being typed in is
+     all there is, which is the message box with `messageFocused` and the terminal otherwise.
      `frame` says whether the terminal's frame shows.
-     `form` says how the start form opens: "over" the page, taking no room from anything, with a fine
-     pointer and a terminal on screen; "none" in the compact Control view, which has no button;
-     "block", a part of the page, otherwise.
+     `form` says how the start form opens: "over" the page, taking no room from anything, while a
+     terminal is on screen (`terminal`) and in the compact view; "block", a part of the page,
+     otherwise.
      A starting session (`starting`) has the parts of the Control view at that width and pointer,
-     without the message box; without a fine pointer it keeps the tab strip while the on-screen
-     keyboard is closed, so that another session is in reach. */
+     without the message box. */
   function controlParts(input) {
     if (input.starting) {
       var parts = controlParts(
@@ -523,48 +516,41 @@
         }),
       );
       parts.messageBox = false;
-      if (!input.finePointer) parts.tabs = !input.keyboardOpen;
       return parts;
     }
     if (input.finePointer) {
       var control = input.view === "control";
       return {
-        tabs: true,
-        header: input.wide || !control ? "full" : "line",
-        bar: false,
+        header: input.wide || !control ? "full" : input.phone ? "none" : "line",
+        bar: input.phone === true,
         frame: true,
         keyRow: false,
         messageBox: input.wide || control,
         messageGrows: "focus-or-text",
-        start: input.terminal ? "tabs" : "bar",
         form: input.terminal ? "over" : "block",
       };
     }
     if (input.view === "decisions") {
       return {
-        tabs: true,
         header: "full",
-        bar: false,
+        bar: true,
         frame: true,
         keyRow: false,
         messageBox: false,
         messageGrows: "focus",
-        start: "bar",
         form: "block",
       };
     }
     var squeezedOut = input.keyboardOpen && input.squeezed === true;
     var low = squeezedOut || (input.keyboardOpen && input.low === true);
     return {
-      tabs: false,
       header: "none",
       bar: !low,
       frame: !(squeezedOut && input.messageFocused),
       keyRow: !squeezedOut && !(low && input.messageFocused),
       messageBox: !squeezedOut || input.messageFocused === true,
       messageGrows: "focus",
-      start: "none",
-      form: "none",
+      form: "over",
     };
   }
 
@@ -640,21 +626,6 @@
     else if (input.compact && input.above + input.inputs + input.row > input.height) place = "over";
     else place = "room";
     return { place: place, width: input.width, height: input.height };
-  }
-
-  /* What a wheel over the tab strip does. "leave": the browser handles it, as zoom (Ctrl or Meta
-     held) or as a sideways scroll. "turn": scroll the strip sideways and stop the default, at its end
-     too. "stop": the strip does not overflow, so stop the default and do nothing. The page never
-     scrolls from a wheel over the strip. */
-  function stripWheel(input) {
-    if (
-      input.ctrlKey ||
-      input.metaKey ||
-      Math.abs(input.deltaY) <= Math.abs(input.deltaX)
-    ) {
-      return "leave";
-    }
-    return input.overflows ? "turn" : "stop";
   }
 
   /* Whether one of the scrollable boxes, each with its scrollTop, clientHeight and scrollHeight, can
@@ -734,7 +705,6 @@
     terminalFrame: terminalFrame,
     messageBoxHeight: messageBoxHeight,
     pendingRow: pendingRow,
-    stripWheel: stripWheel,
     belowEdge: belowEdge,
     scrollsWithin: scrollsWithin,
     leavesTerminal: leavesTerminal,

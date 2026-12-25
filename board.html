@@ -14,6 +14,36 @@
 <link rel="stylesheet" href="styles/components.css" />
 
 <div class="wrap" data-arrangement="phone" data-view="decisions">
+  <div class="phone-bar" id="phone-bar" hidden>
+    <button
+      type="button"
+      class="bar-title"
+      id="sessions-switch"
+      aria-expanded="false"
+      aria-controls="tabs"
+      aria-labelledby="bar-name"
+      aria-describedby="bar-state bar-others"
+    >
+      <span class="bar-lead" id="bar-lead"></span>
+      <span class="bar-text">
+        <span class="bar-name" id="bar-name"></span>
+        <span class="bar-state" id="bar-state" hidden>
+          <span id="bar-mark" aria-hidden="true"></span>
+          <span class="bar-label" id="bar-label"></span>
+        </span>
+      </span>
+      <span class="bar-others" id="bar-others"></span>
+    </button>
+    <div class="views" id="bar-views" role="group" aria-label="View"></div>
+    <button
+      type="button"
+      class="btn quiet"
+      id="control-menu"
+      aria-label="Session menu"
+      aria-expanded="false"
+      aria-controls="control-bar"
+    ></button>
+  </div>
   <div class="sessions" id="sessions">
     <div class="start-bar" id="start-bar" hidden>
       <h2 class="sessions-title">Sessions</h2>
@@ -74,24 +104,6 @@
     <section class="control" id="control" aria-label="Control view" hidden>
       <p class="goal" id="control-hint" role="status" hidden></p>
       <div class="control-live" id="control-live" hidden>
-        <div class="compact-bar" id="compact-bar" hidden>
-          <span class="compact-title" id="compact-title">
-            <span class="compact-name" id="compact-name"></span>
-            <span class="compact-state" id="compact-state" hidden>
-              <i id="compact-mark" aria-hidden="true"></i>
-              <span class="compact-label" id="compact-label"></span>
-            </span>
-          </span>
-          <div class="views" id="compact-views" role="group" aria-label="View"></div>
-          <button
-            type="button"
-            class="btn quiet"
-            id="control-menu"
-            aria-label="Session menu"
-            aria-expanded="false"
-            aria-controls="control-bar"
-          ></button>
-        </div>
         <div class="control-bar" id="control-bar">
           <span class="control-state" id="control-state" role="status"></span>
           <span class="control-keys" id="control-keys" hidden></span>

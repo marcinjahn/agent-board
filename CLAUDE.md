@@ -244,18 +244,16 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   `fixed_page`. It is a top-level file for the same reason as `terminal-queue.js`.
 - `page-layout.js` (global `PageLayout`) holds the page's layout rules: how the window is
   arranged (`arrangement()`: `desk`, `narrow` or `phone`) and the width from which it is `desk`, the choice of what to show for a session, which parts of the page
-  surround the terminal (`controlParts()`: tab strip, header, compact bar, terminal frame, key row,
-  message box, by pointer and view, and where the start button goes: its own bar (the head of a list at the
-  side), the end of the tab
-  strip, or nowhere; its `form` field says whether the start form opens over the page, is a part of it or does
+  surround the terminal (`controlParts()`: header, bar, terminal frame, key row, message box, by
+  pointer, arrangement and view; its `form` field says whether the start form opens over the page, is
+  a part of it or does
   not show), when a phone's keyboard leaves room only for the part being typed in (`squeezed()`, under
   `SQUEEZED_HEIGHT`), where the terminal stands (`terminalPlace()`, the measures `terminalRoom()`
   gives to `terminal-size.js`; the compact view is measured by its own box and never by
   `visualViewport.offsetTop`, which Safari on iOS has already taken off every box), how high the
   terminal's frame is and which part of a frame lower than the terminal shows
   (`terminalFrame()`, the cursor's row), how high the message box's field is on a phone or tablet,
-  where it grows only while the terminal keeps its fewest rows (`messageBoxHeight()`), what a wheel
-  does over the tab strip, which only the `phone` arrangement has (`stripWheel()`) and whether the start form's boxes can still scroll under
+  where it grows only while the terminal keeps its fewest rows (`messageBoxHeight()`), whether the start form's boxes can still scroll under
   one (`scrollsWithin()`), whether the on-screen keyboard is open (`keyboardOpen()` for one measure,
   `nextKeyboard()` over time, which remembers heights by window width and records them only once
   width and height have been still for `KEYBOARD_SETTLE_MS`, kept shorter than the `settleMs` of
@@ -267,7 +265,10 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   scroll by themselves and the document does not; in the others the document scrolls. `scrollerOf()`
   is the only code that names what scrolls a view: take `decisionsScroller()` and `areaSeen()`,
   never the window's scroll. `phone` drops the columns' boxes with `display: contents` and orders
-  their parts with `order`. In the Control view alone `#app` stays, because it holds the header.
+  their parts with `order`. Its sessions are a page (`#tabs`) that the title of `#phone-bar` opens,
+  drawn by the functions that draw the list at the side; `placeSessionsList()` and
+  `placeControlBar()` move the start button and the Control bar (there the session menu) into place,
+  so each exists once. In the Control view alone `#app` stays, because it holds the header.
   In `desk` the user can close the Control view for every session (`closeControlView()`,
   `readTerminalClosed()`, `closed` or no key at all under `session-board.terminal`). `data-rail` is
   then on `.wrap`, `#terminal-rail` stands in the place of `#control`, `data-view` is `decisions`, and
@@ -332,7 +333,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
     `board_server::cleanup` removes there, the directories of session hosts that are gone.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
 - `session-state.js` (global `SessionState`) holds the one rule for the state of a session and for
-  what its tab, the header and the phone's bar show of it: the first state that applies, its texts,
+  what its row, the header and the phone's bar show of it: the first state that applies, its texts,
   tone and shape (a drawing of `ICONS` in `board.js`), the count, the one trouble sign, since when, the "now" line
   (`derivedNow` while Claude works, else the `finishedNote` of finished work) and the `excerpt`
   while the turn is over. "Finished" is told only by `finishedAt`. `shown()` is all it exports and

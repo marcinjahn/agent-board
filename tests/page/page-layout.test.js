@@ -46,7 +46,6 @@ const {
   terminalFrame,
   messageBoxHeight,
   pendingRow,
-  stripWheel,
   belowEdge,
   scrollsWithin,
   leavesTerminal,
@@ -812,6 +811,7 @@ function parts(changes) {
       {
         finePointer: true,
         wide: false,
+        phone: false,
         view: "control",
         terminal: false,
         keyboardOpen: false,
@@ -822,14 +822,12 @@ function parts(changes) {
 }
 
 const FINE_PARTS = {
-  tabs: true,
   header: "full",
   bar: false,
   frame: true,
   keyRow: false,
   messageBox: true,
   messageGrows: "focus-or-text",
-  start: "tabs",
   form: "over",
 };
 
@@ -852,28 +850,33 @@ test("with a fine pointer side by side, the header stays full and the message bo
 
 test("with a fine pointer below the side-by-side width, the Control view has a one-line header and a message box", function () {
   assert.deepStrictEqual(parts({ view: "control", terminal: true }), {
-    tabs: true,
     header: "line",
     bar: false,
     frame: true,
     keyRow: false,
     messageBox: true,
     messageGrows: "focus-or-text",
-    start: "tabs",
     form: "over",
   });
 });
 
+test("in a narrow window with a fine pointer the bar stands in both views, and the Control view has no header", function () {
+  const control = parts({ phone: true, view: "control", terminal: true });
+  assert.strictEqual(control.bar, true);
+  assert.strictEqual(control.header, "none");
+  const decisions = parts({ phone: true, view: "decisions" });
+  assert.strictEqual(decisions.bar, true);
+  assert.strictEqual(decisions.header, "full");
+});
+
 test("with a fine pointer below the side-by-side width, the Decisions view has the full header and no message box", function () {
   assert.deepStrictEqual(parts({ view: "decisions" }), {
-    tabs: true,
     header: "full",
     bar: false,
     frame: true,
     keyRow: false,
     messageBox: false,
     messageGrows: "focus-or-text",
-    start: "bar",
     form: "block",
   });
 });
@@ -897,14 +900,12 @@ test("without a fine pointer, the Decisions view is unchanged whatever the windo
     assert.deepStrictEqual(
       parts({ finePointer: false, wide: wideWindow, view: "decisions" }),
       {
-        tabs: true,
         header: "full",
-        bar: false,
+        bar: true,
         frame: true,
         keyRow: false,
         messageBox: false,
         messageGrows: "focus",
-        start: "bar",
         form: "block",
       },
       "wide " + wideWindow,
@@ -928,15 +929,13 @@ test("without a fine pointer, the Control view is compact with a bar, a key row 
     assert.deepStrictEqual(
       parts({ finePointer: false, wide: wideWindow, view: "control" }),
       {
-        tabs: false,
         header: "none",
         bar: true,
         frame: true,
         keyRow: true,
         messageBox: true,
         messageGrows: "focus",
-        start: "none",
-        form: "none",
+        form: "over",
       },
       "wide " + wideWindow,
     );
@@ -1107,38 +1106,7 @@ test("the message box shows for a live session in the Control view, and in the D
   }
 });
 
-test("the start button is in the tab strip while a terminal is on screen at a desk, in the bar otherwise, and absent from the compact Control view", function () {
-  const cases = [
-    [true, true, "control", true, "tabs"],
-    [true, true, "decisions", true, "tabs"],
-    [true, true, "decisions", false, "bar"],
-    [true, true, "control", false, "bar"],
-    [true, false, "control", true, "tabs"],
-    [true, false, "control", false, "bar"],
-    [true, false, "decisions", false, "bar"],
-    [false, false, "control", false, "none"],
-    [false, true, "control", false, "none"],
-    [false, false, "decisions", false, "bar"],
-    [false, true, "decisions", false, "bar"],
-  ];
-  for (const [finePointer, wideWindow, view, terminal, start] of cases) {
-    for (const keyboardOpen of [false, true]) {
-      assert.strictEqual(
-        parts({
-          finePointer: finePointer,
-          wide: wideWindow,
-          view: view,
-          terminal: terminal,
-          keyboardOpen: keyboardOpen,
-        }).start,
-        start,
-        [finePointer, wideWindow, view, terminal, keyboardOpen].join(" "),
-      );
-    }
-  }
-});
-
-test("a starting session has the parts of the Control view at that width and pointer, without the message box and, on a phone, with the tab strip while the keyboard is closed", function () {
+test("a starting session has the parts of the Control view at that width and pointer, without the message box", function () {
   const cases = [
     { finePointer: true, wide: true },
     { finePointer: true, wide: false },
@@ -1158,7 +1126,6 @@ test("a starting session has the parts of the Control view at that width and poi
             Object.assign({ view: view, starting: true }, settings),
           );
           const expected = Object.assign({}, control, { messageBox: false });
-          if (!pointer.finePointer) expected.tabs = !keyboardOpen;
           assert.deepStrictEqual(
             starting,
             expected,
@@ -1170,74 +1137,51 @@ test("a starting session has the parts of the Control view at that width and poi
   }
 });
 
-test("a starting session at a desk has the tab strip, the full header side by side and a one-line header below, no key row, and no message box", function () {
+test("a starting session at a desk has the full header side by side and a one-line header below, no key row, and no message box", function () {
   assert.deepStrictEqual(parts({ wide: true, terminal: true, starting: true }), {
-    tabs: true,
     header: "full",
     bar: false,
     frame: true,
     keyRow: false,
     messageBox: false,
     messageGrows: "focus-or-text",
-    start: "tabs",
     form: "over",
   });
   assert.deepStrictEqual(parts({ terminal: true, starting: true }), {
-    tabs: true,
     header: "line",
     bar: false,
     frame: true,
     keyRow: false,
     messageBox: false,
     messageGrows: "focus-or-text",
-    start: "tabs",
     form: "over",
   });
 });
 
-test("a starting session on a phone has the tab strip, the bar and the key row while the keyboard is closed, no tab strip while it is open, and no bar either where that leaves little", function () {
-  assert.deepStrictEqual(parts({ finePointer: false, starting: true }), {
-    tabs: true,
+test("a starting session on a phone has the bar and the key row, and no bar where an open keyboard leaves little", function () {
+  const compact = {
     header: "none",
     bar: true,
     frame: true,
     keyRow: true,
     messageBox: false,
     messageGrows: "focus",
-    start: "none",
-    form: "none",
-  });
-  assert.deepStrictEqual(
-    parts({ finePointer: false, keyboardOpen: true, starting: true }),
-    {
-      tabs: false,
-      header: "none",
-      bar: true,
-      frame: true,
-      keyRow: true,
-      messageBox: false,
-      messageGrows: "focus",
-      start: "none",
-      form: "none",
-    },
-  );
+    form: "over",
+  };
+  for (const keyboardOpen of [false, true]) {
+    assert.deepStrictEqual(
+      parts({ finePointer: false, starting: true, keyboardOpen: keyboardOpen }),
+      compact,
+      String(keyboardOpen),
+    );
+  }
   assert.deepStrictEqual(
     parts({ finePointer: false, keyboardOpen: true, low: true, starting: true }),
-    {
-      tabs: false,
-      header: "none",
-      bar: false,
-      frame: true,
-      keyRow: true,
-      messageBox: false,
-      messageGrows: "focus",
-      start: "none",
-      form: "none",
-    },
+    Object.assign({}, compact, { bar: false }),
   );
 });
 
-test("the start form opens over the page at every desk layout that shows a terminal, whether or not the tab strip is there to hold the button", function () {
+test("the start form opens over the page at every desk layout that shows a terminal", function () {
   const cases = [
     { view: "control", terminal: true },
     { wide: true, view: "control", terminal: true },
@@ -1267,7 +1211,7 @@ test("the start form is part of a page that shows no terminal", function () {
   }
 });
 
-test("there is no start form in the compact Control view", function () {
+test("in the compact Control view the start form opens over the page", function () {
   for (const starting of [false, true]) {
     for (const keyboardOpen of [false, true]) {
       assert.strictEqual(
@@ -1277,60 +1221,10 @@ test("there is no start form in the compact Control view", function () {
           starting: starting,
           keyboardOpen: keyboardOpen,
         }).form,
-        "none",
+        "over",
         [starting, keyboardOpen].join(" "),
       );
     }
-  }
-});
-
-function wheel(changes) {
-  return stripWheel(
-    Object.assign(
-      {
-        overflows: true,
-        deltaX: 0,
-        deltaY: 100,
-        ctrlKey: false,
-        metaKey: false,
-      },
-      changes,
-    ),
-  );
-}
-
-test("a vertical wheel turns an overflowing strip and is stopped over one that does not overflow", function () {
-  for (const deltaY of [100, -100]) {
-    assert.strictEqual(wheel({ deltaY: deltaY }), "turn", "deltaY " + deltaY);
-    assert.strictEqual(
-      wheel({ deltaY: deltaY, overflows: false }),
-      "stop",
-      "deltaY " + deltaY,
-    );
-  }
-});
-
-test("a sideways or equally diagonal wheel over the strip is left to the browser", function () {
-  for (const overflows of [false, true]) {
-    for (const [deltaX, deltaY] of [
-      [100, 0],
-      [-100, 20],
-      [100, 100],
-      [-100, 100],
-    ]) {
-      assert.strictEqual(
-        wheel({ overflows: overflows, deltaX: deltaX, deltaY: deltaY }),
-        "leave",
-        [overflows, deltaX, deltaY].join(" "),
-      );
-    }
-  }
-});
-
-test("a wheel over the strip with Ctrl or Meta held is left to the browser", function () {
-  for (const overflows of [false, true]) {
-    assert.strictEqual(wheel({ overflows: overflows, ctrlKey: true }), "leave");
-    assert.strictEqual(wheel({ overflows: overflows, metaKey: true }), "leave");
   }
 });
 

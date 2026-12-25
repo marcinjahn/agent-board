@@ -123,9 +123,11 @@
     railShown: "", // what the rail in its place shows of the session's state
     parts: null, // which parts of the page surround the terminal, set by render()
     compact: false, // whether the Control view is the compact one
-    compactShown: "", // what the compact bar's view switch shows now
-    stateBrief: null, // what the compact bar says instead of the terminal's state, if anything
-    menuOpen: false, // whether the compact bar's session menu is open
+    barViewsShown: "", // what the bar's view switch shows now
+    barShown: "", // what the marks and counts of the bar's title show now
+    pageOpen: false, // whether the sessions page is open
+    stateBrief: null, // what the bar says instead of the terminal's state, if anything
+    menuOpen: false, // whether the bar's session menu is open
     keyboard: null, // what PageLayout.nextKeyboard() returned last, see updateKeyboard()
     viewportSeen: null, // the {width, height} updateKeyboard() saw last
     viewportSettling: null, // the timer pending while those are still changing
@@ -174,7 +176,7 @@
     },
     showEnded: false,
     shownTabs: "",
-    stripSid: null,
+    listSid: null,
     /* The record of the session list, as updateChildren() keeps it. */
     tabsDrawn: [],
     /* Set once the user folds or unfolds the keyboard shortcuts, which then stay as left. */
@@ -534,7 +536,7 @@
     storeViews(views);
   }
 
-  /* The tabs hold the sessions whose Claude Code is running now, whatever state they last
+  /* The list holds the sessions whose Claude Code is running now, whatever state they last
      reported. */
   function isEnded(session) {
     return !session.live;
@@ -548,7 +550,7 @@
     return str(session.displayedTitle) || "Untitled session";
   }
 
-  /* Sessions that left the tabs when they ended and can be brought back; archived ones stay gone. */
+  /* Sessions that left the list when they ended and can be brought back; archived ones stay gone. */
   function endedSessions() {
     return S.sessions.filter(function (s) {
       return s.id !== S.sid && !s.archived && isEnded(s);
@@ -561,12 +563,12 @@
     });
   }
 
-  /* Every session with a tab, in the order of the tabs. */
+  /* Every session with a row, in the order of the rows. */
   function tabbedSessions() {
     return visibleSessions().concat(startingSessions());
   }
 
-  /* Which sessions have a tab and the state of each, which time alone can change. */
+  /* Which sessions have a row and the state of each, which time alone can change. */
   function tabStates() {
     return tabbedSessions()
       .map(function (s) {
@@ -761,7 +763,11 @@
     var shown = view || rememberedView(sid);
     showFragment(sid, shown);
     selectSession(sid, shown);
+    /* Another session or view leaves the session menu and a pending confirmation behind. */
+    showControlMenu(false);
+    confirmEnd(null);
     render();
+    closeSessionsPage();
   }
 
   /* Whether the session on screen has its terminal beside the Decisions view, open or closed. */
@@ -1171,8 +1177,10 @@
 
   function rememberFocus() {
     var a = document.activeElement;
-    if (!a || !($("app").contains(a) || $("tabs").contains(a) || a === startButton))
-      return null;
+    var kept = ["app", "tabs", "phone-bar"].some(function (id) {
+      return $(id).contains(a);
+    });
+    if (!a || !(kept || a === startButton)) return null;
     var row = a.closest("[data-item]");
     return {
       el: a,
@@ -1225,8 +1233,8 @@
     return scrollerOf($("main-scroll"));
   }
 
-  /* The part of the window the lists are seen in: that of what scrolls them, below the strip of
-     tabs where that sticks to its top. */
+  /* The part of the window the lists are seen in: that of what scrolls them, below the bar where
+     that sticks to its top. */
   function areaSeen() {
     var column = $("main-scroll");
     if (decisionsScroller() === column) {
@@ -1234,7 +1242,7 @@
       return { top: box.top, bottom: box.bottom };
     }
     return {
-      top: tabsInStrip() ? $("tabs").getBoundingClientRect().bottom : 0,
+      top: barStands() ? $("phone-bar").getBoundingClientRect().bottom : 0,
       bottom: document.documentElement.clientHeight,
     };
   }
@@ -1344,24 +1352,20 @@
       decisionsScroller().scrollTo({ top: 0, behavior: "instant" });
   }
 
-  /* The tabs keep their scroll across a render. The page is measured before a Control view that
-     comes on screen is shown, and may have no scrollbar then, so a strip is wider and its scroll
-     is clamped to the shorter range. The scroll is put back once the page is complete, and the
-     tabs move only to show the tab of a newly selected session. */
+  /* The list of sessions keeps its scroll across a render. The scroll is put back once the page
+     is complete, and the list moves only to show the row of a newly selected session. */
   function render() {
     draw(keepPlace);
   }
 
   /* `run` calls the change it is given, which draws the page. */
   function draw(run) {
-    var strip = $("tabs");
-    var left = strip.scrollLeft;
-    var top = strip.scrollTop;
+    var list = $("tabs");
+    var top = list.scrollTop;
     var lists = S.lists;
     run(renderPage);
     startAtTop(lists);
-    strip.scrollLeft = left;
-    strip.scrollTop = top;
+    list.scrollTop = top;
     fitSessionList();
     revealNewCurrentTab();
   }
@@ -1409,8 +1413,8 @@
     renderRail(shown.rail ? session : null);
     showControl(shown.control ? session : null);
     renderImageButton(shown.control ? session : null);
-    renderEndControl(shown.control ? session : null);
-    renderCompactBar(session);
+    renderEndControl(endControlSession());
+    renderBar(session);
     restoreFocus(memo);
     return steps;
   }
@@ -1471,22 +1475,17 @@
     );
   }
 
-  /* Whether the tabs run sideways above the page; otherwise they stand in the list at its side. */
-  function tabsInStrip() {
+  /* Whether the bar heads the page and the sessions are a page it opens; otherwise they are a
+     list at the side. */
+  function barStands() {
     return wrap().getAttribute("data-arrangement") === "phone";
   }
 
-  /* One tab alone is no choice, but the list at the side is there anyway. */
+  /* The list at the side is there also for one session. */
   function tabsWanted() {
     return (
-      visibleSessions().length >= (tabsInStrip() ? 2 : 1) || startingSessions().length > 0 || endedSessions().length > 0
+      visibleSessions().length > 0 || startingSessions().length > 0 || endedSessions().length > 0
     );
-  }
-
-  /* Whether the strip holds a tab besides the one of the session on screen, the "N ended" toggle
-     counted as one. */
-  function otherTabs() {
-    return tabbedSessions().length + (endedSessions().length ? 1 : 0) > 1;
   }
 
   function markClass(shown) {
@@ -1652,15 +1651,15 @@
   /* ---------- what does not fit of the list at the side ---------- */
 
   function listOverflows() {
-    return !tabsInStrip() && $("tab-list").offsetHeight > $("tabs").clientHeight;
+    return !barStands() && $("tab-list").offsetHeight > $("tabs").clientHeight;
   }
 
-  /* Folded while the list does not fit with them unfolded, and in a strip, which has no list
-     beside them. */
+  /* Folded while the list does not fit with them unfolded, and under the bar, where no list
+     stands beside them. */
   function foldKeyHints() {
     var hints = $("key-hints");
     if (S.keyHintsChosen) return;
-    if (tabsInStrip()) {
+    if (barStands()) {
       hints.open = false;
       return;
     }
@@ -1736,25 +1735,20 @@
   }
 
   function revealNewCurrentTab() {
-    var strip = $("tabs");
-    if (!strip.hidden && S.stripSid !== S.sid) revealCurrentTab(strip);
+    var list = $("tabs");
+    if (!list.hidden && S.listSid !== S.sid) revealCurrentTab(list);
   }
 
-  /* Moves the tabs themselves, never the page, and only when the selected session changed:
-     the board re-renders on every refresh and must not pull tabs the user is scrolling. */
+  /* Moves the list itself, never the page, and only when the selected session changed: the
+     board re-renders on every refresh and must not pull a list the user is scrolling. */
   function revealCurrentTab(nav) {
     var tab = nav.querySelector('.tab[aria-current="true"]');
     if (!tab) return;
-    S.stripSid = S.sid;
-    var strip = nav.getBoundingClientRect();
+    S.listSid = S.sid;
+    var list = nav.getBoundingClientRect();
     var box = tab.getBoundingClientRect();
-    var style = getComputedStyle(nav);
-    var left = strip.left + (parseFloat(style.scrollPaddingLeft) || 0);
-    var right = strip.right - (parseFloat(style.scrollPaddingRight) || 0);
-    var bottom = strip.bottom - (parseFloat(style.scrollPaddingBottom) || 0);
-    if (box.left < left) nav.scrollLeft += box.left - left;
-    else if (box.right > right) nav.scrollLeft += box.right - right;
-    if (box.top < strip.top) nav.scrollTop += box.top - strip.top;
+    var bottom = list.bottom - (parseFloat(getComputedStyle(nav).scrollPaddingBottom) || 0);
+    if (box.top < list.top) nav.scrollTop += box.top - list.top;
     else if (box.bottom > bottom) nav.scrollTop += box.bottom - bottom;
   }
 
@@ -1890,7 +1884,7 @@
   function updateHeader(session) {
     var head = $("session");
     var form = S.parts.header;
-    var wanted = headerWanted(session, S.shown.switcher, form);
+    var wanted = headerWanted(session, S.shown.switcher && !barStands(), form);
     var mark = wanted.drawn ? JSON.stringify(wanted.drawn) : "";
     if (mark === S.headerMark) {
       writeHeaderValues(head, wanted);
@@ -2068,6 +2062,8 @@
     S.controlSid = sid;
     S.controlState = state;
     closeTerminal(takeOver.keepSize);
+    /* The session menu shows this line also with no Control view. */
+    if (!sid) writeText($("control-state"), "");
     if (!takeOver.keepMessage) {
       S.messageLeft = sid ? null : messageLeftBehind(shownBefore);
       emptyMessageBox();
@@ -2098,8 +2094,8 @@
   /* Shows and hides what surrounds the terminal as PageLayout.controlParts says, and keeps the
      result in S.parts, by which updateHeader() draws the header. It measures nothing; what
      depends on the size of the parts is left to placeByMeasures(). Without a fine pointer the
-     Control view of a live session is the compact one; a Control view holding only a hint keeps
-     the tabs and the header of the Decisions view, so the switch stays in reach. */
+     Control view of a live session is the compact one; a Control view holding only a hint has
+     the parts of the Decisions view. */
   function applyControlParts() {
     var fine = finePointer.matches;
     var view = S.shown.control && !S.shown.decisions ? "control" : "decisions";
@@ -2110,6 +2106,7 @@
       starting: !!session && session.starting === true,
       finePointer: fine,
       wide: S.arrangement === "desk",
+      phone: barStands(),
       view: view,
       terminal: S.shown.control && controlLive(),
       keyboardOpen: compact && S.keyboard.open,
@@ -2119,61 +2116,79 @@
     showCompact(compact);
     wrap().classList.toggle("squeezed", compact && S.squeezed);
     var parts = S.parts;
-    var strip = $("tabs");
-    var arrives = strip.hidden;
-    strip.hidden = !parts.tabs || !(compact ? otherTabs() : tabsWanted());
-    /* A strip that arrives in the compact view may hold the current tab out of sight. */
-    if (compact && arrives && !strip.hidden) S.stripSid = null;
-    placeStartButton(parts.start);
+    $("phone-bar").hidden = !parts.bar;
+    if (!parts.bar) showControlMenu(false);
+    placeSessionsList();
+    placeControlBar();
     $("start-panel").classList.toggle("over", parts.form === "over");
-    $("compact-bar").hidden = !parts.bar;
     var live = controlLive();
     $("terminal-frame").hidden = !parts.frame || !live;
     $("message-box").hidden = !parts.messageBox || !live;
     $("key-row").hidden = !parts.keyRow;
   }
 
-  /* Held rather than looked up by its id: it moves between the strip and its own bar. */
+  /* Held rather than looked up by its id: it moves between the sessions page and its own bar. */
   var startButton = $("start-open");
 
-  /* Puts the start button where `place` says: its own bar, which heads the list at the side, the
-     end of a tab strip that is shown, or nowhere, which also closes an open start panel. The one
-     element moves, so its listener and its state go with it. */
-  function placeStartButton(place) {
-    var bar = $("start-bar");
-    var tabs = $("tabs");
-    var ready = S.phase === "ready";
-    var inStrip = ready && place === "tabs" && tabsInStrip() && !tabs.hidden;
-    var home = inStrip ? tabs : bar;
-    var entered = inStrip && startButton.parentNode !== tabs;
+  /* Under the bar the list of sessions is a page of its own, shown while it is open, with the
+     start button at its end; at the side it is always there, with the button at its head. The
+     one button moves, so its listener and its state go with it. */
+  function placeSessionsList() {
+    var paged = barStands();
+    if (!paged) S.pageOpen = false;
+    var list = $("tabs");
+    list.hidden = paged ? !S.pageOpen : !tabsWanted();
+    var home = paged ? list : $("start-bar");
     if (home.lastElementChild !== startButton) home.append(startButton);
-    /* A button that arrives covers the end of the strip: the next render shows the tab again. */
-    if (entered) S.stripSid = null;
-    bar.hidden = !ready || inStrip || place === "none";
-    if (place === "none" && S.start.open) dismissStartPanel();
+    startButton.hidden = S.phase !== "ready";
+    $("start-bar").hidden = paged || S.phase !== "ready";
+    wrap().toggleAttribute("data-sessions-open", S.pageOpen);
+    $("sessions-switch").setAttribute("aria-expanded", S.pageOpen ? "true" : "false");
+    /* Nothing behind the sessions page takes the focus. */
+    [".workspace", ".sessions-foot"].forEach(function (part) {
+      document.querySelector(part).inert = S.pageOpen;
+    });
+  }
+
+  /* The Control bar heads the Control view; under the bar it is the session menu, in either view. */
+  function placeControlBar() {
+    var controls = $("control-bar");
+    var bar = $("phone-bar");
+    if (barStands()) {
+      if (controls.parentNode !== bar) bar.append(controls);
+    } else if (controls.parentNode === bar) {
+      $("control-live").insertBefore(controls, $("terminal-frame"));
+    }
+  }
+
+  function openSessionsPage() {
+    showControlMenu(false);
+    S.pageOpen = true;
+    render();
+    var list = $("tab-list");
+    (
+      list.querySelector('.tab[aria-current="true"]') ||
+      list.querySelector(".tab") ||
+      startButton
+    ).focus();
+  }
+
+  function closeSessionsPage() {
+    if (!S.pageOpen) return;
+    S.pageOpen = false;
+    render();
+    $("sessions-switch").focus({ preventScroll: true });
   }
 
   /* Measures the page as it now is, and places by it what depends on the size of other parts. */
   function placeByMeasures() {
-    reserveStartButton();
-    measureStrip();
+    measureBar();
     placeStartForm();
   }
 
-  function reserveStartButton() {
-    var tabs = $("tabs");
-    if (startButton.parentNode === tabs)
-      writeProperty(
-        tabs,
-        "--start-reserve",
-        startButton.offsetWidth + parseFloat(getComputedStyle(tabs).columnGap) + "px",
-      );
-    else tabs.style.removeProperty("--start-reserve");
-  }
-
-  /* The compact view begins below the tab strip, whose height is 0 while it is hidden. */
-  function measureStrip() {
-    writeProperty(wrap(), "--strip-height", $("tabs").offsetHeight + "px");
+  /* The compact view begins below the bar, whose height is 0 while it is hidden. */
+  function measureBar() {
+    writeProperty(wrap(), "--bar-height", $("phone-bar").offsetHeight + "px");
   }
 
   function controlLive() {
@@ -2186,19 +2201,18 @@
     S.compact = on;
     wrap().classList.toggle("compact", on);
     document.documentElement.classList.toggle("compact", on);
-    if (!on) showControlMenu(false);
     rescaleTerminalSoon();
   }
 
-  /* The compact bar's view switch is rebuilt only when what it shows changes, so a refresh never
-     replaces a button under a finger. */
-  function renderCompactBar(session) {
-    var switcher = S.compact && S.shown.switcher;
+  /* The bar's view switch is rebuilt only when what it shows changes, so a refresh never replaces
+     a button under a finger. */
+  function renderBar(session) {
+    var switcher = barStands() && S.shown.switcher;
     var count = switcher ? waitingCount(session) : 0;
     var key = switcher ? JSON.stringify([session.id, S.view, count]) : "";
-    if (key !== S.compactShown) {
-      S.compactShown = key;
-      var views = $("compact-views");
+    if (key !== S.barViewsShown) {
+      S.barViewsShown = key;
+      var views = $("bar-views");
       views.replaceChildren();
       if (switcher) {
         var decisions = viewButton(session.id, "decisions", "Decisions", S.view);
@@ -2206,39 +2220,70 @@
         views.append(decisions, viewButton(session.id, "control", "Control", S.view));
       }
     }
-    showCompactTitle();
+    /* The menu of a session that is not live holds nothing. */
+    $("control-menu").disabled = !controlLive();
+    showBarTitle();
   }
 
-  /* The session's title over its state, or only the terminal's state while it is not connected.
-     A starting session's tab names it, so where its state has a short form, that is shown, with the
-     name only when there is no other tab to set it apart from. */
-  function showCompactTitle() {
-    var session = S.compact ? controlSession() : null;
+  /* What the open Control view's terminal says while it is not connected, in its short form
+     where it has one; "" otherwise. */
+  function terminalNote(session) {
+    if (!S.terminal || S.shown.decisions || S.controlSid !== session.id) return "";
     var state = $("control-state").textContent;
-    var connected = state === "Connected";
-    var title = "";
-    if (session && S.stateBrief)
-      title = otherTabs() ? S.stateBrief : S.stateBrief + " · " + startingName(session.id);
-    else if (session) title = connected ? displayedTitle(session) : state;
-    writeText($("compact-name"), title);
-    showCompactState(
-      session && connected && !S.stateBrief && !session.starting ? sessionShown(session) : null,
-    );
+    return state === "Connected" ? "" : S.stateBrief || state;
   }
 
-  /* The state line of the compact bar, hidden without anything to say. The count is on the bar's
-     Decisions button, so the mark of a count is drawn without its number here. */
-  function showCompactState(shown) {
-    var line = $("compact-state");
-    var hidden = !shown || !shown.label;
-    if (line.hidden !== hidden) line.hidden = hidden;
-    if (hidden) return;
-    var mark = $("compact-mark");
-    if (mark.getAttribute("class") !== markClass(shown)) {
-      mark.setAttribute("class", markClass(shown));
-      mark.replaceChildren(icon(shown.shape));
+  function otherSessionsWaiting() {
+    return tabbedSessions().filter(function (s) {
+      return s.id !== S.sid && sessionShown(s).state === "waiting";
+    }).length;
+  }
+
+  /* The count of what waits, the session's title over its state, and how many other sessions
+     wait. Elements are replaced only when what they show changes. */
+  function showBarTitle() {
+    if (!barStands()) return;
+    var session = S.phase === "ready" ? currentSession() : null;
+    var shown = session && !session.unreadable ? sessionShown(session) : null;
+    var note = session ? terminalNote(session) : "";
+    writeText($("bar-name"), session ? displayedTitle(session) : "Sessions");
+
+    var label = note || (shown ? shown.label : "");
+    $("bar-state").hidden = !label;
+    writeText($("bar-label"), label);
+
+    /* A mark that is the count itself stands in the lead, with the count. */
+    var marked = !note && !!shown && !!shown.shape && shown.shape !== "count";
+    var count = shown ? shown.count : 0;
+    var others = otherSessionsWaiting();
+    var key = JSON.stringify([
+      marked ? markClass(shown) : "",
+      count,
+      count ? [shown.shape === "count", shown.label] : null,
+      others,
+    ]);
+    if (key === S.barShown) return;
+    S.barShown = key;
+
+    var mark = $("bar-mark");
+    mark.className = marked ? markClass(shown) : "";
+    mark.replaceChildren();
+    if (marked) mark.append(icon(shown.shape));
+    $("bar-lead").replaceChildren();
+    if (count) $("bar-lead").append(tabCount(shown, shown.shape === "count"));
+    $("bar-others").replaceChildren();
+    if (others) {
+      var said = others + (others === 1 ? " other session" : " other sessions") + " waiting for you";
+      $("bar-others").append(
+        h("span", {
+          class: "count count-mark",
+          role: "img",
+          title: said,
+          "aria-label": said,
+          text: "+" + others,
+        }),
+      );
     }
-    writeText($("compact-label"), shown.label);
   }
 
   /* The session menu holds the Control bar: the terminal's state and the End session control. */
@@ -2285,7 +2330,7 @@
       if ((S.sideBySide || S.shown.rail) && arrangement !== "desk") goOnInFocusedView();
       S.arrangement = arrangement;
       S.fine = finePointer.matches;
-      S.stripSid = null;
+      S.listSid = null;
       render();
     } else {
       if (sizeColumns()) rescaleTerminalSoon();
@@ -2355,18 +2400,6 @@
   function leaveTerminal(t) {
     if (rows().length) focusCursor();
     else t.term.blur();
-  }
-
-  /* Where the page's content begins, from the window's top, while the page is not scrolled. On a
-     scaled display the scroll position is a fraction, and the sum is rounded so that it is the
-     same at every one. */
-  function contentTop() {
-    var page = wrap();
-    var top =
-      page.getBoundingClientRect().top +
-      decisionsScroller().scrollTop +
-      parseFloat(getComputedStyle(page).paddingTop);
-    return Math.round(top * 100) / 100;
   }
 
   /* Gives the sessions list and the Decisions half their widths. The list comes first: the halves
@@ -2635,13 +2668,12 @@
     });
   }
 
-  /* Holds the start form that is open over the page below the strip of tabs, or below the start
-     bar without it. Beside a list at the side it stands at the window's top. */
+  /* Holds the start form that is open over the page below the bar. Beside a list at the side it
+     stands at the window's top. */
   function placeStartForm() {
-    if (!tabsInStrip()) wrap().style.removeProperty("--form-top");
-    if (!tabsInStrip() || !S.start.open || S.parts.form !== "over") return;
-    var above = $("tabs").hidden ? $("start-bar") : $("tabs");
-    var top = contentTop() + above.getBoundingClientRect().height + START_FORM_GAP;
+    if (!barStands()) wrap().style.removeProperty("--form-top");
+    if (!barStands() || !S.start.open || S.parts.form !== "over") return;
+    var top = $("phone-bar").getBoundingClientRect().bottom + START_FORM_GAP;
     writeProperty(wrap(), "--form-top", top + "px");
   }
 
@@ -2666,6 +2698,13 @@
     return S.controlSid ? sessionOf(S.controlSid) : null;
   }
 
+  /* The session whose End session control the page offers: under the bar the one on screen,
+     whose menu is there in either view; otherwise that of the Control view. */
+  function endControlSession() {
+    if (!barStands()) return controlSession();
+    return controlLive() ? currentSession() : null;
+  }
+
   /* The confirmation falls back by itself, so a tap meant for another moment cannot end a
      session. */
   function confirmEnd(sid) {
@@ -2675,7 +2714,7 @@
     S.endConfirmTimer = setTimeout(function () {
       if (S.endConfirm !== sid) return;
       S.endConfirm = null;
-      renderEndControl(controlSession());
+      renderEndControl(endControlSession());
     }, END_CONFIRM_MS);
   }
 
@@ -2685,7 +2724,7 @@
     confirmEnd(null);
     S.endError = null;
     S.endRequests[sid] = {};
-    renderEndControl(controlSession());
+    renderEndControl(endControlSession());
     requestRender();
     sendForReply(sessionPath(sid) + "/ending", {})
       .then(
@@ -2769,7 +2808,7 @@
           text: "Cancel",
           onclick: function () {
             confirmEnd(null);
-            renderEndControl(controlSession());
+            renderEndControl(endControlSession());
           },
         }),
       ];
@@ -2782,16 +2821,16 @@
         text: "End session",
         onclick: function () {
           confirmEnd(sid);
-          renderEndControl(controlSession());
+          renderEndControl(endControlSession());
         },
       }),
     ];
   }
 
   /* Rebuilds the control only when what it shows changes, so the poll never replaces a
-     button under a finger. It belongs to the Control view of a live session. */
+     button under a finger. It belongs to a live session. */
   function renderEndControl(session) {
-    var live = session && S.controlState === "live" && !startingOver(session.id);
+    var live = session && controlState(session) === "live" && !startingOver(session.id);
     var shown = live ? session : null;
     var sid = shown ? shown.id : null;
     if (S.endConfirm !== sid) confirmEnd(null);
@@ -3047,7 +3086,7 @@
   }
 
   /* What is said of the terminal: `line` in the Control bar, and `brief`, where there is one, in
-     its place in the compact bar. */
+     its place in the bar above the page. */
   function terminalState(t) {
     var over = startingOver(t.sid);
     if (over) return over;
@@ -3124,7 +3163,7 @@
   function showTerminalState(t, state) {
     $("control-state").textContent = state.line;
     S.stateBrief = state.brief || null;
-    showCompactTitle();
+    showBarTitle();
     enableControlInputs(t.connected);
   }
 
@@ -3782,7 +3821,7 @@
       above:
         frame.getBoundingClientRect().top -
         $("control").getBoundingClientRect().top +
-        $("tabs").offsetHeight +
+        $("phone-bar").offsetHeight +
         (frame.offsetHeight - frame.clientHeight) +
         parseFloat(style.paddingTop) +
         parseFloat(style.paddingBottom),
@@ -5830,6 +5869,10 @@
   followVisibleViewport();
   updateKeyboard();
 
+  $("sessions-switch").addEventListener("click", function () {
+    if (S.pageOpen) closeSessionsPage();
+    else openSessionsPage();
+  });
   $("control-menu").addEventListener("click", function () {
     showControlMenu(!S.menuOpen);
   });
@@ -5851,7 +5894,16 @@
   });
 
   document.addEventListener("keydown", function (e) {
-    if ($("control").contains(e.target)) return;
+    /* The session menu has taken its Escape already. */
+    if (e.key === "Escape" && e.defaultPrevented) return;
+    if (e.key === "Escape" && S.pageOpen) {
+      e.preventDefault();
+      closeSessionsPage();
+      return;
+    }
+    /* The page's keys act on what the sessions page covers. */
+    if (S.pageOpen) return;
+    if ($("control").contains(e.target) || $("control-bar").contains(e.target)) return;
     if (e.key === "Escape" && S.phoneOpen) {
       e.preventDefault();
       closePhonePanel();
@@ -6507,7 +6559,19 @@
 
   function closeStartPanel() {
     dismissStartPanel();
-    startButton.focus();
+    (barStands() ? $("sessions-switch") : startButton).focus();
+  }
+
+  /* On the sessions page the button leads to the form, which is a part of the page behind it. */
+  function pressStartButton() {
+    if (!S.pageOpen) {
+      toggleStartPanel();
+      return;
+    }
+    closeSessionsPage();
+    if (!S.start.open) openStartPanel();
+    if (S.parts.form === "block")
+      decisionsScroller().scrollTo({ top: 0, behavior: "instant" });
   }
 
   function dismissStartPanel() {
@@ -6977,11 +7041,11 @@
   }
   /* What sits above the terminal moves it, and its place in the page changes its room. */
   var aboveTerminal = new ResizeObserver(function () {
-    measureStrip();
+    measureBar();
     placeStartForm();
     rescaleTerminalSoon();
   });
-  [$("tabs"), $("start-bar")].forEach(function (el) {
+  [$("phone-bar"), $("start-bar")].forEach(function (el) {
     aboveTerminal.observe(el);
   });
   /* A frame later, as fitting the list may change the size of what is observed. */
@@ -7000,6 +7064,7 @@
   HANDLES.forEach(listenToHandle);
   startButton.prepend(icon("plus"));
   $("control-menu").append(icon("more"));
+  $("sessions-switch").append(icon("fold"));
   $("terminal-close").prepend(icon("terminal-close"));
   $("terminal-close").addEventListener("click", function () {
     closeControlView(true);
@@ -7010,30 +7075,8 @@
     closeControlView(false);
     $("terminal-close").focus({ preventScroll: true });
   });
-  startButton.addEventListener("click", toggleStartPanel);
+  startButton.addEventListener("click", pressStartButton);
   $("start-panel").addEventListener("wheel", keepWheelInStartPanel, { passive: false });
-  /* A mouse wheel turns the overflowing strip sideways and never scrolls the page. Zooming, a
-     sideways gesture and the list at the side are left to the browser. */
-  $("tabs").addEventListener(
-    "wheel",
-    function (e) {
-      if (!tabsInStrip()) return;
-      var nav = e.currentTarget;
-      var action = PageLayout.stripWheel({
-        overflows: nav.scrollWidth > nav.clientWidth,
-        deltaX: e.deltaX,
-        deltaY: e.deltaY,
-        ctrlKey: e.ctrlKey,
-        metaKey: e.metaKey,
-      });
-      if (action === "leave") return;
-      e.preventDefault();
-      if (action === "stop") return;
-      var unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? nav.clientWidth : 1;
-      nav.scrollLeft += e.deltaY * unit;
-    },
-    { passive: false },
-  );
   window.addEventListener("resize", rescaleTerminalSoon);
   if (window.visualViewport) window.visualViewport.addEventListener("resize", rescaleTerminalSoon);
   if (document.fonts) document.fonts.ready.then(rescaleTerminalSoon);

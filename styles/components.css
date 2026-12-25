@@ -1,35 +1,53 @@
 @layer components {
-  /* Each part of a tab has a column of its own, so that a missing one shifts none. The automatic
-     minimum width keeps some of the title readable: the strip scrolls before a tab gets narrower. */
+  /* The sessions are rows as wide as what holds them, at the side and on their page. Each part of
+     a row has a column of its own, so that a missing one shifts none. */
   .tab {
-    flex: 0 1 auto;
+    flex: none;
     display: grid;
-    grid-template-columns: auto minmax(11ch, max-content) auto;
-    align-items: center;
-    max-width: min(100%, 420px);
-    min-height: 36px;
-    padding: 6px 12px;
-    border: 1px solid var(--edge);
+    grid-template-columns: auto minmax(8ch, 1fr) auto;
+    align-items: start;
+    width: 100%;
+    min-height: var(--row);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+    border: 0;
+    border-bottom: 1px solid var(--line);
     border-radius: var(--radius);
     background: transparent;
     color: var(--ink-2);
+    line-height: var(--leading);
     cursor: pointer;
   }
 
+  .tab:hover {
+    background: var(--page-hover);
+    color: var(--ink);
+  }
+
+  .tab:active {
+    background: var(--bg-selected);
+  }
+
+  /* Rows with and without a mark start their titles at one line. */
   .tab-lead {
     grid-column: 1;
     display: flex;
     align-items: center;
     justify-content: center;
+    min-width: var(--space-4);
+    min-height: var(--leading);
     margin-inline-end: var(--space-2);
   }
 
+  /* A title takes two lines at most. */
   .tab-title {
     grid-column: 2;
+    display: -webkit-box;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     text-align: start;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
   .tab-end {
@@ -37,6 +55,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
+    min-height: var(--leading);
     margin-inline-start: var(--space-2);
   }
 
@@ -48,83 +67,19 @@
   .tab[aria-current="true"] {
     background: var(--bg);
     color: var(--ink);
-    border-color: var(--ink);
-    font-weight: 500;
-  }
-
-  .wrap[data-arrangement="phone"] .tab.ended {
-    border-style: dashed;
-  }
-
-  .tab.more {
-    flex: none;
-    display: flex;
-    border-color: transparent;
-    font-size: var(--text-small);
-  }
-
-  .wrap[data-arrangement="phone"] .tab.more > .icon {
-    display: none;
-  }
-
-  /* In the list at the side the tabs are rows as wide as the column, a title on two lines at
-     most. */
-  .wrap:not([data-arrangement="phone"]) .tab {
-    flex: none;
-    grid-template-columns: auto minmax(8ch, 1fr) auto;
-    align-items: start;
-    width: 100%;
-    max-width: none;
-    min-height: var(--row);
-    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-    border: 0;
-    border-bottom: 1px solid var(--line);
-    line-height: var(--leading);
-  }
-
-  .wrap:not([data-arrangement="phone"]) .tab:hover {
-    background: var(--page-hover);
-    color: var(--ink);
-  }
-
-  .wrap:not([data-arrangement="phone"]) .tab:active {
-    background: var(--bg-selected);
-  }
-
-  .wrap:not([data-arrangement="phone"]) .tab[aria-current="true"] {
-    background: var(--bg);
-    color: var(--ink);
     box-shadow: inset 3px 0 0 var(--accent);
     font-weight: 600;
   }
 
-  .wrap:not([data-arrangement="phone"]) .tab:focus-visible {
+  .tab:focus-visible {
     outline-offset: -2px;
   }
 
-  /* Rows with and without a mark start their titles at one line. */
-  .wrap:not([data-arrangement="phone"]) .tab-lead {
+  .tab.more {
     display: flex;
-    min-width: var(--space-4);
-    min-height: var(--leading);
-  }
-
-  .wrap:not([data-arrangement="phone"]) .tab-title {
-    display: -webkit-box;
-    overflow-wrap: anywhere;
-    white-space: normal;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-  }
-
-  .wrap:not([data-arrangement="phone"]) .tab-end {
-    min-height: var(--leading);
-  }
-
-  .wrap:not([data-arrangement="phone"]) .tab.more {
     align-items: center;
     justify-content: space-between;
+    font-size: var(--text-small);
     font-weight: 600;
   }
 
@@ -132,12 +87,12 @@
     transform: rotate(90deg);
   }
 
-  .wrap:not([data-arrangement="phone"]) .tabs .count:not(.count-mark) {
+  .tabs .count:not(.count-mark) {
     border-color: var(--line-strong);
     color: var(--ink-3);
   }
 
-  .wrap:not([data-arrangement="phone"]) .tabs .count.count-mark {
+  .tabs .count.count-mark {
     min-width: var(--space-4);
     padding-inline: var(--space-1);
   }
@@ -193,17 +148,14 @@
     transform: rotate(90deg);
   }
 
-  /* The new session button sits at the strip's right edge, also when the tabs leave room. It stays
-     pinned there while the tabs scroll under it. The shadow keeps a tab from touching it;
-     --start-reserve, set from its width, keeps the selected tab and a focused one out from under
-     it. */
+  /* On the sessions page the new session button is the last row. */
   .tabs > .btn {
-    flex: none;
-    margin-inline-start: auto;
-    position: sticky;
-    right: 0;
-    z-index: 1;
-    box-shadow: 0 0 0 8px var(--bg);
+    justify-content: flex-start;
+    min-height: max(var(--row), 44px);
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    background: transparent;
+    color: var(--accent);
   }
 
   /* Every drawing is one of these; what holds it may size it. */
@@ -307,14 +259,6 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--radius);
     background: var(--bg);
-  }
-
-  /* With no strip above it the header keeps off the window's edge. */
-  .wrap[data-arrangement="phone"]
-    .sessions:has(> .tabs[hidden])
-    ~ .workspace
-    .head:not(.line) {
-    margin-top: var(--space-3);
   }
 
   /* The title and the view switch on one line. */
@@ -1959,18 +1903,7 @@
     /* Fingers need bigger targets than a mouse, and long words must wrap rather than
        widen the page. */
     .tab {
-      flex: none;
       min-height: 44px;
-      max-width: 75vw;
-    }
-    .tab.more {
-      font-size: var(--text-small);
-    }
-    .wrap:not([data-arrangement="phone"]) .tab {
-      min-height: 44px;
-    }
-    .list > li {
-      scroll-margin-top: calc(96px + env(safe-area-inset-top, 0px));
     }
     .check {
       min-height: 44px;
@@ -2066,75 +1999,152 @@
     padding-block: 4px;
   }
 
-  .compact-bar {
+  /* The bar above the page: the title that opens the sessions, the view switch and the session
+     menu, each as high as the bar. */
+  .phone-bar {
     display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 4px;
+    align-items: stretch;
+    border-bottom: 1px solid var(--line-strong);
+    background: var(--bg);
   }
 
-  /* The title and below it the state, whose line heights together stay within the bar's height,
-     that of its buttons. */
-  .compact-title {
+  .bar-title {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 44px;
+    padding: 0 var(--space-1) 0 var(--space-2);
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    cursor: pointer;
+    text-align: start;
+  }
+
+  .bar-title:active,
+  .bar-title[aria-expanded="true"] {
+    background: var(--bg-selected);
+  }
+
+  .bar-title > .icon {
+    transform: rotate(90deg);
+  }
+
+  .bar-title[aria-expanded="true"] > .icon {
+    transform: rotate(-90deg);
+  }
+
+  .bar-lead:empty,
+  .bar-others:empty,
+  #bar-mark:empty {
+    display: none;
+  }
+
+  .bar-text {
     flex: 1 1 auto;
     min-width: 0;
   }
 
-  .compact-name,
-  .compact-label {
+  /* Two lines of the title and one of the state fit the bar's height. */
+  .bar-name {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-size: var(--text-micro);
+    font-weight: 600;
+    line-height: 16px;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .bar-state {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--ink-2);
+    font-size: var(--text-micro);
+    line-height: 14px;
+  }
+
+  .bar-state > .mark {
+    width: var(--space-3);
+    height: var(--space-3);
+  }
+
+  .bar-label {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .compact-name {
-    display: block;
-    font-weight: 600;
-    line-height: 20px;
+  .phone-bar .count.count-mark {
+    min-width: var(--space-4);
+    padding-inline: var(--space-1);
   }
 
-  .compact-state {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    color: var(--ink-2);
-    font-size: var(--text-micro);
-    line-height: 16px;
-  }
-
-  .compact-label {
-    min-width: 0;
-  }
-
-  .compact-bar .views {
+  .phone-bar > .views {
     flex: none;
     flex-wrap: nowrap;
+    align-items: stretch;
   }
 
-  .compact-bar .btn.view {
-    padding-inline: 10px;
+  .phone-bar > .btn,
+  .phone-bar > .views > .btn {
+    min-width: 44px;
+    padding-inline: var(--space-2);
+    border-block: 0;
   }
 
-  .compact-bar > .btn.quiet {
-    min-width: var(--control);
-    padding: 0;
+  .phone-bar > .btn {
+    border-right: 0;
   }
 
-  /* The session menu: the Control bar as a panel below the compact bar, over the terminal. */
-  .wrap.compact .control-bar {
+  .phone-bar .btn.view[aria-pressed="true"] {
+    box-shadow: inset 0 -3px 0 var(--accent);
+  }
+
+  /* The session menu: the Control bar as a panel below the bar's last button. */
+  .phone-bar > .control-bar {
     position: absolute;
-    top: calc(var(--control) + 4px);
+    top: 100%;
     right: 0;
-    left: 0;
-    z-index: 6;
-    padding: 12px;
-    border: 1px solid var(--line);
+    flex-direction: column;
+    align-items: stretch;
+    box-sizing: border-box;
+    width: 240px;
+    max-width: 100%;
+    padding: var(--space-3);
+    border: 1px solid var(--edge);
+    border-top: 0;
     border-radius: var(--radius);
     background: var(--bg);
-    border-color: var(--edge);
   }
 
-  .wrap.compact .control-bar:not(.open) {
+  .phone-bar > .control-bar:not(.open),
+  .phone-bar .control-state:empty {
+    display: none;
+  }
+
+  .phone-bar .control-actions {
+    flex-direction: column;
+    align-items: stretch;
+    margin-inline-start: 0;
+  }
+
+  .phone-bar .control-actions .btn {
+    min-height: 44px;
+  }
+
+  .wrap[data-arrangement="phone"] .list > li {
+    scroll-margin-top: calc(var(--bar) + var(--space-3) + env(safe-area-inset-top, 0px));
+  }
+
+  /* A live session's Control view ends with the terminal's input, so nothing stands below it. */
+  .wrap[data-arrangement="phone"][data-view="control"]:has(#control-live:not([hidden]))
+    :is(.key-hints, .notify, .reach, .phone-panel, .reach-warnings) {
     display: none;
   }
 
