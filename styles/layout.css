@@ -269,7 +269,6 @@
 
   .wrap[data-arrangement="phone"]
     :is(
-      .start-panel,
       .note,
       main,
       .control,
@@ -288,10 +287,6 @@
   /* The Control view has no reading column: the terminal takes the window's width. */
   .wrap[data-arrangement="phone"] .control {
     max-width: none;
-  }
-
-  .wrap[data-arrangement="phone"] .start-panel {
-    order: -2;
   }
 
   .wrap[data-arrangement="phone"]
@@ -315,10 +310,6 @@
     margin: calc(-1 * var(--page-margin)) calc(-1 * (var(--page-margin) + var(--pad-right))) 0
       calc(-1 * (var(--page-margin) + var(--pad-left)));
     padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
-  }
-
-  .wrap[data-arrangement="phone"] .start-panel {
-    order: -2;
   }
 
   /* The sessions page covers everything below the bar and scrolls by itself. */
@@ -349,26 +340,70 @@
     overflow: hidden;
   }
 
-  /* With a terminal on screen the start form opens over the page, so that the terminal keeps its
-     size. --form-top is set where the form opens below the bar. */
+  /* The start panel's panes stand side by side where there is room for both. */
+  .start-panel {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+
+  .start-panel > .start-form {
+    flex: 0 1 var(--pane-width);
+  }
+
+  .start-panel > .start-browser {
+    flex: 1 1 320px;
+    max-width: var(--pane-width);
+  }
+
+  /* Over the page the panel covers the workspace, so that the terminal under it keeps its size.
+     --form-top is set where the panel opens below the bar. */
   .wrap .start-panel.over {
-    --form-left: calc(var(--sessions-width) + var(--handle) + var(--space-3));
     box-sizing: border-box;
     position: fixed;
-    top: var(--form-top, var(--space-3));
-    left: var(--form-left);
+    top: var(--form-top, 0px);
+    right: 0;
+    bottom: 0;
+    left: calc(var(--sessions-width) + var(--handle));
     z-index: 5;
-    width: min(var(--measure), 100vw - var(--form-left) - var(--space-3));
-    max-height: calc(100dvh - var(--form-top, var(--space-3)) - 12px);
+    padding: var(--space-3);
     overflow-y: auto;
     overscroll-behavior: contain;
-    border-color: var(--edge);
+    background: var(--page);
   }
 
   .wrap[data-arrangement="phone"] .start-panel.over {
-    left: var(--pad-left);
-    right: var(--pad-right);
-    width: auto;
+    bottom: var(--keyboard-inset, 0px);
+    left: 0;
+    z-index: 6;
+    padding: var(--space-3) 0;
+  }
+
+  .wrap[data-arrangement="phone"] .start-panel > .pane {
+    flex-basis: 100%;
+    max-width: var(--measure);
+    margin-inline: auto;
+  }
+
+  @media (max-width: 700px) {
+    .wrap[data-arrangement="phone"] .start-panel.over {
+      padding-block: 0;
+    }
+
+    .wrap[data-arrangement="phone"] .start-panel > .pane {
+      border-inline: 0;
+    }
+  }
+
+  /* The page behind the panel keeps its place. */
+  html:has(.wrap[data-arrangement="phone"] .start-panel.over:not([hidden])) {
+    overflow: hidden;
+  }
+
+  .wrap[data-sessions-open] .start-panel.over {
+    visibility: hidden;
   }
 
   .control-input {
@@ -413,9 +448,10 @@
   }
 
   .wrap.compact .start-panel.over {
-    top: calc(var(--visible-top, 0px) + var(--bar-height, 0px) + var(--space-2));
+    top: calc(var(--visible-top, 0px) + var(--bar-height, 0px));
+    bottom: auto;
     z-index: 7;
-    max-height: calc(var(--visible-height, 100dvh) - var(--bar-height, 0px) - 2 * var(--space-2));
+    height: calc(var(--visible-height, 100dvh) - var(--bar-height, 0px));
   }
 
   .wrap.compact .control {

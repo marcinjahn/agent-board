@@ -39,8 +39,6 @@ const {
   SQUEEZED_HEIGHT,
   LOW_WITH_KEYBOARD_HEIGHT,
   lowWithKeyboard,
-  SHORT_SCREEN_HEIGHT,
-  shortScreen,
   shortUpright,
   statusRoom,
   controlParts,
@@ -908,7 +906,7 @@ test("without a fine pointer, the Decisions view is unchanged whatever the windo
         keyRow: false,
         messageBox: false,
         messageGrows: "focus",
-        form: "block",
+        form: "over",
       },
       "wide " + wideWindow,
     );
@@ -993,47 +991,34 @@ test("the view is low only with the keyboard open and less than 220 pixels visib
   assert.strictEqual(low(undefined, true), false);
 });
 
-test("a screen is short up to 480 pixels, and never because of the keyboard", function () {
-  assert.strictEqual(SHORT_SCREEN_HEIGHT, 480);
-  const short = (visibleHeight, open) =>
-    shortScreen({ visibleHeight, keyboardOpen: open });
-  assert.strictEqual(short(479, false), true);
-  assert.strictEqual(short(480, false), true);
-  assert.strictEqual(short(481, false), false);
-  assert.strictEqual(short(480, true), false);
-  assert.strictEqual(short(undefined, false), false);
-});
-
 /* Page areas of phones, each with the height an open on-screen keyboard leaves visible, or null for
    a phone with keys of its own, and what then shows while the message box and while the terminal has
    the focus. */
 const ALL = ["bar", "frame", "keyRow", "messageBox"];
 const PHONE_AREAS = [
-  { area: [375, 553], short: false, left: 553 - 304, message: ALL, terminal: ALL },
-  { area: [667, 331], short: true, left: 331 - 244, message: ["messageBox"], terminal: ["frame"] },
-  { area: [375, 667], short: false, left: 667 - 304, message: ALL, terminal: ALL },
+  { area: [375, 553], left: 553 - 304, message: ALL, terminal: ALL },
+  { area: [667, 331], left: 331 - 244, message: ["messageBox"], terminal: ["frame"] },
+  { area: [375, 667], left: 667 - 304, message: ALL, terminal: ALL },
   {
     area: [667, 375],
-    short: true,
     left: 375 - 244,
     message: ["frame", "messageBox"],
     terminal: ["frame", "keyRow", "messageBox"],
   },
-  { area: [412, 340], short: true, left: null },
-  { area: [360, 296], short: true, left: null },
-  { area: [390, 844], short: false, left: 844 - 336, message: ALL, terminal: ALL },
+  { area: [412, 340], left: null },
+  { area: [360, 296], left: null },
+  { area: [390, 844], left: 844 - 336, message: ALL, terminal: ALL },
   {
     area: [844, 390],
-    short: true,
     left: 390 - 210,
     message: ["frame", "messageBox"],
     terminal: ["frame", "keyRow", "messageBox"],
   },
-  { area: [375, 495], short: false, left: 273, message: ALL, terminal: ALL },
-  { area: [667, 311], short: true, left: 37, message: ["messageBox"], terminal: ["frame"] },
+  { area: [375, 495], left: 273, message: ALL, terminal: ALL },
+  { area: [667, 311], left: 37, message: ["messageBox"], terminal: ["frame"] },
 ];
 
-for (const { area, short, left, message, terminal } of PHONE_AREAS) {
+for (const { area, left, message, terminal } of PHONE_AREAS) {
   const [width, height] = area;
   const shown = function (visibleHeight, textFocused, messageFocused) {
     const open = keyboardOpen({
@@ -1050,10 +1035,7 @@ for (const { area, short, left, message, terminal } of PHONE_AREAS) {
       low: lowWithKeyboard(measured),
       messageFocused,
     });
-    return {
-      short: shortScreen(measured),
-      parts: ALL.filter((name) => result[name]),
-    };
+    return ALL.filter((name) => result[name]);
   };
 
   test(`a phone area of ${width}x${height} shows every part without an on-screen keyboard`, function () {
@@ -1062,24 +1044,15 @@ for (const { area, short, left, message, terminal } of PHONE_AREAS) {
       [true, false],
       [true, true],
     ]) {
-      assert.deepStrictEqual(shown(height, textFocused, messageFocused), {
-        short,
-        parts: ALL,
-      });
+      assert.deepStrictEqual(shown(height, textFocused, messageFocused), ALL);
     }
   });
 
   if (left === null) continue;
 
   test(`a phone area of ${width}x${height} shows what fits in the ${left} pixels above the keyboard`, function () {
-    assert.deepStrictEqual(shown(left, true, true), {
-      short: false,
-      parts: message,
-    });
-    assert.deepStrictEqual(shown(left, true, false), {
-      short: false,
-      parts: terminal,
-    });
+    assert.deepStrictEqual(shown(left, true, true), message);
+    assert.deepStrictEqual(shown(left, true, false), terminal);
   });
 }
 
@@ -1196,13 +1169,11 @@ test("the start form opens over the page at every desk layout that shows a termi
   }
 });
 
-test("the start form is part of a page that shows no terminal", function () {
+test("beside a list at the side the start form is part of a page that shows no terminal", function () {
   const cases = [
     { view: "decisions" },
     { view: "control" },
     { view: "decisions", wide: true },
-    { finePointer: false, view: "decisions" },
-    { finePointer: false, view: "decisions", wide: true },
   ];
   for (const settings of cases) {
     assert.strictEqual(
@@ -1210,6 +1181,17 @@ test("the start form is part of a page that shows no terminal", function () {
       "block",
       JSON.stringify(settings),
     );
+  }
+});
+
+test("under the bar the start form opens over a page that shows no terminal", function () {
+  const cases = [
+    { phone: true, view: "decisions" },
+    { phone: true, view: "control" },
+    { phone: true, finePointer: false, view: "decisions" },
+  ];
+  for (const settings of cases) {
+    assert.strictEqual(parts(settings).form, "over", JSON.stringify(settings));
   }
 });
 

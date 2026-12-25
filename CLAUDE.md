@@ -245,11 +245,9 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
 - `page-layout.js` (global `PageLayout`) holds the page's layout rules: how the window is
   arranged (`arrangement()`: `desk`, `narrow` or `phone`) and the width from which it is `desk`, the choice of what to show for a session, which parts of the page
   surround the terminal (`controlParts()`: header, bar, terminal frame, key row, message box, by
-  pointer, arrangement and view; its `form` field says whether the start form opens over the page, is
-  a part of it or does
-  not show), when a phone's keyboard leaves room only for the part being typed in (`squeezed()`, under
-  `SQUEEZED_HEIGHT`) or too little for the bar (`lowWithKeyboard()`), which screens are short
-  (`shortScreen()`), where the terminal stands (`terminalPlace()`, the measures `terminalRoom()`
+  pointer, arrangement and view; its `form` field says whether the start form opens over the page, as
+  it does under the bar and beside a terminal, or is a part of it), when a phone's keyboard leaves room only for the part being typed in (`squeezed()`, under
+  `SQUEEZED_HEIGHT`) or too little for the bar (`lowWithKeyboard()`), where the terminal stands (`terminalPlace()`, the measures `terminalRoom()`
   gives to `terminal-size.js`; the compact view is measured by its own box and never by
   `visualViewport.offsetTop`, which Safari on iOS has already taken off every box), how high the
   terminal's frame is and which part of a frame lower than the terminal shows

@@ -39,7 +39,6 @@
   var TERMINAL_SILENT_MS = 10000;
   var TERMINAL_MIN_ROWS = 5;
   var CONTROL_BOTTOM_GAP = 8;
-  var START_FORM_GAP = 8;
   var TERMINAL_TAP_SLOP = 10;
   /* The names of xterm.js's theme; the token of `brightRed` is --term-bright-red. */
   var TERMINAL_COLOURS = [
@@ -300,6 +299,7 @@
     fold: ["M6 4l4 4-4 4"],
     copy: ["M5.5 5.5h8v8h-8z", "M3.5 10.5h-1v-8h8v1"],
     close: ["M4 4l8 8M12 4l-8 8"],
+    folder: ["M2 4h4l1.5 1.5H14V12.5H2z"],
     "terminal-open": ["M1.5 2.5h13v11h-13z", "M9.5 2.5v11M7 6L4.5 8 7 10"],
     "terminal-close": ["M1.5 2.5h13v11h-13z", ["M9 2.5h5.5v11H9z", "solid"]],
     ring: ["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z"],
@@ -394,7 +394,8 @@
     var note = $("note");
     if (note.textContent === (text || "")) return;
     keepPlace(function () {
-      note.textContent = text || "";
+      note.replaceChildren();
+      if (text) append(note, noticeContent("warn", text));
       note.hidden = !text;
     });
   }
@@ -1454,7 +1455,14 @@
   /* What the page says when it has no session to show, or null when it has one. */
   function emptyPage(session) {
     if (S.phase === "loading")
-      return blank(h("p", { class: "empty", text: "Loading sessions…" }));
+      return blank(
+        h(
+          "p",
+          { class: "empty loading" },
+          h("span", { class: "mark", "aria-hidden": "true" }, icon("dotted")),
+          "Loading sessions…",
+        ),
+      );
     if (session) return null;
     if (endedSessions().length)
       return blank(
@@ -1538,6 +1546,19 @@
       "span",
       { class: "trouble " + tone, "aria-hidden": "true" },
       icon("trouble-" + tone),
+    );
+  }
+
+  function noticeContent(tone, text) {
+    return [signBeside(tone), h("span", { text: text })];
+  }
+
+  /* A box that says what is wrong, marked by the sign of `tone`. */
+  function noticeBox(tone, text, attributes) {
+    return h(
+      "p",
+      Object.assign({ class: tone === "bad" ? "note bad" : "note" }, attributes),
+      noticeContent(tone, text),
     );
   }
 
@@ -2087,6 +2108,10 @@
     $("message-text").value = message.text;
     S.pending.putBack(message.images);
     renderPendingImages();
+    var failed = S.pending.list().filter(function (entry) {
+      return entry.state === "failed";
+    })[0];
+    if (failed) showImageStatus(failed.reason);
     growMessageBox();
   }
 
@@ -2671,11 +2696,11 @@
   }
 
   /* Holds the start form that is open over the page below the bar. Beside a list at the side it
-     stands at the window's top. */
+     starts at the window's top. */
   function placeStartForm() {
     if (!barStands()) wrap().style.removeProperty("--form-top");
     if (!barStands() || !S.start.open || S.parts.form !== "over") return;
-    var top = $("phone-bar").getBoundingClientRect().bottom + START_FORM_GAP;
+    var top = $("phone-bar").getBoundingClientRect().bottom;
     writeProperty(wrap(), "--form-top", top + "px");
   }
 
@@ -4206,7 +4231,13 @@
 
   function renderUnreadable(drawn) {
     return [
-      h("h1", { text: "This board could not be read" }),
+      h("h1", { text: drawn.title }),
+      h(
+        "div",
+        { class: "state-line" },
+        signBeside("bad"),
+        h("span", { class: "state-label", text: "This board could not be read" }),
+      ),
       h("p", { class: "goal", text: "Why: " + drawn.why }),
       h("p", {
         class: "goal",
@@ -6433,7 +6464,7 @@
         var box = $("reach-warnings");
         box.replaceChildren();
         warnings.forEach(function (warning) {
-          box.append(h("p", { class: "note", text: warning }));
+          box.append(noticeBox("warn", warning));
         });
         box.hidden = !warnings.length;
       })
@@ -6512,11 +6543,11 @@
     panel.hidden = !entry;
     if (!entry) return;
     var url = str(entry.url);
-    append(panel, [
+    var choices =
       S.phoneEntries.length > 1
         ? h(
             "div",
-            { class: "row", role: "group", "aria-label": "Link to open" },
+            { class: "address-choices", role: "group", "aria-label": "Link to open" },
             S.phoneEntries.map(function (other) {
               var address = str(other.address);
               return h("button", {
@@ -6530,7 +6561,27 @@
               });
             }),
           )
-        : null,
+        : null;
+    var link = h(
+      "div",
+      { class: "row" },
+      h("a", { class: "phone-url", href: url, text: url }),
+      h("button", {
+        type: "button",
+        class: "btn quiet",
+        text: "Copy",
+        onclick: function (e) {
+          var copy = e.currentTarget;
+          copyText(url).then(function () {
+            copy.textContent = "Copied";
+            setTimeout(function () {
+              copy.textContent = "Copy";
+            }, COPIED_MS);
+          }, function () {});
+        },
+      }),
+    );
+    append(panel, [
       h("img", {
         class: "phone-qr",
         src: serverAddress(entry.qrCode),
@@ -6540,42 +6591,30 @@
       }),
       h(
         "div",
-        { class: "row" },
-        h("a", { class: "phone-url", href: url, text: url }),
+        { class: "phone-link" },
+        h("h2", { text: "Open on phone" }),
+        choices,
+        link,
+        typeof entry.nameCheck === "string"
+          ? h("p", {
+              class: "hint",
+              text: "If this does not open on your phone, use the address instead.",
+            })
+          : null,
+        entry.class === "tailnet"
+          ? h("p", {
+              class: "hint",
+              text: "Tailnet address: reachable wherever that network reaches.",
+            })
+          : null,
+        phoneNameReason(),
         h("button", {
           type: "button",
           class: "btn quiet",
-          text: "Copy",
-          onclick: function (e) {
-            var copy = e.currentTarget;
-            copyText(url).then(function () {
-              copy.textContent = "Copied";
-              setTimeout(function () {
-                copy.textContent = "Copy";
-              }, COPIED_MS);
-            }, function () {});
-          },
+          text: "Close",
+          onclick: closePhonePanel,
         }),
       ),
-      typeof entry.nameCheck === "string"
-        ? h("p", {
-            class: "hint",
-            text: "If this does not open on your phone, use the address instead.",
-          })
-        : null,
-      entry.class === "tailnet"
-        ? h("p", {
-            class: "hint",
-            text: "Tailnet address: reachable wherever that network reaches.",
-          })
-        : null,
-      phoneNameReason(),
-      h("button", {
-        type: "button",
-        class: "btn quiet",
-        text: "Close",
-        onclick: closePhonePanel,
-      }),
     ]);
   }
 
@@ -6621,7 +6660,7 @@
     showStartPanel(true);
     placeStartForm();
     var generation = S.start.generation;
-    panel.replaceChildren(h("p", { class: "hint", text: "Loading…" }));
+    panel.replaceChildren(startFormPane("div", {}, startHint("Loading…")));
     getJson("start").then(
       function (info) {
         if (generation === S.start.generation) renderStartForm(panel, info);
@@ -6630,11 +6669,15 @@
         if (generation !== S.start.generation) return;
         var close = startCloseButton();
         panel.replaceChildren(
-          h("p", {
-            class: "note",
-            text: "Could not ask the board server whether a session can be started: " + error.message,
-          }),
-          close,
+          startFormPane(
+            "div",
+            {},
+            noticeBox(
+              "bad",
+              "Could not ask the board server whether a session can be started: " + error.message,
+            ),
+            h("div", { class: "start-actions" }, close),
+          ),
         );
         focusInStartPanel(close);
       },
@@ -6663,7 +6706,7 @@
     (barStands() ? $("sessions-switch") : startButton).focus();
   }
 
-  /* On the sessions page the button leads to the form, which is a part of the page behind it. */
+  /* On the sessions page the button leaves that page for the form. */
   function pressStartButton() {
     if (!S.pageOpen) {
       toggleStartPanel();
@@ -6671,8 +6714,6 @@
     }
     closeSessionsPage();
     if (!S.start.open) openStartPanel();
-    if (S.parts.form === "block")
-      decisionsScroller().scrollTo({ top: 0, behavior: "instant" });
   }
 
   function dismissStartPanel() {
@@ -6689,14 +6730,32 @@
     });
   }
 
+  /* The pane of the start panel that holds the form, or what stands in its place. */
+  function startFormPane(tag, props) {
+    return h(
+      tag,
+      Object.assign({ class: "pane start-form" }, props),
+      h("div", { class: "pane-head" }, h("h2", { text: "Start a session" })),
+      h("div", { class: "pane-body" }, [].slice.call(arguments, 2)),
+    );
+  }
+
   function renderStartForm(panel, info) {
     var available = info.available === true;
     var reason = str(info.reason);
     var notice = str(info.startNotice);
-    var form = h(
+    var directory = h("input", {
+      type: "text",
+      id: "start-directory",
+      class: "field",
+      autocomplete: "off",
+      spellcheck: "false",
+      placeholder: str(info.home) || null,
+    });
+    var browser = startBrowser(directory);
+    var form = startFormPane(
       "form",
       {
-        class: "start-form",
         onchange: showStartMode,
         onsubmit: function (e) {
           e.preventDefault();
@@ -6705,22 +6764,28 @@
       },
       available
         ? notice
-          ? h("p", { class: "note", id: "start-notice", text: notice })
+          ? noticeBox("warn", notice, { id: "start-notice" })
           : null
-        : h("p", {
-            class: "note",
-            text: "Sessions cannot be started right now" + (reason ? ": " + reason : ""),
-          }),
+        : noticeBox(
+            "bad",
+            "Sessions cannot be started right now" + (reason ? ": " + reason : ""),
+          ),
       h(
         "fieldset",
         { class: "start-fields", id: "start-fields" },
-        startDirectoryField(info),
+        h(
+          "div",
+          { class: "start-field" },
+          h("label", { class: "start-label", for: "start-directory", text: "Directory" }),
+          h("div", { class: "start-directory" }, directory, browser.button),
+        ),
+        recentDirectoriesField(info, directory),
         startLocationField(),
         startModeField(info),
         h(
           "div",
           { class: "start-field" },
-          h("label", { for: "start-prompt", text: "First prompt" }),
+          h("label", { class: "start-label", for: "start-prompt", text: "First prompt" }),
           h("textarea", {
             id: "start-prompt",
             class: "field",
@@ -6743,55 +6808,53 @@
         startCloseButton(),
       ),
     );
-    panel.replaceChildren(form);
-    focusInStartPanel($("start-directory"));
+    panel.replaceChildren(form, browser.box);
+    focusInStartPanel(directory);
   }
 
-  function startDirectoryField(info) {
-    var input = h("input", {
-      type: "text",
-      id: "start-directory",
-      class: "field",
-      autocomplete: "off",
-      spellcheck: "false",
-      placeholder: str(info.home) || null,
-    });
-    var browser = startBrowser(input);
+  /* A directory as a row of a list. */
+  function directoryButton(label, description, onClick) {
+    return h(
+      "button",
+      {
+        type: "button",
+        class: "btn path",
+        "aria-label": description || null,
+        onclick: onClick,
+      },
+      icon("folder"),
+      h("span", { text: label }),
+    );
+  }
+
+  function recentDirectoriesField(info, input) {
     var recent = stringList(info.recentDirectories);
+    if (!recent.length) return null;
     return h(
       "div",
       { class: "start-field" },
-      h("label", { for: "start-directory", text: "Directory" }),
-      h("div", { class: "start-directory" }, input, browser.button),
-      recent.length
-        ? h(
-            "ul",
-            { class: "start-recent", "aria-label": "Recent directories" },
-            recent.map(function (directory) {
-              return h(
-                "li",
-                null,
-                h("button", {
-                  type: "button",
-                  class: "btn quiet",
-                  text: directory,
-                  onclick: function () {
-                    input.value = directory;
-                    input.focus();
-                  },
-                }),
-              );
+      h("span", { class: "start-label", id: "start-recent-label", text: "Recent directories" }),
+      h(
+        "ul",
+        { class: "path-list", "aria-labelledby": "start-recent-label" },
+        recent.map(function (directory) {
+          return h(
+            "li",
+            null,
+            directoryButton(directory, null, function () {
+              input.value = directory;
+              input.focus();
             }),
-          )
-        : null,
-      browser.box,
+          );
+        }),
+      ),
     );
   }
 
   /* The directory browser lists what the server says is in the directory typed in the input,
      and hands the directory it ends on back to the input. */
   function startBrowser(input) {
-    var box = h("div", { class: "start-browser", id: "start-browser", hidden: true });
+    var box = h("fieldset", { class: "pane start-browser", id: "start-browser", hidden: true });
     var listing = null; // the last directory that was listed
     var requests = 0;
     var button = h("button", {
@@ -6814,12 +6877,15 @@
     function list(path) {
       var request = ++requests;
       setOpen(true);
-      if (!listing) box.replaceChildren(h("p", { class: "hint", text: "Loading…" }));
+      if (!listing) box.replaceChildren(startHint("Loading…"));
       getJson("directories" + (path ? "?path=" + encodeURIComponent(path) : "")).then(
         function (reply) {
           if (request !== requests) return;
+          var opened = !listing;
           listing = reply;
           draw("");
+          /* On a phone the browser stands below the form. */
+          if (opened && barStands()) box.scrollIntoView({ block: "nearest" });
         },
         function (error) {
           if (request === requests) draw(error.message);
@@ -6835,14 +6901,8 @@
     }
 
     function entry(label, path, description) {
-      return h("button", {
-        type: "button",
-        class: "btn quiet",
-        text: label,
-        "aria-label": description || null,
-        onclick: function () {
-          list(path);
-        },
+      return directoryButton(label, description, function () {
+        list(path);
       });
     }
 
@@ -6852,89 +6912,105 @@
       var names = listing ? stringList(listing.directories) : [];
       box.replaceChildren();
       append(box, [
-        problem ? h("p", { class: "note", role: "alert", text: problem }) : null,
-        listing ? h("h3", { class: "start-path", text: here }) : null,
+        h(
+          "div",
+          { class: "pane-head" },
+          listing ? h("h3", { class: "start-path", text: here }) : null,
+          h(
+            "div",
+            { class: "start-actions" },
+            listing
+              ? h("button", {
+                  type: "button",
+                  class: "btn quiet",
+                  text: "Use this directory",
+                  onclick: function () {
+                    input.value = here;
+                    close();
+                    input.focus();
+                  },
+                })
+              : null,
+            h("button", { type: "button", class: "btn quiet", text: "Close browser", onclick: close }),
+          ),
+        ),
+        problem ? noticeBox("bad", problem, { role: "alert" }) : null,
         typeof parent === "string" ? entry("..", parent, "Up to " + parent) : null,
         listing && names.length
           ? h(
               "ul",
-              { class: "start-dirs", "aria-label": "Directories in " + here },
+              { class: "path-list", "aria-label": "Directories in " + here },
               names.map(function (name) {
                 var child = here.replace(/\/$/, "") + "/" + name;
                 return h("li", null, entry(name, child));
               }),
             )
           : null,
-        listing && !names.length ? h("p", { class: "hint", text: "No directories in here." }) : null,
-        h(
-          "div",
-          { class: "start-actions" },
-          listing
-            ? h("button", {
-                type: "button",
-                class: "btn quiet",
-                text: "Use this directory",
-                onclick: function () {
-                  input.value = here;
-                  close();
-                  input.focus();
-                },
-              })
-            : null,
-          h("button", { type: "button", class: "btn quiet", text: "Close browser", onclick: close }),
-        ),
+        listing && !names.length ? startHint("No directories in here.") : null,
       ]);
     }
 
     return { box: box, button: button };
   }
 
-  function startLocationField() {
-    function choice(value, checked) {
-      return h(
-        "label",
-        { class: "segment" },
-        h("input", { type: "radio", name: "start-location", value: value, checked: checked }),
-        h("span", { text: value }),
-      );
-    }
+  /* A choice of one of `values`, as joined segments over their radio buttons. */
+  function segments(name, values, chosen) {
     return h(
-      "fieldset",
-      { class: "start-field" },
-      h("legend", { text: "Session location" }),
-      h("div", { class: "segments" }, choice("cage", true), choice("host", false)),
+      "div",
+      { class: "segments" },
+      values.map(function (value) {
+        return h(
+          "label",
+          { class: "segment" },
+          h("input", { type: "radio", name: name, value: value, checked: value === chosen }),
+          h("span", { text: value }),
+        );
+      }),
     );
+  }
+
+  /* A row of the form that holds a choice named by `label`. */
+  function startChoiceField(name, label, values, chosen, id) {
+    var labelId = name + "-label";
+    return h(
+      "div",
+      { class: "start-field", id: id || null, role: "radiogroup", "aria-labelledby": labelId },
+      h("span", { class: "start-label", id: labelId, text: label }),
+      segments(name, values, chosen),
+    );
+  }
+
+  function startLocationField() {
+    return startChoiceField("start-location", "Session location", ["cage", "host"], "cage");
   }
 
   function startModeField(info) {
+    var modes = stringList(info.cageModes);
     var fallback = str(info.defaultCageMode);
-    return h(
-      "div",
-      { class: "start-field", id: "start-mode-field" },
-      h("label", { for: "start-mode", text: "Cage mode" }),
-      h(
-        "select",
-        { id: "start-mode", class: "field" },
-        stringList(info.cageModes).map(function (mode) {
-          return h("option", { value: mode, text: mode, selected: mode === fallback });
-        }),
-      ),
+    return startChoiceField(
+      "start-mode",
+      "Cage mode",
+      modes,
+      modes.indexOf(fallback) === -1 ? modes[0] : fallback,
+      "start-mode-field",
     );
   }
 
-  function chosenLocation() {
-    return $("start-panel").querySelector("input[name=\"start-location\"]:checked").value;
+  /* The value chosen in the form's choice `name`, "" where there is none to choose. */
+  function chosenValue(name) {
+    var input = $("start-panel").querySelector("input[name=\"" + name + "\"]:checked");
+    return input ? input.value : "";
   }
 
   /* The cage mode applies to a cage only. */
   function showStartMode() {
-    $("start-mode-field").hidden = chosenLocation() !== "cage";
+    $("start-mode-field").hidden = chosenValue("start-location") !== "cage";
   }
 
   function startRequest() {
-    var location = chosenLocation();
+    var location = chosenValue("start-location");
     var request = { directory: $("start-directory").value.trim(), location: location };
-    if (location === "cage") request.mode = $("start-mode").value;
+    if (location === "cage") request.mode = chosenValue("start-mode");
     var prompt = $("start-prompt").value;
     if (prompt.trim()) request.prompt = prompt;
     return request;
@@ -6945,6 +7021,7 @@
   function setStartBusy(busy) {
     $("start-fields").disabled = busy;
     $("start-submit").disabled = busy;
+    $("start-browser").disabled = busy;
   }
 
   function showStartStatus() {
@@ -6958,7 +7035,7 @@
 
   function startFailure(text, output) {
     showStartStatus(
-      h("p", { class: "note", text: text }),
+      noticeBox("bad", text),
       output ? h("pre", { class: "start-output", tabindex: "0", text: output }) : null,
     );
     setStartBusy(false);

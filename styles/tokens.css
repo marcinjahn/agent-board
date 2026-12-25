@@ -27,9 +27,9 @@
     --lead: 28px;
     --bar: 48px;
     --measure: 680px;
+    --pane-width: 560px;
+    --form-label: 144px;
     --sessions-width: 248px;
-    --sessions-width-min: 184px;
-    --sessions-width-max: 360px;
     --main-width: 520px;
     --handle: 9px;
     --rail-width: 48px;
@@ -39,7 +39,6 @@
     --space-4: 16px;
     --space-5: 20px;
     --space-6: 24px;
-    --space-8: 32px;
     --space-10: 40px;
     --space-12: 48px;
     --pending-height: 60px;
@@ -68,10 +67,8 @@
     --mark-turn: #7c3aed;
     --danger: #c62828;
     --qr-bg: #ffffff;
-    --qr-ink: #1a1c1f;
     --term-bg: #1b1f26;
     --term-fg: #dfe2e6;
-    --term-dim: #9ba1ab;
     --term-focus: #8aa9ff;
     --term-selection: #364463;
     --term-black: #4b515b;
@@ -120,10 +117,8 @@
       --mark-turn: #b794ff;
       --danger: #ff6b63;
       --qr-bg: #ffffff;
-      --qr-ink: #1a1c1f;
       --term-bg: #0b0d10;
       --term-fg: #dfe2e6;
-      --term-dim: #9ba1ab;
       --term-focus: #8aa9ff;
       --term-black: #4b515b;
       --term-red: #ff7b72;
@@ -171,10 +166,8 @@
     --mark-turn: #b794ff;
     --danger: #ff6b63;
     --qr-bg: #ffffff;
-    --qr-ink: #1a1c1f;
     --term-bg: #0b0d10;
     --term-fg: #dfe2e6;
-    --term-dim: #9ba1ab;
     --term-focus: #8aa9ff;
     --term-black: #4b515b;
     --term-red: #ff7b72;

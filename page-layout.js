@@ -48,9 +48,6 @@
      and five rows of the terminal need together above an open on-screen keyboard. */
   var LOW_WITH_KEYBOARD_HEIGHT = 220;
 
-  /* The greatest height, in CSS pixels, of a screen that counts as short. */
-  var SHORT_SCREEN_HEIGHT = 480;
-
   /* A visible viewport lower and narrower than this, in CSS pixels, is a short upright screen: a
      small phone held upright above its keyboard. */
   var SHORT_UPRIGHT_HEIGHT = 400;
@@ -486,15 +483,6 @@
     );
   }
 
-  /* Whether the screen itself is short. What an open on-screen keyboard takes does not make it so. */
-  function shortScreen(input) {
-    return (
-      input.keyboardOpen !== true &&
-      finite(input.visibleHeight) &&
-      input.visibleHeight <= SHORT_SCREEN_HEIGHT
-    );
-  }
-
   /* Whether there is so little height and width that what lies over the terminal elsewhere stands
      in the flow, and the pending images are narrow. */
   function shortUpright(input) {
@@ -521,9 +509,9 @@
      goes, and with `messageFocused` the key row too; with `squeezed` the part being typed in is
      all there is, which is the message box with `messageFocused` and the terminal otherwise.
      `frame` says whether the terminal's frame shows.
-     `form` says how the start form opens: "over" the page, taking no room from anything, while a
-     terminal is on screen (`terminal`) and in the compact view; "block", a part of the page,
-     otherwise.
+     `form` says how the start form opens: "over" the page, taking no room from anything, under
+     the bar, where it is a page of its own, and while a terminal is on screen (`terminal`);
+     "block", a part of the page, otherwise.
      A starting session (`starting`) has the parts of the Control view at that width and pointer,
      without the message box. */
   function controlParts(input) {
@@ -547,7 +535,7 @@
         keyRow: false,
         messageBox: input.wide || control,
         messageGrows: "focus-or-text",
-        form: input.terminal ? "over" : "block",
+        form: input.phone || input.terminal ? "over" : "block",
       };
     }
     if (input.view === "decisions") {
@@ -558,7 +546,7 @@
         keyRow: false,
         messageBox: false,
         messageGrows: "focus",
-        form: "block",
+        form: "over",
       };
     }
     var squeezedOut = input.keyboardOpen && input.squeezed === true;
@@ -718,8 +706,6 @@
     squeezed: squeezed,
     LOW_WITH_KEYBOARD_HEIGHT: LOW_WITH_KEYBOARD_HEIGHT,
     lowWithKeyboard: lowWithKeyboard,
-    SHORT_SCREEN_HEIGHT: SHORT_SCREEN_HEIGHT,
-    shortScreen: shortScreen,
     shortUpright: shortUpright,
     statusRoom: statusRoom,
     controlParts: controlParts,

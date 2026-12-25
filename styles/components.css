@@ -1262,10 +1262,24 @@
   }
 
   .note {
-    padding: 10px 14px;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius);
-    background: var(--bg-needs);
-    color: var(--mark-warn);
+    background: var(--bg);
+    box-shadow: inset 3px 0 0 var(--mark-warn);
+    overflow-wrap: anywhere;
+  }
+
+  .note.bad {
+    box-shadow: inset 3px 0 0 var(--mark-bad);
+  }
+
+  /* On the middle of the first line. */
+  .note > .trouble {
+    margin-top: calc((var(--leading) - var(--space-4)) / 2);
   }
 
   .reach {
@@ -1276,8 +1290,7 @@
   .reach-warnings {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    margin-top: 4px;
+    gap: var(--space-2);
     font-size: var(--text-small);
   }
 
@@ -1294,12 +1307,12 @@
     }
     .phone-panel {
       display: flex;
-      flex-direction: column;
+      flex-wrap: wrap;
       align-items: flex-start;
-      gap: 10px;
-      margin-top: 8px;
-      padding: 12px 14px;
-      border: 1px solid var(--line);
+      gap: var(--space-3);
+      margin-top: var(--space-2);
+      padding: var(--space-3);
+      border: 1px solid var(--line-strong);
       border-radius: var(--radius);
       background: var(--bg);
       font-size: var(--text-small);
@@ -1316,13 +1329,49 @@
   .phone-panel .btn {
     flex-shrink: 1;
     max-width: 100%;
-    padding-block: 4px;
+    padding-block: var(--space-1);
     overflow-wrap: anywhere;
   }
 
+  .phone-link {
+    display: flex;
+    flex: 1 1 220px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .address-choices {
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+  }
+
+  .address-choices .btn {
+    justify-content: flex-start;
+    font-family: var(--font-mono);
+  }
+
+  .address-choices .btn + .btn {
+    margin-top: -1px;
+  }
+
+  .address-choices .btn[aria-pressed="true"] {
+    position: relative;
+    border: 2px solid var(--accent);
+    background: var(--bg-selected);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  /* The code is 200 pixels within its light margin, and smaller where the column is. */
   .phone-qr {
-    box-sizing: content-box;
-    padding: 12px;
+    box-sizing: border-box;
+    width: calc(200px + 2 * var(--space-4));
+    max-width: 100%;
+    height: auto;
+    padding: var(--space-4);
     border-radius: var(--radius);
     background: var(--qr-bg);
   }
@@ -1332,36 +1381,60 @@
     overflow-wrap: anywhere;
   }
 
-  .start-panel {
-    padding: 12px 14px;
-    border: 1px solid var(--line);
+  .pane {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius);
     background: var(--bg);
   }
 
-  .start-form,
-  .start-field,
-  .start-browser {
+  .pane-head {
     display: flex;
-    flex-direction: column;
-    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--bar);
+    padding: var(--space-1) var(--space-3) var(--space-1) var(--space-4);
+    border-bottom: 1px solid var(--line-strong);
+    background: var(--bg-head);
   }
 
-  .start-form {
-    gap: 14px;
+  .pane-head h2 {
+    margin: 0;
+    font-size: var(--text-title);
+    line-height: var(--leading-title);
+  }
+
+  .pane-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+  }
+
+  .pane-body > p {
+    margin: 0;
+  }
+
+  .start-browser > :is(.note, .hint) {
+    margin: var(--space-3) var(--space-4);
   }
 
   .start-field {
-    gap: 6px;
+    display: grid;
+    grid-template-columns: var(--form-label) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-1) var(--space-3);
     min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
   }
 
-  .start-field > label,
-  .start-field > legend {
-    padding: 0;
+  .start-label {
+    display: flex;
+    align-items: center;
+    min-height: var(--control);
     font-size: var(--text-small);
     color: var(--ink-2);
   }
@@ -1369,7 +1442,7 @@
   .start-directory {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   textarea#start-prompt {
@@ -1382,68 +1455,80 @@
     font-family: var(--font-mono);
   }
 
-  .start-recent,
-  .start-dirs {
-    display: flex;
+  .path-list {
+    min-width: 0;
     margin: 0;
     padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
     list-style: none;
   }
 
-  .start-recent {
-    flex-wrap: wrap;
-    gap: 6px;
+  .path-list li + li {
+    border-top: 1px solid var(--line);
   }
 
-  .start-dirs {
-    flex-direction: column;
-    gap: 4px;
-    max-height: 16rem;
-    overflow-y: auto;
-  }
-
-  .start-recent .btn,
-  .start-browser > .btn,
-  .start-dirs .btn {
-    max-width: 100%;
+  .btn.path {
+    box-sizing: border-box;
+    justify-content: flex-start;
+    gap: var(--space-2);
+    width: 100%;
+    min-height: var(--row);
+    padding: 0 var(--space-3);
+    border: 0;
     font-family: var(--font-mono);
+    font-weight: 400;
     text-align: left;
     overflow-wrap: anywhere;
   }
 
-  .start-dirs .btn {
-    justify-content: flex-start;
-    width: 100%;
+  .btn.path > span {
+    min-width: 0;
   }
 
-  .start-browser > .btn {
-    align-self: flex-start;
+  .start-browser > .path {
+    padding-inline: var(--space-4);
+    border-bottom: 1px solid var(--line);
   }
 
-  .start-browser {
-    padding: 10px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--bg);
+  .start-browser .path-list {
+    max-height: 16rem;
+    overflow-y: auto;
+    border: 0;
+  }
+
+  .start-browser .path-list .path {
+    padding-inline: var(--space-4);
   }
 
   .start-path {
+    flex: 1 1 10em;
+    min-width: 0;
     margin: 0;
     font-family: var(--font-mono);
     font-size: var(--text-small);
-    font-weight: 500;
     overflow-wrap: anywhere;
   }
 
   .start-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--space-2);
+  }
+
+  .pane-head > .start-actions {
+    margin-left: auto;
+  }
+
+  /* Under the controls, not under their names. */
+  .start-status + .start-actions {
+    margin-left: calc(var(--form-label) + var(--space-3));
   }
 
   /* A choice of one among a few, as joined segments over their radio buttons. */
   .segments {
     display: flex;
+    flex-wrap: wrap;
   }
 
   .segment {
@@ -1513,7 +1598,7 @@
   .start-fields {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-3);
     min-width: 0;
     margin: 0;
     padding: 0;
@@ -1523,7 +1608,7 @@
   .start-status {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   .start-status:empty {
@@ -1536,15 +1621,17 @@
 
   .start-output {
     margin: 0;
-    padding: 8px 10px;
+    padding: var(--space-2) var(--space-3);
     max-height: 16rem;
     overflow: auto;
     font-family: var(--font-mono);
     font-size: var(--text-small);
+    line-height: var(--leading-small);
+    color: var(--ink-2);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    background: var(--bg);
-    border: 1px solid var(--line);
+    background: var(--bg-head);
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius);
   }
 
@@ -1552,7 +1639,7 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 8px;
+    gap: var(--space-2);
     font-size: var(--text-small);
     color: var(--ink-2);
   }
@@ -1561,7 +1648,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 12px;
+    gap: var(--space-2) var(--space-3);
   }
 
   .notify[hidden] {
@@ -1573,7 +1660,7 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 12px 16px;
+    gap: var(--space-3) var(--space-4);
   }
 
   .keys {
@@ -1591,7 +1678,7 @@
 
   .foot .acts {
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
     margin-left: auto;
   }
 
@@ -1603,11 +1690,28 @@
   }
 
   .blank {
-    padding-block: 48px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    max-width: 46ch;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--bg);
+  }
+
+  .blank h1 {
+    font-size: var(--text-title);
+    line-height: var(--leading-title);
+  }
+
+  .blank p {
+    margin: 0;
+  }
+
+  .blank .loading {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
   }
 
   .blank code {
@@ -1616,6 +1720,13 @@
   }
 
   /* Control view */
+  #control-hint {
+    max-width: none;
+    padding: var(--space-3) var(--space-4);
+    border-block: 1px solid var(--line-strong);
+    background: var(--bg);
+  }
+
   .control,
   .control-live,
   .control-input {
@@ -1958,6 +2069,41 @@
   @media (max-width: 700px), (max-height: 480px) {
     .btn {
       min-width: var(--control);
+    }
+
+    .view-head {
+      padding-block: 0;
+    }
+
+    .view-fold {
+      align-items: center;
+      min-height: var(--control);
+    }
+
+    /* The title, and when it was updated on a line of its own. */
+    .session-top {
+      display: grid;
+    }
+
+    .start-field {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .start-label {
+      min-height: 0;
+    }
+
+    .start-status + .start-actions {
+      margin-left: 0;
+    }
+
+    .segments {
+      width: 100%;
+    }
+
+    .segment {
+      flex: 1 1 0;
+      min-width: min-content;
     }
   }
 
@@ -2302,9 +2448,6 @@
   }
 
   @media (max-width: 480px) {
-    .start-form .btn {
-      min-height: var(--control);
-    }
     .start-directory .field {
       flex-basis: 100%;
     }
