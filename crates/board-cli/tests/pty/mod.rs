@@ -520,6 +520,10 @@ impl Sandbox {
             ("PATH", path),
             ("HOME", self.home.path().into()),
             ("AGENT_BOARD_STATE", self.state.path().into()),
+            (
+                "AGENT_BOARD_PRIVATE_DIR",
+                self.home.path().join("private").into(),
+            ),
             ("AGENT_BOARD_PORT", self.port.to_string().into()),
             ("AGENT_BOARD_RUNTIME_DIR", self.runtime.path().into()),
             (

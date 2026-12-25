@@ -939,7 +939,7 @@ mod tests {
     use std::net::Ipv6Addr;
     use std::task::{Context, Poll};
 
-    use board_core::config::{Config, StartSettings};
+    use board_core::config::{Config, PushSettings, StartSettings};
     use board_core::listen::ListenAddresses;
     use board_session_host::protocol::{Hello, SessionInfo, SessionLocation};
     use futures_util::FutureExt;
@@ -1691,6 +1691,7 @@ mod tests {
             control_sockets: None,
             search_path: None,
             start: StartSettings::defaults(None),
+            push: PushSettings::defaults(Some(state.path().join("private"))),
         };
         let app = Arc::new(AppState::new(
             config,

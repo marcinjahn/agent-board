@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use board_core::config::{Config, StartSettings};
+use board_core::config::{Config, PushSettings, StartSettings};
 use board_core::listen::ListenAddresses;
 use board_desktop::placement::{Opened, PlacementError, SessionWatch, StartKind, Stopped};
 use board_desktop::terminal::shell_quote;
@@ -69,6 +69,7 @@ impl World {
             control_sockets: Some(self.sockets().path().to_owned()),
             search_path: Some(self.server_bin.path().as_os_str().to_owned()),
             start: StartSettings::defaults(None),
+            push: PushSettings::defaults(Some(self.state.path().join("private"))),
         }
     }
 

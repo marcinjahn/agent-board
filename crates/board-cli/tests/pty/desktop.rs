@@ -222,9 +222,9 @@ impl Desktop {
     /// workspace, `ws-1`, empty; nothing is held and nothing fails. The user manager's
     /// environment is `PATH` (the stand-in directory), `WAYLAND_DISPLAY`, `UMBRIEL_SOCKET` (a
     /// path in the fixture's directory, never a real socket), `HOME`,
-    /// `AGENT_BOARD_RUNTIME_DIR` and `AGENT_BOARD_PROJECTS_DIR` of the sandbox, and the
-    /// sandbox's `AGENT_BOARD_STATE` and unused `AGENT_BOARD_PORT`, so nothing a started
-    /// session runs reaches a board in use.
+    /// `AGENT_BOARD_RUNTIME_DIR`, `AGENT_BOARD_PROJECTS_DIR` and `AGENT_BOARD_PRIVATE_DIR` of
+    /// the sandbox, and the sandbox's `AGENT_BOARD_STATE` and unused `AGENT_BOARD_PORT`, so
+    /// nothing a started session runs reaches a board in use.
     pub fn new() -> Self {
         let mut model = Model::default();
         model.add_output(FIRST_OUTPUT);
@@ -1266,6 +1266,10 @@ fn default_environment(sandbox: &Sandbox, files: &Path) -> Vec<(String, String)>
             sandbox_value("AGENT_BOARD_RUNTIME_DIR"),
         ),
         ("AGENT_BOARD_STATE", sandbox_value("AGENT_BOARD_STATE")),
+        (
+            "AGENT_BOARD_PRIVATE_DIR",
+            sandbox_value("AGENT_BOARD_PRIVATE_DIR"),
+        ),
         ("AGENT_BOARD_PORT", sandbox_value("AGENT_BOARD_PORT")),
         (
             "AGENT_BOARD_PROJECTS_DIR",

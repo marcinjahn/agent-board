@@ -21,6 +21,7 @@ pub mod lifeline;
 pub mod listen;
 pub mod local_name;
 pub mod mirrored_item;
+pub mod private_directory;
 pub mod procfs;
 pub mod pull_request;
 pub mod recent;

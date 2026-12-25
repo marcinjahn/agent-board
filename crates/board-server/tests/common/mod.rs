@@ -15,7 +15,7 @@ use std::time::Duration;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use board_core::config::{Config, StartSettings};
+use board_core::config::{Config, PushSettings, StartSettings};
 use board_core::json::to_file_text;
 use board_core::listen::ListenAddresses;
 use board_server::{
@@ -136,6 +136,7 @@ impl Harness {
             control_sockets: None,
             search_path: None,
             start: StartSettings::defaults(None),
+            push: PushSettings::defaults(Some(dir.path().join("private"))),
         };
         adjust(&mut config);
         let no_gh = PullRequestRefreshSettings {

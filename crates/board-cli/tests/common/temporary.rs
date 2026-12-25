@@ -26,8 +26,9 @@ pub fn assert_temporary(directory: &Path) {
     );
 }
 
-/// [`assert_temporary`] for the state directory and, when it has one, the runtime directory of the
-/// board that `command` is about to run on. Call it once the command's environment is complete.
+/// [`assert_temporary`] for the state directory and, when it has them, the runtime and private
+/// directories of the board that `command` is about to run on. Call it once the command's
+/// environment is complete.
 pub fn assert_temporary_board(command: &Command) {
     let variable = |wanted: &str| {
         command
@@ -36,7 +37,9 @@ pub fn assert_temporary_board(command: &Command) {
             .map(Path::new)
     };
     assert_temporary(variable("AGENT_BOARD_STATE").expect("a state directory"));
-    if let Some(runtime) = variable("AGENT_BOARD_RUNTIME_DIR") {
-        assert_temporary(runtime);
+    for name in ["AGENT_BOARD_RUNTIME_DIR", "AGENT_BOARD_PRIVATE_DIR"] {
+        if let Some(directory) = variable(name) {
+            assert_temporary(directory);
+        }
     }
 }

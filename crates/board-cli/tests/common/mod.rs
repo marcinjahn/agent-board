@@ -319,6 +319,7 @@ impl Board {
             .env("PATH", self.path())
             .env("HOME", self.home())
             .env("AGENT_BOARD_STATE", self.state())
+            .env("AGENT_BOARD_PRIVATE_DIR", self.home().join("private"))
             .env("AGENT_BOARD_PORT", self.port.to_string())
             .env("AGENT_BOARD_RUNTIME_DIR", self.runtime.path())
             .env(

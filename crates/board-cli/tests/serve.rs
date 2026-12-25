@@ -35,6 +35,7 @@ fn command(state: &Path, port: u16, home: &Path) -> Command {
         .env("HOME", home)
         .env("PATH", home.join("no-programs"))
         .env("AGENT_BOARD_STATE", state)
+        .env("AGENT_BOARD_PRIVATE_DIR", home.join("private"))
         .env("AGENT_BOARD_PORT", port.to_string())
         .env("AGENT_BOARD_RUNTIME_DIR", home.join("run"))
         .env("AGENT_BOARD_PROJECTS_DIR", home.join(".claude/projects"))

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::forwarding;
 use crate::listen::ListenAddresses;
@@ -23,6 +24,10 @@ pub const RUNTIME_DIR_VARIABLE: &str = "AGENT_BOARD_RUNTIME_DIR";
 pub const XDG_RUNTIME_DIR_VARIABLE: &str = "XDG_RUNTIME_DIR";
 /// Claude Code's projects directory, where the server finds the transcripts it reads titles from.
 pub const PROJECTS_DIR: &str = "AGENT_BOARD_PROJECTS_DIR";
+/// The variable that names the private directory.
+pub const PRIVATE_DIR: &str = "AGENT_BOARD_PRIVATE_DIR";
+const PUSH_NOTIFICATIONS: &str = "AGENT_BOARD_PUSH_NOTIFICATIONS";
+const AWAY_AFTER_SECONDS: &str = "AGENT_BOARD_AWAY_AFTER_SECONDS";
 /// The variable that holds the directories programs are looked up in.
 const SEARCH_PATH: &str = "PATH";
 const DEPLOY_OWNERS: &str = "AGENT_BOARD_DEPLOY_OWNERS";
@@ -38,6 +43,8 @@ const CAGE_WORK_ROOTS: &str = "AGENT_BOARD_CAGE_WORK_ROOTS";
 const DEFAULT_PORT: u16 = 7433;
 const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
 const DEFAULT_TERMINAL: &str = "alacritty -e";
+const DEFAULT_AWAY_AFTER: Duration = Duration::from_mins(2);
+const LONGEST_AWAY_AFTER: Duration = Duration::from_hours(24);
 /// The directories under the home directory where a cage runs a session without mounting its
 /// directory; the cage's own list.
 const DEFAULT_CAGE_WORK_ROOTS: [&str; 4] = ["code", "code-private", "triage-issues", "tmp"];
@@ -56,6 +63,13 @@ pub enum ConfigError {
     InvalidWindowManager { variable: String, value: String },
     #[error("{variable} must list absolute directories, got {value:?}")]
     InvalidWorkRoot { variable: String, value: String },
+    #[error(
+        "{variable} must be a whole number of seconds from 1 to {max}, got {value:?}",
+        max = LONGEST_AWAY_AFTER.as_secs()
+    )]
+    InvalidAwayAfter { variable: String, value: String },
+    #[error("{variable} must be an absolute directory, got {value:?}")]
+    InvalidPrivateDirectory { variable: String, value: String },
     #[error(
         "the home directory is unknown, so the default state or projects directory cannot be placed"
     )]
@@ -140,6 +154,96 @@ pub struct Config {
     pub search_path: Option<OsString>,
     /// How sessions are started from the page.
     pub start: StartSettings,
+    /// Push notifications and the private directory.
+    pub push: PushSettings,
+}
+
+/// Why push notifications are off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushOff {
+    NotOn,
+    /// A board with a state directory of its own must not use the keys of the user's board.
+    OwnStateWithoutPrivateDirectory,
+}
+
+impl PushOff {
+    /// The reason as it is shown.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::NotOn => "the setting is not on",
+            Self::OwnStateWithoutPrivateDirectory => {
+                "AGENT_BOARD_STATE is set without AGENT_BOARD_PRIVATE_DIR"
+            }
+        }
+    }
+}
+
+/// Whether push notifications are on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushNotifications {
+    /// On, with their keys and subscriptions in `private_directory`.
+    On { private_directory: PathBuf },
+    Off(PushOff),
+}
+
+/// The settings for push notifications.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushSettings {
+    pub notifications: PushNotifications,
+    /// How long the user is without input before counting as away.
+    pub away_after: Duration,
+    /// The directory of what no page, session or cage may read; `None` when it is not set and
+    /// the home directory is unknown. Reading the settings does not make it.
+    pub private_directory: Option<PathBuf>,
+}
+
+impl PushSettings {
+    /// The settings when nothing is set, with the private directory at `private_directory`.
+    #[must_use]
+    pub fn defaults(private_directory: Option<PathBuf>) -> Self {
+        Self {
+            notifications: PushNotifications::Off(PushOff::NotOn),
+            away_after: DEFAULT_AWAY_AFTER,
+            private_directory,
+        }
+    }
+
+    fn read(
+        settings: &Settings<impl Fn(&str) -> Option<String>>,
+        home: Option<&Path>,
+    ) -> Result<Self, ConfigError> {
+        let switched_on = settings
+            .get(PUSH_NOTIFICATIONS)
+            .map_or(Ok(false), parse_switch)?;
+        let away_after = settings
+            .get(AWAY_AFTER_SECONDS)
+            .map_or(Ok(DEFAULT_AWAY_AFTER), parse_away_after)?;
+        let named = settings
+            .get(PRIVATE_DIR)
+            .map(parse_private_directory)
+            .transpose()?;
+        let own_state_only = named.is_none() && settings.value(STATE).is_some();
+        let private_directory = named
+            .or_else(|| home.map(|home| home.join(".local").join("state").join(BOARD_NAME)));
+        let notifications = if switched_on {
+            // There is no directory only without a home, where the state directory is set.
+            private_directory
+                .clone()
+                .filter(|_| !own_state_only)
+                .map_or(
+                    PushNotifications::Off(PushOff::OwnStateWithoutPrivateDirectory),
+                    |private_directory| PushNotifications::On { private_directory },
+                )
+        } else {
+            PushNotifications::Off(PushOff::NotOn)
+        };
+        Ok(Self {
+            notifications,
+            away_after,
+            private_directory,
+        })
+    }
 }
 
 /// How a window manager integration places the window of a session started from the page.
@@ -303,6 +407,7 @@ impl Config {
             search_path: settings.value(SEARCH_PATH).map(OsString::from),
             control_sockets: read_control_socket_directory(settings, home),
             start: StartSettings::read(settings, home)?,
+            push: PushSettings::read(settings, home)?,
         })
     }
 }
@@ -367,6 +472,28 @@ fn parse_switch(Setting { variable, value }: Setting<String>) -> Result<bool, Co
         Ok(false)
     } else {
         Err(ConfigError::InvalidSwitch { variable, value })
+    }
+}
+
+fn parse_away_after(
+    Setting { variable, value }: Setting<String>,
+) -> Result<Duration, ConfigError> {
+    value
+        .trim()
+        .parse()
+        .ok()
+        .map(Duration::from_secs)
+        .filter(|away| !away.is_zero() && *away <= LONGEST_AWAY_AFTER)
+        .ok_or(ConfigError::InvalidAwayAfter { variable, value })
+}
+
+fn parse_private_directory(
+    Setting { variable, value }: Setting<String>,
+) -> Result<PathBuf, ConfigError> {
+    if Path::new(&value).is_absolute() {
+        Ok(PathBuf::from(value))
+    } else {
+        Err(ConfigError::InvalidPrivateDirectory { variable, value })
     }
 }
 
@@ -498,6 +625,9 @@ mod tests {
                 control_sockets: None,
                 search_path: None,
                 start: StartSettings::defaults(Some(Path::new("/home/tester"))),
+                push: PushSettings::defaults(Some(PathBuf::from(
+                    "/home/tester/.local/state/agent-board"
+                ))),
             }
         );
     }
@@ -591,6 +721,9 @@ mod tests {
             (WINDOW_MANAGER, ""),
             (SESSION_OUTPUT, ""),
             (CAGE_WORK_ROOTS, ""),
+            (PUSH_NOTIFICATIONS, ""),
+            (AWAY_AFTER_SECONDS, ""),
+            (PRIVATE_DIR, ""),
         ])
         .expect("empty values fall back to the defaults");
         assert_eq!(config, load(&[]).expect("defaults are valid"));
@@ -1099,6 +1232,120 @@ mod tests {
         }
     }
 
+    fn push(variables: &[(&str, &str)]) -> PushSettings {
+        load(variables).expect("valid").push
+    }
+
+    fn on(private_directory: &str) -> PushNotifications {
+        PushNotifications::On {
+            private_directory: PathBuf::from(private_directory),
+        }
+    }
+
+    #[test]
+    fn push_notifications_are_switched_as_the_other_switches_are() {
+        for word in ["1", "true", "yes", " YES "] {
+            assert_eq!(
+                push(&[(PUSH_NOTIFICATIONS, word)]).notifications,
+                on("/home/tester/.local/state/agent-board"),
+                "{word:?}"
+            );
+        }
+        for word in ["", "  ", "0", "false", "no", "No"] {
+            assert_eq!(
+                push(&[(PUSH_NOTIFICATIONS, word)]).notifications,
+                PushNotifications::Off(PushOff::NotOn),
+                "{word:?}"
+            );
+        }
+        let error = load(&[(PUSH_NOTIFICATIONS, "on")]).expect_err("not a switch");
+        assert!(
+            matches!(
+                &error,
+                ConfigError::InvalidSwitch { variable, .. } if variable == PUSH_NOTIFICATIONS
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_away_time_is_a_whole_number_of_seconds_up_to_a_day() {
+        assert_eq!(push(&[]).away_after, Duration::from_mins(2));
+        for (text, seconds) in [("1", 1), (" 300 ", 300), ("86400", 86_400)] {
+            assert_eq!(
+                push(&[(AWAY_AFTER_SECONDS, text)]).away_after.as_secs(),
+                seconds,
+                "{text:?}"
+            );
+        }
+        let too_large = "99999999999999999999";
+        for bad in ["0", "86401", "-1", "1.5", "2m", "soon", " ", too_large] {
+            let error = load(&[(AWAY_AFTER_SECONDS, bad)]).expect_err("not an away time");
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "AGENT_BOARD_AWAY_AFTER_SECONDS must be a whole number of seconds from 1 to 86400, got {bad:?}"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_named_private_directory_must_be_absolute() {
+        assert_eq!(
+            push(&[(PRIVATE_DIR, "/srv/private")]).private_directory,
+            Some(PathBuf::from("/srv/private"))
+        );
+        for bad in ["private", "./private", "~/private", " "] {
+            let error = load(&[(PRIVATE_DIR, bad)]).expect_err("not absolute");
+            assert_eq!(
+                error.to_string(),
+                format!("AGENT_BOARD_PRIVATE_DIR must be an absolute directory, got {bad:?}")
+            );
+        }
+    }
+
+    #[test]
+    fn a_board_with_its_own_state_directory_needs_its_own_private_one_for_push() {
+        for state in [STATE, "SESSION_BOARD_STATE"] {
+            let settings = push(&[(state, "/srv/board"), (PUSH_NOTIFICATIONS, "1")]);
+            assert_eq!(
+                settings.notifications,
+                PushNotifications::Off(PushOff::OwnStateWithoutPrivateDirectory),
+                "{state}"
+            );
+
+            let settings = push(&[
+                (state, "/srv/board"),
+                (PUSH_NOTIFICATIONS, "1"),
+                (PRIVATE_DIR, "/srv/private"),
+            ]);
+            assert_eq!(settings.notifications, on("/srv/private"), "{state}");
+        }
+        assert_eq!(
+            push(&[(STATE, "/srv/board")]).notifications,
+            PushNotifications::Off(PushOff::NotOn)
+        );
+        assert_eq!(PushOff::NotOn.reason(), "the setting is not on");
+        assert_eq!(
+            PushOff::OwnStateWithoutPrivateDirectory.reason(),
+            "AGENT_BOARD_STATE is set without AGENT_BOARD_PRIVATE_DIR"
+        );
+    }
+
+    #[test]
+    fn reading_the_settings_makes_no_directory() {
+        let home = tempfile::tempdir().unwrap();
+
+        let config = load_in(home.path(), &[(PUSH_NOTIFICATIONS, "1")]).expect("valid");
+
+        assert_eq!(
+            config.push.private_directory,
+            Some(home.path().join(".local/state/agent-board"))
+        );
+        assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+    }
+
     fn home_with_an_old_install() -> tempfile::TempDir {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(home.path().join(".claude/session-board")).unwrap();
@@ -1195,6 +1442,9 @@ mod tests {
                     cage_work_roots: roots(&["/work"]),
                     home: Some(home.path().to_owned()),
                 },
+                push: PushSettings::defaults(Some(
+                    home.path().join(".local/state/agent-board")
+                )),
             }
         );
     }

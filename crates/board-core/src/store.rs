@@ -373,13 +373,28 @@ fn stored_seq(file: &Path) -> i64 {
 ///
 /// The text goes to a temporary file beside it first, which a crash may leave behind.
 pub(crate) fn write_durably(file: &Path, text: &str) -> io::Result<()> {
-    let tmp = file.with_extension(UNFINISHED_EXTENSION);
-    let mut out = File::create(&tmp)?;
-    out.write_all(text.as_bytes())?;
+    let tmp = unfinished_path(file);
+    replace_durably(File::create(&tmp)?, &tmp, file, text.as_bytes())
+}
+
+/// The temporary file that a write of `file` goes to first.
+pub(crate) fn unfinished_path(file: &Path) -> PathBuf {
+    file.with_extension(UNFINISHED_EXTENSION)
+}
+
+/// [`write_durably`] through `out`, the new and empty file at `tmp`, for a caller that decides
+/// how that file is created.
+pub(crate) fn replace_durably(
+    mut out: File,
+    tmp: &Path,
+    file: &Path,
+    content: &[u8],
+) -> io::Result<()> {
+    out.write_all(content)?;
     out.flush()?;
     out.sync_all()?;
     drop(out);
-    fs::rename(&tmp, file)?;
+    fs::rename(tmp, file)?;
     let directory = file.parent().unwrap_or_else(|| Path::new("."));
     File::open(directory)?.sync_all()
 }
