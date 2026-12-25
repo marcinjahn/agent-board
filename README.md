@@ -40,6 +40,13 @@ This repository holds the server and the tools that build and install it.
 - `notification-rules.js`: the page's rules for browser notifications (which are due, once across
   tabs, and what each says), served and loaded the same way. The server has the same notices in Rust,
   for push notifications.
+- `push-rules.js`: the page's rules for its subscription to push notifications (what to say when it
+  cannot have one, what an opening of the page does with it, when a failure ends it, and what is sent
+  to the server), served and loaded the same way.
+- `service-worker.js`: the board's service worker, which shows the notification a push describes and,
+  on a tap, brings the board up on its session. It is served at the root of the page's address.
+- `manifest.webmanifest`: the web app manifest, with which a board added to the Home Screen from a
+  secure address opens as an app of its own.
 - `list-update.js`: the page's rules for bringing its lists up to date by key without building them
   again, and for keeping what is on screen where it was, served and loaded the same way.
 - `image-attach.js`: the page's rules for giving a session an image (what a paste or a drop holds,
@@ -86,9 +93,9 @@ This repository holds the server and the tools that build and install it.
   (`terminal-queue.test.js` runs against the vendored xterm.js itself; `terminal-size.test.js`,
   `storage-carry-over.test.js`, `page-layout.test.js`, `session-follow.test.js`,
   `session-starting.test.js`, `item-rules.test.js`, `session-state.test.js`,
-  `mirrored-items.test.js`, `notification-rules.test.js`, `list-update.test.js`,
-  `image-attach.test.js`, `initiative-section.test.js` and `views.test.js` test the thirteen other
-  scripts; `view-contract.test.js` runs every view module of `views/` through the same checks and
+  `mirrored-items.test.js`, `notification-rules.test.js`, `push-rules.test.js`,
+  `service-worker.test.js`, `list-update.test.js`, `image-attach.test.js`,
+  `initiative-section.test.js` and `views.test.js` test the fifteen other scripts; `view-contract.test.js` runs every view module of `views/` through the same checks and
   `view-document.test.js` checks that `docs/custom-views.md` names every member of a view module;
   the screens `image-attach.test.js` reads and the samples of the view modules are in
   `tests/page/fixtures/`).
@@ -397,7 +404,9 @@ After that, the board notices within a couple of minutes while its page is open,
 
 Open the local name's URL on the phone and add it to the home screen from the browser's menu. The
 shortcut shows the board's icon and keeps working when the PC's address changes, because it uses the
-name. It is a bookmark: no app is installed.
+name. At this plain `http` address it is a bookmark: no app is installed. Added from the https
+address of [tailscale serve](#over-tailscale-serve), the board opens from the Home Screen as an app of
+its own, which an iPhone needs for [notifications](#notifications-on-a-phone).
 
 ### Reaching the board over Tailscale
 
@@ -436,7 +445,8 @@ the listed one is served, which is the setup to use.
 #### Over tailscale serve
 
 `tailscale serve` can put https in front of the board: it serves it at the machine's tailnet name,
-with a certificate from Tailscale. The board itself still speaks plain HTTP.
+with a certificate from Tailscale. The board itself still speaks plain HTTP. A phone needs this
+address for [notifications](#notifications-on-a-phone).
 
 Put the full name in `AGENT_BOARD_HOST_NAMES`, for example
 `AGENT_BOARD_HOST_NAMES=mypc.tail1234.ts.net`, and run
@@ -484,7 +494,8 @@ foot of the sessions list, both off until you turn them on: "Browser notificatio
 blocked sessions, and "When a turn ends" for ended turns. Where a bar stands at the top of the page
 (see [On a desk and on a phone](#on-a-desk-and-on-a-phone)), they are at the foot of the page. The
 browser asks for permission when a switch needs it. The choices are remembered in that browser. Switching off stops them without changing the
-browser's permission.
+browser's permission. Where [push notifications](#push-notifications) can reach the device, the same
+switches subscribe it to them.
 
 - What was already so when the page loads does not notify. Each item notifies once, and again if it
   is done and later opened again. Several items of one session arriving together give one
@@ -495,17 +506,18 @@ browser's permission.
 - They need a secure origin: they work at `http://127.0.0.1:7433/` or `http://localhost:7433/` on the
   computer that runs the board, and at an https address (see [Over tailscale
   serve](#over-tailscale-serve)), not over plain HTTP from elsewhere, where the control says why.
-  Many phone browsers do not raise them even over https. Each address is a separate origin to the
+  Many phone browsers do not raise them even over https; a phone gets [push
+  notifications](#notifications-on-a-phone) instead. Each address is a separate origin to the
   browser, so a board open under two can notify once from each.
-- They come only from an open board tab, with no service worker. [Push
+- They come only from an open board tab; the board's service worker takes no part in them. [Push
   notifications](#push-notifications) are separate: the server sends them, with or without a tab.
 
 ### Push notifications
 
 The board's server can send Web Push notifications to subscribed devices, a phone for example, while
 nobody uses the PC. It is off until you set `AGENT_BOARD_PUSH_NOTIFICATIONS=1` (see [The board
-service](#the-board-service)) and restart the board. The host's side is there; the page's switch that
-subscribes a phone comes with a later version, so the page does not offer a subscription yet.
+service](#the-board-service)) and restart the board. A device subscribes with the switches at the
+foot of the board's page.
 
 A device can subscribe only with the board open at an https address under a name of
 `AGENT_BOARD_HOST_NAMES`, on port 443 or the board's port (see [Over tailscale
@@ -513,6 +525,39 @@ serve](#over-tailscale-serve)), and only with a subscription at Apple's (`web.pu
 Google's (`fcm.googleapis.com`) push service. No setting adds another. Sending needs a processor with
 the AES, AVX2, ADX and BMI2 instructions and their like, which the TLS library `graviola` uses; on
 one without them nothing is sent, and `agent-board push status` names a missing one.
+
+#### Notifications on a phone
+
+On the PC, switch push notifications on, and serve the board over https with [tailscale
+serve](#over-tailscale-serve), with the name in `AGENT_BOARD_HOST_NAMES`, for example
+`mypc.tail1234.ts.net`. The phone needs Tailscale on to open the board. A notification arrives without
+Tailscale; opening the board from it needs it.
+
+- **iPhone:** open the https address in Safari, choose Share, then "Add to Home Screen", and open the
+  board from that icon. Press "Turn on" at the foot of the page and allow notifications. A Safari tab
+  is not enough: there the page says "Add to Home Screen, then open the board from there." An icon
+  added before the board had notifications is removed and added again.
+- **Android:** open the https address in Chrome and press "Turn on" at the foot of the page. This has
+  not been tried on a real Android phone yet.
+
+Either of the two switches subscribes the device, and each chooses [what it is told
+of](#when-one-is-sent). A switch that already reads on has not subscribed it: turn it off and on.
+
+To try it, run `agent-board push test` on the PC. The text of the test notification ends with "(shown
+by the app)" when the board's service worker showed it, and has no such words when the phone's system
+did. A tap on a notification opens the board, on the session it is about. An old notification stays
+until you clear it, and there is no number on the icon.
+
+To switch it off, press "Turn off" at both switches, or run `agent-board push remove <id>` on the PC.
+A device with a switch still on undoes `remove` when it next opens the board, by subscribing again.
+
+Below the switches the page can show one of two lines:
+
+- "Push notifications are off on the board's computer (AGENT_BOARD_PUSH_NOTIFICATIONS): …", with the
+  reason: the setting is not on, or the server cannot use push notifications.
+- "This device is notified only while the board is open here: …", with why subscribing failed. The
+  switches stay on; turn one off and on to try again. A device that is already subscribed stays so
+  while the server is only unreachable or failing, and tries again when the board is next opened.
 
 #### When one is sent
 
@@ -528,7 +573,10 @@ one without them nothing is sent, and `agent-board push status` names a missing 
 - A notification waits 10 seconds, and as the server looks at the boards every 2 seconds it goes out
   10 to about 14 seconds after its cause. There is one for each session and kind, with what else of
   them began in those seconds. While you use the PC it is held, and sent once you are away if it
-  still holds then. Whether a board tab is open or visible makes no difference.
+  still holds then.
+- What waits while the board is open and visible on a subscribed device is not sent to that device,
+  then or later. Other devices are still sent it. A board tab open anywhere else, the PC included,
+  makes no difference.
 - Each thing is sent once to a device; one that ends and comes back is new. What already waits when
   the server starts, or when a device subscribes or subscribes again, is not sent.
 - The PC must reach the internet. When it cannot, only push notifications are affected. A send that
@@ -585,8 +633,8 @@ is; `list` shows the address, which holds the PC's name. `test` needs push notif
 once wherever you are, and exits with 1 when no send was accepted. The others work with push
 notifications off too.
 
-With the page's switch, which comes later, a device that still has it on subscribes again when it
-next opens the board, which undoes `remove`: switch it off on that device, or turn the setting off.
+A device with a switch still on subscribes again when it next opens the board, which undoes `remove`:
+switch it off on that device, or turn the setting off.
 
 ### Session titles
 
@@ -2243,7 +2291,8 @@ The Node tests run the page's terminal queue (against the vendored xterm.js), it
 its layout rules, its rule for following a moved session, its rule for a starting session, its rules
 on items (command blocks, what the copy controls copy, the search and the finished pull requests), its
 rule for the shown state, its rules for dialogs open in a terminal, its rules for browser
-notifications, its rules for updating its lists in place, its rules for giving a session an image
+notifications, its rules for its subscription to push notifications, its service worker, its rules
+for updating its lists in place, its rules for giving a session an image
 (against screens of Claude Code kept in `tests/page/fixtures/`), its rules for the initiative
 section and its rules for custom views, with no server and no browser; they need Node and nothing
 installed. They also check the page's files: that the server is asked, the WebSocket opened and the

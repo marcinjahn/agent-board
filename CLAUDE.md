@@ -205,6 +205,12 @@ its sending (`message.rs`, `sender.rs`), and the key and the subscriptions in th
 (`key.rs`, `subscriptions.rs`, `kept.rs`). Only `push/tls.rs` names the TLS provider. The signal of
 the user's presence is in `board_desktop::presence`.
 
+`GET /api/board?visibleTo=<subscription id>` is how a visible page says that its device has in sight
+what the reply shows. `handlers/board.rs` works out the notices of the reply and hands them to
+`Engine::mark_shown`, so they are not sent to that device. It does so after the board lock is
+released: the engine takes the board lock while it holds `decisions`, so `decisions` is never waited
+for while the board lock is held.
+
 A test never sends a push and never contacts Apple's or Google's push hosts, not even for a plain
 request. Tests of the server use `board_server::test_support::PushStandIn` in place of the push
 services and the presence signal. The binary has the real sender, so a test that starts it never
@@ -399,6 +405,22 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   switches (`NOTIFY_SWITCHES`), and forgets the record only when both are off. The page loads it
   before its own script, and the server sends it at `/notification-rules.js` with `no-store` through
   `fixed_page`, like `session-follow.js`.
+- `push-rules.js` (global `PushRules`) holds the rules of the page's subscription to push
+  notifications: why notifications cannot be used (`unavailable()`), the lines about push (`hostLine()`,
+  `failureLine()`), what an opening of the page and the host's answer to a check lead to (`opening()`,
+  `afterCheck()`), when a failure ends the subscription (`givesUp()`), the request bodies and the
+  query of `api/board` (`boardQuery()`). It touches no browser API of notifications or push, storage
+  or request: `board.js` gathers the facts and carries out the answers. The browser keeps the id the
+  host gave under `agent-board.push-device`, the only sign that it was ever subscribed. The page loads
+  it before its own script, and the server sends it at `/push-rules.js` with `no-store` through
+  `fixed_page`, like `session-follow.js`.
+- `service-worker.js` has two jobs: it shows the notification of a push, and on a tap it focuses the
+  board and tells it the session, or opens a window. It keeps no cache and has no `fetch` handler. It
+  shows something for every push, also for one it cannot read, as a browser may withdraw the
+  permission of a worker that does not. It is served at the root under this fixed name, which
+  installed devices have registered and which gives it the page's scope.
+- `manifest.webmanifest`, at the root too, makes a board added to the Home Screen from a secure
+  address an app of its own.
 - The server remembers each start that succeeded (`crates/board-server/src/starting.rs`): the
   identity of its session host (its own pid and the program's), location and directory, in memory
   only, so a restart forgets them. Which of them are starting sessions is worked out at each use and
