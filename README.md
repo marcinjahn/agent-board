@@ -1373,8 +1373,11 @@ and stays there while the page scrolls:
   session without a state shows the title alone. While the terminal of the open Control view is not
   connected, the state of the connection stands in place of the state.
 - **The title** opens the sessions page, below the bar: the same rows as the list at the side, "N
-  ended", and "New session" at its end. Choosing a session shows it; the title again or Escape closes
-  the page without a choice. The Decisions view keeps its place meanwhile.
+  ended", and "New session" at its end. Under its title each row also says the session's state in
+  words and since when, such as "Your turn · 5 min ago"; an ended, ending or starting
+  session has no time there, and a session without a state has no such line. Choosing a session shows
+  it; the title again or Escape closes the page without a choice. The Decisions view keeps its place
+  meanwhile.
 - **The menu** holds the state of the connection and the End session control (see [Ending a session
   from the Control view](#ending-a-session-from-the-control-view)). It is off for a session that is
   not live.

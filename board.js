@@ -1380,7 +1380,6 @@
     S.renderDeferred = false;
     var memo = rememberFocus();
     S.shownTabs = tabStates();
-    renderTabs();
     var session = S.phase === "ready" ? currentSession() : null;
     var shown =
       session && !session.unreadable
@@ -1400,6 +1399,8 @@
       !shown.control ? "decisions" : shown.decisions ? "both" : "control",
     );
     wrap().toggleAttribute("data-rail", shown.rail);
+    /* The rows of the sessions depend on the arrangement written above. */
+    renderTabs();
     var listed = !!session && !session.unreadable && shown.decisions;
     applyControlParts();
     updateHeader(session);
@@ -1501,28 +1502,32 @@
     return "mark mark-" + shown.shape + " " + shown.tone;
   }
 
-  /* The mark of a state, as SessionState.shown() gives it. */
-  function stateMark(shown) {
+  /* The mark of a state, as SessionState.shown() gives it. `worded` says that words beside it say
+     the state, so a screen reader is not to hear the mark as well. */
+  function stateMark(shown, worded) {
     return h(
       "i",
       {
         class: markClass(shown),
-        role: "img",
+        role: worded ? null : "img",
         title: shown.label,
-        "aria-label": shown.label,
+        "aria-label": worded ? null : shown.label,
+        "aria-hidden": worded ? "true" : null,
       },
       icon(shown.shape),
     );
   }
 
-  /* The count of a tab; `isMark` says that it stands for the state too. */
-  function tabCount(shown, isMark) {
+  /* The count of a tab; `isMark` says that it stands for the state too, and `worded` that words
+     beside it say that state, which leaves it the number alone to name. */
+  function tabCount(shown, isMark, worded) {
     var needs = shown.count + " need you";
+    var namesState = isMark && !worded;
     return h("span", {
       class: isMark ? "count count-mark" : "count",
       role: "img",
-      title: isMark ? shown.label : "Needs you",
-      "aria-label": isMark ? shown.label + ", " + needs : needs,
+      title: namesState ? shown.label : "Needs you",
+      "aria-label": namesState ? shown.label + ", " + needs : needs,
       text: shown.count,
     });
   }
@@ -1565,11 +1570,15 @@
   /* What the tab of a session or of a starting session shows. */
   function tabContent(session) {
     var shown = sessionShown(session);
+    /* The sessions page says the state in words too; the list at the side has its mark alone. */
+    var worded = barStands() && shown.label !== "";
     return {
       title: displayedTitle(session),
       shape: shown.shape,
       tone: shown.tone,
       label: shown.label,
+      worded: worded,
+      since: worded ? shown.since : "",
       count: shown.count,
       trouble: shown.trouble,
       waiting: shown.state === "waiting",
@@ -1577,6 +1586,16 @@
       starting: !!session.starting,
       ended: isEnded(session),
     };
+  }
+
+  /* The state of a tab in words, with since when where that is known. */
+  function stateWords(tab) {
+    return h(
+      "span",
+      { class: "tab-state" },
+      tab.label,
+      ago(tab.since) ? [" · ", timeLabel(tab.since)] : null,
+    );
   }
 
   /* Writes a tab anew into the element it has, which keeps the focus on it. The shape `count` is
@@ -1595,9 +1614,14 @@
       h(
         "span",
         { class: "tab-lead" },
-        counted ? tabCount(tab, true) : tab.shape ? stateMark(tab) : null,
+        counted
+          ? tabCount(tab, true, tab.worded)
+          : tab.shape
+            ? stateMark(tab, tab.worded)
+            : null,
       ),
       h("span", { class: "tab-title", text: tab.title }),
+      tab.worded ? stateWords(tab) : null,
       h(
         "span",
         { class: "tab-end" },
