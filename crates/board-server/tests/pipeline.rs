@@ -174,6 +174,23 @@ async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository(
     );
     assert_eq!(page.body, repository_file("board.html"));
 
+    for file in [
+        "styles/tokens.css",
+        "styles/base.css",
+        "styles/layout.css",
+        "styles/components.css",
+    ] {
+        let style = board.get(&format!("/{file}")).await;
+        assert_eq!(style.status, StatusCode::OK, "{file}");
+        assert_eq!(
+            style.headers[header::CONTENT_TYPE],
+            "text/css; charset=utf-8",
+            "{file}"
+        );
+        assert_eq!(style.headers[header::CACHE_CONTROL], "no-store", "{file}");
+        assert_eq!(style.body, repository_file(file), "{file}");
+    }
+
     let queue = board.get("/terminal-queue.js").await;
     assert_eq!(queue.status, StatusCode::OK);
     assert_eq!(

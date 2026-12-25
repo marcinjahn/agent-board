@@ -143,6 +143,10 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
     if method == Method::GET {
         match path {
             "/" => return fixed_page(assets::PAGE, HTML),
+            "/styles/tokens.css" => return fixed_page(assets::TOKENS_STYLE, CSS),
+            "/styles/base.css" => return fixed_page(assets::BASE_STYLE, CSS),
+            "/styles/layout.css" => return fixed_page(assets::LAYOUT_STYLE, CSS),
+            "/styles/components.css" => return fixed_page(assets::COMPONENTS_STYLE, CSS),
             "/deploy-hub.user.js" => return fixed_page(assets::USERSCRIPT, JAVASCRIPT),
             "/terminal-queue.js" => return fixed_page(assets::TERMINAL_QUEUE, JAVASCRIPT),
             "/terminal-size.js" => return fixed_page(assets::TERMINAL_SIZE, JAVASCRIPT),

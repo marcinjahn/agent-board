@@ -1,7 +1,7 @@
-//! The page, its terminal queue, size, layout, session-follow, session-starting, item-rules,
-//! session-state, mirrored-items, notification-rules, list-update, image-attach, views and
-//! initiative-section scripts, the view modules, the userscript, the icons, the terminal emulator and
-//! the symbols font, which the server serves from the repository root.
+//! The page, its stylesheets, its terminal queue, size, layout, session-follow, session-starting,
+//! item-rules, session-state, mirrored-items, notification-rules, list-update, image-attach, views
+//! and initiative-section scripts, the view modules, the userscript, the icons, the terminal
+//! emulator and the symbols font, which the server serves from the repository root.
 
 use std::borrow::Cow;
 
@@ -14,6 +14,10 @@ use crate::error::Error;
 // Relative to the manifest of this crate: the repository root.
 #[folder = "../.."]
 #[include = "board.html"]
+#[include = "styles/tokens.css"]
+#[include = "styles/base.css"]
+#[include = "styles/layout.css"]
+#[include = "styles/components.css"]
 #[include = "deploy-hub.user.js"]
 #[include = "terminal-queue.js"]
 #[include = "terminal-size.js"]
@@ -53,6 +57,10 @@ macro_rules! view_modules {
 view_modules!(ViewModules, "../../views");
 
 pub(crate) const PAGE: &str = "board.html";
+pub(crate) const TOKENS_STYLE: &str = "styles/tokens.css";
+pub(crate) const BASE_STYLE: &str = "styles/base.css";
+pub(crate) const LAYOUT_STYLE: &str = "styles/layout.css";
+pub(crate) const COMPONENTS_STYLE: &str = "styles/components.css";
 pub(crate) const USERSCRIPT: &str = "deploy-hub.user.js";
 pub(crate) const TERMINAL_QUEUE: &str = "terminal-queue.js";
 pub(crate) const TERMINAL_SIZE: &str = "terminal-size.js";
