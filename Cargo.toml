@@ -49,6 +49,8 @@ tungstenite = { version = "0.29.0", default-features = false, features = ["hands
 ureq = { version = "3.6.0", default-features = false }
 vt100 = "0.18.1"
 vte = "0.15.0"
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 
 assert_cmd = "2.2.2"
 insta = "1.49.0"
