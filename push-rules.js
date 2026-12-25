@@ -85,6 +85,14 @@
       : "keep";
   }
 
+  /* Whether a failed subscribing ends the subscription. `status` is the HTTP status of the host's
+     answer, 0 when it was not reached, null when the browser failed. A device the host may still
+     hold outlasts a host that is away or failing, as the next opening tries again. */
+  function givesUp(device, status) {
+    if (!device || status === null) return true;
+    return status >= 400 && status < 500;
+  }
+
   function withSwitches(body, on) {
     body.needsYou = on.needsYou;
     body.turnEnded = on.turnEnded;
@@ -122,6 +130,7 @@
     sameKey: sameKey,
     opening: opening,
     afterCheck: afterCheck,
+    givesUp: givesUp,
     storeRequest: storeRequest,
     checkRequest: checkRequest,
     boardQuery: boardQuery,
