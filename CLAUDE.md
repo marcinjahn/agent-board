@@ -158,7 +158,9 @@ On the page the view frame in `board.js` draws every custom view as one part of 
 knows none by name: what a view shows is decided in its module alone. The rows of a read view are no
 items: they have no `item`, number or `data-item`, and the part shows no count, so code that walks the
 lists' parts and rows must not expect them. The items stand in the same frame (`framePart()`), but are
-the page's own part and no registered view; their fold (`S.itemsFolded`) is kept in memory only.
+the page's own part and no registered view; their fold (`S.itemsFolded`) is kept in memory only. So
+is the fold of one item to its title line (`S.folded`, rows built by `foldingItem()`), which is
+written on the row in place (`writeFold()`), so that the row's elements stay.
 
 ## The live board
 

@@ -160,30 +160,36 @@
     font-weight: 700;
   }
 
-  /* Session summary */
+  /* The session's header, boxed as a view is. */
   .head {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding-top: 8px;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--bg);
   }
 
-  .tabs[hidden] ~ main .head {
-    padding-top: 24px;
+  /* With no strip above it the header keeps off the window's edge. */
+  .tabs[hidden] ~ main .head:not(.line) {
+    margin-top: var(--space-3);
   }
 
   /* The title and the view switch on one line. */
-  .head.line,
-  .tabs[hidden] ~ main .head.line {
+  .head.line {
     flex-direction: row;
     align-items: center;
-    gap: 12px;
-    padding-top: 0;
+    gap: var(--space-3);
+    padding: 0;
+    border: 0;
+    background: transparent;
   }
 
   .head h1 {
     font-size: var(--text-title);
     line-height: var(--leading-title);
+    overflow-wrap: anywhere;
     text-wrap: balance;
   }
 
@@ -199,6 +205,18 @@
     flex: none;
   }
 
+  .session-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-3);
+  }
+
+  .session-top h1 {
+    flex: 1 1 12em;
+    min-width: 0;
+  }
+
   .goal {
     margin: 0;
     color: var(--ink-2);
@@ -206,17 +224,31 @@
     max-width: 65ch;
   }
 
-  .status {
+  .state-line {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 12px;
-    padding-top: 4px;
+    gap: 0 var(--space-2);
+    min-height: var(--leading-title);
+  }
+
+  .state-label {
+    font-weight: 600;
+  }
+
+  .now-line {
+    display: grid;
+    grid-template-columns: var(--space-12) minmax(0, 1fr);
+    align-items: baseline;
+    column-gap: var(--space-2);
+  }
+
+  .caption {
+    color: var(--ink-3);
+    font-size: var(--text-micro);
   }
 
   .now {
-    flex: 1 1 220px;
-    min-width: 0;
     overflow-wrap: anywhere;
   }
 
@@ -224,6 +256,9 @@
   .since {
     color: var(--ink-2);
     font-size: var(--text-small);
+  }
+
+  .since {
     white-space: nowrap;
   }
 
@@ -505,6 +540,72 @@
     border-top: 0;
   }
 
+  .view .list > li[data-item] {
+    padding-block: var(--space-2);
+  }
+
+  /* What waits for the user is a card with the amber edge. */
+  .view .list > li.needs {
+    background: var(--bg-needs);
+    box-shadow: inset 3px 0 0 var(--mark-warn);
+  }
+
+  /* An item's title line, which stays when the item is folded. */
+  .row-line {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+
+  .row-title {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .row-title > :not(:last-child) {
+    margin-inline-end: var(--space-2);
+  }
+
+  .list > li:not(.needs) .row-title .title {
+    font-weight: 400;
+  }
+
+  .row-fold {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--control-small);
+    height: var(--control-small);
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--ink-3);
+    cursor: pointer;
+  }
+
+  .row-fold[aria-expanded="true"] > .icon {
+    transform: rotate(90deg);
+  }
+
+  .row-detail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .row-detail > .idc {
+    align-self: flex-start;
+  }
+
+  /* The id stands at the end of the line of an item's controls. */
+  .row-detail .row > .idc {
+    margin-inline-start: auto;
+  }
+
   .body {
     display: flex;
     flex-direction: column;
@@ -619,6 +720,7 @@
   }
 
   .options {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     margin-top: var(--space-1);
@@ -664,9 +766,28 @@
   }
 
   .opt .rec {
+    align-self: flex-start;
     color: var(--mark-good);
-    font-size: var(--text-small);
-    font-weight: 500;
+  }
+
+  /* Where there is room, what an option is called stands beside what it means. */
+  @container (min-width: 520px) {
+    .opt {
+      display: grid;
+      grid-template-columns: 184px minmax(0, 1fr);
+      align-content: start;
+      column-gap: var(--space-3);
+    }
+
+    .opt .lab {
+      grid-row: 1 / span 2;
+    }
+
+    .opt .det,
+    .opt .rec {
+      grid-column: 2;
+      justify-self: start;
+    }
   }
 
   .answer {
@@ -811,6 +932,7 @@
     padding: 10px 12px;
     overflow: auto;
     overscroll-behavior-x: contain;
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius);
     background: var(--bg-head);
     font-family: var(--font-mono);
@@ -1641,8 +1763,14 @@
       min-height: var(--control);
     }
     .btn.quiet,
+    .cmd .btn.small,
+    .row .btn.small,
     .idc {
       min-height: var(--control);
+    }
+    .row-fold {
+      width: 44px;
+      height: 44px;
     }
     .control-actions {
       margin-inline-start: auto;
@@ -1658,7 +1786,8 @@
     .reach a,
     .ref a,
     .runs a,
-    .body > a {
+    .body > a,
+    .row-detail > a {
       display: inline-flex;
       align-items: center;
       min-height: 44px;

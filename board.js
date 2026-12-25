@@ -154,6 +154,7 @@
     query: "",
     cursor: null, // the row the keyboard cursor is on, by rowKey()
     itemsFolded: false, // whether the frame of the items is folded, see foldItems()
+    folded: {}, // by rowKey(), the items folded to their title line
     doneOpen: false,
     finishedPrsOpen: false,
     confirmArchive: null, // the sid whose archiving asks to be confirmed
@@ -768,6 +769,11 @@
       return;
     }
     S.itemsFolded = false;
+    needsYou(session)
+      .concat(MirroredItems.open(session, isEnded(session)))
+      .forEach(function (item) {
+        delete S.folded[SessionFollow.itemKey(session.id, item.id)];
+      });
     /* A session that cannot be controlled has no Control view to go to. */
     openSession(session.id, controlState(session) === "live" ? notice.view : null);
   }
@@ -836,6 +842,8 @@
     var key = rowKey(rowEl);
     if (S.writing[key]) return;
     S.writing[key] = true;
+    /* An item that is answered is shown open. */
+    delete S.folded[key];
     requestRender();
     send("sessions/" + sid + "/items/" + place.item.id + "/user", patch, function () {
       delete S.writing[key];
@@ -1091,6 +1099,7 @@
       part.children = update.drawn;
       part.children.forEach(function (row) {
         writeCopyLabels(row.item);
+        writeFold(row.el);
       });
       restoreFocus(memo);
       return update.steps;
@@ -1564,15 +1573,15 @@
           ended: isEnded(session),
         },
       };
-    var title = [displayedTitle(session)]
-      .concat(Views.labels(session, Views.registered()))
-      .join(" \u00b7 ");
-    if (session.starting) return { drawn: { form: "name", sid: session.id, title: title } };
+    var title = displayedTitle(session);
+    var labels = Views.labels(session, Views.registered());
+    if (session.starting)
+      return { drawn: { form: "name", sid: session.id, title: title, labels: labels } };
     var view = switcher ? S.view : null;
     var count = waitingCount(session);
     if (form === "line")
       return {
-        drawn: { form: form, sid: session.id, title: title, view: view },
+        drawn: { form: form, sid: session.id, title: title, labels: labels, view: view },
         count: count,
       };
     var shown = sessionShown(session);
@@ -1581,8 +1590,17 @@
         form: form,
         sid: session.id,
         title: title,
+        labels: labels,
         view: view,
-        state: [shown.tone, shown.headerText],
+        state: {
+          tone: shown.tone,
+          shape: shown.shape,
+          label: shown.label,
+          headerText: shown.headerText,
+          /* Only the mark that is the count itself shows it. */
+          count: shown.shape === "count" ? shown.count : null,
+        },
+        trouble: shown.trouble,
         since: !!ago(shown.since),
         now: shown.now,
         /* The Control view shows the message itself. */
@@ -1634,7 +1652,14 @@
   /* `drawn` is that of headerWanted(). The count and the times are left to writeHeaderValues(). */
   function renderHead(drawn) {
     if (drawn.form === "unreadable") return renderUnreadable(drawn);
-    var title = h("h1", { text: drawn.title });
+    var title = h(
+      "h1",
+      null,
+      drawn.title,
+      drawn.labels.map(function (label) {
+        return [" ", h("span", { class: "chip", text: label })];
+      }),
+    );
     if (drawn.form === "name") return title;
     var views = drawn.view
       ? h(
@@ -1645,17 +1670,30 @@
         )
       : null;
     if (drawn.form === "line") return [title, views];
+    var state = drawn.state;
     return [
       views,
-      title,
+      h("div", { class: "session-top" }, title, h("span", { class: "ago" })),
       h(
         "div",
-        { class: "status" },
-        h("span", { class: "chip " + drawn.state[0], text: drawn.state[1] }),
+        { class: "state-line" },
+        state.shape === "count"
+          ? tabCount(state, true)
+          : state.shape
+            ? stateMark(state)
+            : null,
+        h("span", { class: "state-label", text: state.headerText }),
+        drawn.trouble ? troubleSign(drawn.trouble) : null,
         drawn.since ? h("span", { class: "since" }) : null,
-        drawn.now ? h("span", { class: "now", text: drawn.now }) : null,
-        h("span", { class: "ago" }),
       ),
+      drawn.now
+        ? h(
+            "div",
+            { class: "now-line" },
+            h("span", { class: "caption", text: "Now" }),
+            h("span", { class: "now", text: drawn.now }),
+          )
+        : null,
       drawn.excerpt ? h("p", { class: "why excerpt", text: drawn.excerpt }) : null,
     ];
   }
@@ -2025,7 +2063,7 @@
         ? 0
         : bar.getBoundingClientRect().height + parseFloat(getComputedStyle(page).rowGap)) +
       (tabs.hidden
-        ? parseFloat(getComputedStyle($("session")).paddingTop)
+        ? parseFloat(getComputedStyle($("session")).marginTop)
         : tabs.getBoundingClientRect().height + parseFloat(cssValue("--half-gap")));
     if (top === S.halfTop) return false;
     S.halfTop = top;
@@ -3668,7 +3706,7 @@
       }),
       h(
         "div",
-        { class: "status" },
+        { class: "state-line" },
         drawn.ended
           ? h("span", { class: "chip", text: "Session ended" })
           : h("span", { class: "chip accent", text: "Claude Code is running" }),
@@ -4496,6 +4534,7 @@
       if (child.item) {
         writeNumber(child.el, want.number);
         writeCopyLabels(child.item);
+        writeFold(child.el);
       }
       child.el.querySelectorAll("[data-ts]").forEach(writeTimeLabel);
     });
@@ -4592,6 +4631,61 @@
     return el;
   }
 
+  /* A row of the page's own lists, which folds to its title line. `line` is what stands there and
+     `name` says in the fold button's name which item it is. */
+  function foldingItem(item, number, cls, line, name, detail) {
+    return row(
+      item,
+      number,
+      cls,
+      h(
+        "div",
+        { class: "body" },
+        h(
+          "div",
+          { class: "row-line" },
+          h("div", { class: "row-title" }, line),
+          h(
+            "button",
+            {
+              class: "row-fold",
+              type: "button",
+              id: "fold-" + item.id,
+              "aria-label": "Details of " + name,
+              "aria-expanded": "true",
+              onclick: function (e) {
+                var button = e.currentTarget;
+                /* A search has every item open and remembers nothing. */
+                if (!searchTerms().length)
+                  setFold(rowOf(button), button.getAttribute("aria-expanded") !== "true");
+              },
+            },
+            icon("fold"),
+          ),
+        ),
+        h("div", { class: "row-detail" }, detail),
+      ),
+    );
+  }
+
+  /* Folding is kept in memory only, so it is written on the row rather than built into it. */
+  function writeFold(rowEl) {
+    var button = rowEl.querySelector(".row-fold");
+    if (!button) return;
+    var open = !!searchTerms().length || !S.folded[rowKey(rowEl)];
+    writeAttribute(button, "aria-expanded", String(open));
+    rowEl.querySelector(".row-detail").hidden = !open;
+  }
+
+  function setFold(rowEl, open) {
+    var key = rowKey(rowEl);
+    if (open) delete S.folded[key];
+    else S.folded[key] = true;
+    keepPlace(function () {
+      writeFold(rowEl);
+    });
+  }
+
   /* A paragraph of free text, its line breaks kept, behind an optional prefix on its first line;
      null when there is no text. */
   function freeParagraph(value, prefix) {
@@ -4654,7 +4748,7 @@
   function agentButton(item) {
     var control = agentControlOf(S.sid, item);
     var button = h("button", {
-      class: "btn quiet",
+      class: "btn small",
       type: "button",
       id: control.key,
       title: "Copy this task as a prompt for an agent, which then marks it done here",
@@ -4676,7 +4770,7 @@
   function commandBlockElements(item) {
     return ItemRules.blockControls(item).map(function (control, index) {
       var button = h("button", {
-        class: "btn quiet",
+        class: "btn small",
         type: "button",
         id: control.key,
         onclick: function (e) {
@@ -4793,29 +4887,36 @@
   function renderMirrored(entry) {
     var item = entry.item;
     var shown = MirroredItems.lines(item);
-    return row(
+    /* A dialog without a title of its own is headed by its first question. */
+    var headline = shown.title || shown.questions[0].question;
+    return foldingItem(
       item,
       entry.n,
-      shown.ending.length ? "gone" : null,
-      h(
-        "div",
-        { class: "body" },
-        shown.title ? h("span", { class: "title", text: shown.title }) : null,
-        shown.questions.map(askedQuestion),
+      shown.ending.length ? "gone" : "needs",
+      [
+        h("span", { class: "chip", text: "In the terminal" }),
+        h("span", { class: "title", text: headline }),
+      ],
+      headline,
+      [
+        shown.questions.map(function (asked, index) {
+          return askedQuestion(asked, !shown.title && index === 0);
+        }),
         shown.subagent ? h("p", { class: "hint", text: shown.subagent }) : null,
         shown.ending.map(function (line) {
           return h("p", { class: "why", text: line });
         }),
         item.openable ? openControlButton(item) : null,
-      ),
+      ],
     );
   }
 
-  function askedQuestion(asked) {
+  /* `headed` is that the question already stands on the title line. */
+  function askedQuestion(asked, headed) {
     return h(
       "div",
       { class: "asked" },
-      h("span", { class: "title", text: asked.question }),
+      headed ? null : h("span", { class: "title", text: asked.question }),
       asked.options.length
         ? h(
             "ul",
@@ -4859,34 +4960,43 @@
     var u = user(item);
     var shown = answerShown(item);
     if (item.kind === "decision")
-      return row(item, entry.n, null, renderDecision(item, shown, busy));
-    return row(
+      return foldingItem(
+        item,
+        entry.n,
+        ItemRules.handedBack(item) ? null : "needs",
+        [
+          h("span", { class: "chip", text: "Decision" }),
+          h("span", { class: "title", text: str(item.title) }),
+        ],
+        str(item.title),
+        decisionDetail(item, shown, busy),
+      );
+    return foldingItem(
       item,
       entry.n,
-      u.done ? "handed" : null,
+      u.done ? "handed" : "needs",
       h(
-        "div",
-        { class: "body" },
+        "label",
+        { class: "check" },
         h(
-          "label",
-          { class: "check" },
-          h(
-            "span",
-            { class: "tick" },
-            h("input", {
-              type: "checkbox",
-              id: "chk-" + item.id,
-              checked: !!u.done,
-              disabled: busy,
-              onchange: function (e) {
-                var box = e.currentTarget;
-                save(rowOf(box), ItemRules.tick(itemAt(box), box.checked));
-              },
-            }),
-            icon("check"),
-          ),
-          h("span", { class: "title", text: str(item.title) }),
+          "span",
+          { class: "tick" },
+          h("input", {
+            type: "checkbox",
+            id: "chk-" + item.id,
+            checked: !!u.done,
+            disabled: busy,
+            onchange: function (e) {
+              var box = e.currentTarget;
+              save(rowOf(box), ItemRules.tick(itemAt(box), box.checked));
+            },
+          }),
+          icon("check"),
         ),
+        h("span", { class: "title", text: str(item.title) }),
+      ),
+      str(item.title),
+      [
         context(item),
         claudeNote(item),
         agentNote(u),
@@ -4906,27 +5016,15 @@
               idButton(item),
             ]
           : h("div", { class: "row" }, agentButton(item), idButton(item)),
-      ),
+      ],
     );
   }
 
-  function renderDecision(item, shown, busy) {
+  function decisionDetail(item, shown, busy) {
     var delivery = shown.delivery;
-    var body = h(
-      "div",
-      { class: "body" },
-      h(
-        "div",
-        { class: "row" },
-        h("span", { class: "chip warn", text: "Decision" }),
-      ),
-      h("span", { class: "title", text: str(item.title) }),
-      context(item),
-      claudeNote(item),
-      commandBlockElements(item),
-    );
-    if (delivery) {
-      append(body, [
+    var detail = [context(item), claudeNote(item), commandBlockElements(item)];
+    if (delivery)
+      return detail.concat(
         h(
           "div",
           { class: "picked" },
@@ -4954,11 +5052,9 @@
           idButton(item),
           refusalLine(),
         ),
-      ]);
-      return body;
-    }
+      );
     var options = ItemRules.options(item);
-    append(body, [
+    return detail.concat([
       options.length
         ? h(
             "div",
@@ -4985,7 +5081,7 @@
                   : null,
                 option.label && option.label === str(item.recommended)
                   ? h("span", {
-                      class: "rec",
+                      class: "chip rec",
                       text: "Claude recommends this",
                     })
                   : null,
@@ -5037,7 +5133,6 @@
           )
         : idButton(item),
     ]);
-    return body;
   }
 
   /* Until the answer is saved the draft is kept and the focus stays in the form, which holds the
@@ -5081,43 +5176,29 @@
     var item = entry.item;
     var ref = ItemRules.pullRef(item);
     var finished = ItemRules.isFinishedPr(item);
-    return row(
+    return foldingItem(
       item,
       entry.n,
       finished ? "gone" : null,
-      h(
-        "div",
-        { class: "body" },
-        h(
-          "div",
-          { class: "row" },
-          h("span", { class: "ref" }, link(item.url, ref) || ref),
-          pullRequestChips(item.prState, item.checks, finished),
-        ),
-        item.title
-          ? h("span", { class: "title", text: str(item.title) })
-          : null,
-        freeParagraph(item.note),
-        commandBlockElements(item),
-        idButton(item),
-      ),
+      [
+        item.title ? h("span", { class: "title", text: str(item.title) }) : null,
+        h("span", { class: "ref" }, link(item.url, ref) || ref),
+        pullRequestChips(item.prState, item.checks, finished),
+      ],
+      str(item.title) || ref,
+      [freeParagraph(item.note), commandBlockElements(item), idButton(item)],
     );
   }
 
   function renderWaiting(entry) {
     var item = entry.item;
-    return row(
+    return foldingItem(
       item,
       entry.n,
       null,
-      h(
-        "div",
-        { class: "body" },
-        h("span", { class: "title", text: str(item.title) }),
-        context(item),
-        commandBlockElements(item),
-        idButton(item),
-      ),
+      h("span", { class: "title", text: str(item.title) }),
+      str(item.title),
+      [context(item), commandBlockElements(item), idButton(item)],
     );
   }
 
@@ -5127,14 +5208,13 @@
     var delivery = answerShown(item).delivery;
     var answer =
       item.kind === "decision" ? freeParagraph(u.answer, "Decided: ") : null;
-    return row(
+    return foldingItem(
       item,
       entry.n,
       "gone",
-      h(
-        "div",
-        { class: "body" },
-        h("span", { class: "title", text: str(item.title) }),
+      h("span", { class: "title", text: str(item.title) }),
+      str(item.title),
+      [
         answer,
         item.kind === "decision" ? freeParagraph(item.note) : null,
         delivery || answer
@@ -5145,11 +5225,9 @@
               answer ? answerButton(item) : null,
             )
           : null,
-        item.resolvedAt
-          ? timeLabel(item.resolvedAt, { class: "hint" })
-          : null,
+        item.resolvedAt ? timeLabel(item.resolvedAt, { class: "hint" }) : null,
         idButton(item),
-      ),
+      ],
     );
   }
 
@@ -5246,6 +5324,7 @@
       return true;
     }
     if (item.kind === "decision") {
+      setFold(rowEl, true);
       var first = rowEl.querySelector("[data-choice]:not(:disabled)");
       if (first) first.focus();
       return true;
