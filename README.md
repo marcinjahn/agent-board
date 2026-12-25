@@ -8,7 +8,11 @@ This repository holds the server and the tools that build and install it.
 ## Repository layout
 
 - `CLAUDE.md`: notes for agents changing the board's code.
-- `board.html`: the page the server serves.
+- `board.html`: the page the server serves: its markup, which loads the styles and the scripts.
+- `board.js`: the page's own script, which draws the page and talks to the server.
+- `styles/`: the page's styles, in layers: `tokens.css` (the values), `base.css` (the elements),
+  `layout.css` (the arrangement) and `components.css` (the parts), see [Changing the
+  look](#changing-the-look).
 - `terminal-queue.js`: the page's ordered queue of the terminal WebSocket's frames, served beside
   the page and loaded before the page's own script.
 - `terminal-size.js`: the page's side of the terminal size (the arithmetic from the room the terminal
@@ -71,10 +75,13 @@ This repository holds the server and the tools that build and install it.
   rule for updating it and the licence of every glyph set it bundles (a mix of MIT, Apache 2.0,
   CC BY 4.0 and OFL 1.1, and one set that upstream lists as unlicensed).
 - `scripts/build`: builds the binary and places it at `.bin/session-board`.
+- `scripts/page-pictures.mjs`: takes pictures of the page on a throwaway board of made-up sessions.
 - `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
   starts the board with `bin/session-board serve`. Every board test is in Rust, except the page's.
-- `tests/page/`: the Node tests of page logic that lives outside `board.html` (`terminal-queue.test.js`
-  runs against the vendored xterm.js itself; `terminal-size.test.js`, `page-layout.test.js`,
+- `tests/page/`: the Node tests of page logic that lives outside `board.js` and of the page's files,
+  and in `third-view/` a check in a browser that a further custom view finds its place on the page
+  (`terminal-queue.test.js` runs against the vendored xterm.js itself; `terminal-size.test.js`,
+  `page-layout.test.js`,
   `session-follow.test.js`, `session-starting.test.js`, `item-rules.test.js`,
   `session-state.test.js`, `mirrored-items.test.js`, `notification-rules.test.js`,
   `list-update.test.js`, `image-attach.test.js`, `initiative-section.test.js` and `views.test.js`
@@ -94,7 +101,8 @@ On the host:
 - `setsid`, which the board uses to start lifelines detached.
 - `jj`, for the update procedure below.
 - Python 3, only for the tests of skills that use the Python fixture (`deploy-watch`).
-- Node, only for the page's test (`tests/page/`). It needs no package and no `npm install`.
+- Node, only for the page's tests (`tests/page/`) and the picture script. It needs no package and no
+  `npm install`. The picture script and the third view's check also need `playwright-cli`.
 - `gh`, optional, for the state and checks of the pull requests on the board (see [State and
   checks](#state-and-checks)) and of the pull requests and commits of an initiative's plan (see
   [What it asks GitHub](#what-it-asks-github)). The board server runs it, so it has to be on the
@@ -218,8 +226,8 @@ phone. If the host runs a firewall, it may need to allow the port.
 
 To see the result, check the journal (`journalctl --user -u session-board.service`), which shows
 `listening on http://<address>:7433/` for each address that is up. The board page also shows a
-"Reachable at ..." line at the foot of the sessions list, with each address and whether it is
-listening yet.
+"Reachable at ..." line at the foot of the sessions list (on a phone, at the foot of the page), with
+each address and whether it is listening yet.
 `GET /api/addresses` returns the same as JSON. Each entry has a `class` (`private`, `tailnet` or
 `public`), and the top level has `publicAddressesAllowed` and `wildcardConfigured`. The entry for
 the local name has a `nameCheck`, an entry that can go on a phone has a `qrCode`, and at most one
@@ -416,8 +424,9 @@ things:
 
 The last two need the [hook set](#what-a-launched-session-reports). There are two switches at the
 foot of the sessions list, both off until you turn them on: "Browser notifications" for items and
-blocked sessions, and "When a turn ends" for ended turns. The browser asks for permission when a switch needs
-it. The choices are remembered in that browser. Switching off stops them without changing the
+blocked sessions, and "When a turn ends" for ended turns. Where a bar stands at the top of the page
+(see [On a desk and on a phone](#on-a-desk-and-on-a-phone)), they are at the foot of the page. The
+browser asks for permission when a switch needs it. The choices are remembered in that browser. Switching off stops them without changing the
 browser's permission.
 
 - What was already so when the page loads does not notify. Each item notifies once, and again if it
@@ -470,6 +479,10 @@ you: on the session's tab, on the "Decisions" button, in the needs-you count, on
 the title. The session does not write them and they are not stored, so they are not in
 `session-board show`. They have none of the controls of the session's own items, and nothing is
 delivered for them.
+
+An item of the page's lists folds to its title line with the button at the end of that line, and the
+"Items" heading folds the whole section. A search opens what is folded without changing it. The
+folding lasts until the page is loaded again.
 
 ### Answers from the page
 
@@ -1232,8 +1245,9 @@ The board page can show a controllable session's terminal, live, and type into i
 two views, chosen with the "Decisions" and "Control" buttons at the top of the session's header: the
 Decisions view is the board's items, as always, and the Control view is the terminal. The "Decisions" button
 shows how many items need you, so the count stays in sight in the Control view, where the sessions
-listed at the side keep their counts too (on a phone or tablet and in a narrow window the switch is in
-the bar at the top of the page). The Control view has no search, and the page's keyboard shortcuts are off while
+listed at the side keep their counts too (on a phone or tablet and in a window of 700 px or less the
+switch is in the bar at the top of the page). The Control view has no search, and the page's keyboard
+shortcuts are off while
 the focus is in the terminal, the message box or the key row. On a wide screen with a mouse or
 trackpad the two views are shown side by side and the buttons are not shown (see [Both views side by
 side](#both-views-side-by-side)).
@@ -1345,6 +1359,9 @@ pointer) in a window wider than 700 px:
   are below and how many of those wait for you; a press on it scrolls on. At the foot are the
   keyboard shortcuts (folded while the list does not fit), the notification switches and "Open on
   phone".
+- **The handle at the list's edge** changes its width, 248 px at first and from 184 to 360 px, by
+  dragging or with the keys of the [divider](#both-views-side-by-side). A double click or Enter
+  resets it. The browser keeps the width, under `session-board.sessions`, like the split.
 
 On a phone or tablet, and in a window of 700 px or less, **a bar** stands at the top in both views
 and stays there while the page scrolls:
@@ -1401,19 +1418,18 @@ bar, whose switch leads back to the Decisions view.
 
 ### Both views side by side
 
-With a mouse or trackpad (a fine pointer) and a window wide enough for the Decisions view's 560 px
-column and an 80-column terminal beside it, a session shows its Decisions view on the left and its
-Control view on the right. This is the side-by-side layout. The terminal takes the
-rest of the width and stays in view while the Decisions view scrolls; the sessions stay in their
-list at the side, the session's header is in the left half, and the Decisions/Control switch is not
-shown.
+With a mouse or trackpad (a fine pointer) and a window wide enough for the narrowest sessions list,
+a 400 px Decisions view and an 80-column terminal, the page stands in three columns: the sessions
+list, the Decisions view and the Control view, each scrolling by itself. This is the side-by-side
+layout. The terminal takes the rest of the width, the session's header is in the Decisions view, and
+the Decisions/Control switch is not shown.
 
-The page works the width out from its own measures: its side padding, the 560 px column, a 24 px gap,
-the terminal frame's border, the width of a terminal cell in the terminal font and the browser's
-scrollbar. It looks again when the window or the font changes. With a 7.8 px cell and a 15 px
-scrollbar that is about 1257 px, so a window as wide as half of a 2560 px screen gets both views.
-Below that width, and on phones and tablets (coarse pointer) at any width, the page shows one view at
-a time with the switch, and the Decisions view keeps its 760 px column.
+The page works the width out from its own measures: the list at its narrowest (184 px), the 400 px of
+the Decisions view, the two handles of 9 px, the terminal frame's border and the width of a terminal
+cell in the terminal font. It looks again when the window or the font changes. With a 7.8 px cell
+that is about 1230 px, so a window as wide as half of a 2560 px screen gets both views. Below that
+width, and on phones and tablets (coarse pointer) at any width, the page shows one view at a time
+with the switch.
 
 In the side-by-side layout a divider stands between the Decisions half (the left one) and the terminal
 half, and dragging it changes the width of both together. The window width at which the layout begins
@@ -1430,8 +1446,8 @@ does not depend on where the divider is, and phones, tablets and narrow windows 
   release the last one).
 - **The split,** the Decisions half's share of the width of the two halves, is one for every session.
   A window of another width keeps the proportion, within the limits, and a limit does not change what
-  is kept. Until you first move the divider, and after a reset, the Decisions half is 560 px at every
-  window width.
+  is kept. Until you first move the divider, and after a reset, the Decisions half is 520 px, as far
+  as the limits allow.
 - **Where it is kept:** in the browser, for the address the page was opened at. `localhost`, the
   `.local` name, a LAN address and a Tailscale name each have their own, and a split set at one is not
   known at another or in another browser. Other open tabs at the same address follow. A browser that
@@ -1629,11 +1645,12 @@ The "New session" button opens a form that starts a session on the desktop of th
 runs on. The button heads the sessions list; under the bar it ends the sessions page, which the
 title opens.
 
-At a desk with a terminal on screen the form opens over the page, beside the sessions list (or below
-the bar, as it does in the Control view of a phone or tablet): nothing moves, the terminal keeps its size, and the session gets no
-size change from it. A form taller than the window scrolls inside itself, and the wheel over it
-never scrolls the page behind it. Everywhere else it opens as a part of the page, above the session's
-header. Its Close button closes it, and so does Escape while the focus is outside the Control view (in
+With a terminal on screen the form opens over the page, beside the sessions list: nothing moves, the
+terminal keeps its size, and the session gets no size change from it. On a phone or tablet and in a
+window of 700 px or less it is a page of its own below the bar. A form taller than the window scrolls
+inside itself, and the wheel over it never scrolls the page behind it. Everywhere else it opens as a
+part of the page, above the session's header. Its Close button closes it, and so does Escape while
+the focus is outside the Control view (in
 the terminal, Escape goes to the session); a click beside it does not. It asks for:
 
 - **Directory.** Type an absolute path (`~` and `~/...` stand for the home directory), pick one of
@@ -2034,6 +2051,19 @@ scripts/build
 
 The earlier binary reads boards that the newer one saved.
 
+## Changing the look
+
+The page's colours, spaces, type sizes and fixed sizes are custom properties in
+`styles/tokens.css`, the dark theme's colours among them; the other stylesheets take them from there.
+`--radius` is the one source of every rounded corner: raise it, and boxes, fields, buttons, cards and
+images round, a group only at its outer corners.
+
+The order of the layers is declared at the top of `styles/tokens.css`: `tokens`, `base`, `layout`,
+`components`. A rule of a later layer wins over one of an earlier layer whatever their selectors.
+The terminal emulator's `xterm.css` stays outside the layers, so its rules win over all four.
+
+The server carries these files in its binary: build it again to see a change on the installed board.
+
 ## Running the tests
 
 ```sh
@@ -2053,7 +2083,23 @@ rule for the shown state, its rules for dialogs open in a terminal, its rules fo
 notifications, its rules for updating its lists in place, its rules for giving a session an image
 (against screens of Claude Code kept in `tests/page/fixtures/`), its rules for the initiative
 section and its rules for custom views, with no server and no browser; they need Node and nothing
-installed.
+installed. They also check the page's files: that the server is asked, the WebSocket opened and the
+browser's storage read and written each in one function of `board.js`, and that no stylesheet but
+`styles/tokens.css` writes a colour, a corner or a type size of its own.
+
+Two further scripts drive a browser and need `playwright-cli` on `PATH`:
+
+```sh
+node tests/page/third-view/check.mjs
+node scripts/page-pictures.mjs --out <directory>
+```
+
+Neither is part of `node --test`. Both run a built board, `target/debug/session-board` unless
+`--binary <path>` names another, on a throwaway board of made-up sessions. The first checks, in
+Chrome, that a custom view the board does not ship, written from `docs/custom-views.md`, gets the
+frame of a view on a desk, a narrow window and a phone; with `--out <directory>` it also takes a
+picture of each arrangement. The second takes pictures of the page; `--help` lists its options and
+`--serve` only keeps such a board running.
 
 ## Security
 

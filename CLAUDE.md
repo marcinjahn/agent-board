@@ -130,7 +130,7 @@ the board file and goes with it, so `board_server::cleanup` has nothing to decid
 and nothing ever deletes the planning files.
 
 On the page the initiative section is the view module `views/initiative.js`, drawn by the view frame
-like every custom view. Its rules are in `initiative-section.js`; `board.html` has no code of its own
+like every custom view. Its rules are in `initiative-section.js`; `board.js` has no code of its own
 for it. `docs/custom-views.md` has its chapter.
 
 What a phase or a task is doing is decided only in the `sentences` module of
@@ -212,7 +212,8 @@ package, no `npm install`); CI runs it in the `page` job.
 
 `node scripts/page-pictures.mjs --out <directory>`, not part of CI, takes pictures of the page on a
 throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help` lists the options,
-`--serve` only keeps such a board running.
+`--serve` only keeps such a board running. `node tests/page/third-view/check.mjs`, with
+`playwright-cli` too, checks that a further view needs no layout code.
 
 ## Lints
 
@@ -226,6 +227,12 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
 
 - `board.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
   you meant to change.
+- `board.html` holds markup only, `board.js` the page's script, `styles/` the styles
+  (`layout.css` the arrangement's rules, `page-layout.js` the decisions behind them), in the layers
+  declared atop `styles/tokens.css`. Other stylesheets take colours, corners and type sizes from its
+  tokens. In `board.js` requests go through `request`, the terminal's WebSocket is opened in
+  `connectTerminal` and the browser's storage is used through `storedValue` and `storeValue`.
+  `tests/page/page-sources.test.js` and `page-styles.test.js` hold these rules.
 - `crates/board-server/src/assets.rs` embeds each asset by name (`#[include = ...]`); a new asset
   needs its own line there, a view module in `views/` none (see `docs/custom-views.md`). Debug builds read the files from disk,
   release builds embed them.
@@ -309,7 +316,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   `session-follow.js`.
 - `image-attach.js` (global `ImageAttach`) holds the page's rules for an image given to a session,
   the line in which images and a Send go into the prompt (`ImageLine`) included. It touches no DOM or
-  network; `board.html` does that for it. The page loads it before its own script, and the server
+  network; `board.js` does that for it. The page loads it before its own script, and the server
   sends it at `/image-attach.js` with `no-store` through `fixed_page`, like `session-starting.js`.
   - Whether Claude Code took an image is read from the screen (`readPrompt`, `labelShown`,
     `labelHolds`), by a rule measured on real Claude Code 2.1.355, which a new release can break.
@@ -322,10 +329,10 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
     screen with its expected reading goes into `prompts`. The test "the fixtures hold every case"
     counts the cases of each array.
   - Whatever else the page writes that can change a session's prompt goes through `sendInput` in
-    `board.html`, which tells the line, so that a label showing later is not taken for its image's.
+    `board.js`, which tells the line, so that a label showing later is not taken for its image's.
     A change of size ends the wait for a label, so while a line runs the page must not change the
     terminal's room by itself.
-  - While the line holds the prompt, `board.html` tells the server with `holdPrompt` and
+  - While the line holds the prompt, `board.js` tells the server with `holdPrompt` and
     `releasePrompt` frames over the terminal's WebSocket, so that no typed delivery lands between
     its steps.
   - `POST /api/sessions/<sid>/images` runs outside the board-write lock (`handlers/images.rs`).
@@ -338,7 +345,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   tone and shape (a drawing of `ICONS` in `board.js`), the count, the one trouble sign, since when, the "now" line
   (`derivedNow` while Claude works, else the `finishedNote` of finished work) and the `excerpt`
   while the turn is over. "Finished" is told only by `finishedAt`. `shown()` is all it exports and
-  reads no DOM or clock; `board.html` gathers its facts in one place (`sessionShown()`) and only
+  reads no DOM or clock; `board.js` gathers its facts in one place (`sessionShown()`) and only
   draws. Time alone can make a session quiet, so the page's 30-second timer redraws when a tab's
   state changed (`tabStates()`). The page loads it before its own script, and the server sends it at
   `/session-state.js` with `no-store` through `fixed_page`, like `session-follow.js`. `derivedNow`
@@ -541,9 +548,9 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   its directories with the assertions of `crates/board-cli/tests/common/temporary.rs`: a cleared
   environment alone would leave the binary free to delete the user's data.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
-- `tests/page/` holds the Node tests of page logic that lives outside `board.html`, run in Node
-  (`terminal-queue.js` against the vendored xterm.js itself). It is the page's only automated test. New page logic that can live
-  outside `board.html` gets its test there.
+- `tests/page/` holds the Node tests of page logic that lives outside `board.js`, run in Node
+  (`terminal-queue.js` against the vendored xterm.js itself). They are the page's only tests that CI
+  runs. New page logic that can live outside `board.js` gets its test there.
 - Session-host tests run the real binary with stand-in programs on a real pseudo-terminal, through
   the support in `crates/board-cli/tests/pty/`. They give the control sockets a temporary runtime
   directory through `SESSION_BOARD_RUNTIME_DIR` (keep it short: a socket path is limited to 107

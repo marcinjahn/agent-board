@@ -38,8 +38,9 @@ The first five steps give a view that works. Its rows are written with `session-
    that are its rows). Change the length in the type of `VIEWS`.
 2. `views/<name>.js`: the view module. The file name is the view's name. Its `itemKind` is the same
    word as `item_kind`: the page leaves items of that kind out of its own lists, such as "Done".
-3. `board.html`: a `<script src="views/<name>.js"></script>` line after the other view modules. The
-   server embeds and serves every `.js` file of `views/` by itself. A top-level script with rules of
+3. `board.html`: a `<script src="views/<name>.js"></script>` line after the other view modules, before
+   that of `board.js`. The server embeds and serves every `.js` file of `views/` by itself. A
+   top-level script with rules of
    the view would need an `#[include]` line in `crates/board-server/src/assets.rs` and a route in
    `crates/board-server/src/pipeline.rs`.
 4. `tests/page/fixtures/views/<name>.json`: the sample of the module, see [Tests](#tests).
@@ -56,7 +57,8 @@ Then, as far as the view needs them:
    in `crates/board-cli/src/commands/`, the command and its dispatch in `commands/mod.rs` (also
    `COMMANDS_WITH_HELP`), the help texts in `crates/board-cli/src/commands/help.rs` and the help
    snapshots in `crates/board-cli/tests/help.rs`.
-8. `board.html`: CSS under `.custom-view`, only if the classes listed in
+8. `styles/components.css`: CSS under `.custom-view` in its layer, with the values of
+   `styles/tokens.css`, only if the classes listed in
    [The view contract](#the-view-contract) are not enough.
 
 `link()` in `crates/board-server/src/handlers/registration.rs` carries every declared written view to
@@ -119,6 +121,8 @@ A row of a view is an item or it is not.
 
 - An item row stands for one item. It has a number or a mark in front, the item's id button, its
   commands and `data-item`, and the keyboard cursor stops on it. The rows of a written view are items.
+  `session-board item --help` lists the fields of an item. The server refuses a `url` without
+  `linkLabel`, for every kind but `pr`.
 - Any other row (a group, a phase of a plan) has none of these, and the cursor passes it.
 
 Every row has a `key` that is unique in the view and stays the same from poll to poll. The page
@@ -207,6 +211,10 @@ A complete module of a written view, `views/reviews.js`:
 });
 ```
 
+A module that needs the page's rules on items, for `search` say, takes `ItemRules` as a further
+argument of its factory, as `views/deployments.js` does: `require("../item-rules.js")` under Node and
+`root.ItemRules` in the page.
+
 Its sample, `tests/page/fixtures/views/reviews.json`:
 
 ```json
@@ -289,8 +297,8 @@ lose the focus when the row is drawn anew. Use `tools.link` for links.
 | `tools.chip(tone, text, sign)`                      | A chip. Tones: `""`, `accent`, `ok`, `warn`, `bad`, `merged`. `sign` is a mark for the eye only.                                                                                                                                                                                   |
 | `tools.pullRequestChips(prState, checks, finished)` | The chips of a pull request.                                                                                                                                                                                                                                                       |
 | `tools.time(iso)`                                   | How long ago `iso` was, kept up to date, or `null` when it is no time.                                                                                                                                                                                                             |
-| `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name` is the button that folds the row when it is `foldable`. `facts` stand below the name.                                                                                                                       |
-| `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
+| `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name`, an element or a text, names the row; the page puts it in the button that folds the row when it is `foldable`, else in a plain box. `facts` stand below the name. |
+| `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `number` is the number or mark in front of the row, the module's choice: `views/deployments.js` numbers its unfinished rows by their place and gives a finished one `✓`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
 
 Classes that already have a style inside a view: `title`, `ref`, `hint`, `hint warn`, `hint bad`,
 `chip`, `why`, `runs`, `stage`, `empty` and `row`.
@@ -304,14 +312,20 @@ as wide as the row.
 The frame is `framed()` in `views.js` with the custom views block of `board.js`. Every view gets
 from it, without a line in the module:
 
-- a part of its own above the items, with a head row (`section`) that folds the whole view,
+- a part of its own above the items, with a head row (`section`) that folds the whole view and
+  shows its title, its count and its notes,
 - the sentence `model.empty` (`empty`) when there is no row and no note with a tone,
 - the folds and their memory, which a search opens without changing,
 - the hiding of rows that do not match a search,
 - the loading of the detail,
 - the label in the header,
 - its items left out of the page's own lists,
-- updates of single rows by key, which keep the reader's place and focus.
+- updates of single rows by key, which keep the reader's place and focus,
+- its place on the page at every window size: with the header above the items, and beside them where
+  the closed terminal leaves room for two columns.
+
+A new view therefore needs no layout code. `node tests/page/third-view/check.mjs`, which needs
+`playwright-cli` on `PATH` and a built board, checks that in a browser.
 
 ## Tests
 
