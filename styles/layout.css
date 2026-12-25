@@ -105,6 +105,10 @@
     border-top: 1px solid var(--line-strong);
   }
 
+  .wrap:not([data-arrangement="phone"]) .key-hints {
+    gap: 0;
+  }
+
   .wrap:not([data-arrangement="phone"]) > .workspace {
     display: flex;
     flex-direction: column;
@@ -157,17 +161,38 @@
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
-    padding-top: var(--space-3);
     background: var(--bg);
   }
 
   .wrap[data-arrangement="desk"] .control {
     overflow-y: auto;
     overscroll-behavior: contain;
+    box-sizing: border-box;
+    /* A pixel less than the gap the terminal's height is reckoned with: that height is rounded up. */
+    padding-bottom: calc(var(--space-2) - 1px);
   }
 
-  .wrap:not([data-arrangement="phone"]) :is(#control-hint, .control-bar, .control-input) {
-    padding-inline: var(--space-3);
+  /* The frame fills what the terminal's whole rows leave of the column, so the inputs stay at its
+     lower edge whatever size the session has. */
+  .wrap[data-arrangement="desk"] .control-live,
+  .wrap[data-arrangement="desk"] .terminal-frame {
+    flex: 1 0 auto;
+  }
+
+  .wrap:not([data-arrangement="phone"]) .control-bar {
+    box-sizing: border-box;
+    min-height: var(--bar);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--line-strong);
+    background: var(--bg-head);
+  }
+
+  .wrap:not([data-arrangement="phone"]) .terminal-frame {
+    padding-inline: var(--term-inset);
+  }
+
+  .wrap:not([data-arrangement="phone"]) .control-input {
+    padding: var(--space-2) var(--space-3) 0;
   }
 
   /* With the Control view closed, a rail takes its place, and the Decisions view the width: its two
@@ -343,7 +368,7 @@
   /* The start panel's panes stand side by side where there is room for both. */
   .start-panel {
     display: flex;
-    flex-wrap: wrap;
+    flex-flow: row wrap;
     align-content: flex-start;
     align-items: flex-start;
     gap: var(--space-3);

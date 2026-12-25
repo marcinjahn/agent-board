@@ -294,7 +294,8 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   whole px under `session-board.sessions`. `SESSIONS_HANDLE` and `DIVIDER` in `board.js` hold what
   differs between the two, and the pointer, key and adjustment code serves both. `--main-width`, `--sessions-width` and `--handle` in
   `styles/tokens.css` are the default widths of the columns, and the threshold (`sideBySideWidth()`)
-  depends neither on them nor on the split, apart from the handles. `sizeColumns()` sets
+  depends neither on them nor on the split, apart from the handles; the terminal frame's side margins
+  (`--term-inset`) are part of it. `sizeColumns()` sets
   the first two on `.wrap` only where the width in use differs. The content of the Decisions half must hold at 400 px in a wide
   window, where the narrow-window CSS does not apply.
 - `session-follow.js` (global `SessionFollow`) holds the rule by which a page follows a session to

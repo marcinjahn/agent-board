@@ -2041,7 +2041,25 @@
     writeText(hint, bar ? "" : text || "");
     hint.hidden = !text || bar;
     $("control-live").hidden = state !== "live" && !bar;
-    if (bar) writeText($("control-state"), text);
+    if (bar) showControlState(text, CONTROL_MARKS.none);
+  }
+
+  /* The marks of what the Control bar says; `none` is for a session without a connection. */
+  var CONTROL_MARKS = {
+    connected: { shape: "disc", tone: "ok" },
+    connecting: { shape: "dotted", tone: "idle" },
+    reconnecting: { shape: "ring", tone: "warn" },
+    none: { shape: "dash", tone: "idle" },
+  };
+
+  /* The mark is replaced only when it changes. */
+  function showControlState(text, mark) {
+    writeText($("control-state"), text);
+    var box = $("control-mark");
+    var name = markClass(mark);
+    if (box.className === name) return;
+    box.className = name;
+    box.replaceChildren(icon(mark.shape));
   }
 
   /* What stands in the place of a closed Control view. Its mark is replaced only when it changes. */
@@ -2085,7 +2103,7 @@
     S.controlState = state;
     closeTerminal(takeOver.keepSize);
     /* The session menu shows this line also with no Control view. */
-    if (!sid) writeText($("control-state"), "");
+    if (!sid) showControlState("", CONTROL_MARKS.none);
     if (!takeOver.keepMessage) {
       S.messageLeft = sid ? null : messageLeftBehind(shownBefore);
       emptyMessageBox();
@@ -2340,7 +2358,10 @@
       handle: parseFloat(cssValue("--handle")),
       gap: parseFloat(cssValue("--handle")),
       column: parseFloat(cssValue("--main-width")),
-      frameBorders: parseFloat(frame.borderLeftWidth) + parseFloat(frame.borderRightWidth),
+      frameSides:
+        parseFloat(frame.borderLeftWidth) +
+        parseFloat(frame.borderRightWidth) +
+        2 * parseFloat(cssValue("--term-inset")),
       cellWidth: cellWidth(terminalFontSize(), cssValue("--terminal-font")),
     };
     /* The size differs between the window sizes, and the line height follows the zoom. */
@@ -2843,7 +2864,7 @@
       reasonLine,
       h("button", {
         type: "button",
-        class: "btn quiet danger",
+        class: "btn",
         id: "end-session",
         text: "End session",
         onclick: function () {
@@ -3187,8 +3208,14 @@
     if (t && !t.socket && !document.hidden) connectTerminal(t);
   }
 
+  function controlMark(t) {
+    if (t.connected) return CONTROL_MARKS.connected;
+    if (S.terminalEnded === t.sid || startingOver(t.sid)) return CONTROL_MARKS.none;
+    return t.retries ? CONTROL_MARKS.reconnecting : CONTROL_MARKS.connecting;
+  }
+
   function showTerminalState(t, state) {
-    $("control-state").textContent = state.line;
+    showControlState(state.line, controlMark(t));
     S.stateBrief = state.brief || null;
     showBarTitle();
     enableControlInputs(t.connected);
@@ -3421,6 +3448,7 @@
           class: "btn",
           id: "image-add",
           "aria-label": "Add images",
+          title: "Add images",
           disabled: true,
           hidden: true,
           onpointerdown: keepFocus,
@@ -3430,9 +3458,8 @@
           },
         },
         icon("image"),
-        h("span", { class: "btn-label", text: "Add images" }),
       ),
-      $("message-send"),
+      $("message-text"),
     );
     $("control-live").append(field);
     $("image-status").append(
@@ -3453,13 +3480,9 @@
     );
   }
 
-  /* The button stands beside Send with a fine pointer and before the text without one, and is
-     there only for a session that takes images. */
+  /* The button is there only for a session that takes images. */
   function renderImageButton(session) {
-    var button = $("image-add");
-    var next = $(finePointer.matches ? "message-send" : "message-text");
-    if (button.nextSibling !== next) $("message-box").insertBefore(button, next);
-    button.hidden = !S.images || !session || session.images !== true;
+    $("image-add").hidden = !S.images || !session || session.images !== true;
     $("image-field").accept = S.images ? S.images.types.join(",") : "";
   }
 
@@ -4051,7 +4074,7 @@
       bottomGap: CONTROL_BOTTOM_GAP,
     });
     return TerminalSize.room({
-      width: frame.clientWidth,
+      width: frame.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
       viewportTop: place.viewportTop,
       viewportHeight: place.viewportHeight,
       frameTop: place.frameTop,
@@ -5709,7 +5732,7 @@
     return foldingItem(
       item,
       entry.n,
-      finished ? "gone" : null,
+      finished ? "gone brief" : "brief",
       [
         item.title ? h("span", { class: "title", text: str(item.title) }) : null,
         h("span", { class: "ref" }, link(item.url, ref) || ref),
@@ -5725,7 +5748,7 @@
     return foldingItem(
       item,
       entry.n,
-      null,
+      "brief",
       h("span", { class: "title", text: str(item.title) }),
       str(item.title),
       [context(item), commandBlockElements(item), idButton(item)],
@@ -5741,7 +5764,7 @@
     return foldingItem(
       item,
       entry.n,
-      "gone",
+      "gone brief",
       h("span", { class: "title", text: str(item.title) }),
       str(item.title),
       [

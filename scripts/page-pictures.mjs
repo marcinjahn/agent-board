@@ -43,86 +43,6 @@ const USAGE = `usage: node scripts/page-pictures.mjs --out <directory> [options]
   --styles              write the computed styles of every element beside each picture
   --serve               start the board, print its address and wait until interrupted`;
 
-/* ---------- scenes ---------- */
-
-/* `board` is the made-up board a scene is taken on, `hash` the address on it, `ready` what has to
-   be on the page before anything else happens, and `steps` what is then done, in order.
-   `window` pictures the window alone, for a view that is fitted to it. */
-const SCENES = [
-  { name: "waiting", board: "main", hash: "loans", ready: "#session h1" },
-  {
-    name: "waiting-finished",
-    board: "main",
-    hash: "loans",
-    ready: "#session h1",
-    steps: [{ openFinished: true }],
-  },
-  {
-    name: "search",
-    board: "main",
-    hash: "loans",
-    ready: "#session h1",
-    steps: [{ fill: "#q", text: "shelf" }],
-  },
-  {
-    name: "archive-confirm",
-    board: "main",
-    hash: "loans",
-    ready: "#session h1",
-    steps: [{ click: "#archive" }],
-  },
-  {
-    name: "initiative",
-    board: "main",
-    hash: "catalogue",
-    ready: "#session h1",
-  },
-  {
-    name: "initiative-open",
-    board: "main",
-    hash: "catalogue",
-    ready: "#session h1",
-    steps: [{ unfold: true }],
-  },
-  {
-    name: "deployments",
-    board: "main",
-    hash: "releases",
-    ready: "#session h1",
-  },
-  { name: "your-turn", board: "main", hash: "reminders", ready: "#session h1" },
-  { name: "ended", board: "main", hash: "inventory", ready: "#session h1" },
-  { name: "empty", board: "main", hash: "newsletter", ready: "#session h1" },
-  { name: "unreadable", board: "main", hash: "damaged", ready: "#session h1" },
-  { name: "many", board: "many", hash: "desk-01", ready: "#session h1" },
-  {
-    name: "control",
-    board: "main",
-    hash: "loans/control",
-    ready: "#terminal-frame .xterm-rows",
-    window: true,
-  },
-  {
-    name: "terminal-closed",
-    board: "main",
-    hash: "loans",
-    ready: "#session h1",
-    steps: [{ click: "#terminal-close", ifShown: true }],
-  },
-  {
-    name: "control-end",
-    board: "main",
-    hash: "loans/control",
-    ready: "#terminal-frame .xterm-rows",
-    window: true,
-    // The compact view keeps the control in the session menu.
-    steps: [
-      { click: "#control-menu", ifShown: true },
-      { click: "#end-session" },
-    ],
-  },
-];
-
 /* ---------- the made-up sessions ---------- */
 
 const decision = {
@@ -297,6 +217,111 @@ const EXCERPT =
   "The reminder e-mail now lists every book that is due, oldest first.\n\n" +
   "Shall I also send it to members who only have reservations?";
 
+/* What the server says of a session with open dialogs and with answers on their way. */
+const DIALOGS = {
+  mirroredItems: [
+    {
+      id: "ask-reminder",
+      kind: "question",
+      questions: [
+        {
+          question: "Should a renewed loan be reminded of again?",
+          options: [
+            { label: "Yes", description: "One reminder for each due date." },
+            { label: "No", description: "The first reminder is enough." },
+          ],
+        },
+      ],
+    },
+    {
+      id: "run-import",
+      kind: "permission",
+      tool: "Bash",
+      description: "Count the loans that end this week",
+      subagent: true,
+    },
+    {
+      id: "plan-renewal",
+      kind: "plan",
+      ended: { how: "approved" },
+    },
+  ],
+  items: {
+    "loan-period": {
+      user: { answer: "Four weeks" },
+      pending: true,
+      typed: "failed",
+    },
+    "shelf-codes": { user: { done: true }, pending: true, typed: "delivered" },
+    "renewal-pr": { prState: "open", checks: "failing" },
+  },
+};
+
+const STARTING = { name: "returns-shelf", directory: "/srv/returns-shelf" };
+
+const START_ANSWERS = {
+  "api/start": {
+    GET: {
+      body: {
+        available: true,
+        home: "/srv",
+        recentDirectories: ["/srv/lending-library", "/srv/reading-room"],
+        cageModes: ["default", "offline", "read-only"],
+        defaultCageMode: "default",
+      },
+    },
+    POST: {
+      status: 500,
+      body: {
+        error: "The session ended before it was ready",
+        output: "reading-room: loading the settings\nerror: no such directory",
+      },
+    },
+  },
+  "api/directories": {
+    GET: {
+      body: {
+        path: "/srv",
+        parent: "/",
+        directories: ["archive", "lending-library", "reading-room"],
+      },
+    },
+  },
+};
+
+const QR_CODE =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" ' +
+  'fill="#fff"/><path d="M1 1h3v3h-3zM6 1h3v3h-3zM1 6h3v3h-3zM6 6h1v1h-1zM8 8h1v1h-1z"/></svg>';
+
+const ADDRESS_ANSWERS = {
+  "api/addresses": {
+    GET: {
+      body: {
+        addresses: [
+          {
+            address: "192.0.2.7",
+            kind: "address",
+            class: "private",
+            url: "http://192.0.2.7:7000/",
+            listening: true,
+            phoneLink: true,
+            qrCode: "made-up-code",
+          },
+          {
+            address: "192.0.2.80",
+            kind: "address",
+            class: "tailnet",
+            url: "http://192.0.2.80:7000/",
+            listening: true,
+            qrCode: "made-up-code",
+          },
+        ],
+      },
+    },
+  },
+  "made-up-code": { GET: { type: "image/svg+xml", body: QR_CODE } },
+};
+
 /* A session is `items` and what its hooks last said (`turn`); `ended` leaves its lifeline free. */
 const BOARDS = {
   main: {
@@ -349,6 +374,36 @@ const BOARDS = {
     },
     newsletter: { title: "Newsletter draft" },
   },
+  busy: {
+    everything: {
+      title: "Catalogue and lending desk",
+      turn: {
+        state: "stopped",
+        minutes: 6,
+        excerpt: "The import waits for the shelf codes.",
+      },
+      items: {
+        ...LOAN_ITEMS,
+        "scanner-repair": {
+          kind: "waiting",
+          title: "The repair of the hand scanner at the returns desk",
+          why: "The workshop has it since Monday.",
+          order: 8,
+        },
+        "branch-list": {
+          kind: "waiting",
+          title: "The list of branches that take part",
+          order: 9,
+        },
+      },
+      initiative: { name: "catalogue-migration", phases: PHASES },
+    },
+  },
+  none: {},
+  over: {
+    inventory: { title: "Yearly inventory", ended: true },
+    "old-rota": { title: "Volunteer rota of last year", ended: true },
+  },
   many: Object.fromEntries(
     [
       "Acquisitions",
@@ -382,8 +437,6 @@ const BOARDS = {
 const DAMAGED = "damaged";
 
 const TERMINAL = {
-  columns: 80,
-  rows: 24,
   output: [
     "\x1b[1;36m>\x1b[0m Add online renewals to the lending desk",
     "",
@@ -401,6 +454,170 @@ const TERMINAL = {
     "> ",
   ].join("\r\n"),
 };
+
+/* ---------- scenes ---------- */
+
+/* `board` is the made-up board a scene is taken on, `hash` the address on it, `ready` what has to
+   be on the page before anything else happens, and `steps` what is then done, in order.
+   `window` pictures the window alone, for a view that is fitted to it. `atEnd` shows the end of the
+   column that scrolls by itself, where the page has one, instead of its beginning.
+   What a throwaway board cannot get into is told to the page alone: `added` is what `GET /api/board`
+   answers besides (`starting`, and by session fields and items), `answers` what other addresses
+   answer, and `silent` those that never do. The step `lose` cuts the page off the board. */
+const SCENES = [
+  { name: "waiting", board: "main", hash: "loans", ready: "#session h1" },
+  {
+    name: "waiting-finished",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    steps: [{ openFinished: true }],
+    atEnd: true,
+  },
+  {
+    name: "search",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    steps: [{ fill: "#q", text: "shelf" }],
+  },
+  {
+    name: "archive-confirm",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    steps: [{ click: "#archive" }],
+    atEnd: true,
+  },
+  {
+    name: "initiative",
+    board: "main",
+    hash: "catalogue",
+    ready: "#session h1",
+  },
+  {
+    name: "initiative-open",
+    board: "main",
+    hash: "catalogue",
+    ready: "#session h1",
+    steps: [{ unfold: true }],
+  },
+  {
+    name: "deployments",
+    board: "main",
+    hash: "releases",
+    ready: "#session h1",
+  },
+  { name: "your-turn", board: "main", hash: "reminders", ready: "#session h1" },
+  { name: "ended", board: "main", hash: "inventory", ready: "#session h1" },
+  { name: "empty", board: "main", hash: "newsletter", ready: "#session h1" },
+  {
+    name: "unreadable",
+    board: "main",
+    hash: "damaged",
+    ready: "#session .state-line",
+  },
+  {
+    name: "dialogs",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    added: { sessions: { loans: DIALOGS } },
+  },
+  { name: "busy", board: "busy", hash: "everything", ready: "#session h1" },
+  {
+    name: "starting",
+    board: "main",
+    hash: "starting:returns-shelf",
+    ready: "#terminal-frame .xterm-rows",
+    added: { starting: [STARTING] },
+    window: true,
+  },
+  {
+    name: "start-form",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    answers: START_ANSWERS,
+    steps: [{ click: "#sessions-switch", ifShown: true }, { click: "#start-bar button" }],
+  },
+  {
+    name: "start-browse",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    answers: START_ANSWERS,
+    steps: [
+      { click: "#sessions-switch", ifShown: true },
+      { click: "#start-bar button" },
+      { click: ".start-directory button" },
+    ],
+  },
+  {
+    name: "start-failed",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    answers: START_ANSWERS,
+    steps: [
+      { click: "#sessions-switch", ifShown: true },
+      { click: "#start-bar button" },
+      { fill: "#start-directory", text: "/srv/reading-room" },
+      { click: "#start-submit" },
+    ],
+  },
+  {
+    name: "phone-panel",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    answers: ADDRESS_ANSWERS,
+    steps: [{ click: ".open-on-phone" }],
+  },
+  { name: "no-sessions", board: "none", hash: "", ready: "#app .blank" },
+  { name: "all-ended", board: "over", hash: "", ready: "#app .blank" },
+  {
+    name: "loading",
+    board: "main",
+    hash: "loans",
+    ready: "#app .blank",
+    silent: ["api/board"],
+  },
+  {
+    name: "server-lost",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    steps: [{ lose: true }],
+  },
+  { name: "many", board: "many", hash: "desk-01", ready: "#session h1" },
+  {
+    name: "control",
+    board: "main",
+    hash: "loans/control",
+    ready: "#terminal-frame .xterm-rows",
+    window: true,
+  },
+  {
+    name: "terminal-closed",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    steps: [{ click: "#terminal-close", ifShown: true }],
+  },
+  {
+    name: "control-end",
+    board: "main",
+    hash: "loans/control",
+    ready: "#terminal-frame .xterm-rows",
+    window: true,
+    // The compact view keeps the control in the session menu.
+    steps: [
+      { click: "#control-menu", ifShown: true },
+      { click: "#end-session" },
+    ],
+  },
+];
 
 /* ---------- processes and files ---------- */
 
@@ -718,6 +935,7 @@ async function takeInBrowser(page, job) {
   try {
     const tab = await context.newPage();
     const errors = [];
+    const isAt = (address) => (url) => url.pathname === `/${address}`;
     tab.on("pageerror", (error) => errors.push(error.message));
     await tab.clock.setFixedTime(job.now);
     if (job.page !== null)
@@ -731,18 +949,47 @@ async function takeInBrowser(page, job) {
       );
     // Terminal output goes in binary frames, and `run-code` has no `Buffer` global.
     const { constructor: Buffer } = await tab.screenshot();
-    await tab.routeWebSocket(/\/api\/sessions\/[^/]+\/terminal$/, (socket) => {
-      const { columns, rows, output } = job.terminal;
+    await tab.routeWebSocket(/\/api\/(sessions|start)\/[^/]+\/terminal$/, (socket) => {
+      const size = (cols, rows) =>
+        socket.send(JSON.stringify({ type: "size", cols, rows }));
       socket.send(JSON.stringify({ type: "reset" }));
-      socket.send(JSON.stringify({ type: "size", cols: columns, rows }));
+      size(80, 24);
       socket.send(JSON.stringify({ type: "responder", responder: true }));
-      socket.send(Buffer.from(output, "utf8"));
-      socket.onMessage(() => {});
+      socket.send(Buffer.from(job.terminal.output, "utf8"));
+      // The session takes the size the page has room for.
+      socket.onMessage((message) => {
+        if (typeof message !== "string") return;
+        const { type, cols, rows } = JSON.parse(message);
+        if (type === "fit") size(cols, rows);
+      });
     });
+    const { added, answers = {}, silent = [] } = job.scene;
+    if (added)
+      await tab.route(isAt("api/board"), async (route) => {
+        const response = await route.fetch();
+        const board = await response.json();
+        board.starting.push(...(added.starting || []));
+        for (const session of board.sessions) {
+          const { items = {}, ...fields } = added.sessions?.[session.id] || {};
+          Object.assign(session, fields);
+          for (const item of session.items) Object.assign(item, items[item.id]);
+        }
+        await route.fulfill({ response, json: board });
+      });
+    for (const [address, byMethod] of Object.entries(answers))
+      await tab.route(isAt(address), (route) => {
+        const answer = byMethod[route.request().method()];
+        return route.fulfill({
+          status: answer.status || 200,
+          contentType: answer.type || "application/json",
+          body: answer.type ? answer.body : JSON.stringify(answer.body),
+        });
+      });
+    for (const address of silent) await tab.route(isAt(address), () => {});
     await tab.goto(job.url);
 
     const settle = async () => {
-      await tab.waitForLoadState("networkidle");
+      if (!silent.length) await tab.waitForLoadState("networkidle");
       await tab.evaluate(() => document.fonts.ready.then(() => true));
       await tab.waitForTimeout(400);
     };
@@ -764,6 +1011,9 @@ async function takeInBrowser(page, job) {
           await (await find(step.click)).click();
       } else if (step.fill) {
         await (await find(step.fill)).fill(step.text);
+      } else if (step.lose) {
+        await tab.route(isAt("api/board"), (route) => route.abort());
+        await find("#note:not(:empty)");
       } else if (step.openFinished) {
         await find("#app summary");
         for (const summary of await tab
@@ -785,11 +1035,13 @@ async function takeInBrowser(page, job) {
     // What was pressed last is not drawn as hovered or focused.
     await tab.mouse.move(0, 0);
     // Scrolled to the top, so that what sticks to the window stays in its place in the picture.
-    await tab.evaluate(() => {
+    // The column that scrolls by itself is not shown in full, so its end can be asked for.
+    await tab.evaluate((atEnd) => {
       document.activeElement?.blur();
       window.scrollTo(0, 0);
-      document.getElementById("main-scroll")?.scrollTo(0, 0);
-    });
+      const column = document.getElementById("main-scroll");
+      column?.scrollTo(0, atEnd ? column.scrollHeight : 0);
+    }, !!job.scene.atEnd);
     // Whether the page has been told of the window's size by now is a matter of timing on a phone.
     await tab.evaluate(() => {
       window.visualViewport.dispatchEvent(new Event("resize"));

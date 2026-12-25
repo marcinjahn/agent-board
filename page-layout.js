@@ -67,7 +67,7 @@
   var EDGE_MEASURES = ["padLeft", "padRight", "scrollbar", "handle"];
   var SIDE_BY_SIDE_MEASURES = EDGE_MEASURES.concat([
     "gap",
-    "frameBorders",
+    "frameSides",
     "cellWidth",
   ]);
 
@@ -92,11 +92,11 @@
     return Math.min(Math.max(Math.round(width), limits.min), limits.max);
   }
 
-  /* The width, borders included, of the smallest terminal frame the side-by-side layout gives room
-     to. */
+  /* The width of the smallest terminal frame the side-by-side layout gives room to. `frameSides` is
+     what its borders and paddings take at the left and the right together. */
   function terminalMinWidth(measures) {
     return (
-      measures.frameBorders +
+      measures.frameSides +
       Math.round(SIDE_BY_SIDE_COLUMNS * measures.cellWidth)
     );
   }

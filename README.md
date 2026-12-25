@@ -1425,9 +1425,9 @@ layout. The terminal takes the rest of the width, the session's header is in the
 the Decisions/Control switch is not shown.
 
 The page works the width out from its own measures: the list at its narrowest (184 px), the 400 px of
-the Decisions view, the two handles of 9 px, the terminal frame's border and the width of a terminal
-cell in the terminal font. It looks again when the window or the font changes. With a 7.8 px cell
-that is about 1230 px, so a window as wide as half of a 2560 px screen gets both views. Below that
+the Decisions view, the two handles of 9 px, the terminal frame's border and inner margins and the
+width of a terminal cell in the terminal font. It looks again when the window or the font changes.
+With a 7.8 px cell that is about 1250 px, so a window as wide as half of a 2560 px screen gets both views. Below that
 width, and on phones and tablets (coarse pointer) at any width, the page shows one view at a time
 with the switch.
 
@@ -1487,8 +1487,8 @@ there as before. A session started from the page takes none until it has registe
 there is answered with "a session that has not registered yet takes no images".
 
 - **At a desk** paste an image, drop image files on the terminal or the message box, or choose them
-  with "Add images" beside "Send". **On a phone or tablet** "Add images" is the button with a picture at
-  the left of the message box.
+  with "Add images". **On a phone or tablet** choose them with "Add images". It is the button with a
+  picture at the left of the message box.
 - **Where an image goes:** pasted or dropped into the terminal, straight into the session's prompt;
   into the message box, it waits there as a pending image. Chosen with the button, it waits at the
   message box when the box has the focus, holds text or already has pending images, and goes straight

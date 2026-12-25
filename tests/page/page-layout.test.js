@@ -56,7 +56,7 @@ const DESKTOP = {
   padRight: 16,
   column: 560,
   gap: 24,
-  frameBorders: 2,
+  frameSides: 2,
   cellWidth: 7.8,
   scrollbar: 15,
   handle: 9,
@@ -161,7 +161,7 @@ test("zero paddings, gap, borders, handle and scrollbar are valid measures", fun
     padRight: 0,
     gap: 0,
     handle: 0,
-    frameBorders: 0,
+    frameSides: 0,
     cellWidth: 8,
     scrollbar: 0,
   };
@@ -182,7 +182,7 @@ test("the width for the side-by-side layout leaves the terminal room for exactly
         m.handle -
         400 -
         m.gap -
-        m.frameBorders -
+        m.frameSides -
         m.scrollbar;
       const cell = { width: cellWidth, height: 17 };
       const label = "cell " + cellWidth + ", scrollbar " + scrollbar;
@@ -428,7 +428,7 @@ const DESK = {
   padRight: 0,
   column: 520,
   gap: 9,
-  frameBorders: 2,
+  frameSides: 2,
   cellWidth: 8.025,
   scrollbar: 0,
   handle: 9,
