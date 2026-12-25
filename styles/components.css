@@ -1049,21 +1049,34 @@
   .custom-view .list > li:not([data-item]) {
     display: flex;
     flex-direction: column;
-    padding-block: 10px;
+    justify-content: center;
+    gap: 0;
+    box-sizing: border-box;
+    min-height: var(--row);
+    padding-block: var(--space-1);
     overflow-wrap: anywhere;
   }
 
   .custom-view .list > li.nested {
-    padding-left: calc(var(--space-4) + 22px);
+    padding-left: calc(var(--space-4) + var(--lead));
+  }
+
+  .custom-view .title {
+    font-weight: 400;
+    line-height: var(--leading);
+  }
+
+  .custom-view .body {
+    gap: var(--space-1);
   }
 
   .fold {
     display: flex;
     align-items: baseline;
-    gap: 8px;
+    gap: var(--space-2);
     width: 100%;
     box-sizing: border-box;
-    padding: 0;
+    padding: var(--space-1) 0;
     border: 0;
     background: transparent;
     text-align: left;
@@ -1072,6 +1085,11 @@
 
   .fold > * {
     min-width: 0;
+  }
+
+  /* What folds stands at the end of the line. */
+  .fold > .title {
+    flex: 1;
   }
 
   button.fold {
@@ -1096,19 +1114,39 @@
     transform: rotate(90deg);
   }
 
-  /* A row that does not fold keeps the chevron's room. */
-  div.fold::before {
+  /* A row that does not fold keeps the chevron's room, so that the columns of a list stay shared. */
+  div.fold::after {
     content: "";
     flex: none;
     width: var(--space-4);
   }
 
+  /* The second line of a row: what it says about itself. */
   .fold + .row {
-    padding-left: var(--space-6);
+    align-items: baseline;
+    gap: 0 var(--space-3);
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
   }
 
-  .custom-view li:not([data-item]) .chip {
+  /* A state is words with their mark, in the colour of its tone and whole however long. */
+  .custom-view .chip {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
     white-space: normal;
+    overflow-wrap: anywhere;
+    vertical-align: baseline;
+  }
+
+  .chip > .trouble,
+  .view-summary .trouble {
+    margin-inline-end: var(--space-1);
+    vertical-align: top;
   }
 
   .runs {
@@ -1116,8 +1154,15 @@
     padding: 0;
     list-style: none;
     display: flex;
-    flex-direction: column;
-    gap: 6px;
+    flex-wrap: wrap;
+    gap: 0 var(--space-5);
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+  }
+
+  .runs > .row {
+    gap: 0 var(--space-2);
   }
 
   .runs .chip {

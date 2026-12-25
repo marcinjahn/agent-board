@@ -264,7 +264,7 @@ to keep a trial off the board of the session you are in.
 | `title` | The view's heading.                                                                                                                                                               |
 | `count` | A number or text on the title line, or `null`.                                                                                                                                    |
 | `empty` | The sentence shown when there is no row. It must not be empty.                                                                                                                    |
-| `notes` | Optional. Each is a text, or `{text, tone, since}`. The notes stand under the title, one with a tone (`warn`, `bad`) in its colour; each shows the time since `since` after its text. |
+| `notes` | Optional. Each is a text, or `{text, tone, since}`. The notes stand under the title, one with a tone (`warn`, `bad`) in its colour and behind the sign of that tone; each shows the time since `since` after its text. |
 | `rows`  | The rows, from top to bottom.                                                                                                                                                     |
 
 A row holds `key`, `rowMark` and whatever `draw` needs. The frame and the page read these:

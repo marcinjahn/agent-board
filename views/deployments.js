@@ -165,6 +165,9 @@
       row.itemId,
       { number: row.number, gone: row.gone, delivery: row.delivery },
       [
+        row.title
+          ? tools.element("span", { class: "title", text: row.title })
+          : null,
         tools.element(
           "div",
           { class: "row" },
@@ -175,9 +178,6 @@
           ),
           tools.chip(row.chip[0], row.chip[1]),
         ),
-        row.title
-          ? tools.element("span", { class: "title", text: row.title })
-          : null,
         row.runs.length ? runList(row.runs, tools) : null,
         row.note ? tools.element("p", { class: "why", text: row.note }) : null,
       ],

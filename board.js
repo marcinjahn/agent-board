@@ -318,6 +318,16 @@
     return svg;
   }
 
+  /* The character that marks a warning in a chip of a view. */
+  var WARN_CHARACTER = "!";
+
+  /* What stands for the mark `character` of a chip: the warn sign for a warning, as everywhere on the
+     page, else the character itself. */
+  function chipSign(character) {
+    if (character === WARN_CHARACTER) return signBeside("warn");
+    return h("span", { "aria-hidden": "true", text: character });
+  }
+
   function safeUrl(v) {
     return typeof v === "string" && v.indexOf("https://") === 0 ? v : null;
   }
@@ -1414,6 +1424,15 @@
         "aria-label": trouble.text,
       },
       icon("trouble-" + trouble.tone),
+    );
+  }
+
+  /* The trouble sign of `tone` beside words that say the trouble, so for the eye alone. */
+  function signBeside(tone) {
+    return h(
+      "span",
+      { class: "trouble " + tone, "aria-hidden": "true" },
+      icon("trouble-" + tone),
     );
   }
 
@@ -3805,6 +3824,7 @@
         return h(
           "span",
           { class: note.tone ? "hint " + note.tone : "hint" },
+          note.tone ? signBeside(note.tone) : null,
           note.text + " ",
           sinceLabel(note.since),
         );
@@ -4061,7 +4081,7 @@
         return h(
           "span",
           { class: tone ? "chip " + tone : "chip" },
-          sign ? h("span", { "aria-hidden": "true", text: sign }) : null,
+          sign ? chipSign(sign) : null,
           sign ? " " + text : text,
         );
       },
@@ -4095,8 +4115,8 @@
           },
         })
       : h("div", { class: "fold" });
-    if (options.foldable) head.append(icon("fold"));
     append(head, name);
+    if (options.foldable) head.append(icon("fold"));
     var below = h("div", { class: "row" }, facts);
     below.hidden = !below.firstChild;
     return h("li", { id: place.id, class: options.nested ? "nested" : null }, head, below);
