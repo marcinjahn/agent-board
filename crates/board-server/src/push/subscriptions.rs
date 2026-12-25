@@ -239,7 +239,7 @@ impl SubscriptionId {
         Ok(Self(URL_SAFE_NO_PAD.encode(bytes)))
     }
 
-    fn parse(text: String) -> Option<Self> {
+    pub fn parse(text: String) -> Option<Self> {
         let bytes = URL_SAFE_NO_PAD.decode(&text).ok()?;
         (bytes.len() == ID_BYTES).then_some(Self(text))
     }

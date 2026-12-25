@@ -6,19 +6,22 @@ use std::time::Instant;
 use board_core::board::{Board, Fields};
 use board_core::config::BOARD_NAME;
 use board_core::derived_state::ShownActivity;
+use board_core::notices::{Notice, notices};
 use board_session_host::socket_dir::SocketDirectory;
 use serde_json::{Value, json};
 
 use crate::error::Error;
 use crate::handlers::initiative::named_directories;
 use crate::images;
+use crate::push::subscriptions::SubscriptionId;
 use crate::starting::Answering;
 use crate::state::{AppState, Locked};
 
 /// Every session, the boards that cannot be read or shown, and the starting sessions. The session
 /// hosts of the remembered starts are asked, and the initiatives the sessions name looked at,
-/// without the board lock.
-pub(crate) async fn get(app: Arc<AppState>) -> Result<Value, Error> {
+/// without the board lock. A page the user can see names the push subscription of its device in
+/// `visibleTo`, and that device is then not sent what the reply shows.
+pub(crate) async fn get(app: Arc<AppState>, input: &Fields) -> Result<Value, Error> {
     let answering = match app.config.control_sockets.clone() {
         Some(path) => app.starting.ask(&SocketDirectory::new(path)).await,
         None => Answering::default(),
@@ -30,8 +33,32 @@ pub(crate) async fn get(app: Arc<AppState>) -> Result<Value, Error> {
         })
         .await?;
     looks.finished().await;
-    app.with_lock(move |locked| payload(locked, &answering))
-        .await
+    let reply = app
+        .with_lock(move |locked| payload(locked, &answering))
+        .await?;
+    mark_shown(&app, input, &reply).await;
+    Ok(reply)
+}
+
+/// Tells the push notifications which device shows `reply`, if `input` names one.
+async fn mark_shown(app: &AppState, input: &Fields, reply: &Value) {
+    let Ok(engine) = &app.push else {
+        return;
+    };
+    let Some(device) = input
+        .get("visibleTo")
+        .and_then(Value::as_str)
+        .and_then(|id| SubscriptionId::parse(id.to_owned()))
+    else {
+        return;
+    };
+    let shown: Vec<Notice> = reply["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(notices)
+        .collect();
+    engine.mark_shown(&device, &shown).await;
 }
 
 /// Every session, and apart from them the boards that cannot be read or shown, so that one
@@ -121,7 +148,7 @@ mod tests {
     async fn with_no_start_remembered_nothing_is_starting() {
         let fixture = Fixture::new();
 
-        let board = get(Arc::clone(&fixture.app)).await.unwrap();
+        let board = get(Arc::clone(&fixture.app), &Fields::new()).await.unwrap();
 
         assert_eq!(board["starting"], json!([]));
     }
@@ -132,7 +159,7 @@ mod tests {
         fixture.remember_app();
         let host = fixture.serve_app();
 
-        let board = get(Arc::clone(&fixture.app)).await.unwrap();
+        let board = get(Arc::clone(&fixture.app), &Fields::new()).await.unwrap();
 
         assert_eq!(
             board["starting"],
@@ -150,7 +177,7 @@ mod tests {
         fixture.link_board_to_app("s");
         let _lifeline = fixture.hold_lifeline("s");
 
-        let board = get(Arc::clone(&fixture.app)).await.unwrap();
+        let board = get(Arc::clone(&fixture.app), &Fields::new()).await.unwrap();
 
         assert_eq!(board["starting"], json!([]));
         assert_eq!(board["sessions"][0]["id"], json!("s"));
@@ -165,7 +192,7 @@ mod tests {
         let host = fixture.serve_app();
         fixture.link_board_to_app("s");
 
-        let board = get(Arc::clone(&fixture.app)).await.unwrap();
+        let board = get(Arc::clone(&fixture.app), &Fields::new()).await.unwrap();
 
         assert_eq!(board["starting"][0]["name"], json!("app"));
         host.abort();
@@ -176,7 +203,7 @@ mod tests {
         let fixture = Fixture::new();
         fixture.remember_app();
 
-        let board = get(Arc::clone(&fixture.app)).await.unwrap();
+        let board = get(Arc::clone(&fixture.app), &Fields::new()).await.unwrap();
 
         assert_eq!(board["starting"], json!([]));
         assert!(!fixture.app.starting.is_remembered(&app_name()));

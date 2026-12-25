@@ -171,7 +171,8 @@ mod tests {
         let (fixture, _release, _) = over_hanging_files();
         let begun = Instant::now();
 
-        let shown = tokio::spawn(board::get(Arc::clone(&fixture.app)));
+        let app = Arc::clone(&fixture.app);
+        let shown = tokio::spawn(async move { board::get(app, &Fields::new()).await });
         tokio::time::sleep(Duration::from_millis(100)).await;
         fixture
             .app

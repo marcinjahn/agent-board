@@ -85,14 +85,17 @@ impl Decisions {
         self.notices = waiting.notices;
     }
 
+    /// Takes in that `device` showed `notices`, so that nothing of them is sent to it, also not by
+    /// a retry under way. Does nothing for a device not observed yet.
+    pub fn mark_shown(&mut self, device: &SubscriptionId, notices: &[Notice]) {
+        if let Some(device) = self.devices.get_mut(device) {
+            device.know(notices);
+        }
+    }
+
     /// The notices to send now, each of which is given out once. While the user is not away there
-    /// are none, and what is due stays held. A device that `was_shown` a notice is not sent it.
-    pub fn take_due(
-        &mut self,
-        away: bool,
-        now: Instant,
-        was_shown: impl Fn(&SubscriptionId, &Notice) -> bool,
-    ) -> Vec<Due> {
+    /// are none, and what is due stays held.
+    pub fn take_due(&mut self, away: bool, now: Instant) -> Vec<Due> {
         if !away {
             return Vec::new();
         }
@@ -102,10 +105,6 @@ impl Decisions {
                 let Some(notice) = device.due_part(notice, now) else {
                     continue;
                 };
-                if was_shown(id, &notice) {
-                    device.change(&notice, |_| Some(KeyState::Known));
-                    continue;
-                }
                 device.change(&notice, |state| match state {
                     KeyState::Held { since } => Some(KeyState::HandedOut { since, at: now }),
                     KeyState::Known | KeyState::HandedOut { .. } => None,
@@ -144,15 +143,20 @@ impl Decisions {
 
 impl Device {
     fn new(subscription: &Subscription, waiting: &Waiting) -> Self {
-        let mut keys = HashMap::new();
-        for notice in &waiting.notices {
-            for key in &notice.keys {
-                keys.insert(key.clone(), Key::new(notice, KeyState::Known));
-            }
-        }
-        Self {
+        let mut device = Self {
             subscribed_at: subscription.created_at,
-            keys,
+            keys: HashMap::new(),
+        };
+        device.know(&waiting.notices);
+        device
+    }
+
+    fn know(&mut self, notices: &[Notice]) {
+        for notice in notices {
+            for key in &notice.keys {
+                self.keys
+                    .insert(key.clone(), Key::new(notice, KeyState::Known));
+            }
         }
     }
 
@@ -296,22 +300,94 @@ mod tests {
         due.iter().map(|due| &due.device).collect()
     }
 
+    /// The decisions for `devices` when the items of `ids` began at `start`.
+    fn begun(devices: &[Subscription], ids: &[&str], start: Instant) -> Decisions {
+        let mut decisions = Decisions::default();
+        decisions.observe(devices, Waiting::default(), start);
+        decisions.observe(devices, items(ids), start);
+        decisions
+    }
+
     #[test]
-    fn a_device_that_was_shown_a_notice_is_not_sent_it_then_or_later() {
+    fn a_device_shown_a_notice_is_not_sent_it_then_or_later() {
         let devices = devices(2);
         let start = Instant::now();
-        let mut decisions = Decisions::default();
+        let mut decisions = begun(&devices, &["a"], start);
+
+        decisions.mark_shown(&devices[0].id, &items(&["a"]).notices);
+
+        let due = decisions.take_due(true, start + HOLD);
+        assert_eq!(receivers(&due), [&devices[1].id]);
+        decisions.observe(&devices, items(&["a"]), start + HOLD);
+        assert_eq!(decisions.take_due(true, start + HOLD * 3), []);
+    }
+
+    #[test]
+    fn of_a_notice_shown_in_part_only_the_rest_is_sent() {
+        let devices = devices(1);
+        let start = Instant::now();
+        let mut decisions = begun(&devices, &["a", "b"], start);
+
+        decisions.mark_shown(&devices[0].id, &items(&["a"]).notices);
+
+        let due = decisions.take_due(true, start + HOLD);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].notice.keys, ["work/b"]);
+    }
+
+    #[test]
+    fn a_notice_shown_between_two_tries_is_not_tried_again() {
+        let devices = devices(1);
+        let start = Instant::now();
+        let mut decisions = begun(&devices, &["a"], start);
+        let due = decisions.take_due(true, start + HOLD);
+        assert_eq!(due.len(), 1);
+        assert!(decisions.still_waiting(&due[0]).is_some());
+
+        decisions.mark_shown(&devices[0].id, &items(&["a"]).notices);
+
+        assert_eq!(decisions.still_waiting(&due[0]), None);
+        decisions.take_back(&due[0]);
+        assert_eq!(decisions.take_due(true, start + HOLD * 3), []);
+    }
+
+    #[test]
+    fn a_notice_shown_before_it_was_observed_is_not_sent() {
+        let devices = devices(1);
+        let start = Instant::now();
+        let mut decisions = begun(&devices, &[], start);
+
+        decisions.mark_shown(&devices[0].id, &items(&["a"]).notices);
+        decisions.observe(&devices, items(&["a"]), start);
+
+        assert_eq!(decisions.take_due(true, start + HOLD), []);
+    }
+
+    #[test]
+    fn a_shown_notice_that_ended_is_sent_when_it_begins_again() {
+        let devices = devices(1);
+        let start = Instant::now();
+        let mut decisions = begun(&devices, &["a"], start);
+        decisions.mark_shown(&devices[0].id, &items(&["a"]).notices);
+
         decisions.observe(&devices, Waiting::default(), start);
         decisions.observe(&devices, items(&["a"]), start);
 
-        let shown = &devices[0].id;
-        let due = decisions.take_due(true, start + HOLD, |device, notice| {
-            device == shown && notice.entries[0].id == "a"
-        });
+        let due = decisions.take_due(true, start + HOLD);
+        assert_eq!(receivers(&due), [&devices[0].id]);
+    }
 
-        assert_eq!(receivers(&due), [&devices[1].id]);
-        let later = decisions.take_due(true, start + HOLD * 2, |_, _| false);
-        assert_eq!(later, []);
+    #[test]
+    fn a_notice_shown_on_an_unknown_device_is_still_sent_to_the_known_ones() {
+        let known = devices(1);
+        let unknown = devices(1);
+        let start = Instant::now();
+        let mut decisions = begun(&known, &["a"], start);
+
+        decisions.mark_shown(&unknown[0].id, &items(&["a"]).notices);
+
+        let due = decisions.take_due(true, start + HOLD);
+        assert_eq!(receivers(&due), [&known[0].id]);
     }
 
     #[test]
@@ -328,7 +404,7 @@ mod tests {
         decisions.observe(&devices, unreadable, start);
         decisions.observe(&devices, items(&["a"]), start);
 
-        assert_eq!(decisions.take_due(true, start + HOLD, |_, _| false), []);
+        assert_eq!(decisions.take_due(true, start + HOLD), []);
     }
 
     #[test]
@@ -343,7 +419,7 @@ mod tests {
         devices[0].switches.needs_you = true;
         decisions.observe(&devices, items(&["a", "b"]), start);
 
-        let due = decisions.take_due(true, start + HOLD, |_, _| false);
+        let due = decisions.take_due(true, start + HOLD);
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].notice.keys, ["work/b"]);
     }

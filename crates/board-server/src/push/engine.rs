@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use board_core::config::{Config, PushNotifications, PushOff};
 use board_core::listen::ListenAddresses;
-use board_core::notices::notices;
+use board_core::notices::{Notice, notices};
 use board_core::private_directory::PrivateDirectory;
 use board_desktop::presence::compositor::{CompositorIdle, SocketSearch};
 use board_desktop::presence::{Presence, PresenceMonitor, PresenceReading};
@@ -224,6 +224,14 @@ impl PushEngine {
         self.contacts().get(device)?.last_send
     }
 
+    /// Takes in that the page of `device` showed `shown`, so that they are not sent to it.
+    ///
+    /// The caller must not hold the board lock: the engine takes that lock while it holds
+    /// `decisions`, so the two would wait for each other for ever.
+    pub async fn mark_shown(&self, device: &SubscriptionId, shown: &[Notice]) {
+        self.decisions.lock().await.mark_shown(device, shown);
+    }
+
     /// Whether the board may be opened, and so pushed for, at `origin`.
     pub fn accepts_origin(&self, origin: &str) -> bool {
         self.listen
@@ -318,9 +326,7 @@ impl PushEngine {
         if !self.look(&mut decisions, state).await {
             return Vec::new();
         }
-        // No page tells yet which notices it showed.
-        let was_shown = |_: &SubscriptionId, _: &_| false;
-        decisions.take_due(self.is_user_away(), Instant::now(), was_shown)
+        decisions.take_due(self.is_user_away(), Instant::now())
     }
 
     /// Takes in what waits on the boards now. Without a device they are not read.

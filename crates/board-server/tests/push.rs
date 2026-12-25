@@ -5,6 +5,7 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::fs::{self, File};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -536,6 +537,80 @@ async fn this_machine_is_told_whether_the_user_is_at_it() {
     }
     harness.app.shutdown().cancel();
     background.await.expect("the background tasks ended");
+}
+
+/// Makes the session `work` live for as long as the file returned is kept.
+fn hold_lifeline(harness: &Harness) -> File {
+    let lifelines = harness.path("lifelines");
+    fs::create_dir_all(&lifelines).expect("lifelines directory");
+    let lifeline = File::create(lifelines.join("work")).expect("lifeline");
+    lifeline.try_lock().expect("nothing else locks it");
+    lifeline
+}
+
+/// Makes `items` what the session `work` has on the board.
+fn write_items(harness: &Harness, items: &Value) {
+    let board = json!({
+        "version": 1,
+        "seq": 1,
+        "session": {},
+        "items": items,
+        "deliveries": {},
+    });
+    harness.write_board("work", &board);
+}
+
+fn a_decision() -> Value {
+    json!({"a": {"kind": "decision", "title": "Decide a", "status": "open"}})
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_whose_visible_page_was_given_a_notice_is_not_sent_it() {
+    let stand_in = PushStandIn::new();
+    stand_in.presence.set(Presence::Away);
+    let harness = board(&stand_in);
+    let visible = subscribe(&harness, 1).await;
+    subscribe(&harness, 2).await;
+    let _lifeline = hold_lifeline(&harness);
+    write_items(&harness, &json!({}));
+    let background = harness.app.spawn_background().expect("background tasks");
+    // Lets the engine see the devices before the item begins.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    write_items(&harness, &a_decision());
+    let path = format!("/api/board?visibleTo={visible}");
+    let reply = harness.get(&path).await;
+    assert_eq!(reply.json()["sessions"][0]["needsYou"], 1);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+
+    assert_eq!(stand_in.sent_to(), [endpoint(2)]);
+    harness.app.shutdown().cancel();
+    background.await.expect("the background tasks ended");
+}
+
+#[tokio::test]
+async fn the_board_is_answered_the_same_whatever_device_it_is_visible_to() {
+    let on = board(&PushStandIn::new());
+    let held = subscribe(&on, 1).await;
+    let off = Harness::with_config(listen);
+    let unknown = URL_SAFE_NO_PAD.encode([7; 16]);
+
+    for harness in [&on, &off] {
+        let _lifeline = hold_lifeline(harness);
+        write_items(harness, &a_decision());
+        let plain = harness.get("/api/board").await;
+        assert_eq!(plain.status, StatusCode::OK);
+        assert_eq!(plain.json()["sessions"][0]["needsYou"], 1);
+
+        for id in [held.as_str(), unknown.as_str(), "no%20id", ""] {
+            let reply = harness.get(&format!("/api/board?visibleTo={id}")).await;
+            assert_eq!(
+                (reply.status, reply.text()),
+                (plain.status, plain.text()),
+                "{id:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

@@ -225,7 +225,7 @@ impl Route {
                 tokio::task::spawn_blocking(move || handlers::directories::get(&app, &input))
                     .await?
             }
-            Self::Board => handlers::board::get(app).await,
+            Self::Board => handlers::board::get(app, &input).await,
             Self::Cleanup => handlers::cleanup::post(app, input, caller).await,
             Self::RequestDeploy => handlers::deploy::request(app, input).await,
             Self::Push(route) => route.serve(app, input, headers, caller).await,
