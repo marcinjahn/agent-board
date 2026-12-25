@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
 mod common;
 
 use axum::body::Body;
@@ -18,7 +20,7 @@ fn logged_lines_with(text: &str) -> Vec<String> {
 async fn health_under(board: &Harness, host: &str) -> common::Reply {
     let request = Harness::request_to(host, Method::GET, "/health")
         .body(Body::empty())
-        .unwrap();
+        .expect("request");
     board.send(request).await
 }
 

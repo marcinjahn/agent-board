@@ -347,8 +347,7 @@ impl ListenAddresses {
 
     /// Whether `name` is a configured host name that is neither an IP address nor `localhost`.
     fn is_configured_name(&self, name: &str) -> bool {
-        !name.eq_ignore_ascii_case("localhost")
-            && name.parse::<IpAddr>().is_err()
+        is_proxy_name(name)
             && self
                 .host_names
                 .iter()
@@ -362,6 +361,12 @@ impl ListenAddresses {
     fn binds_all_ipv6(&self) -> bool {
         self.addresses.contains(&IpAddr::V6(Ipv6Addr::UNSPECIFIED))
     }
+}
+
+/// Whether a proxy can serve the board under `name`: it is neither an IP address nor `localhost`.
+#[must_use]
+pub fn is_proxy_name(name: &str) -> bool {
+    !name.eq_ignore_ascii_case("localhost") && name.parse::<IpAddr>().is_err()
 }
 
 /// The authority of `origin`, if the origin is `scheme` followed by an ASCII authority and nothing

@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use board_core::board::Fields;
 use board_core::config::{HOST_NAMES_VARIABLE, is_host_name};
 use board_core::json::to_compact_text;
+use board_core::listen::is_proxy_name;
 use serde_json::{Value, json};
 
 use crate::assets;
@@ -349,18 +350,15 @@ pub(crate) fn check_host(headers: &HeaderMap, app: &AppState) -> Result<(), Erro
     ))
 }
 
-/// The name in a refused `Host` value, if listing it as a host name would have the value accepted.
+/// The name in a refused `Host` value, if it is one to list as a host name.
 fn admissible_name(host: &[u8], port: u16) -> Option<&str> {
     let host = std::str::from_utf8(host).ok()?;
     let name = match host.rsplit_once(':') {
         Some((name, host_port)) => (host_port == port.to_string()).then_some(name)?,
         None => host,
     };
-    // Loopback and addresses are not admitted by listing them as host names.
-    (is_host_name(name)
-        && name.parse::<IpAddr>().is_err()
-        && !name.eq_ignore_ascii_case("localhost"))
-    .then_some(name)
+    // An address belongs with the listen addresses, and `localhost` is accepted as it is.
+    (is_host_name(name) && is_proxy_name(name)).then_some(name)
 }
 
 #[cfg(test)]
