@@ -445,7 +445,7 @@ async fn the_web_app_manifest_is_served_with_icons_that_are_served_as_it_names_t
     let members = manifest.json();
     assert_eq!(members["display"], "standalone");
     let icons = members["icons"].as_array().expect("a list of icons");
-    assert!(!icons.is_empty());
+    assert_ne!(icons.as_slice(), &[] as &[serde_json::Value]);
     for icon in icons {
         let source = icon["src"].as_str().expect("an icon's address");
         let reply = board.get(&format!("/{source}")).await;
@@ -518,76 +518,33 @@ async fn other_methods_are_unsupported_whatever_else_is_wrong_with_the_request()
 async fn every_reply_says_not_to_cache_it() {
     let board = Harness::new();
     board.write_board("s", &json!({"version": 1, "session": {}, "items": {}}));
-    let requests = vec![
+    let fetched = [
+        "/health",
+        "/",
+        "/board.js",
+        "/terminal-queue.js",
+        "/terminal-size.js",
+        "/page-layout.js",
+        "/session-follow.js",
+        "/session-starting.js",
+        "/storage-carry-over.js",
+        "/item-rules.js",
+        "/session-state.js",
+        "/mirrored-items.js",
+        "/notification-rules.js",
+        "/push-rules.js",
+        "/service-worker.js",
+        "/list-update.js",
+        "/image-attach.js",
+        "/initiative-section.js",
+    ]
+    .map(|path| {
         board
-            .request(Method::GET, "/health")
+            .request(Method::GET, path)
             .body(Body::empty())
-            .unwrap(),
-        board.request(Method::GET, "/").body(Body::empty()).unwrap(),
-        board
-            .request(Method::GET, "/board.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/terminal-queue.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/terminal-size.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/page-layout.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/session-follow.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/session-starting.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/storage-carry-over.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/item-rules.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/session-state.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/mirrored-items.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/notification-rules.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/push-rules.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/service-worker.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/list-update.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/image-attach.js")
-            .body(Body::empty())
-            .unwrap(),
-        board
-            .request(Method::GET, "/initiative-section.js")
-            .body(Body::empty())
-            .unwrap(),
+            .unwrap()
+    });
+    let others = [
         board
             .request(Method::GET, "/api/board")
             .body(Body::empty())
@@ -612,7 +569,7 @@ async fn every_reply_says_not_to_cache_it() {
             .body(Body::empty())
             .unwrap(),
     ];
-    for request in requests {
+    for request in fetched.into_iter().chain(others) {
         let description = format!("{} {}", request.method(), request.uri());
         let reply = board.send(request).await;
         assert_eq!(
