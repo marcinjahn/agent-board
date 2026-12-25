@@ -144,7 +144,7 @@ mod tests {
 
     use super::*;
 
-    const LAUNCHER: &str = "/opt/board/bin/session-board";
+    const LAUNCHER: &str = "/opt/board/bin/agent-board";
 
     fn settings() -> StartSettings {
         StartSettings::defaults(Some(Path::new("/home/user")))
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn the_launcher_path_and_directory_are_passed_unchanged() {
         let words = launcher_words(
-            Path::new("/opt/my board/bin/session-board"),
+            Path::new("/opt/my board/bin/agent-board"),
             &name(),
             "/tmp/it's a \"dir\"",
             StartLocation::Host,
@@ -320,7 +320,7 @@ mod tests {
             &settings(),
         );
 
-        assert_eq!(words[0], "/opt/my board/bin/session-board");
+        assert_eq!(words[0], "/opt/my board/bin/agent-board");
         assert_eq!(words[6], "/tmp/it's a \"dir\"");
     }
 

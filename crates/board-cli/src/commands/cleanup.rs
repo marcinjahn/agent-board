@@ -105,7 +105,7 @@ fn clean_up(cleaner: &mut dyn Cleaner, arguments: Arguments) -> Result<ExitCode,
     }
     for failed in &report.failed {
         say(&format!(
-            "session-board: cleanup: cannot remove {}: {}",
+            "agent-board: cleanup: cannot remove {}: {}",
             output::printable(&failed.id),
             output::printable(&failed.error)
         ));

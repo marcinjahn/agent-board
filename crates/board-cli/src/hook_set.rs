@@ -44,7 +44,7 @@ pub struct HookCommand {
 
 impl HookCommand {
     #[must_use]
-    pub fn new(session_board: &Path, session: &SessionName, place: HookPlace<'_>) -> Self {
+    pub fn new(agent_board: &Path, session: &SessionName, place: HookPlace<'_>) -> Self {
         let environment = match place {
             HookPlace::Host => String::new(),
             HookPlace::Cage { endpoint, sockets } => {
@@ -59,7 +59,7 @@ impl HookCommand {
             }
         };
         Self {
-            launcher: format!("{environment}{}", quote_path(session_board)),
+            launcher: format!("{environment}{}", quote_path(agent_board)),
             session: shell_quote(session.as_str()),
         }
     }
@@ -295,7 +295,7 @@ mod tests {
 
     use super::*;
 
-    const SESSION_BOARD: &str = "/opt/board/bin/session-board";
+    const AGENT_BOARD: &str = "/opt/board/bin/agent-board";
 
     fn session() -> SessionName {
         "work-1".parse().unwrap()
@@ -303,22 +303,22 @@ mod tests {
 
     fn endpoint() -> Endpoint {
         Endpoint {
-            state_dir: "/home/user/.claude/session-board".into(),
+            state_dir: "/home/user/.claude/agent-board".into(),
             port: 7500,
         }
     }
 
     fn sockets() -> SocketDirectory {
-        SocketDirectory::new("/run/user/1000/session-board".into())
+        SocketDirectory::new("/run/user/1000/agent-board".into())
     }
 
     fn host_command() -> HookCommand {
-        HookCommand::new(Path::new(SESSION_BOARD), &session(), HookPlace::Host)
+        HookCommand::new(Path::new(AGENT_BOARD), &session(), HookPlace::Host)
     }
 
     fn cage_command() -> HookCommand {
         HookCommand::new(
-            Path::new(SESSION_BOARD),
+            Path::new(AGENT_BOARD),
             &session(),
             HookPlace::Cage {
                 endpoint: &endpoint(),
@@ -492,13 +492,13 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
         let checkout = scratch.path().join("it's a checkout");
         std::fs::create_dir(&checkout).unwrap();
-        let launcher = checkout.join("session-board");
+        let launcher = checkout.join("agent-board");
         std::os::unix::fs::symlink("/bin/sh", &launcher).unwrap();
         // The stand-in is `sh`, so it reads the script named after its first argument.
         for command in ["event", "start-note"] {
             std::fs::write(
                 scratch.path().join(command),
-                "printf '%s|%s|%s|%s' \"$#\" \"$1\" \"$2\" \"$SESSION_BOARD_STATE\" > ran\n",
+                "printf '%s|%s|%s|%s' \"$#\" \"$1\" \"$2\" \"$AGENT_BOARD_STATE\" > ran\n",
             )
             .unwrap();
         }

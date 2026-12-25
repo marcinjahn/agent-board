@@ -33,14 +33,15 @@ use settings::Hook;
 /// link, beside `deploy-watch`'s own directory.
 const DEPLOY_WATCH_FIXTURE_IMPORT: &str =
     r#"HERE.parent.parent / "board" / "tests" / "support.py""#;
-const INSTALLED_BINARY: &str = "session-board";
+const INSTALLED_BINARY: &str = "agent-board";
 const INSTALLED_BINARY_DIR: &str = ".bin";
 
 /// What to tell the user once `install` has succeeded: an earlier version needs what this one
 /// takes out, and only its own `install` puts that back.
 pub const GOING_BACK: &str = "To go back to an earlier version: end every session, put this \
      checkout back to the earlier commit first, build it with scripts/build, and run that build's \
-     `.bin/session-board install`, which puts the hooks and the skill link back.";
+     `.bin/agent-board install` (`.bin/session-board install` if it predates the name \
+     agent-board), which puts the hooks and the skill link back.";
 
 /// The locations `install` works on.
 #[derive(Debug, Clone)]
@@ -70,7 +71,7 @@ impl InstallContext {
     /// # Errors
     ///
     /// Fails inside a cage, when `home` or `socket_dir` is unknown, or when `exe` is not
-    /// `<checkout>/.bin/session-board` of a built checkout.
+    /// `<checkout>/.bin/agent-board` of a built checkout.
     pub fn for_binary(
         exe: &Path,
         home: Option<PathBuf>,
@@ -165,7 +166,7 @@ fn refuse_in_cage(in_cage: bool) -> Result<(), InstallError> {
 }
 
 /// The checkout that `exe` is the installed binary of, `exe` being
-/// `<checkout>/.bin/session-board`.
+/// `<checkout>/.bin/agent-board`.
 fn locate_checkout(exe: &Path) -> Result<PathBuf, InstallError> {
     let exe = fs::canonicalize(exe).map_err(InstallError::io("resolve", exe))?;
     let checkout = Checkout::of_binary(&exe);
@@ -176,7 +177,7 @@ fn locate_checkout(exe: &Path) -> Result<PathBuf, InstallError> {
             .is_some_and(|name| name == INSTALLED_BINARY_DIR)
         && checkout.root().join("Cargo.toml").is_file()
         && checkout.root().join("crates/board-cli").is_dir()
-        && checkout.session_board().is_file();
+        && checkout.agent_board().is_file();
     if is_checkout {
         Ok(checkout.root().to_path_buf())
     } else {
@@ -402,7 +403,7 @@ pub enum InstallError {
 
     #[error(
         "install must be run as the installed binary of a board checkout \
-         (<checkout>/.bin/session-board); run scripts/build first"
+         (<checkout>/.bin/agent-board); run scripts/build first"
     )]
     NotInstalledBinary,
 
@@ -549,11 +550,11 @@ mod tests {
         assert_eq!(context.config_home, PathBuf::from("/xdg/config"));
         assert_eq!(
             context.unit_path(),
-            PathBuf::from("/xdg/config/systemd/user/session-board.service")
+            PathBuf::from("/xdg/config/systemd/user/agent-board.service")
         );
         assert_eq!(
             context.env_file_path(),
-            PathBuf::from("/xdg/config/session-board/session-board.env")
+            PathBuf::from("/xdg/config/agent-board/agent-board.env")
         );
 
         for unusable in [None, Some(""), Some("relative/config")] {
@@ -565,7 +566,7 @@ mod tests {
     #[test]
     fn a_binary_that_is_not_an_installed_one_is_refused() {
         let fixture = Fixture::bare(unused_port());
-        let elsewhere = fixture.ctx.repo_root.join("bin/session-board");
+        let elsewhere = fixture.ctx.repo_root.join("bin/agent-board");
         let incomplete = fixture.ctx.repo_root.join("bin/other");
         fs::copy(&elsewhere, &incomplete).unwrap();
         let home = Some(fixture.ctx.home.clone());
@@ -596,7 +597,7 @@ mod tests {
             assert_eq!(
                 error.to_string(),
                 "install must be run as the installed binary of a board checkout \
-                 (<checkout>/.bin/session-board); run scripts/build first"
+                 (<checkout>/.bin/agent-board); run scripts/build first"
             );
         }
     }
@@ -637,8 +638,8 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "sessions are still running, so nothing was changed:\n  api: not answering\n\
-             End each with `session-board kill <name>`; one that does not answer with \
-             `session-board kill --force <name>`."
+             End each with `agent-board kill <name>`; one that does not answer with \
+             `agent-board kill --force <name>`."
         );
         assert_eq!(contents_below(fixture.root()), before);
         assert_eq!(fixture.systemctl_calls(), Vec::<String>::new());

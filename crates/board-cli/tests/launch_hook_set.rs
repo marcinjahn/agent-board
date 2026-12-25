@@ -239,7 +239,7 @@ fn a_cage_without_a_separator_gets_one_before_the_hook_set() {
 fn every_session_gets_the_one_hook_set_and_takes_deliveries() {
     for location in ["--host", "--cage"] {
         let sandbox = Sandbox::new();
-        sandbox.write_env_file("SESSION_BOARD_PORT=1\n");
+        sandbox.write_env_file("AGENT_BOARD_PORT=1\n");
 
         let started = launch(&sandbox, &[location], unchanged);
 
@@ -287,7 +287,7 @@ fn further_commands_get_their_entries() {
     for location in ["--host", "--cage"] {
         let sandbox = Sandbox::new();
         sandbox.write_env_file(
-            "SESSION_BOARD_PR_COMMANDS=Bash(create-pr *), Bash(*/open pr *),Bash(create-pr *)\n",
+            "AGENT_BOARD_PR_COMMANDS=Bash(create-pr *), Bash(*/open pr *),Bash(create-pr *)\n",
         );
 
         let started = launch(&sandbox, &[location, "--name", "api"], unchanged);
@@ -309,7 +309,7 @@ fn further_commands_get_their_entries() {
 fn further_commands_of_another_form_are_left_out_behind_one_line() {
     for location in ["--host", "--cage"] {
         let sandbox = Sandbox::new();
-        sandbox.write_env_file("SESSION_BOARD_PR_COMMANDS=Bash(create-pr *),hidden\n");
+        sandbox.write_env_file("AGENT_BOARD_PR_COMMANDS=Bash(create-pr *),hidden\n");
 
         let started = launch(&sandbox, &[location, "--name", "api"], unchanged);
 
@@ -318,7 +318,7 @@ fn further_commands_of_another_form_are_left_out_behind_one_line() {
         assert!(hook_command(&settings).contains("event 'api' "));
         assert_eq!(bash_entries(&settings, "PostToolUse").len(), 1);
         let reason = started.reason_after(NO_PR_COMMANDS);
-        assert!(reason.starts_with("SESSION_BOARD_PR_COMMANDS "), "{reason}");
+        assert!(reason.starts_with("AGENT_BOARD_PR_COMMANDS "), "{reason}");
         assert!(reason.contains("Bash(<command> *)"), "{reason}");
         assert!(!reason.contains("hidden"), "{reason}");
     }
@@ -429,7 +429,7 @@ fn assert_launch_fails(
     terminal.wait_for(b"\n");
     assert_eq!(
         String::from_utf8_lossy(&terminal.output()),
-        format!("session-board: launch: {message}\r\n"),
+        format!("agent-board: launch: {message}\r\n"),
         "{words:?}"
     );
     assert_eq!(status.code(), Some(1), "{words:?}");
@@ -461,7 +461,7 @@ fn settings_that_cannot_take_the_hook_set_fail_the_launch() {
         ] {
             let sandbox = Sandbox::new();
             // The launch says only why it failed, not also what else it would have left out.
-            sandbox.write_env_file("SESSION_BOARD_PR_COMMANDS=unusable\n");
+            sandbox.write_env_file("AGENT_BOARD_PR_COMMANDS=unusable\n");
             let words = [
                 &[location, "--"],
                 own,
@@ -477,15 +477,15 @@ fn settings_that_cannot_take_the_hook_set_fail_the_launch() {
 #[test]
 fn a_cage_whose_hooks_cannot_be_told_where_the_board_is_fails_the_launch() {
     const CANNOT: &str = "a cage's hooks cannot be told where the board is";
-    const CORRECT: &str = "correct SESSION_BOARD_PORT, SESSION_BOARD_STATE or HOME";
+    const CORRECT: &str = "correct AGENT_BOARD_PORT, AGENT_BOARD_STATE or HOME";
     let sandbox = Sandbox::new();
 
     assert_launch_fails(
         &sandbox,
         &["--cage"],
-        &format!("{CANNOT}: SESSION_BOARD_PORT must be a port number, got \"x\"; {CORRECT}"),
+        &format!("{CANNOT}: AGENT_BOARD_PORT must be a port number, got \"x\"; {CORRECT}"),
         |command| {
-            command.env("SESSION_BOARD_PORT", "x");
+            command.env("AGENT_BOARD_PORT", "x");
         },
     );
     assert_launch_fails(
@@ -496,7 +496,7 @@ fn a_cage_whose_hooks_cannot_be_told_where_the_board_is_fails_the_launch() {
              cannot be placed; {CORRECT}"
         ),
         |command| {
-            command.env_remove("HOME").env_remove("SESSION_BOARD_STATE");
+            command.env_remove("HOME").env_remove("AGENT_BOARD_STATE");
         },
     );
 }
@@ -515,7 +515,7 @@ fn a_launcher_whose_executable_is_gone_fails_the_launch() {
             &sandbox,
             &[location],
             &format!(
-                "the session-board executable {}.run (deleted) is gone; build it again with \
+                "the agent-board executable {}.run (deleted) is gone; build it again with \
                  scripts/build",
                 checkout.binary().display()
             ),
@@ -533,18 +533,18 @@ struct BoardCheckout {
 impl BoardCheckout {
     fn new() -> Self {
         let checkout = Self { dir: report_dir() };
-        let shim = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/session-board");
+        let shim = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/agent-board");
         fs::create_dir(checkout.dir.path().join("bin")).expect("the bin directory");
         fs::create_dir(checkout.dir.path().join(".bin")).expect("the .bin directory");
-        fs::copy(shim, checkout.dir.path().join("bin/session-board")).expect("a copy of the shim");
+        fs::copy(shim, checkout.dir.path().join("bin/agent-board")).expect("a copy of the shim");
         // Not a symbolic link: the binary looks for its checkout where the link leads.
-        fs::hard_link(env!("CARGO_BIN_EXE_session-board"), checkout.binary())
+        fs::hard_link(env!("CARGO_BIN_EXE_agent-board"), checkout.binary())
             .expect("a link to the binary");
         checkout
     }
 
     fn binary(&self) -> PathBuf {
-        self.dir.path().join(".bin/session-board")
+        self.dir.path().join(".bin/agent-board")
     }
 
     fn remove_binary(&self) {
@@ -556,8 +556,8 @@ impl BoardCheckout {
     fn add_binary_that_refuses(&self, called: &Path) {
         let refusing = format!(
             "#!/bin/sh\n\
-             printf '%s\\n' \"$*\" \"$SESSION_BOARD_PORT\" \"$SESSION_BOARD_STATE\" \
-             \"$SESSION_BOARD_RUNTIME_DIR\" >>'{}'\n\
+             printf '%s\\n' \"$*\" \"$AGENT_BOARD_PORT\" \"$AGENT_BOARD_STATE\" \
+             \"$AGENT_BOARD_RUNTIME_DIR\" >>'{}'\n\
              printf 'to stdout\\n'\n\
              printf 'unrecognized subcommand\\n' >&2\n\
              exit 2\n",
@@ -615,9 +615,9 @@ fn a_hook_ends_quietly_and_successfully_without_its_binary_and_with_one_that_doe
         };
         let board = match location {
             "--cage" => [
-                variable("SESSION_BOARD_PORT"),
-                variable("SESSION_BOARD_STATE"),
-                variable("SESSION_BOARD_RUNTIME_DIR"),
+                variable("AGENT_BOARD_PORT"),
+                variable("AGENT_BOARD_STATE"),
+                variable("AGENT_BOARD_RUNTIME_DIR"),
             ],
             _ => [String::new(), String::new(), String::new()],
         };

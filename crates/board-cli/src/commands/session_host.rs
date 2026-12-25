@@ -102,10 +102,10 @@ enum LaunchFailure {
         directory: PathBuf,
         source: io::Error,
     },
-    #[error("cannot find the session-board executable: {0}; build it again with scripts/build")]
+    #[error("cannot find the agent-board executable: {0}; build it again with scripts/build")]
     Executable(io::Error),
     #[error(
-        "the session-board executable {} is gone; build it again with scripts/build",
+        "the agent-board executable {} is gone; build it again with scripts/build",
         path.display()
     )]
     ExecutableGone { path: PathBuf },
@@ -153,8 +153,8 @@ fn host_session(
         None => SessionNaming::from_directory(&directory),
     };
 
-    let session_board = Checkout::of_binary(&trampoline).session_board();
-    let prepare = program::prepare(location, args, &directory, socket_dir, session_board)?;
+    let agent_board = Checkout::of_binary(&trampoline).agent_board();
+    let prepare = program::prepare(location, args, &directory, socket_dir, agent_board)?;
 
     Ok(host::launch(LaunchOptions {
         naming,
@@ -313,7 +313,7 @@ impl fmt::Display for NotEnded {
         write!(formatter, "{error}")?;
         match error {
             ForceError::Ending(ending) if ending.needs_force() => {
-                write!(formatter, "; 'session-board kill --force {name}' ends it")
+                write!(formatter, "; 'agent-board kill --force {name}' ends it")
             }
             _ => Ok(()),
         }
@@ -453,7 +453,7 @@ fn killed(name: &SessionName, how: EndedByForce, grace: Duration) -> String {
 
 /// What `kill` says on standard error of a session that did not end, or a name that is no session.
 fn kill_failure(reason: &str) -> String {
-    format!("session-board: kill: {reason}")
+    format!("agent-board: kill: {reason}")
 }
 
 /// The listing: a header and a line per session with its columns padded to the widest entry, or
@@ -614,7 +614,7 @@ mod tests {
 NAME   WHERE  SIZE    VIEWERS               DIRECTORY
 api    cage   113x53  1 desktop             /home/user/code/api
 docs   host   98x53   2 desktop, 1 browser  /home/user/code/docs
-old    -      -       -                     cannot be reached: started by a session-board that speaks protocol version 0; this one speaks 1
+old    -      -       -                     cannot be reached: started by an agent-board that speaks protocol version 0; this one speaks 1
 stuck  -      -       -                     not answering
 odd    -      -       -                     cannot be read: it closed without describing the session";
         assert_eq!(listing(&listed), expected);
@@ -631,7 +631,7 @@ odd    -      -       -                     cannot be read: it closed without de
 
         assert_eq!(
             row[4],
-            "cannot be reached: started by a session-board that speaks protocol versions 2, 3; \
+            "cannot be reached: started by an agent-board that speaks protocol versions 2, 3; \
              this one speaks 1"
         );
     }
@@ -730,7 +730,7 @@ odd    -      -       -                     cannot be read: it closed without de
         assert_eq!(
             said(EndError::StillThere { name: work.clone() }.into()),
             "session work has not ended: its control socket is still there; \
-             'session-board kill --force work' ends it"
+             'agent-board kill --force work' ends it"
         );
         assert_eq!(
             said(EndError::UnknownName { name: work.clone() }.into()),
@@ -750,7 +750,7 @@ odd    -      -       -                     cannot be read: it closed without de
     fn a_failure_of_kill_is_said_with_the_program_and_the_command() {
         assert_eq!(
             kill_failure("there is no session named api"),
-            "session-board: kill: there is no session named api"
+            "agent-board: kill: there is no session named api"
         );
     }
 

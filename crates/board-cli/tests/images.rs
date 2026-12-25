@@ -156,7 +156,7 @@ fn a_cage_session_is_refused_an_image_when_the_cage_cannot_read_the_state_direct
 fn a_cage_session_takes_an_image_when_the_state_directory_is_under_a_work_root() {
     // Every board of the tests keeps its state below this directory.
     let world =
-        LinkedWorld::with_env(&[("SESSION_BOARD_CAGE_WORK_ROOTS", env!("CARGO_TARGET_TMPDIR"))]);
+        LinkedWorld::with_env(&[("AGENT_BOARD_CAGE_WORK_ROOTS", env!("CARGO_TARGET_TMPDIR"))]);
     let reports = report_dir();
     let session = world.launch_in_cage("let-in", LINE_PROGRAM, &[path_arg(reports.path())]);
     let image = picture("let-in");

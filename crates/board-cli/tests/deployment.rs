@@ -38,7 +38,7 @@ fn refused(sentence: &str) -> Output {
     Output {
         code: Some(1),
         stdout: String::new(),
-        stderr: format!("session-board: {sentence}\n"),
+        stderr: format!("agent-board: {sentence}\n"),
     }
 }
 

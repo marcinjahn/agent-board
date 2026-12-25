@@ -2,7 +2,7 @@
 source: crates/board-cli/tests/help.rs
 expression: "help_of(&[\"--help\"], false)"
 ---
-usage: session-board <command> [arguments]
+usage: agent-board <command> [arguments]
 
 Sessions you can leave and rejoin:
   launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
@@ -13,7 +13,7 @@ Sessions you can leave and rejoin:
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
-See 'session-board <command> --help' for any of these six, and for item,
+See 'agent-board <command> --help' for any of these six, and for item,
 show, done, finished, initiative and deployment below.
 
 The board:

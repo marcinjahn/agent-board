@@ -85,7 +85,7 @@ async fn an_unreadable_board_is_listed_apart_and_logged_once_however_often_it_is
         );
         assert_eq!(unreadable[0]["live"], false);
         assert_eq!(unreadable[1]["id"], "odd");
-        assert_eq!(unreadable[1]["error"], "it holds no session board");
+        assert_eq!(unreadable[1]["error"], "it holds no board of a session");
     }
     assert_eq!(lines_with(&marker), 1);
     assert_eq!(
@@ -123,14 +123,14 @@ async fn a_session_whose_board_cannot_be_read_is_a_500_with_the_reason() {
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         reply.error(),
-        "the board of session odd could not be read: it holds no session board"
+        "the board of session odd could not be read: it holds no board of a session"
     );
     let patch = board
         .patch("/api/sessions/odd/items/i", &json!({"title": "x"}))
         .await;
     assert_eq!(patch.status, StatusCode::INTERNAL_SERVER_ERROR);
     let marker = format!(
-        "cannot read {}: it holds no session board",
+        "cannot read {}: it holds no board of a session",
         board.path("boards/odd.json").display()
     );
     assert_eq!(lines_with(&marker), 1);

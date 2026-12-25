@@ -6,16 +6,16 @@ expression: runs
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: item pick-ttl is no action, so it cannot be marked done
+agent-board: item pick-ttl is no action, so it cannot be marked done
 
 ["done", "--session", "s1", "nope"]
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: no item nope on this board
+agent-board: no item nope on this board
 
 ["done", "--session", "missing", "rotate-key"]
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: session missing has no board; a session gets one when it is started with `session-board launch`
+agent-board: session missing has no board; a session gets one when it is started with `agent-board launch`

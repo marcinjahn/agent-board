@@ -1,4 +1,4 @@
-//! The `session-board` executable.
+//! The `agent-board` executable.
 
 use std::env;
 use std::io::{self, Write};
@@ -112,7 +112,7 @@ fn finish(result: Result<ExitCode, Failure>) -> ExitCode {
 /// panicking.
 fn report(failure: &Failure) -> ExitCode {
     if let Some(message) = failure.message() {
-        let _ = writeln!(io::stderr(), "session-board: {message}");
+        let _ = writeln!(io::stderr(), "agent-board: {message}");
     }
     ExitCode::from(failure.code())
 }

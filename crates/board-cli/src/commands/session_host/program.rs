@@ -28,7 +28,7 @@ pub(super) enum NoHookSet {
 }
 
 /// Prepares the program of `location`, given `args` by the user, for a session in `directory` whose
-/// control socket is in `sockets` and whose hooks call the launcher `session_board`.
+/// control socket is in `sockets` and whose hooks call the launcher `agent_board`.
 ///
 /// # Errors
 ///
@@ -39,7 +39,7 @@ pub(super) fn prepare(
     args: &[OsString],
     directory: &Path,
     sockets: &SocketDirectory,
-    session_board: PathBuf,
+    agent_board: PathBuf,
 ) -> Result<PrepareProgram, NoHookSet> {
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())
@@ -56,7 +56,7 @@ pub(super) fn prepare(
         // Read last, so that a launch that fails says only why.
         pr_commands: further_pr_commands(home.as_deref()),
         arguments,
-        session_board,
+        agent_board,
         cage,
     };
     Ok(Box::new(move |name| hooked.setup(name)))
@@ -81,7 +81,7 @@ fn further_pr_commands(home: Option<&Path>) -> PrCommands {
 struct Hooked {
     pr_commands: PrCommands,
     arguments: UserArguments,
-    session_board: PathBuf,
+    agent_board: PathBuf,
     /// Where the hooks of a cage find the board; `None` on the host.
     cage: Option<(Endpoint, SocketDirectory)>,
 }
@@ -92,7 +92,7 @@ impl Hooked {
             None => HookPlace::Host,
             Some((endpoint, sockets)) => HookPlace::Cage { endpoint, sockets },
         };
-        let command = HookCommand::new(&self.session_board, name, place);
+        let command = HookCommand::new(&self.agent_board, name, place);
         let hooks = HookSet::new(&command, &self.pr_commands);
         ProgramSetup {
             takes_deliveries: hooks.takes_deliveries(),

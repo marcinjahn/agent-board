@@ -9,7 +9,7 @@ use crate::client::Client;
 use crate::commands::Failure;
 use crate::context::Context;
 
-const USAGE: &str = "usage: session-board done <item-id> [note] [--session <SID>]";
+const USAGE: &str = "usage: agent-board done <item-id> [note] [--session <SID>]";
 
 /// Hands action `id` on the board of session `sid` back as done, as the user's tick on the page
 /// does, for an agent that did the task and need not be the session of the board. That session

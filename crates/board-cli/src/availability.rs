@@ -28,8 +28,8 @@ pub enum NoServer {
     ServiceSilent { unit: String, port: u16 },
     #[error(
         "no board server answers on port {port}, and nothing starts one for this endpoint \
-         (SESSION_BOARD_STATE or SESSION_BOARD_PORT is set without SESSION_BOARD_SERVICE); run \
-         `session-board serve` with the same settings"
+         (AGENT_BOARD_STATE or AGENT_BOARD_PORT is set without AGENT_BOARD_SERVICE); run \
+         `agent-board serve` with the same settings"
     )]
     Manual { port: u16 },
 }
@@ -185,7 +185,7 @@ mod tests {
 
         fn context(&self, port: u16, control: ServerControl) -> Context {
             Context {
-                checkout: Checkout::of_binary(Path::new("/nonexistent/.bin/session-board")),
+                checkout: Checkout::of_binary(Path::new("/nonexistent/.bin/agent-board")),
                 endpoint: Endpoint {
                     state_dir: "/nonexistent/state".into(),
                     port,
@@ -222,8 +222,8 @@ mod tests {
             error.to_string(),
             format!(
                 "no board server answers on port {port}, and nothing starts one for this \
-                 endpoint (SESSION_BOARD_STATE or SESSION_BOARD_PORT is set without \
-                 SESSION_BOARD_SERVICE); run `session-board serve` with the same settings"
+                 endpoint (AGENT_BOARD_STATE or AGENT_BOARD_PORT is set without \
+                 AGENT_BOARD_SERVICE); run `agent-board serve` with the same settings"
             )
         );
         assert!(begun.elapsed() < Duration::from_secs(2));

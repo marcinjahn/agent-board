@@ -8,7 +8,7 @@ use crate::client::Client;
 use crate::commands::{Failure, current_session, server_failure};
 use crate::context::Context;
 
-const USAGE: &str = "usage: session-board finished [<one line>] [--session <SID>]
+const USAGE: &str = "usage: agent-board finished [<one line>] [--session <SID>]
 quote the line, so that it is one argument";
 
 /// Tells the board that the work of session `sid` is complete, with the line `note` if one is

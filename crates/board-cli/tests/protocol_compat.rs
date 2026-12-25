@@ -79,8 +79,8 @@ fn client_as(sandbox: &Sandbox, name: &str, role: &str) -> RawClient {
 /// What `attach` and `detach` say of a session host that offers `versions`.
 fn cannot_reach(name: &str, versions: &str) -> String {
     format!(
-        "session {name} was started by a session-board that speaks protocol version(s) \
-         {versions}, and this one speaks [1]; it keeps running, but this session-board cannot \
+        "session {name} was started by an agent-board that speaks protocol version(s) \
+         {versions}, and this one speaks [1]; it keeps running, but this agent-board cannot \
          reach it"
     )
 }
@@ -364,7 +364,7 @@ fn attach_and_detach_cannot_reach_a_session_host_without_a_common_version() {
             .expect("detach runs");
 
         assert_eq!(attach.wait().code(), Some(1), "attach to {name}");
-        let message = format!("session-board: attach: {}\r\n", cannot_reach(name, shown));
+        let message = format!("agent-board: attach: {}\r\n", cannot_reach(name, shown));
         assert_eq!(terminal.wait_for(message.as_bytes()), message.as_bytes());
         assert_same_settings(&before, &terminal.termios());
         assert_refused(&detach, &format!("detach: {}", cannot_reach(name, shown)));
@@ -391,14 +391,14 @@ fn list_labels_a_session_host_without_a_common_version_and_keeps_it() {
         };
         assert!(
             line("older").ends_with(
-                "cannot be reached: started by a session-board that speaks protocol version 0; \
+                "cannot be reached: started by an agent-board that speaks protocol version 0; \
                  this one speaks 1"
             ),
             "{listing}"
         );
         assert!(
             line("newer").ends_with(
-                "cannot be reached: started by a session-board that speaks protocol versions 2, \
+                "cannot be reached: started by an agent-board that speaks protocol versions 2, \
                  3; this one speaks 1"
             ),
             "{listing}"

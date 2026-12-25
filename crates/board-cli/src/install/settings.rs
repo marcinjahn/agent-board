@@ -62,6 +62,8 @@ impl fmt::Display for Hook {
 
 /// Every way a hook command has named the program: through the skill link, and in the checkout,
 /// each `~`-relative where it can be, and absolute.
+/// The program names are the ones those versions wrote, from before the board was renamed: they are
+/// matched to remove the entries and are never used to run anything.
 fn programs(ctx: &InstallContext) -> Vec<String> {
     let in_checkout = ctx.repo_root.join("bin/session-board");
     let mut programs = vec![

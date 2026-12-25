@@ -191,7 +191,7 @@ fn a_script_lists_its_pull_request_only_when_the_setting_names_it(location: Loca
 
     world
         .sandbox
-        .write_env_file("SESSION_BOARD_PR_COMMANDS=Bash(*/create-pr *)\n");
+        .write_env_file("AGENT_BOARD_PR_COMMANDS=Bash(*/create-pr *)\n");
     let session = launch(&world, location);
     session.fire(script_call());
 

@@ -104,7 +104,7 @@ mod start_signal {
 
     #[test]
     fn the_stand_in_desktop_can_start_sessions_and_the_page_gets_what_it_offers() {
-        let starting = Starting::new(&[("SESSION_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
+        let starting = Starting::new(&[("AGENT_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
         starting.desktop.add_output(SECOND_OUTPUT);
 
         assert_eq!(
@@ -282,7 +282,7 @@ mod start_signal {
 
     #[test]
     fn nothing_is_available_when_umbriel_is_forced_and_not_on_the_desktops_path() {
-        let starting = Starting::new(&[("SESSION_BOARD_WINDOW_MANAGER", "umbriel")]);
+        let starting = Starting::new(&[("AGENT_BOARD_WINDOW_MANAGER", "umbriel")]);
         starting.desktop.remove_variable("UMBRIEL_SOCKET");
         assert_unavailable(
             &starting,
@@ -301,7 +301,7 @@ mod start_signal {
 
     #[test]
     fn nothing_is_available_when_the_terminals_program_is_not_on_the_desktops_path() {
-        let starting = Starting::new(&[("SESSION_BOARD_TERMINAL", "wezterm start --")]);
+        let starting = Starting::new(&[("AGENT_BOARD_TERMINAL", "wezterm start --")]);
 
         assert_unavailable(
             &starting,

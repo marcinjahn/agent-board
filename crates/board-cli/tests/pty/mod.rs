@@ -1,9 +1,9 @@
-//! The session host run for real: test-owned pseudo-terminals, the `session-board` binary started
+//! The session host run for real: test-owned pseudo-terminals, the `agent-board` binary started
 //! as the session leader on one of them, stand-in programs for `claude` and `claude-cage`, and a
 //! temporary runtime directory for the control sockets.
 //!
 //! The binary gets a controlling terminal without any `unsafe` in the tests: it is its own
-//! trampoline, started as `session-board pty-trampoline <slave> -- session-board <args>`.
+//! trampoline, started as `agent-board pty-trampoline <slave> -- agent-board <args>`.
 
 #![allow(dead_code, reason = "each test file uses its own part of the support")]
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
@@ -117,7 +117,7 @@ const READ_CHUNK: usize = 4096;
 const LIVE_PORT: u16 = 7433;
 /// The only directories that follow the stand-ins on a test's `PATH`.
 const SYSTEM_PATH: &str = "/usr/bin:/bin";
-/// The programs `bin/session-board` needs.
+/// The programs `bin/agent-board` needs.
 const LAUNCHER_TOOLS: [&str; 2] = ["dirname", "readlink"];
 const TOOL_DIRECTORIES: [&str; 2] = ["/usr/bin", "/bin"];
 /// The default stand-in, which shows that a test started a program it did not replace.
@@ -314,7 +314,7 @@ pub fn report_dir() -> TempDir {
     TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a report directory")
 }
 
-/// Links into `directory` what `bin/session-board` needs, for a `PATH` that holds no system
+/// Links into `directory` what `bin/agent-board` needs, for a `PATH` that holds no system
 /// directory.
 pub fn link_launcher_tools(directory: &Path) {
     for tool in LAUNCHER_TOOLS {
@@ -377,7 +377,7 @@ pub fn assert_refused(output: &std::process::Output, message: &str) {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        format!("session-board: {message}\n")
+        format!("agent-board: {message}\n")
     );
     assert!(output.stdout.is_empty(), "{output:?}");
 }
@@ -439,7 +439,7 @@ impl Sandbox {
     /// 99: `PATH` continues into the system directories, where a real `podman` and `gh` may exist.
     pub fn new() -> Self {
         let sandbox = Self {
-            binary: assert_cmd::cargo::cargo_bin!("session-board").to_owned(),
+            binary: assert_cmd::cargo::cargo_bin!("agent-board").to_owned(),
             stand_ins: temp_dir(),
             home: temp_dir(),
             state: temp_dir(),
@@ -465,7 +465,7 @@ impl Sandbox {
     pub fn env_file(&self) -> PathBuf {
         self.home
             .path()
-            .join(".config/session-board/session-board.env")
+            .join(".config/agent-board/agent-board.env")
     }
 
     /// The state directory of the board in the sandbox.
@@ -478,7 +478,7 @@ impl Sandbox {
         self.home.path()
     }
 
-    /// Runs the `session-board` at `binary` from now on, instead of the one that was built.
+    /// Runs the `agent-board` at `binary` from now on, instead of the one that was built.
     pub fn run_binary(&mut self, binary: PathBuf) {
         self.binary = binary;
     }
@@ -521,11 +521,11 @@ impl Sandbox {
         [
             ("PATH", path),
             ("HOME", self.home.path().into()),
-            ("SESSION_BOARD_STATE", self.state.path().into()),
-            ("SESSION_BOARD_PORT", self.port.to_string().into()),
-            ("SESSION_BOARD_RUNTIME_DIR", self.runtime.path().into()),
+            ("AGENT_BOARD_STATE", self.state.path().into()),
+            ("AGENT_BOARD_PORT", self.port.to_string().into()),
+            ("AGENT_BOARD_RUNTIME_DIR", self.runtime.path().into()),
             (
-                "SESSION_BOARD_PROJECTS_DIR",
+                "AGENT_BOARD_PROJECTS_DIR",
                 self.home.path().join(".claude/projects").into(),
             ),
             ("TERM", "xterm-256color".into()),
@@ -607,9 +607,9 @@ impl Sandbox {
         .expect("the sandbox has a runtime directory")
     }
 
-    /// `<runtime>/session-board`, the directory of the control sockets.
+    /// `<runtime>/agent-board`, the directory of the control sockets.
     pub fn socket_dir(&self) -> PathBuf {
-        self.runtime.path().join("session-board")
+        self.runtime.path().join("agent-board")
     }
 
     pub fn socket_path(&self, name: &str) -> PathBuf {

@@ -353,7 +353,7 @@ mod tests {
     async fn a_guard_that_cannot_be_started_fails_the_start() {
         let terminal = File::open("/dev/null").expect("the null device");
 
-        let error = Guard::start(Path::new("/nonexistent/session-board"), terminal.as_fd())
+        let error = Guard::start(Path::new("/nonexistent/agent-board"), terminal.as_fd())
             .await
             .expect_err("no guard");
 

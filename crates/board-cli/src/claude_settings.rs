@@ -207,7 +207,7 @@ mod tests {
 
     fn hooks() -> HookSet {
         let command = HookCommand::new(
-            Path::new("/opt/board/bin/session-board"),
+            Path::new("/opt/board/bin/agent-board"),
             &"work-1".parse().unwrap(),
             HookPlace::Host,
         );

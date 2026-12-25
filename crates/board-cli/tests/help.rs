@@ -1,4 +1,4 @@
-//! What `session-board` prints for `--help`, and how it reports a mistake in a launcher command.
+//! What `agent-board` prints for `--help`, and how it reports a mistake in a launcher command.
 //! Nothing here starts a session or a server, and the binary gets no terminal.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
@@ -23,17 +23,17 @@ const COMMANDS_WITH_HELP: [&str; 12] = [
 ];
 const VERBS: [&str; 6] = ["hub", "add", "state", "run", "note", "list"];
 
-fn session_board(args: &[&str], in_cage: bool) -> Output {
+fn agent_board(args: &[&str], in_cage: bool) -> Output {
     let home = TempDir::new().expect("a temporary directory");
-    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("session-board"));
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("agent-board"));
     command
         .args(args)
         .env_clear()
         .env("HOME", home.path())
-        .env("SESSION_BOARD_STATE", home.path().join("state"))
-        .env("SESSION_BOARD_PORT", "47001")
-        .env("SESSION_BOARD_RUNTIME_DIR", home.path().join("run"))
-        .env("SESSION_BOARD_PROJECTS_DIR", home.path().join("projects"))
+        .env("AGENT_BOARD_STATE", home.path().join("state"))
+        .env("AGENT_BOARD_PORT", "47001")
+        .env("AGENT_BOARD_RUNTIME_DIR", home.path().join("run"))
+        .env("AGENT_BOARD_PROJECTS_DIR", home.path().join("projects"))
         .stdin(Stdio::null());
     if in_cage {
         command.env("AGENT_CAGE", "1");
@@ -51,7 +51,7 @@ fn stderr(output: &Output) -> String {
 
 /// The help `args` asks for, after checking that it is a success with nothing on standard error.
 fn help_of(args: &[&str], in_cage: bool) -> String {
-    let output = session_board(args, in_cage);
+    let output = agent_board(args, in_cage);
     assert_eq!(output.status.code(), Some(0), "{args:?}");
     assert_eq!(stderr(&output), "", "{args:?}");
     stdout(&output)
@@ -243,52 +243,52 @@ fn a_mistake_in_a_launcher_command_names_the_command_its_usage_and_its_help() {
     for (args, expected) in [
         (
             &["launch", "--host", "--cage"][..],
-            "session-board: launch: the argument '--host' cannot be used with '--cage'\n\
-             Usage: session-board launch [OPTIONS] [--] [ARGS]...\n\
-             see 'session-board launch --help'\n",
+            "agent-board: launch: the argument '--host' cannot be used with '--cage'\n\
+             Usage: agent-board launch [OPTIONS] [--] [ARGS]...\n\
+             see 'agent-board launch --help'\n",
         ),
         (
             &["attach"],
-            "session-board: attach: the following required arguments were not provided: <NAME>\n\
-             Usage: session-board attach <NAME>\n\
-             see 'session-board attach --help'\n",
+            "agent-board: attach: the following required arguments were not provided: <NAME>\n\
+             Usage: agent-board attach <NAME>\n\
+             see 'agent-board attach --help'\n",
         ),
         (
             &["kill"],
-            "session-board: kill: the following required arguments were not provided: <NAME>...\n\
-             Usage: session-board kill [--force] <NAME>...\n       \
-             session-board kill [--force] --all\n\
-             see 'session-board kill --help'\n",
+            "agent-board: kill: the following required arguments were not provided: <NAME>...\n\
+             Usage: agent-board kill [--force] <NAME>...\n       \
+             agent-board kill [--force] --all\n\
+             see 'agent-board kill --help'\n",
         ),
         (
             &["kill", "--all", "api"],
-            "session-board: kill: the argument '--all' cannot be used with '[NAME]...'\n\
-             Usage: session-board kill [--force] <NAME>...\n       \
-             session-board kill [--force] --all\n\
-             see 'session-board kill --help'\n",
+            "agent-board: kill: the argument '--all' cannot be used with '[NAME]...'\n\
+             Usage: agent-board kill [--force] <NAME>...\n       \
+             agent-board kill [--force] --all\n\
+             see 'agent-board kill --help'\n",
         ),
         (
             &["list", "--bogus"],
-            "session-board: list: unexpected argument '--bogus' found\n\
-             Usage: session-board list\n\
-             see 'session-board list --help'\n",
+            "agent-board: list: unexpected argument '--bogus' found\n\
+             Usage: agent-board list\n\
+             see 'agent-board list --help'\n",
         ),
         (
             &["cleanup", "--older-than", "-1d"],
-            "session-board: cleanup: invalid value '-1d' for '--older-than <AGE>': \
+            "agent-board: cleanup: invalid value '-1d' for '--older-than <AGE>': \
              an age is a whole number of days or hours, such as 7d or 36h\n\
-             Usage: session-board cleanup [--older-than <AGE>] [--dry-run] [--yes]\n\
-             see 'session-board cleanup --help'\n",
+             Usage: agent-board cleanup [--older-than <AGE>] [--dry-run] [--yes]\n\
+             see 'agent-board cleanup --help'\n",
         ),
         (
             &["cleanup", "--older-than", ""],
-            "session-board: cleanup: invalid value '' for '--older-than <AGE>': \
+            "agent-board: cleanup: invalid value '' for '--older-than <AGE>': \
              an age is a whole number of days or hours, such as 7d or 36h\n\
-             Usage: session-board cleanup [--older-than <AGE>] [--dry-run] [--yes]\n\
-             see 'session-board cleanup --help'\n",
+             Usage: agent-board cleanup [--older-than <AGE>] [--dry-run] [--yes]\n\
+             see 'agent-board cleanup --help'\n",
         ),
     ] {
-        let output = session_board(args, false);
+        let output = agent_board(args, false);
         assert_eq!(stderr(&output), expected, "{args:?}");
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");

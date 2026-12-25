@@ -479,7 +479,7 @@ fn the_page_used_last_owns_the_size_and_the_other_is_told_it_is_not_the_responde
 
 #[test]
 fn a_configured_host_name_opens_the_terminal() {
-    let world = LinkedWorld::with_env(&[("SESSION_BOARD_HOST_NAMES", "board.test")]);
+    let world = LinkedWorld::with_env(&[("AGENT_BOARD_HOST_NAMES", "board.test")]);
     let reports = report_dir();
     let mut session = launch_screen(&world, "named", &reports.path().join("input"));
     let host = format!("board.test:{}", world.board.port);

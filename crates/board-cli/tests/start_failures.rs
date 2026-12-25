@@ -309,7 +309,7 @@ fn a_switch_that_does_not_move_the_focus_fails_and_the_desktop_is_returned() {
 
 #[test]
 fn a_switch_that_leaves_the_focus_on_another_output_is_undone_on_both_outputs() {
-    let starting = Starting::new(&[("SESSION_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
+    let starting = Starting::new(&[("AGENT_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
     let desktop = &starting.desktop;
     desktop.add_output(SECOND_OUTPUT);
     desktop.add_window(SECOND_OUTPUT);
@@ -453,7 +453,7 @@ fn a_launcher_that_cannot_run_without_a_terminal_reports_why_and_leaves_no_repor
 /// Puts a script in the place of the board's binary, which the terminal of a start runs. `script`
 /// is given the path the binary is moved to.
 fn run_in_place_of_the_binary(starting: &Starting, script: impl FnOnce(&Path) -> String) {
-    let binary = starting.board.checkout().join(".bin/session-board");
+    let binary = starting.board.checkout().join(".bin/agent-board");
     let moved = binary.with_file_name("the-binary");
     fs::rename(&binary, &moved).expect("the binary is moved");
     fs::write(&binary, script(&moved)).expect("a script in its place");
@@ -514,13 +514,13 @@ fn a_launcher_that_cannot_tell_a_cage_where_the_board_is_fails_the_start() {
         "cage",
         |binary| {
             format!(
-                "#!/bin/sh\nSESSION_BOARD_PORT=x exec '{}' \"$@\"\n",
+                "#!/bin/sh\nAGENT_BOARD_PORT=x exec '{}' \"$@\"\n",
                 binary.display()
             )
         },
         |_| {
-            "a cage's hooks cannot be told where the board is: SESSION_BOARD_PORT must be a port \
-             number, got \"x\"; correct SESSION_BOARD_PORT, SESSION_BOARD_STATE or HOME"
+            "a cage's hooks cannot be told where the board is: AGENT_BOARD_PORT must be a port \
+             number, got \"x\"; correct AGENT_BOARD_PORT, AGENT_BOARD_STATE or HOME"
                 .to_owned()
         },
     );
@@ -530,7 +530,7 @@ fn a_launcher_that_cannot_tell_a_cage_where_the_board_is_fails_the_start() {
 fn a_launcher_whose_executable_is_gone_fails_the_start() {
     assert_start_without_the_hook_set_fails("host", unlinked_run_of, |binary| {
         format!(
-            "the session-board executable {}.run (deleted) is gone; build it again with \
+            "the agent-board executable {}.run (deleted) is gone; build it again with \
              scripts/build",
             binary.display()
         )

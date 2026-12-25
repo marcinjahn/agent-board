@@ -215,7 +215,7 @@ fn wait_for_snapshot_after(terminal: &Terminal, marker: &[u8]) -> Vec<u8> {
 /// The notice a desktop viewer of size `viewer` is shown in session `name` of size `session`.
 fn notice(name: &str, viewer: Size, session: Size) -> Vec<u8> {
     format!(
-        "\x1b[0m\x1b[H\x1b[2Jsession-board: this terminal is {}x{}, smaller than session {name} at \
+        "\x1b[0m\x1b[H\x1b[2Jagent-board: this terminal is {}x{}, smaller than session {name} at \
          {}x{}.\r\nType here to give the session this terminal's size, or make the window larger.",
         viewer.cols, viewer.rows, session.cols, session.rows
     )

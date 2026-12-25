@@ -98,12 +98,12 @@ async fn serve(config: Config) -> Result<(), ServeError> {
     })?;
     for address in config.listen.refused() {
         tracing::warn!(
-            "not serving {address}: it is a public address; set SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES=1 to serve public addresses"
+            "not serving {address}: it is a public address; set AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES=1 to serve public addresses"
         );
     }
     if refusal.is_lifted() {
         tracing::warn!(
-            "public addresses are allowed (SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES): the board may be reachable from the internet, with no authentication"
+            "public addresses are allowed (AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES): the board may be reachable from the internet, with no authentication"
         );
     }
 
@@ -113,7 +113,7 @@ async fn serve(config: Config) -> Result<(), ServeError> {
     store.remove_bare_boards();
 
     let app = match Checkout::from_current_exe() {
-        Ok(checkout) => App::with_launcher(config, checkout.session_board()),
+        Ok(checkout) => App::with_launcher(config, checkout.agent_board()),
         Err(error) => {
             tracing::warn!("cannot start sessions from the page: cannot find this binary: {error}");
             App::new(config)
@@ -125,7 +125,7 @@ async fn serve(config: Config) -> Result<(), ServeError> {
     }
 
     let mut stdout = io::stdout().lock();
-    writeln!(stdout, "Session board: http://127.0.0.1:{port}/")
+    writeln!(stdout, "agent-board: http://127.0.0.1:{port}/")
         .and_then(|()| stdout.flush())
         .map_err(ServeError::Stdout)?;
     drop(stdout);

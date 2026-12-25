@@ -47,7 +47,7 @@ pub(crate) struct AppState {
     pub titles: Titles,
     pub initiatives: InitiativeReadings,
     pub plan_answers: PlanAnswers,
-    /// The `session-board` that starts sessions; `None` when this server was not told where it
+    /// The `agent-board` that starts sessions; `None` when this server was not told where it
     /// is, and then it cannot start them.
     pub launcher: Option<PathBuf>,
     pub start_timings: StartTimings,

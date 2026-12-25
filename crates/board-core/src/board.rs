@@ -568,8 +568,8 @@ pub struct MalformedItem(pub String);
 
 /// A JSON document that is not the board of a session.
 #[derive(Debug, thiserror::Error)]
-#[error("it holds no session board")]
-pub struct NoSessionBoard;
+#[error("it holds no board of a session")]
+pub struct NotABoard;
 
 /// The board of one session: its fields, its items and the deliveries of what the user handed
 /// back, apart from any field this code does not know.
@@ -582,11 +582,11 @@ impl Board {
     ///
     /// # Errors
     ///
-    /// Returns [`NoSessionBoard`] unless the value is an object whose `session` and `items` are
+    /// Returns [`NotABoard`] unless the value is an object whose `session` and `items` are
     /// objects, and whose items are objects.
-    pub fn from_value(value: Value) -> Result<Self, NoSessionBoard> {
+    pub fn from_value(value: Value) -> Result<Self, NotABoard> {
         let Value::Object(fields) = value else {
-            return Err(NoSessionBoard);
+            return Err(NotABoard);
         };
         let session_is_object = fields.get("session").is_some_and(Value::is_object);
         let items_are_objects = fields
@@ -596,7 +596,7 @@ impl Board {
         if session_is_object && items_are_objects {
             Ok(Self(fields))
         } else {
-            Err(NoSessionBoard)
+            Err(NotABoard)
         }
     }
 
@@ -987,7 +987,7 @@ mod tests {
     }
 
     fn board(value: Value) -> Board {
-        Board::from_value(value).expect("test input is a session board")
+        Board::from_value(value).expect("test input is a board")
     }
 
     fn keys(fields: &Fields) -> Vec<&str> {

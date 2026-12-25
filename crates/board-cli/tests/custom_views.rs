@@ -13,7 +13,7 @@ use common::{Board, Output, REPORT_TIMEOUT, wait_until};
 use pty::{HookedSession, LinkedWorld, Location, hook_sample, hooked_world_with};
 use serde_json::{Value, json};
 
-const OWNERS: (&str, &str) = ("SESSION_BOARD_DEPLOY_OWNERS", "example-org");
+const OWNERS: (&str, &str) = ("AGENT_BOARD_DEPLOY_OWNERS", "example-org");
 const PULL: &str = "https://github.com/example-org/shop/pull/42";
 const RUN: &str = "https://github.com/example-org/shop/actions/runs/9001";
 const ROW: &str = "deploy-shop-42";
@@ -298,7 +298,7 @@ fn a_row_written_as_an_item_is_refused_with_the_command_that_writes_it() {
         assert_eq!(refused.code, Some(1), "{refused:?}");
         assert_eq!(refused.stdout, "");
         assert!(
-            refused.stderr.contains("`session-board deployment`"),
+            refused.stderr.contains("`agent-board deployment`"),
             "{refused:?}"
         );
     }

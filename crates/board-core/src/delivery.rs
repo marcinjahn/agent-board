@@ -176,7 +176,7 @@ mod tests {
     use crate::board::InputKind;
 
     fn board(value: Value) -> Board {
-        Board::from_value(value).expect("test input is a session board")
+        Board::from_value(value).expect("test input is a board")
     }
 
     fn object(value: Value) -> Fields {

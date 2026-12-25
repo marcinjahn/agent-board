@@ -117,7 +117,7 @@ impl World {
             &[
                 ("AGENT_CAGE", "1"),
                 ("AGENT_CAGE_HOST_PID", host_pid),
-                ("CLAUDE_SESSION_BOARD_PROGRAM_PID", host_pid),
+                ("CLAUDE_AGENT_BOARD_PROGRAM_PID", host_pid),
             ],
         );
         assert_eq!(output, Output::of(0, ""));

@@ -2,9 +2,9 @@
 source: crates/board-cli/tests/help.rs
 expression: "help_of(&[\"list\", \"--help\"], false)"
 ---
-List the running sessions started with session-board launch.
+List the running sessions started with agent-board launch.
 
-Usage: session-board list
+Usage: agent-board list
 
 For each session: its name, where it runs (host or cage), its size, the
 terminals and browsers showing it, and its directory.
@@ -13,9 +13,9 @@ Options:
   -h, --help  Print this help
 
 Example:
-  session-board list
+  agent-board list
 
 Good to know:
   Run this on the host, not inside a cage.
-  A session started by a session-board this one cannot talk to is listed
+  A session started by an agent-board this one cannot talk to is listed
   with a note; it keeps running.

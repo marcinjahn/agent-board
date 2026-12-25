@@ -6,7 +6,7 @@
 //! The stand-ins live in the sandbox's stand-in directory, next to its `claude`, `claude-cage` and
 //! `podman`, and that directory is all of the board server's `PATH` and all of the desktop's
 //! `PATH`. Besides the stand-ins it holds only links to `dirname` and `readlink`, which the
-//! checkout's `bin/session-board` needs: a stand-in program a test writes for a started session
+//! checkout's `bin/agent-board` needs: a stand-in program a test writes for a started session
 //! calls every other tool by its absolute path (`/bin/sleep`, not `sleep`).
 //!
 //! The `umbriel` stand-in answers as umbriel 1.1.0 does: `outputs`, `workspaces`, `windows` and
@@ -222,8 +222,8 @@ impl Desktop {
     /// workspace, `ws-1`, empty; nothing is held and nothing fails. The user manager's
     /// environment is `PATH` (the stand-in directory), `WAYLAND_DISPLAY`, `UMBRIEL_SOCKET` (a
     /// path in the fixture's directory, never a real socket), `HOME`,
-    /// `SESSION_BOARD_RUNTIME_DIR` and `SESSION_BOARD_PROJECTS_DIR` of the sandbox, and the
-    /// sandbox's `SESSION_BOARD_STATE` and unused `SESSION_BOARD_PORT`, so nothing a started
+    /// `AGENT_BOARD_RUNTIME_DIR` and `AGENT_BOARD_PROJECTS_DIR` of the sandbox, and the
+    /// sandbox's `AGENT_BOARD_STATE` and unused `AGENT_BOARD_PORT`, so nothing a started
     /// session runs reaches a board in use.
     pub fn new() -> Self {
         let mut model = Model::default();
@@ -292,20 +292,20 @@ impl Desktop {
     }
 
     /// The variables for [`Board::serving_with`]: `PATH` (the stand-in directory only) and the
-    /// sandbox's `SESSION_BOARD_RUNTIME_DIR`. The server never gets `WAYLAND_DISPLAY`, `DISPLAY`
+    /// sandbox's `AGENT_BOARD_RUNTIME_DIR`. The server never gets `WAYLAND_DISPLAY`, `DISPLAY`
     /// or `UMBRIEL_SOCKET`: it learns about the desktop from the user manager's environment.
     pub fn server_env(&self) -> Vec<(String, String)> {
         vec![
             ("PATH".to_owned(), path_arg(self.stand_ins()).to_owned()),
             (
-                "SESSION_BOARD_RUNTIME_DIR".to_owned(),
+                "AGENT_BOARD_RUNTIME_DIR".to_owned(),
                 path_arg(&self.runtime_dir()).to_owned(),
             ),
         ]
     }
 
     /// A board serving with [`Desktop::server_env`] and `settings` (such as
-    /// `SESSION_BOARD_TERMINAL`) on top. The user manager's environment is pointed at the board's
+    /// `AGENT_BOARD_TERMINAL`) on top. The user manager's environment is pointed at the board's
     /// state directory and port, so that a started session that reports itself reaches it.
     pub fn serve_board(&self, settings: &[(&str, &str)]) -> Board {
         let env = self.server_env();
@@ -315,8 +315,8 @@ impl Desktop {
             .collect();
         all.extend_from_slice(settings);
         let board = Board::serving_with(&all);
-        self.set_variable("SESSION_BOARD_STATE", path_arg(board.state()));
-        self.set_variable("SESSION_BOARD_PORT", &board.port.to_string());
+        self.set_variable("AGENT_BOARD_STATE", path_arg(board.state()));
+        self.set_variable("AGENT_BOARD_PORT", &board.port.to_string());
         board
     }
 
@@ -1262,14 +1262,14 @@ fn default_environment(sandbox: &Sandbox, files: &Path) -> Vec<(String, String)>
         ),
         ("HOME", sandbox_value("HOME")),
         (
-            "SESSION_BOARD_RUNTIME_DIR",
-            sandbox_value("SESSION_BOARD_RUNTIME_DIR"),
+            "AGENT_BOARD_RUNTIME_DIR",
+            sandbox_value("AGENT_BOARD_RUNTIME_DIR"),
         ),
-        ("SESSION_BOARD_STATE", sandbox_value("SESSION_BOARD_STATE")),
-        ("SESSION_BOARD_PORT", sandbox_value("SESSION_BOARD_PORT")),
+        ("AGENT_BOARD_STATE", sandbox_value("AGENT_BOARD_STATE")),
+        ("AGENT_BOARD_PORT", sandbox_value("AGENT_BOARD_PORT")),
         (
-            "SESSION_BOARD_PROJECTS_DIR",
-            sandbox_value("SESSION_BOARD_PROJECTS_DIR"),
+            "AGENT_BOARD_PROJECTS_DIR",
+            sandbox_value("AGENT_BOARD_PROJECTS_DIR"),
         ),
     ]
     .into_iter()

@@ -15,14 +15,14 @@ use serde_json::json;
 const ASKS_THE_SERVER: [&str; 3] = ["show", "--session", "s1"];
 const CAGE: [(&str, &str); 1] = [("AGENT_CAGE", "1")];
 /// An empty service name counts as unset, which leaves the endpoint of the process its own.
-const NO_SERVICE: [(&str, &str); 1] = [("SESSION_BOARD_SERVICE", "")];
+const NO_SERVICE: [(&str, &str); 1] = [("AGENT_BOARD_SERVICE", "")];
 const START_CALL: &str = "--user start board-test.service";
-const CAGE_MESSAGE: &str = "session-board: no board server answers on port [port]; it runs on the \
+const CAGE_MESSAGE: &str = "agent-board: no board server answers on port [port]; it runs on the \
      host as the systemd user service board-test.service, which a cage cannot start: run \
      `systemctl --user start board-test.service` on the host\n";
-const MANUAL_MESSAGE: &str = "session-board: no board server answers on port [port], and nothing \
-     starts one for this endpoint (SESSION_BOARD_STATE or SESSION_BOARD_PORT is set without \
-     SESSION_BOARD_SERVICE); run `session-board serve` with the same settings\n";
+const MANUAL_MESSAGE: &str = "agent-board: no board server answers on port [port], and nothing \
+     starts one for this endpoint (AGENT_BOARD_STATE or AGENT_BOARD_PORT is set without \
+     AGENT_BOARD_SERVICE); run `agent-board serve` with the same settings\n";
 
 #[test]
 fn a_command_that_needs_the_server_starts_the_service() {
@@ -63,7 +63,7 @@ fn a_service_that_fails_to_start_is_reported_with_systemctls_words() {
     assert_eq!(output.stdout, "");
     assert_eq!(
         output.stderr,
-        "session-board: cannot start the board service board-test.service: Job for \
+        "agent-board: cannot start the board service board-test.service: Job for \
          board-test.service failed because the control process exited with error code.; see \
          `journalctl --user -u board-test.service`\n"
     );
@@ -87,7 +87,7 @@ fn a_service_that_starts_but_never_answers_is_reported_after_five_seconds() {
     assert_eq!(output.stdout, "");
     assert_eq!(
         board.redact(&output.stderr),
-        "session-board: the board service board-test.service did not answer on port [port] \
+        "agent-board: the board service board-test.service did not answer on port [port] \
          within 5 s; see `journalctl --user -u board-test.service`\n"
     );
     assert!(!board.answers());
@@ -104,7 +104,7 @@ fn serve_refuses_to_run_beside_a_server_on_its_port() {
     assert_eq!(output.stdout, "");
     insta::assert_snapshot!(
         board.redact(&output.stderr),
-        @"session-board: the board server already runs at http://127.0.0.1:[port]/"
+        @"agent-board: the board server already runs at http://127.0.0.1:[port]/"
     );
 }
 

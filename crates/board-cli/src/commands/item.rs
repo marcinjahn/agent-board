@@ -10,7 +10,7 @@ use crate::commands::{Failure, current_session};
 use crate::context::Context;
 use crate::json_io;
 
-const USAGE: &str = "usage: session-board item <item-id> [json] [--session <SID>]";
+const USAGE: &str = "usage: agent-board item <item-id> [json] [--session <SID>]";
 
 /// Adds item `id` to the board of session `sid`, or sets its fields from `json`, which is read
 /// from stdin when it is not given. `phase` and `task`, when given, are set as the fields of those

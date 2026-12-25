@@ -4,7 +4,7 @@ expression: "help_of(&[\"launch\", \"--help\"], false)"
 ---
 Start Claude Code in this terminal as a session you can leave and rejoin.
 
-Usage: session-board launch [OPTIONS] [--] [ARGS]...
+Usage: agent-board launch [OPTIONS] [--] [ARGS]...
 
 Arguments:
   [ARGS]...  Passed to claude-cage or claude unchanged, from the first
@@ -19,21 +19,21 @@ Options:
   -h, --help         Print this help
 
 Examples:
-  session-board launch                  claude-cage in this directory
-  session-board launch --host           claude on the host
-  session-board launch --resume         claude-cage, resuming a conversation
-  session-board launch --host -c "fix it"
-                                        claude on the host, with -c "fix it"
-  session-board launch --name api --cwd ~/code/api
-                                        claude-cage named api in ~/code/api
-  session-board launch --name api -- --name x
-                                        -- before claude's own --name, --cwd,
-                                        --host, --cage or --help
+  agent-board launch                  claude-cage in this directory
+  agent-board launch --host           claude on the host
+  agent-board launch --resume         claude-cage, resuming a conversation
+  agent-board launch --host -c "fix it"
+                                      claude on the host, with -c "fix it"
+  agent-board launch --name api --cwd ~/code/api
+                                      claude-cage named api in ~/code/api
+  agent-board launch --name api -- --name x
+                                      -- before claude's own --name, --cwd,
+                                      --host, --cage or --help
 
 Good to know:
   Closing the terminal does not end the session: it carries on.
-    Find it with: session-board list
-    Rejoin it with: session-board attach <NAME>
+    Find it with: agent-board list
+    Rejoin it with: agent-board attach <NAME>
   The session ends when claude-cage or claude exits.
   Run this on the host, not inside a cage.
   Do not press Ctrl+Z in a launched session: it does not suspend to the

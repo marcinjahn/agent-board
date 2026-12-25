@@ -15,6 +15,8 @@ use crate::context::Context;
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// What the health answer names the server. It keeps the name from before the board was renamed, so
+/// that a binary from before the rename and one from after it recognise each other's server.
 const SERVICE: &str = "session-board";
 /// The replies are read whole, as `curl` read them, so this only guards against a runaway server.
 const BODY_LIMIT: u64 = 64 * 1024 * 1024;
@@ -316,7 +318,7 @@ mod tests {
 
         fn context(&self) -> Context {
             Context {
-                checkout: Checkout::of_binary(Path::new("/nonexistent/.bin/session-board")),
+                checkout: Checkout::of_binary(Path::new("/nonexistent/.bin/agent-board")),
                 endpoint: Endpoint {
                     state_dir: "/nonexistent/state".into(),
                     port: self.port,

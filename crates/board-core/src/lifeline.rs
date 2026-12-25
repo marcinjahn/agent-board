@@ -1,6 +1,6 @@
 //! Whether a session's Claude Code runs right now.
 //!
-//! `session-board` keeps the session's lifeline file locked for exactly that long. A lock is
+//! `agent-board` keeps the session's lifeline file locked for exactly that long. A lock is
 //! asked rather than a process id because the server and the session may run in different
 //! agent-cages, which share these files but not their process ids.
 
@@ -18,7 +18,7 @@ const ATTEMPTS: usize = 5;
 /// Whether the lifeline file at `path` is locked by another open file description. A missing
 /// file means the session is not live.
 ///
-/// This asks for a BSD `flock`, as `session-board` takes it, and not for an `fcntl` lock, which
+/// This asks for a BSD `flock`, as `agent-board` takes it, and not for an `fcntl` lock, which
 /// is a different lock that never conflicts with it. The probing lock is released when the file
 /// is closed on return.
 ///

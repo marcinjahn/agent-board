@@ -31,7 +31,7 @@ pub struct Listed {
 pub enum ListedState {
     Running(SessionInfo),
     /// The session host speaks none of the protocol versions this build speaks: a session started
-    /// by an older or newer session-board. These are the versions it offers.
+    /// by an older or newer agent-board. These are the versions it offers.
     Incompatible {
         versions: Vec<u16>,
     },

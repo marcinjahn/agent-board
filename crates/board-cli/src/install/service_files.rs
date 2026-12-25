@@ -5,15 +5,15 @@ use std::path::Path;
 use super::{Action, InstallContext, InstallError, text_file};
 
 const DEFAULT_ENV_FILE: &str = "\
-# Settings of the board server that runs as the systemd user service session-board.service.
-# `session-board install` created this file and never changes it. After editing it, run:
-#   systemctl --user restart session-board.service
+# Settings of the board server that runs as the systemd user service agent-board.service.
+# `agent-board install` created this file and never changes it. After editing it, run:
+#   systemctl --user restart agent-board.service
 #
-# SESSION_BOARD_PORT and SESSION_BOARD_STATE are not set here: sessions find the server on the
-# default port (7433) and state directory (~/.claude/session-board).
+# AGENT_BOARD_PORT and AGENT_BOARD_STATE are not set here: sessions find the server on the
+# default port (7433) and state directory (~/.claude/agent-board).
 #
 # GitHub owners whose pull requests a deploy request is accepted for, comma-separated.
-#SESSION_BOARD_DEPLOY_OWNERS=example-org
+#AGENT_BOARD_DEPLOY_OWNERS=example-org
 # Extra addresses to listen on besides 127.0.0.1, separated by commas or spaces; 0.0.0.0 listens
 # on every IPv4 interface. No authentication: see the README.
 # A tailnet address (Tailscale's 100.x.y.z, from `tailscale ip -4`) can be listed here. That makes
@@ -22,27 +22,27 @@ const DEFAULT_ENV_FILE: &str = "\
 # wildcard covers.
 # Public addresses are refused, even under 0.0.0.0 or ::. Private addresses are not: on a cafe,
 # hotel or office network a wildcard exposes the board to everyone there, so list addresses.
-#SESSION_BOARD_LISTEN_ADDRESSES=
+#AGENT_BOARD_LISTEN_ADDRESSES=
 # Extra host names the board may be opened under, for example one your router provides or the
 # full MagicDNS name of this machine. <host name>.local and the bare host name are accepted
 # without being listed.
-#SESSION_BOARD_HOST_NAMES=
+#AGENT_BOARD_HOST_NAMES=
 # WARNING: setting this to 1 lifts the refusal of public addresses and may put the board, with no
 # authentication, on the internet. Leave it unset unless you mean to do that.
-#SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES=
+#AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES=
 # Starting sessions from the page (\"new session\").
 # The terminal command: a command line to which the launcher's words are appended, each quoted for
 # the shell. The default runs Alacritty.
-#SESSION_BOARD_TERMINAL=alacritty -e
+#AGENT_BOARD_TERMINAL=alacritty -e
 # How a started session's window is placed: umbriel (on a new last workspace) or plain (wherever
 # the desktop puts it). Unset: umbriel when the desktop's environment names umbriel's socket.
-#SESSION_BOARD_WINDOW_MANAGER=
+#AGENT_BOARD_WINDOW_MANAGER=
 # The monitor a started session's window opens on: its connector name, such as DP-3, or its
 # identity (config_name in `umbriel outputs --json`), matched without regard to case. Unset: the
 # monitor that has focus; set but not connected: the monitor that has focus, and the start warns.
-#SESSION_BOARD_SESSION_OUTPUT=
+#AGENT_BOARD_SESSION_OUTPUT=
 # The cage's work roots, separated by commas or spaces; a cage started outside them gets --mount-cwd.
-#SESSION_BOARD_CAGE_WORK_ROOTS=~/code ~/code-private ~/triage-issues ~/tmp
+#AGENT_BOARD_CAGE_WORK_ROOTS=~/code ~/code-private ~/triage-issues ~/tmp
 ";
 
 /// Writes the board service's unit, and creates its environment file when there is none.
@@ -87,14 +87,14 @@ fn unit_text(repo_root: &Path, env_file: &Path) -> Result<String, InstallError> 
     Ok(format!(
         "\
 [Unit]
-Description=Claude Code session board
+Description=Claude Code agent-board
 Documentation=file://{repo}/README.md
 StartLimitIntervalSec=0
 
 [Service]
 Type=exec
 EnvironmentFile=-{env_file}
-ExecStart={repo}/bin/session-board serve
+ExecStart={repo}/bin/agent-board serve
 Restart=always
 RestartSec=1
 StandardOutput=journal
@@ -135,14 +135,14 @@ mod tests {
         format!(
             "\
 [Unit]
-Description=Claude Code session board
+Description=Claude Code agent-board
 Documentation=file://{repo}/README.md
 StartLimitIntervalSec=0
 
 [Service]
 Type=exec
 EnvironmentFile=-{env_file}
-ExecStart={repo}/bin/session-board serve
+ExecStart={repo}/bin/agent-board serve
 Restart=always
 RestartSec=1
 StandardOutput=journal
@@ -187,7 +187,7 @@ WantedBy=default.target
         );
         assert_eq!(
             ctx.unit_path(),
-            ctx.config_home.join("systemd/user/session-board.service")
+            ctx.config_home.join("systemd/user/agent-board.service")
         );
         let mode = fs::metadata(ctx.unit_path()).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o644);
@@ -205,7 +205,7 @@ WantedBy=default.target
 
         let repo = format!("{}/50%%", fixture.ctx.repo_root.parent().unwrap().display());
         let env_file = format!(
-            "{}/100%%/session-board/session-board.env",
+            "{}/100%%/agent-board/agent-board.env",
             fixture.ctx.config_home.parent().unwrap().display()
         );
         assert_eq!(
@@ -325,7 +325,7 @@ WantedBy=default.target
         let fixture = Fixture::bare(unused_port());
         let path = fixture.ctx.env_file_path();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let edited = b"SESSION_BOARD_DEPLOY_OWNERS=me\n\xff no trailing newline";
+        let edited = b"AGENT_BOARD_DEPLOY_OWNERS=me\n\xff no trailing newline";
         fs::write(&path, edited).unwrap();
 
         let lines = lines(&fixture.ctx);
@@ -354,11 +354,11 @@ WantedBy=default.target
         };
         assert_eq!(
             names(fixture.ctx.unit_path().parent().unwrap()),
-            ["session-board.service"]
+            ["agent-board.service"]
         );
         assert_eq!(
             names(fixture.ctx.env_file_path().parent().unwrap()),
-            ["session-board.env"]
+            ["agent-board.env"]
         );
     }
 }

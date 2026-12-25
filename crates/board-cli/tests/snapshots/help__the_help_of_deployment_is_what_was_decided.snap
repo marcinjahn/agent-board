@@ -4,7 +4,7 @@ expression: "help_of(&[\"deployment\", \"--help\"], false)"
 ---
 The rows of a deploy hub: the deployments shown on the session's tab.
 
-Usage: session-board deployment <VERB> ...
+Usage: agent-board deployment <VERB> ...
 
   hub [--none]           declare that you are the deploy hub; --none: no more
   add <URL> [--title <TEXT>]
@@ -30,9 +30,9 @@ Silent on success but for add and list. A refusal prints why and exits with 1.
 An agent that is handed a row writes only that row: its state, runs and note.
 
 Example:
-  session-board deployment hub
-  session-board deployment add https://github.com/example-org/shop/pull/12
-  session-board deployment state deploy-shop-12 deploying
-  session-board deployment run deploy-shop-12 \
+  agent-board deployment hub
+  agent-board deployment add https://github.com/example-org/shop/pull/12
+  agent-board deployment state deploy-shop-12 deploying
+  agent-board deployment run deploy-shop-12 \
     https://github.com/example-org/shop/actions/runs/901 running --label build
-  session-board deployment state deploy-shop-12 succeeded
+  agent-board deployment state deploy-shop-12 succeeded

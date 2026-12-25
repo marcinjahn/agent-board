@@ -51,12 +51,12 @@ impl Starting {
         let work = projects.path().join("work");
         fs::create_dir(&work).expect("the work root");
         let work = canonical(&work);
-        let mut all = vec![("SESSION_BOARD_CAGE_WORK_ROOTS", path_arg(&work))];
+        let mut all = vec![("AGENT_BOARD_CAGE_WORK_ROOTS", path_arg(&work))];
         all.extend_from_slice(settings);
         let board = desktop.serve_board(&all);
         desktop
             .sandbox
-            .run_binary(board.checkout().join(".bin/session-board"));
+            .run_binary(board.checkout().join(".bin/agent-board"));
         Self {
             desktop,
             board,

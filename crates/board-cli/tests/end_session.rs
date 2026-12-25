@@ -1,6 +1,6 @@
 //! Ending a session from the page, end to end: a real board server, real session hosts running
 //! stand-in programs, and a client of the terminal WebSocket in the place of the page. The
-//! endpoint ends a session as `session-board kill` does, so a session in a cage has its container
+//! endpoint ends a session as `agent-board kill` does, so a session in a cage has its container
 //! removed first, with a stand-in `podman` that records its calls.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
@@ -258,7 +258,7 @@ fn a_cage_session_cannot_be_forced_without_podman_on_the_servers_path() {
     let world = LinkedWorld::with_env(&[("PATH", path_arg(no_podman.path()))]);
     let mut session = CageSession::start(&world, "stuck");
     let reason = "cannot remove the container of session stuck, so it was left running: podman \
-                  was not found on the board server's PATH; end it with session-board kill stuck \
+                  was not found on the board server's PATH; end it with agent-board kill stuck \
                   in a terminal on the host";
 
     let reply = request_ending(&world, CAGE_SID);

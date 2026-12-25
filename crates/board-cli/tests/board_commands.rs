@@ -388,7 +388,7 @@ fn asking_for_the_help_of_a_command_writes_nothing() {
 
         ok(&output);
         assert!(
-            output.stdout.contains("Usage: session-board "),
+            output.stdout.contains("Usage: agent-board "),
             "{line:?}: {}",
             output.stdout
         );
@@ -539,7 +539,7 @@ fn a_session_without_a_board_is_told_how_one_is_started_by_every_command_that_ne
         assert!(
             output.stderr.contains(
                 "session unknown has no board; a session gets one when it is started with \
-                 `session-board launch`"
+                 `agent-board launch`"
             ),
             "{args:?}: {output:?}"
         );
@@ -568,12 +568,12 @@ fn initiative_relays_what_the_server_refuses() {
         (
             ["initiative", "--session", "unknown", path_of(&directory)],
             "session unknown has no board; a session gets one when it is started with \
-             `session-board launch`",
+             `agent-board launch`",
         ),
         (
             ["initiative", "--session", "unknown", "--none"],
             "session unknown has no board; a session gets one when it is started with \
-             `session-board launch`",
+             `agent-board launch`",
         ),
     ] {
         let output = board.sb(&args);
@@ -582,7 +582,7 @@ fn initiative_relays_what_the_server_refuses() {
         assert_eq!(output.stdout, "", "{args:?}");
         assert_eq!(
             output.stderr,
-            format!("session-board: {reason}\n"),
+            format!("agent-board: {reason}\n"),
             "{args:?}"
         );
     }
@@ -608,7 +608,7 @@ fn initiative_prints_its_usage_for_a_command_line_it_cannot_take() {
         assert_eq!(output.stdout, "", "{args:?}");
         assert_eq!(
             output.stderr,
-            "session-board: usage: session-board initiative <absolute directory> | --none \
+            "agent-board: usage: agent-board initiative <absolute directory> | --none \
              [--session <SID>]\n",
             "{args:?}"
         );
@@ -629,7 +629,7 @@ fn a_directory_that_is_not_utf_8_is_a_usage_error() {
     assert_eq!(output.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .starts_with("session-board: usage: session-board initiative ")
+            .starts_with("agent-board: usage: agent-board initiative ")
     );
     assert!(!board.answers(), "no server was started for a usage error");
 }
@@ -686,7 +686,7 @@ fn a_server_without_the_route_is_said_to_be_older() {
     assert_eq!(output.code, Some(1));
     assert_eq!(
         output.stderr,
-        "session-board: the board server is older than this command and has to be restarted\n"
+        "agent-board: the board server is older than this command and has to be restarted\n"
     );
     server.join().expect("the stand-in server ends");
 }
@@ -703,7 +703,7 @@ fn finished_says_of_a_server_without_the_route_that_it_is_older() {
     assert_eq!(output.code, Some(1));
     assert_eq!(
         output.stderr,
-        "session-board: the board server is older than this command and has to be restarted\n"
+        "agent-board: the board server is older than this command and has to be restarted\n"
     );
     server.join().expect("the stand-in server ends");
 }
@@ -731,7 +731,7 @@ fn naming_an_initiative_keeps_the_session_live() {
 
 // ---- the program a session runs in ------------------------------------------------------
 
-const PROGRAM_PID: &str = "CLAUDE_SESSION_BOARD_PROGRAM_PID";
+const PROGRAM_PID: &str = "CLAUDE_AGENT_BOARD_PROGRAM_PID";
 
 /// The environment of a command that session `sid` runs in its own program, the process `pid`.
 fn own_program_of<'a>(sid: &'a str, pid: &'a str) -> [(&'static str, &'a str); 3] {

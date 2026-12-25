@@ -7,8 +7,8 @@ use board_session_host::list::{self, ListError, Listed, ListedState};
 use board_session_host::protocol::SUPPORTED_VERSIONS;
 use board_session_host::socket_dir::SocketDirectory;
 
-const HOW_TO_END: &str = "End each with `session-board kill <name>`; one that does not answer with \
-     `session-board kill --force <name>`.";
+const HOW_TO_END: &str = "End each with `agent-board kill <name>`; one that does not answer with \
+     `agent-board kill --force <name>`.";
 
 /// Why a change is refused that no session may be running through.
 #[derive(Debug, thiserror::Error)]
@@ -44,7 +44,7 @@ pub(crate) fn unavailable_reason(state: &ListedState) -> Option<String> {
     match state {
         ListedState::Running(_) => None,
         ListedState::Incompatible { versions } => Some(format!(
-            "cannot be reached: started by a session-board that speaks protocol version{} {}; \
+            "cannot be reached: started by an agent-board that speaks protocol version{} {}; \
              this one speaks {}",
             if versions.len() == 1 { "" } else { "s" },
             join(versions),

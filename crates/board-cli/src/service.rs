@@ -69,7 +69,7 @@ pub enum ServerControl {
     /// to the server and never starts or stops it.
     Cage(Service),
     /// The process has its own state directory or port and no service: the server is one that
-    /// somebody runs by hand with `session-board serve`. Nothing ever starts, stops or restarts
+    /// somebody runs by hand with `agent-board serve`. Nothing ever starts, stops or restarts
     /// it, and the process never controls a service. Reading the user manager's environment to
     /// start a session from the page is independent of this.
     Manual,

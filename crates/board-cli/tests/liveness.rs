@@ -47,7 +47,7 @@ fn a_command_of_a_session_marks_it_as_running_until_its_claude_code_exits() {
     let pid = claude_code.pid();
     let env = [
         ("CLAUDE_CODE_SESSION_ID", "s1"),
-        ("CLAUDE_SESSION_BOARD_PROGRAM_PID", pid.as_str()),
+        ("CLAUDE_AGENT_BOARD_PROGRAM_PID", pid.as_str()),
         ("CLAUDE_PID", pid.as_str()),
     ];
 

@@ -34,8 +34,8 @@ const CAGE_REFUSAL: &str = "kill: this runs on the host, not inside a cage: a ca
      the sessions' control sockets; run it in a terminal on the host";
 const NO_RUNTIME_DIRECTORY: &str = "kill: $XDG_RUNTIME_DIR is not set, and the sessions' control \
      sockets live there";
-const USAGE_FAILURE_PREFIX: &str = "session-board: kill: ";
-const USAGE_FAILURE_SUFFIX: &str = "see 'session-board kill --help'\n";
+const USAGE_FAILURE_PREFIX: &str = "agent-board: kill: ";
+const USAGE_FAILURE_SUFFIX: &str = "see 'agent-board kill --help'\n";
 /// The exit status of a launcher whose program was ended by SIGTERM.
 const ENDED_BY_SIGTERM: i32 = 143;
 /// The least `kill` waits for a session that does not answer: the wait for its control socket to
@@ -181,9 +181,9 @@ fn entries(sandbox: &Sandbox) -> Vec<String> {
 /// What `kill` without `--force` says of a session host that offers `versions`.
 fn cannot_reach(name: &str, versions: &str) -> String {
     format!(
-        "session {name} was started by a session-board that speaks protocol version(s) \
-         {versions}, and this one speaks [1]; it keeps running, but this session-board cannot \
-         reach it; 'session-board kill --force {name}' ends it"
+        "session {name} was started by an agent-board that speaks protocol version(s) \
+         {versions}, and this one speaks [1]; it keeps running, but this agent-board cannot \
+         reach it; 'agent-board kill --force {name}' ends it"
     )
 }
 
@@ -239,7 +239,7 @@ fn the_other_names_are_ended_when_one_is_unknown_and_the_status_is_1() {
         &output,
         1,
         "session a ended\nsession b ended\n",
-        "session-board: kill: there is no session named nowhere\n",
+        "agent-board: kill: there is no session named nowhere\n",
     );
     a.assert_ended();
     b.assert_ended();
@@ -263,8 +263,8 @@ fn a_session_whose_socket_never_answers_is_not_ended_and_its_files_are_kept() {
         &output,
         1,
         "",
-        "session-board: kill: nothing answers on the control socket of session silent; \
-         'session-board kill --force silent' ends it\n",
+        "agent-board: kill: nothing answers on the control socket of session silent; \
+         'agent-board kill --force silent' ends it\n",
     );
     assert!(
         waited >= LEAST_WAIT_FOR_A_SILENT_SESSION,
@@ -513,7 +513,7 @@ fn all_ends_the_sessions_it_can_and_names_the_session_host_it_cannot_reach() {
         &output,
         1,
         "session api ended\nsession web ended\n",
-        &format!("session-board: kill: {}\n", cannot_reach("older", "[0]")),
+        &format!("agent-board: kill: {}\n", cannot_reach("older", "[0]")),
     );
     api.assert_ended();
     web.assert_ended();
@@ -544,7 +544,7 @@ fn assert_only_force_ends(sandbox: &Sandbox, mut session: Launched) {
     assert_eq!(plain.status.code(), Some(1), "{plain:?}");
     assert!(
         String::from_utf8_lossy(&plain.stderr)
-            .ends_with(&format!("; 'session-board kill --force {name}' ends it\n")),
+            .ends_with(&format!("; 'agent-board kill --force {name}' ends it\n")),
         "{plain:?}"
     );
     session.assert_running();
@@ -692,7 +692,7 @@ fn kill_is_refused_inside_a_cage_and_without_a_runtime_directory_and_ends_nothin
 
         let without_a_runtime_directory = sandbox
             .command(std::iter::once("kill").chain(args.iter().copied()))
-            .env_remove("SESSION_BOARD_RUNTIME_DIR")
+            .env_remove("AGENT_BOARD_RUNTIME_DIR")
             .output()
             .expect("kill runs");
         assert_refused(&without_a_runtime_directory, NO_RUNTIME_DIRECTORY);

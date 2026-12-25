@@ -76,7 +76,7 @@ impl World {
 
     /// The directory of the control sockets.
     pub fn sockets(&self) -> PathBuf {
-        self.runtime.join("session-board")
+        self.runtime.join("agent-board")
     }
 
     pub fn socket_file(&self, name: &str) -> PathBuf {
@@ -246,14 +246,14 @@ pub const POPULATED_REMOVED: [&str; 20] = [
     "state/sessions/y.json.tmp",
     "state/layouts/z.json.tmp",
     "state/recent-directories.tmp",
-    "runtime/session-board/harbor-app-1.lock",
-    "runtime/session-board/harbor-app-1.sock",
-    "runtime/session-board/harbor-app-1.error",
-    "runtime/session-board/.harbor-app-1.error.123",
+    "runtime/agent-board/harbor-app-1.lock",
+    "runtime/agent-board/harbor-app-1.sock",
+    "runtime/agent-board/harbor-app-1.error",
+    "runtime/agent-board/.harbor-app-1.error.123",
 ];
 
 /// The leftover of a session host that no board names, which [`World::populate`] makes too.
-pub const POPULATED_GONE_HOST: &str = "runtime/session-board/gone-host.error";
+pub const POPULATED_GONE_HOST: &str = "runtime/agent-board/gone-host.error";
 
 pub fn board_content(sid: &str, link: Option<&str>) -> String {
     let mut board = json!({

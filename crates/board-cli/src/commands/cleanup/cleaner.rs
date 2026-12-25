@@ -175,7 +175,7 @@ impl Cleaner for Server<'_> {
     fn remove(&mut self, ids: &[String]) -> Result<RemovalReport, Failure> {
         self.ask(
             Some(ids.to_vec()),
-            "some entries may have been removed: run 'session-board cleanup --dry-run' to see \
+            "some entries may have been removed: run 'agent-board cleanup --dry-run' to see \
              what is left",
         )
     }

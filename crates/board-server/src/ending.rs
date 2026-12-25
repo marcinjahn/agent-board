@@ -67,7 +67,7 @@ impl Outcome {
             Err(EndError::UnknownName { .. }) => Self::Gone,
             Err(EndError::ContainerNotRemoved { .. }) if !podman_found => Self::Failed(format!(
                 "cannot remove the container of session {name}, so it was left running: podman \
-                 was not found on the board server's PATH; end it with session-board kill \
+                 was not found on the board server's PATH; end it with agent-board kill \
                  {name} in a terminal on the host"
             )),
             Err(error) => Self::Failed(error.to_string()),
@@ -411,7 +411,7 @@ mod tests {
             Outcome::of(Err(error), false, &work()),
             Outcome::Failed(
                 "cannot remove the container of session work, so it was left running: podman \
-                 was not found on the board server's PATH; end it with session-board kill work \
+                 was not found on the board server's PATH; end it with agent-board kill work \
                  in a terminal on the host"
                     .to_owned()
             )

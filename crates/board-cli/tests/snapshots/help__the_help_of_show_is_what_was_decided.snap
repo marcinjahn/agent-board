@@ -4,7 +4,7 @@ expression: "help_of(&[\"show\", \"--help\"], false)"
 ---
 Print a session's board as JSON: the session and its items.
 
-Usage: session-board show
+Usage: agent-board show
 
   --session <SID>  another session than the one this runs in
 
@@ -15,4 +15,4 @@ on an action.
 A refusal prints the reason and exits with status 1.
 
 Example:
-  session-board show
+  agent-board show

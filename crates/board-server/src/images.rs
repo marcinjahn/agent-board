@@ -159,9 +159,9 @@ mod tests {
     fn config(state_dir: &str, home: Option<&str>) -> Config {
         Config::from_lookup(
             |name| match name {
-                "SESSION_BOARD_STATE" => Some(state_dir.to_owned()),
-                "SESSION_BOARD_PROJECTS_DIR" => Some("/srv/projects".to_owned()),
-                "SESSION_BOARD_CAGE_WORK_ROOTS" => Some("/work,/srv/code".to_owned()),
+                "AGENT_BOARD_STATE" => Some(state_dir.to_owned()),
+                "AGENT_BOARD_PROJECTS_DIR" => Some("/srv/projects".to_owned()),
+                "AGENT_BOARD_CAGE_WORK_ROOTS" => Some("/work,/srv/code".to_owned()),
                 _ => None,
             },
             home.map(std::path::Path::new),
@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn a_session_on_the_host_reads_every_images_directory() {
         for state_dir in [
-            "/home/tester/.claude/session-board",
+            "/home/tester/.claude/agent-board",
             "/var/board",
             "/a/../b",
         ] {
@@ -184,11 +184,11 @@ mod tests {
     #[test]
     fn a_cage_reads_the_images_directory_under_the_claude_directory_and_the_work_roots() {
         let cases = [
-            ("/home/tester/.claude/session-board", true),
+            ("/home/tester/.claude/agent-board", true),
             ("/home/tester/.claude", true),
             ("/work/board", true),
             ("/srv/code/a/b", true),
-            ("/home/tester/.claude-other/session-board", false),
+            ("/home/tester/.claude-other/agent-board", false),
             ("/home/tester/board", false),
             ("/workshop/board", false),
             ("/srv/board", false),
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn without_a_home_directory_a_cage_reads_only_the_work_roots() {
-        let claude = config("/home/tester/.claude/session-board", None);
+        let claude = config("/home/tester/.claude/agent-board", None);
         let work_root = config("/work/board", None);
 
         assert!(!readable_from(&claude, SessionLocation::Cage));

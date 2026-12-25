@@ -101,7 +101,7 @@ mod tests {
     use super::*;
 
     fn directory(runtime: &tempfile::TempDir) -> SocketDirectory {
-        let directory = SocketDirectory::new(runtime.path().join("session-board"));
+        let directory = SocketDirectory::new(runtime.path().join("agent-board"));
         directory.ensure().unwrap();
         directory
     }

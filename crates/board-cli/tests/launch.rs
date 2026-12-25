@@ -105,7 +105,11 @@ fn the_program_gets_a_controlling_terminal_the_terminal_size_and_the_launchers_e
         .env()
         .iter()
         .map(|(name, value)| [name.as_bytes(), b"=", value.as_bytes()].concat())
-        .chain([format!("CLAUDE_SESSION_BOARD_PROGRAM_PID={pid}").into_bytes()])
+        // The second is the old name of the first, for what still reads that one.
+        .chain([
+            format!("CLAUDE_AGENT_BOARD_PROGRAM_PID={pid}").into_bytes(),
+            format!("CLAUDE_SESSION_BOARD_PROGRAM_PID={pid}").into_bytes(),
+        ])
         .collect();
     let expected: BTreeSet<&[u8]> = given.iter().map(Vec::as_slice).collect();
     assert_eq!(environment, expected);
@@ -304,7 +308,7 @@ fn launch_is_refused_without_a_runtime_directory() {
 
     let output = sandbox
         .command(launch_args("nowhere", &[]))
-        .env_remove("SESSION_BOARD_RUNTIME_DIR")
+        .env_remove("AGENT_BOARD_RUNTIME_DIR")
         .output()
         .expect("the launcher runs");
 
@@ -384,7 +388,7 @@ fn launch_is_refused_for_the_name_of_a_running_session() {
 
     assert_eq!(status.code(), Some(1));
     second_terminal
-        .wait_for(b"session-board: launch: a session named taken is already running\r\n");
+        .wait_for(b"agent-board: launch: a session named taken is already running\r\n");
     assert!(first.try_wait().is_none(), "the first session runs on");
     assert!(sandbox.socket_path("taken").exists());
     first.signal(Signal::TERM);
@@ -513,7 +517,7 @@ fn program_pids() -> Vec<(String, String, String)> {
         sandbox.stand_in(
             program,
             &format!(
-                "#!/bin/sh\nprintf '%s %s' $$ \"${{CLAUDE_SESSION_BOARD_PROGRAM_PID-unset}}\" >'{}'\n",
+                "#!/bin/sh\nprintf '%s %s' $$ \"${{CLAUDE_AGENT_BOARD_PROGRAM_PID-unset}}\" >'{}'\n",
                 report.display()
             ),
         );

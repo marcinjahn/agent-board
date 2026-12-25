@@ -31,7 +31,7 @@ pub(in crate::host) fn review(noticed: bool, viewer: Option<Size>, session: Size
 /// terminal and says how to make the session show there again.
 pub(in crate::host) fn notice(viewer: Size, session: Size, name: &SessionName) -> Vec<u8> {
     format!(
-        "\x1b[0m\x1b[H\x1b[2Jsession-board: this terminal is {}x{}, smaller than session {name} \
+        "\x1b[0m\x1b[H\x1b[2Jagent-board: this terminal is {}x{}, smaller than session {name} \
          at {}x{}.\r\nType here to give the session this terminal's size, or make the window \
          larger.",
         viewer.cols, viewer.rows, session.cols, session.rows
@@ -119,7 +119,7 @@ mod tests {
 
         assert_eq!(
             String::from_utf8(shown).unwrap(),
-            "\x1b[0m\x1b[H\x1b[2Jsession-board: this terminal is 80x24, smaller than session api \
+            "\x1b[0m\x1b[H\x1b[2Jagent-board: this terminal is 80x24, smaller than session api \
              at 113x53.\r\nType here to give the session this terminal's size, or make the window \
              larger."
         );

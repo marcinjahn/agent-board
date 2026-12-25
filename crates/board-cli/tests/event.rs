@@ -32,7 +32,7 @@ const CWD: &str = "/home/user/code/api";
 const NAME: &str = "api";
 const EVENTS: &str = "/api/sessions/7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f/events";
 const REGISTRATION: &str = "/api/sessions/7d1f2c3e-0a4b-4c5d-8e6f-9a0b1c2d3e4f/registration";
-const PROGRAM_PID: &str = "CLAUDE_SESSION_BOARD_PROGRAM_PID";
+const PROGRAM_PID: &str = "CLAUDE_AGENT_BOARD_PROGRAM_PID";
 const IN_A_CAGE: [(&str, &str); 3] = [
     ("AGENT_CAGE", "1"),
     ("AGENT_CAGE_HOST_PID", "4242"),
@@ -50,7 +50,7 @@ const LAUNCHED_CLAUDE: &str = r#"#!/bin/sh
 dir=${0%/*}
 printf '%s' "$$" > "$dir/pid"
 start=$(date +%s%N)
-CLAUDE_SESSION_BOARD_PROGRAM_PID=$$ "$@"
+CLAUDE_AGENT_BOARD_PROGRAM_PID=$$ "$@"
 status=$?
 printf '%s' "$(($(date +%s%N) - start))" > "$dir/nanos"
 exit $status
@@ -68,7 +68,7 @@ exit $status
 /// ends when `keep` is removed.
 const LASTING_CLAUDE: &str = r#"#!/bin/sh
 dir=${0%/*}
-CLAUDE_SESSION_BOARD_PROGRAM_PID=$$ "$@" <"$dir/stdin" >"$dir/stdout" 2>&1
+CLAUDE_AGENT_BOARD_PROGRAM_PID=$$ "$@" <"$dir/stdin" >"$dir/stdout" 2>&1
 printf '%s' "$?" > "$dir/status.part"
 mv "$dir/status.part" "$dir/status"
 while [ -e "$dir/keep" ]; do sleep 0.05; done
@@ -76,7 +76,7 @@ while [ -e "$dir/keep" ]; do sleep 0.05; done
 /// Like [`LASTING_CLAUDE`], with the hook of the session's start run next to the command.
 const STARTING_CLAUDE: &str = r#"#!/bin/sh
 dir=${0%/*}
-export CLAUDE_SESSION_BOARD_PROGRAM_PID=$$
+export CLAUDE_AGENT_BOARD_PROGRAM_PID=$$
 "$@" <"$dir/stdin" >"$dir/stdout" 2>&1 &
 event=$!
 "$1" event api <"$dir/start" >>"$dir/stdout" 2>&1 &
@@ -481,7 +481,7 @@ fn without_a_server_nothing_is_started() {
 fn an_invalid_service_setting_posts_nothing() {
     let board = Board::new();
     let server = StandInServer::start(&board, &[NO_LINK], CONTROLLABLE);
-    let env = [("SESSION_BOARD_SERVICE", "not a service")];
+    let env = [("AGENT_BOARD_SERVICE", "not a service")];
 
     event_under(
         &board,

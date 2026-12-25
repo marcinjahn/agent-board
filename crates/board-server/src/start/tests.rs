@@ -16,7 +16,7 @@ use super::command::{CageMode, StartLocation};
 use super::*;
 use crate::name_check::NameCheckSettings;
 
-const LAUNCHER: &str = "/checkout/bin/session-board";
+const LAUNCHER: &str = "/checkout/bin/agent-board";
 
 fn short_timings() -> StartTimings {
     StartTimings {
@@ -56,7 +56,7 @@ impl World {
     }
 
     fn sockets(&self) -> SocketDirectory {
-        SocketDirectory::new(self.runtime.path().join("session-board"))
+        SocketDirectory::new(self.runtime.path().join("agent-board"))
     }
 
     fn config(&self) -> Config {

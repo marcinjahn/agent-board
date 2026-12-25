@@ -23,7 +23,7 @@ use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle;
 
-const LAUNCHER: &str = "/checkout/bin/session-board";
+const LAUNCHER: &str = "/checkout/bin/agent-board";
 /// How long the board may take to answer while a start is under way.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(1);
 
@@ -60,7 +60,7 @@ impl Desk {
             .prefix("app")
             .tempdir()
             .expect("a directory to start in");
-        let sockets = runtime.path().join("session-board");
+        let sockets = runtime.path().join("agent-board");
         let search_path = server_bin.path().as_os_str().to_owned();
         let adjust = |config: &mut board_core::config::Config| {
             config.control_sockets = Some(sockets);
@@ -93,7 +93,7 @@ impl Desk {
     }
 
     fn sockets(&self) -> SocketDirectory {
-        SocketDirectory::new(self.runtime.path().join("session-board"))
+        SocketDirectory::new(self.runtime.path().join("agent-board"))
     }
 
     fn directory(&self) -> PathBuf {

@@ -456,8 +456,8 @@ async fn detaching_lets_go_of_every_desktop_viewer_and_the_session_carries_on() 
     assert_eq!(next_message(&mut control).await, detached);
     assert_eq!(read_to_end(&mut desktop).await.last(), Some(&detached));
     terminal
-        .wait_for(b"session-board: this terminal has let go of session let-go, which carries on.");
-    terminal.wait_for(b"Rejoin it with: session-board attach let-go. You can close this terminal.");
+        .wait_for(b"agent-board: this terminal has let go of session let-go, which carries on.");
+    terminal.wait_for(b"Rejoin it with: agent-board attach let-go. You can close this terminal.");
     assert_same_settings(&raw, &terminal.termios());
 
     // What the launching terminal is typed no longer reaches the program, and what the program
@@ -540,7 +540,7 @@ fn attach_refuses_an_unknown_session_and_inside_a_cage() {
         .expect("attach runs");
 
     assert_eq!(unknown.code(), Some(1));
-    terminal.wait_for(b"session-board: attach: there is no session named nowhere\r\n");
+    terminal.wait_for(b"agent-board: attach: there is no session named nowhere\r\n");
     assert_refused(
         &caged,
         "attach: this runs on the host, not inside a cage: a cage cannot reach the sessions' \

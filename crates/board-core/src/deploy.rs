@@ -463,7 +463,7 @@ mod tests {
         }
 
         fn put(&self, sid: &str, value: Value) {
-            let board = Board::from_value(value).expect("a session board");
+            let board = Board::from_value(value).expect("a board");
             self.store.save(sid, &board).expect("saved");
         }
 

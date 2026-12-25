@@ -65,8 +65,8 @@ pub enum EndError {
     #[error("nothing answers on the control socket of session {name}")]
     NotAnswering { name: SessionName },
     #[error(
-        "session {name} was started by a session-board that speaks protocol version(s) \
-         {theirs:?}, and this one speaks {ours:?}; it keeps running, but this session-board \
+        "session {name} was started by an agent-board that speaks protocol version(s) \
+         {theirs:?}, and this one speaks {ours:?}; it keeps running, but this agent-board \
          cannot reach it",
         ours = SUPPORTED_VERSIONS
     )]
@@ -424,8 +424,8 @@ mod tests {
         assert!(matches!(&error, EndError::NoCommonVersion { theirs, .. } if theirs == &[0]));
         assert_eq!(
             error.to_string(),
-            "session old was started by a session-board that speaks protocol version(s) [0], \
-             and this one speaks [1]; it keeps running, but this session-board cannot reach it"
+            "session old was started by an agent-board that speaks protocol version(s) [0], \
+             and this one speaks [1]; it keeps running, but this agent-board cannot reach it"
         );
     }
 

@@ -249,7 +249,7 @@ async fn a_session_without_a_board_or_with_an_invalid_id_is_a_404() {
         desk.refusal(OWN_HOST, Some(OWN_ORIGIN)).await,
         (
             StatusCode::NOT_FOUND,
-            "session s has no board; a session gets one when it is started with `session-board launch`".to_owned()
+            "session s has no board; a session gets one when it is started with `agent-board launch`".to_owned()
         )
     );
     for path in [

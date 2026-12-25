@@ -110,7 +110,7 @@ fn a_line_that_was_not_quoted_is_refused() {
     assert_eq!(output.code, Some(1));
     assert_eq!(
         output.stderr,
-        "session-board: usage: session-board finished [<one line>] [--session <SID>]\n\
+        "agent-board: usage: agent-board finished [<one line>] [--session <SID>]\n\
          quote the line, so that it is one argument\n"
     );
     assert_not_finished(&board, "s1");

@@ -18,8 +18,10 @@ use tempfile::TempDir;
 
 use pty::{FakeSessionHost, Running, Sandbox, Terminal, launch_args, report_dir};
 
-const BUILT: &str = "target/x86_64-unknown-linux-musl/release/session-board";
-const INSTALLED: &str = ".bin/session-board";
+const BUILT: &str = "target/x86_64-unknown-linux-musl/release/agent-board";
+const INSTALLED: &str = ".bin/agent-board";
+/// Where the binary was installed before the board was renamed.
+const OLD_PATH: &str = ".bin/session-board";
 /// A binary from before: its help lists `toggle`.
 const OLD_BINARY: &str = "#!/bin/sh\nprintf '  start  stop  serve  toggle  relink\\n'\n";
 const NEW_BINARY: &str = "#!/bin/sh\nprintf '  start  stop  serve  relink\\n'\n";
@@ -34,12 +36,12 @@ struct Build {
 }
 
 impl Build {
-    /// A build that produces the `session-board` under test.
+    /// A build that produces the `agent-board` under test.
     fn new() -> Self {
         let root = report_dir();
         let build = Self {
             sandbox: Sandbox::new(),
-            product: assert_cmd::cargo::cargo_bin!("session-board").to_owned(),
+            product: assert_cmd::cargo::cargo_bin!("agent-board").to_owned(),
             root,
         };
         // A space in the path shows whether the printed commands can be run as they are.
@@ -114,14 +116,18 @@ impl Build {
 fn checkout(directory: &Path) {
     fs::create_dir_all(directory.join("bin")).expect("bin");
     fs::create_dir_all(directory.join("crates/board-cli")).expect("the crate directory");
-    fs::write(directory.join("bin/session-board"), "").expect("the shim");
+    fs::write(directory.join("bin/agent-board"), "").expect("the shim");
     fs::write(directory.join("Cargo.toml"), "").expect("the manifest");
 }
 
 /// Puts `binary` where the checkout at `directory` has its installed binary.
 fn install(directory: &Path, binary: &str) {
+    install_at(directory, INSTALLED, binary);
+}
+
+fn install_at(directory: &Path, path: &str, binary: &str) {
     fs::create_dir_all(directory.join(".bin")).expect(".bin");
-    write_program(&directory.join(INSTALLED), binary);
+    write_program(&directory.join(path), binary);
 }
 
 fn write_program(path: &Path, script: &str) {
@@ -174,7 +180,7 @@ fn an_old_binary_is_kept_while_a_session_runs() {
     assert!(said.contains(REFUSAL), "{said}");
     assert!(
         said.lines().any(|line| line.starts_with("older ")
-            && line.contains("cannot be reached: started by a session-board")),
+            && line.contains("cannot be reached: started by an agent-board")),
         "{said}"
     );
     let program = build.built().display().to_string().replace(' ', "\\ ");
@@ -253,6 +259,59 @@ fn a_listing_that_fails_refuses_with_what_it_printed() {
         "{output:?}"
     );
     assert_eq!(installed(&build.source()), OLD_BINARY.as_bytes());
+}
+
+#[track_caller]
+fn assert_old_path_runs_the_installed_binary(checkout: &Path) {
+    assert_eq!(
+        fs::read_link(checkout.join(OLD_PATH)).expect("a link at the old path"),
+        Path::new("agent-board")
+    );
+}
+
+#[test]
+fn the_old_path_runs_the_new_program_in_place_of_an_old_binary() {
+    let build = Build::producing("#!/bin/sh\nprintf 'new [%s]' \"$@\"\n");
+    install_at(&build.source(), OLD_PATH, NEW_BINARY);
+
+    let output = build.run(&[]);
+
+    assert_goes_on(&build, &output, &build.source());
+    assert_old_path_runs_the_installed_binary(&build.source());
+    let ran = Command::new(build.source().join(OLD_PATH))
+        .arg("an argument")
+        .output()
+        .expect("the old path runs");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "new [an argument]");
+}
+
+#[test]
+fn a_second_build_leaves_the_link_at_the_old_path() {
+    let build = Build::new();
+    let first = build.run(&[]);
+    assert_goes_on(&build, &first, &build.source());
+
+    let second = build.run(&[]);
+
+    assert_goes_on(&build, &second, &build.source());
+    assert_old_path_runs_the_installed_binary(&build.source());
+}
+
+#[test]
+fn an_old_binary_under_the_old_path_only_is_kept_while_a_session_runs() {
+    let build = Build::new();
+    install_at(&build.source(), OLD_PATH, OLD_BINARY);
+    let _session = FakeSessionHost::start(&build.sandbox, "older", &[0]);
+
+    let output = build.run(&[]);
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(stderr(&output).contains(REFUSAL), "{output:?}");
+    assert_eq!(
+        fs::read(build.source().join(OLD_PATH)).expect("the old binary"),
+        OLD_BINARY.as_bytes()
+    );
+    assert!(!build.source().join(INSTALLED).exists());
 }
 
 #[test]

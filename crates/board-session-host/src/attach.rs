@@ -55,7 +55,7 @@ pub fn attach(options: AttachOptions) -> Result<u8, AttachError> {
         Ended::LetGo => {
             let _ = writeln!(
                 io::stderr(),
-                "session-board: attach: this terminal has let go of session {name}, which carries on"
+                "agent-board: attach: this terminal has let go of session {name}, which carries on"
             );
             0
         }

@@ -4,7 +4,7 @@ expression: "help_of(&[\"cleanup\", \"--help\"], false)"
 ---
 Remove what the board keeps for sessions that are gone.
 
-Usage: session-board cleanup [--older-than <AGE>] [--dry-run] [--yes]
+Usage: agent-board cleanup [--older-than <AGE>] [--dry-run] [--yes]
 
 Options:
       --older-than <AGE>  Take only what last changed at least this long ago, in
@@ -26,11 +26,11 @@ The age is the time since the session's board file last changed. So:
 Nothing that changed within the last minute is ever removed.
 
 Examples:
-  session-board cleanup --dry-run       list what would go, remove nothing
-  session-board cleanup                 list, then ask
-  session-board cleanup --older-than 36h
-                                        what is older than 36 hours
-  session-board cleanup --yes           without a terminal, as in a script
+  agent-board cleanup --dry-run       list what would go, remove nothing
+  agent-board cleanup                 list, then ask
+  agent-board cleanup --older-than 36h
+                                      what is older than 36 hours
+  agent-board cleanup --yes           without a terminal, as in a script
 
 Never removed:
   Anything of a session that is not dead; events.jsonl, events.jsonl.1,

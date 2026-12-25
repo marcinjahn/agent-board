@@ -177,6 +177,8 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             "/health" => {
                 return Ok(Reply::json(
                     StatusCode::OK,
+                    // The name from before the board was renamed stays: a binary from before the
+                    // rename and one from after it have to recognise each other's server.
                     &json!({"service": "session-board"}),
                 ));
             }

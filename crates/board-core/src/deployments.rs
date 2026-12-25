@@ -31,7 +31,7 @@ pub const REQUESTED: &str = "requested";
 
 /// Why a session's write of an item that is a row is refused.
 pub const ITEM_WRITE_REFUSAL: &str = "an item of kind deploy is a row of the deployments view, \
-    which only `session-board deployment` writes; see `session-board deployment --help`";
+    which only `agent-board deployment` writes; see `agent-board deployment --help`";
 
 /// A word that is no state a session can write.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -567,7 +567,7 @@ mod tests {
     };
 
     fn board(items: &Value) -> Board {
-        Board::from_value(json!({"session": {}, "items": items})).expect("a session board")
+        Board::from_value(json!({"session": {}, "items": items})).expect("a board")
     }
 
     fn with_row(row: &Value) -> Board {

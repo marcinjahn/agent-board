@@ -28,7 +28,7 @@ pub fn ensure_not_running() -> Result<(), Failure> {
 pub fn run() -> ExitCode {
     match crate::serve::run() {
         Ok(()) => ExitCode::SUCCESS,
-        // The last line the server writes, which `session-board` shows when it did not start.
+        // The last line the server writes, which `agent-board` shows when it did not start.
         Err(error) => {
             eprintln!("board-server: {error}");
             ExitCode::FAILURE

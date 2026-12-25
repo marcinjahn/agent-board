@@ -4,7 +4,7 @@ expression: "help_of(&[\"done\", \"--help\"], false)"
 ---
 Hand an action back as done, as the agent that did its task.
 
-Usage: session-board done <ID> [NOTE]
+Usage: agent-board done <ID> [NOTE]
 
   <ID>             the id of an open action
   [NOTE]           one quoted line on what you did
@@ -13,10 +13,10 @@ Usage: session-board done <ID> [NOTE]
 
 This counts as the user's tick: the session of the board checks the action and
 closes it. Do the task and verify it first; if you could not do it, do not run
-this. For an action of your own board, set status done with session-board item
+this. For an action of your own board, set status done with agent-board item
 instead.
 
 Prints what it did. A refusal prints the reason and exits with status 1.
 
 Example:
-  session-board done rotate-key "Rotated the key and redeployed"
+  agent-board done rotate-key "Rotated the key and redeployed"

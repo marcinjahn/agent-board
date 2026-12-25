@@ -237,9 +237,20 @@ mod tests {
             }
         }
 
-        /// A `session-board COMMAND` that holds the lock of `name`: a shell of that name which runs
+        /// An `agent-board COMMAND` that holds the lock of `name`: a shell of that name which runs
         /// `script`, in place of the `flock` that took the lock.
-        fn session_board(
+        fn agent_board(
+            fixture: &Fixture,
+            name: &SessionName,
+            command: &str,
+            script: &str,
+        ) -> Self {
+            Self::program("agent-board", fixture, name, command, script)
+        }
+
+        /// As [`StandIn::agent_board`], with a shell called `program`.
+        fn program(
+            program: &str,
             fixture: &Fixture,
             name: &SessionName,
             command: &str,
@@ -248,7 +259,7 @@ mod tests {
             let directory = fixture.dir.path().join("programs");
             std::fs::create_dir_all(&directory).unwrap();
             std::fs::write(directory.join(command), script).unwrap();
-            let executable = directory.join("session-board");
+            let executable = directory.join(program);
             // Copied by another process: one that this test starts meanwhile would keep a file
             // that is written here open, and it could not be run.
             let copied = Command::new("cp")
@@ -268,7 +279,7 @@ mod tests {
         }
 
         fn session_host(fixture: &Fixture, name: &SessionName, script: &str) -> Self {
-            let mut host = Self::session_board(fixture, name, LAUNCH_COMMAND, script);
+            let mut host = Self::agent_board(fixture, name, LAUNCH_COMMAND, script);
             host.wait_for("ready");
             host
         }
@@ -443,7 +454,7 @@ mod tests {
         };
         let server = Fixture::serve(fixture.bind(&old), hello, |_| async {});
         let mut host = StandIn::session_host(&fixture, &old, WAITS);
-        std::fs::remove_file(fixture.dir.path().join("programs/session-board")).unwrap();
+        std::fs::remove_file(fixture.dir.path().join("programs/agent-board")).unwrap();
 
         let result = force(&fixture, &old, FORCE).await;
 
@@ -519,16 +530,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_session_board_that_hosts_no_session_is_left_alone() {
+    async fn a_session_host_from_before_the_rename_is_ended() {
         let fixture = Fixture::new();
         let api = name("api");
         fixture.leave_socket(&api);
-        let mut server = StandIn::session_board(&fixture, &api, "serve", WAITS);
+        let mut host =
+            StandIn::program("session-board", &fixture, &api, LAUNCH_COMMAND, WAITS);
+        host.wait_for("ready");
+
+        let result = force(&fixture, &api, FORCE).await;
+
+        assert!(
+            matches!(result, Ok(EndedByForce::SessionHostEnded)),
+            "{result:?}"
+        );
+        assert_eq!(host.ending_signal(), Some(Signal::TERM.as_raw()));
+    }
+
+    #[tokio::test]
+    async fn a_board_process_that_hosts_no_session_is_left_alone() {
+        let fixture = Fixture::new();
+        let api = name("api");
+        fixture.leave_socket(&api);
+        let mut server = StandIn::agent_board(&fixture, &api, "serve", WAITS);
         server.wait_for("ready");
 
         let result = force(&fixture, &api, FORCE).await;
 
-        assert_not_signalled(&result, "session-board serve");
+        assert_not_signalled(&result, "agent-board serve");
         assert!(server.is_alive());
     }
 
@@ -591,7 +620,7 @@ mod tests {
         fixture.leave_socket(&api);
         let mut first = StandIn::session_host(&fixture, &api, WAITS);
         // It waits for the lock, so it is ready only once the first has let go.
-        let mut second = StandIn::session_board(&fixture, &api, LAUNCH_COMMAND, WAITS);
+        let mut second = StandIn::agent_board(&fixture, &api, LAUNCH_COMMAND, WAITS);
 
         let (result, ()) = tokio::join!(force(&fixture, &api, LONG_HOLD), async {
             tokio::time::sleep(TIMINGS.after_force + LONG_HOLD.hold / 2).await;

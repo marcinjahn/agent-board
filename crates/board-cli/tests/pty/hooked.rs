@@ -166,8 +166,8 @@ impl<'a> HookedSession<'a> {
                 .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
                 .unwrap_or_else(|| panic!("the program has no {name}"))
         };
-        Path::new(value("SESSION_BOARD_STATE")) == self.world.board.state()
-            || value("SESSION_BOARD_PORT") == self.world.board.port.to_string()
+        Path::new(value("AGENT_BOARD_STATE")) == self.world.board.state()
+            || value("AGENT_BOARD_PORT") == self.world.board.port.to_string()
     }
 
     /// Everything typed into the program's terminal so far, byte for byte.
@@ -490,7 +490,7 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
         .sandbox
         .env()
         .into_iter()
-        .find_map(|(name, value)| (name == "SESSION_BOARD_PORT").then_some(value))
+        .find_map(|(name, value)| (name == "AGENT_BOARD_PORT").then_some(value))
         .expect("the sandbox has a port")
         .into_string()
         .expect("a port is text");
@@ -501,9 +501,9 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
         "claude-cage",
         &format!(
             "#!/bin/sh\n\
-             export SESSION_BOARD_STATE={elsewhere}/state SESSION_BOARD_PORT={port}\n\
-             export SESSION_BOARD_RUNTIME_DIR={elsewhere}/runtime\n\
-             export SESSION_BOARD_PROJECTS_DIR={elsewhere}/projects\n\
+             export AGENT_BOARD_STATE={elsewhere}/state AGENT_BOARD_PORT={port}\n\
+             export AGENT_BOARD_RUNTIME_DIR={elsewhere}/runtime\n\
+             export AGENT_BOARD_PROJECTS_DIR={elsewhere}/projects\n\
              {{ AGENT_CAGE=1 AGENT_CAGE_HOST_PID=$$ setsid -f claude \"$@\" 3>&1 >&4 | cat; }} 4>&1\n"
         ),
     );

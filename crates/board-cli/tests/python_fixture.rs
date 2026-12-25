@@ -41,7 +41,7 @@ class FixtureTest(board_support.BoardTestCase):
         return next(session for session in sessions if session["id"] == sid)["live"]
 
     def test_the_environment_names_the_port_the_board_answers_on(self):
-        self.assertEqual(self.env["SESSION_BOARD_PORT"], str(self.port))
+        self.assertEqual(self.env["AGENT_BOARD_PORT"], str(self.port))
         self.assertEqual(self.api("GET", "board")["sessions"], [])
 
     def test_a_session_and_an_item_are_on_the_board_file(self):
@@ -181,7 +181,7 @@ fn the_fixture_runs_a_real_board_for_the_tests_that_load_it() {
 #[test]
 fn the_fixture_starts_the_board_only_through_the_entry_of_the_checkout() {
     let board = board_with_fixture();
-    fs::remove_file(board.checkout().join(".bin/session-board")).expect("no binary");
+    fs::remove_file(board.checkout().join(".bin/agent-board")).expect("no binary");
 
     // One test is enough to start a board.
     let run = run_fixture_tests(&board, &["-k", "environment"]);

@@ -12,7 +12,7 @@ use board_core::lifeline::{ForRemoval, is_live, take_for_removal};
 use rustix::fs::{FlockOperation, flock};
 use tempfile::TempDir;
 
-const USAGE: &str = "session-board: usage: session-board lifeline <session-id> <claude-pid>\n";
+const USAGE: &str = "agent-board: usage: agent-board lifeline <session-id> <claude-pid>\n";
 
 /// A state directory and a home directory, and the processes started in them, which are killed
 /// when the test ends however it ends.
@@ -45,16 +45,16 @@ impl Env {
 
     fn command(&self, state: &Path, args: &[&str]) -> Command {
         assert!(state.starts_with(self.state.path()), "{}", state.display());
-        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("session-board"));
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("agent-board"));
         command
             .args(args)
             .env_clear()
             .env("HOME", self.home.path())
-            .env("SESSION_BOARD_STATE", state)
-            .env("SESSION_BOARD_PORT", "1")
-            .env("SESSION_BOARD_RUNTIME_DIR", self.home.path().join("run"))
+            .env("AGENT_BOARD_STATE", state)
+            .env("AGENT_BOARD_PORT", "1")
+            .env("AGENT_BOARD_RUNTIME_DIR", self.home.path().join("run"))
             .env(
-                "SESSION_BOARD_PROJECTS_DIR",
+                "AGENT_BOARD_PROJECTS_DIR",
                 self.home.path().join("projects"),
             )
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())

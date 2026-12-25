@@ -8,7 +8,7 @@ use crate::user_manager::UserEnvironment;
 
 use super::*;
 
-const COMMAND: &str = "alacritty -e '/checkout/bin/session-board' 'launch' '--cage'";
+const COMMAND: &str = "alacritty -e '/checkout/bin/agent-board' 'launch' '--cage'";
 /// The identity of `eDP-1` in [`Desktop::two_outputs`].
 const PANEL: &str = "Lenovo Group Limited 0x40A9 Unknown";
 /// The identity of `DP-3` in [`Desktop::two_outputs`].

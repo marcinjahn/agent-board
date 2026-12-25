@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use serde_json::Value;
 
-use crate::board::{Board, NoSessionBoard};
+use crate::board::{Board, NotABoard};
 use crate::json::{python_repr, to_file_text};
 use crate::lifeline;
 use crate::state_directory::{BOARDS, LIFELINES, UNFINISHED_EXTENSION};
@@ -51,7 +51,7 @@ enum ReadError {
     #[error(transparent)]
     FormatVersion(#[from] FormatVersionError),
     #[error(transparent)]
-    NoSessionBoard(#[from] NoSessionBoard),
+    NotABoard(#[from] NotABoard),
 }
 
 /// A board that exists but cannot be read.
@@ -65,7 +65,7 @@ pub struct UnreadableBoard {
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
     #[error(
-        "session {sid} has no board; a session gets one when it is started with `session-board launch`"
+        "session {sid} has no board; a session gets one when it is started with `agent-board launch`"
     )]
     NoBoard { sid: String },
     #[error(transparent)]
@@ -141,7 +141,7 @@ impl Store {
     ///
     /// Returns [`LoadError::NoBoard`] when the session has none, and [`LoadError::Unreadable`]
     /// when its file cannot be read, is no JSON, is not in format version [`BOARD_VERSION`], or
-    /// holds no session board.
+    /// holds no board of a session.
     pub fn load(&self, sid: &str) -> Result<Board, LoadError> {
         let file = self.board_file(sid);
         match read_board(&file) {
@@ -534,7 +534,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "session s has no board; a session gets one when it is started with \
-             `session-board launch`"
+             `agent-board launch`"
         );
         let bare = Store::new(store.state_dir().join("absent"));
         assert!(matches!(bare.load("s"), Err(LoadError::NoBoard { .. })));
@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn a_document_that_is_no_session_board_is_unreadable() {
+    fn a_document_that_is_no_agent_board_is_unreadable() {
         let (_directory, store) = store();
         for document in [
             json!({"version": 1}),
@@ -624,7 +624,7 @@ mod tests {
             put_json(&store, "s", &document);
             assert_eq!(
                 reason(&store, "s"),
-                "it holds no session board",
+                "it holds no board of a session",
                 "{document}"
             );
         }

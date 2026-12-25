@@ -6,34 +6,34 @@ expression: runs
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: expected a JSON object, as an argument or on stdin
+agent-board: expected a JSON object, as an argument or on stdin
 
 ["item", "--session", "s1", "a", "nope"] < ""
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: expected a JSON object, as an argument or on stdin
+agent-board: expected a JSON object, as an argument or on stdin
 
 ["item", "--session", "s1", "a", "\"text\""] < ""
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: expected a JSON object, as an argument or on stdin
+agent-board: expected a JSON object, as an argument or on stdin
 
 ["item", "--session", "s1", "a"] < "7"
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: expected a JSON object, as an argument or on stdin
+agent-board: expected a JSON object, as an argument or on stdin
 
 ["item", "--session", "s1", "a"] < ""
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: expected a JSON object, as an argument or on stdin
+agent-board: expected a JSON object, as an argument or on stdin
 
 ["item", "--session", "s1", "a"] < "{} {}"
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: expected a JSON object, as an argument or on stdin
+agent-board: expected a JSON object, as an argument or on stdin

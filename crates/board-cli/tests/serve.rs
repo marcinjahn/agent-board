@@ -1,4 +1,4 @@
-//! `session-board serve`, run as a process. Every server gets its own free port, state directory
+//! `agent-board serve`, run as a process. Every server gets its own free port, state directory
 //! and home directory, so none of them can reach a board that is in use.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
@@ -28,16 +28,16 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 /// `serve` with nothing in its environment but what the test gives it. Its `PATH` holds no program
 /// at all: without a `PATH` it would search the system's directories, where a real `gh` may be.
 fn command(state: &Path, port: u16, home: &Path) -> Command {
-    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("session-board"));
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("agent-board"));
     command
         .arg("serve")
         .env_clear()
         .env("HOME", home)
         .env("PATH", home.join("no-programs"))
-        .env("SESSION_BOARD_STATE", state)
-        .env("SESSION_BOARD_PORT", port.to_string())
-        .env("SESSION_BOARD_RUNTIME_DIR", home.join("run"))
-        .env("SESSION_BOARD_PROJECTS_DIR", home.join(".claude/projects"))
+        .env("AGENT_BOARD_STATE", state)
+        .env("AGENT_BOARD_PORT", port.to_string())
+        .env("AGENT_BOARD_RUNTIME_DIR", home.join("run"))
+        .env("AGENT_BOARD_PROJECTS_DIR", home.join(".claude/projects"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -143,7 +143,7 @@ impl Server {
         let mut stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
         let mut banner = String::new();
         stdout.read_line(&mut banner).expect("the banner line");
-        assert_eq!(banner, format!("Session board: http://127.0.0.1:{port}/\n"));
+        assert_eq!(banner, format!("agent-board: http://127.0.0.1:{port}/\n"));
         Self {
             child,
             _stdout: stdout,
@@ -255,7 +255,7 @@ fn it_prints_the_banner_and_answers_the_health_check() {
 
     let page = server.get("/");
     assert!(page.starts_with("HTTP/1.1 200"), "{page}");
-    assert!(body(&page).contains("<title>Session Board</title>"));
+    assert!(body(&page).contains("<title>agent-board</title>"));
 }
 
 #[test]
@@ -308,14 +308,14 @@ fn a_bad_configuration_ends_the_server_with_the_reason() {
     let state = tempfile::tempdir().expect("state directory");
     let home = tempfile::tempdir().expect("home directory");
     let mut serve = command(state.path(), free_port(), home.path());
-    serve.env("SESSION_BOARD_PORT", "http");
+    serve.env("AGENT_BOARD_PORT", "http");
 
     let exit = run_to_exit(serve);
 
     assert_eq!(exit.status.code(), Some(1));
     assert_eq!(
         exit.stderr,
-        "board-server: SESSION_BOARD_PORT must be a port number, got \"http\"\n"
+        "board-server: AGENT_BOARD_PORT must be a port number, got \"http\"\n"
     );
 }
 
@@ -476,7 +476,7 @@ mod old_sessions {
         }
 
         fn sockets(&self) -> SocketDirectory {
-            SocketDirectory::new(self.runtime.path().join("session-board"))
+            SocketDirectory::new(self.runtime.path().join("agent-board"))
         }
 
         fn start(&self) -> Server {
@@ -484,7 +484,7 @@ mod old_sessions {
             Server::start_on_with(
                 Rc::clone(&self.state),
                 free_port(),
-                &[("SESSION_BOARD_RUNTIME_DIR", runtime)],
+                &[("AGENT_BOARD_RUNTIME_DIR", runtime)],
             )
         }
     }
@@ -668,9 +668,9 @@ fn the_icons_are_served_with_their_types_and_only_to_the_board_s_own_host() {
 mod listen_addresses {
     use super::*;
 
-    const LISTEN_ADDRESSES: &str = "SESSION_BOARD_LISTEN_ADDRESSES";
-    const HOST_NAMES: &str = "SESSION_BOARD_HOST_NAMES";
-    const ALLOW_PUBLIC_ADDRESSES: &str = "SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES";
+    const LISTEN_ADDRESSES: &str = "AGENT_BOARD_LISTEN_ADDRESSES";
+    const HOST_NAMES: &str = "AGENT_BOARD_HOST_NAMES";
+    const ALLOW_PUBLIC_ADDRESSES: &str = "AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES";
 
     /// A public address that is assigned to no machine, so it is never bound or connected to.
     const PUBLIC: &str = "203.0.113.5";
@@ -805,7 +805,7 @@ mod listen_addresses {
         let stderr = stderr_after_shutdown(server);
         assert!(
             stderr.contains(&format!(
-                " board-server: not serving {PUBLIC}: it is a public address; set SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES=1 to serve public addresses\n"
+                " board-server: not serving {PUBLIC}: it is a public address; set AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES=1 to serve public addresses\n"
             )),
             "{stderr}"
         );
@@ -844,7 +844,7 @@ mod listen_addresses {
         let stderr = stderr_after_shutdown(server);
         assert!(
             stderr.contains(
-                " board-server: public addresses are allowed (SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES): the board may be reachable from the internet, with no authentication\n"
+                " board-server: public addresses are allowed (AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES): the board may be reachable from the internet, with no authentication\n"
             ),
             "{stderr}"
         );
@@ -867,7 +867,7 @@ mod listen_addresses {
         assert_eq!(exit.stdout, "");
         assert_eq!(
             exit.stderr,
-            "board-server: SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES must be 1, true or yes to switch it on, or 0, false or no, got \"maybe\"\n"
+            "board-server: AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES must be 1, true or yes to switch it on, or 0, false or no, got \"maybe\"\n"
         );
     }
 
@@ -993,7 +993,7 @@ mod listen_addresses {
         assert_eq!(exit.stdout, "");
         assert_eq!(
             exit.stderr,
-            "board-server: SESSION_BOARD_LISTEN_ADDRESSES must list IP addresses, got \"pc.lan\"\n"
+            "board-server: AGENT_BOARD_LISTEN_ADDRESSES must list IP addresses, got \"pc.lan\"\n"
         );
     }
 
@@ -1010,4 +1010,18 @@ mod listen_addresses {
         assert!(status.success(), "{status}");
         assert!(asked.elapsed() < STOP_TIMEOUT);
     }
+}
+
+#[test]
+fn a_setting_under_its_old_name_is_honoured_and_named_once_in_the_log() {
+    let server = Server::start_with(&[("SESSION_BOARD_HOST_NAMES", "old-name.test")]);
+    let host = format!("old-name.test:{}", server.port);
+
+    let health = server.get_from(Ipv4Addr::LOCALHOST.into(), &host, "/health");
+    assert!(health.starts_with("HTTP/1.1 200"), "{health}");
+
+    let log = stderr_after_shutdown(server);
+    let warning = "SESSION_BOARD_HOST_NAMES is the old name of the setting \
+                   AGENT_BOARD_HOST_NAMES";
+    assert_eq!(log.matches(warning).count(), 1, "{log}");
 }

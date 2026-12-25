@@ -220,7 +220,7 @@ fn input_lines(reports: &Path) -> Vec<String> {
 /// The notice a desktop viewer of size `viewer` is shown in session `name` of size `session`.
 fn notice(name: &str, viewer: Size, session: Size) -> Vec<u8> {
     format!(
-        "\x1b[0m\x1b[H\x1b[2Jsession-board: this terminal is {}x{}, smaller than session {name} at \
+        "\x1b[0m\x1b[H\x1b[2Jagent-board: this terminal is {}x{}, smaller than session {name} at \
          {}x{}.\r\nType here to give the session this terminal's size, or make the window larger.",
         viewer.cols, viewer.rows, session.cols, session.rows
     )
@@ -1142,13 +1142,13 @@ fn detach_lets_go_of_every_desktop_viewer_and_the_session_carries_on() {
     for ((viewer, attach), before) in viewers.iter().zip(&mut attaches).zip(&before) {
         assert_eq!(attach.wait().code(), Some(0));
         viewer.wait_for(
-            b"session-board: attach: this terminal has let go of session let-go, which carries on",
+            b"agent-board: attach: this terminal has let go of session let-go, which carries on",
         );
         assert_same_settings(before, &viewer.termios());
     }
     launching.wait_for(
-        b"session-board: this terminal has let go of session let-go, which carries on. Rejoin it \
-          with: session-board attach let-go. You can close this terminal.\r\n",
+        b"agent-board: this terminal has let go of session let-go, which carries on. Rejoin it \
+          with: agent-board attach let-go. You can close this terminal.\r\n",
     );
     let shown = launching.output().len();
 

@@ -26,8 +26,8 @@ fn state_in_the_refusal(sandbox: &Sandbox) -> String {
         .strip_prefix("sessions are still running, so nothing was changed:\n  api: ")
         .and_then(|rest| {
             rest.strip_suffix(
-                "\nEnd each with `session-board kill <name>`; one that does not answer with \
-                 `session-board kill --force <name>`.",
+                "\nEnd each with `agent-board kill <name>`; one that does not answer with \
+                 `agent-board kill --force <name>`.",
             )
         })
         .unwrap_or_else(|| panic!("an unexpected refusal: {refusal}"))

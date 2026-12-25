@@ -93,7 +93,7 @@ impl App {
     }
 
     /// As [`App::new`], starting sessions from the page with `launcher`, the checkout's
-    /// `bin/session-board`. A server without one cannot start sessions.
+    /// `bin/agent-board`. A server without one cannot start sessions.
     #[must_use]
     pub fn with_launcher(config: Config, launcher: impl Into<PathBuf>) -> Self {
         Self::with_start_timings(config, launcher, StartTimings::default())

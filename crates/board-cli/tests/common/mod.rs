@@ -1,5 +1,5 @@
-//! A fake checkout with its own board server endpoint, and the `session-board` binary run inside
-//! it through the checkout's `bin/session-board` shim, as sessions run it. Every board gets a free
+//! A fake checkout with its own board server endpoint, and the `agent-board` binary run inside
+//! it through the checkout's `bin/agent-board` shim, as sessions run it. Every board gets a free
 //! port, a state directory and a home directory of its own, so none of them can reach a board
 //! that is in use.
 //!
@@ -150,7 +150,7 @@ impl Board {
     /// defaults of a deploy hub test. A later pair for the same name wins.
     pub fn serving_with(env: &[(&str, &str)]) -> Self {
         let mut board = Self::run_by(Runner::Test);
-        board.extra_env = [("SESSION_BOARD_DEPLOY_OWNERS", DEPLOY_OWNER)]
+        board.extra_env = [("AGENT_BOARD_DEPLOY_OWNERS", DEPLOY_OWNER)]
             .iter()
             .chain(env)
             .map(|&(name, value)| (name.to_owned(), value.to_owned()))
@@ -173,12 +173,12 @@ impl Board {
         let root = checkout.path();
         fs::create_dir(root.join(".bin")).expect("the .bin directory");
         fs::create_dir(root.join("bin")).expect("the bin directory");
-        let binary = assert_cmd::cargo::cargo_bin!("session-board");
-        let link = root.join(".bin/session-board");
+        let binary = assert_cmd::cargo::cargo_bin!("agent-board");
+        let link = root.join(".bin/agent-board");
         if fs::hard_link(binary, &link).is_err() {
             fs::copy(binary, &link).expect("a copy of the binary");
         }
-        copy_from_workspace("bin/session-board", &root.join("bin"));
+        copy_from_workspace("bin/agent-board", &root.join("bin"));
         let state = temp_dir();
         let stand_in = StandIn::new(temp_dir(), root, state.path());
         let github = temp_dir();
@@ -216,16 +216,16 @@ impl Board {
         self.extra_env
             .iter()
             .rev()
-            .find(|(name, _)| name == "SESSION_BOARD_RUNTIME_DIR")
+            .find(|(name, _)| name == "AGENT_BOARD_RUNTIME_DIR")
             .map_or_else(
                 || self.runtime.path().to_owned(),
                 |(_, value)| PathBuf::from(value),
             )
     }
 
-    /// The checkout's `bin/session-board`, which every run of the binary goes through.
+    /// The checkout's `bin/agent-board`, which every run of the binary goes through.
     pub fn entry(&self) -> PathBuf {
-        self.checkout().join("bin/session-board")
+        self.checkout().join("bin/agent-board")
     }
 
     pub fn state_file(&self, name: &str) -> PathBuf {
@@ -318,15 +318,15 @@ impl Board {
             .env_clear()
             .env("PATH", self.path())
             .env("HOME", self.home())
-            .env("SESSION_BOARD_STATE", self.state())
-            .env("SESSION_BOARD_PORT", self.port.to_string())
-            .env("SESSION_BOARD_RUNTIME_DIR", self.runtime.path())
+            .env("AGENT_BOARD_STATE", self.state())
+            .env("AGENT_BOARD_PORT", self.port.to_string())
+            .env("AGENT_BOARD_RUNTIME_DIR", self.runtime.path())
             .env(
-                "SESSION_BOARD_PROJECTS_DIR",
+                "AGENT_BOARD_PROJECTS_DIR",
                 self.home().join(".claude/projects"),
             );
         if self.runner == Runner::Service {
-            command.env("SESSION_BOARD_SERVICE", TEST_SERVICE);
+            command.env("AGENT_BOARD_SERVICE", TEST_SERVICE);
         }
         command.envs(self.extra_env.iter().map(|(name, value)| (name, value)));
         assert_temporary_board(&command);

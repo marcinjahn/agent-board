@@ -32,7 +32,7 @@ impl Board {
                 "items": {},
                 "deliveries": {},
             }))
-            .expect("a session board"),
+            .expect("a board"),
             Err(error) => panic!("the board of {sid}: {error}"),
         };
         let mut session = board.session_mut();

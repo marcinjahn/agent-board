@@ -215,9 +215,9 @@ mod tests {
         ];
 
         let command =
-            pty.program_command(Path::new("/opt/session-board"), OsStr::new("claude"), &args);
+            pty.program_command(Path::new("/opt/agent-board"), OsStr::new("claude"), &args);
 
-        assert_eq!(command.get_program(), "/opt/session-board");
+        assert_eq!(command.get_program(), "/opt/agent-board");
         let arguments: Vec<&OsStr> = command.get_args().collect();
         assert_eq!(
             arguments,

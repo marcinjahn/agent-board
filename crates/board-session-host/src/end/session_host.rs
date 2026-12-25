@@ -12,14 +12,17 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use board_core::config::BOARD_NAME;
+use board_core::forwarding::OLD_BOARD_NAME;
 use rustix::process::{Signal, geteuid};
 
 use super::process::Process;
 use crate::host::LAUNCH_COMMAND;
 use crate::socket_dir::{SessionName, SocketDirectory};
 
-/// The file name of the executable a session host runs.
-const EXECUTABLE: &str = "session-board";
+/// The file names of the executable a session host runs: one started before the board was renamed
+/// keeps the old name for as long as it lives.
+const EXECUTABLES: [&str; 2] = [BOARD_NAME, OLD_BOARD_NAME];
 /// What the kernel adds to the path of an executable that was removed or replaced.
 const DELETED: &[u8] = b" (deleted)";
 
@@ -175,7 +178,7 @@ fn is_exclusive_lock_of(line: &str, pid: u32) -> bool {
         && words.next().and_then(|word| word.parse().ok()) == Some(pid)
 }
 
-/// Checks that process `pid` is a `session-board` running the command that hosts a session.
+/// Checks that process `pid` is an `agent-board` running the command that hosts a session.
 fn check_program(pid: u32) -> Result<(), NoSessionHost> {
     if pid == std::process::id() {
         return Err(NoSessionHost::ThisProcess);
@@ -191,7 +194,11 @@ fn check_program(pid: u32) -> Result<(), NoSessionHost> {
     let command = command_line.split(|&byte| byte == 0).nth(1);
     // The arguments of another program may hold anything, so they are not shown.
     let command = match command {
-        Some(command) if path.file_name() == Some(OsStr::new(EXECUTABLE)) => {
+        Some(command)
+            if EXECUTABLES
+                .iter()
+                .any(|&name| path.file_name() == Some(OsStr::new(name))) =>
+        {
             if command == LAUNCH_COMMAND.as_bytes() {
                 return Ok(());
             }

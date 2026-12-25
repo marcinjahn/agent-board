@@ -260,7 +260,7 @@ async fn a_session_without_a_board_neither_names_an_initiative_nor_has_a_plan() 
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
         assert_eq!(
             reply.error(),
-            "session none has no board; a session gets one when it is started with `session-board launch`"
+            "session none has no board; a session gets one when it is started with `agent-board launch`"
         );
     }
     assert!(!desk.board.path("boards/none.json").exists());

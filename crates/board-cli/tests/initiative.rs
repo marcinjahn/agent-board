@@ -31,8 +31,8 @@ fn desk(sessions: &[&str]) -> Desk {
     let runtime = tempfile::tempdir().expect("a runtime directory");
     let projects = tempfile::tempdir().expect("a projects directory");
     let board = Board::serving_with(&[
-        ("SESSION_BOARD_RUNTIME_DIR", text_of(runtime.path())),
-        ("SESSION_BOARD_PROJECTS_DIR", text_of(projects.path())),
+        ("AGENT_BOARD_RUNTIME_DIR", text_of(runtime.path())),
+        ("AGENT_BOARD_PROJECTS_DIR", text_of(projects.path())),
     ]);
     for sid in sessions {
         board.session(sid, &json!({"title": sid}));

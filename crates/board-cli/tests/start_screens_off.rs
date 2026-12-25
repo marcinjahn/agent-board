@@ -198,7 +198,7 @@ mod monitors_off {
 
     #[test]
     fn the_session_output_plays_no_part_and_is_not_mentioned() {
-        let starting = monitors_off(&[("SESSION_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
+        let starting = monitors_off(&[("AGENT_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
         let directory = starting.directory_outside_work_roots("harbor-app");
 
         assert_waiting_start(&starting, &host_request(&directory));
@@ -400,7 +400,7 @@ mod one_monitor_lit {
 
     #[test]
     fn a_session_output_that_is_powered_off_gives_way_to_the_lit_output_with_a_warning() {
-        let starting = monitors_off(&[("SESSION_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
+        let starting = monitors_off(&[("AGENT_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
         let desktop = &starting.desktop;
         desktop.set_output_powered(LAPTOP_SCREEN, Some(true));
         desktop.focus_output(LAPTOP_SCREEN);
@@ -439,7 +439,7 @@ mod one_monitor_lit {
 
     #[test]
     fn outputs_that_do_not_say_whether_they_are_powered_start_as_ordinary() {
-        let starting = Starting::new(&[("SESSION_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
+        let starting = Starting::new(&[("AGENT_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
         starting.record("claude");
         let desktop = &starting.desktop;
         desktop.add_output(SECOND_OUTPUT);

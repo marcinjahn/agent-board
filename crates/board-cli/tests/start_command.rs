@@ -206,7 +206,7 @@ fn awkward_characters_reach_a_cage_session_intact() {
 
 #[test]
 fn the_window_opens_on_a_new_workspace_of_the_session_output_and_the_desktop_returns() {
-    let starting = Starting::new(&[("SESSION_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
+    let starting = Starting::new(&[("AGENT_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
     starting.record("claude");
     let desktop = &starting.desktop;
     desktop.add_output(SECOND_OUTPUT);
@@ -257,7 +257,7 @@ fn the_window_opens_on_a_new_workspace_of_the_session_output_and_the_desktop_ret
 #[test]
 fn a_session_output_named_by_its_identity_in_another_case_gets_the_window_without_a_warning() {
     let identity = "TEST VENDOR MONITOR 0002";
-    let starting = Starting::new(&[("SESSION_BOARD_SESSION_OUTPUT", identity)]);
+    let starting = Starting::new(&[("AGENT_BOARD_SESSION_OUTPUT", identity)]);
     starting.record("claude");
     let desktop = &starting.desktop;
     desktop.add_output(SECOND_OUTPUT);
@@ -294,7 +294,7 @@ fn a_session_output_named_by_its_identity_in_another_case_gets_the_window_withou
 
 #[test]
 fn a_session_output_that_is_not_connected_gives_way_to_the_focused_output_with_a_warning() {
-    let starting = Starting::new(&[("SESSION_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
+    let starting = Starting::new(&[("AGENT_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
     starting.record("claude");
     let desktop = &starting.desktop;
     let earlier_window = desktop.add_window(FIRST_OUTPUT);
@@ -324,7 +324,7 @@ fn a_session_output_that_is_not_connected_gives_way_to_the_focused_output_with_a
 
 #[test]
 fn a_session_output_that_is_disabled_gives_way_to_the_focused_output_with_a_warning() {
-    let starting = Starting::new(&[("SESSION_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
+    let starting = Starting::new(&[("AGENT_BOARD_SESSION_OUTPUT", SECOND_OUTPUT)]);
     starting.record("claude");
     let desktop = &starting.desktop;
     desktop.set_output_identity(FIRST_OUTPUT, None);
@@ -449,7 +449,7 @@ fn a_window_that_existed_before_is_never_taken_for_the_sessions_even_with_its_pi
 
 #[test]
 fn the_plain_integration_hands_the_command_to_systemd_run_and_never_calls_the_window_manager() {
-    let starting = Starting::new(&[("SESSION_BOARD_WINDOW_MANAGER", "plain")]);
+    let starting = Starting::new(&[("AGENT_BOARD_WINDOW_MANAGER", "plain")]);
     starting.record("claude");
     let desktop = &starting.desktop;
     desktop.add_window(FIRST_OUTPUT);

@@ -1,4 +1,4 @@
-//! `session-board cleanup` against everything it may look at: each test takes down the whole of
+//! `agent-board cleanup` against everything it may look at: each test takes down the whole of
 //! the state directory, the runtime directory, the home and a directory outside them, and compares
 //! it with what has to be left.
 //!
@@ -150,7 +150,7 @@ fn a_dry_run_makes_no_missing_directory() {
     let runtime = absent.path().join("runtime");
     let runtime_text = runtime.to_str().expect("a UTF-8 path");
     for server in BOTH {
-        let board = server.board_with(&[("SESSION_BOARD_RUNTIME_DIR", runtime_text)]);
+        let board = server.board_with(&[("AGENT_BOARD_RUNTIME_DIR", runtime_text)]);
         let world = World::new(board.state(), board.home(), &runtime, SystemTime::now());
         world.session("dead", None, OLD);
         // Taken after the start, at which a server may make its directory of control sockets.
@@ -180,9 +180,9 @@ fn a_dry_run_makes_no_missing_directory() {
     assert_temporary(&state);
     assert_temporary(&runtime);
     let overridden = [
-        ("SESSION_BOARD_STATE", state.to_str().expect("UTF-8")),
+        ("AGENT_BOARD_STATE", state.to_str().expect("UTF-8")),
         (
-            "SESSION_BOARD_RUNTIME_DIR",
+            "AGENT_BOARD_RUNTIME_DIR",
             runtime.to_str().expect("UTF-8"),
         ),
     ];
@@ -319,8 +319,8 @@ fn ask(sandbox: &Sandbox, board: &Board, terminal: &Terminal) -> Running {
     assert_temporary(board.state());
     let mut command = sandbox.session_command(terminal, ["cleanup"]);
     command
-        .env("SESSION_BOARD_STATE", board.state())
-        .env("SESSION_BOARD_PORT", board.port.to_string());
+        .env("AGENT_BOARD_STATE", board.state())
+        .env("AGENT_BOARD_PORT", board.port.to_string());
     assert_temporary_board(&command);
     let cleanup = Running::spawn(command);
     terminal.wait_for(QUESTION);
@@ -348,7 +348,7 @@ fn what_comes_into_use_while_the_command_waits_is_kept() {
         let sandbox = Sandbox::new();
         let runtime = sandbox_runtime(&sandbox);
         let board = server.board_with(&[(
-            "SESSION_BOARD_RUNTIME_DIR",
+            "AGENT_BOARD_RUNTIME_DIR",
             runtime.to_str().expect("a UTF-8 path"),
         )]);
         let world = World::new(board.state(), sandbox.home(), &runtime, SystemTime::now());
@@ -484,8 +484,8 @@ fn a_linked_subdirectory_is_not_followed() {
                 "state/lifelines/dead",
                 "state/lifelines/linked",
                 "state/images/harbor-app-1",
-                "runtime/session-board/harbor-app-1",
-                "runtime/session-board/.harbor-app-1",
+                "runtime/agent-board/harbor-app-1",
+                "runtime/agent-board/.harbor-app-1",
             ],
         ),
         (
@@ -498,8 +498,8 @@ fn a_linked_subdirectory_is_not_followed() {
                 "state/sessions/orphan",
                 "state/lifelines/",
                 "state/images/harbor-app-1",
-                "runtime/session-board/harbor-app-1",
-                "runtime/session-board/.harbor-app-1",
+                "runtime/agent-board/harbor-app-1",
+                "runtime/agent-board/.harbor-app-1",
             ],
         ),
         (
@@ -509,8 +509,8 @@ fn a_linked_subdirectory_is_not_followed() {
                 "state/sessions/linked",
                 "state/lifelines/linked",
                 "state/images/",
-                "runtime/session-board/harbor-app-1",
-                "runtime/session-board/.harbor-app-1",
+                "runtime/agent-board/harbor-app-1",
+                "runtime/agent-board/.harbor-app-1",
             ],
         ),
         ("watchers", &["state/watchers/"]),
@@ -537,7 +537,7 @@ fn a_linked_subdirectory_is_not_followed() {
             };
             match server {
                 Server::None => {
-                    let line = format!("session-board: cleanup: {warning}");
+                    let line = format!("agent-board: cleanup: {warning}");
                     assert!(
                         !output.stderr.is_empty() && output.stderr.lines().all(|said| said == line),
                         "{directory}: {output:?}"
@@ -769,7 +769,7 @@ fn what_cannot_be_removed_is_named_and_the_rest_goes() {
 
         assert_eq!(output.code, Some(1), "{server:?}: {output:?}");
         let failed = ["layout/window-1", "unfinished-write/layouts/z.json.tmp"].map(|id| {
-            format!("session-board: cleanup: cannot remove {id}: Permission denied (os error 13)\n")
+            format!("agent-board: cleanup: cannot remove {id}: Permission denied (os error 13)\n")
         });
         assert_eq!(output.stderr, failed.concat(), "{server:?}");
         world
@@ -816,10 +816,10 @@ fn the_guard_refuses_a_directory_outside_the_temporary_roots() {
         way_out.join("state"),
     ];
     let guarded = |state: &Path, runtime: &Path| {
-        let mut command = Command::new("/nonexistent/session-board");
+        let mut command = Command::new("/nonexistent/agent-board");
         command
-            .env("SESSION_BOARD_STATE", state)
-            .env("SESSION_BOARD_RUNTIME_DIR", runtime);
+            .env("AGENT_BOARD_STATE", state)
+            .env("AGENT_BOARD_RUNTIME_DIR", runtime);
         panic::catch_unwind(AssertUnwindSafe(move || assert_temporary_board(&command)))
     };
 

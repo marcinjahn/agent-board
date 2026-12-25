@@ -19,7 +19,7 @@ use crate::hook_input::read_valid_session_id;
 
 /// The start note. `{sb}` stands for the board's command and `{command}` for the words that
 /// introduce it.
-const NOTE: &str = r#"Session board: the user keeps a local web page that shows what each of their Claude Code sessions is doing and what it needs from them. The board tracks this session's title, state, activity and pull requests by itself: report none of them. {command} and knows this session; `{sb} <command> --help` has the fields.
+const NOTE: &str = r#"agent-board: the user keeps a local web page that shows what each of their Claude Code sessions is doing and what it needs from them. The board tracks this session's title, state, activity and pull requests by itself: report none of them. {command} and knows this session; `{sb} <command> --help` has the fields.
 
 - A decision you need from the user: record it with one call, then ask in plain text, not with a question dialog:
   {sb} item <id> <<'JSON'
@@ -38,7 +38,7 @@ const ON_THE_PATH: &str = "`{sb}` is on your PATH";
 const BY_ITS_PATH: &str = "The board's command is `{sb}`";
 
 /// The launcher's name.
-const SHORT_COMMAND: &str = "session-board";
+const SHORT_COMMAND: &str = "agent-board";
 
 /// The environment variable in which Claude Code names how it was started. It is not documented:
 /// should a later Claude Code drop or rename it, a headless run is given what any other run is and
@@ -79,7 +79,7 @@ fn output() -> Option<String> {
     let note = if prepare_bash_commands(&checkout).is_ok() {
         note(ON_THE_PATH, SHORT_COMMAND)
     } else {
-        let launcher = checkout.session_board();
+        let launcher = checkout.agent_board();
         note(BY_ITS_PATH, &shell_word(launcher.to_str()?))
     };
     Some(adding_context(&note))
@@ -140,15 +140,15 @@ mod tests {
 
     #[test]
     fn the_two_forms_differ_only_in_the_command_and_its_introduction() {
-        let path = "/opt/board/bin/session-board";
+        let path = "/opt/board/bin/agent-board";
 
         assert_eq!(
             note(ON_THE_PATH, SHORT_COMMAND)
                 .replace(
-                    "`session-board` is on your PATH",
-                    "The board's command is `session-board`"
+                    "`agent-board` is on your PATH",
+                    "The board's command is `agent-board`"
                 )
-                .replace("session-board", path),
+                .replace("agent-board", path),
             note(BY_ITS_PATH, path)
         );
     }

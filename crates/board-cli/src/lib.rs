@@ -1,4 +1,4 @@
-//! Command-line interface of the session board.
+//! Command-line interface of agent-board.
 
 pub mod availability;
 mod bash_environment;

@@ -149,8 +149,8 @@ impl Fixture {
         fs::create_dir_all(repo_root.join(".bin")).unwrap();
         fs::write(repo_root.join("Cargo.toml"), "").unwrap();
         fs::create_dir_all(repo_root.join("crates/board-cli")).unwrap();
-        fs::write(repo_root.join("bin/session-board"), "#!/bin/sh\n").unwrap();
-        fs::write(repo_root.join(".bin/session-board"), "binary").unwrap();
+        fs::write(repo_root.join("bin/agent-board"), "#!/bin/sh\n").unwrap();
+        fs::write(repo_root.join(".bin/agent-board"), "binary").unwrap();
         let repo_root = fs::canonicalize(repo_root).unwrap();
         let home = fs::canonicalize(home).unwrap();
         Self {
@@ -202,7 +202,7 @@ impl Fixture {
     }
 
     pub fn installed_binary(&self) -> PathBuf {
-        self.ctx.repo_root.join(".bin/session-board")
+        self.ctx.repo_root.join(".bin/agent-board")
     }
 
     /// Makes `systemctl` exit with a failure after printing `stderr`.

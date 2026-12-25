@@ -1,4 +1,4 @@
-//! The texts `session-board` prints for people: the top-level usage and the help of the
+//! The texts `agent-board` prints for people: the top-level usage and the help of the
 //! commands that have one.
 //!
 //! The help of a command is laid out by `clap`; what it cannot lay out itself is here, with the
@@ -6,8 +6,8 @@
 
 use board_core::deployments::{RowState, RunState};
 
-/// What a usage error prints, and what `session-board --help` prints.
-pub const USAGE: &str = "usage: session-board <command> [arguments]
+/// What a usage error prints, and what `agent-board --help` prints.
+pub const USAGE: &str = "usage: agent-board <command> [arguments]
 
 Sessions you can leave and rejoin:
   launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
@@ -18,7 +18,7 @@ Sessions you can leave and rejoin:
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
-See 'session-board <command> --help' for any of these six, and for item,
+See 'agent-board <command> --help' for any of these six, and for item,
 show, done, finished, initiative and deployment below.
 
 The board:
@@ -37,7 +37,7 @@ The board:
 pub const LAUNCH_ABOUT: &str =
     "Start Claude Code in this terminal as a session you can leave and rejoin.";
 
-pub const LAUNCH_USAGE: &str = "session-board launch [OPTIONS] [--] [ARGS]...";
+pub const LAUNCH_USAGE: &str = "agent-board launch [OPTIONS] [--] [ARGS]...";
 
 pub const LAUNCH_TEMPLATE: &str = "{about}
 
@@ -46,27 +46,27 @@ pub const LAUNCH_TEMPLATE: &str = "{about}
 {all-args}{after-help}";
 
 pub const LAUNCH_AFTER_HELP: &str = r#"Examples:
-  session-board launch                  claude-cage in this directory
-  session-board launch --host           claude on the host
-  session-board launch --resume         claude-cage, resuming a conversation
-  session-board launch --host -c "fix it"
-                                        claude on the host, with -c "fix it"
-  session-board launch --name api --cwd ~/code/api
-                                        claude-cage named api in ~/code/api
-  session-board launch --name api -- --name x
-                                        -- before claude's own --name, --cwd,
-                                        --host, --cage or --help
+  agent-board launch                  claude-cage in this directory
+  agent-board launch --host           claude on the host
+  agent-board launch --resume         claude-cage, resuming a conversation
+  agent-board launch --host -c "fix it"
+                                      claude on the host, with -c "fix it"
+  agent-board launch --name api --cwd ~/code/api
+                                      claude-cage named api in ~/code/api
+  agent-board launch --name api -- --name x
+                                      -- before claude's own --name, --cwd,
+                                      --host, --cage or --help
 
 Good to know:
   Closing the terminal does not end the session: it carries on.
-    Find it with: session-board list
-    Rejoin it with: session-board attach <NAME>
+    Find it with: agent-board list
+    Rejoin it with: agent-board attach <NAME>
   The session ends when claude-cage or claude exits.
   Run this on the host, not inside a cage.
   Do not press Ctrl+Z in a launched session: it does not suspend to the
   shell, and it can hang the session or leave the terminal broken."#;
 
-pub const LIST_ABOUT: &str = "List the running sessions started with session-board launch.";
+pub const LIST_ABOUT: &str = "List the running sessions started with agent-board launch.";
 
 pub const LIST_TEMPLATE: &str = "{about}
 
@@ -78,11 +78,11 @@ terminals and browsers showing it, and its directory.
 {all-args}{after-help}";
 
 pub const LIST_AFTER_HELP: &str = "Example:
-  session-board list
+  agent-board list
 
 Good to know:
   Run this on the host, not inside a cage.
-  A session started by a session-board this one cannot talk to is listed
+  A session started by an agent-board this one cannot talk to is listed
   with a note; it keeps running.";
 
 pub const ATTACH_ABOUT: &str = "Join a running session from this terminal.";
@@ -99,10 +99,10 @@ this terminal's size. If this terminal is smaller than the session, you see
 a notice instead until you type or enlarge the window.{after-help}";
 
 pub const ATTACH_AFTER_HELP: &str = "Example:
-  session-board attach api
+  agent-board attach api
 
 Good to know:
-  No key detaches. Close this terminal, or run session-board detach <NAME>
+  No key detaches. Close this terminal, or run agent-board detach <NAME>
   from another one: the session carries on either way.
   Run this on the host, not inside a cage.
   Do not press Ctrl+Z in the session.";
@@ -117,10 +117,10 @@ pub const DETACH_TEMPLATE: &str = "{about}
 
 Every terminal showing the session lets go of it, the one it was launched
 from included: that one shows a note and can then be closed. Rejoin with
-session-board attach <NAME>.{after-help}";
+agent-board attach <NAME>.{after-help}";
 
 pub const DETACH_AFTER_HELP: &str = "Example:
-  session-board detach api
+  agent-board detach api
 
 Good to know:
   Run this on the host, not inside a cage.";
@@ -128,8 +128,8 @@ Good to know:
 pub const KILL_ABOUT: &str =
     "End sessions: their programs are asked to end, and killed if they do not.";
 
-pub const KILL_USAGE: &str = "session-board kill [--force] <NAME>...
-       session-board kill [--force] --all";
+pub const KILL_USAGE: &str = "agent-board kill [--force] <NAME>...
+       agent-board kill [--force] --all";
 
 pub const KILL_TEMPLATE: &str = "{about}
 
@@ -143,20 +143,20 @@ exits on its own. The program is asked to terminate first, and is killed if it
 has not ended after 10 seconds. For a cage session the container is removed.
 
 The program is not asked about unsaved work. To end one session politely
-instead, attach to it and exit the program: session-board attach <NAME>.
+instead, attach to it and exit the program: agent-board attach <NAME>.
 --all ends every running session at once, without asking.
 
 Use --force when kill says that it could not reach a session or that the
 session has not ended. The way above is tried first. Only when it fails is the
-session-board process that hosts the session ended itself. The program loses
+agent-board process that hosts the session ended itself. The program loses
 its terminal then and normally ends with it, but that is not checked, and the
 container of a cage session may keep running.{after-help}";
 
 pub const KILL_AFTER_HELP: &str = "Examples:
-  session-board kill api
-  session-board kill api web
-  session-board kill --all
-  session-board kill --force api
+  agent-board kill api
+  agent-board kill api web
+  agent-board kill --all
+  agent-board kill --force api
 
 Good to know:
   Run this on the host, not inside a cage.
@@ -169,9 +169,9 @@ word this command does not know (its own options first)";
 pub const LAUNCH_NAME_HELP: &str = "Name the session (letters, digits, . _ -); it must not be
 in use [default: the directory's name, made unique]";
 
-pub const SESSION_NAME_HELP: &str = "The session's name, as session-board list shows it";
+pub const SESSION_NAME_HELP: &str = "The session's name, as agent-board list shows it";
 
-pub const KILL_NAMES_HELP: &str = "The sessions' names, as session-board list shows them";
+pub const KILL_NAMES_HELP: &str = "The sessions' names, as agent-board list shows them";
 
 pub const KILL_ALL_HELP: &str = "End every running session";
 
@@ -179,7 +179,7 @@ pub const KILL_FORCE_HELP: &str = "Also end a session that cannot be reached or 
 
 pub const CLEANUP_ABOUT: &str = "Remove what the board keeps for sessions that are gone.";
 
-pub const CLEANUP_USAGE: &str = "session-board cleanup [--older-than <AGE>] [--dry-run] [--yes]";
+pub const CLEANUP_USAGE: &str = "agent-board cleanup [--older-than <AGE>] [--dry-run] [--yes]";
 
 pub const CLEANUP_TEMPLATE: &str = "{about}
 
@@ -200,11 +200,11 @@ The age is the time since the session's board file last changed. So:
 Nothing that changed within the last minute is ever removed.{after-help}";
 
 pub const CLEANUP_AFTER_HELP: &str = "Examples:
-  session-board cleanup --dry-run       list what would go, remove nothing
-  session-board cleanup                 list, then ask
-  session-board cleanup --older-than 36h
-                                        what is older than 36 hours
-  session-board cleanup --yes           without a terminal, as in a script
+  agent-board cleanup --dry-run       list what would go, remove nothing
+  agent-board cleanup                 list, then ask
+  agent-board cleanup --older-than 36h
+                                      what is older than 36 hours
+  agent-board cleanup --yes           without a terminal, as in a script
 
 Never removed:
   Anything of a session that is not dead; events.jsonl, events.jsonl.1,
@@ -232,7 +232,7 @@ pub const BOARD_TEMPLATE: &str = "{about}
 
 pub const ITEM_ABOUT: &str = "Add an item to a session's board, or change fields of one.";
 
-pub const ITEM_USAGE: &str = "session-board item <ID> [JSON]";
+pub const ITEM_USAGE: &str = "agent-board item <ID> [JSON]";
 
 pub const ITEM_AFTER_HELP: &str = r#"  <ID>             a short slug such as merge-pr-412, the item's for good
   [JSON]           an object of the fields to set, else read from stdin;
@@ -272,16 +272,16 @@ Rules:
   An action that turns out not done is set to open again, with a note.
 
 Silent on success. A refusal prints the reason and exits with status 1.
-Deployments are rows of their own: session-board deployment --help.
+Deployments are rows of their own: agent-board deployment --help.
 
 Example:
-  session-board item merge-pr-412 <<'JSON'
+  agent-board item merge-pr-412 <<'JSON'
   {"kind": "action", "title": "Merge shop#412", "why": "Approved and green."}
   JSON"#;
 
 pub const SHOW_ABOUT: &str = "Print a session's board as JSON: the session and its items.";
 
-pub const SHOW_USAGE: &str = "session-board show";
+pub const SHOW_USAGE: &str = "agent-board show";
 
 pub const SHOW_AFTER_HELP: &str = "  --session <SID>  another session than the one this runs in
 
@@ -292,11 +292,11 @@ on an action.
 A refusal prints the reason and exits with status 1.
 
 Example:
-  session-board show";
+  agent-board show";
 
 pub const DONE_ABOUT: &str = "Hand an action back as done, as the agent that did its task.";
 
-pub const DONE_USAGE: &str = "session-board done <ID> [NOTE]";
+pub const DONE_USAGE: &str = "agent-board done <ID> [NOTE]";
 
 pub const DONE_AFTER_HELP: &str = r#"  <ID>             the id of an open action
   [NOTE]           one quoted line on what you did
@@ -305,17 +305,17 @@ pub const DONE_AFTER_HELP: &str = r#"  <ID>             the id of an open action
 
 This counts as the user's tick: the session of the board checks the action and
 closes it. Do the task and verify it first; if you could not do it, do not run
-this. For an action of your own board, set status done with session-board item
+this. For an action of your own board, set status done with agent-board item
 instead.
 
 Prints what it did. A refusal prints the reason and exits with status 1.
 
 Example:
-  session-board done rotate-key "Rotated the key and redeployed""#;
+  agent-board done rotate-key "Rotated the key and redeployed""#;
 
 pub const FINISHED_ABOUT: &str = "Say that the session's work is complete.";
 
-pub const FINISHED_USAGE: &str = "session-board finished [<LINE>]";
+pub const FINISHED_USAGE: &str = "agent-board finished [<LINE>]";
 
 pub const FINISHED_AFTER_HELP: &str = r#"  [<LINE>]         one quoted line on the outcome
   --session <SID>  another session than the one this runs in
@@ -327,13 +327,13 @@ Prints what it did. A refusal, as for a session without a board, prints the
 reason and exits with status 1.
 
 Example:
-  session-board finished "The parser is merged and deployed""#;
+  agent-board finished "The parser is merged and deployed""#;
 
 pub const INITIATIVE_ABOUT: &str =
     "Show the phases and tasks of an initiative on the session's tab.";
 
-pub const INITIATIVE_USAGE: &str = "session-board initiative <DIR>
-       session-board initiative --none";
+pub const INITIATIVE_USAGE: &str = "agent-board initiative <DIR>
+       agent-board initiative --none";
 
 pub const INITIATIVE_AFTER_HELP: &str =
     "  <DIR>            name the initiative's directory, an absolute path
@@ -347,7 +347,7 @@ It never writes to them.
 Silent on success. A refusal prints the reason and exits with status 1.
 
 Example:
-  session-board initiative /home/dev/initiatives/new-checkout
+  agent-board initiative /home/dev/initiatives/new-checkout
 
 Good to know:
   From a cage, give the path the directory has on the host.
@@ -356,7 +356,7 @@ Good to know:
 pub const DEPLOYMENT_ABOUT: &str =
     "The rows of a deploy hub: the deployments shown on the session's tab.";
 
-pub const DEPLOYMENT_USAGE: &str = "session-board deployment <VERB> ...";
+pub const DEPLOYMENT_USAGE: &str = "agent-board deployment <VERB> ...";
 
 /// The verbs, the states a session can write, as the server accepts them, and an example.
 pub fn deployment_after_help() -> String {
@@ -387,11 +387,11 @@ Silent on success but for add and list. A refusal prints why and exits with 1.
 An agent that is handed a row writes only that row: its state, runs and note.
 
 Example:
-  session-board deployment hub
-  session-board deployment add https://github.com/example-org/shop/pull/12
-  session-board deployment state deploy-shop-12 deploying
-  session-board deployment run deploy-shop-12 \\
+  agent-board deployment hub
+  agent-board deployment add https://github.com/example-org/shop/pull/12
+  agent-board deployment state deploy-shop-12 deploying
+  agent-board deployment run deploy-shop-12 \\
     https://github.com/example-org/shop/actions/runs/901 running --label build
-  session-board deployment state deploy-shop-12 succeeded"
+  agent-board deployment state deploy-shop-12 succeeded"
     )
 }

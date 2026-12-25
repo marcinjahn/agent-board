@@ -1,4 +1,4 @@
-//! `session-board install` as a process. It runs only in a cage and against a temporary home,
+//! `agent-board install` as a process. It runs only in a cage and against a temporary home,
 //! so it cannot touch the user's Claude setup or reach a board that is in use.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
@@ -21,15 +21,15 @@ fn free_port() -> u16 {
 fn a_cage_is_refused_and_nothing_is_written() {
     let home = TempDir::new().expect("a temporary home");
 
-    let output = Command::new(assert_cmd::cargo::cargo_bin!("session-board"))
+    let output = Command::new(assert_cmd::cargo::cargo_bin!("agent-board"))
         .arg("install")
         .env_clear()
         .env("AGENT_CAGE", "1")
         .env("HOME", home.path())
-        .env("SESSION_BOARD_STATE", home.path().join("state"))
-        .env("SESSION_BOARD_PORT", free_port().to_string())
-        .env("SESSION_BOARD_RUNTIME_DIR", home.path().join("run"))
-        .env("SESSION_BOARD_PROJECTS_DIR", home.path().join("projects"))
+        .env("AGENT_BOARD_STATE", home.path().join("state"))
+        .env("AGENT_BOARD_PORT", free_port().to_string())
+        .env("AGENT_BOARD_RUNTIME_DIR", home.path().join("run"))
+        .env("AGENT_BOARD_PROJECTS_DIR", home.path().join("projects"))
         .output()
         .expect("the binary runs");
 

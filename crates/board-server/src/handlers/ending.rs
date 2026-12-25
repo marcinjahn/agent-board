@@ -1,5 +1,5 @@
 //! Ending a controllable session or a starting session from the board: the request is answered at
-//! once, and the session is ended in the background, as `session-board kill` ends it.
+//! once, and the session is ended in the background, as `agent-board kill` ends it.
 
 use std::net::IpAddr;
 use std::sync::Arc;

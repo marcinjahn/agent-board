@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "session-board"
+name = "agent-board"
 path = "src/main.rs"
 
 [dependencies]

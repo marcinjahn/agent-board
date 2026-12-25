@@ -25,6 +25,7 @@ jj file show -r "$BOOTSTRAP_COMMIT" root:bin/board-server >"$work/bin/board-serv
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 base=http://127.0.0.1:$port
 
+# The Python server is from before the board was renamed and knows only these names.
 HOME=$work/home SESSION_BOARD_STATE=$work/state SESSION_BOARD_PORT=$port \
   SESSION_BOARD_REMIND_AFTER_SECONDS=0 \
   python3 "$work/bin/board-server" >"$work/server.out" 2>"$work/server.err" &

@@ -62,8 +62,8 @@ pub(super) fn command_on_board(
 ) -> Command {
     let mut command = sandbox.session_command(terminal, args);
     command
-        .env("SESSION_BOARD_STATE", board.state())
-        .env("SESSION_BOARD_PORT", board.port.to_string());
+        .env("AGENT_BOARD_STATE", board.state())
+        .env("AGENT_BOARD_PORT", board.port.to_string());
     command
 }
 
@@ -98,12 +98,12 @@ impl LinkedWorld {
         let runtime = runtime.parent().expect("the runtime directory");
         let path = sandbox.search_path();
         let mut board_env = vec![
-            ("SESSION_BOARD_RUNTIME_DIR", path_arg(runtime)),
+            ("AGENT_BOARD_RUNTIME_DIR", path_arg(runtime)),
             ("PATH", path.to_str().expect("a UTF-8 path")),
         ];
         board_env.extend_from_slice(env);
         let board = Board::serving_with(&board_env);
-        sandbox.run_binary(board.checkout().join(".bin/session-board"));
+        sandbox.run_binary(board.checkout().join(".bin/agent-board"));
         Self {
             sandbox,
             board,

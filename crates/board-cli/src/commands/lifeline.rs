@@ -19,7 +19,7 @@ use rustix::fs::{FlockOperation, flock};
 use crate::commands::Failure;
 use crate::context::Context;
 
-const USAGE: &str = "usage: session-board lifeline <session-id> <claude-pid>";
+const USAGE: &str = "usage: agent-board lifeline <session-id> <claude-pid>";
 const POLL: Duration = Duration::from_secs(2);
 /// The server asks a lifeline's lock for an instant at a time; a new holder waits that out.
 const LOCK_WAIT: Duration = Duration::from_secs(5);

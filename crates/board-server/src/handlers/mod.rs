@@ -29,5 +29,5 @@ pub(crate) fn new_board() -> Board {
         "items": {},
         "deliveries": {},
     }))
-    .unwrap_or_else(|_| unreachable!("the value is a session board"))
+    .unwrap_or_else(|_| unreachable!("the value is a board"))
 }

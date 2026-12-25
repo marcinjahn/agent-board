@@ -188,7 +188,7 @@ mod a_second_server_on_the_same_state_directory {
         let (board, other_port) = setup();
         let mut second = assert_cmd::Command::from_std(board.command(&["serve"]));
         second
-            .env("SESSION_BOARD_PORT", &other_port)
+            .env("AGENT_BOARD_PORT", &other_port)
             .timeout(START_TIMEOUT);
 
         let output = second.output().expect("the second server ends");
@@ -218,16 +218,16 @@ mod a_second_server_on_the_same_state_directory {
         let result = board.sb_with(
             &["item", "--session", "s1", "a", r#"{"title": "elsewhere"}"#],
             "",
-            &[("SESSION_BOARD_PORT", &other_port)],
+            &[("AGENT_BOARD_PORT", &other_port)],
         );
 
         assert_eq!(result.code, Some(1), "{result:?}");
         assert_eq!(
             result.stderr,
             format!(
-                "session-board: no board server answers on port {other_port}, and nothing starts \
-                 one for this endpoint (SESSION_BOARD_STATE or SESSION_BOARD_PORT is set without \
-                 SESSION_BOARD_SERVICE); run `session-board serve` with the same settings\n"
+                "agent-board: no board server answers on port {other_port}, and nothing starts \
+                 one for this endpoint (AGENT_BOARD_STATE or AGENT_BOARD_PORT is set without \
+                 AGENT_BOARD_SERVICE); run `agent-board serve` with the same settings\n"
             )
         );
         let port: u16 = other_port.parse().expect("a port number");

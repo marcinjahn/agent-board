@@ -15,7 +15,7 @@ use crate::commands::current_session::{self, SessionOption};
 use crate::commands::{Failure, server_failure};
 use crate::context::Context;
 
-/// What `session-board deployment` is asked to do. The states are read as texts, so that a wrong
+/// What `agent-board deployment` is asked to do. The states are read as texts, so that a wrong
 /// one is refused with the server's sentence and not with `clap`'s.
 #[derive(Debug, PartialEq, Eq, Subcommand)]
 pub enum Verb {
@@ -44,7 +44,7 @@ pub enum Verb {
         /// The row's id, as add printed it
         #[arg(value_parser = id)]
         id: String,
-        /// One of the states that 'session-board deployment --help' lists
+        /// One of the states that 'agent-board deployment --help' lists
         state: String,
         /// The note; "" removes it, without --note it stays
         #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
@@ -60,7 +60,7 @@ pub enum Verb {
         /// The address of the workflow run
         #[arg(value_name = "RUN_URL")]
         url: String,
-        /// One of the run states that 'session-board deployment --help' lists
+        /// One of the run states that 'agent-board deployment --help' lists
         state: String,
         /// What the run is called; kept when not given
         #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]

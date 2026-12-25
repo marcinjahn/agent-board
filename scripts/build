@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the static session-board binary with the pinned toolchain and installs it at
-# <checkout>/.bin/session-board, where bin/session-board looks for it. <checkout> defaults to the
+# Builds the static agent-board binary with the pinned toolchain and installs it at
+# <checkout>/.bin/agent-board, where bin/agent-board looks for it. <checkout> defaults to the
 # checkout this script lives in; --into builds this checkout's sources for another one.
 set -euo pipefail
 
@@ -25,8 +25,8 @@ case $# in
     *) usage ;;
 esac
 
-if [[ ! -f $checkout/bin/session-board || ! -f $checkout/Cargo.toml || ! -d $checkout/crates/board-cli ]]; then
-    echo "scripts/build: $checkout is not a board checkout (bin/session-board, Cargo.toml or crates/board-cli is missing)" >&2
+if [[ ! -f $checkout/bin/agent-board || ! -f $checkout/Cargo.toml || ! -d $checkout/crates/board-cli ]]; then
+    echo "scripts/build: $checkout is not a board checkout (bin/agent-board, Cargo.toml or crates/board-cli is missing)" >&2
     exit 1
 fi
 
@@ -34,40 +34,50 @@ cd "$source_root"
 rustup toolchain install
 cargo build --release --locked --target "$target" -p board-cli
 
-built=${CARGO_TARGET_DIR:-$source_root/target}/$target/release/session-board
-installed=$checkout/.bin/session-board
+built=${CARGO_TARGET_DIR:-$source_root/target}/$target/release/agent-board
+installed=$checkout/.bin/agent-board
+# Where the binary was installed before the board was renamed. Sessions started then still run
+# commands at this path, so it stays as a link to the installed binary.
+old_path=$checkout/.bin/session-board
 
 # Sessions that run through a binary which still has `toggle` call commands that newer builds lack,
 # so they have to end before it is replaced. The newly built binary is asked for them, as only it is
 # sure to have `kill --force`.
 require_no_sessions() {
-    local help listing command
-    help=$("$installed" --help 2>&1) || return 0
+    local program=$1 help listing command
+    help=$("$program" --help 2>&1) || return 0
     [[ $help =~ (^|[[:space:]])toggle([[:space:]]|$) ]] || return 0
     if ! listing=$("$built" list 2>&1); then
         printf '%s\n' "$listing" >&2
-        echo "scripts/build: cannot tell whether sessions are running, so $installed was left as it is" >&2
+        echo "scripts/build: cannot tell whether sessions are running, so $program was left as it is" >&2
         exit 1
     fi
     [[ $listing != "no controllable sessions are running" ]] || return 0
     printf -v command '%q' "$(readlink -f -- "$built")"
     printf '%s\n' "$listing" >&2
-    echo "scripts/build: sessions are still running, so $installed was left as it is" >&2
+    echo "scripts/build: sessions are still running, so $program was left as it is" >&2
     echo "End each with \`$command kill <name>\`; one that does not answer with \`$command kill --force <name>\`." >&2
     exit 1
 }
 
-if [[ -x $installed ]]; then
-    require_no_sessions
-fi
+# A checkout that was last built before the rename has its binary under the old path only.
+for program in "$installed" "$old_path"; do
+    if [[ -x $program ]]; then
+        require_no_sessions "$program"
+    fi
+done
 
 mkdir -p "$checkout/.bin"
-staged=$checkout/.bin/.session-board.$$.tmp
-trap 'rm -f -- "$staged"' EXIT
+staged=$checkout/.bin/.agent-board.$$.tmp
+staged_link=$checkout/.bin/.session-board.$$.tmp
+trap 'rm -f -- "$staged" "$staged_link"' EXIT
 cp -- "$built" "$staged"
 chmod 755 "$staged"
 # A rename within one directory is atomic: running processes keep the old file and new ones never
 # see a half-written binary.
 mv -f -- "$staged" "$installed"
+# Renamed into place for the same reason: the old path never stops naming a program.
+ln -s -- agent-board "$staged_link"
+mv -f -T -- "$staged_link" "$old_path"
 
 echo "installed $installed"

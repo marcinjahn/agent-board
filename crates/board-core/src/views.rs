@@ -108,7 +108,7 @@ mod tests {
     }
 
     fn board(session: &Value, items: &Value) -> Board {
-        Board::from_value(json!({"session": session, "items": items})).expect("a session board")
+        Board::from_value(json!({"session": session, "items": items})).expect("a board")
     }
 
     fn declared_by(session: &Value) -> Vec<&'static str> {

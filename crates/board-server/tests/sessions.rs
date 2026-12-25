@@ -78,7 +78,7 @@ async fn a_session_without_a_board_is_a_404() {
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
     assert_eq!(
         reply.error(),
-        "session none has no board; a session gets one when it is started with `session-board launch`"
+        "session none has no board; a session gets one when it is started with `agent-board launch`"
     );
 }
 

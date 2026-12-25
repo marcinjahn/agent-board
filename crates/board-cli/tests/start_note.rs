@@ -161,7 +161,7 @@ fn any_run_that_is_not_headless_is_given_the_note_for_an_input_that_has_only_the
         let note = context(&start_note(&board, &stdin, &env));
 
         assert!(
-            note.starts_with("Session board: "),
+            note.starts_with("agent-board: "),
             "{entrypoint:?}: {note}"
         );
     }
@@ -235,16 +235,16 @@ fn a_launched_session_runs_the_calls_of_the_note_as_they_are_written() {
         };
 
         let note = context(output);
-        assert!(note.contains("`session-board` is on your PATH"), "{note}");
-        let unprepared = started.bash_without_the_file("session-board show");
+        assert!(note.contains("`agent-board` is on your PATH"), "{note}");
+        let unprepared = started.bash_without_the_file("agent-board show");
         assert_eq!(unprepared.code, Some(127), "{unprepared:?}");
 
-        let shown = started.bash("session-board show");
+        let shown = started.bash("agent-board show");
         assert!(shown.success(), "{shown:?}");
         let shown: Value = serde_json::from_str(&shown.stdout).expect("the session as JSON");
         assert_eq!(shown["controllable"], true, "{shown}");
 
-        let added = started.bash(r#"session-board item a '{"title": "A"}'"#);
+        let added = started.bash(r#"agent-board item a '{"title": "A"}'"#);
         assert!(added.success(), "{added:?}");
         let item = world.board.board_item(&started.session.sid, "a");
         assert_eq!(item["title"], "A");
@@ -266,7 +266,7 @@ fn a_launched_session_runs_the_calls_of_the_note_as_they_are_written() {
 fn a_session_that_starts_again_finds_the_same_commands() {
     let world = hooked_world();
     let started = Started::launch(&world, Location::Cage, &[]);
-    let environment = "printf '%s %s' \"$PATH\" \"$SESSION_BOARD_STATE\"";
+    let environment = "printf '%s %s' \"$PATH\" \"$AGENT_BOARD_STATE\"";
 
     started.start_hooks();
     let once = started.bash(environment);
@@ -302,6 +302,6 @@ fn a_session_start_hook_of_the_users_own_settings_is_kept_beside_the_note() {
         let [note] = &notes[..] else {
             panic!("one note: {notes:?}");
         };
-        assert!(context(note).starts_with("Session board: "));
+        assert!(context(note).starts_with("agent-board: "));
     }
 }

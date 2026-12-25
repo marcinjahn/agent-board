@@ -70,7 +70,7 @@ impl<L> RefusingListener<L> {
     fn report_refused(&mut self, address: IpAddr) {
         if self.reported.insert(address) {
             tracing::warn!(
-                "closed a connection that arrived on {address}, a public address; set SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES=1 to serve public addresses"
+                "closed a connection that arrived on {address}, a public address; set AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES=1 to serve public addresses"
             );
         } else {
             tracing::debug!("closed a connection that arrived on {address}, a public address");

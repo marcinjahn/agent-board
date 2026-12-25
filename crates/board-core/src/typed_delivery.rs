@@ -401,7 +401,7 @@ mod tests {
         let mut board = Board::from_value(json!({
             "version": 1, "seq": 9, "session": {"title": "S"}, "items": items, "deliveries": {},
         }))
-        .expect("test input is a session board");
+        .expect("test input is a board");
         board.set_link(&Link {
             name: "work".to_owned(),
             program_pid: 1,

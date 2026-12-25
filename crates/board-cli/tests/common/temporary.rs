@@ -35,8 +35,8 @@ pub fn assert_temporary_board(command: &Command) {
             .find_map(|(name, value)| (name == wanted).then_some(value).flatten())
             .map(Path::new)
     };
-    assert_temporary(variable("SESSION_BOARD_STATE").expect("a state directory"));
-    if let Some(runtime) = variable("SESSION_BOARD_RUNTIME_DIR") {
+    assert_temporary(variable("AGENT_BOARD_STATE").expect("a state directory"));
+    if let Some(runtime) = variable("AGENT_BOARD_RUNTIME_DIR") {
         assert_temporary(runtime);
     }
 }

@@ -770,8 +770,8 @@ fn farewell(reset: &[u8], name: &SessionName) -> Vec<u8> {
     let mut farewell = reset.to_vec();
     farewell.extend_from_slice(
         format!(
-            "\r\nsession-board: this terminal has let go of session {name}, which carries on. \
-             Rejoin it with: session-board attach {name}. You can close this terminal.\r\n"
+            "\r\nagent-board: this terminal has let go of session {name}, which carries on. \
+             Rejoin it with: agent-board attach {name}. You can close this terminal.\r\n"
         )
         .as_bytes(),
     );
@@ -1214,8 +1214,8 @@ mod tests {
 
         assert_eq!(
             String::from_utf8(farewell(b"\x1b[?2004l", &name)).unwrap(),
-            "\x1b[?2004l\r\nsession-board: this terminal has let go of session api, which carries on. \
-             Rejoin it with: session-board attach api. You can close this terminal.\r\n"
+            "\x1b[?2004l\r\nagent-board: this terminal has let go of session api, which carries on. \
+             Rejoin it with: agent-board attach api. You can close this terminal.\r\n"
         );
     }
 

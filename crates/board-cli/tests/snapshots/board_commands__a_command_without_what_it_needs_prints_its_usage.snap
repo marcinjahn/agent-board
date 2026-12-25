@@ -6,22 +6,22 @@ expression: runs
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: usage: session-board item <item-id> [json] [--session <SID>]
+agent-board: usage: agent-board item <item-id> [json] [--session <SID>]
 
 ["item", "--session", "s1", "bad id", "{}"]
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: usage: session-board item <item-id> [json] [--session <SID>]
+agent-board: usage: agent-board item <item-id> [json] [--session <SID>]
 
 ["done", "--session", "s1"]
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: usage: session-board done <item-id> [note] [--session <SID>]
+agent-board: usage: agent-board done <item-id> [note] [--session <SID>]
 
 ["done", "--session", "s1", ".a"]
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: usage: session-board done <item-id> [note] [--session <SID>]
+agent-board: usage: agent-board done <item-id> [note] [--session <SID>]

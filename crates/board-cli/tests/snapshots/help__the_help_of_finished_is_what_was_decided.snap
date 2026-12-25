@@ -4,7 +4,7 @@ expression: "help_of(&[\"finished\", \"--help\"], false)"
 ---
 Say that the session's work is complete.
 
-Usage: session-board finished [<LINE>]
+Usage: agent-board finished [<LINE>]
 
   [<LINE>]         one quoted line on the outcome
   --session <SID>  another session than the one this runs in
@@ -16,4 +16,4 @@ Prints what it did. A refusal, as for a session without a board, prints the
 reason and exits with status 1.
 
 Example:
-  session-board finished "The parser is merged and deployed"
+  agent-board finished "The parser is merged and deployed"

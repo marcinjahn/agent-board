@@ -232,7 +232,7 @@ fn environment(sandbox: &Sandbox, variable: &str) -> OsString {
 
 /// Whether anything accepts connections on the board server port the sandbox gives its processes.
 fn board_port_is_taken(sandbox: &Sandbox) -> bool {
-    let port: u16 = environment(sandbox, "SESSION_BOARD_PORT")
+    let port: u16 = environment(sandbox, "AGENT_BOARD_PORT")
         .to_str()
         .and_then(|port| port.parse().ok())
         .expect("a port");
@@ -317,7 +317,7 @@ fn list_shows_the_running_sessions_in_name_order_and_how_many_viewers_each_has()
 fn list_is_the_same_with_and_without_a_board_server_and_never_starts_one() {
     let sandbox = sandbox();
     let session = launch(&sandbox, launch_args("steady", &[]), SIZE);
-    let state = environment(&sandbox, "SESSION_BOARD_STATE");
+    let state = environment(&sandbox, "AGENT_BOARD_STATE");
 
     let without_server = list(&sandbox);
 
@@ -330,8 +330,8 @@ fn list_is_the_same_with_and_without_a_board_server_and_never_starts_one() {
     let board = Board::serving();
     let mut command = sandbox.command(["list"]);
     command
-        .env("SESSION_BOARD_STATE", board.state())
-        .env("SESSION_BOARD_PORT", board.port.to_string());
+        .env("AGENT_BOARD_STATE", board.state())
+        .env("AGENT_BOARD_PORT", board.port.to_string());
 
     let with_server = list_with(command);
 
@@ -429,7 +429,7 @@ fn list_shows_a_session_host_it_cannot_read_and_still_lists_the_running_sessions
             ),
             Row::unavailable(
                 "old",
-                "cannot be reached: started by a session-board that speaks protocol version 0; \
+                "cannot be reached: started by an agent-board that speaks protocol version 0; \
                  this one speaks 1"
             ),
         ]
@@ -490,10 +490,10 @@ fn detach_lets_go_of_every_desktop_viewer_and_the_session_carries_on_for_a_new_a
     assert_eq!(attach.wait().code(), Some(0));
     session
         .terminal
-        .wait_for(b"session-board: this terminal has let go of session carry, which carries on.");
+        .wait_for(b"agent-board: this terminal has let go of session carry, which carries on.");
     session
         .terminal
-        .wait_for(b"Rejoin it with: session-board attach carry. You can close this terminal.");
+        .wait_for(b"Rejoin it with: agent-board attach carry. You can close this terminal.");
     assert!(
         session.launcher.try_wait().is_none(),
         "the launcher runs on"
@@ -546,7 +546,7 @@ fn list_detach_and_attach_are_refused_without_a_runtime_directory() {
     for args in socket_commands() {
         let output = sandbox
             .command(&args)
-            .env_remove("SESSION_BOARD_RUNTIME_DIR")
+            .env_remove("AGENT_BOARD_RUNTIME_DIR")
             .output()
             .expect("the command runs");
 

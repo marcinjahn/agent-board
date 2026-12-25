@@ -5,4 +5,4 @@ expression: "report(&board, &output)"
 exit: 1
 --- stdout ---
 --- stderr ---
-session-board: options must be a list of {"label": "...", "detail": "..."} objects, each with a label; detail is optional
+agent-board: options must be a list of {"label": "...", "detail": "..."} objects, each with a label; detail is optional

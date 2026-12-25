@@ -4,8 +4,8 @@ expression: "help_of(&[\"initiative\", \"--help\"], false)"
 ---
 Show the phases and tasks of an initiative on the session's tab.
 
-Usage: session-board initiative <DIR>
-       session-board initiative --none
+Usage: agent-board initiative <DIR>
+       agent-board initiative --none
 
   <DIR>            name the initiative's directory, an absolute path
   --none           take it back
@@ -18,7 +18,7 @@ It never writes to them.
 Silent on success. A refusal prints the reason and exits with status 1.
 
 Example:
-  session-board initiative /home/dev/initiatives/new-checkout
+  agent-board initiative /home/dev/initiatives/new-checkout
 
 Good to know:
   From a cage, give the path the directory has on the host.

@@ -147,7 +147,7 @@ mod tests {
     use crate::install::test_support::{Fixture, OnShutdown, StubServer, unused_port};
 
     const SHORT_LIMIT: Duration = Duration::from_millis(300);
-    const UNIT: &str = "session-board.service";
+    const UNIT: &str = "agent-board.service";
 
     fn start_briefly(fixture: &Fixture) -> Result<Vec<Action>, InstallError> {
         start_within(&fixture.ctx, SHORT_LIMIT, SHORT_LIMIT)
@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn a_failing_restart_names_the_command_and_its_error() {
         let fixture = Fixture::bare(unused_port());
-        fixture.fail_systemctl_command("restart", "Unit session-board.service has a bad setting.");
+        fixture.fail_systemctl_command("restart", "Unit agent-board.service has a bad setting.");
 
         let error = start_briefly(&fixture).unwrap_err();
 
@@ -322,7 +322,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "`systemctl --user restart {UNIT}` failed: Unit session-board.service has a bad \
+                "`systemctl --user restart {UNIT}` failed: Unit agent-board.service has a bad \
                  setting."
             )
         );

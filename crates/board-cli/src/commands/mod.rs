@@ -1,4 +1,4 @@
-//! The subcommands of `session-board`.
+//! The subcommands of `agent-board`.
 //!
 //! The arguments are read the way the shell launcher read them: every positional is optional and
 //! may start with a hyphen, a missing one is the same as an empty one, and what is left over is
@@ -112,7 +112,7 @@ fn server_failure(error: &RequestError) -> Failure {
 /// commands which [`command`] gives a help flag are the exception.
 #[derive(Debug, Parser)]
 #[command(
-    name = "session-board",
+    name = "agent-board",
     disable_help_flag = true,
     disable_help_subcommand = true,
     disable_version_flag = true
@@ -122,7 +122,7 @@ struct Cli {
     command: Command,
 }
 
-/// What `session-board` is asked to do.
+/// What `agent-board` is asked to do.
 #[derive(Debug, PartialEq, Eq, Subcommand)]
 pub enum Command {
     /// Run the board server in the foreground
@@ -502,7 +502,7 @@ fn usage_failure(names: &[String], error: &clap::Error) -> Failure {
         .map_or_default(|subcommand| subcommand.render_usage().to_string());
     let name = names.join(" ");
     Failure::new(format!(
-        "{name}: {reason}\n{usage}\nsee 'session-board {name} --help'"
+        "{name}: {reason}\n{usage}\nsee 'agent-board {name} --help'"
     ))
 }
 
@@ -596,7 +596,7 @@ mod tests {
     use super::*;
 
     fn parse_line_or_help(words: &[&str]) -> Result<Parsed, Failure> {
-        parse(std::iter::once("session-board").chain(words.iter().copied()))
+        parse(std::iter::once("agent-board").chain(words.iter().copied()))
     }
 
     fn parse_line(words: &[&str]) -> Result<Command, Failure> {
@@ -651,7 +651,7 @@ mod tests {
     fn the_usage_names_the_launcher_commands_and_the_board_commands() {
         assert_eq!(
             USAGE,
-            "usage: session-board <command> [arguments]
+            "usage: agent-board <command> [arguments]
 
 Sessions you can leave and rejoin:
   launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
@@ -662,7 +662,7 @@ Sessions you can leave and rejoin:
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
-See 'session-board <command> --help' for any of these six, and for item,
+See 'agent-board <command> --help' for any of these six, and for item,
 show, done, finished, initiative and deployment below.
 
 The board:
@@ -878,7 +878,7 @@ The board:
                 "{line:?}: {message}"
             );
             assert!(
-                message.ends_with("\nsee 'session-board show --help'"),
+                message.ends_with("\nsee 'agent-board show --help'"),
                 "{line:?}: {message}"
             );
         }
@@ -1152,8 +1152,8 @@ The board:
         assert_eq!(
             launcher_error(&["--host", "--cage"], "launch"),
             "launch: the argument '--host' cannot be used with '--cage'\n\
-             Usage: session-board launch [OPTIONS] [--] [ARGS]...\n\
-             see 'session-board launch --help'"
+             Usage: agent-board launch [OPTIONS] [--] [ARGS]...\n\
+             see 'agent-board launch --help'"
         );
         let message = launcher_error(&["--cage", "--name", "x", "--host"], "launch");
         assert!(
@@ -1306,14 +1306,14 @@ The board:
         assert_eq!(
             launcher_error(&[], "attach"),
             "attach: the following required arguments were not provided: <NAME>\n\
-             Usage: session-board attach <NAME>\n\
-             see 'session-board attach --help'"
+             Usage: agent-board attach <NAME>\n\
+             see 'agent-board attach --help'"
         );
         assert_eq!(
             launcher_error(&["a", "b"], "attach"),
             "attach: unexpected argument 'b' found\n\
-             Usage: session-board attach <NAME>\n\
-             see 'session-board attach --help'"
+             Usage: agent-board attach <NAME>\n\
+             see 'agent-board attach --help'"
         );
     }
 
@@ -1328,8 +1328,8 @@ The board:
         assert_eq!(
             launcher_error(&[], "detach"),
             "detach: the following required arguments were not provided: <NAME>\n\
-             Usage: session-board detach <NAME>\n\
-             see 'session-board detach --help'"
+             Usage: agent-board detach <NAME>\n\
+             see 'agent-board detach --help'"
         );
         assert!(
             launcher_error(&["a", "b"], "detach").starts_with("detach: unexpected argument 'b'")
@@ -1390,9 +1390,9 @@ The board:
         assert_eq!(
             launcher_error(&[], "kill"),
             "kill: the following required arguments were not provided: <NAME>...\n\
-             Usage: session-board kill [--force] <NAME>...\n       \
-             session-board kill [--force] --all\n\
-             see 'session-board kill --help'"
+             Usage: agent-board kill [--force] <NAME>...\n       \
+             agent-board kill [--force] --all\n\
+             see 'agent-board kill --help'"
         );
         assert!(
             launcher_error(&["--all", "api"], "kill")
@@ -1431,8 +1431,8 @@ The board:
         assert_eq!(
             launcher_error(&["--bogus"], "list"),
             "list: unexpected argument '--bogus' found\n\
-             Usage: session-board list\n\
-             see 'session-board list --help'"
+             Usage: agent-board list\n\
+             see 'agent-board list --help'"
         );
         assert!(launcher_error(&["work"], "list").starts_with("list: unexpected argument 'work'"));
     }
@@ -1461,7 +1461,7 @@ The board:
             let long = help(&[name, "--help"]);
             assert_eq!(help(&[name, "-h"]), long, "{name}");
             assert!(
-                long.contains(&format!("Usage: session-board {name}")),
+                long.contains(&format!("Usage: agent-board {name}")),
                 "{name}"
             );
             assert!(long.lines().all(|line| line.len() <= 80), "{name}");
@@ -1496,17 +1496,17 @@ The board:
         let words = |line: &[&str]| -> Vec<OsString> { os_strings(line) };
         for name in COMMANDS_WITH_HELP {
             assert_eq!(
-                command_with_help(&words(&["session-board", name])),
+                command_with_help(&words(&["agent-board", name])),
                 Some(vec![name.to_owned()])
             );
             assert_eq!(
-                command_with_help(&words(&["session-board", name, "x", "--bogus"])),
+                command_with_help(&words(&["agent-board", name, "x", "--bogus"])),
                 Some(vec![name.to_owned()])
             );
         }
         assert_eq!(
             command_with_help(&words(&[
-                "session-board",
+                "agent-board",
                 "deployment",
                 "state",
                 "row",
@@ -1515,15 +1515,15 @@ The board:
             Some(vec!["deployment".to_owned(), "state".to_owned()])
         );
         for line in [
-            &["session-board"][..],
-            &["session-board", ""],
-            &["session-board", "Launch"],
-            &["session-board", "launch2"],
-            &["session-board", "--launch"],
-            &["session-board", "serve", "launch"],
-            &["session-board", "-x", "launch"],
-            &["session-board", "--", "list"],
-            &["session-board", "pty-trampoline", "list"],
+            &["agent-board"][..],
+            &["agent-board", ""],
+            &["agent-board", "Launch"],
+            &["agent-board", "launch2"],
+            &["agent-board", "--launch"],
+            &["agent-board", "serve", "launch"],
+            &["agent-board", "-x", "launch"],
+            &["agent-board", "--", "list"],
+            &["agent-board", "pty-trampoline", "list"],
         ] {
             assert_eq!(command_with_help(&words(line)), None, "{line:?}");
         }

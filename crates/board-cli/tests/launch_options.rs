@@ -85,7 +85,7 @@ fn session_info(sandbox: &Sandbox, name: &str) -> SessionInfo {
 
 /// What the launcher prints when a launch fails with `message`, as a terminal shows it.
 fn refusal_on_a_terminal(message: &str) -> String {
-    format!("session-board: launch: {message}\r\n")
+    format!("agent-board: launch: {message}\r\n")
 }
 
 /// Ends a launcher whose program waits for a line, and checks that it ended well.
@@ -444,7 +444,7 @@ fn a_named_launcher_with_a_missing_cwd_leaves_the_reason() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let printed = String::from_utf8(output.stderr).expect("UTF-8 output");
     let reason = printed
-        .strip_prefix("session-board: launch: ")
+        .strip_prefix("agent-board: launch: ")
         .and_then(|printed| printed.strip_suffix('\n'))
         .unwrap_or_else(|| panic!("an unexpected message: {printed:?}"));
     let report = error_file(&sandbox, "lost");

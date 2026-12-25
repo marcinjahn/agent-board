@@ -78,7 +78,7 @@ impl StandIn {
 /// group of whoever started it leaves the server running.
 fn script_text(tools: &Path, checkout: &Path, state: &Path) -> String {
     let tools = quoted(tools);
-    let entry = quoted(&checkout.join("bin/session-board"));
+    let entry = quoted(&checkout.join("bin/agent-board"));
     let log = quoted(&state.join("server.log"));
     format!(
         r#"#!/bin/sh

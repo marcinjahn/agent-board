@@ -516,7 +516,7 @@ async fn a_cage_is_given_images_only_where_it_can_read_them() {
 
     let under_claude = |config: &mut Config| {
         config.start.home = Some(config.state_dir.clone());
-        config.state_dir.push(".claude/session-board");
+        config.state_dir.push(".claude/agent-board");
     };
     let under_a_work_root = |config: &mut Config| {
         config.start.cage_work_roots = vec![config.state_dir.clone()];

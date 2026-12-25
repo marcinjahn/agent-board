@@ -1,8 +1,8 @@
-"""The Python fixture for outside consumers of the session board, such as the tests of `deploy-watch`.
+"""The Python fixture for outside consumers of agent-board, such as the tests of `deploy-watch`.
 
 Every test runs the real board on a free port with a fresh state directory, started with
-`bin/session-board serve`, and drives it over HTTP, as the page and the userscript do, and through
-the real `session-board` CLI, as the sessions do. What no command writes, the fixture writes into
+`bin/agent-board serve`, and drives it over HTTP, as the page and the userscript do, and through
+the real `agent-board` CLI, as the sessions do. What no command writes, the fixture writes into
 the board files itself. Nothing touches the board of a running installation.
 
 Load it by file path, as `deploy-watch` does:
@@ -26,11 +26,11 @@ import urllib.error
 import urllib.request
 
 BIN = pathlib.Path(__file__).resolve().parent.parent / "bin"
-CLI = BIN / "session-board"
+CLI = BIN / "agent-board"
 DEPLOY_OWNER = "acmegroup"
 START_SECONDS = 5
 BOARD_VERSION = 1
-# The states of a deployment row that `session-board deployment state` sets.
+# The states of a deployment row that `agent-board deployment state` sets.
 ROW_STATES = ("queued", "merging", "deploying", "needs_you", "succeeded", "failed", "cancelled")
 
 
@@ -39,7 +39,7 @@ def pull_url(repo="acme-garden-search", number=412, owner=DEPLOY_OWNER):
 
 
 def _row_id(url):
-    """The id `session-board deployment add` gives the row of `url`, or None if it takes no such address."""
+    """The id `agent-board deployment add` gives the row of `url`, or None if it takes no such address."""
     address = re.fullmatch(r"https://github\.com/[^/]+/([^/]+)/(pull|actions/runs)/(\d+)", url or "")
     if address is None:
         return None
@@ -56,20 +56,20 @@ class BoardTestCase(unittest.TestCase):
     extra_env = {}
 
     def setUp(self):
-        self.state = pathlib.Path(tempfile.mkdtemp(prefix="session-board-test-"))
+        self.state = pathlib.Path(tempfile.mkdtemp(prefix="agent-board-test-"))
         self.addCleanup(shutil.rmtree, self.state, ignore_errors=True)
         self.port = free_port()
-        self.programs = pathlib.Path(tempfile.mkdtemp(prefix="session-board-test-programs-"))
+        self.programs = pathlib.Path(tempfile.mkdtemp(prefix="agent-board-test-programs-"))
         self.addCleanup(shutil.rmtree, self.programs, ignore_errors=True)
         self._write_failing_gh()
         self.env = {
             "PATH": os.pathsep.join([str(self.programs), os.environ.get("PATH", os.defpath)]),
             "HOME": str(self.state / "home"),
-            "SESSION_BOARD_STATE": str(self.state),
-            "SESSION_BOARD_PORT": str(self.port),
-            "SESSION_BOARD_RUNTIME_DIR": str(self.state / "run"),
-            "SESSION_BOARD_PROJECTS_DIR": str(self.state / "home" / ".claude" / "projects"),
-            "SESSION_BOARD_DEPLOY_OWNERS": DEPLOY_OWNER,
+            "AGENT_BOARD_STATE": str(self.state),
+            "AGENT_BOARD_PORT": str(self.port),
+            "AGENT_BOARD_RUNTIME_DIR": str(self.state / "run"),
+            "AGENT_BOARD_PROJECTS_DIR": str(self.state / "home" / ".claude" / "projects"),
+            "AGENT_BOARD_DEPLOY_OWNERS": DEPLOY_OWNER,
             **self.extra_env,
         }
         # The tests may run under a Claude Code, which is not the Claude Code of their sessions.
@@ -90,6 +90,8 @@ class BoardTestCase(unittest.TestCase):
         deadline = time.monotonic() + START_SECONDS
         while time.monotonic() < deadline:
             try:
+                # The health answer keeps the name from before the board was renamed, so that old and
+                # new binaries recognise each other's server.
                 if self.http("GET", "/health")[1] == {"service": "session-board"}:
                     return
             except OSError:

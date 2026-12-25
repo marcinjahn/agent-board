@@ -4,7 +4,7 @@ expression: "texts.join(\"----\\n\")"
 ---
 Declare the session a deploy hub, which takes deploy requests
 
-Usage: session-board deployment hub [OPTIONS]
+Usage: agent-board deployment hub [OPTIONS]
 
 Options:
       --session <SID>  Another session than the one this runs in
@@ -13,7 +13,7 @@ Options:
 ----
 Add the row of a pull request or workflow run and print its id
 
-Usage: session-board deployment add [OPTIONS] <URL>
+Usage: agent-board deployment add [OPTIONS] <URL>
 
 Arguments:
   <URL>  The address of the pull request or of the workflow run
@@ -25,11 +25,11 @@ Options:
 ----
 Set the state of a row
 
-Usage: session-board deployment state [OPTIONS] <ID> <STATE>
+Usage: agent-board deployment state [OPTIONS] <ID> <STATE>
 
 Arguments:
   <ID>     The row's id, as add printed it
-  <STATE>  One of the states that 'session-board deployment --help' lists
+  <STATE>  One of the states that 'agent-board deployment --help' lists
 
 Options:
       --session <SID>  Another session than the one this runs in
@@ -38,12 +38,12 @@ Options:
 ----
 Add a workflow run to a row, or update the one with this address
 
-Usage: session-board deployment run [OPTIONS] <ID> <RUN_URL> <STATE>
+Usage: agent-board deployment run [OPTIONS] <ID> <RUN_URL> <STATE>
 
 Arguments:
   <ID>       The row's id, as add printed it
   <RUN_URL>  The address of the workflow run
-  <STATE>    One of the run states that 'session-board deployment --help' lists
+  <STATE>    One of the run states that 'agent-board deployment --help' lists
 
 Options:
       --session <SID>  Another session than the one this runs in
@@ -53,7 +53,7 @@ Options:
 ----
 Set the note of a row
 
-Usage: session-board deployment note [OPTIONS] <ID> <TEXT>
+Usage: agent-board deployment note [OPTIONS] <ID> <TEXT>
 
 Arguments:
   <ID>    The row's id, as add printed it
@@ -65,7 +65,7 @@ Options:
 ----
 List the unfinished rows: id, state, ended runs of all runs, title, note
 
-Usage: session-board deployment list [OPTIONS]
+Usage: agent-board deployment list [OPTIONS]
 
 Options:
       --session <SID>  Another session than the one this runs in

@@ -1,4 +1,4 @@
-//! How the `session-board` binary reads its command line, with a temporary state directory and
+//! How the `agent-board` binary reads its command line, with a temporary state directory and
 //! home so that it never reaches a real board.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
-const USAGE: &str = "session-board: usage: session-board <command> [arguments]
+const USAGE: &str = "agent-board: usage: agent-board <command> [arguments]
 
 Sessions you can leave and rejoin:
   launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
@@ -18,7 +18,7 @@ Sessions you can leave and rejoin:
 
 Tidying up:
   cleanup [--older-than <AGE>] [--dry-run] [--yes]
-See 'session-board <command> --help' for any of these six, and for item,
+See 'agent-board <command> --help' for any of these six, and for item,
 show, done, finished, initiative and deployment below.
 
 The board:
@@ -35,16 +35,16 @@ The board:
   serve  event  start-note
 ";
 
-fn session_board(args: &[&str], port: &str) -> Output {
+fn agent_board(args: &[&str], port: &str) -> Output {
     let home = TempDir::new().expect("a temporary directory");
-    Command::new(assert_cmd::cargo::cargo_bin!("session-board"))
+    Command::new(assert_cmd::cargo::cargo_bin!("agent-board"))
         .args(args)
         .env_clear()
         .env("HOME", home.path())
-        .env("SESSION_BOARD_STATE", home.path().join("state"))
-        .env("SESSION_BOARD_PORT", port)
-        .env("SESSION_BOARD_RUNTIME_DIR", home.path().join("run"))
-        .env("SESSION_BOARD_PROJECTS_DIR", home.path().join("projects"))
+        .env("AGENT_BOARD_STATE", home.path().join("state"))
+        .env("AGENT_BOARD_PORT", port)
+        .env("AGENT_BOARD_RUNTIME_DIR", home.path().join("run"))
+        .env("AGENT_BOARD_PROJECTS_DIR", home.path().join("projects"))
         .output()
         .expect("the binary runs")
 }
@@ -62,7 +62,7 @@ fn an_unknown_subcommand_prints_the_usage_and_fails() {
         &["help"],
         &["--version"],
     ] {
-        let output = session_board(args, "47001");
+        let output = agent_board(args, "47001");
         assert_eq!(stderr(&output), USAGE, "{args:?}");
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
@@ -76,10 +76,10 @@ fn a_known_subcommand_with_any_arguments_reaches_its_command() {
         &["done", ".x"],
         &["done", ".x", "a", "note", "--more"],
     ] {
-        let output = session_board(args, "47001");
+        let output = agent_board(args, "47001");
         assert_eq!(
             stderr(&output),
-            "session-board: this runs outside a session; --session <SID> names one\n"
+            "agent-board: this runs outside a session; --session <SID> names one\n"
         );
         assert_eq!(output.status.code(), Some(1));
     }
@@ -87,22 +87,22 @@ fn a_known_subcommand_with_any_arguments_reaches_its_command() {
 
 #[test]
 fn show_says_of_an_argument_it_does_not_take_that_it_is_unexpected() {
-    let output = session_board(&["show", "s"], "47001");
+    let output = agent_board(&["show", "s"], "47001");
     assert_eq!(
         stderr(&output),
-        "session-board: show: unexpected argument 's' found\n\
-         Usage: session-board show\n\
-         see 'session-board show --help'\n"
+        "agent-board: show: unexpected argument 's' found\n\
+         Usage: agent-board show\n\
+         see 'agent-board show --help'\n"
     );
     assert_eq!(output.status.code(), Some(1));
 }
 
 #[test]
 fn a_bad_port_is_reported_before_the_command_runs() {
-    let output = session_board(&["show", "--session", "s"], "http");
+    let output = agent_board(&["show", "--session", "s"], "http");
     assert_eq!(
         stderr(&output),
-        "session-board: SESSION_BOARD_PORT must be a port number, got \"http\"\n"
+        "agent-board: AGENT_BOARD_PORT must be a port number, got \"http\"\n"
     );
     assert_eq!(output.status.code(), Some(1));
 }
@@ -159,17 +159,17 @@ fn a_mistake_in_a_deployment_line_names_the_verb_its_usage_and_its_help() {
             "'--none'",
         ),
     ] {
-        let output = session_board(args, "47001");
+        let output = agent_board(args, "47001");
         let error = stderr(&output);
 
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
-        let start = format!("session-board: deployment{verb}: ");
+        let start = format!("agent-board: deployment{verb}: ");
         assert!(error.starts_with(&start), "{args:?}: {error}");
         assert!(error.contains(reason), "{args:?}: {error}");
-        let usage = format!("\nUsage: session-board deployment{verb} ");
+        let usage = format!("\nUsage: agent-board deployment{verb} ");
         assert!(error.contains(&usage), "{args:?}: {error}");
-        let help = format!("see 'session-board deployment{verb} --help'\n");
+        let help = format!("see 'agent-board deployment{verb} --help'\n");
         assert!(error.ends_with(&help), "{args:?}: {error}");
     }
 }
@@ -196,9 +196,9 @@ fn a_wrong_state_is_refused_with_the_sentence_alone() {
              succeeded, failed, cancelled",
         ),
     ] {
-        let output = session_board(args, "47001");
+        let output = agent_board(args, "47001");
 
-        assert_eq!(stderr(&output), format!("session-board: {sentence}\n"));
+        assert_eq!(stderr(&output), format!("agent-board: {sentence}\n"));
         assert_eq!(output.status.code(), Some(1), "{args:?}");
     }
 }

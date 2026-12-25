@@ -1,4 +1,4 @@
-//! `session-board cleanup` run as the user runs it: with a board server and without one, asked on
+//! `agent-board cleanup` run as the user runs it: with a board server and without one, asked on
 //! a terminal and not.
 //!
 //! Every run goes through [`Board::command`] or the [`Sandbox`], which give it a state directory,
@@ -91,7 +91,7 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, String> {
 
 fn assert_failed(output: &Output, message: &str) {
     assert_eq!(output.code, Some(1), "{output:?}");
-    assert_eq!(output.stderr, format!("session-board: {message}\n"));
+    assert_eq!(output.stderr, format!("agent-board: {message}\n"));
 }
 
 /// A server on a board's port that answers the health check as a board server does, every
@@ -287,7 +287,7 @@ fn a_server_on_another_state_directory_removes_nothing() {
     let served = dead_session(board.state(), "served", 10 * DAY);
     let state = other.path().to_str().expect("UTF-8");
 
-    let output = board.sb_with(&["cleanup", "--yes"], "", &[("SESSION_BOARD_STATE", state)]);
+    let output = board.sb_with(&["cleanup", "--yes"], "", &[("AGENT_BOARD_STATE", state)]);
 
     assert_failed(
         &output,
@@ -351,7 +351,7 @@ fn what_the_server_keeps_and_fails_to_remove_is_said() {
     assert_eq!(output.code, Some(1), "{output:?}");
     assert_eq!(
         output.stderr,
-        "session-board: cleanup: cannot remove session/c: denied\n"
+        "agent-board: cleanup: cannot remove session/c: denied\n"
     );
     assert!(!output.stdout.contains('\u{1b}'), "{output:?}");
     assert!(
@@ -412,7 +412,7 @@ fn a_missing_state_directory_is_not_created() {
         let state = absent.to_str().expect("UTF-8");
 
         for args in [&["cleanup", "--dry-run"][..], &["cleanup", "--yes"]] {
-            let output = board.sb_with(args, "", &[("SESSION_BOARD_STATE", state)]);
+            let output = board.sb_with(args, "", &[("AGENT_BOARD_STATE", state)]);
             assert_eq!(output, Output::of(0, "Nothing to remove.\n"), "{args:?}");
             assert!(!absent.exists(), "{args:?}");
         }
@@ -449,7 +449,7 @@ fn a_cage_is_refused_before_anything_is_read_or_asked() {
     let output = board.sb_with(
         &["cleanup"],
         "",
-        &[("AGENT_CAGE", "1"), ("SESSION_BOARD_PORT", "none")],
+        &[("AGENT_CAGE", "1"), ("AGENT_BOARD_PORT", "none")],
     );
     assert_failed(&output, refusal);
 

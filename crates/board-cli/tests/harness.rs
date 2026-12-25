@@ -58,7 +58,7 @@ fn show_reads_a_session_and_its_item() {
 
 #[test]
 fn serving_with_sets_the_environment_of_the_server() {
-    let board = Board::serving_with(&[("SESSION_BOARD_DEPLOY_OWNERS", "example-org")]);
+    let board = Board::serving_with(&[("AGENT_BOARD_DEPLOY_OWNERS", "example-org")]);
 
     let (status, reply) = board
         .request_deploy(&pull_url("repo", 1))

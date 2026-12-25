@@ -45,10 +45,10 @@ impl Checkout {
         self.root.join("bin")
     }
 
-    /// The `session-board` launcher the hooks call.
+    /// The `agent-board` launcher the hooks call.
     #[must_use]
-    pub fn session_board(&self) -> PathBuf {
-        self.bin().join("session-board")
+    pub fn agent_board(&self) -> PathBuf {
+        self.bin().join("agent-board")
     }
 }
 
@@ -59,8 +59,9 @@ mod tests {
     #[test]
     fn the_root_is_the_parent_of_the_directory_holding_the_binary() {
         for exe in [
+            "/opt/board/.bin/agent-board",
+            "/opt/board/bin/agent-board",
             "/opt/board/.bin/session-board",
-            "/opt/board/bin/session-board",
         ] {
             let checkout = Checkout::of_binary(Path::new(exe));
             assert_eq!(checkout.root(), Path::new("/opt/board"), "{exe}");
@@ -69,17 +70,17 @@ mod tests {
 
     #[test]
     fn the_launcher_is_found_below_the_root() {
-        let checkout = Checkout::of_binary(Path::new("/opt/board/.bin/session-board"));
+        let checkout = Checkout::of_binary(Path::new("/opt/board/.bin/agent-board"));
         assert_eq!(checkout.bin(), PathBuf::from("/opt/board/bin"));
         assert_eq!(
-            checkout.session_board(),
-            PathBuf::from("/opt/board/bin/session-board")
+            checkout.agent_board(),
+            PathBuf::from("/opt/board/bin/agent-board")
         );
     }
 
     #[test]
     fn a_binary_at_the_top_of_the_file_system_has_the_root_for_its_checkout() {
-        for exe in ["/session-board", "/bin/session-board"] {
+        for exe in ["/agent-board", "/bin/agent-board"] {
             let checkout = Checkout::of_binary(Path::new(exe));
             assert_eq!(checkout.root(), Path::new("/"), "{exe}");
         }

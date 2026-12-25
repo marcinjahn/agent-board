@@ -4,10 +4,10 @@ expression: "help_of(&[\"attach\", \"--help\"], false)"
 ---
 Join a running session from this terminal.
 
-Usage: session-board attach <NAME>
+Usage: agent-board attach <NAME>
 
 Arguments:
-  <NAME>  The session's name, as session-board list shows it
+  <NAME>  The session's name, as agent-board list shows it
 
 Options:
   -h, --help  Print this help
@@ -18,10 +18,10 @@ this terminal's size. If this terminal is smaller than the session, you see
 a notice instead until you type or enlarge the window.
 
 Example:
-  session-board attach api
+  agent-board attach api
 
 Good to know:
-  No key detaches. Close this terminal, or run session-board detach <NAME>
+  No key detaches. Close this terminal, or run agent-board detach <NAME>
   from another one: the session carries on either way.
   Run this on the host, not inside a cage.
   Do not press Ctrl+Z in the session.

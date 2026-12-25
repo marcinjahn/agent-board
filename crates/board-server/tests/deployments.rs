@@ -264,7 +264,7 @@ fn row_operations() -> [(&'static str, Value); 3] {
 async fn an_unknown_session_is_not_found() {
     let harness = Harness::new();
     let sentence =
-        "session s has no board; a session gets one when it is started with `session-board launch`";
+        "session s has no board; a session gets one when it is started with `agent-board launch`";
 
     let list = harness.get("/api/sessions/s/deployments").await;
     assert_refused(&list, StatusCode::NOT_FOUND, sentence);
@@ -336,7 +336,7 @@ async fn a_row_is_never_written_as_an_item() {
 
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{item} {body}");
         let error = reply.error();
-        assert!(error.contains("`session-board deployment`"), "{error}");
+        assert!(error.contains("`agent-board deployment`"), "{error}");
     }
     assert_eq!(harness.read_board("s"), before);
 }

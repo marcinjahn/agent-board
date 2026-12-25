@@ -161,7 +161,7 @@ pub fn keep_alive(ctx: &Context, sid: &str) {
     // so waiting for it only reaps it.
     let _ = Command::new("setsid")
         .arg("-f")
-        .arg(ctx.checkout.session_board())
+        .arg(ctx.checkout.agent_board())
         .args(["lifeline", sid, &pid])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn the_nearest_claude_ancestor_wins() {
         let processes = Processes::new(&[
-            (50, "session-board", 40),
+            (50, "agent-board", 40),
             (40, "bash", 30),
             (30, "claude", 20),
             (20, "claude", 10),
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn without_a_claude_ancestor_the_fallback_is_passed_on() {
-        let processes = Processes::new(&[(50, "session-board", 40), (40, "bash", 1)]);
+        let processes = Processes::new(&[(50, "agent-board", 40), (40, "bash", 1)]);
 
         assert_eq!(
             processes.claude_pid(50, Some("123")),
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_process_ends_the_walk() {
-        let processes = Processes::new(&[(50, "session-board", 40), (30, "claude", 1)]);
+        let processes = Processes::new(&[(50, "agent-board", 40), (30, "claude", 1)]);
 
         assert_eq!(
             processes.claude_pid(50, Some("123")),
@@ -352,7 +352,7 @@ mod tests {
     #[test]
     fn one_claude_above_is_not_a_nested_run() {
         let processes = Processes::new(&[
-            (50, "session-board", 40),
+            (50, "agent-board", 40),
             (40, "bash", 30),
             (30, "claude", 1),
         ]);
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn a_second_claude_directly_above_the_first_is_a_nested_run() {
         let processes = Processes::new(&[
-            (50, "session-board", 40),
+            (50, "agent-board", 40),
             (40, "claude", 30),
             (30, "claude", 1),
         ]);
@@ -374,7 +374,7 @@ mod tests {
     #[test]
     fn a_second_claude_with_shells_between_is_a_nested_run() {
         let processes = Processes::new(&[
-            (50, "session-board", 45),
+            (50, "agent-board", 45),
             (45, "sh", 40),
             (40, "claude", 35),
             (35, "bash", 30),
@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn without_a_claude_above_there_is_no_nested_run() {
-        let processes = Processes::new(&[(50, "session-board", 40), (40, "bash", 1)]);
+        let processes = Processes::new(&[(50, "agent-board", 40), (40, "bash", 1)]);
 
         assert!(!processes.is_nested_run(50));
     }
@@ -394,7 +394,7 @@ mod tests {
     #[test]
     fn an_unreadable_process_before_the_second_claude_ends_the_walk() {
         let processes = Processes::new(&[
-            (50, "session-board", 40),
+            (50, "agent-board", 40),
             (40, "claude", 35),
             (30, "claude", 1),
         ]);

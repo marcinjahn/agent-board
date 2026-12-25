@@ -38,7 +38,7 @@ where
     }
 }
 
-/// Writes `session-board: {command}: {message}`, as the command's own failures are written.
+/// Writes `agent-board: {command}: {message}`, as the command's own failures are written.
 struct CommandLine {
     command: &'static str,
 }
@@ -54,7 +54,7 @@ where
         mut writer: Writer<'_>,
         event: &Event<'_>,
     ) -> fmt::Result {
-        write!(writer, "session-board: {}: ", self.command)?;
+        write!(writer, "agent-board: {}: ", self.command)?;
         context
             .field_format()
             .format_fields(writer.by_ref(), event)?;

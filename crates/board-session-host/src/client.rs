@@ -28,8 +28,8 @@ pub enum ClientError {
     #[error("nothing answers on the control socket of session {0}")]
     NotAnswering(SessionName),
     #[error(
-        "session {name} was started by a session-board that speaks protocol version(s) \
-         {theirs:?}, and this one speaks {ours:?}; it keeps running, but this session-board \
+        "session {name} was started by an agent-board that speaks protocol version(s) \
+         {theirs:?}, and this one speaks {ours:?}; it keeps running, but this agent-board \
          cannot reach it",
         ours = SUPPORTED_VERSIONS
     )]
@@ -245,8 +245,8 @@ mod tests {
         ));
         assert_eq!(
             error.to_string(),
-            "session work was started by a session-board that speaks protocol version(s) [0], \
-             and this one speaks [1]; it keeps running, but this session-board cannot reach it"
+            "session work was started by an agent-board that speaks protocol version(s) [0], \
+             and this one speaks [1]; it keeps running, but this agent-board cannot reach it"
         );
     }
 
