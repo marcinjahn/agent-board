@@ -302,6 +302,7 @@
     close: ["M4 4l8 8M12 4l-8 8"],
     "terminal-open": ["M1.5 2.5h13v11h-13z", "M9.5 2.5v11M7 6L4.5 8 7 10"],
     "terminal-close": ["M1.5 2.5h13v11h-13z", ["M9 2.5h5.5v11H9z", "solid"]],
+    ring: ["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z"],
     image: [
       "M2 3h12v10H2z",
       "M4.5 6.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0z",
@@ -3410,7 +3411,8 @@
     );
     $("control-live").append(field);
     $("image-status").append(
-      h("span", { class: "image-status-text" }),
+      h("span", { class: "mark ok", hidden: true }, icon("disc")),
+      h("span", { class: "image-status-text", onpointerdown: keepFocus }),
       h(
         "button",
         {
@@ -3512,7 +3514,8 @@
      drops. */
   function closeImageLine(t) {
     if (!t.line) return;
-    S.pending.keep(t.line.drop());
+    var dropped = t.line.drop();
+    S.pending.keep(dropped.images, dropped.reason);
     t.line = null;
     S.sending = false;
     if (S.statusUnderWay) showImageStatus(null);
@@ -3650,7 +3653,11 @@
       .arrayBuffer()
       .then(function (data) {
         var form = ImageAttach.sendForm(new Uint8Array(data), limits);
-        return form === "asIs" ? file : madeSmaller(file);
+        if (form === "asIs") return file;
+        /* Under the file's name, which its card shows. */
+        return madeSmaller(file).then(function (smaller) {
+          return new File([smaller], file.name, { type: smaller.type });
+        });
       })
       .then(
         function (image) {
@@ -3704,9 +3711,40 @@
       sentence = (sentence ? [sentence] : []).concat(S.imageRefusals).join(" · ");
     }
     S.statusUnderWay = !!sentence && !!underWay;
+    var appears = line.classList.contains("shown") !== !!sentence;
+    var text = line.querySelector(".image-status-text");
     line.classList.toggle("shown", !!sentence);
-    line.querySelector("span").textContent = sentence || "";
+    line.querySelector(".mark").hidden = !S.statusUnderWay;
+    text.textContent = sentence || "";
+    text.scrollTop = 0;
     line.querySelector("button").hidden = !sentence || S.statusUnderWay;
+    fitImageStatus();
+    /* In the flow, a line that comes or goes changes the terminal's room. */
+    if (appears && wrap().classList.contains("short-upright")) rescaleTerminalSoon();
+  }
+
+  /* Keeps the status line within what is seen above its lower edge. A text that does not fit
+     scrolls, and only then does the line take the pointer and the focus from the terminal under
+     it. */
+  function fitImageStatus() {
+    var line = $("image-status");
+    var text = line.querySelector(".image-status-text");
+    if (!text) return;
+    var shown = line.classList.contains("shown");
+    var room = "";
+    if (shown) {
+      room =
+        PageLayout.statusRoom({
+          viewTop: $("control").getBoundingClientRect().top,
+          covered: $("phone-bar").getBoundingClientRect().bottom,
+          bottom: line.getBoundingClientRect().bottom,
+        }) + "px";
+    }
+    writeProperty(line, "max-height", room);
+    var scrolls = shown && text.scrollHeight > text.clientHeight;
+    line.classList.toggle("scrolls", scrolls);
+    if (scrolls) text.tabIndex = 0;
+    else text.removeAttribute("tabindex");
   }
 
   function clearFinishedStatus() {
@@ -3747,7 +3785,18 @@
       "div",
       { class: "pending-image", role: "listitem", "data-id": entry.id },
       h("img", { src: URL.createObjectURL(entry.image), alt: "" }),
-      h("span", { class: "visually-hidden" }),
+      h(
+        "span",
+        { class: "pending-text" },
+        h("span", { class: "pending-name" }),
+        h(
+          "span",
+          { class: "pending-state", "aria-hidden": "true" },
+          h("span", { class: "mark" }),
+          h("span", { class: "pending-state-words" }),
+        ),
+        h("span", { class: "visually-hidden" }),
+      ),
       h(
         "button",
         {
@@ -3764,6 +3813,13 @@
     );
   }
 
+  /* The mark of each state of a pending image: its icon and its tone. */
+  var PENDING_MARKS = {
+    waiting: { icon: "ring", tone: "" },
+    sending: { icon: "disc", tone: " ok" },
+    failed: { icon: "cross", tone: " bad" },
+  };
+
   function describePendingImage(node, entry, position) {
     var state =
       entry.state === "failed"
@@ -3772,9 +3828,18 @@
           ? "being sent"
           : "waiting";
     var described = "Image " + position + ", " + state;
-    node.dataset.state = entry.state;
-    node.title = described;
-    node.querySelector("span").textContent = described;
+    var name = node.querySelector(".pending-name");
+    if (node.dataset.state !== entry.state) {
+      var mark = node.querySelector(".mark");
+      mark.className = "mark" + PENDING_MARKS[entry.state].tone;
+      mark.replaceChildren(icon(PENDING_MARKS[entry.state].icon));
+      node.dataset.state = entry.state;
+    }
+    writeText(name, entry.image.name || "Image " + position);
+    name.title = name.textContent;
+    writeText(node.querySelector(".pending-state-words"), state);
+    node.querySelector(".pending-state").title = described;
+    node.querySelector(".visually-hidden").textContent = described;
     node.querySelector("button").setAttribute("aria-label", "Remove image " + position);
   }
 
@@ -3827,6 +3892,7 @@
     }
     if (row.hidden === hidden && row.classList.contains("over") === over) show();
     else keepPlace(show);
+    fitImageStatus();
   }
 
   /* Where PageLayout.pendingRow() puts the row. In the compact view the message box must be one
@@ -5818,6 +5884,10 @@
       "--visible-height",
       (viewport ? viewport.height : window.innerHeight) + "px",
     );
+    wrap().classList.toggle(
+      "short-upright",
+      PageLayout.shortUpright({ width: window.innerWidth, height: visibleHeight() }),
+    );
   }
 
   /* Starts the settle time afresh when the window's width or the visible viewport's height is not
@@ -7057,6 +7127,8 @@
         rescaleTerminal(S.terminal);
         S.terminal.size.roomChanged();
       }
+      /* After the frame has its height, which outside the compact view moves the line. */
+      fitImageStatus();
       describeHandles();
     });
   }

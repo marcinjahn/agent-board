@@ -41,6 +41,8 @@ const {
   lowWithKeyboard,
   SHORT_SCREEN_HEIGHT,
   shortScreen,
+  shortUpright,
+  statusRoom,
   controlParts,
   terminalPlace,
   terminalFrame,
@@ -2112,4 +2114,51 @@ test("the rows mostly below the edge of a list are counted, and those waiting am
   assert.deepStrictEqual(belowEdge(rows, 90), { rows: 2, waiting: 1 });
   assert.deepStrictEqual(belowEdge(rows, 110), { rows: 1, waiting: 0 });
   assert.deepStrictEqual(belowEdge(rows, 160), { rows: 0, waiting: 0 });
+});
+
+/* Visible viewports with the height of the bar and of the inputs below the status line. The bar is
+   gone above a keyboard that leaves little. */
+const STATUS_VIEWS = [
+  { width: 390, height: 844, bar: 48, inputs: 101, room: 695, upright: false },
+  { width: 844, height: 190, bar: 0, inputs: 53, room: 137, upright: false },
+  { width: 375, height: 553, bar: 48, inputs: 101, room: 404, upright: false },
+  { width: 375, height: 495, bar: 48, inputs: 101, room: 346, upright: false },
+  { width: 667, height: 331, bar: 48, inputs: 53, room: 230, upright: false },
+  { width: 667, height: 311, bar: 48, inputs: 53, room: 210, upright: false },
+  { width: 412, height: 340, bar: 48, inputs: 101, room: 191, upright: true },
+  { width: 360, height: 296, bar: 48, inputs: 101, room: 147, upright: true },
+];
+
+for (const view of STATUS_VIEWS) {
+  const size = view.width + "x" + view.height;
+
+  test("at " + size + " the status line may take what is seen between the bar and the inputs", function () {
+    const room = statusRoom({
+      viewTop: view.bar,
+      covered: view.bar,
+      bottom: view.height - view.inputs,
+    });
+    assert.strictEqual(room, view.room);
+  });
+
+  test("at " + size + " the screen is " + (view.upright ? "" : "not ") + "short and upright", function () {
+    assert.strictEqual(shortUpright(view), view.upright);
+  });
+}
+
+test("the status line's room starts at what covers the view or at the top of the page", function () {
+  assert.strictEqual(statusRoom({ viewTop: -120, covered: 48, bottom: 300 }), 252);
+  assert.strictEqual(statusRoom({ viewTop: -120, covered: 0, bottom: 300 }), 300);
+  assert.strictEqual(statusRoom({ viewTop: 90, covered: 48, bottom: 300 }), 210);
+});
+
+test("the status line has whole pixels of room, and none with its lower edge out of sight", function () {
+  assert.strictEqual(statusRoom({ viewTop: 48.5, covered: 0, bottom: 200 }), 151);
+  assert.strictEqual(statusRoom({ viewTop: 48, covered: 48, bottom: 20 }), 0);
+});
+
+test("a short upright screen is under 400 pixels high and under 600 wide", function () {
+  assert.strictEqual(shortUpright({ width: 599, height: 399 }), true);
+  assert.strictEqual(shortUpright({ width: 600, height: 399 }), false);
+  assert.strictEqual(shortUpright({ width: 599, height: 400 }), false);
 });

@@ -3,8 +3,8 @@
    layout), the width of the sessions list, the split between the two views and what the keys and
    values of the two dividers are, what to show for a session, which parts of the page surround the
    terminal, what a low screen or an open on-screen keyboard leaves of them, how high the terminal's
-   frame and the message box are, where the wheel goes over the start form, and which key chord
-   leaves the terminal. */
+   frame, the message box and the status line are, where the wheel goes over the start form, and
+   which key chord leaves the terminal. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.PageLayout = factory();
@@ -50,6 +50,11 @@
 
   /* The greatest height, in CSS pixels, of a screen that counts as short. */
   var SHORT_SCREEN_HEIGHT = 480;
+
+  /* A visible viewport lower and narrower than this, in CSS pixels, is a short upright screen: a
+     small phone held upright above its keyboard. */
+  var SHORT_UPRIGHT_HEIGHT = 400;
+  var SHORT_UPRIGHT_WIDTH = 600;
 
   /* How long, in milliseconds, the window's width and the visible viewport's height must stay the same
      to count as settled. It is shorter than the settleMs of terminal-size.js, so that a bar that
@@ -490,6 +495,21 @@
     );
   }
 
+  /* Whether there is so little height and width that what lies over the terminal elsewhere stands
+     in the flow, and the pending images are narrow. */
+  function shortUpright(input) {
+    return input.height < SHORT_UPRIGHT_HEIGHT && input.width < SHORT_UPRIGHT_WIDTH;
+  }
+
+  /* The greatest height of the status line: what is seen of the Control view above the line's lower
+     edge, so that a longer text scrolls inside the line and none starts out of sight. `viewTop` is
+     the view's top edge, `covered` the lower edge of what lies over the top of the page (0 with
+     nothing there), and `bottom` the line's lower edge, all as getBoundingClientRect() counts. */
+  function statusRoom(input) {
+    var top = Math.max(input.viewTop, input.covered, 0);
+    return Math.max(0, Math.floor(input.bottom - top));
+  }
+
   /* Which parts of the page show with a session on screen. `bar` says whether the bar heads the
      page, which it does in the `phone` arrangement (`phone`) and always without a fine pointer.
      With a fine pointer there is no key row and the message box is one line that grows while
@@ -700,6 +720,8 @@
     lowWithKeyboard: lowWithKeyboard,
     SHORT_SCREEN_HEIGHT: SHORT_SCREEN_HEIGHT,
     shortScreen: shortScreen,
+    shortUpright: shortUpright,
+    statusRoom: statusRoom,
     controlParts: controlParts,
     terminalPlace: terminalPlace,
     terminalFrame: terminalFrame,

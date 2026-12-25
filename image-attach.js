@@ -623,13 +623,16 @@
     if (this.missed) this.missed.searching = false;
   };
 
-  /* Another session is shown. Ends everything without a word to the page and gives back the images
-     that are not in the prompt. */
+  /* The terminal closes. Ends everything without a word to the page and answers `{images, reason}`
+     for PendingImages.keep(): the images whose labels have not shown, and why the first of them has
+     failed, or null. It has when its path is pasted and its label still awaited, so that sending it
+     again could put it into the prompt twice. */
   ImageLine.prototype.drop = function () {
+    var awaitsLabel = !!this.phase && this.phase.name === "label";
     this.missed = null;
     this.heldUntil = 0;
     this.progress = null;
-    return imagesOf(this.halt());
+    return { images: imagesOf(this.halt()), reason: awaitsLabel ? SENTENCES.noLabel : null };
   };
 
   /* Whether something the page writes now could come too soon for an image. That is so for a while

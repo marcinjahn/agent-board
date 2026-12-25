@@ -15,8 +15,9 @@ This repository holds the server and the tools that build and install it.
   has to a size, and when the page takes the size and gives it up), served and loaded the same way.
 - `page-layout.js`: the page's layout rules (the window width at which the Decisions view and the
   Control view sit side by side, what to show for a session, which parts of the page surround the
-  terminal, how high the terminal's frame and the message box are, when the on-screen keyboard counts
-  as open, and the recognition of the Alt+` chord), served and loaded the same way.
+  terminal, how high the terminal's frame, the message box and the status line are, when the
+  on-screen keyboard counts as open, and the recognition of the Alt+` chord), served and loaded the
+  same way.
 - `session-follow.js`: the page's rule for following a session to its new id after `/clear` or a
   resume (when to go, where to, and when to wait), served and loaded the same way.
 - `session-starting.js`: the page's rule for a starting session on screen (when to stay on its
@@ -1476,12 +1477,17 @@ there is answered with "a session that has not registered yet takes no images".
   into the message box, it waits there as a pending image. Chosen with the button, it waits at the
   message box when the box has the focus, holds text or already has pending images, and goes straight
   into the prompt otherwise.
-- **Pending images** stand in a row above the message box, each with a `×` to remove it. At most 10
+- **Pending images** stand in a row above the message box, each a card with a small picture, the
+  file's name (whole in its tooltip), its state in words and a `×` to remove it. At most 10
   can wait there. The row takes its height from the terminal; in a phone view too short for that it
   lies over the terminal. The server gets an image only when it is about to be pasted. Pending images
   belong to the session like the text in the message box: they are kept when the page follows the
   session to a new `sid` and when you leave the session's Control view or close it, and dropped with
   the text when you go to another session's Control view or reload the page.
+- **The status line** about images stands just above the pending images, or above the message box,
+  over the terminal's lower edge; on a small upright screen (under 400 px high and 600 px wide) it
+  stands below the terminal instead. It is never higher than what is seen above it: a longer text
+  scrolls inside the line.
 - **Send** (or Ctrl+Enter) puts the pending images into the prompt one after another, about a second
   apart, then sends the text; with no text it presses Enter. While it runs, "Send", "Add images" and
   the `×` buttons are off and the message box is read-only. "Send" is also off while an image is being
@@ -1523,7 +1529,9 @@ when some images of a Send were taken already). A refusal by the board stops it 
 board's reason. If the prompt changes within that half second, nothing more is sent either ("The
 image's label showed, then the prompt changed."). A label that shows late, before anything else was
 written to the terminal, still counts: "The session took the image after all." The line about a stop
-stays until you close it, or until your next paste, drop, choice of files or "Send".
+stays until you close it, or until your next paste, drop, choice of files or "Send". If you leave or
+close the Control view while a label is awaited, that image comes back as failed ("The session did
+not take the image.") and the ones behind it as waiting.
 
 **The board types into whichever view is open.** The board types messages, answers and images into
 whichever view is open in the session's terminal, and a subagent receives a pasted image as a file

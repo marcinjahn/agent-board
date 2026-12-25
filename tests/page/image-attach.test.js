@@ -1991,7 +1991,7 @@ lineTest("a disconnect and reconnect during the wait for a label", function (wor
   assert.deepStrictEqual(world.take(), ["upload b", "paste b", "taken b", ...DONE]);
 });
 
-for (const [name, reach] of [
+for (const [name, reach, reason = null] of [
   ["waiting for the terminal", (world) => world.ready("wait")],
   ["reading", (world) => world.clock.advance(50)],
   ["uploading", (world) => world.clock.advance(100)],
@@ -2010,6 +2010,7 @@ for (const [name, reach] of [
       world.uploads.shift()();
       world.clock.advance(100);
     },
+    SENTENCES.noLabel,
   ],
 ]) {
   lineTest("dropped while " + name, function (world, line, clock) {
@@ -2017,10 +2018,12 @@ for (const [name, reach] of [
     world.send([A, B], "look");
     reach(world);
     world.take();
+    const dropped = line.drop();
     assert.deepStrictEqual(
-      line.drop().map((image) => image.image),
+      dropped.images.map((image) => image.image),
       ["a", "b"],
     );
+    assert.strictEqual(dropped.reason, reason);
     assert.strictEqual(line.isBusy(), false);
     assert.strictEqual(line.isSending(), false);
     world.uploads.forEach((answer) => answer());
@@ -2030,14 +2033,33 @@ for (const [name, reach] of [
   });
 }
 
+lineTest("an image dropped while its label is awaited is kept as failed", function (world, line, clock) {
+  const pending = new PendingImages();
+  pending.add([A.image, B.image]);
+  world.labelAfter = null;
+  line.send(pending.list(), "look");
+  clock.advance(TO_PASTE);
+  const dropped = line.drop();
+  pending.keep(dropped.images, dropped.reason);
+  assert.deepStrictEqual(
+    pending.list().map((entry) => [entry.image, entry.state, entry.reason]),
+    [
+      ["a", "failed", SENTENCES.noLabel],
+      ["b", "waiting", null],
+    ],
+  );
+});
+
 lineTest("dropped after the label", function (world, line, clock) {
   world.send([A, B], "look");
   clock.advance(TO_PASTE + 40);
   world.take();
+  const dropped = line.drop();
   assert.deepStrictEqual(
-    line.drop().map((image) => image.image),
+    dropped.images.map((image) => image.image),
     ["b"],
   );
+  assert.strictEqual(dropped.reason, null);
   clock.advance(60000);
   assert.deepStrictEqual(world.take(), []);
 });
@@ -2064,7 +2086,7 @@ lineTest("an image given after a drop is announced again", function (world, line
 });
 
 lineTest("dropped when idle", function (world, line) {
-  assert.deepStrictEqual(line.drop(), []);
+  assert.deepStrictEqual(line.drop(), { images: [], reason: null });
   assert.deepStrictEqual(world.take(), []);
 });
 

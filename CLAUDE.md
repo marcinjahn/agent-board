@@ -258,9 +258,11 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   one (`scrollsWithin()`), whether the on-screen keyboard is open (`keyboardOpen()` for one measure,
   `nextKeyboard()` over time, which remembers heights by window width and records them only once
   width and height have been still for `KEYBOARD_SETTLE_MS`, kept shorter than the `settleMs` of
-  `terminal-size.js` so that the session is resized once), and the
-  recognition of the Alt+` chord. The page loads it before its own script, and the server sends it at `/page-layout.js`
-  with `no-store` through `fixed_page`, like `terminal-size.js`. The layout's CSS is
+  `terminal-size.js` so that the session is resized once), the
+  recognition of the Alt+` chord, the status line's greatest height (`statusRoom()`, applied by
+  `fitImageStatus()`) and what counts as a short upright screen (`shortUpright()`, the class
+  `short-upright` on `.wrap`). The page loads it before its own script, and the server sends it at
+  `/page-layout.js` with `no-store` through `fixed_page`, like `terminal-size.js`. The layout's CSS is
   keyed on two attributes of `.wrap`, which `renderPage()` writes: `data-arrangement` and `data-view`
   (`both`, `decisions` or `control`). In `desk` the sessions list, `#main-scroll` and `#control` each
   scroll by themselves and the document does not; in the others the document scrolls. `scrollerOf()`
