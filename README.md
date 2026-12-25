@@ -1651,10 +1651,13 @@ title opens.
 With a terminal on screen the form opens over the page, beside the sessions list: nothing moves, the
 terminal keeps its size, and the session gets no size change from it. On a phone or tablet and in a
 window of 700 px or less it is a page of its own below the bar. A form taller than the window scrolls
-inside itself, and the wheel over it never scrolls the page behind it. Everywhere else it opens as a
-part of the page, above the session's header. Its Close button closes it, and so does Escape while
-the focus is outside the Control view (in
-the terminal, Escape goes to the session); a click beside it does not. It asks for:
+inside itself, and the wheel over it never scrolls the page behind it. Under the bar, choosing a view
+or a session, the one on screen included, hides the form and shows what was chosen; "New session"
+brings it back as it was left. A start that is under way goes on meanwhile, and if it fails the form
+comes back with the error. Everywhere else it opens as a part of the page, above the session's
+header. Its Close button closes it, and so does Escape while the form is in view and the focus is
+outside the Control view (in the terminal, Escape goes to the session); a click beside it does not.
+Closing discards what was typed, as does reloading the page. It asks for:
 
 - **Directory.** Type an absolute path (`~` and `~/...` stand for the home directory), pick one of
   the recent directories (the ten most recent ones a session was started in, kept in

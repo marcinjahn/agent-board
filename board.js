@@ -170,7 +170,7 @@
     endShown: "", // what the End session control shows now
     endingShown: false, // whether the End session control shows "Ending…"
     start: {
-      open: false,
+      form: "closed", // "closed" | "shown" | "hidden", which keeps what the form holds
       generation: 0, // counts the openings and closings, so a late reply finds its panel gone
     },
     showEnded: false,
@@ -761,6 +761,7 @@
 
   /* Without a view the one remembered for the session applies. */
   function openSession(sid, view) {
+    hideStartForm();
     if (view) rememberView(sid, view);
     var shown = view || rememberedView(sid);
     showFragment(sid, shown);
@@ -2744,7 +2745,7 @@
      starts at the window's top. */
   function placeStartForm() {
     if (!barStands()) wrap().style.removeProperty("--form-top");
-    if (!barStands() || !S.start.open || S.parts.form !== "over") return;
+    if (!barStands() || S.start.form !== "shown" || S.parts.form !== "over") return;
     var top = $("phone-bar").getBoundingClientRect().bottom;
     writeProperty(wrap(), "--form-top", top + "px");
   }
@@ -6095,7 +6096,7 @@
       closePhonePanel();
       return;
     }
-    if (e.key === "Escape" && S.start.open) {
+    if (e.key === "Escape" && S.start.form === "shown") {
       e.preventDefault();
       closeStartPanel();
       return;
@@ -6695,24 +6696,48 @@
     });
   }
 
-  function showStartPanel(open) {
-    S.start.open = open;
-    S.start.generation += 1;
-    startButton.setAttribute("aria-expanded", open ? "true" : "false");
-    $("start-panel").hidden = !open;
+  function setStartForm(form) {
+    var shown = form === "shown";
+    S.start.form = form;
+    startButton.setAttribute("aria-expanded", shown ? "true" : "false");
+    $("start-panel").hidden = !shown;
+  }
+
+  /* Under the bar the form covers what a view or a session is chosen for, so a choice puts it
+     aside. The focus is not left in it, where it would hold the on-screen keyboard open. */
+  function hideStartForm() {
+    if (S.start.form !== "shown" || !barStands()) return;
+    if ($("start-panel").contains(document.activeElement)) document.activeElement.blur();
+    setStartForm("hidden");
+  }
+
+  function revealStartForm() {
+    setStartForm("shown");
+    placeStartForm();
+  }
+
+  /* A form that was put aside comes back as it is; only a closed one is built. */
+  function showStartPanel() {
+    if (S.start.form === "closed") {
+      openStartPanel();
+      return;
+    }
+    revealStartForm();
+    var directory = $("start-directory");
+    if (directory) focusInStartPanel(directory);
   }
 
   function toggleStartPanel() {
-    if (S.start.open) closeStartPanel();
-    else openStartPanel();
+    if (S.start.form === "shown") closeStartPanel();
+    else showStartPanel();
   }
 
   /* The form is built once per opening, from what the server says right then, and render()
      never touches it, so what the user typed survives the polls. */
   function openStartPanel() {
     var panel = $("start-panel");
-    showStartPanel(true);
-    placeStartForm();
+    S.start.generation += 1;
+    revealStartForm();
     var generation = S.start.generation;
     panel.replaceChildren(startFormPane("div", {}, startHint("Loading…")));
     getJson("start").then(
@@ -6767,11 +6792,12 @@
       return;
     }
     closeSessionsPage();
-    if (!S.start.open) openStartPanel();
+    if (S.start.form !== "shown") showStartPanel();
   }
 
   function dismissStartPanel() {
-    showStartPanel(false);
+    S.start.generation += 1;
+    setStartForm("closed");
     $("start-panel").replaceChildren();
   }
 
@@ -7093,6 +7119,15 @@
       output ? h("pre", { class: "start-output", tabindex: "0", text: output }) : null,
     );
     setStartBusy(false);
+    if (S.start.form === "hidden") returnStartForm();
+  }
+
+  /* The form comes back by itself over whatever the user went on to, which must not go on taking
+     what is typed from under it. */
+  function returnStartForm() {
+    revealStartForm();
+    if (S.parts.form === "over" && $("control").contains(document.activeElement))
+      document.activeElement.blur();
   }
 
   function submitStart(request) {
