@@ -1312,8 +1312,8 @@ Two inputs help on a phone:
   paste on a phone: hold a finger in the message box, choose Paste, then "Send". A long press on the
   terminal offers no Paste, because the terminal is not a text field you can edit, and a page opened
   over plain HTTP cannot read the clipboard, so the board has no Paste key either.
-- **The key row** has the keys a phone keyboard lacks: Esc, Tab, Shift+Tab, the four arrows, Enter and
-  Ctrl-C. It is one line that scrolls sideways. A button does not move the focus, so it does not
+- **The key row** has eight keys a phone keyboard lacks: Esc, Shift-Tab, the four arrows, Enter and
+  Ctrl-C, all in one row on a screen 360 px wide too. A key does not move the focus, so it does not
   open or close the on-screen keyboard. With a mouse or trackpad there is no key row: a desk
   keyboard has those keys.
 
@@ -1375,25 +1375,25 @@ With a fine pointer the Control view is also:
 Without a fine pointer (a phone or tablet), the Control view of a live session fills the visible
 viewport, the part of the window the on-screen keyboard does not cover:
 
-- **The terminal** takes the height between the bar and the bottom, where the message box (one line,
-  growing while it has the focus) and the key row (one line that scrolls sideways) sit.
-- **While the on-screen keyboard is open** the bar goes. The message box and the key row stay, above
-  the keyboard, whether the terminal or the message box has the focus. Once the room has settled, the
-  session gets the rows that fit above the message box; when the keyboard closes, it gets the larger
-  size the same way. Each is a size change that the program redraws for.
+- **The terminal** takes the height between the bar and the bottom. There sit the message box (one
+  line, growing while it has the focus), with the "Add images" button at its left and "Send" at its
+  right, and the key row under it. On a screen at most 480 px high and at least 600 px wide, such as a
+  phone on its side, the keys stand in the same row as the message box.
+- **While the on-screen keyboard is open** the message box and the key row stay above the keyboard,
+  and the bar stays at the top. With less than 220 px above the keyboard, such as a phone on its side,
+  the bar goes, and so does the key row while the message box has the focus. Once the room has
+  settled, the session gets the rows that fit above the message box; when the keyboard closes, it gets
+  the larger size the same way. Each is a size change that the program redraws for.
 - **With little room**, such as a large phone on its side with the keyboard open, the terminal gives
-  way and the message box and the key row stay in sight. The session keeps its 5 rows, and the
-  terminal shows the part with the cursor's row. The focused message box grows, up to six lines, only
+  way and the message box stays in sight. The session keeps its 5 rows, and the terminal shows the
+  part with the cursor's row. The focused message box grows, up to six lines, only
   as far as 5 rows of the terminal still fit; where they do not, it is one line and scrolls inside.
-  On an emulated phone with a keyboard open (300, 260, 210 and 200 px high), a screen of 390x844 has
-  28 rows and one of 375x548 has 12; on its side, 844x390 shows 3.78 of the 5 rows and 667x375 shows
-  3.5.
 - **With less than 120 px above the keyboard**, such as a small phone on its side (an iPhone SE
   leaves 37 px in Safari), only the part you type in shows: the message box with its buttons, or the
   terminal. The rest is back when the keyboard closes.
 - **A keyboard you close while turning the phone**, to an orientation the page has not been in
-  before and with the field keeping the focus, still counts as open (the bar stays away) until the
-  focus leaves the field or you have opened and closed the keyboard again.
+  before and with the field keeping the focus, still counts as open until the focus
+  leaves the field or you have opened and closed the keyboard again.
 
 A session that has ended, or cannot be reached yet, shows only why in its Control view, under the
 bar, whose switch leads back to the Decisions view.
@@ -1470,8 +1470,8 @@ there as before. A session started from the page takes none until it has registe
 there is answered with "a session that has not registered yet takes no images".
 
 - **At a desk** paste an image, drop image files on the terminal or the message box, or choose them
-  with "Add images" beside "Send". **On a phone or tablet** "Add images" is the first key of the key
-  row.
+  with "Add images" beside "Send". **On a phone or tablet** "Add images" is the button with a picture at
+  the left of the message box.
 - **Where an image goes:** pasted or dropped into the terminal, straight into the session's prompt;
   into the message box, it waits there as a pending image. Chosen with the button, it waits at the
   message box when the box has the focus, holds text or already has pending images, and goes straight

@@ -1755,16 +1755,19 @@
     resize: none;
   }
 
+  /* Eight keys in one row, each 44 px wide on a screen of 360 px. */
   .key-row {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
   }
 
   .key-row .btn {
-    flex: 1 1 auto;
-    min-width: var(--control);
-    padding: 0 var(--space-2);
+    min-width: 0;
+    min-height: 44px;
+    padding: 0;
     color: var(--ink-2);
+    line-height: 16px;
+    white-space: normal;
     font-size: var(--text-micro);
     font-weight: 400;
     touch-action: manipulation;
@@ -1969,19 +1972,76 @@
   /* clip, unlike hidden, also keeps the browser from scrolling the frame to the emulator's hidden
      text field when that gets the focus. */
   .wrap.compact .terminal-frame {
-    /* Gives way to the inputs at once when the view gets lower, before the page has measured it. */
-    flex: 0 1 auto;
+    /* Gives way to the inputs at once when the view gets lower, before the page has measured it,
+       and fills what its whole rows leave above them. */
+    flex: 1 1 auto;
     min-height: 0;
+    margin-inline: calc(env(safe-area-inset-left, 0px) - var(--pad-left))
+      calc(env(safe-area-inset-right, 0px) - var(--pad-right));
+    border-inline: 0;
     overflow: clip;
   }
 
   .wrap.compact .control-input {
     position: relative;
     bottom: auto;
-    gap: 6px;
+    gap: var(--space-1);
     flex: none;
     margin-top: auto;
-    padding-block: 6px calc(6px + env(safe-area-inset-bottom, 0px));
+    padding: var(--space-1) max(var(--space-1), env(safe-area-inset-right, 0px))
+      calc(var(--space-1) + env(safe-area-inset-bottom, 0px))
+      max(var(--space-1), env(safe-area-inset-left, 0px));
+    box-shadow: 0 -1px 0 var(--line-strong);
+  }
+
+  .wrap.compact .message-box {
+    align-items: flex-start;
+  }
+
+  .wrap.compact .message-box textarea {
+    padding-inline: var(--space-2);
+  }
+
+  /* A second line of it would be cut. */
+  .wrap.compact .message-box textarea::placeholder {
+    white-space: nowrap;
+  }
+
+  .wrap.compact #image-add {
+    flex: none;
+    width: var(--control);
+    padding: 0;
+  }
+
+  .wrap.compact #image-add .btn-label {
+    display: none;
+  }
+
+  .wrap.compact #message-send {
+    min-width: 56px;
+  }
+
+  /* Low and wide, the message box and the keys share one row. The width is what eight keys, the
+     two buttons and a usable field need. */
+  @media (max-height: 480px) and (min-width: 600px) {
+    .wrap.compact .control-input {
+      flex-flow: row wrap;
+      align-items: flex-start;
+    }
+
+    .wrap.compact .pending-images {
+      flex: 0 0 100%;
+    }
+
+    .wrap.compact .message-box {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+
+    .wrap.compact .key-row {
+      flex: none;
+      grid-template-columns: repeat(8, 44px);
+    }
   }
 
   /* The message box alone, in a view that may be lower than one line of it. */
@@ -1994,7 +2054,7 @@
   }
 
   .wrap.compact.squeezed .message-box textarea {
-    min-height: 0;
+    min-height: min(var(--control), var(--visible-height));
     max-height: var(--visible-height);
     padding-block: 4px;
   }
@@ -2098,6 +2158,14 @@
     border-block: 0;
   }
 
+  /* The title gets what the view switch can spare. */
+  @media (max-width: 380px) {
+    .phone-bar > .views > .btn {
+      gap: var(--space-1);
+      padding-inline: var(--space-1);
+    }
+  }
+
   .phone-bar > .btn {
     border-right: 0;
   }
@@ -2150,24 +2218,6 @@
 
   .wrap.compact .pending-images.over {
     padding-inline: var(--pad-left) var(--pad-right);
-  }
-
-  .wrap.compact .key-row {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
-    padding-inline: var(--pad-left) var(--pad-right);
-  }
-
-  .wrap.compact .key-row::-webkit-scrollbar {
-    display: none;
-  }
-
-  .wrap.compact .key-row .btn {
-    flex: none;
-    min-height: var(--control);
   }
 
   @media (max-width: 480px) and (pointer: coarse) {

@@ -1747,7 +1747,7 @@ const PHONE = {
   cell: { width: 7.8, height: 18 },
   width: 844,
   bar: 48,
-  inputs: 106,
+  inputs: 100,
   frameEdges: 6,
 };
 
@@ -1805,8 +1805,8 @@ function row(previous, changes) {
         width: 390,
         height: 844,
         above: 54,
-        inputs: 106,
-        row: 66,
+        inputs: 100,
+        row: 64,
       },
       changes,
     ),
@@ -1820,8 +1820,8 @@ test("no row of pending images is shown without one", function () {
 
 test("the row of pending images takes room while the compact view holds it", function () {
   assert.strictEqual(row(null, {}).place, "room");
-  assert.strictEqual(row(null, { height: 226 }).place, "room");
-  assert.strictEqual(row(null, { height: 225 }).place, "over");
+  assert.strictEqual(row(null, { height: 218 }).place, "room");
+  assert.strictEqual(row(null, { height: 217 }).place, "over");
 });
 
 test("the row of pending images takes room outside the compact view, whatever the height", function () {
@@ -1933,18 +1933,19 @@ test("a squeezed view changes nothing with the keyboard closed, a fine pointer o
 });
 
 /* A Control view on an iPhone SE in Safari, with heights measured on one. `row` is the height of a
-   terminal row at the scale it is shown at. */
+   terminal row at the scale it is shown at. On its side the message box and the keys share a row. */
 const IPHONE = {
-  upright: { width: 375, page: 495, visible: 273, pan: 222, row: 13.24 },
-  sideways: { width: 667, page: 311, visible: 37, pan: 216, row: 17 },
+  upright: { width: 375, page: 495, visible: 273, pan: 222, row: 13.24, inputRows: 2 },
+  sideways: { width: 667, page: 311, visible: 37, pan: 216, row: 17, inputRows: 1 },
 };
-const INPUT_EDGE = 6;
+const INPUT_EDGE = 4;
 const INPUT_ROW = 44;
 
 /* The page as Safari lays it out: the compact view is fixed at the offset the page last read from the
    visible viewport, and every box is counted from where Safari has moved the page to, which is `pan`
    lower. The page works out its layout anew at each step. */
 function safariPage(phone) {
+  const inputsHeight = INPUT_EDGE + phone.inputRows * (INPUT_ROW + INPUT_EDGE);
   let keyboard = null;
   let messageFocused = false;
   let shown = null;
@@ -1957,10 +1958,12 @@ function safariPage(phone) {
       visibleHeight: visible,
       settled,
     });
+    const room = { keyboardOpen: keyboard.open, visibleHeight: visible };
     const visibleParts = parts({
       finePointer: false,
       keyboardOpen: keyboard.open,
-      squeezed: squeezed({ keyboardOpen: keyboard.open, visibleHeight: visible }),
+      low: lowWithKeyboard(room),
+      squeezed: squeezed(room),
       messageFocused,
     });
     const view = { top: offsetTop - pan, height: visible };
@@ -1975,25 +1978,25 @@ function safariPage(phone) {
       scrollY: pan,
       view,
       frame: { top, bottom: top },
-      inputsHeight: PHONE.inputs,
+      inputsHeight,
       contentBottom: view.top + visible,
       bottomGap: 0,
     });
-    const room = TerminalSize.room({
+    const terminalRoom = TerminalSize.room({
       width: phone.width,
       ...place,
       frameBorders: 2,
       framePadding: PHONE.frameEdges - 2,
     });
-    const drawn = Math.max(5, Math.floor(room.height / phone.row)) * phone.row;
+    const drawn = Math.max(5, Math.floor(terminalRoom.height / phone.row)) * phone.row;
     const frame = terminalFrame({
-      room: room.height,
+      room: terminalRoom.height,
       drawn,
       cursorBottom: drawn,
     });
     const bottom = top + frame.height + PHONE.frameEdges;
-    const box = Math.max(bottom, view.top + visible - PHONE.inputs) + INPUT_EDGE;
-    const keys = box + INPUT_ROW + INPUT_EDGE;
+    const box = Math.max(bottom, view.top + visible - inputsHeight) + INPUT_EDGE;
+    const keys = phone.inputRows === 1 ? box : box + INPUT_ROW + INPUT_EDGE;
     shown = {
       terminal: [top, bottom],
       box: [box, box + INPUT_ROW],
@@ -2039,22 +2042,22 @@ for (const [order, steps] of Object.entries(KEYBOARD_OPENS)) {
     const { closed, open } = opened(IPHONE.upright);
     assert.deepStrictEqual(closed, {
       terminal: [48, 385],
-      box: [395, 439],
-      keys: [445, 489],
+      box: [399, 443],
+      keys: [447, 491],
     });
     assert.deepStrictEqual(open, {
       terminal: [48, 160],
-      box: [173, 217],
-      keys: [223, 267],
+      box: [177, 221],
+      keys: [225, 269],
     });
   });
 
   test(`the message box alone fills what the keyboard of an iPhone on its side leaves, the viewport ${order}`, function () {
     const { closed, open } = opened(IPHONE.sideways);
     assert.deepStrictEqual(closed, {
-      terminal: [48, 190],
-      box: [211, 255],
-      keys: [261, 305],
+      terminal: [48, 258],
+      box: [263, 307],
+      keys: [263, 307],
     });
     assert.deepStrictEqual(open, { terminal: null, box: [0, 37], keys: null });
   });

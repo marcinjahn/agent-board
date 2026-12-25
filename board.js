@@ -62,9 +62,8 @@
   ];
   var KEYS = [
     { label: "Esc", name: "Escape", key: "Escape", code: "Escape", keyCode: 27 },
-    { label: "Tab", name: "Tab", key: "Tab", code: "Tab", keyCode: 9 },
     {
-      label: "⇧Tab",
+      label: "Shift-Tab",
       name: "Shift-Tab",
       key: "Tab",
       code: "Tab",
@@ -131,6 +130,7 @@
     keyboard: null, // what PageLayout.nextKeyboard() returned last, see updateKeyboard()
     viewportSeen: null, // the {width, height} updateKeyboard() saw last
     viewportSettling: null, // the timer pending while those are still changing
+    low: false, // whether the keyboard leaves too little for the bar
     squeezed: false, // whether the keyboard leaves room only for the part being typed in
     messageFocused: false, // whether that part is the message box, see updateKeyboard()
     controlSid: null,
@@ -2110,6 +2110,7 @@
       view: view,
       terminal: S.shown.control && controlLive(),
       keyboardOpen: compact && S.keyboard.open,
+      low: S.low,
       squeezed: S.squeezed,
       messageFocused: S.messageFocused,
     });
@@ -3213,7 +3214,32 @@
       var borders = field.offsetHeight - field.clientHeight;
       var wanted = field.scrollHeight + borders;
       field.style.height = (S.compact ? compactMessageHeight(wanted) : wanted) + "px";
+      if (S.compact && focused) revealCaret(field);
     }
+  }
+
+  /* A browser scrolls a field to its caret at a key typed, but not when the field gets lower or
+     narrower. A copy holding the text as far as the end of the caret's word ends with the caret's
+     line. */
+  function revealCaret(field) {
+    if (field.scrollHeight <= field.clientHeight) return;
+    var caret = field.selectionEnd;
+    var copy = h("textarea", { class: "field", rows: "1", "aria-hidden": "true" });
+    Object.assign(copy.style, {
+      position: "absolute",
+      visibility: "hidden",
+      overflow: "hidden",
+      width: field.clientWidth + 2 * field.clientLeft + "px",
+      height: "0",
+      minHeight: "0",
+    });
+    copy.value = field.value.slice(0, caret) + /^\S*/.exec(field.value.slice(caret))[0];
+    field.after(copy);
+    var style = getComputedStyle(copy);
+    var bottom = copy.scrollHeight;
+    var top = bottom - parseFloat(style.paddingBottom) - parseFloat(style.lineHeight);
+    copy.remove();
+    field.scrollTop = Math.max(Math.min(field.scrollTop, top), bottom - field.clientHeight);
   }
 
   /* Called while the field's height is auto, which is one line: the room and the message box are
@@ -3368,6 +3394,7 @@
           type: "button",
           class: "btn",
           id: "image-add",
+          "aria-label": "Add images",
           disabled: true,
           hidden: true,
           onpointerdown: keepFocus,
@@ -3377,7 +3404,7 @@
           },
         },
         icon("image"),
-        "Add images",
+        h("span", { class: "btn-label", text: "Add images" }),
       ),
       $("message-send"),
     );
@@ -3399,13 +3426,12 @@
     );
   }
 
-  /* The button stands beside Send with a fine pointer and leads the key row without one, and
-     is there only for a session that takes images. */
+  /* The button stands beside Send with a fine pointer and before the text without one, and is
+     there only for a session that takes images. */
   function renderImageButton(session) {
     var button = $("image-add");
-    var home = $(finePointer.matches ? "message-box" : "key-row");
-    if (button.parentNode !== home)
-      home.insertBefore(button, finePointer.matches ? $("message-send") : home.firstChild);
+    var next = $(finePointer.matches ? "message-send" : "message-text");
+    if (button.nextSibling !== next) $("message-box").insertBefore(button, next);
     button.hidden = !S.images || !session || session.images !== true;
     $("image-field").accept = S.images ? S.images.types.join(",") : "";
   }
@@ -5764,9 +5790,9 @@
      terminal it talks to. */
   function keepFieldInView() {
     var field = document.activeElement;
-    /* The compact view is the visible viewport already. */
-    if (S.compact || !isTextEntry(field) || !matchMedia("(pointer: coarse)").matches)
-      return;
+    if (!isTextEntry(field) || !matchMedia("(pointer: coarse)").matches) return;
+    /* The compact view is the visible viewport already; the start form over it scrolls by itself. */
+    if (S.compact && !$("start-panel").contains(field)) return;
     if (field === $("message-text"))
       $("terminal-frame").scrollIntoView({ block: "start" });
     else field.scrollIntoView({ block: "center" });
@@ -5810,14 +5836,15 @@
 
   /* Works out again whether the on-screen keyboard is open. When that changes, the compact view
      takes the parts it shows with or without the keyboard, and the session is resized to the
-     room left once that has settled. The same goes for a keyboard that leaves room for the part
-     being typed in only, and for which part that is. */
+     room left once that has settled. The same goes for a keyboard that leaves too little for the bar
+     or for more than the part being typed in, and for which part that is. */
   function updateKeyboard() {
     var width = window.innerWidth;
     var height = visibleHeight();
     followViewportSize(width, height);
     var field = document.activeElement;
     var wasOpen = !!S.keyboard && S.keyboard.open;
+    var wasLow = S.low;
     var wasSqueezed = S.squeezed;
     var hadMessageFocus = S.messageFocused;
     S.keyboard = PageLayout.nextKeyboard(S.keyboard, {
@@ -5829,12 +5856,15 @@
       visibleHeight: height,
       settled: S.viewportSettling === null,
     });
-    S.squeezed = PageLayout.squeezed({ keyboardOpen: S.keyboard.open, visibleHeight: height });
+    var room = { keyboardOpen: S.keyboard.open, visibleHeight: height };
+    S.low = PageLayout.lowWithKeyboard(room);
+    S.squeezed = PageLayout.squeezed(room);
     S.messageFocused = field === $("message-text");
     if (
       S.keyboard.open === wasOpen &&
+      S.low === wasLow &&
       S.squeezed === wasSqueezed &&
-      !(S.squeezed && S.messageFocused !== hadMessageFocus)
+      !(S.low && S.messageFocused !== hadMessageFocus)
     )
       return;
     showControlMenu(false);
@@ -5860,9 +5890,10 @@
   window.addEventListener("resize", updateKeyboard);
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", followKeyboard);
-    window.visualViewport.addEventListener("resize", keepFieldInView);
     window.visualViewport.addEventListener("scroll", followKeyboard);
     window.visualViewport.addEventListener("resize", followVisibleViewport);
+    /* After the start form over the compact view has its new height. */
+    window.visualViewport.addEventListener("resize", keepFieldInView);
     window.visualViewport.addEventListener("resize", updateKeyboard);
     window.visualViewport.addEventListener("scroll", followVisibleViewport);
   }

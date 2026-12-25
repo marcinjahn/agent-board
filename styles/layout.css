@@ -413,7 +413,9 @@
   }
 
   .wrap.compact .start-panel.over {
+    top: calc(var(--visible-top, 0px) + var(--bar-height, 0px) + var(--space-2));
     z-index: 7;
+    max-height: calc(var(--visible-height, 100dvh) - var(--bar-height, 0px) - 2 * var(--space-2));
   }
 
   .wrap.compact .control {
