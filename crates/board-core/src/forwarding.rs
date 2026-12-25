@@ -28,6 +28,15 @@ pub fn old_variable(variable: &str) -> Option<String> {
     })
 }
 
+/// The name that the board's variable `old`, an old name, has now; `None` for any other variable.
+#[must_use]
+pub fn new_variable(old: &str) -> Option<String> {
+    PREFIXES.iter().find_map(|(prefix, old_prefix)| {
+        let rest = old.strip_prefix(old_prefix)?;
+        Some(format!("{prefix}{rest}"))
+    })
+}
+
 /// The file that says that the install below `home` was carried over to the new names.
 #[must_use]
 pub fn carried_over_marker(home: &Path) -> PathBuf {
@@ -85,6 +94,10 @@ mod tests {
             ("MY_AGENT_BOARD_PORT", None),
         ] {
             assert_eq!(old_variable(variable).as_deref(), old, "{variable}");
+            if let Some(old) = old {
+                assert_eq!(new_variable(old).as_deref(), Some(variable), "{old}");
+            }
+            assert_eq!(new_variable(variable), None, "{variable}");
         }
     }
 

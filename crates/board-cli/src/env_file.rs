@@ -1,5 +1,6 @@
 //! The board's environment file: where it is and what it sets.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,8 +20,53 @@ pub fn config_home(xdg_config_home: Option<PathBuf>, home: Option<&Path>) -> Opt
 /// The environment file below `config_home`, of the install below `home`.
 #[must_use]
 pub fn path(config_home: &Path, home: Option<&Path>) -> PathBuf {
-    let name = forwarding::install_name(home);
-    config_home.join(name).join(format!("{name}.env"))
+    path_of(config_home, forwarding::install_name(home))
+}
+
+/// The environment file below `config_home`, of an install that goes by `install_name`.
+pub(crate) fn path_of(config_home: &Path, install_name: &str) -> PathBuf {
+    config_home
+        .join(install_name)
+        .join(format!("{install_name}.env"))
+}
+
+/// `content` with every variable that is assigned under its old name assigned under its new one,
+/// and every other byte as it was. An old name stays where the content assigns the new one too,
+/// which wins as it did before.
+#[must_use]
+pub(crate) fn with_new_names(content: &[u8]) -> Vec<u8> {
+    let assigned: BTreeSet<&[u8]> = lines_of(content).filter_map(key).collect();
+    let mut renamed = Vec::with_capacity(content.len());
+    for line in lines_of(content) {
+        let new_name = key(line).and_then(|key| {
+            let new = forwarding::new_variable(str::from_utf8(key).ok()?)?;
+            (!assigned.contains(new.as_bytes())).then_some((key, new))
+        });
+        if let Some((key, new)) = new_name {
+            let start = line.len() - line.trim_ascii_start().len();
+            renamed.extend_from_slice(&line[..start]);
+            renamed.extend_from_slice(new.as_bytes());
+            renamed.extend_from_slice(&line[start + key.len()..]);
+        } else {
+            renamed.extend_from_slice(line);
+        }
+    }
+    renamed
+}
+
+/// The lines of `content`, each with its line break.
+fn lines_of(content: &[u8]) -> impl Iterator<Item = &[u8]> {
+    content.split_inclusive(|byte| *byte == b'\n')
+}
+
+/// The name that `line` assigns, read as [`EnvFile::value`] reads it.
+fn key(line: &[u8]) -> Option<&[u8]> {
+    let line = line.trim_ascii_start();
+    if line.starts_with(b"#") || line.starts_with(b";") {
+        return None;
+    }
+    let end = line.iter().position(|byte| *byte == b'=')?;
+    Some(line[..end].trim_ascii_end())
 }
 
 /// What an environment file says.
@@ -102,6 +148,36 @@ mod tests {
             old,
             Path::new("/xdg/config/session-board/session-board.env")
         );
+    }
+
+    #[test]
+    fn assignments_get_their_new_names_and_every_other_byte_stays() {
+        for (content, expected) in [
+            (&b"SESSION_BOARD_PORT=1"[..], &b"AGENT_BOARD_PORT=1"[..]),
+            (
+                b"  SESSION_BOARD_PORT = \"SESSION_BOARD_X=1\" \r\n\n",
+                b"  AGENT_BOARD_PORT = \"SESSION_BOARD_X=1\" \r\n\n",
+            ),
+            (
+                b"#SESSION_BOARD_PORT=1\n ; SESSION_BOARD_PORT=1\n# \xff SESSION_BOARD_\n",
+                b"#SESSION_BOARD_PORT=1\n ; SESSION_BOARD_PORT=1\n# \xff SESSION_BOARD_\n",
+            ),
+            (
+                b"OTHER=\xff\nMY_SESSION_BOARD_PORT=1\nSESSION_BOARD_PORT\n",
+                b"OTHER=\xff\nMY_SESSION_BOARD_PORT=1\nSESSION_BOARD_PORT\n",
+            ),
+            (
+                b"AGENT_BOARD_PORT=2\nSESSION_BOARD_PORT=1\n",
+                b"AGENT_BOARD_PORT=2\nSESSION_BOARD_PORT=1\n",
+            ),
+        ] {
+            assert_eq!(
+                with_new_names(content),
+                expected,
+                "{:?}",
+                String::from_utf8_lossy(content)
+            );
+        }
     }
 
     fn value_in(content: &[u8]) -> Option<String> {

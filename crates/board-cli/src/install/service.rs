@@ -81,12 +81,12 @@ fn start_within(
     Ok(actions)
 }
 
-fn systemctl_failed(command: String) -> impl FnOnce(SystemctlError) -> InstallError {
+pub(super) fn systemctl_failed(command: String) -> impl FnOnce(SystemctlError) -> InstallError {
     move |source| InstallError::Systemctl { command, source }
 }
 
 /// Asks the board server on `port` to stop and waits until it no longer answers.
-fn stop_foreign_server(port: u16, limit: Duration) -> Result<(), InstallError> {
+pub(super) fn stop_foreign_server(port: u16, limit: Duration) -> Result<(), InstallError> {
     Agent::new_with_defaults()
         .post(format!("http://127.0.0.1:{port}/api/shutdown"))
         .config()
@@ -125,7 +125,7 @@ fn wait_for_free_state_dir(ctx: &InstallContext, limit: Duration) -> Result<(), 
 
 /// Checks `done` every [`POLL_INTERVAL`] until it holds or `limit` has passed, and tells whether
 /// it held.
-fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+pub(super) fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + limit;
     loop {
         if done() {

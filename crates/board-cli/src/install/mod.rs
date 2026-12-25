@@ -4,6 +4,7 @@
 //! Every function takes an [`InstallContext`] instead of reading the process
 //! environment, so the whole module can be exercised against temporary directories.
 
+mod carry_over;
 pub mod deploy_watch;
 pub mod prerequisites;
 pub mod service;
@@ -26,7 +27,9 @@ use crate::checkout::Checkout;
 use crate::env_file;
 use crate::running_sessions::{self, SessionsNotEnded};
 use crate::service::{Service, Systemctl, SystemctlError};
+use crate::state_lock::StateLockError;
 use board_core::config::Endpoint;
+use board_core::forwarding;
 use settings::Hook;
 
 /// How `deploy-watch`'s test support names the board's test support: through the `board` skill
@@ -37,11 +40,12 @@ const INSTALLED_BINARY: &str = "agent-board";
 const INSTALLED_BINARY_DIR: &str = ".bin";
 
 /// What to tell the user once `install` has succeeded: an earlier version needs what this one
-/// takes out, and only its own `install` puts that back.
+/// takes out or renames.
 pub const GOING_BACK: &str = "To go back to an earlier version: end every session, put this \
      checkout back to the earlier commit first, build it with scripts/build, and run that build's \
-     `.bin/agent-board install` (`.bin/session-board install` if it predates the name \
-     agent-board), which puts the hooks and the skill link back.";
+     `.bin/agent-board install`. A version from before the name agent-board needs the steps \
+     written for that way back, which use the copies in ~/.claude/agent-board-before-<date and \
+     time>; `install` alone does not bring the old names back.";
 
 /// The locations `install` works on.
 #[derive(Debug, Clone)]
@@ -105,16 +109,26 @@ impl InstallContext {
     /// The systemd user unit of the board service.
     #[must_use]
     pub fn unit_path(&self) -> PathBuf {
+        self.unit_path_of(forwarding::install_name(Some(&self.home)))
+    }
+
+    /// The unit of an install that goes by `install_name`.
+    fn unit_path_of(&self, install_name: &str) -> PathBuf {
         self.config_home
             .join("systemd")
             .join("user")
-            .join(self.service().name())
+            .join(Service::of_name(install_name).name())
     }
 
     /// The environment file the board service reads its settings from.
     #[must_use]
     pub fn env_file_path(&self) -> PathBuf {
         env_file::path(&self.config_home, Some(&self.home))
+    }
+
+    /// The environment file of an install that goes by `install_name`.
+    fn env_file_path_of(&self, install_name: &str) -> PathBuf {
+        env_file::path_of(&self.config_home, install_name)
     }
 
     /// The directory holding the user's Claude configuration.
@@ -153,7 +167,12 @@ impl InstallContext {
     /// The Python fixture that starts the board for tests outside this repository.
     #[must_use]
     pub fn python_fixture_path(&self) -> PathBuf {
-        self.repo_root.join("tests").join("support.py")
+        Self::python_fixture_of(&self.repo_root)
+    }
+
+    /// The Python fixture of the checkout at `repo_root`.
+    fn python_fixture_of(repo_root: &Path) -> PathBuf {
+        repo_root.join("tests").join("support.py")
     }
 }
 
@@ -188,8 +207,8 @@ fn locate_checkout(exe: &Path) -> Result<PathBuf, InstallError> {
 /// One part of `install`.
 type Step = fn(&InstallContext) -> Result<Vec<Action>, InstallError>;
 
-/// Checks that no session runs, then runs every `install` step in order, stopping at the first
-/// error, and returns what each step did.
+/// Checks that no session runs, carries an install over that still goes by the old name, then runs
+/// every `install` step in order, stopping at the first error, and returns what each step did.
 ///
 /// # Errors
 ///
@@ -213,21 +232,35 @@ pub fn run_reporting(
 ) -> Result<(), InstallError> {
     refuse_in_cage(ctx.in_cage)?;
     // Sessions run this binary and the hooks that the steps remove.
-    running_sessions::require_none(&ctx.socket_dir)?;
+    running_sessions::require_none_under_any_name(&ctx.socket_dir)?;
+    run_steps(ctx, &[prerequisites::check], &mut report)?;
     // The `deploy-watch` test support may still load the board's through the skill link, so it is
-    // repointed before the link goes.
-    let steps: [Step; 6] = [
-        prerequisites::check,
-        deploy_watch::repoint_test_support,
-        settings::remove_hooks,
-        skill_link::remove,
-        service_files::install,
-        service::start,
-    ];
+    // repointed before the link goes. The carry-over does that itself, and writes the service's
+    // files.
+    let lock = carry_over::run(ctx, &mut report)?;
+    if lock.is_none() {
+        run_steps(ctx, &[deploy_watch::repoint_test_support], &mut report)?;
+    }
+    run_steps(
+        ctx,
+        &[settings::remove_hooks, skill_link::remove],
+        &mut report,
+    )?;
+    if lock.is_none() {
+        run_steps(ctx, &[service_files::install], &mut report)?;
+    }
+    // The service's server takes the lock itself.
+    drop(lock);
+    run_steps(ctx, &[service::start], &mut report)
+}
+
+fn run_steps(
+    ctx: &InstallContext,
+    steps: &[Step],
+    report: &mut impl FnMut(&Action),
+) -> Result<(), InstallError> {
     for step in steps {
-        for action in step(ctx)? {
-            report(&action);
-        }
+        step(ctx)?.iter().for_each(&mut *report);
     }
     Ok(())
 }
@@ -257,6 +290,9 @@ pub enum Action {
     DeployWatchAlreadyRepointed { path: PathBuf, fixture: PathBuf },
     /// The `deploy-watch` test support loads no board test support.
     DeployWatchNoFixtureImport { path: PathBuf },
+    /// The `deploy-watch` test support loads a test support that is not known to be this
+    /// checkout's, and was left alone.
+    DeployWatchLeft { path: PathBuf, loaded: PathBuf },
     /// There is no `deploy-watch` skill.
     DeployWatchMissing { path: PathBuf },
     /// The board service's unit was written for the first time.
@@ -276,6 +312,29 @@ pub enum Action {
     /// A board server that the service does not run was stopped, to free the port and the state
     /// directory for the service.
     ForeignServerStopped { port: u16 },
+    /// The files that are to be changed or removed were copied.
+    OriginalsCopied {
+        files: Vec<PathBuf>,
+        directory: PathBuf,
+    },
+    /// The service of the old name is gone.
+    OldUnitRemoved { unit: Service, path: PathBuf },
+    /// The running board service was stopped, to free the state directory.
+    ServiceStopped { unit: Service },
+    /// A state directory without boards made room for the one that has the board's state.
+    StateDirectorySetAside { from: PathBuf, to: PathBuf },
+    /// The old state directory held the marker of an earlier carry-over.
+    StaleMarkerRemoved { path: PathBuf },
+    /// The environment file was written under its new name, with the new names of the settings.
+    SettingsRenamed { from: PathBuf, to: PathBuf },
+    /// The state directory has its new name.
+    StateDirectoryRenamed { from: PathBuf, to: PathBuf },
+    /// The old path of the state directory leads to the new one.
+    OldStateDirectoryLinked { link: PathBuf, target: PathBuf },
+    /// The environment file of the old name is gone.
+    OldEnvFileRemoved { path: PathBuf },
+    /// The marker says that nothing is left to carry over.
+    CarriedOver { marker: PathBuf },
     /// The running board service was restarted and its server answers.
     ServiceRestarted { unit: Service, port: u16 },
     /// The board service was started and its server answers.
@@ -334,6 +393,12 @@ impl fmt::Display for Action {
                 "{} loads no board test support to update; nothing changed",
                 path.display()
             ),
+            Self::DeployWatchLeft { path, loaded } => write!(
+                f,
+                "left {} as it is: it loads {}, which is not known to be this checkout's",
+                path.display(),
+                loaded.display()
+            ),
             Self::DeployWatchMissing { path } => {
                 write!(f, "no deploy-watch skill at {}; skipped", path.display())
             }
@@ -363,6 +428,54 @@ impl fmt::Display for Action {
             Self::ForeignServerStopped { port } => write!(
                 f,
                 "stopped the board server on port {port}, which the service does not run"
+            ),
+            Self::OriginalsCopied { files, directory } => {
+                write!(f, "copied ")?;
+                for (index, file) in files.iter().enumerate() {
+                    let separator = if index == 0 { "" } else { ", " };
+                    write!(f, "{separator}{}", file.display())?;
+                }
+                write!(f, " to {}", directory.display())
+            }
+            Self::OldUnitRemoved { unit, path } => write!(
+                f,
+                "stopped and disabled {unit} and removed its unit {}",
+                path.display()
+            ),
+            Self::ServiceStopped { unit } => write!(f, "stopped {unit}"),
+            Self::StateDirectorySetAside { from, to } => write!(
+                f,
+                "moved {}, which holds no boards, to {}",
+                from.display(),
+                to.display()
+            ),
+            Self::StaleMarkerRemoved { path } => write!(
+                f,
+                "removed {}, left from an earlier change of names",
+                path.display()
+            ),
+            Self::SettingsRenamed { from, to } => write!(
+                f,
+                "wrote the settings of {} to {} under their new names",
+                from.display(),
+                to.display()
+            ),
+            Self::StateDirectoryRenamed { from, to } => write!(
+                f,
+                "renamed the state directory {} to {}",
+                from.display(),
+                to.display()
+            ),
+            Self::OldStateDirectoryLinked { link, target } => {
+                write!(f, "linked {} to {}", link.display(), target.display())
+            }
+            Self::OldEnvFileRemoved { path } => {
+                write!(f, "removed the old environment file {}", path.display())
+            }
+            Self::CarriedOver { marker } => write!(
+                f,
+                "noted in {} that this install has its new names",
+                marker.display()
             ),
             Self::ServiceRestarted { unit, port } => write!(
                 f,
@@ -450,6 +563,39 @@ pub enum InstallError {
     )]
     StateDirLocked { state_dir: PathBuf },
 
+    #[error(
+        "both {} and {} hold boards, and nothing tells which of them is in use, so nothing was \
+         changed; move the one that is not away, then run install again",
+        old.display(),
+        new.display()
+    )]
+    TwoStateDirectories { old: PathBuf, new: PathBuf },
+
+    #[error(
+        "{} is neither a directory nor a link to {}, so install cannot tell where the board's \
+         state is, and nothing was changed; put the state directory itself there, or move what is \
+         there away, then run install again",
+        old.display(),
+        new.display()
+    )]
+    OldStatePathTaken { old: PathBuf, new: PathBuf },
+
+    #[error(
+        "the lock of the state directory {} is not free: a board server started by hand, or \
+         another install, holds it; stop that first",
+        state_dir.display()
+    )]
+    ServerLockHeld { state_dir: PathBuf },
+
+    #[error(transparent)]
+    StateLock(#[from] StateLockError),
+
+    #[error(
+        "{source}\nEverything after that is left undone. Once it is solved, run install again: it \
+         goes on from there."
+    )]
+    CarryOverStopped { source: Box<InstallError> },
+
     #[error("`systemctl --user {command}` failed: {source}")]
     Systemctl {
         command: String,
@@ -477,14 +623,14 @@ impl InstallError {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::fs;
     use std::os::unix::fs::symlink;
     use std::os::unix::net::UnixListener;
 
     use super::*;
     use test_support::{
-        Fixture, OLD_COMMAND, OnShutdown, StubServer, backdate, modified, unused_port,
+        Fixture, OLD_COMMAND, OnShutdown, StubServer, backdate, contents_below, modified,
+        unused_port,
     };
 
     fn endpoint(port: u16) -> Endpoint {
@@ -506,26 +652,6 @@ mod tests {
             Some(fixture.ctx.socket_dir.clone()),
             false,
         )
-    }
-
-    /// Every file and link below `directory`, with its content or target.
-    fn contents_below(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-        let mut contents = BTreeMap::new();
-        for entry in fs::read_dir(directory).unwrap() {
-            let path = entry.unwrap().path();
-            let metadata = fs::symlink_metadata(&path).unwrap();
-            if metadata.is_dir() {
-                contents.insert(path.clone(), Vec::new());
-                contents.extend(contents_below(&path));
-            } else if metadata.is_symlink() {
-                let target = fs::read_link(&path).unwrap();
-                contents.insert(path, target.into_os_string().into_encoded_bytes());
-            } else if metadata.is_file() {
-                let content = fs::read(&path).unwrap();
-                contents.insert(path, content);
-            }
-        }
-        contents
     }
 
     #[test]
@@ -712,21 +838,28 @@ mod tests {
         let python_fixture = ctx.python_fixture_path().display().to_string();
         let unit_file = ctx.unit_path().display().to_string();
         let env_file = ctx.env_file_path().display().to_string();
+        let marker = forwarding::carried_over_marker(&ctx.home);
+        let marker = marker.display();
 
         let lines: Vec<String> = run(ctx).unwrap().iter().map(ToString::to_string).collect();
 
+        let copies = lines[1]
+            .strip_prefix(&format!("copied {deploy_watch} to "))
+            .unwrap();
+        assert!(Path::new(copies).join("deploy-watch-support.py").is_file());
         assert_eq!(
-            lines,
+            [&lines[..1], &lines[2..]].concat(),
             [
                 "systemd user services are available".to_owned(),
                 format!(
                     "updated {deploy_watch} to load the board's Python fixture {python_fixture}"
                 ),
+                format!("wrote the board service unit {unit_file}"),
+                format!("created the board service's environment file {env_file}"),
+                format!("noted in {marker} that this install has its new names"),
                 format!("removed the relink hook from {settings}: {OLD_COMMAND} relink"),
                 format!("removed the ended hook from {settings}: {OLD_COMMAND} ended"),
                 format!("removed the board skill link {link} to {repo_root}"),
-                format!("wrote the board service unit {unit_file}"),
-                format!("created the board service's environment file {env_file}"),
                 format!("enabled {unit}, so it starts with your user session"),
                 format!("started {unit}; the board answers at http://127.0.0.1:{port}/"),
             ]
@@ -785,11 +918,10 @@ mod tests {
             matches!(error, InstallError::SettingsInvalid { .. }),
             "{error}"
         );
-        assert_eq!(reported.len(), 2);
         assert!(
-            reported[1].starts_with("no deploy-watch skill "),
+            reported.last().unwrap().starts_with("noted in "),
             "{reported:?}"
         );
-        assert!(!fixture.ctx.unit_path().exists());
+        assert!(!fixture.active_marker().exists());
     }
 }

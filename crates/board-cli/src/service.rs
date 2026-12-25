@@ -42,10 +42,12 @@ impl Service {
     /// The service of the install below `home`, the user's home directory, if known.
     #[must_use]
     pub fn of_install(home: Option<&Path>) -> Self {
-        Self(format!(
-            "{}{SERVICE_SUFFIX}",
-            forwarding::install_name(home)
-        ))
+        Self::of_name(forwarding::install_name(home))
+    }
+
+    /// The service of an install that goes by `install_name`.
+    pub(crate) fn of_name(install_name: &str) -> Self {
+        Self(format!("{install_name}{SERVICE_SUFFIX}"))
     }
 
     #[must_use]
@@ -176,6 +178,20 @@ impl Systemctl {
     /// Returns [`SystemctlError`] when `systemctl` cannot run or exits with a failure.
     pub fn enable(&self, service: &Service) -> Result<(), SystemctlError> {
         self.succeed(&["enable", service.name()])
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`SystemctlError`] when `systemctl` cannot run or exits with a failure.
+    pub fn stop(&self, service: &Service) -> Result<(), SystemctlError> {
+        self.succeed(&["stop", service.name()])
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`SystemctlError`] when `systemctl` cannot run or exits with a failure.
+    pub fn disable(&self, service: &Service) -> Result<(), SystemctlError> {
+        self.succeed(&["disable", service.name()])
     }
 
     /// # Errors
@@ -455,6 +471,8 @@ mod tests {
         systemctl.start(&unit).expect("start");
         systemctl.restart(&unit).expect("restart");
         systemctl.enable(&unit).expect("enable");
+        systemctl.stop(&unit).expect("stop");
+        systemctl.disable(&unit).expect("disable");
         systemctl.daemon_reload().expect("daemon-reload");
         systemctl.show_environment().expect("show-environment");
         assert!(systemctl.is_active(&unit).expect("is-active"));
@@ -465,6 +483,8 @@ mod tests {
                 "--user start x.service",
                 "--user restart x.service",
                 "--user enable x.service",
+                "--user stop x.service",
+                "--user disable x.service",
                 "--user daemon-reload",
                 "--user show-environment",
                 "--user is-active --quiet x.service",

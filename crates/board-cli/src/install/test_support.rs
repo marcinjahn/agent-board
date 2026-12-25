@@ -1,6 +1,7 @@
 //! Temporary homes, checkouts, stand-in programs and a stub board server for the tests of
 //! `install`. Nothing here reads the process environment, and every port is one the test picked.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use board_core::config::BOARD_NAME;
 use board_session_host::socket_dir::SocketDirectory;
 use tempfile::TempDir;
 
@@ -90,10 +92,11 @@ board_support = importlib.util.module_from_spec(_board_support)
 _board_support.loader.exec_module(board_support)
 "#;
 
-/// A `systemctl` stand-in that records its arguments, one call per line, and keeps the unit's
-/// state in marker files beside itself: `enabled`, and `active` holding the time of the last
-/// restart in nanoseconds since the epoch. A file `fail-<subcommand>` makes that subcommand print
-/// the file's text to stderr and fail.
+/// A `systemctl` stand-in that records its arguments, one call per line, and keeps each
+/// unit's state in marker files beside itself: `enabled-<unit>`, and `active-<unit>` holding the
+/// time of the last start in nanoseconds since the epoch. As with the real one, a unit without a
+/// file cannot be started. A file `fail-<subcommand>` makes that subcommand print the file's text
+/// to stderr and fail.
 const SYSTEMCTL_SCRIPT: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 echo "$*" >> "$here/systemctl.log"
@@ -101,15 +104,19 @@ if [ -e "$here/fail-$2" ]; then
     cat "$here/fail-$2" >&2
     exit 1
 fi
+for unit; do :; done
 case "$2" in
-    is-active) [ -e "$here/active" ] || exit 3 ;;
-    is-enabled) [ -e "$here/enabled" ] || exit 1 ;;
-    enable) touch "$here/enabled" ;;
-    restart) date +%s%N > "$here/active" ;;
+    is-active) [ -e "$here/active-$unit" ] || exit 3 ;;
+    is-enabled) [ -e "$here/enabled-$unit" ] || exit 1 ;;
+    enable) touch "$here/enabled-$unit" ;;
+    disable) rm "$here/enabled-$unit" ;;
+    stop) rm "$here/active-$unit" ;;
+    start)
+        [ -e "$here/../config/systemd/user/$unit" ] || exit 5
+        date +%s%N > "$here/active-$unit" ;;
+    restart) date +%s%N > "$here/active-$unit" ;;
 esac
 "#;
-const ACTIVE_MARKER: &str = "active";
-const ENABLED_MARKER: &str = "enabled";
 
 /// A temporary home next to a checkout, which is inside the home or outside it, with its own
 /// state directory, configuration home and a stand-in for `systemctl`.
@@ -221,10 +228,22 @@ impl Fixture {
         .unwrap();
     }
 
-    /// The file whose presence makes the unit active; the `systemctl` stand-in's `restart`
+    /// The file whose presence makes the board's unit active; the `systemctl` stand-in's `restart`
     /// creates it.
     pub fn active_marker(&self) -> PathBuf {
-        self.tools_dir().join(ACTIVE_MARKER)
+        self.active_marker_of(BOARD_NAME)
+    }
+
+    /// As [`Fixture::active_marker`], for the unit of an install that goes by `install_name`.
+    pub fn active_marker_of(&self, install_name: &str) -> PathBuf {
+        self.tools_dir()
+            .join(format!("active-{install_name}.service"))
+    }
+
+    /// As [`Fixture::active_marker_of`], for the file that makes the unit enabled.
+    pub fn enabled_marker_of(&self, install_name: &str) -> PathBuf {
+        self.tools_dir()
+            .join(format!("enabled-{install_name}.service"))
     }
 
     /// Makes the unit active, as if a session had started it before.
@@ -234,7 +253,7 @@ impl Fixture {
 
     /// Makes the unit enabled, as if an earlier install had enabled it.
     pub fn mark_enabled(&self) {
-        fs::write(self.tools_dir().join(ENABLED_MARKER), "").unwrap();
+        fs::write(self.enabled_marker_of(BOARD_NAME), "").unwrap();
     }
 
     /// When the `systemctl` stand-in last restarted the unit.
@@ -273,6 +292,26 @@ fn failing_script(stderr: &str) -> String {
 fn write_program(path: &Path, script: &str) {
     fs::write(path, script).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Every file and link below `directory`, with its content or target.
+pub fn contents_below(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut contents = BTreeMap::new();
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        let metadata = fs::symlink_metadata(&path).unwrap();
+        if metadata.is_dir() {
+            contents.insert(path.clone(), Vec::new());
+            contents.extend(contents_below(&path));
+        } else if metadata.is_symlink() {
+            let target = fs::read_link(&path).unwrap();
+            contents.insert(path, target.into_os_string().into_encoded_bytes());
+        } else if metadata.is_file() {
+            let content = fs::read(&path).unwrap();
+            contents.insert(path, content);
+        }
+    }
+    contents
 }
 
 /// Backdates the file's modification time, so that a later rewrite shows.
