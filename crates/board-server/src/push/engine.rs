@@ -39,11 +39,10 @@ const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(120),
 ];
 /// A wait a push service names is cut to this, which no message outlives.
-const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+const LONGEST_WAIT: Duration = Duration::from_hours(24);
 const TEST_TEXT: &str = "Test notification from the board";
 
-type MakeSender =
-    Box<dyn FnOnce() -> Result<Arc<dyn PushSender>, TlsUnavailable> + Send + Sync>;
+type MakeSender = Box<dyn FnOnce() -> Result<Arc<dyn PushSender>, TlsUnavailable> + Send + Sync>;
 type StartPresence = Box<dyn Fn(Duration) -> PresenceMonitor + Send + Sync>;
 type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 
@@ -117,7 +116,10 @@ impl fmt::Display for SendResult {
                 formatter.write_str("the push service asks to wait")
             }
             Self::Answered(Outcome::Refused { status }) => {
-                write!(formatter, "the push service refused it with status {status}")
+                write!(
+                    formatter,
+                    "the push service refused it with status {status}"
+                )
             }
             Self::Answered(Outcome::Failed(failure)) => failure.fmt(formatter),
             Self::OriginNotConfigured => {
@@ -224,7 +226,8 @@ impl PushEngine {
 
     /// Whether the board may be opened, and so pushed for, at `origin`.
     pub fn accepts_origin(&self, origin: &str) -> bool {
-        self.listen.accepts_https_origin(origin.as_bytes(), self.port)
+        self.listen
+            .accepts_https_origin(origin.as_bytes(), self.port)
     }
 
     /// Sends the test notification to `device`, or to every device, wherever the user is.
@@ -433,7 +436,9 @@ impl PushEngine {
         time_to_live: Duration,
     ) -> SendResult {
         let at = (self.clock)();
-        let result = self.try_to_send(device, notification, time_to_live, at).await;
+        let result = self
+            .try_to_send(device, notification, time_to_live, at)
+            .await;
         if let SendResult::Answered(Outcome::Wait { until: Some(until) }) = result {
             self.keep_quiet(&device.id, until);
         }
@@ -509,7 +514,9 @@ impl PushEngine {
 
     fn keep_quiet(&self, device: &SubscriptionId, until: Timestamp) {
         let wait = until.duration_since((self.clock)());
-        let wait = Duration::try_from(wait).unwrap_or_default().min(LONGEST_WAIT);
+        let wait = Duration::try_from(wait)
+            .unwrap_or_default()
+            .min(LONGEST_WAIT);
         self.contacts()
             .entry(device.clone())
             .or_default()

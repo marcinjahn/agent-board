@@ -20,9 +20,9 @@ const TOPIC_CHARS: usize = 32;
 /// The tag of many items at once grows with their ids, and it is in the message twice.
 const MAX_TAG_BYTES: usize = 400;
 
-const HOUR: Duration = Duration::from_secs(60 * 60);
-const NEEDS_YOU_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
-const TURN_LIFETIME: Duration = Duration::from_secs(4 * 60 * 60);
+const HOUR: Duration = Duration::from_hours(1);
+const NEEDS_YOU_LIFETIME: Duration = Duration::from_hours(24);
+const TURN_LIFETIME: Duration = Duration::from_hours(4);
 
 /// What is sent at once, wherever the user is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,10 +127,7 @@ impl Notification {
         let Some(sid) = &self.sid else {
             return format!("{origin}/");
         };
-        let view = self
-            .view
-            .map(|view| format!("/{view}"))
-            .unwrap_or_default();
+        let view = self.view.map_or_default(|view| format!("/{view}"));
         format!("{origin}/#{}{view}", encode_uri_component(sid))
     }
 }

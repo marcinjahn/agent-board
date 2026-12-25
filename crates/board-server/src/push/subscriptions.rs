@@ -154,7 +154,9 @@ impl BrowserKeys {
 
 impl fmt::Debug for BrowserKeys {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("BrowserKeys").finish_non_exhaustive()
+        formatter
+            .debug_struct("BrowserKeys")
+            .finish_non_exhaustive()
     }
 }
 
@@ -667,7 +669,13 @@ mod tests {
         compressed[0] = 0x03;
         let mut hybrid = point();
         hybrid[0] = 0x07;
-        for bad in [off_curve, compressed, hybrid, point()[..64].to_vec(), vec![]] {
+        for bad in [
+            off_curve,
+            compressed,
+            hybrid,
+            point()[..64].to_vec(),
+            vec![],
+        ] {
             assert_eq!(
                 BrowserKeys::parse(&encoded(&bad), &good_auth),
                 Err(KeyError::P256dh)
@@ -727,7 +735,10 @@ mod tests {
             .expect("held");
 
         assert!(changed.switches.needs_you && changed.switches.turn_ended);
-        assert_eq!(open(&directory).find_by_endpoint(&address(1)), Some(changed));
+        assert_eq!(
+            open(&directory).find_by_endpoint(&address(1)),
+            Some(changed)
+        );
         assert_eq!(
             store.change_switches(&address(2), change).expect("asked"),
             None

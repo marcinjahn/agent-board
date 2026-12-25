@@ -177,9 +177,9 @@ Never use the real `$XDG_RUNTIME_DIR/agent-board` directory either: the control 
 user's own sessions live there.
 
 To run a server yourself, give it its own `AGENT_BOARD_STATE`, `AGENT_BOARD_PORT` and
-`AGENT_BOARD_PRIVATE_DIR`, and stop only the processes you started. Without its own private
-directory a server with push notifications not switched on still reads, and can remove, the subscriptions of the
-user's board.
+`AGENT_BOARD_PRIVATE_DIR`, and stop only the processes you started. A server with its own
+`AGENT_BOARD_STATE` and no `AGENT_BOARD_PRIVATE_DIR` has no private directory at all, so its push
+notifications stay off and it never reads the subscriptions of the user's board.
 
 ## Changes under running sessions
 
@@ -574,7 +574,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
 - Tests keep images in a temporary state directory, never under the real `~/.claude`, and never
   read or write the clipboard.
 - `cleanup` and the server's start delete. Every test that starts the binary sets
-  `AGENT_BOARD_STATE`, `AGENT_BOARD_PORT`, `AGENT_BOARD_RUNTIME_DIR` and
+  `AGENT_BOARD_STATE`, `AGENT_BOARD_PORT`, `AGENT_BOARD_RUNTIME_DIR`,
   `AGENT_BOARD_PROJECTS_DIR` and `AGENT_BOARD_PRIVATE_DIR` below a temporary root, and `HOME` to
   a temporary directory, and checks
   its directories with the assertions of `crates/board-cli/tests/common/temporary.rs`: a cleared

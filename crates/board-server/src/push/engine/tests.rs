@@ -56,8 +56,7 @@ impl PushSender for StandIn {
             request
                 .headers()
                 .get(name)
-                .map(|value| value.to_str().expect("text").to_owned())
-                .unwrap_or_default()
+                .map_or_default(|value| value.to_str().expect("text").to_owned())
         };
         let address = request.uri().to_string();
         let body = web_push_native::decrypt(request.body().clone(), &browser().0, &AUTH)
@@ -127,13 +126,13 @@ impl Stage {
             private_directory: private(&root),
         };
         let shutdown = CancellationToken::new();
-        let state = AppState::new(
+        let app = AppState::new(
             config(&root, on),
             shutdown.clone(),
             NameCheckSettings::default(),
         )
         .pushing_with(parts);
-        let lifeline = state.lock().store().lifeline_file(SID);
+        let lifeline = app.lock().store().lifeline_file(SID);
         fs::create_dir_all(lifeline.parent().expect("a directory")).expect("made");
         let lifeline = File::create(lifeline).expect("lifeline");
         lifeline.lock().expect("held");
@@ -141,11 +140,12 @@ impl Stage {
             custom: Some(TITLE.to_owned()),
             automatic: None,
         };
-        state.titles.replace(HashMap::from([(SID.to_owned(), titles)]));
+        app.titles
+            .replace(HashMap::from([(SID.to_owned(), titles)]));
         let stage = Self {
             _root: root,
             _lifeline: lifeline,
-            state: Arc::new(state),
+            state: Arc::new(app),
             presence,
             service,
             shutdown,
@@ -452,7 +452,10 @@ async fn a_block_opens_control() {
         format!("{ORIGIN}/#{SID}/control")
     );
     assert_eq!(sent[0].body["view"], "control");
-    assert_eq!((sent[0].time_to_live, sent[0].urgency.as_str()), (86_400, "high"));
+    assert_eq!(
+        (sent[0].time_to_live, sent[0].urgency.as_str()),
+        (86_400, "high")
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -497,7 +500,10 @@ async fn a_push_that_does_not_get_through_is_tried_three_more_times() {
     assert!((86_240..=86_245).contains(&last.time_to_live), "{last:?}");
     let last = stage.engine().last_send(&device).expect("sent");
     assert_eq!(last.result, SendResult::Answered(BROKEN));
-    assert_eq!(last.result.to_string(), "the push service failed with status 500");
+    assert_eq!(
+        last.result.to_string(),
+        "the push service failed with status 500"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -524,7 +530,11 @@ async fn a_push_is_not_tried_again_once_its_notice_or_device_is_gone() {
     let without_the_item: fn(&Stage, &SubscriptionId) = |stage, _| stage.decisions(&[]);
     let without_the_device: fn(&Stage, &SubscriptionId) = |stage, device| {
         let subscriptions = stage.engine().subscriptions();
-        assert!(subscriptions.remove_by_id(device.as_str()).expect("removed"));
+        assert!(
+            subscriptions
+                .remove_by_id(device.as_str())
+                .expect("removed")
+        );
     };
     for change in [without_the_item, without_the_device] {
         let stage = Stage::new(Presence::Away);
@@ -612,7 +622,7 @@ async fn a_push_is_given_up_when_the_named_time_is_after_its_end() {
     };
     stage.subscribe_with(1, ORIGIN, turns);
     stage.run().await;
-    let until = epoch() + Duration::from_secs(4 * 60 * 60 + 60);
+    let until = epoch() + Duration::from_mins(4 * 60 + 1);
     stage.answer_with(&[Outcome::Wait { until: Some(until) }]);
 
     stage.derived(&json!({"state": "your_turn", "reason": "finished", "since": SINCE}));
@@ -630,7 +640,7 @@ async fn a_slow_push_service_holds_up_neither_another_device_nor_the_boards() {
     stage.subscribe(2);
     let (other_was_sent, other) = mpsc::channel();
     let other = Mutex::new(other);
-    let state = Arc::downgrade(&stage.state);
+    let app = Arc::downgrade(&stage.state);
     let failures = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&failures);
     let hook: Hook = Box::new(move |sent_to| {
@@ -639,9 +649,9 @@ async fn a_slow_push_service_holds_up_neither_another_device_nor_the_boards() {
             return;
         }
         let (locked, was_locked) = mpsc::channel();
-        let state = state.upgrade().expect("running");
+        let app = app.upgrade().expect("running");
         std::thread::spawn(move || {
-            drop(state.lock());
+            drop(app.lock());
             let _ = locked.send(());
         });
         let lock_is_free = was_locked.recv_timeout(PATIENCE).is_ok();

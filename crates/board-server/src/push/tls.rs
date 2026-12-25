@@ -57,7 +57,10 @@ mod tests {
     fn a_missing_instruction_set_is_named() {
         let error = require(&[("aes", true), ("adx", false)]).expect_err("missing");
 
-        assert!(error.to_string().contains("the adx instructions"), "{error}");
+        assert!(
+            error.to_string().contains("the adx instructions"),
+            "{error}"
+        );
         assert_eq!(require(&[("aes", true)]), Ok(()));
     }
 }

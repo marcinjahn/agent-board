@@ -114,9 +114,7 @@ fn outcome(status: StatusCode, retry_after: Option<&str>, now: Timestamp) -> Out
         StatusCode::TOO_MANY_REQUESTS => Outcome::Wait { until },
         StatusCode::SERVICE_UNAVAILABLE if until.is_some() => Outcome::Wait { until },
         status if status.is_success() => Outcome::Accepted,
-        status if status.is_server_error() => {
-            Outcome::Failed(Failure::Service(status.as_u16()))
-        }
+        status if status.is_server_error() => Outcome::Failed(Failure::Service(status.as_u16())),
         status => Outcome::Refused {
             status: status.as_u16(),
         },
@@ -170,7 +168,10 @@ mod tests {
     /// of that request.
     fn stand_in(answer: &'static str) -> (String, JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
-        let address = format!("http://{}/secret-token", listener.local_addr().expect("address"));
+        let address = format!(
+            "http://{}/secret-token",
+            listener.local_addr().expect("address")
+        );
         let served = std::thread::spawn(move || {
             let (mut connection, _) = listener.accept().expect("connected");
             let request = read_request(&mut connection);
@@ -214,7 +215,11 @@ mod tests {
     }
 
     fn after(status: u16, retry_after: Option<&str>) -> Outcome {
-        outcome(StatusCode::from_u16(status).expect("status"), retry_after, now())
+        outcome(
+            StatusCode::from_u16(status).expect("status"),
+            retry_after,
+            now(),
+        )
     }
 
     #[test]
@@ -275,7 +280,10 @@ mod tests {
 
         assert_eq!(outcome, Outcome::Accepted);
         let head = served.join().expect("served");
-        assert!(head.starts_with("post /secret-token http/1.1\r\n"), "{head}");
+        assert!(
+            head.starts_with("post /secret-token http/1.1\r\n"),
+            "{head}"
+        );
         assert!(head.contains("\r\nauthorization: vapid t="), "{head}");
         assert!(head.contains("\r\ncontent-encoding: aes128gcm"), "{head}");
         assert!(head.contains("\r\nuser-agent: agent-board"), "{head}");
@@ -314,7 +322,10 @@ mod tests {
         };
         assert_eq!(failure, Failure::NoConnection);
         for text in [failure.to_string(), format!("{outcome:?}")] {
-            assert!(!text.contains("127.0.0.1") && !text.contains("secret"), "{text}");
+            assert!(
+                !text.contains("127.0.0.1") && !text.contains("secret"),
+                "{text}"
+            );
         }
     }
 

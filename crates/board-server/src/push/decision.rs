@@ -57,8 +57,13 @@ enum KeyState {
     /// Not to be sent: it waited before the device subscribed, was shown there already, or is of a
     /// kind that is switched off.
     Known,
-    Held { since: Instant },
-    HandedOut { since: Instant, at: Instant },
+    Held {
+        since: Instant,
+    },
+    HandedOut {
+        since: Instant,
+        at: Instant,
+    },
 }
 
 impl Decisions {

@@ -18,11 +18,12 @@ impl KeptSubscriptions {
     /// Touches nothing on disk.
     pub fn new(settings: &PushSettings) -> Self {
         let directory = match settings.notifications {
-            PushNotifications::Off(PushOff::NotOn) => {
-                settings.private_directory.clone().map(PrivateDirectory::new)
-            }
-            // The private directory named here may be the one of the user's own board. With
-            // push on, the engine has the store.
+            PushNotifications::Off(PushOff::NotOn) => settings
+                .private_directory
+                .clone()
+                .map(PrivateDirectory::new),
+            // A board with its own state reads no directory that was not named for it, whatever
+            // the settings hold. With push on, the engine has the store.
             PushNotifications::Off(PushOff::OwnStateWithoutPrivateDirectory)
             | PushNotifications::On { .. } => None,
         };

@@ -3,9 +3,9 @@
 use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::ConnectInfo;
-use axum::http::{HeaderMap, HeaderName};
 use axum::http::header::{FORWARDED, HOST};
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderName};
 use board_core::listen::ListenAddresses;
 
 /// The sender of a request.

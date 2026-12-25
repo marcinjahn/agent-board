@@ -30,8 +30,6 @@ const TOPIC: HeaderName = HeaderName::from_static("topic");
 /// How soon a device should be woken for a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Urgency {
-    VeryLow,
-    Low,
     Normal,
     High,
 }
@@ -39,8 +37,6 @@ pub(crate) enum Urgency {
 impl Urgency {
     const fn as_str(self) -> &'static str {
         match self {
-            Self::VeryLow => "very-low",
-            Self::Low => "low",
             Self::Normal => "normal",
             Self::High => "high",
         }
@@ -133,7 +129,9 @@ impl PushRequest {
 
 impl fmt::Debug for PushRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("PushRequest").finish_non_exhaustive()
+        formatter
+            .debug_struct("PushRequest")
+            .finish_non_exhaustive()
     }
 }
 
@@ -297,8 +295,7 @@ pub(super) mod tests {
 
     #[test]
     fn the_example_of_the_rfc_is_read_with_its_receivers_keys() {
-        let receiver =
-            SecretKey::from_slice(&decoded(rfc_example::RECEIVER_PRIVATE)).expect("key");
+        let receiver = SecretKey::from_slice(&decoded(rfc_example::RECEIVER_PRIVATE)).expect("key");
         let auth = decoded(rfc_example::AUTH).try_into().expect("a secret");
 
         let text = web_push_native::decrypt(decoded(rfc_example::BODY), &receiver, &auth);
@@ -411,9 +408,6 @@ pub(super) mod tests {
 
     #[test]
     fn debug_output_shows_neither_address_nor_token() {
-        assert_eq!(
-            format!("{:?}", request_to(ENDPOINT)),
-            "PushRequest { .. }"
-        );
+        assert_eq!(format!("{:?}", request_to(ENDPOINT)), "PushRequest { .. }");
     }
 }

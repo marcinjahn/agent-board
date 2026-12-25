@@ -231,7 +231,9 @@ mod tests {
         ];
         for file in files {
             let (_root, directory) = private();
-            directory.write(FILE_NAME, file.as_bytes()).expect("written");
+            directory
+                .write(FILE_NAME, file.as_bytes())
+                .expect("written");
 
             let error = PushKeyStore::new(directory.clone())
                 .key()

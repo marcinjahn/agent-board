@@ -127,8 +127,7 @@ impl Notice {
         } else {
             self.entries
                 .last()
-                .map(|entry| entry.text.clone())
-                .unwrap_or_default()
+                .map_or_default(|entry| entry.text.clone())
         };
         Shown {
             title: self.title.clone(),
@@ -311,10 +310,7 @@ fn str_of(value: Option<&Value>) -> &str {
 fn written(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.clone(),
-        Some(Value::Number(number)) => number
-            .as_f64()
-            .map(|number| number.to_string())
-            .unwrap_or_default(),
+        Some(Value::Number(number)) => number.as_f64().map_or_default(|number| number.to_string()),
         Some(Value::Bool(flag)) => flag.to_string(),
         _ => String::new(),
     }
@@ -365,12 +361,9 @@ fn compare_ids(a: &str, b: &str) -> Ordering {
             other => (5, other),
         }
     }
-    a.chars()
-        .map(rank)
-        .cmp(b.chars().map(rank))
-        .then_with(|| {
-            a.chars()
-                .map(|character| character.is_ascii_uppercase())
-                .cmp(b.chars().map(|character| character.is_ascii_uppercase()))
-        })
+    a.chars().map(rank).cmp(b.chars().map(rank)).then_with(|| {
+        a.chars()
+            .map(|character| character.is_ascii_uppercase())
+            .cmp(b.chars().map(|character| character.is_ascii_uppercase()))
+    })
 }

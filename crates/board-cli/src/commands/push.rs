@@ -59,7 +59,8 @@ struct Host {
     presence: Option<String>,
     signal: Option<String>,
     away_after_seconds: u64,
-    subscriptions: Vec<Device>,
+    /// `None` when the server cannot read them.
+    subscriptions: Option<Vec<Device>>,
 }
 
 #[derive(Deserialize)]
@@ -107,7 +108,7 @@ pub fn run(verb: Verb) -> Result<ExitCode, Failure> {
     let ctx = Context::from_env().map_err(|error| Failure::new(error.to_string()))?;
     let client = Client::new(&ctx);
     match verb {
-        Verb::List => list(&host(&client)?),
+        Verb::List => list(&host(&client)?)?,
         Verb::Status => status(&host(&client)?),
         Verb::Remove { id } => remove(&client, &id)?,
         Verb::Test { id } => return test(&client, id.as_deref()),
@@ -122,17 +123,24 @@ fn host(client: &Client) -> Result<Host, Failure> {
     read(&reply)
 }
 
-fn list(host: &Host) {
-    if host.subscriptions.is_empty() {
+fn list(host: &Host) -> Result<(), Failure> {
+    let Some(subscriptions) = &host.subscriptions else {
+        let why = host.reason.as_deref().map_or_default(shareable);
+        return Err(Failure::new(format!(
+            "the subscriptions cannot be read: {why}"
+        )));
+    };
+    if subscriptions.is_empty() {
         println!("{NO_DEVICE}");
     }
-    for device in &host.subscriptions {
+    for device in subscriptions {
         println!(
             "{}  origin: {}",
             device_line(device),
             printable(&device.origin)
         );
     }
+    Ok(())
 }
 
 fn status(host: &Host) {
@@ -157,11 +165,15 @@ fn status(host: &Host) {
         println!("presence: not watched while push notifications are off");
     }
     println!("away after: {} s without input", host.away_after_seconds);
+    let Some(subscriptions) = &host.subscriptions else {
+        println!("subscriptions: cannot be read");
+        return;
+    };
     println!(
         "subscriptions: {} of {MAX_PUSH_SUBSCRIPTIONS}",
-        host.subscriptions.len()
+        subscriptions.len()
     );
-    for device in &host.subscriptions {
+    for device in subscriptions {
         println!("{}", device_line(device));
     }
 }

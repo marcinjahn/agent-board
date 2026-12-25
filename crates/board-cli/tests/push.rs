@@ -61,7 +61,7 @@ fn store_subscription(board: &Board) {
 }
 
 /// The host route's answer with push notifications on and these subscriptions.
-fn host(subscriptions: Value) -> (u16, Value) {
+fn host(subscriptions: &Value) -> (u16, Value) {
     (
         200,
         json!({
@@ -75,7 +75,7 @@ fn host(subscriptions: Value) -> (u16, Value) {
     )
 }
 
-fn device(id: &str, last_send: Value) -> Value {
+fn device(id: &str, last_send: &Value) -> Value {
     json!({
         "id": id,
         "service": "fcm.googleapis.com",
@@ -157,7 +157,9 @@ fn a_stored_subscription_is_shown_without_its_secrets_and_can_be_removed() {
         Output::of(0, &format!("{line}  origin: https://{BOARD_NAME}\n"))
     );
     assert!(
-        status.stdout.ends_with(&format!("subscriptions: 1 of 8\n{line}\n")),
+        status
+            .stdout
+            .ends_with(&format!("subscriptions: 1 of 8\n{line}\n")),
         "{status:?}"
     );
     assert!(!status.stdout.contains(BOARD_NAME), "{status:?}");
@@ -185,13 +187,47 @@ fn a_stored_subscription_is_shown_without_its_secrets_and_can_be_removed() {
 }
 
 #[test]
+fn subscriptions_that_cannot_be_read_are_not_shown_as_none() {
+    let private = tempfile::tempdir().expect("a temporary directory");
+    PrivateDirectory::new(private.path().join("private"))
+        .write("push-subscriptions.json", PUSH_TOKEN.as_bytes())
+        .expect("the file is written");
+    let directory = private.path().join("private");
+    let directory = directory.to_str().expect("a UTF-8 path");
+    let board = Board::serving_with(&[PUSH_ON, ("AGENT_BOARD_PRIVATE_DIR", directory)]);
+
+    let status = board.sb(&["push", "status"]);
+    let list = board.sb(&["push", "list"]);
+
+    let why = "is not a list of push subscriptions this board can read";
+    assert_eq!(status.code, Some(0), "{status:?}");
+    assert!(status.stdout.contains(why), "{status:?}");
+    assert!(
+        status.stdout.ends_with("subscriptions: cannot be read\n"),
+        "{status:?}"
+    );
+    assert_eq!(list.code, Some(1), "{list:?}");
+    assert_eq!(list.stdout, "");
+    assert!(
+        list.stderr
+            .starts_with("agent-board: the subscriptions cannot be read: "),
+        "{list:?}"
+    );
+    assert!(list.stderr.contains(why), "{list:?}");
+    for output in [&status, &list] {
+        assert!(!output.stdout.contains(PUSH_TOKEN), "{output:?}");
+        assert!(!output.stderr.contains(PUSH_TOKEN), "{output:?}");
+    }
+}
+
+#[test]
 fn status_and_list_show_the_presence_and_the_last_send_of_each_device_also_in_a_cage() {
     let board = Board::without_service();
     let devices = json!([device(
         ID,
-        json!({"at": "2026-12-02T08:30:00.000Z", "result": "accepted"})
+        &json!({"at": "2026-12-02T08:30:00.000Z", "result": "accepted"})
     )]);
-    let _server = FakeServer::start(board.port, vec![host(devices.clone()), host(devices)]);
+    let _server = FakeServer::start(board.port, vec![host(&devices), host(&devices)]);
     let line = format!(
         "{ID}  fcm.googleapis.com  chrome  needs you: off  turn ended: on  \
          last send: 2026-12-02T08:30:00.000Z accepted"

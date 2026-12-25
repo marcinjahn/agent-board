@@ -3,7 +3,7 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use board_core::notices::{Notice, notices};
 use serde_json::{Value, json};
@@ -26,11 +26,11 @@ fn the_sessions_of_a_boards_payload_give_the_notices_of_every_case() {
         .expect("the directory of the cases")
         .map(|entry| entry.expect("an entry").path())
         .collect();
-    assert!(!files.is_empty());
+    assert_ne!(files, Vec::<PathBuf>::new());
 
     for file in files {
-        let case: Value = serde_json::from_str(&fs::read_to_string(&file).expect("readable"))
-            .expect("JSON");
+        let case: Value =
+            serde_json::from_str(&fs::read_to_string(&file).expect("readable")).expect("JSON");
         let made: Vec<Value> = case["sessions"]
             .as_array()
             .expect("sessions")

@@ -309,6 +309,7 @@ dependencies = [
  "base64 0.22.1",
  "board-core",
  "board-desktop",
+ "board-server",
  "board-session-host",
  "ece-native",
  "form_urlencoded",

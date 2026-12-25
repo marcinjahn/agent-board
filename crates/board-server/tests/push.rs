@@ -1,5 +1,7 @@
 //! Subscribing devices to push notifications and managing the subscriptions, over the API.
 
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
 mod common;
 
 use std::collections::BTreeSet;
@@ -109,7 +111,15 @@ async fn from_device(harness: &Harness, path: &str, body: &Value) -> Reply {
         ("X-Forwarded-For", DEVICE),
         ("User-Agent", SAFARI),
     ];
-    request(harness, Method::POST, PROXY_NAME, path, &headers, Some(body)).await
+    request(
+        harness,
+        Method::POST,
+        PROXY_NAME,
+        path,
+        &headers,
+        Some(body),
+    )
+    .await
 }
 
 async fn subscribe(harness: &Harness, number: usize) -> String {
@@ -128,10 +138,7 @@ async fn held(harness: &Harness) -> Vec<Value> {
 }
 
 fn assert_refused(reply: &Reply, status: StatusCode, sentence: &str) {
-    assert_eq!(
-        (reply.status, reply.error()),
-        (status, sentence.to_owned())
-    );
+    assert_eq!((reply.status, reply.error()), (status, sentence.to_owned()));
 }
 
 fn assert_tells_no_secret(text: &str) {
@@ -190,41 +197,88 @@ async fn a_device_subscribes_and_this_machine_sees_it_without_its_secrets() {
     assert!(listed["createdAt"].is_string());
 }
 
+/// The name a request is made to, its headers, and the reason it is refused.
+type Refused<'a> = (&'a str, Vec<(&'a str, &'a str)>, &'a str);
+
 #[tokio::test]
 async fn a_caller_that_cannot_be_subscribed_is_told_why() {
     let harness = board(&PushStandIn::new());
     let origin = ("Origin", ORIGIN);
     let loopback = format!("127.0.0.1:{PORT}");
-    let cases: [(&str, Vec<(&str, &str)>, &str); 12] = [
+    let cases: [Refused; 12] = [
         (&loopback, vec![origin], THIS_COMPUTER),
-        (PROXY_NAME, vec![origin, ("X-Forwarded-For", "127.0.0.1")], OWN_BROWSER),
-        (PROXY_NAME, vec![origin, ("X-Forwarded-For", "::ffff:127.0.0.1")], OWN_BROWSER),
-        // A socket can be bound to it, as to any address of this machine.
-        (PROXY_NAME, vec![origin, ("X-Forwarded-For", "0.0.0.0")], OWN_BROWSER),
-        (PROXY_NAME, vec![origin, ("X-Forwarded-For", "192.0.2.7, ::1")], OWN_BROWSER),
         (
             PROXY_NAME,
-            vec![origin, ("X-Forwarded-For", DEVICE), ("X-Forwarded-For", "127.0.0.1")],
+            vec![origin, ("X-Forwarded-For", "127.0.0.1")],
             OWN_BROWSER,
         ),
-        (PROXY_NAME, vec![origin, ("X-Forwarded-For", "nonsense")], UNREADABLE_FORWARDING),
+        (
+            PROXY_NAME,
+            vec![origin, ("X-Forwarded-For", "::ffff:127.0.0.1")],
+            OWN_BROWSER,
+        ),
+        // A socket can be bound to it, as to any address of this machine.
+        (
+            PROXY_NAME,
+            vec![origin, ("X-Forwarded-For", "0.0.0.0")],
+            OWN_BROWSER,
+        ),
+        (
+            PROXY_NAME,
+            vec![origin, ("X-Forwarded-For", "192.0.2.7, ::1")],
+            OWN_BROWSER,
+        ),
+        (
+            PROXY_NAME,
+            vec![
+                origin,
+                ("X-Forwarded-For", DEVICE),
+                ("X-Forwarded-For", "127.0.0.1"),
+            ],
+            OWN_BROWSER,
+        ),
+        (
+            PROXY_NAME,
+            vec![origin, ("X-Forwarded-For", "nonsense")],
+            UNREADABLE_FORWARDING,
+        ),
         (PROXY_NAME, vec![("X-Forwarded-For", DEVICE)], WRONG_ORIGIN),
-        (PROXY_NAME, vec![("Origin", "https://stranger.test")], WRONG_ORIGIN),
-        (PROXY_NAME, vec![("Origin", "http://mypc.tail1234.ts.net")], WRONG_ORIGIN),
-        ("pc.lan", vec![("Origin", "https://192.168.1.5")], WRONG_ORIGIN),
+        (
+            PROXY_NAME,
+            vec![("Origin", "https://stranger.test")],
+            WRONG_ORIGIN,
+        ),
+        (
+            PROXY_NAME,
+            vec![("Origin", "http://mypc.tail1234.ts.net")],
+            WRONG_ORIGIN,
+        ),
+        (
+            "pc.lan",
+            vec![("Origin", "https://192.168.1.5")],
+            WRONG_ORIGIN,
+        ),
         ("pc.lan", vec![origin], OTHER_NAME),
     ];
 
     for (host, headers, sentence) in cases {
         let body = subscription(1);
-        let reply = request(&harness, Method::POST, host, SUBSCRIPTIONS, &headers, Some(&body)).await;
+        let reply = request(
+            &harness,
+            Method::POST,
+            host,
+            SUBSCRIPTIONS,
+            &headers,
+            Some(&body),
+        )
+        .await;
         assert_eq!(
             (reply.status, reply.error()),
             (StatusCode::FORBIDDEN, sentence.to_owned()),
             "{host} {headers:?}"
         );
     }
-    assert!(held(&harness).await.is_empty());
+    assert_eq!(held(&harness).await, Vec::<Value>::new());
 }
 
 #[tokio::test]
@@ -237,7 +291,10 @@ async fn an_endpoint_or_keys_that_are_not_acceptable_are_refused() {
     };
     let cases = [
         (
-            with("endpoint", json!(format!("https://push.example.test/{SECRET}"))),
+            with(
+                "endpoint",
+                json!(format!("https://push.example.test/{SECRET}")),
+            ),
             "the endpoint is not at a push service the board sends to",
         ),
         (
@@ -259,7 +316,7 @@ async fn an_endpoint_or_keys_that_are_not_acceptable_are_refused() {
         assert_refused(&reply, StatusCode::BAD_REQUEST, sentence);
         assert_tells_no_secret(reply.text());
     }
-    assert!(held(&harness).await.is_empty());
+    assert_eq!(held(&harness).await, Vec::<Value>::new());
 }
 
 #[tokio::test]
@@ -335,7 +392,7 @@ async fn forgetting_an_endpoint_answers_the_same_whether_it_was_held_or_not() {
 
     assert_eq!((first.status, first.json()), (StatusCode::OK, json!({})));
     assert_eq!((second.status, second.json()), (StatusCode::OK, json!({})));
-    assert!(held(&harness).await.is_empty());
+    assert_eq!(held(&harness).await, Vec::<Value>::new());
 }
 
 #[tokio::test]
@@ -346,9 +403,13 @@ async fn this_machine_removes_a_subscription_by_its_id() {
     let reply = harness.post(REMOVE, &json!({"id": id})).await;
 
     assert_eq!(reply.json(), json!({"id": id}));
-    assert!(held(&harness).await.is_empty());
+    assert_eq!(held(&harness).await, Vec::<Value>::new());
     let again = harness.post(REMOVE, &json!({"id": id})).await;
-    assert_refused(&again, StatusCode::NOT_FOUND, "no push subscription has this id");
+    assert_refused(
+        &again,
+        StatusCode::NOT_FOUND,
+        "no push subscription has this id",
+    );
 }
 
 #[tokio::test]
@@ -386,7 +447,7 @@ async fn the_routes_of_this_machine_refuse_a_proxy_and_a_forged_host() {
         assert_refused(&reply, StatusCode::FORBIDDEN, HOST_ONLY);
     }
     assert_eq!(held(&harness).await.len(), 1);
-    assert!(stand_in.sent_to().is_empty());
+    assert_eq!(stand_in.sent_to(), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -416,7 +477,11 @@ async fn a_test_push_is_tried_once_and_answered_for_each_subscription() {
     assert_eq!(held(&harness).await[0]["lastSend"]["result"], "accepted");
 
     let unknown = harness.post(TEST, &json!({"id": "unknown"})).await;
-    assert_refused(&unknown, StatusCode::NOT_FOUND, "no push subscription has this id");
+    assert_refused(
+        &unknown,
+        StatusCode::NOT_FOUND,
+        "no push subscription has this id",
+    );
 }
 
 #[tokio::test]
@@ -494,7 +559,10 @@ async fn with_push_off_it_is_said_and_nothing_is_stored_or_made() {
         from_device(&harness, CHECK, &named).await.json(),
         json!({"held": false})
     );
-    assert_eq!(from_device(&harness, FORGET, &named).await.json(), json!({}));
+    assert_eq!(
+        from_device(&harness, FORGET, &named).await.json(),
+        json!({})
+    );
     let tested = harness.post(TEST, &json!({})).await;
     assert_refused(&tested, StatusCode::CONFLICT, OFF);
     let host = harness.get(HOST_STATE).await.json();
@@ -527,7 +595,7 @@ async fn with_push_off_what_is_stored_can_still_be_listed_checked_and_forgotten(
     assert_eq!(checked.json()["turnEnded"], true);
     let named = json!({"endpoint": endpoint(1)});
     assert_eq!(from_device(&off, FORGET, &named).await.json(), json!({}));
-    assert!(held(&off).await.is_empty());
+    assert_eq!(held(&off).await, Vec::<Value>::new());
 }
 
 #[tokio::test]
@@ -536,7 +604,7 @@ async fn a_board_with_its_own_state_reads_no_private_directory_that_was_not_name
     subscribe(&on, 1).await;
     let off = switched_off(&on, PushOff::OwnStateWithoutPrivateDirectory);
 
-    assert!(held(&off).await.is_empty());
+    assert_eq!(held(&off).await, Vec::<Value>::new());
     let named = json!({"endpoint": endpoint(1)});
     assert_eq!(
         from_device(&off, CHECK, &named).await.json(),

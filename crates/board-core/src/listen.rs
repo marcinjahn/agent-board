@@ -768,7 +768,10 @@ mod tests {
     fn only_an_https_origin_of_a_configured_name_is_that_of_a_proxy() {
         let listen = listening(&["192.168.1.5"], &["board.lan", "localhost"]);
         for origin in ["https://board.lan", "https://BOARD.lan:7433"] {
-            assert!(listen.accepts_https_origin(origin.as_bytes(), 7433), "{origin}");
+            assert!(
+                listen.accepts_https_origin(origin.as_bytes(), 7433),
+                "{origin}"
+            );
         }
         for origin in [
             "http://board.lan:7433",
@@ -781,7 +784,10 @@ mod tests {
             "board.lan",
             "",
         ] {
-            assert!(!listen.accepts_https_origin(origin.as_bytes(), 7433), "{origin}");
+            assert!(
+                !listen.accepts_https_origin(origin.as_bytes(), 7433),
+                "{origin}"
+            );
         }
     }
 

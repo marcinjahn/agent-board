@@ -19,8 +19,7 @@ use crate::error::Error;
 use crate::push::engine::{PushEngine, PushUnavailable, SendResult};
 use crate::push::sender::Outcome;
 use crate::push::subscriptions::{
-    Browser, BrowserKeys, Endpoint, NewSubscription, Subscription, SubscriptionStore,
-    SwitchChange,
+    Browser, BrowserKeys, Endpoint, NewSubscription, Subscription, SubscriptionStore, SwitchChange,
 };
 use crate::state::AppState;
 
@@ -143,8 +142,7 @@ struct EndpointRequest {
     turn_ended: Option<bool>,
 }
 
-const NOT_AN_ENDPOINT_REQUEST: &str =
-    "send the endpoint as text, and any switch as true or false";
+const NOT_AN_ENDPOINT_REQUEST: &str = "send the endpoint as text, and any switch as true or false";
 
 /// Whether the endpoint is held, with its switches changed to those the request names.
 pub(crate) async fn check(app: Arc<AppState>, input: Fields) -> Result<Value, Error> {
@@ -204,15 +202,16 @@ fn host_state(app: &AppState) -> Result<Value, Error> {
         Presence::Away => Some("away"),
         Presence::NoSignal => None,
     });
-    let subscriptions: Vec<Value> = match &app.push {
+    let subscriptions: Option<Vec<Value>> = match &app.push {
         // The list cannot be read, which the reason says.
-        Err(PushUnavailable::Subscriptions(_)) => Vec::new(),
-        _ => stored(app)?
-            .map(|store| store.list())
-            .unwrap_or_default()
-            .iter()
-            .map(|subscription| listed(subscription, engine.map(Arc::as_ref)))
-            .collect(),
+        Err(PushUnavailable::Subscriptions(_)) => None,
+        _ => Some(
+            stored(app)?
+                .map_or_default(|store| store.list())
+                .iter()
+                .map(|subscription| listed(subscription, engine.map(Arc::as_ref)))
+                .collect(),
+        ),
     };
     let mut reply = json!({
         "on": engine.is_some(),

@@ -183,7 +183,9 @@ impl PushOff {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushNotifications {
     /// On, with their keys and subscriptions in `private_directory`.
-    On { private_directory: PathBuf },
+    On {
+        private_directory: PathBuf,
+    },
     Off(PushOff),
 }
 
@@ -193,8 +195,9 @@ pub struct PushSettings {
     pub notifications: PushNotifications,
     /// How long the user is without input before counting as away.
     pub away_after: Duration,
-    /// The directory of what no page, session or cage may read; `None` when it is not set and
-    /// the home directory is unknown. Reading the settings does not make it.
+    /// The directory of what no page, session or cage may read. When it is not set, a board with
+    /// a state directory of its own has none, as the default one belongs to the user's board; nor
+    /// is there one without a home directory. Reading the settings does not make it.
     pub private_directory: Option<PathBuf>,
 }
 
@@ -223,18 +226,16 @@ impl PushSettings {
             .get(PRIVATE_DIR)
             .map(parse_private_directory)
             .transpose()?;
-        let own_state_only = named.is_none() && settings.value(STATE).is_some();
-        let private_directory = named
-            .or_else(|| home.map(|home| home.join(".local").join("state").join(BOARD_NAME)));
+        let private_directory = named.or_else(|| {
+            home.filter(|_| settings.value(STATE).is_none())
+                .map(|home| home.join(".local").join("state").join(BOARD_NAME))
+        });
         let notifications = if switched_on {
             // There is no directory only without a home, where the state directory is set.
-            private_directory
-                .clone()
-                .filter(|_| !own_state_only)
-                .map_or(
-                    PushNotifications::Off(PushOff::OwnStateWithoutPrivateDirectory),
-                    |private_directory| PushNotifications::On { private_directory },
-                )
+            private_directory.clone().map_or(
+                PushNotifications::Off(PushOff::OwnStateWithoutPrivateDirectory),
+                |private_directory| PushNotifications::On { private_directory },
+            )
         } else {
             PushNotifications::Off(PushOff::NotOn)
         };
@@ -475,9 +476,7 @@ fn parse_switch(Setting { variable, value }: Setting<String>) -> Result<bool, Co
     }
 }
 
-fn parse_away_after(
-    Setting { variable, value }: Setting<String>,
-) -> Result<Duration, ConfigError> {
+fn parse_away_after(Setting { variable, value }: Setting<String>) -> Result<Duration, ConfigError> {
     value
         .trim()
         .parse()
@@ -1314,6 +1313,15 @@ mod tests {
                 PushNotifications::Off(PushOff::OwnStateWithoutPrivateDirectory),
                 "{state}"
             );
+            assert_eq!(settings.private_directory, None, "{state}");
+
+            let settings = push(&[(state, "/srv/board")]);
+            assert_eq!(
+                settings.notifications,
+                PushNotifications::Off(PushOff::NotOn),
+                "{state}"
+            );
+            assert_eq!(settings.private_directory, None, "{state}");
 
             let settings = push(&[
                 (state, "/srv/board"),
@@ -1322,10 +1330,6 @@ mod tests {
             ]);
             assert_eq!(settings.notifications, on("/srv/private"), "{state}");
         }
-        assert_eq!(
-            push(&[(STATE, "/srv/board")]).notifications,
-            PushNotifications::Off(PushOff::NotOn)
-        );
         assert_eq!(PushOff::NotOn.reason(), "the setting is not on");
         assert_eq!(
             PushOff::OwnStateWithoutPrivateDirectory.reason(),
@@ -1442,9 +1446,7 @@ mod tests {
                     cage_work_roots: roots(&["/work"]),
                     home: Some(home.path().to_owned()),
                 },
-                push: PushSettings::defaults(Some(
-                    home.path().join(".local/state/agent-board")
-                )),
+                push: PushSettings::defaults(None),
             }
         );
     }
