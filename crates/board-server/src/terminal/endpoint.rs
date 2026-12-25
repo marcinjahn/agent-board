@@ -1,11 +1,10 @@
 //! The handshake of a page's terminal WebSocket: who may open it, for which session, and the
 //! hand-over to the relay.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 
+use axum::extract::FromRequestParts;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::header::ORIGIN;
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode};
@@ -15,6 +14,7 @@ use board_session_host::protocol::Role;
 use board_session_host::socket_dir::SessionName;
 
 use super::relay::{Target, relay};
+use crate::caller::Caller;
 use crate::controllable::{self, Refusal};
 use crate::error::Error;
 use crate::pipeline::{check_host, unknown_path};
@@ -98,10 +98,7 @@ fn hand_over(
     target: Target,
     host: Connection,
 ) -> Response {
-    let remote = parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ConnectInfo(address)| address.ip());
+    let remote = Caller::of(parts, app.config.port).address();
     // Counted already now, not once the upgrade is done, so that a shutdown in between still
     // waits for the relay.
     let tracked = app.page_relays.token();

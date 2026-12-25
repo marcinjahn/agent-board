@@ -3,11 +3,11 @@
 //! guard; then the fixed pages; then the route table; then a 404. A request to open a session's
 //! terminal is handed over before all of that, and checks the `Host` itself.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes, to_bytes};
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, HOST, IF_NONE_MATCH};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
@@ -18,6 +18,7 @@ use board_core::json::to_compact_text;
 use serde_json::{Value, json};
 
 use crate::assets;
+use crate::caller::Caller;
 use crate::error::{Error, chain};
 use crate::handlers;
 use crate::python;
@@ -193,11 +194,8 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
         }
     }
     let route = Route::parse(method, path).ok_or_else(|| unknown_path(parts))?;
-    let remote = parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ConnectInfo(address)| address.ip());
-    let value = route.serve(Arc::clone(app), input, remote).await?;
+    let caller = Caller::of(parts, app.config.port);
+    let value = route.serve(Arc::clone(app), input, caller).await?;
     Ok(Reply::json(StatusCode::OK, &value))
 }
 

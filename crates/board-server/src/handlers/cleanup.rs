@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -13,6 +12,7 @@ use board_core::config::Config;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::caller::Caller;
 use crate::cleanup::{
     self, CleanupRequest, Criteria, Directories, Extent, Listing, RemovalReport, Selection,
     SessionHosts,
@@ -25,9 +25,9 @@ use crate::state::{AppState, Locked};
 pub(crate) async fn post(
     app: Arc<AppState>,
     input: Fields,
-    remote: Option<IpAddr>,
+    caller: Caller,
 ) -> Result<Value, Error> {
-    if !is_this_machine(remote) {
+    if !caller.is_this_machine() {
         return Err(Error::forbidden("cleanup is answered only on this machine"));
     }
     let request = read(input)?;
@@ -37,11 +37,6 @@ pub(crate) async fn post(
     let asked = cleanup::ask_session_hosts(&directories).await;
     app.with_lock(move |locked| clean_up(locked, &directories, asked, request))
         .await
-}
-
-/// Whether the peer is this machine itself. An unknown peer is not.
-fn is_this_machine(remote: Option<IpAddr>) -> bool {
-    remote.is_some_and(|address| address.to_canonical().is_loopback())
 }
 
 fn read(input: Fields) -> Result<CleanupRequest, Error> {
@@ -117,27 +112,16 @@ fn remove(
 #[cfg(test)]
 mod tests {
     use std::fs::File;
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, SocketAddr};
 
+    use axum::extract::ConnectInfo;
+    use axum::http::Request;
+    use axum::http::header::HOST;
     use serde_json::json;
 
     use super::*;
     use crate::cleanup::test_support::assert_is_temporary;
     use crate::starting_fixture::Fixture;
-
-    #[test]
-    fn only_a_loopback_peer_is_this_machine() {
-        for address in ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"] {
-            assert!(is_this_machine(Some(address.parse().unwrap())), "{address}");
-        }
-        for address in ["::ffff:192.168.1.5", "192.168.1.5", "0.0.0.0", "::"] {
-            assert!(
-                !is_this_machine(Some(address.parse().unwrap())),
-                "{address}"
-            );
-        }
-        assert!(!is_this_machine(None));
-    }
 
     #[tokio::test]
     async fn a_session_linked_to_a_remembered_start_stays() {
@@ -153,6 +137,14 @@ mod tests {
             .unwrap()
             .set_modified(SystemTime::now() - Duration::from_hours(24))
             .unwrap();
+        let port = fixture.app.config.port;
+        let (parts, ()) = Request::builder()
+            .header(HOST, format!("127.0.0.1:{port}"))
+            .extension(ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 47434))))
+            .body(())
+            .unwrap()
+            .into_parts();
+        let caller = Caller::of(&parts, port);
         let ask = |remove: bool| {
             let mut request = json!({"stateDir": state, "olderThanSeconds": 0});
             if remove {
@@ -161,7 +153,7 @@ mod tests {
             post(
                 Arc::clone(&fixture.app),
                 request.as_object().unwrap().clone(),
-                Some(Ipv4Addr::LOCALHOST.into()),
+                caller,
             )
         };
         assert_eq!(ask(false).await.unwrap()["entries"][0]["id"], "session/s");

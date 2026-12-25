@@ -252,6 +252,21 @@ impl ListenAddresses {
             && (self.is_address_of_board(name) || self.is_name_of_board(name))
     }
 
+    /// Whether `host`, the raw value of a `Host` header, names loopback on `port`: `127.0.0.1`,
+    /// `[::1]`, or `localhost` in any letter case, whatever the configuration lists.
+    #[must_use]
+    pub fn names_loopback(host: &[u8], port: u16) -> bool {
+        let Ok(host) = std::str::from_utf8(host) else {
+            return false;
+        };
+        host.rsplit_once(':').is_some_and(|(name, host_port)| {
+            host_port == port.to_string()
+                && (name == "127.0.0.1"
+                    || name == "[::1]"
+                    || name.eq_ignore_ascii_case("localhost"))
+        })
+    }
+
     /// Whether `origin`, the raw value of an `Origin` header, is this server on `port`.
     ///
     /// Only the bare `http://<authority>` and `https://<authority>` forms are accepted: no user
@@ -622,6 +637,41 @@ mod tests {
         let listen = ListenAddresses::default();
         assert!(!listen.accepts_host(b"localhost:7433 ", 7433));
         assert!(!listen.accepts_host(b"127.0.0.1:7433 ", 7433));
+    }
+
+    #[test]
+    fn a_loopback_host_names_loopback_with_the_port() {
+        for host in [
+            &b"127.0.0.1:7433"[..],
+            b"[::1]:7433",
+            b"localhost:7433",
+            b"LocalHost:7433",
+        ] {
+            assert!(ListenAddresses::names_loopback(host, 7433), "{host:?}");
+        }
+    }
+
+    #[test]
+    fn any_other_host_does_not_name_loopback() {
+        for host in [
+            &b""[..],
+            b"127.0.0.1",
+            b"[::1]",
+            b"localhost",
+            b"127.0.0.1:7434",
+            b"localhost:80",
+            b"127.0.0.1:7433 ",
+            b"localhost:7433 ",
+            b"127.0.0.2:7433",
+            b"0.0.0.0:7433",
+            b"[::]:7433",
+            b"::1:7433",
+            b"board.lan:7433",
+            b"localhost\xff:7433",
+            b"\xff:7433",
+        ] {
+            assert!(!ListenAddresses::names_loopback(host, 7433), "{host:?}");
+        }
     }
 
     #[test]

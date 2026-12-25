@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, StatusCode, header};
+use board_core::listen::ListenAddresses;
 use board_session_host::socket_dir::SocketDirectory;
 use common::{Harness, Reply, assert_is_temporary, capture_logs, logged};
 use serde_json::{Value, json};
@@ -277,6 +278,51 @@ async fn only_a_caller_on_this_machine_is_answered() {
     assert_eq!(desk.tree(), before);
 
     let reply = desk.send_from(Some("::ffff:127.0.0.1"), &removal).await;
+    assert_eq!(ids(&reply.json()["removed"]), ["session/s1"]);
+}
+
+#[tokio::test]
+async fn a_request_that_a_proxy_passed_on_is_refused() {
+    let mut desk = Desk::new();
+    desk.board = Harness::with_config(|config| {
+        config.control_sockets = Some(desk.runtime.path().to_owned());
+        config.listen = ListenAddresses::new(Vec::new(), vec!["board.lan".to_owned()]);
+    });
+    assert_is_temporary(desk.board.dir.path());
+    desk.dead("s1");
+    let before = desk.tree();
+    let removal = desk.request(Some(&["session/s1"])).to_string();
+    let loopback = format!("127.0.0.1:{}", desk.board.port);
+    let named = format!("board.lan:{}", desk.board.port);
+    let forwarded_for: &[(&str, &str)] = &[("X-Forwarded-For", "192.168.1.5")];
+    let forwarded: &[(&str, &str)] = &[
+        ("X-Forwarded-For", "192.168.1.5"),
+        ("X-Forwarded-Host", "board.lan"),
+        ("X-Forwarded-Proto", "https"),
+    ];
+
+    for (host, headers) in [
+        (loopback.as_str(), forwarded_for),
+        (named.as_str(), &[]),
+        ("board.lan", &[]),
+        (loopback.as_str(), forwarded),
+    ] {
+        for body in [removal.as_str(), "{}"] {
+            let mut request = Harness::request_to(host, Method::POST, CLEANUP)
+                .header(header::CONTENT_TYPE, "application/json");
+            for &(name, value) in headers {
+                request = request.header(name, value);
+            }
+            let request = request.body(Body::from(body.to_owned())).expect("request");
+            let reply = desk.board.send(request).await;
+            let sent = format!("{host} {headers:?} {body}");
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{sent}");
+            assert_eq!(reply.error(), "cleanup is answered only on this machine");
+        }
+    }
+    assert_eq!(desk.tree(), before);
+
+    let reply = desk.send_from(Some("127.0.0.1"), &removal).await;
     assert_eq!(ids(&reply.json()["removed"]), ["session/s1"]);
 }
 

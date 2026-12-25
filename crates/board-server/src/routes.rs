@@ -5,12 +5,12 @@
 //! while the board answers 404 for the first and matches ids undecoded.
 
 use std::fmt;
-use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::http::Method;
 use serde_json::Value;
 
+use crate::caller::Caller;
 use crate::error::Error;
 use crate::handlers;
 use crate::state::{AppState, Locked};
@@ -172,8 +172,9 @@ impl Route {
         self,
         app: Arc<AppState>,
         input: Fields,
-        remote: Option<IpAddr>,
+        caller: Caller,
     ) -> Result<Value, Error> {
+        let remote = caller.address();
         match self {
             Self::Addresses => Ok(handlers::addresses::get(&app)),
             Self::Register(sid) => handlers::registration::register(app, sid, &input).await,
@@ -189,7 +190,7 @@ impl Route {
                     .await?
             }
             Self::Board => handlers::board::get(app).await,
-            Self::Cleanup => handlers::cleanup::post(app, input, remote).await,
+            Self::Cleanup => handlers::cleanup::post(app, input, caller).await,
             Self::RequestDeploy => handlers::deploy::request(app, input).await,
             Self::Locked(route) => {
                 let handed_to = route.may_make_due().cloned();
