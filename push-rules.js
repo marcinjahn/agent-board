@@ -86,10 +86,11 @@
   }
 
   /* Whether a failed subscribing ends the subscription. `status` is the HTTP status of the host's
-     answer, 0 when it was not reached, null when the browser failed. A device the host may still
-     hold outlasts a host that is away or failing, as the next opening tries again. */
+     answer, 0 when it was not reached, null when the browser failed. A device subscribed already
+     outlasts a failure of the browser and a host that is away or failing, as the next opening tries
+     again. */
   function givesUp(device, status) {
-    if (!device || status === null) return true;
+    if (!device) return true;
     return status >= 400 && status < 500;
   }
 

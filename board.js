@@ -6490,7 +6490,11 @@
   function pushFailed(error) {
     var device = storedValue(PUSH_DEVICE_KEY);
     var status = typeof error.status === "number" ? error.status : null;
-    if (!PushRules.givesUp(device, status)) return;
+    if (!PushRules.givesUp(device, status)) {
+      // A browser that failed is said so here; a host that is away or failing is not.
+      if (status === null) S.pushFailure = "";
+      return;
+    }
     S.pushFailure = str(error.sentence);
     return heldSubscription()
       .then(function (subscription) {

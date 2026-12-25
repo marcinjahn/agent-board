@@ -203,15 +203,14 @@ test("a held device with the same switches is kept", () => {
   assert.strictEqual(PushRules.afterCheck(answer, NEEDS_YOU), "keep");
 });
 
-test("a subscribing the browser fails or the host refuses is given up", () => {
+test("a subscribing the host refuses is given up", () => {
   for (const device of [null, "d1"]) {
-    assert.strictEqual(PushRules.givesUp(device, null), true);
     assert.strictEqual(PushRules.givesUp(device, 409), true);
   }
 });
 
-test("only a device already subscribed outlasts a host that is away or failing", () => {
-  for (const status of [0, 500, 503]) {
+test("only a device already subscribed outlasts a failing browser or host", () => {
+  for (const status of [null, 0, 500, 503]) {
     assert.strictEqual(PushRules.givesUp("d1", status), false);
     assert.strictEqual(PushRules.givesUp(null, status), true);
   }

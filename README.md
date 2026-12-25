@@ -557,7 +557,8 @@ Below the switches the page can show one of two lines:
   reason: the setting is not on, or the server cannot use push notifications.
 - "This device is notified only while the board is open here: …", with why subscribing failed. The
   switches stay on; turn one off and on to try again. A device that is already subscribed stays so
-  while the server is only unreachable or failing, and tries again when the board is next opened.
+  when its browser fails to subscribe again, or while the server is only unreachable or failing, and
+  tries again when the board is next opened.
 
 #### When one is sent
 
