@@ -35,6 +35,7 @@ The planner is the skill `plan-phases`, the coordinating session follows `implem
 | `phases[].commitUrl`    | `https://github.com/<owner>/<repo>/commit/<sha>`; optional   | coordinating session: when a phase without a pull request is pushed                          |
 
 `dropped` and `reverted` are further words for a phase's `status`, written by hand.
+The board shows such a phase in no list and no count.
 
 ### `TASKS.json`
 
@@ -77,6 +78,11 @@ fields as the splitter.
   For a phase without a pull request, `merged` is satisfied when the commit of its `commitUrl` is on
   the default branch. Whoever starts the later phase checks that; the board does not, and counts
   such a blocker as satisfied once it is `completed`.
+  A dropped or reverted phase satisfies a `blockedBy` as a completed one does, whatever the gate.
+- A dropped or reverted phase is removed from the files in this order: its id out of every other
+  phase's `blockedBy`, then its entry out of `PHASES.json`, then its directory. A blocker that no
+  entry has counts as unfinished, so a phase that still named the removed one would wait for ever.
+  Ids are not reused, so they may have gaps. The board removes nothing itself.
 - A phase delivered without a pull request records `commitUrl`, the pushed commit's address, beside
   `branch`.
 - No work of a phase is outside its task list, and no agent starts on a task that the file does not
@@ -98,7 +104,7 @@ The first line that applies wins. The mark is one of `done`, `running`, `waiting
 | 4  | `completed`, its pull request's state could not be read                                                              | "done, state of the pull request not known"                                                                                                                                                                           | `done`                                                             |
 | 5  | `completed`                                                                                                          | "done"                                                                                                                                                                                                                | `done`                                                             |
 | 6  | `pending`, a task in progress or done                                                                                | "marked not started, but Task 2 is in progress", "marked not started, but Task 1 is done": the first in progress, else the first done                                                                                 | `warn`                                                             |
-| 7  | `pending`, a blocker not `completed`, or the gate is `merged` and GitHub says a blocker's pull request is not merged | "waiting for Phase 4 and 5", with " to be merged" or " to be deployed" by the gate; a dropped or reverted blocker is named so: "waiting for Phase 5 (dropped)"                                                        | `waiting`                                                          |
+| 7  | `pending`, a blocker neither `completed` nor dropped, or the gate is `merged` and GitHub says a blocker's pull request is not merged | "waiting for Phase 4 and 5", with " to be merged" or " to be deployed" by the gate                                                                                                                                    | `waiting`                                                          |
 | 8  | `pending`                                                                                                            | "not started"                                                                                                                                                                                                         | `open`                                                             |
 | 9  | `in_progress`, a blocker not finished                                                                                | "in progress, but Phase 5 is not done", "in progress, but Phases 4 and 5 are not done": every unfinished blocker is named                                                                                             | `warn`                                                             |
 | 10 | `in_progress`, no task list                                                                                          | "in progress, not split into tasks yet"                                                                                                                                                                               | `running`                                                          |
@@ -117,8 +123,11 @@ The first line that applies wins. The mark is one of `done`, `running`, `waiting
   empty in the file counts as none. A phase whose tasks were all dropped is split: it does not say
   so, and in progress it says line 18 unless an earlier line applies. Both are sent as an empty list;
   the sentence tells them apart.
+- Line 7: a dropped or reverted blocker is satisfied under every gate and is not named. One that no
+  entry has is not satisfied.
 - Any other `status` is shown as written, with underscores as spaces, and a missing one as "no
-  status". The mark is `other`.
+  status". The mark is `other`. A dropped or reverted phase has no row, so this is never said of
+  one.
 - `completed` is done. `dropped` is neither left nor open, and a task `reverted` counts as `dropped`.
   A dropped task has no row.
 - A task is ready when it is `pending` or `in_progress`, each of its blockers is `completed` or

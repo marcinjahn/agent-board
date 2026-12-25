@@ -431,11 +431,14 @@ The summary:
 | -------------- | ------------------------------------------------------------------------------------------------ |
 | `slug`         | the initiative's name                                                                            |
 | `stamp`        | changes with what is shown of the plan: the files and every sentence                             |
-| `total`        | the phases that are counted                                                                      |
+| `total`        | the number of phases listed                                                                      |
 | `counts`       | the number of phases by status                                                                   |
 | `current`      | the first phase in progress, or null: `id`, `title`, `done`, `total`, `split`, `changed`, `says` |
 | `currentCount` | the number of phases in progress                                                                 |
 | `problem`      | null, or `reason`, `since` and, when an earlier reading is shown, `readAt`                       |
+
+A dropped or reverted phase is neither in the summary (`total`, `counts`) nor among the detail's
+`phases`.
 
 `done` and `total` of `current` count the tasks that the detail lists. `split` tells whether it has a
 task list and is also true for an empty one; the phase's sentence says whether it is not split or its

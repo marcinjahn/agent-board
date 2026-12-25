@@ -139,7 +139,7 @@ for it. `docs/custom-views.md` has its chapter.
 
 What a phase or a task is doing is decided only in the `sentences` module of
 `board_core::initiative`, from what `board_server::plan_facts` tells of the session and from
-GitHub's answers; the page derives no state. The reduced plan keeps the dropped tasks for that rule
+GitHub's answers; the page derives no state. The reduced plan keeps the dropped tasks and the ids of the dropped phases for that rule
 and sends none. `pull_request_refresh.rs` asks GitHub, and `plan_answers.rs` keeps what plans asked for in memory only. `docs/initiative-plan.md` has the
 order of the sentences.
 
