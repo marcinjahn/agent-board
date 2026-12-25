@@ -275,15 +275,32 @@
   /* ---------- phone ---------- */
 
   .wrap[data-arrangement="phone"] {
-    --page-margin: 8px;
-    margin: var(--page-margin);
-    padding-top: env(safe-area-inset-top, 0px);
-    padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px));
-    padding-left: var(--pad-left);
-    padding-right: var(--pad-right);
+    box-sizing: border-box;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: env(safe-area-inset-top, 0px) var(--pad-right)
+      calc(var(--space-6) + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))
+      var(--pad-left);
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: var(--space-2);
+    background: var(--page);
+  }
+
+  /* Without room to spare the blocks run from edge to edge. */
+  @media (max-width: 700px) {
+    .wrap[data-arrangement="phone"] {
+      --pad-left: env(safe-area-inset-left, 0px);
+      --pad-right: env(safe-area-inset-right, 0px);
+    }
+
+    .wrap[data-arrangement="phone"] :is(main, .main-column) {
+      gap: var(--space-2);
+    }
+
+    .wrap[data-arrangement="phone"] .control-input {
+      padding-inline: var(--space-2);
+    }
   }
 
   /* The columns' own boxes go, so that what they hold stands in the one column of the page. */
@@ -332,8 +349,7 @@
     order: -3;
     box-sizing: border-box;
     height: var(--bar);
-    margin: calc(-1 * var(--page-margin)) calc(-1 * (var(--page-margin) + var(--pad-right))) 0
-      calc(-1 * (var(--page-margin) + var(--pad-left)));
+    margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
     padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
   }
 
@@ -490,11 +506,5 @@
     padding: max(0px, env(safe-area-inset-top, 0px) - var(--bar-height, 0px)) var(--pad-right) 0
       var(--pad-left);
     background: var(--bg);
-  }
-
-  @media (max-width: 480px) {
-    .wrap[data-arrangement="phone"] {
-      gap: 20px;
-    }
   }
 }

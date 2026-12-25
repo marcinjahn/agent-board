@@ -5816,20 +5816,27 @@
     return rows();
   }
 
+  /* The browser centres a row that is out of view, which puts the title of one taller than the
+     window above its edge. */
+  function focusRow(row) {
+    row.focus();
+    if (row.getBoundingClientRect().top < areaSeen().top) row.scrollIntoView({ block: "start" });
+  }
+
   function focusCursor() {
     var list = reachableRows();
     var target =
       list.filter(function (el) {
         return el.tabIndex === 0;
       })[0] || list[0];
-    if (target) target.focus();
+    if (target) focusRow(target);
   }
 
   function moveCursor(delta, from) {
     var list = rows();
     if (!from) return focusCursor();
     var next = list[list.indexOf(from) + delta];
-    if (next) next.focus();
+    if (next) focusRow(next);
   }
 
   function rowOf(el) {
@@ -6085,7 +6092,7 @@
         } else if (e.key === "ArrowDown" || e.key === "Enter") {
           e.preventDefault();
           var first = reachableRows()[0];
-          if (first) first.focus();
+          if (first) focusRow(first);
         }
       } else if (e.key === "Escape" && rowEl) {
         rowEl.focus();

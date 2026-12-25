@@ -1727,6 +1727,10 @@
     margin-left: auto;
   }
 
+  .wrap[data-arrangement="phone"] .foot .acts {
+    margin-left: 0;
+  }
+
   .clipboard-buffer {
     position: fixed;
     top: 0;
@@ -2359,12 +2363,8 @@
     background: var(--bg-selected);
   }
 
-  .bar-title > .icon {
-    transform: rotate(90deg);
-  }
-
   .bar-title[aria-expanded="true"] > .icon {
-    transform: rotate(-90deg);
+    transform: rotate(90deg);
   }
 
   .bar-lead:empty,
@@ -2477,6 +2477,27 @@
     scroll-margin-top: calc(var(--bar) + var(--space-3) + env(safe-area-inset-top, 0px));
   }
 
+  /* A block that runs from edge to edge has no sides, and what has no box keeps off the edges. */
+  @media (max-width: 700px) {
+    .wrap[data-arrangement="phone"] :is(.head, .view, .note, .blank, #control-hint, .phone-panel) {
+      border-inline: 0;
+    }
+
+    .wrap[data-arrangement="phone"]
+      :is(.head, .view-head, .view-tools, .view-empty, .blank, #control-hint) {
+      padding-inline: var(--space-3);
+    }
+
+    .wrap[data-arrangement="phone"] .group-head,
+    .wrap[data-arrangement="phone"] .view .list > li:not(.nested) {
+      padding-inline-start: var(--space-3);
+    }
+
+    .wrap[data-arrangement="phone"] :is(.foot, .key-hints, .notify, .reach, .reach-warnings) {
+      padding-inline: var(--space-3);
+    }
+  }
+
   /* A live session's Control view ends with the terminal's input, so nothing stands below it. */
   .wrap[data-arrangement="phone"][data-view="control"]:has(#control-live:not([hidden]))
     :is(.key-hints, .notify, .reach, .phone-panel, .reach-warnings) {
@@ -2493,28 +2514,16 @@
     .answer .field {
       flex-basis: 100%;
     }
-    .answer .btn {
-      flex: 1 1 100%;
-    }
   }
 
-  @media (max-width: 480px) {
-    .start-directory .field {
-      flex-basis: 100%;
-    }
-  }
-
-  @media (max-width: 480px) and (pointer: coarse) {
-    .start-actions .btn {
-      flex: 1 1 100%;
-    }
-  }
-
-  @media (max-width: 480px) {
+  @media (max-width: 700px) {
     .terminal-frame {
       margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
       border-inline: 0;
     }
+  }
+
+  @media (max-width: 480px) {
     .list > li {
       grid-template-columns: 18px minmax(0, 1fr);
       column-gap: 10px;

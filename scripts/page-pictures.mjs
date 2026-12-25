@@ -539,7 +539,7 @@ const SCENES = [
     hash: "loans",
     ready: "#session h1",
     answers: START_ANSWERS,
-    steps: [{ click: "#sessions-switch", ifShown: true }, { click: "#start-bar button" }],
+    steps: [{ click: "#sessions-switch", ifShown: true }, { click: "#start-open" }],
   },
   {
     name: "start-browse",
@@ -549,7 +549,7 @@ const SCENES = [
     answers: START_ANSWERS,
     steps: [
       { click: "#sessions-switch", ifShown: true },
-      { click: "#start-bar button" },
+      { click: "#start-open" },
       { click: ".start-directory button" },
     ],
   },
@@ -561,7 +561,7 @@ const SCENES = [
     answers: START_ANSWERS,
     steps: [
       { click: "#sessions-switch", ifShown: true },
-      { click: "#start-bar button" },
+      { click: "#start-open" },
       { fill: "#start-directory", text: "/srv/reading-room" },
       { click: "#start-submit" },
     ],
@@ -596,6 +596,23 @@ const SCENES = [
     board: "main",
     hash: "loans/control",
     ready: "#terminal-frame .xterm-rows",
+    window: true,
+  },
+  {
+    name: "sessions",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    // Only a phone keeps the sessions on a page of their own.
+    steps: [{ click: "#sessions-switch", ifShown: true }],
+    window: true,
+  },
+  {
+    name: "control-menu",
+    board: "main",
+    hash: "loans/control",
+    ready: "#terminal-frame .xterm-rows",
+    steps: [{ click: "#control-menu", ifShown: true }],
     window: true,
   },
   {
