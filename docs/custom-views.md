@@ -7,7 +7,7 @@ rows of a deploy hub.
 A custom view has up to four parts:
 
 - a registration in the server,
-- a group of `session-board` subcommands,
+- a group of `agent-board` subcommands,
 - a view module on the page,
 - a chapter in this document.
 
@@ -30,7 +30,7 @@ so storing, commands on a row, the id button and the keyboard cursor are there a
 
 ### A written view
 
-The first five steps give a view that works. Its rows are written with `session-board item`.
+The first five steps give a view that works. Its rows are written with `agent-board item`.
 
 1. `crates/board-core/src/views.rs`: add a `CustomView` and put it in `VIEWS`. The order of `VIEWS`
    is the order on the page. Set `name`, `kind: ViewKind::Written`, `label` (what the header of a
@@ -52,7 +52,7 @@ Then, as far as the view needs them:
    `Board::take_back_view` (`crates/board-core/src/board.rs`) store it in the session's `views`. It
    needs a route in `crates/board-server/src/routes.rs` and a handler in
    `crates/board-server/src/handlers/`.
-7. Subcommands of its own, when `session-board item` is too loose: the rules in `board-core` (write
+7. Subcommands of its own, when `agent-board item` is too loose: the rules in `board-core` (write
    each item through `board_core::item_write::write`), the routes and handler as in step 6, a module
    in `crates/board-cli/src/commands/`, the command and its dispatch in `commands/mod.rs` (also
    `COMMANDS_WITH_HELP`), the help texts in `crates/board-cli/src/commands/help.rs` and the help
@@ -121,7 +121,7 @@ A row of a view is an item or it is not.
 
 - An item row stands for one item. It has a number or a mark in front, the item's id button, its
   commands and `data-item`, and the keyboard cursor stops on it. The rows of a written view are items.
-  `session-board item --help` lists the fields of an item. The server refuses a `url` without
+  `agent-board item --help` lists the fields of an item. The server refuses a `url` without
   `linkLabel`, for every kind but `pr`.
 - Any other row (a group, a phase of a plan) has none of these, and the cursor passes it.
 
@@ -229,18 +229,18 @@ Its sample, `tests/page/fixtures/views/reviews.json`:
 }
 ```
 
-To see it, run the build with `session-board serve` on a temporary board: set `SESSION_BOARD_STATE`,
-`SESSION_BOARD_PORT`, `SESSION_BOARD_RUNTIME_DIR` (a short path), `SESSION_BOARD_PROJECTS_DIR` and
+To see it, run the build with `agent-board serve` on a temporary board: set `AGENT_BOARD_STATE`,
+`AGENT_BOARD_PORT`, `AGENT_BOARD_RUNTIME_DIR` (a short path), `AGENT_BOARD_PROJECTS_DIR` and
 `HOME` to temporary values, for the server and for every command. Never try a view on the live board.
 A debug build reads the page's files from disk. A session gets its tab when it is started with
-`session-board launch`, so for a trial write an empty board into the temporary state directory, then
+`agent-board launch`, so for a trial write an empty board into the temporary state directory, then
 give it a row:
 
 ```sh
-mkdir -p "$SESSION_BOARD_STATE/boards"
+mkdir -p "$AGENT_BOARD_STATE/boards"
 echo '{"version": 1, "session": {"archived": false}, "items": {}, "deliveries": {}}' \
-  > "$SESSION_BOARD_STATE/boards/trial.json"
-session-board item review-12 --session trial '{"kind": "review", "title": "Check the parser"}'
+  > "$AGENT_BOARD_STATE/boards/trial.json"
+agent-board item review-12 --session trial '{"kind": "review", "title": "Check the parser"}'
 ```
 
 `item` acts on the session it runs in; `--session` is needed here because this is run outside one, or
@@ -258,7 +258,7 @@ to keep a trial off the board of the session you are in.
 | `draw(row, tools)`              | yes    | The element of one row of the model. Returns what `tools.row` or `tools.itemRow` gave.                                                                                                                         |
 | `label`                         | no     | Text added to the header of a session that declared the view. Give it the same words as `label` in `views.rs`.                                                                                                 |
 | `search(row, terms)`            | no     | Whether a row of the model matches all the search words. `ItemRules.found(text, terms)` does this. Without `search` the view is hidden while the user searches. A view in which nothing matches is hidden too. |
-| `folds`                         | no     | The `localStorage` key under which the page remembers what was folded, such as `session-board.reviews-folds`. Without it the choice lasts until the page is loaded again.                                      |
+| `folds`                         | no     | The `localStorage` key under which the page remembers what was folded, such as `agent-board.reviews-folds`. Without it the choice lasts until the page is loaded again.                                        |
 | `foldScope(summary)`            | no     | What the folds are remembered for. Without it, the session's id. The last 50 scopes are kept.                                                                                                                  |
 | `itemKind`                      | no     | The `kind` of the items that are the view's rows, the same word as `item_kind` in `views.rs`. The page's own lists leave these items out. Needed when a row has an `itemId`. |
 | `startsFolded`                  | no     | `true` for a view that is one line until the user unfolds it.                                                                                                                                                  |
@@ -373,7 +373,7 @@ takes requests needs its own.
 
 A userscript on GitHub's pull request pages sends `POST /api/deploy-requests` with `{"url": ...}`,
 and reads with `GET /api/deploy-requests?url=...`. The server takes only pull request addresses of the
-owners in `SESSION_BOARD_DEPLOY_OWNERS` (403 otherwise). It answers 503 when no deploy hub runs, and
+owners in `AGENT_BOARD_DEPLOY_OWNERS` (403 otherwise). It answers 503 when no deploy hub runs, and
 409 when the row's id belongs to another address.
 
 The request puts a row on the hub's board with `deployState: "requested"`. A hub is a live session
@@ -397,8 +397,8 @@ The skill that drives a view holds no copy of this document. It needs to say onl
 when. For a deploy hub:
 
 ```markdown
-- `session-board deployment --help` lists the verbs.
-- Declare yourself the hub once: `session-board deployment hub`.
+- `agent-board deployment --help` lists the verbs.
+- Declare yourself the hub once: `agent-board deployment hub`.
 - A message `Board: deploy requested: <PR URL> (deployment <row id>)` asks for the deployment of that
   one pull request.
 - Write the row's state, runs and note as they change.
@@ -410,7 +410,7 @@ when. For a deploy hub:
 ## The `initiative` view
 
 A `read` view. A session that carries out an initiative (work planned as phases with tasks in files)
-runs `session-board initiative <absolute directory>` once, and `--none` takes it back.
+runs `agent-board initiative <absolute directory>` once, and `--none` takes it back.
 
 - Source: the planning files, `PHASES.json` and each phase's `TASKS.json`. Only
   `board_core::initiative` reads them. The stored path, `initiativeDir`, is in `SESSION_PRIVATE`.
@@ -480,11 +480,11 @@ How it uses the contract:
 A `written` view. Its rows are items of kind `deploy`, one for each pull request or workflow run a
 deploy hub takes through a deployment.
 
-- Declaration: `session-board deployment hub`, `--none` takes it back. Its `label` is
+- Declaration: `agent-board deployment hub`, `--none` takes it back. Its `label` is
   "Deploy hub". A hub that was taken back stays taken back after `/clear`.
-- Commands: `session-board deployment` with `hub`, `add`, `state`, `run`, `note` and `list`.
-  `session-board deployment --help` prints them with their arguments. They are the only way to write
-  a row: `session-board item` refuses one.
+- Commands: `agent-board deployment` with `hub`, `add`, `state`, `run`, `note` and `list`.
+  `agent-board deployment --help` prints them with their arguments. They are the only way to write
+  a row: `agent-board item` refuses one.
 - Rules: `crates/board-core/src/deployments.rs`. Routes: `handlers/deployments.rs`, below
   `/api/sessions/<sid>/deployments`.
 - Ids: `deploy-<repo>-<number>` for a pull request, `deploy-<repo>-run-<run id>` for a workflow run.

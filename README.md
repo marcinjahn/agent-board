@@ -1,8 +1,8 @@
 # Claude Code board
 
-The session board is a live page that shows what you owe each Claude Code session: pull requests to
+agent-board is a live page that shows what you owe each Claude Code session: pull requests to
 merge, decisions to make, things only you can do. One local server holds the boards of all sessions,
-and agents read and write them through the `session-board` command.
+and agents read and write them through the `agent-board` command.
 This repository holds the server and the tools that build and install it.
 
 ## Repository layout
@@ -52,16 +52,16 @@ This repository holds the server and the tools that build and install it.
 - `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
 - `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
   `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
-- `bin/session-board`: a shim that runs `.bin/session-board`, the CLI that sessions and their hooks
+- `bin/agent-board`: a shim that runs `.bin/agent-board`, the CLI that sessions and their hooks
   call.
-- `crates/`: the Cargo workspace that builds the `session-board` binary: `board-core` (the board's
+- `crates/`: the Cargo workspace that builds the `agent-board` binary: `board-core` (the board's
   model and storage), `board-server` (the HTTP server), `board-session-host` (the session host:
   runs a program on a pseudo-terminal, passes the launching terminal through to it, keeps what a
   terminal that joins later needs to show the screen (a mode ledger and a snapshot) and serves the
   session's control socket to several viewers), `board-desktop` (the desktop the board opens session
   windows on: the umbriel client, running a program with a deadline, the user manager's environment,
   the terminal command and the placement of a window) and `board-cli` (the executable: it builds the
-  one `session-board` binary, with the commands of sessions as well as `serve`, `install` and
+  one `agent-board` binary, with the commands of sessions as well as `serve`, `install` and
   `cleanup`).
 - `vendor/vt100/`: a patched copy of the `vt100` crate 0.18.1, used through `[patch.crates-io]` in
   `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
@@ -74,10 +74,10 @@ This repository holds the server and the tools that build and install it.
   or prompt show on a device that has no Nerd Font. Its README has the version, the checksums, the
   rule for updating it and the licence of every glyph set it bundles (a mix of MIT, Apache 2.0,
   CC BY 4.0 and OFL 1.1, and one set that upstream lists as unlicensed).
-- `scripts/build`: builds the binary and places it at `.bin/session-board`.
+- `scripts/build`: builds the binary and places it at `.bin/agent-board`.
 - `scripts/page-pictures.mjs`: takes pictures of the page on a throwaway board of made-up sessions.
 - `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
-  starts the board with `bin/session-board serve`. Every board test is in Rust, except the page's.
+  starts the board with `bin/agent-board serve`. Every board test is in Rust, except the page's.
 - `tests/page/`: the Node tests of page logic that lives outside `board.js` and of the page's files,
   and in `third-view/` a check in a browser that a further custom view finds its place on the page
   (`terminal-queue.test.js` runs against the vendored xterm.js itself; `terminal-size.test.js`,
@@ -117,7 +117,7 @@ scripts/build
 ```
 
 This builds a static (musl) release binary with the pinned toolchain and places it atomically at
-`.bin/session-board` in the checkout the script lives in. `bin/session-board` runs that file, and the
+`.bin/agent-board` in the checkout the script lives in. `bin/agent-board` runs that file, and the
 page, the userscript, the terminal emulator and the symbols font are embedded in it, so rebuild after
 changing any of them.
 
@@ -130,11 +130,11 @@ To build the sources of one checkout and place the binary into another, for exam
 workspace into the default checkout, pass `--into`:
 
 ```sh
-scripts/build --into ~/code-private/claude-code-board
+scripts/build --into ~/code-private/agent-board
 ```
 
 Replacing the binary never restarts anything. The running service keeps running the old binary until
-it is restarted: `install` restarts it, or run `systemctl --user restart session-board.service`.
+it is restarted: `install` restarts it, or run `systemctl --user restart agent-board.service`.
 
 A binary from before (one whose `--help` still lists `toggle`) is not replaced while a controllable
 session runs. The script builds, then names each session with its state, leaves the old binary in
@@ -143,17 +143,17 @@ binary, and run it again. Any later binary is replaced whether sessions run or n
 
 ## Installing
 
-The board runs from `~/code-private/claude-code-board`. Run this once on the host, never inside an
+The board runs from `~/code-private/agent-board`. Run this once on the host, never inside an
 agent cage, where it refuses to run:
 
 ```sh
-~/code-private/claude-code-board/.bin/session-board install
+~/code-private/agent-board/.bin/agent-board install
 ```
 
 Before anything changes it checks that systemd user services (`systemctl --user show-environment`)
 are available; if they are not, it stops there. It also stops there while any controllable session
 runs, one that does not answer or cannot be read included: it names each with its state, and changes
-nothing until you have ended them (`session-board kill <name>`, or `session-board kill --force <name>`
+nothing until you have ended them (`agent-board kill <name>`, or `agent-board kill --force <name>`
 for one that does not answer). Then it does the following:
 
 1. Points the `deploy-watch` skill's test support (`~/.claude/skills/deploy-watch/tests/support.py`)
@@ -164,8 +164,8 @@ for one that does not answer). Then it does the following:
    checkout's path is not recognised and stays.
 3. Removes `~/.claude/skills/board` when it is a link to this checkout, and otherwise leaves it as it
    is and says so.
-4. Writes the unit `~/.config/systemd/user/session-board.service` (under `$XDG_CONFIG_HOME` when it
-   is set) and creates the environment file `~/.config/session-board/session-board.env` when there
+4. Writes the unit `~/.config/systemd/user/agent-board.service` (under `$XDG_CONFIG_HOME` when it
+   is set) and creates the environment file `~/.config/agent-board/agent-board.env` when there
    is none, with every setting commented out (see "Opening the board on a phone"). An existing
    environment file is never overwritten.
 5. Reloads systemd, enables the unit, and stops a board server that the unit does not run, waiting
@@ -173,58 +173,64 @@ for one that does not answer). Then it does the following:
 6. Restarts the unit and waits until the board answers.
 
 It is safe to run again, and every later run restarts the unit, which is how a new build goes live.
-The board then runs as `session-board.service` on the same port (7433) and with the same state
-directory (`~/.claude/session-board`).
+The board then runs as `agent-board.service` on the same port (7433) and with the same state
+directory (`~/.claude/agent-board`).
+
+An install made under the name `session-board` is carried over by `install`: it renames the service,
+the environment file with its settings and the state directory (one you put elsewhere stays where it
+is), and keeps copies of the old environment file and unit in
+`~/.claude/agent-board-before-<date and time>`. The old command, the old names of the settings and
+the old state path go on working for now. As before every `install`, end the running sessions first.
 
 ### The board service
 
-- Status: `systemctl --user status session-board.service`.
-- Logs: `journalctl --user -u session-board.service`. A server started by hand with
-  `session-board serve` logs to its standard error.
-- Settings go into the environment file `~/.config/session-board/session-board.env`; then run
-  `systemctl --user restart session-board.service`.
+- Status: `systemctl --user status agent-board.service`.
+- Logs: `journalctl --user -u agent-board.service`. A server started by hand with
+  `agent-board serve` logs to its standard error.
+- Settings go into the environment file `~/.config/agent-board/agent-board.env`; then run
+  `systemctl --user restart agent-board.service`.
 - The service restarts by itself after a crash and after `POST /api/shutdown`.
-- On the host, a `session-board` command that needs the board server starts the service when the
+- On the host, an `agent-board` command that needs the board server starts the service when the
   server does not answer. Inside a cage it only talks to the server, and fails with a message naming
   the service.
-- `SESSION_BOARD_SERVICE` names the service explicitly. A process with its own `SESSION_BOARD_STATE`
-  or `SESSION_BOARD_PORT` and no `SESSION_BOARD_SERVICE` never starts, stops or restarts a service;
-  run `session-board serve` for such a board, which runs a server in the foreground. That is about
+- `AGENT_BOARD_SERVICE` names the service explicitly. A process with its own `AGENT_BOARD_STATE`
+  or `AGENT_BOARD_PORT` and no `AGENT_BOARD_SERVICE` never starts, stops or restarts a service;
+  run `agent-board serve` for such a board, which runs a server in the foreground. That is about
   service control only: any board server reads the user manager's environment
   (`systemctl --user show-environment`) when a session is started from the page (see
   [Starting a session from the page](#starting-a-session-from-the-page)).
-- `SESSION_BOARD_PROJECTS_DIR`: Claude Code's projects directory, where the board looks for session
+- `AGENT_BOARD_PROJECTS_DIR`: Claude Code's projects directory, where the board looks for session
   titles (see [Session titles](#session-titles)). The default is `~/.claude/projects`; the service
   unit does not change.
-- `SESSION_BOARD_TERMINAL`, `SESSION_BOARD_WINDOW_MANAGER`, `SESSION_BOARD_SESSION_OUTPUT` and
-  `SESSION_BOARD_CAGE_WORK_ROOTS` are the settings of starting a session from the page (see
+- `AGENT_BOARD_TERMINAL`, `AGENT_BOARD_WINDOW_MANAGER`, `AGENT_BOARD_SESSION_OUTPUT` and
+  `AGENT_BOARD_CAGE_WORK_ROOTS` are the settings of starting a session from the page (see
   [Settings of starting a session](#settings-of-starting-a-session)). `install` lists them,
   commented out, in a new environment file.
-- `SESSION_BOARD_DEPLOY_OWNERS`: the GitHub owners, separated by commas, whose pull requests a deploy
+- `AGENT_BOARD_DEPLOY_OWNERS`: the GitHub owners, separated by commas, whose pull requests a deploy
   request is accepted for. Without it, a built-in default owner. `install` lists it too.
 
 ### Opening the board on a phone
 
 By default the board listens on `127.0.0.1` only. To open it from a phone on your LAN, add the
-settings to the environment file `~/.config/session-board/session-board.env`, for example:
+settings to the environment file `~/.config/agent-board/agent-board.env`, for example:
 
 ```sh
-SESSION_BOARD_LISTEN_ADDRESSES=192.168.1.20
-SESSION_BOARD_HOST_NAMES=laptop.lan
+AGENT_BOARD_LISTEN_ADDRESSES=192.168.1.20
+AGENT_BOARD_HOST_NAMES=laptop.lan
 ```
 
-- `SESSION_BOARD_LISTEN_ADDRESSES`: extra IP addresses (IPv4 or IPv6) to listen on, separated by
+- `AGENT_BOARD_LISTEN_ADDRESSES`: extra IP addresses (IPv4 or IPv6) to listen on, separated by
   commas or spaces. Every listener uses the board's port (7433). An entry that is not an IP address
   stops the server with a configuration error naming the variable.
-- `SESSION_BOARD_HOST_NAMES`: extra names the board may be opened under, for example one your router
+- `AGENT_BOARD_HOST_NAMES`: extra names the board may be opened under, for example one your router
   provides or a MagicDNS name. `<host name>.local` and the bare host name of the machine are
   accepted without being listed (see [Local name and QR code](#local-name-and-qr-code)). Letters,
   digits, `-` and `.` only.
 
-Then run `systemctl --user restart session-board.service` and open `http://192.168.1.20:7433/` on the
+Then run `systemctl --user restart agent-board.service` and open `http://192.168.1.20:7433/` on the
 phone. If the host runs a firewall, it may need to allow the port.
 
-To see the result, check the journal (`journalctl --user -u session-board.service`), which shows
+To see the result, check the journal (`journalctl --user -u agent-board.service`), which shows
 `listening on http://<address>:7433/` for each address that is up. The board page also shows a
 "Reachable at ..." line at the foot of the sessions list (on a phone, at the foot of the page), with
 each address and whether it is listening yet.
@@ -243,10 +249,10 @@ IPv6 interfaces) explicitly; the board never does it on its own. The `Host` head
 `127.0.0.1`, `localhost`, each configured listen address, each host name, the local name and the
 bare host name, always with the port. Names match in any letter case; addresses match exactly.
 It does not accept `0.0.0.0` or `::` as a name, so with them you must list the address the phone
-uses: under `0.0.0.0`, its IPv4 address in either `SESSION_BOARD_LISTEN_ADDRESSES` or
-`SESSION_BOARD_HOST_NAMES`; under `::`, its IPv6 address in `SESSION_BOARD_LISTEN_ADDRESSES`, because
+uses: under `0.0.0.0`, its IPv4 address in either `AGENT_BOARD_LISTEN_ADDRESSES` or
+`AGENT_BOARD_HOST_NAMES`; under `::`, its IPv6 address in `AGENT_BOARD_LISTEN_ADDRESSES`, because
 host names accept no `:`. An address listed next to `0.0.0.0` or `::` is served through that socket
-and gets no socket of its own. An IP address given in `SESSION_BOARD_HOST_NAMES` is classified like
+and gets no socket of its own. An IP address given in `AGENT_BOARD_HOST_NAMES` is classified like
 a listen address (see below); a public one gets no link on the page.
 
 The Control view's terminal WebSocket checks its `Origin` header against the same names and
@@ -272,7 +278,7 @@ An IPv4-mapped IPv6 address counts as the IPv4 address inside it.
 
 The board refuses public addresses by default:
 
-- A public address listed in `SESSION_BOARD_LISTEN_ADDRESSES` is not bound. The page and
+- A public address listed in `AGENT_BOARD_LISTEN_ADDRESSES` is not bound. The page and
   `GET /api/addresses` show it as "not served, public address".
 - Under `0.0.0.0` or `::`, a connection that arrived on a public address is closed before any request
   is read, for every route including the page.
@@ -281,7 +287,7 @@ The board refuses public addresses by default:
 Many networks give the machine globally routable IPv6 addresses, and `::` would otherwise put the
 board on them; the refusal covers that.
 
-`SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES` lifts the refusal. `1`, `true` or `yes` lift it; `0`, `false`,
+`AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES` lifts the refusal. `1`, `true` or `yes` lift it; `0`, `false`,
 `no` or no value keep it; any other value stops the server with a configuration error. Nothing else
 lifts it. Even then, a public address never gets a link on the page. While it is lifted, the page
 shows a warning, and it shows another whenever `0.0.0.0` or `::` is configured ("listens on every
@@ -292,7 +298,7 @@ gets a private address there too, so a wildcard exposes the board, with no authe
 everyone on that network. List the specific addresses you need instead of `0.0.0.0` or `::`.
 
 If you listened on a public address, or reached the board on one through a wildcard, the board no
-longer serves it there until you set `SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES=1`. Boards on loopback and
+longer serves it there until you set `AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES=1`. Boards on loopback and
 private addresses are not affected.
 
 ### Local name and QR code
@@ -305,7 +311,7 @@ as `pc.example.com`, its first label) and accepts two names without any setting:
 
 Nothing is written to the environment file. Names in the `Host` header match in any letter case, and
 the port is always required. A host name that is not a valid DNS name, and `localhost`, give no
-local name. After renaming the machine, run `systemctl --user restart session-board.service`.
+local name. After renaming the machine, run `systemctl --user restart agent-board.service`.
 
 The board publishes nothing through mDNS. The name is answered by the PC's own mDNS responder, which
 is Avahi on Fedora and most Linux desktops, and the board never needs root.
@@ -381,9 +387,9 @@ Tailnet addresses are private, and the board never refuses them; that is fixed, 
 reach the board from a device in your tailnet:
 
 1. Find the machine's Tailscale address: `tailscale ip -4`, a `100.x.y.z` address.
-2. Add it to `SESSION_BOARD_LISTEN_ADDRESSES` in the environment file, for example
-   `SESSION_BOARD_LISTEN_ADDRESSES=192.168.1.20,100.101.102.103`.
-3. Run `systemctl --user restart session-board.service`, and open `http://100.101.102.103:7433/`.
+2. Add it to `AGENT_BOARD_LISTEN_ADDRESSES` in the environment file, for example
+   `AGENT_BOARD_LISTEN_ADDRESSES=192.168.1.20,100.101.102.103`.
+3. Run `systemctl --user restart agent-board.service`, and open `http://100.101.102.103:7433/`.
 
 Nothing adds the address automatically, and the board does not detect or call Tailscale. If Tailscale
 starts after the board, the address shows as "not listening yet" and is served once it can be bound;
@@ -393,7 +399,7 @@ The machine's short name works without configuration: `http://<host name>:7433/`
 because the bare host name is, and Tailscale's short name is the host name, unless the machine was
 renamed in Tailscale. The full MagicDNS name (`<machine>.<tailnet>.ts.net`, shown by
 `tailscale status` or the admin console) and the short name of a renamed machine go into
-`SESSION_BOARD_HOST_NAMES`, for example `SESSION_BOARD_HOST_NAMES=mypc.tail1234.ts.net`.
+`AGENT_BOARD_HOST_NAMES`, for example `AGENT_BOARD_HOST_NAMES=mypc.tail1234.ts.net`.
 
 The "Open on phone" panel offers the tailnet address with its own QR code, never the local name for
 it. Its default code prefers the local network.
@@ -448,7 +454,7 @@ title Claude Code makes up for it. With neither, the page says "Untitled session
 within a few seconds, and nothing is asked of the session.
 
 The board server finds the session's transcript as `<project>/<sid>.jsonl` under the projects
-directory (`~/.claude/projects`, or `SESSION_BOARD_PROJECTS_DIR`), for cage sessions too, because
+directory (`~/.claude/projects`, or `AGENT_BOARD_PROJECTS_DIR`), for cage sessions too, because
 their transcripts are on the host in the same place. It reads each transcript every 2 seconds, the
 last 2 MiB of it the first time and then only what was appended since. A title written long before
 the end of a large transcript is therefore not found until it is written again. Only the title is
@@ -477,7 +483,7 @@ The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-
 under "Needs you", marked `•` instead of a number. While open they count like the items that need
 you: on the session's tab, on the "Decisions" button, in the needs-you count, on the badge and in
 the title. The session does not write them and they are not stored, so they are not in
-`session-board show`. They have none of the controls of the session's own items, and nothing is
+`agent-board show`. They have none of the controls of the session's own items, and nothing is
 delivered for them.
 
 An item of the page's lists folds to its title line with the button at the end of that line, and the
@@ -501,7 +507,7 @@ note, confirms nothing.
 A deploy request is typed into a deploy hub in the same way, and its row stays open until the hub
 takes it up.
 
-The messages name their item by the id that `session-board item <id>` takes. An item without a title
+The messages name their item by the id that `agent-board item <id>` takes. An item without a title
 shows its id as the title too:
 
 ```text
@@ -578,20 +584,20 @@ Not seen, and so not listed:
 - anything on another host than `github.com`;
 - a call that ends while the board server is not running.
 
-Such a pull request gets no `pr` item unless the session adds one (`session-board item --help` says
+Such a pull request gets no `pr` item unless the session adds one (`agent-board item --help` says
 how); the start note has the session record one that you must merge as an `action`. A pull request
 that is reopened after its item was closed stays closed on the board until the item is opened again. The page has no control for that:
 ask the session to set the item's `status` back to `open`.
 
 #### Pull requests opened by another command
 
-`SESSION_BOARD_PR_COMMANDS` in the board's environment file
-(`~/.config/session-board/session-board.env`, under `$XDG_CONFIG_HOME` when it is set) names further
+`AGENT_BOARD_PR_COMMANDS` in the board's environment file
+(`~/.config/agent-board/agent-board.env`, under `$XDG_CONFIG_HOME` when it is set) names further
 commands that open pull requests. It is empty by default, and `install` does not add it to the file.
 For a script called `create-pr` that is run by its name:
 
 ```sh
-SESSION_BOARD_PR_COMMANDS=Bash(create-pr *)
+AGENT_BOARD_PR_COMMANDS=Bash(create-pr *)
 ```
 
 The value is a list of patterns separated by commas, spaces around them ignored. Each has the form
@@ -637,8 +643,8 @@ initiative's directory once. The board server then reads the planning files itse
 tab shows the phases and tasks. It only reads them and never writes to them.
 
 ```sh
-session-board initiative <absolute directory>
-session-board initiative --none
+agent-board initiative <absolute directory>
+agent-board initiative --none
 ```
 
 The first form names the directory, which must hold a readable `PHASES.json`; the second takes it
@@ -693,11 +699,11 @@ session; no field of the files holds it. [docs/initiative-plan.md](docs/initiati
 tables, in the order in which they apply, and what writes each field of the files.
 
 An item can name the phase it is about, with `"phase"` in its JSON or with
-`session-board item <ID> --phase <ID of the phase>`. While such a `decision` or `action` is open and
+`agent-board item <ID> --phase <ID of the phase>`. While such a `decision` or `action` is open and
 you have not answered it, the phase can say `waits for you: ` and the item's title.
 
 It can also name a task of that phase, with `"task"` in its JSON or with
-`session-board item <ID> --phase <ID of the phase> --task <ID of the task>`. Once you have ticked or
+`agent-board item <ID> --phase <ID of the phase> --task <ID of the task>`. Once you have ticked or
 answered such an item for a task of type `user` in a phase in progress, the phase and the task say
 that you did or answered it and that this is not recorded yet, such as `you did Task 13, but the
 session has not recorded it`. Recording it is up to the session: the board never writes the planning
@@ -770,46 +776,46 @@ A session that drives deployments for others, a deploy hub, has a view of its ow
 one row for each pull request or workflow run, with its state, its workflow runs and a note. The rows
 are items of kind `deploy`, and finished ones are grouped below the others.
 
-The hub writes them with `session-board deployment`: `hub` declares the session a deploy hub (with
+The hub writes them with `agent-board deployment`: `hub` declares the session a deploy hub (with
 `--none`, no more), `add` puts a row in the queue, `state` sets how far it is, `run` adds or updates a
-workflow run, `note` says what is happening and `list` prints the rows. `session-board deployment
+workflow run, `note` says what is happening and `list` prints the rows. `agent-board deployment
 --help` gives the arguments and the states. [docs/custom-views.md](docs/custom-views.md#the-deployments-view)
 says what each write leaves alone.
 
 ## Sessions you can leave and rejoin
 
-`session-board launch` starts Claude Code in the terminal you are in, as a session you can leave and
+`agent-board launch` starts Claude Code in the terminal you are in, as a session you can leave and
 rejoin. The program is `claude-cage` by default, or `claude` with `--host`. It runs as without the
 launcher: nothing is reserved or drawn around it. The environment is the same but for
-`CLAUDE_SESSION_BOARD_PROGRAM_PID`, the program's process id, which tells the session it was
+`CLAUDE_AGENT_BOARD_PROGRAM_PID`, the program's process id, which tells the session it was
 launched (see "The board in every launched session"). The session is also given the hook set, which
 makes it report its state to the board (see [What a launched session
 reports](#what-a-launched-session-reports)), in one `--settings` argument, and its Bash commands
-find `session-board` on their `PATH`. What the launcher adds is control: the session survives the
+find `agent-board` on their `PATH`. What the launcher adds is control: the session survives the
 terminal closing, and you can list it, join it from another terminal and let go of it.
 
 ```text
-session-board launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
-session-board list
-session-board attach <NAME>
-session-board detach <NAME>
-session-board kill [--force] <NAME>...
-session-board kill [--force] --all
+agent-board launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
+agent-board list
+agent-board attach <NAME>
+agent-board detach <NAME>
+agent-board kill [--force] <NAME>...
+agent-board kill [--force] --all
 ```
 
 ```sh
-session-board launch                      # claude-cage in this directory
-session-board launch --host               # claude on the host
-session-board launch --resume             # claude-cage, resuming a conversation
-session-board launch --host -c "fix it"   # claude on the host, with -c "fix it"
-session-board launch --name api --cwd ~/code/api
+agent-board launch                      # claude-cage in this directory
+agent-board launch --host               # claude on the host
+agent-board launch --resume             # claude-cage, resuming a conversation
+agent-board launch --host -c "fix it"   # claude on the host, with -c "fix it"
+agent-board launch --name api --cwd ~/code/api
                                           # claude-cage named api, started in ~/code/api
 ```
 
 - `--host` runs `claude` and `--cage` runs `claude-cage`; with neither it is `--cage`. Giving both is
   an error.
 - `--name <NAME>` names the session, `--cwd <DIR>` is the directory to start the program in, and
-  `--help` shows the launcher's help (`session-board <command> --help` works for each command).
+  `--help` shows the launcher's help (`agent-board <command> --help` works for each command).
 - The launcher's options come first. From the first word it does not recognise, that word and
   everything after it go to the program unchanged and in order, so `launch --resume` gives
   `claude-cage` `--resume`, and a mistyped launcher option reaches the program, which reports it.
@@ -823,7 +829,7 @@ session-board launch --name api --cwd ~/code/api
 
 ### Linking to the board
 
-A session started with `session-board launch` is linked to its board session, so it has a tab on the
+A session started with `agent-board launch` is linked to its board session, so it has a tab on the
 board while it runs, and the board's session carries `controllable`, `location` and `cwd`. At every
 session start it reports its id, directory and the process id of the nearest `claude` above it to
 the board server, which looks for the session host in the control-socket directory and links the
@@ -846,6 +852,9 @@ drops what was remembered as moved away from it, so going back to an earlier id 
 a restart of the server forgets every move. `GET /api/board` gives them as a top-level `moved`, an
 object from old `sid` to new `sid` (`{}` when there is none), beside `sessions` and `unreadable`. A
 move is not a link: the link is in the board file, and `moved` decides nothing but where a page looks.
+
+A top-level `command` names the board's own program, the launcher's path or else `agent-board`; the
+page writes it into what "Copy for agent" copies.
 
 `GET /api/board` also gives a top-level `starting`, the starting sessions (see [When the session asks
 something first](#when-the-session-asks-something-first)) as `{"name", "location", "directory"}`
@@ -894,7 +903,7 @@ process, so nothing outside the cage counts; on the host the hook does not apply
 When the server starts, it removes the dead sessions whose board was not changed for 30 days, with
 their registration records and lifeline files (see [Cleaning up](#cleaning-up) for what a dead
 session is). A live session keeps its board however old it is, and so does an old file that cannot
-be read as a session board. The start also removes every board that is bare (it holds nothing but
+be read as a session's board. The start also removes every board that is bare (it holds nothing but
 what a registration report creates), holds no link and is not live, together with its lifeline file.
 A bare board that holds a link is kept by this, as is a board that cannot be read and a board whose
 lifeline cannot be checked; a failed removal is logged and does not stop the start. Removed boards
@@ -909,7 +918,7 @@ you can see afterwards why a session was or was not linked.
 
 ### Recording a session
 
-`session-board launch --record <DIR>` writes a recording of the session into `<DIR>`, which is
+`agent-board launch --record <DIR>` writes a recording of the session into `<DIR>`, which is
 created when missing and must not hold a recording already. The option is not shown in `--help`; it
 is for studying how a session behaves, and what it records is what the program printed, so keep a
 recording private. The recording is two files:
@@ -929,7 +938,7 @@ has `owner` events.
 
 ### The board in every launched session
 
-Every interactive session started with `session-board launch` keeps its board, on the host and in
+Every interactive session started with `agent-board launch` keeps its board, on the host and in
 cages, without anyone turning it on. The launcher has no way to start a session without its reports:
 a session meant to stay off the board is started with plain `claude`.
 
@@ -944,7 +953,7 @@ reports](#what-a-launched-session-reports)). With it, the board does this by its
 - listing the [pull requests](#pull-requests-that-list-themselves) it opens with `gh pr create`.
 
 What is left for the session is to record a decision it needs from you, to record an action that only
-you can take (merging a pull request is one), and to say that it is finished, with `session-board
+you can take (merging a pull request is one), and to say that it is finished, with `agent-board
 finished ['<one line>']`. `finished` means that the session's own part is done; items for you can
 still be open. The board stores it, with the line (cut at 500 characters), until the session's next
 turn begins. A message sent while the session is still working begins no turn, so it stays then. The
@@ -962,8 +971,8 @@ for a row a skill hands it. You see nothing of the note in the terminal.
 
 The same hook adds the checkout's `bin` directory to the end of `PATH` for the session's later Bash
 commands, on the host and in a cage, through the file Claude Code names in `CLAUDE_ENV_FILE`, so the
-session calls `session-board` by its name. It hands on `SESSION_BOARD_PORT`, `SESSION_BOARD_STATE`
-and `SESSION_BOARD_RUNTIME_DIR` the same way, where they are set. When the file is not named or
+session calls `agent-board` by its name. It hands on `AGENT_BOARD_PORT`, `AGENT_BOARD_STATE`
+and `AGENT_BOARD_RUNTIME_DIR` the same way, where they are set. When the file is not named or
 cannot be written, the note gives the command's full path instead. Claude Code waits for this hook,
 for at most 10 seconds. It contacts nothing, starts nothing and always succeeds. A headless run
 (`claude -p`) gets no note.
@@ -973,7 +982,7 @@ for at most 10 seconds. It contacts nothing, starts nothing and always succeeds.
 `item`, `show`, `done`, `finished`, `initiative` and `deployment` act on the session they run in,
 which Claude Code names in `CLAUDE_CODE_SESSION_ID`; in a subagent that is the main session's id.
 `--session <SID>` names another session, and outside a session it is required.
-`session-board <command> --help` is the reference for each of them.
+`agent-board <command> --help` is the reference for each of them.
 
 #### What still depends on the session
 
@@ -1000,15 +1009,15 @@ resume of a conversation that already holds the note adds none.
 
 ### What a launched session reports
 
-A session started with `session-board launch`, or [from the page](#starting-a-session-from-the-page),
+A session started with `agent-board launch`, or [from the page](#starting-a-session-from-the-page),
 reports its state to the board by itself, on the host and in a cage. It costs the session no tool
 call and no tokens.
 
 The reports come from Claude Code hooks that the launcher gives the session in a `--settings`
 argument (the hook set), not from `~/.claude/settings.json`. All but the one of [the start
-note](#the-start-note) run `session-board event <name>`, which reduces the hook's input to a session event (see [Security](#security) for what that
+note](#the-start-note) run `agent-board event <name>`, which reduces the hook's input to a session event (see [Security](#security) for what that
 holds) and posts it to the board server. For each command of
-[`SESSION_BOARD_PR_COMMANDS`](#pull-requests-opened-by-another-command) the hook set has two further
+[`AGENT_BOARD_PR_COMMANDS`](#pull-requests-opened-by-another-command) the hook set has two further
 entries. One entry, `PostToolBatch`, runs after every batch of tool calls: no other hook tells that
 you refused a plan or a permission prompt with typed feedback, or a subagent's prompt in any way.
 These hooks print nothing and run in the background but for three that Claude Code waits for: at an
@@ -1033,7 +1042,7 @@ on a phone](#on-a-desk-and-on-a-phone)). The first line that applies wins:
 | Working, no word for 30 min | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board, its state or its "now" line. | Amber half-filled circle    |                                              |
 | Claude is working           | A turn is running, or it ended while a background task still runs.                                                                                        | Green filled circle         |                                              |
 | Waiting for you             | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | The count of what needs you |                                              |
-| Finished                    | It is your turn, and the session reported its work finished (`session-board finished`) and has begun no new turn since.                                   | Green check mark            |                                              |
+| Finished                    | It is your turn, and the session reported its work finished (`agent-board finished`) and has begun no new turn since.                                     | Green check mark            |                                              |
 | Stopped on an error         | It is your turn, and the turn ended on an error.                                                                                                          | Red cross                   | Your turn: the last turn stopped on an error |
 | Your turn                   | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Purple chevron              |                                              |
 | (no label)                  | None of the above: the session has reported nothing yet. Also a starting session whose terminal may not be connected again, whatever else is known of it. | None                        | Idle                                         |
@@ -1106,7 +1115,7 @@ it.
 
 While Claude is working, the "now" line is the latest thing the session said it is doing: the
 description of a `Bash` or `Agent` call, a subagent's included, or the subject of a task it created.
-In every other state the line is the outcome the session gave with `session-board finished`, until a
+In every other state the line is the outcome the session gave with `agent-board finished`, until a
 new turn begins; without one there is no line. What comes from the calls is kept in the server's
 memory only, so a restart of the server forgets it until the next call. The state itself is in the
 board file and survives a restart.
@@ -1123,14 +1132,14 @@ when there is none).
 #### When a session cannot be given the hook set
 
 Every launched session gets the hook set; there is no setting for it. A launch that cannot give it
-starts nothing: it ends with exit status 1 and one line on standard error, `session-board: launch:
+starts nothing: it ends with exit status 1 and one line on standard error, `agent-board: launch:
 <reason>`, which also says what to change. A start from the page shows the same reason. It fails
 when
 
 - your `--settings` cannot take the hook set: it has no value, its file cannot be read, it is not a
   JSON object, it is over 100 KiB, it sets `disableAllHooks` to `true`, or its `hooks` is not an
   object or holds something else than a list for an event of the hook set;
-- the session is to run in a cage and `SESSION_BOARD_PORT`, `SESSION_BOARD_STATE` or `HOME` does not
+- the session is to run in a cage and `AGENT_BOARD_PORT`, `AGENT_BOARD_STATE` or `HOME` does not
   say where the board is;
 - the launcher's own executable is gone, because the binary was removed or replaced while it
   started.
@@ -1147,21 +1156,21 @@ has up to 64 letters, digits, `.`, `_` and `-`, and does not start with `.` or `
 Closing the terminal does not end the session. List the running sessions with:
 
 ```sh
-session-board list
+agent-board list
 ```
 
 It shows each session's name, where it runs (host or cage), its size, the desktop viewers (terminals)
 and browser viewers (Control views in a browser) showing it, and its directory. Join one from any terminal on the host:
 
 ```sh
-session-board attach api
+agent-board attach api
 ```
 
 Several terminals may show one session at once, the one it was launched from included. No key
 detaches. Close the terminal, or let go of the session from anywhere:
 
 ```sh
-session-board detach api
+agent-board detach api
 ```
 
 `detach` makes every terminal let go, the launching one too, which shows a note and can then be
@@ -1173,10 +1182,10 @@ closed. The session carries on and can be joined again. It ends when its program
 `kill` ends named sessions without attaching to them:
 
 ```sh
-session-board kill api
-session-board kill api web
-session-board kill --all
-session-board kill --force api
+agent-board kill api
+agent-board kill api web
+agent-board kill --all
+agent-board kill --force api
 ```
 
 Each session named ends for every terminal and viewer showing it, the one it was launched from
@@ -1196,12 +1205,12 @@ The program is not asked about unsaved work. To end a session politely instead, 
 exit the program. `kill` needs neither the board server nor a terminal.
 
 A session whose session host is silent, speaks another protocol version, cannot be read or does not
-go is not ended, and the error names `session-board kill --force <name>`, which ends it. `--force`
+go is not ended, and the error names `agent-board kill --force <name>`, which ends it. `--force`
 first tries the ordinary way, so a session that answers ends exactly as without it. Only when that
 fails for one of those reasons does it end the session host itself: SIGTERM and SIGCONT, and SIGKILL
 if it still holds the session's name after 5 seconds. The program loses its terminal then and
 normally ends with it, but `kill` does not check that, and the container of a cage session may keep
-running. The only process it ever signals is the `session-board launch` that holds the session's
+running. The only process it ever signals is the `agent-board launch` that holds the session's
 name in this runtime directory; if that name is held by anything else, it signals nothing and says
 what it found.
 
@@ -1222,7 +1231,7 @@ session](#recording-a-session)).
 ### Where it runs
 
 The commands run on the host only; inside a cage they refuse. The control sockets are in
-`$XDG_RUNTIME_DIR/session-board/`, a directory private to the user that no cage can reach, so
+`$XDG_RUNTIME_DIR/agent-board/`, a directory private to the user that no cage can reach, so
 `$XDG_RUNTIME_DIR` must be set. If the launcher is killed outright, a guard process restores the
 terminal, but the session is lost.
 
@@ -1361,7 +1370,7 @@ pointer) in a window wider than 700 px:
   phone".
 - **The handle at the list's edge** changes its width, 248 px at first and from 184 to 360 px, by
   dragging or with the keys of the [divider](#both-views-side-by-side). A double click or Enter
-  resets it. The browser keeps the width, under `session-board.sessions`, like the split.
+  resets it. The browser keeps the width, under `agent-board.sessions`, like the split.
 
 On a phone or tablet, and in a window of 700 px or less, **a bar** stands at the top in both views
 and stays there while the page scrolls:
@@ -1616,7 +1625,7 @@ The End session control is in the control bar of the Control view of a live cont
 first](#when-the-session-asks-something-first)), away from the message box and the key row (on a
 phone or tablet and in a narrow window, in the menu `⋯` of the bar at the top, in either view); the
 session list and the Decisions view have none. It
-does exactly what `session-board kill` does (see [Ending a session](#ending-a-session)): the
+does exactly what `agent-board kill` does (see [Ending a session](#ending-a-session)): the
 polite stage, a grace period of 10 seconds, then the forced stage. For a cage session the container
 is removed, which needs `podman` on the `PATH` of the board service; the service has the user
 manager's `PATH`.
@@ -1637,9 +1646,9 @@ manager's `PATH`.
   states](#the-states)).
 
 A window the board opened for the session closes because its launcher exits. A session that is not
-linked to a tab has no Control view, unless it is a starting session; end it with `session-board
+linked to a tab has no Control view, unless it is a starting session; end it with `agent-board
 kill`. If the board service restarts while a session is being ended, the board server's part of it
-is dropped, and a polite stage already sent still takes effect; `session-board kill` remains
+is dropped, and a polite stage already sent still takes effect; `agent-board kill` remains
 available.
 
 ## Starting a session from the page
@@ -1669,9 +1678,9 @@ Closing discards what was typed, as does reloading the page. It asks for:
 - **First prompt**, optional. A blank one counts as none, and one that starts with `-` is still a
   prompt, never an option.
 
-"Start" runs the checkout's own `session-board launch` (see [Sessions you can leave and
+"Start" runs the checkout's own `agent-board launch` (see [Sessions you can leave and
 rejoin](#sessions-you-can-leave-and-rejoin)) in a terminal window of its own, so a started session is
-an ordinary launched session: it has a name, it is listed by `session-board list`, it links to the
+an ordinary launched session: it has a name, it is listed by `agent-board list`, it links to the
 board when it registers, and notifications find it like any other. As soon as the session is up, the
 page closes the form and shows its terminal (see [When the session asks something
 first](#when-the-session-asks-something-first)), and once the session has registered, its Control
@@ -1688,7 +1697,7 @@ on it: it looks at the monitors afresh when Start is pressed, so a note that was
 minute earlier does not decide anything.
 
 - **A cage outside the work roots** gets `--mount-cwd`, so the directory is mounted into the cage. A
-  directory at or under a work root needs none (see `SESSION_BOARD_CAGE_WORK_ROOTS`). The home
+  directory at or under a work root needs none (see `AGENT_BOARD_CAGE_WORK_ROOTS`). The home
   directory itself is never mounted: agent-cage runs that session in its own scratch directory
   (`~/tmp/cage-home`), and the page says where the session runs.
 - **A host session** starts with Claude's default permission prompts: the form has no mode for it.
@@ -1720,7 +1729,7 @@ its argument, not through the terminal.
   has neither. Its address is `#starting:<name>`, which survives a reload. On a phone or tablet the
   view of a starting session has no Decisions/Control switch, and the bar shows a shorter form of the
   line above the terminal, with the whole line in the session menu.
-- **Ending it.** "End session", then "End `<name>`?", ends it as `session-board kill` does. If it is
+- **Ending it.** "End session", then "End `<name>`?", ends it as `agent-board kill` does. If it is
   still running 20 seconds later, the control says "Could not end this session: it is still
   running".
 - **It ends before it registers**, for instance because you answered No to the folder-trust question,
@@ -1732,8 +1741,8 @@ its argument, not through the terminal.
   you can see and answer the question.
 - **The board server restarts**: it keeps starting sessions in memory only, so it forgets them,
   while the session runs on. A page that was showing it says "the board server no longer knows
-  `<name>`; it may still run: session-board list shows it, session-board attach `<name>` joins it,
-  session-board kill `<name>` ends it". Once the question is answered, in the session's window or
+  `<name>`; it may still run: agent-board list shows it, agent-board attach `<name>` joins it,
+  agent-board kill `<name>` ends it". Once the question is answered, in the session's window or
   at a terminal that attached, the session registers by itself and gets its tab, and a page still
   showing it goes to its Control view.
 
@@ -1744,7 +1753,7 @@ still runs.
 ### Where the window opens
 
 With the `umbriel` integration, the window opens on a new last workspace of one monitor (see
-`SESSION_BOARD_SESSION_OUTPUT`), and the desktop is then returned to how it was. This is what a start
+`AGENT_BOARD_SESSION_OUTPUT`), and the desktop is then returned to how it was. This is what a start
 does while the monitors are on; [While the monitors are powered
 off](#while-the-monitors-are-powered-off) says what it does otherwise.
 
@@ -1822,8 +1831,8 @@ monitors had come on:
   workspace the monitor showed after the wake.
 
 Not seen were a lock screen, several waiting windows, and what a start does with one monitor off and
-one on. In that case the start is an ordinary one: it uses a monitor that is powered, and a
-`SESSION_BOARD_SESSION_OUTPUT` that names the monitor that is off falls back to a powered one (see
+one on. In that case the start is an ordinary one: it uses a monitor that is powered, and an
+`AGENT_BOARD_SESSION_OUTPUT` that names the monitor that is off falls back to a powered one (see
 [Settings of starting a session](#settings-of-starting-a-session)).
 
 ### When a session cannot be started
@@ -1882,8 +1891,8 @@ control socket did not appear within 15 seconds" does not mean that nothing runs
   process id, for instance), the session runs and registers on the board later like any other.
 
 Such a start is not a starting session: the page shows no terminal for it. To clean up after such a
-timeout, run `session-board list`: a session that runs shows there under the name the start used,
-which comes from the directory. End it with `session-board kill <name>`; closing its window does not
+timeout, run `agent-board list`: a session that runs shows there under the name the start used,
+which comes from the directory. End it with `agent-board kill <name>`; closing its window does not
 end it. Close a stray terminal window by hand.
 
 When a start fails after the desktop was touched, the desktop is returned to how it was, in every
@@ -1893,24 +1902,24 @@ at a time; the board keeps answering meanwhile. A failed start is written to the
 
 ### Settings of starting a session
 
-They go into the environment file `~/.config/session-board/session-board.env`; then run `systemctl
---user restart session-board.service`. An empty value counts as unset.
+They go into the environment file `~/.config/agent-board/agent-board.env`; then run `systemctl
+--user restart agent-board.service`. An empty value counts as unset.
 
 | Setting                         | Default                                                              | Meaning                                                                                                                                                                                                                                                                                     |
 | ------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SESSION_BOARD_TERMINAL`        | `alacritty -e`                                                       | The terminal command: the launcher's words are appended to it, each quoted for the shell. Its first word is the terminal's program, which must be on the desktop's `PATH`.                                                                                                                  |
-| `SESSION_BOARD_WINDOW_MANAGER`  | unset: `umbriel` when the desktop has `UMBRIEL_SOCKET`, else `plain` | `umbriel` or `plain`. Any other value stops the board server from starting.                                                                                                                                                                                                                 |
-| `SESSION_BOARD_SESSION_OUTPUT`  | unset: the monitor that has the focus                                | The monitor the window opens on, by its connector name, such as `DP-3`, or by its identity, the `config_name` of `umbriel outputs --json`, either without regard to case. When no connected, enabled monitor matches at the moment of a start, or the one that matches is powered off, a powered monitor is used (the focused one, among the powered ones) and the start warns. |
-| `SESSION_BOARD_CAGE_WORK_ROOTS` | `~/code`, `~/code-private`, `~/triage-issues`, `~/tmp`               | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                                                                                                                        |
+| `AGENT_BOARD_TERMINAL`          | `alacritty -e`                                                       | The terminal command: the launcher's words are appended to it, each quoted for the shell. Its first word is the terminal's program, which must be on the desktop's `PATH`.                                                                                                                  |
+| `AGENT_BOARD_WINDOW_MANAGER`    | unset: `umbriel` when the desktop has `UMBRIEL_SOCKET`, else `plain` | `umbriel` or `plain`. Any other value stops the board server from starting.                                                                                                                                                                                                                 |
+| `AGENT_BOARD_SESSION_OUTPUT`    | unset: the monitor that has the focus                                | The monitor the window opens on, by its connector name, such as `DP-3`, or by its identity, the `config_name` of `umbriel outputs --json`, either without regard to case. When no connected, enabled monitor matches at the moment of a start, or the one that matches is powered off, a powered monitor is used (the focused one, among the powered ones) and the start warns. |
+| `AGENT_BOARD_CAGE_WORK_ROOTS`   | `~/code`, `~/code-private`, `~/triage-issues`, `~/tmp`               | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                                                                                                                        |
 
 The work roots also matter for [images](#images): with a state directory outside `~/.claude`, a cage
 session can take them only when that directory is under a work root.
 
-To choose the monitor, add `SESSION_BOARD_SESSION_OUTPUT=DP-3`, with the monitor's connector name
+To choose the monitor, add `AGENT_BOARD_SESSION_OUTPUT=DP-3`, with the monitor's connector name
 from `umbriel outputs`, to the environment file and restart the service. The monitor's identity
 works too, and survives a replug that gives the monitor another connector name: it is the
 `config_name` that `umbriel outputs --json` reports for it (make, model and serial), such as
-`SESSION_BOARD_SESSION_OUTPUT=LG Electronics LG ULTRAGEAR 000000000000`, written without quotes.
+`AGENT_BOARD_SESSION_OUTPUT=LG Electronics LG ULTRAGEAR 000000000000`, written without quotes.
 Either is matched without regard to case, and an identity wins over another monitor's connector
 name. The setting is checked at every start, so a monitor that is unplugged does not stop starts:
 the focused monitor is used, and the start's reply warns that the session output is not connected
@@ -1930,15 +1939,15 @@ Every start is also recorded in the event log (see [Security](#security)).
 
 ## Cleaning up
 
-`session-board cleanup` removes what the board keeps for sessions that are gone. It lists what it
+`agent-board cleanup` removes what the board keeps for sessions that are gone. It lists what it
 would remove, with sizes and a total, and asks before it removes exactly that. Each session is listed
 with its last change, size and id, and with "archived" when it is archived on the board. Run
 it on the host; it refuses inside a cage, which cannot tell which of the host's sessions are running.
 
 ```sh
-session-board cleanup --dry-run          # list only, remove nothing
-session-board cleanup                    # list, ask, remove
-session-board cleanup --older-than 36h   # a lower age than the default of 7 days
+agent-board cleanup --dry-run          # list only, remove nothing
+agent-board cleanup                    # list, ask, remove
+agent-board cleanup --older-than 36h   # a lower age than the default of 7 days
 ```
 
 `--yes` removes without asking. Without a terminal it is the only way to remove anything.
@@ -1978,8 +1987,8 @@ it needed `--yes`, or when it could not do its work at all (a cage, a server tha
 
 ### What the board writes
 
-`<state>` is the state directory (`~/.claude/session-board`), `<runtime>` is
-`$XDG_RUNTIME_DIR/session-board`.
+`<state>` is the state directory (`~/.claude/agent-board`), `<runtime>` is
+`$XDG_RUNTIME_DIR/agent-board`.
 
 | What                  | Where                                                                               | What bounds it                                                                           | Removed by `cleanup`                                 |
 | --------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------- |
@@ -1994,14 +2003,14 @@ it needed `--yes`, or when it could not do its work at all (a cage, a server tha
 | Event log             | `<state>/events.jsonl`, `events.jsonl.1`                                            | Rotated at 4 MiB, with one previous file.                                                | No.                                                  |
 | Recent directories    | `<state>/recent-directories.json`                                                   | The ten most recent.                                                                     | No.                                                  |
 | Server lock           | `<state>/server.lock`                                                               | One empty file.                                                                          | No.                                                  |
-| Settings and the unit | `~/.config/session-board/`, `~/.config/systemd/user/`                               | One file each.                                                                           | No.                                                  |
+| Settings and the unit | `~/.config/agent-board/`, `~/.config/systemd/user/`                                 | One file each.                                                                           | No.                                                  |
 | Recordings            | the directory given to `launch --record`                                            | Nothing.                                                                                 | No.                                                  |
 
 `cleanup` also never removes what is not the board's own: Claude Code's files (its settings and
 transcripts, for example) and the files of other tools.
 
 **Running it regularly.** A `systemd` user timer, or a cron job, can call
-`~/code-private/claude-code-board/bin/session-board cleanup --yes`; the board installs nothing of the
+`~/code-private/agent-board/bin/agent-board cleanup --yes`; the board installs nothing of the
 kind, and without a terminal `--yes` is needed. cron sets no `XDG_RUNTIME_DIR`, so a run from it while
 the server is stopped keeps every board that has a link.
 
@@ -2014,14 +2023,14 @@ Build the new version before moving the default checkout to it, so the binary is
 when the checkout changes. On the host:
 
 ```sh
-cd ~/code-private/claude-code-board
+cd ~/code-private/agent-board
 jj git fetch
-jj workspace add --name board-build -r main@origin ~/code-private/claude-code-board-build
-~/code-private/claude-code-board-build/scripts/build --into ~/code-private/claude-code-board
+jj workspace add --name board-build -r main@origin ~/code-private/agent-board-build
+~/code-private/agent-board-build/scripts/build --into ~/code-private/agent-board
 jj new main@origin
-~/code-private/claude-code-board/.bin/session-board install
+~/code-private/agent-board/.bin/agent-board install
 jj workspace forget board-build
-rm -rf ~/code-private/claude-code-board-build
+rm -rf ~/code-private/agent-board-build
 ```
 
 When the build or `install` asks you to end the sessions (see [Building](#building) and
@@ -2036,12 +2045,15 @@ Before an update that changes what the board stores or how sessions are started,
 copy of the state directory:
 
 ```sh
-cp -a ~/.claude/session-board ~/session-board-copy
+cp -a ~/.claude/agent-board ~/agent-board-copy
 ```
 
-To go back to an earlier version:
+A version from before the name `agent-board` needs steps of its own, which use the copies in
+`~/.claude/agent-board-before-<date and time>`; `install` alone does not bring the old names back.
 
-1. End every controllable session (`session-board kill <name>`, or `session-board kill --force
+To go back to an earlier version that already has the name `agent-board`:
+
+1. End every controllable session (`agent-board kill <name>`, or `agent-board kill --force
    <name>` for one that does not answer).
 2. Put the checkout back to the earlier commit. This comes first, because an older build script looks
    for a file that the newer checkout does not have.
@@ -2049,10 +2061,10 @@ To go back to an earlier version:
    version uses.
 
 ```sh
-cd ~/code-private/claude-code-board
+cd ~/code-private/agent-board
 jj new <earlier commit>
 scripts/build
-.bin/session-board install
+.bin/agent-board install
 ```
 
 The earlier binary reads boards that the newer one saved.
@@ -2100,7 +2112,7 @@ node tests/page/third-view/check.mjs
 node scripts/page-pictures.mjs --out <directory>
 ```
 
-Neither is part of `node --test`. Both run a built board, `target/debug/session-board` unless
+Neither is part of `node --test`. Both run a built board, `target/debug/agent-board` unless
 `--binary <path>` names another, on a throwaway board of made-up sessions. The first checks, in
 Chrome, that a custom view the board does not ship, written from `docs/custom-views.md`, gets the
 frame of a view on a desk, a narrow window and a phone; with `--out <directory>` it also takes a
@@ -2200,7 +2212,7 @@ holds only the session's name, the hook event's name and time and, where they ap
 - when the main session's turn ends with no background task running, the end of its last message (at
   most 5 lines and 400 characters);
 - the address of a pull request (its URL, repository and number) that a `gh pr create` call, or a
-  call of a command in `SESSION_BOARD_PR_COMMANDS`, opened or found open;
+  call of a command in `AGENT_BOARD_PR_COMMANDS`, opened or found open;
 - of a submitted prompt, only the delivery marks in it.
 
 The rest of a prompt, the command or any other input of a call beyond what is listed here, the rest
@@ -2211,7 +2223,7 @@ description and the subject are kept in the server's memory only, and so are the
 dialogs. None of those texts is stored in a board file or written to a log. The board file stores the
 derived state (the state, its reason, when it began and when the turn started) and, from the address
 of a pull request, its `pr` item. The event log records each event taken as a `session_event` with
-the `session`, the `hook_event` and, when there is one, the `tool`. The line of `session-board
+the `session`, the `hook_event` and, when there is one, the `tool`. The line of `agent-board
 finished`, posted to `POST /api/sessions/<sid>/finished`, is stored in the board file too, and anyone
 who can reach the board can post one. These entries are frequent, so
 the log moves to `events.jsonl.1` sooner and reaches less far back. An event is accepted
@@ -2222,7 +2234,7 @@ Who can reach it:
 
 - Every process on this machine, including every agent in a cage, because cages share the host's
   network and reach loopback.
-- Once you set `SESSION_BOARD_LISTEN_ADDRESSES`, everyone on the networks those addresses belong to.
+- Once you set `AGENT_BOARD_LISTEN_ADDRESSES`, everyone on the networks those addresses belong to.
   Plain HTTP also means that others on the same network can read the traffic.
 
 By default the board listens on `127.0.0.1` only; listening on a LAN is off until you configure it.
@@ -2232,11 +2244,11 @@ Can the internet reach it? Not by default. The board listens only on loopback an
 configure. It never asks the router for a port mapping (UPnP, NAT-PMP or any other), and it makes no
 outbound connection to announce itself. A board on a private address behind a router is reachable
 from the internet only if the router forwards its port to it, which the board neither does nor can
-see, or if `SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES` is set and the machine has a public address. Public
+see, or if `AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES` is set and the machine has a public address. Public
 addresses are refused otherwise; see [Address classes and the public-address
 refusal](#address-classes-and-the-public-address-refusal). A board that was listening on a public
 address, or was reached on one through `0.0.0.0` or `::`, is no longer served there until you set
-`SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES=1`.
+`AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES=1`.
 
 The refusal does not make a wildcard safe on a cafe, hotel or office network, where your address is
 private too. List specific addresses there.

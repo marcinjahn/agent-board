@@ -2,8 +2,12 @@
 
 This file is for agents changing the board's code.
 
-A session started with `session-board launch` is told how to use the board by the start note; a
+A session started with `agent-board launch` is told how to use the board by the start note; a
 plain `claude` gets nothing. No test runs real `claude`.
+
+The board was called `session-board` before. Which old variable, directory, file or unit stands for
+a new one is decided in `board_core::forwarding` alone: no other code may look for an old directory
+by itself, and `install`'s carry over takes the old name from there.
 
 ## The start note
 
@@ -34,7 +38,7 @@ a sentence that names the reason and what to change.
 
 `event`, and the lifeline every launched session's own writes start, act only for the launcher's own
 program. The session host's trampoline gives that program its process id as
-`CLAUDE_SESSION_BOARD_PROGRAM_PID` (`board_session_host::pty`), and `liveness::own_session_pid`
+`CLAUDE_AGENT_BOARD_PROGRAM_PID` (`board_session_host::pty`), and `liveness::own_session_pid`
 compares it with the session's process id on the host, which leaves out nested runs. The `CLAUDE_`
 prefix is what lets agent-cage pass it into a cage, so do not rename it to another prefix.
 
@@ -49,7 +53,7 @@ prefix is what lets agent-cage pass it into a cage, so do not rename it to anoth
 - `board-cli`: `hook_set.rs` (the entries, all added in `HookSet::new`; its `PostToolBatch` entry is
   there because no other event reports a plan refused with feedback or a subagent's denied prompt),
   `claude_settings.rs` (merging with the user's `--settings`), `env_file.rs` (the board's
-  environment file), `pr_commands.rs` (the setting `SESSION_BOARD_PR_COMMANDS`),
+  environment file), `pr_commands.rs` (the setting `AGENT_BOARD_PR_COMMANDS`),
   `commands/session_host/program.rs` (what `launch` gives the program), `hook_event.rs` (reducing a
   hook's input; a refusal in a batch is known by the start of Claude Code's own text, and one worded
   otherwise ends its item as `Closed`), `pull_request_call.rs` (the pull request taken from a `Bash`
@@ -61,7 +65,7 @@ prefix is what lets agent-cage pass it into a cage, so do not rename it to anoth
   whether the session takes `Deliver` messages.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
   activity in memory, `handlers/board.rs` puts `mirroredItems` and `excerpt` into the payload (not
-  into the session route, so not into `session-board show`), `github.rs` runs `gh`, and
+  into the session route, so not into `agent-board show`), `github.rs` runs `gh`, and
   `pull_request_refresh.rs` is the background task that keeps `prState` and `checks` of open `pr`
   items current.
 - `board-server`, typed delivery: `typed_delivery.rs` types what is due into the sessions, one run per
@@ -69,7 +73,7 @@ prefix is what lets agent-cage pass it into a cage, so do not rename it to anoth
   that hold the prompt write to a session, so everything new that types a message takes a turn there
   before it connects.
 
-`finishedAt` and `finishedNote` on a session are what `session-board finished` says, kept until an
+`finishedAt` and `finishedNote` on a session are what `agent-board finished` says, kept until an
 event moves the start of the main turn (`derived_state::begins_turn`); a session write cannot set
 them. `finished` means that the session's own part is done: items for the user can still be open.
 
@@ -119,7 +123,7 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
 
 ## Initiatives
 
-A session names an initiative directory (`session-board initiative`), and the server shows its
+A session names an initiative directory (`agent-board initiative`), and the server shows its
 planning files. Such files are read only through `board_core::initiative`, which holds the bounds,
 the reduction to the named fields and the counting. `initiative_readings.rs` in `board-server` keeps
 the readings in memory and reads on blocking threads, never under the board-write lock;
@@ -165,14 +169,14 @@ written on the row in place (`writeFold()`), so that the row's elements stay.
 ## The live board
 
 The repository's default checkout is the board running on the user's machine:
-`session-board.service` serves it on port 7433, and its state is in
-`~/.claude/session-board`. Never work in that checkout. Never run `install`, `scripts/build --into`
+`agent-board.service` serves it on port 7433, and its state is in
+`~/.claude/agent-board`. Never work in that checkout. Never run `install`, `scripts/build --into`
 that checkout, or the README's "Updating" steps; only the user does. Never use port 7433, the real
 state directory or the real unit.
-Never use the real `$XDG_RUNTIME_DIR/session-board` directory either: the control sockets of the
+Never use the real `$XDG_RUNTIME_DIR/agent-board` directory either: the control sockets of the
 user's own sessions live there.
 
-To run a server yourself, give it its own `SESSION_BOARD_STATE` and `SESSION_BOARD_PORT`, and stop
+To run a server yourself, give it its own `AGENT_BOARD_STATE` and `AGENT_BOARD_PORT`, and stop
 only the processes you started.
 
 ## Changes under running sessions
@@ -236,6 +240,9 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
 - `crates/board-server/src/assets.rs` embeds each asset by name (`#[include = ...]`); a new asset
   needs its own line there, a view module in `views/` none (see `docs/custom-views.md`). Debug builds read the files from disk,
   release builds embed them.
+- `storage-carry-over.js` (global `StorageCarryOver`) copies what the browser stored under the keys
+  of the page's earlier name to the present keys. The page loads it before its own script, and the
+  server sends it at `/storage-carry-over.js` with `no-store` through `fixed_page`.
 - `terminal-queue.js` is the page's ordered queue of the terminal WebSocket's frames. The page loads
   it before its own script, and the server sends it with `no-store` through `fixed_page`. It is a
   top-level file because `vendor/` holds only unmodified third-party files. Anything that reacts to
@@ -278,7 +285,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   `placeControlBar()` move the start button and the Control bar (there the session menu) into place,
   so each exists once. In the Control view alone `#app` stays, because it holds the header.
   In `desk` the user can close the Control view for every session (`closeControlView()`,
-  `readTerminalClosed()`, `closed` or no key at all under `session-board.terminal`). `data-rail` is
+  `readTerminalClosed()`, `closed` or no key at all under `agent-board.terminal`). `data-rail` is
   then on `.wrap`, `#terminal-rail` stands in the place of `#control`, `data-view` is `decisions`, and
   `#app` puts its two columns side by side by a container query. Closing goes through
   `showControl(null)`, like leaving the view, and `S.messageLeft` keeps the text and the pending
@@ -289,9 +296,9 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   terminal half 80 columns, and a limit never rewrites the stored split. It holds the divider's keys
   too (`dividerKey()`: Left and Right move it by 16 px, with Shift by 80 px, Home and End go to the
   limits, Enter resets; a double click resets as well). The page keeps the split in `localStorage`
-  under `session-board.split`. The sessions list has a handle of its own, with the same keys
+  under `agent-board.split`. The sessions list has a handle of its own, with the same keys
   (`sessionsRoom()`, `sessionsWidth()`, `sessionsKey()`), in `desk` and `narrow`; its width is kept in
-  whole px under `session-board.sessions`. `SESSIONS_HANDLE` and `DIVIDER` in `board.js` hold what
+  whole px under `agent-board.sessions`. `SESSIONS_HANDLE` and `DIVIDER` in `board.js` hold what
   differs between the two, and the pointer, key and adjustment code serves both. `--main-width`, `--sessions-width` and `--handle` in
   `styles/tokens.css` are the default widths of the columns, and the threshold (`sideBySideWidth()`)
   depends neither on them nor on the split, apart from the handles; the terminal frame's side margins
@@ -365,7 +372,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   the `notices` of a board with the keys the shared record knows them by (`notices()`), what one poll
   leads to (`poll()`), what is left to raise after the settle time (`settle()`), and the title, body,
   tag and view of one (`shown()`). It touches no storage, timer or clock: the record and the times
-  come in and a new record goes out. The page keeps the record (`session-board.notified`) and the two
+  come in and a new record goes out. The page keeps the record (`agent-board.notified`) and the two
   switches (`NOTIFY_SWITCHES`), and forgets the record only when both are off. The page loads it
   before its own script, and the server sends it at `/notification-rules.js` with `no-store` through
   `fixed_page`, like `session-follow.js`.
@@ -544,8 +551,8 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
 - Tests keep images in a temporary state directory, never under the real `~/.claude`, and never
   read or write the clipboard.
 - `cleanup` and the server's start delete. Every test that starts the binary sets
-  `SESSION_BOARD_STATE`, `SESSION_BOARD_PORT`, `SESSION_BOARD_RUNTIME_DIR` and
-  `SESSION_BOARD_PROJECTS_DIR` below a temporary root, and `HOME` to a temporary directory, and checks
+  `AGENT_BOARD_STATE`, `AGENT_BOARD_PORT`, `AGENT_BOARD_RUNTIME_DIR` and
+  `AGENT_BOARD_PROJECTS_DIR` below a temporary root, and `HOME` to a temporary directory, and checks
   its directories with the assertions of `crates/board-cli/tests/common/temporary.rs`: a cleared
   environment alone would leave the binary free to delete the user's data.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
@@ -554,7 +561,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   runs. New page logic that can live outside `board.js` gets its test there.
 - Session-host tests run the real binary with stand-in programs on a real pseudo-terminal, through
   the support in `crates/board-cli/tests/pty/`. They give the control sockets a temporary runtime
-  directory through `SESSION_BOARD_RUNTIME_DIR` (keep it short: a socket path is limited to 107
+  directory through `AGENT_BOARD_RUNTIME_DIR` (keep it short: a socket path is limited to 107
   bytes), never the real `$XDG_RUNTIME_DIR`. Never run real `claude`, `claude-cage` or `podman`
   through the session host: a test's `PATH` holds refusing stand-ins of those three names and of
   `gh` (they only record that they ran and exit 99), followed by the system directories, where a
@@ -579,7 +586,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   or the commands would not see it. The stand-in programs and the sandbox are in
   `crates/board-cli/tests/pty/mod.rs`.
 - A board server started by a test finds session hosts only in the runtime directory the test gives
-  it (`SESSION_BOARD_RUNTIME_DIR`); the test support clears the environment, so it never sees the
+  it (`AGENT_BOARD_RUNTIME_DIR`); the test support clears the environment, so it never sees the
   real `$XDG_RUNTIME_DIR`. The linking tests are in `crates/board-cli/tests/linking.rs`; they also
   cover releasing the session id that loses a link, each holding a real lifeline: the `lifeline`
   subcommand following a `sleep` the test started.
@@ -590,7 +597,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   not the test run's. Before every push run the full suite detached and without `CLAUDE_PID`:
   `setsid -f env -u CLAUDE_PID sh -c 'cargo nextest run --locked --workspace > <log> 2>&1; echo "exit $?" >> <log>'`
 - Tests never read the real `~/.claude`, including `~/.claude/projects`. The projects directory
-  (`SESSION_BOARD_PROJECTS_DIR`) in a test is a temporary one: `Harness` and the `Config` literals set
+  (`AGENT_BOARD_PROJECTS_DIR`) in a test is a temporary one: `Harness` and the `Config` literals set
   it, and `Board` runs with a temporary `HOME`. Transcripts are fabricated, never copied from a real
   session.
 - A test that kills a session host to exercise the terminal guard kills it by its own pid only, never
