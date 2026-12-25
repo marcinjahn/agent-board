@@ -2219,9 +2219,6 @@
       width: 44px;
       height: 44px;
     }
-    .control-actions {
-      margin-inline-start: auto;
-    }
     button.fold {
       min-height: 44px;
       padding-block: 10px;

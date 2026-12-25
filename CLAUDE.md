@@ -430,7 +430,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
 - The lists are never emptied and filled while they stay on screen: `wantedParts()` says which
   sections and rows there are to be, and `updateLists()` alone, by key (`updateChildren()`), puts
   them on the page and takes them off. They stand in two containers of `#app`, `main-views` (the
-  header and the custom views) and `main-items` (the items, the key hints and "Archive session"),
+  header and the custom views) and `main-items` (the items and "Archive session"),
   which stay the same whether they stand under or beside one another. A row whose key and mark stay
   keeps its element; its number, copy labels and time labels, its section's count and whether that is open are written in place.
   `updateApp()` replaces the lists as a whole only when they come on screen, leave it or belong to

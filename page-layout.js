@@ -564,10 +564,11 @@
 
   /* Where the terminal stands, as the measures of TerminalSize.room() that depend on the layout:
      {viewportTop, viewportHeight, frameTop, below}. `input` holds, in CSS pixels, `visibleHeight`,
-     the visible viewport's height; `scrollY`, how far what holds the Control view is scrolled; the boxes of the Control view (`view`) and of the
-     terminal's frame (`frame`) as getBoundingClientRect() gives them; `inputsHeight`, the height of
-     the message box and the key row together; `contentBottom`, the bottom of what the Control view
-     holds, and `bottomGap`, the gap kept under that.
+     the visible viewport's height; `scrollY`, how far what holds the Control view is scrolled; the
+     boxes of the Control view (`view`) and of the terminal's frame (`frame`) as
+     getBoundingClientRect() gives them; `inputsHeight`, the height of the message box and the key
+     row together; `contentBottom`, the bottom of what the Control view holds, and `bottomGap`, the
+     gap kept under that.
      The compact view fills the visible viewport, so its own box says where that is. The offset the
      browser reports for the viewport does not: with the keyboard open, Safari on iOS moves the
      visible viewport down the page and counts every box from there, so the offset would be counted

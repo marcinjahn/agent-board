@@ -164,16 +164,8 @@ async fn health_answers_its_exact_bytes() {
 }
 
 #[tokio::test]
-async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository() {
+async fn the_stylesheets_are_served_uncached_from_the_repository() {
     let board = Harness::new();
-    let page = board.get("/").await;
-    assert_eq!(page.status, StatusCode::OK);
-    assert_eq!(
-        page.headers[header::CONTENT_TYPE],
-        "text/html; charset=utf-8"
-    );
-    assert_eq!(page.body, repository_file("board.html"));
-
     for file in [
         "styles/tokens.css",
         "styles/base.css",
@@ -190,118 +182,44 @@ async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository(
         assert_eq!(style.headers[header::CACHE_CONTROL], "no-store", "{file}");
         assert_eq!(style.body, repository_file(file), "{file}");
     }
+}
 
-    let page_script = board.get("/board.js").await;
-    assert_eq!(page_script.status, StatusCode::OK);
+#[tokio::test]
+async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository() {
+    let board = Harness::new();
+    let page = board.get("/").await;
+    assert_eq!(page.status, StatusCode::OK);
     assert_eq!(
-        page_script.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
+        page.headers[header::CONTENT_TYPE],
+        "text/html; charset=utf-8"
     );
-    assert_eq!(page_script.body, repository_file("board.js"));
+    assert_eq!(page.body, repository_file("board.html"));
 
-    let queue = board.get("/terminal-queue.js").await;
-    assert_eq!(queue.status, StatusCode::OK);
-    assert_eq!(
-        queue.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(queue.body, repository_file("terminal-queue.js"));
-
-    let size = board.get("/terminal-size.js").await;
-    assert_eq!(size.status, StatusCode::OK);
-    assert_eq!(
-        size.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(size.body, repository_file("terminal-size.js"));
-
-    let layout = board.get("/page-layout.js").await;
-    assert_eq!(layout.status, StatusCode::OK);
-    assert_eq!(
-        layout.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(layout.body, repository_file("page-layout.js"));
-
-    let follow = board.get("/session-follow.js").await;
-    assert_eq!(follow.status, StatusCode::OK);
-    assert_eq!(
-        follow.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(follow.body, repository_file("session-follow.js"));
-
-    let starting = board.get("/session-starting.js").await;
-    assert_eq!(starting.status, StatusCode::OK);
-    assert_eq!(
-        starting.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(starting.body, repository_file("session-starting.js"));
-
-    let rules = board.get("/item-rules.js").await;
-    assert_eq!(rules.status, StatusCode::OK);
-    assert_eq!(
-        rules.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(rules.body, repository_file("item-rules.js"));
-
-    let state = board.get("/session-state.js").await;
-    assert_eq!(state.status, StatusCode::OK);
-    assert_eq!(
-        state.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(state.body, repository_file("session-state.js"));
-
-    let mirrored = board.get("/mirrored-items.js").await;
-    assert_eq!(mirrored.status, StatusCode::OK);
-    assert_eq!(
-        mirrored.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(mirrored.body, repository_file("mirrored-items.js"));
-
-    let notification = board.get("/notification-rules.js").await;
-    assert_eq!(notification.status, StatusCode::OK);
-    assert_eq!(
-        notification.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(notification.body, repository_file("notification-rules.js"));
-
-    let update = board.get("/list-update.js").await;
-    assert_eq!(update.status, StatusCode::OK);
-    assert_eq!(
-        update.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(update.body, repository_file("list-update.js"));
-
-    let attach = board.get("/image-attach.js").await;
-    assert_eq!(attach.status, StatusCode::OK);
-    assert_eq!(
-        attach.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(attach.body, repository_file("image-attach.js"));
-
-    let section = board.get("/initiative-section.js").await;
-    assert_eq!(section.status, StatusCode::OK);
-    assert_eq!(
-        section.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(section.body, repository_file("initiative-section.js"));
-
-    let script = board.get("/deploy-hub.user.js").await;
-    assert_eq!(script.status, StatusCode::OK);
-    assert_eq!(
-        script.headers[header::CONTENT_TYPE],
-        "text/javascript; charset=utf-8"
-    );
-    assert_eq!(script.body, repository_file("deploy-hub.user.js"));
+    for file in [
+        "board.js",
+        "terminal-queue.js",
+        "terminal-size.js",
+        "page-layout.js",
+        "session-follow.js",
+        "session-starting.js",
+        "item-rules.js",
+        "session-state.js",
+        "mirrored-items.js",
+        "notification-rules.js",
+        "list-update.js",
+        "image-attach.js",
+        "initiative-section.js",
+        "deploy-hub.user.js",
+    ] {
+        let script = board.get(&format!("/{file}")).await;
+        assert_eq!(script.status, StatusCode::OK, "{file}");
+        assert_eq!(
+            script.headers[header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8",
+            "{file}"
+        );
+        assert_eq!(script.body, repository_file(file), "{file}");
+    }
 }
 
 const VENDORED_FILES: [(&str, &str, &str); 3] = [
