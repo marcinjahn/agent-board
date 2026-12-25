@@ -85,6 +85,31 @@ impl Notice {
         }
     }
 
+    /// The notice with only the entries whose key `picks`, `None` when that is none. It keeps the
+    /// keys that are no entry's.
+    #[must_use]
+    pub fn with_entries(&self, picks: impl Fn(&str) -> bool) -> Option<Self> {
+        let (entries, others): (Vec<Entry>, Vec<Entry>) = self
+            .entries
+            .iter()
+            .cloned()
+            .partition(|entry| picks(&entry.key));
+        if entries.is_empty() {
+            return None;
+        }
+        let left_out = |key: &String| others.iter().any(|entry| entry.key == *key);
+        Some(Self {
+            keys: self
+                .keys
+                .iter()
+                .filter(|key| !left_out(key))
+                .cloned()
+                .collect(),
+            entries,
+            ..self.clone()
+        })
+    }
+
     /// What the notification of this notice shows.
     #[must_use]
     pub fn shown(&self) -> Shown {

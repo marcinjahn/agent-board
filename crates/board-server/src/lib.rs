@@ -54,6 +54,7 @@ pub use crate::github::{
 pub use crate::name_check::{NameCheckSettings, NameCheckSources};
 pub use crate::pull_request_refresh::PullRequestRefreshSettings;
 pub use crate::start::StartTimings;
+use crate::push::engine::PushParts;
 use crate::state::AppState;
 
 /// What an [`App`] may be given besides its configuration.
@@ -62,6 +63,7 @@ struct Options {
     name_check: NameCheckSettings,
     launcher: Option<PathBuf>,
     start_timings: StartTimings,
+    push: PushParts,
 }
 
 /// The board server minus its socket: the service that answers every request, and the handle
@@ -123,7 +125,8 @@ impl App {
         let shutdown = CancellationToken::new();
         let state = Arc::new(
             AppState::new(config, shutdown.clone(), options.name_check)
-                .starting_with(options.launcher, options.start_timings),
+                .starting_with(options.launcher, options.start_timings)
+                .pushing_with(options.push),
         );
         let router = Router::new()
             .fallback(pipeline::handle)
@@ -191,10 +194,10 @@ impl App {
     /// Starts what the server does on its own, apart from answering requests: keeping the titles
     /// that Claude Code gives the sessions, keeping the state and checks of open pull requests
     /// and of what the plans of initiatives name, keeping the images directory within its limits,
-    /// typing the input that is due into its sessions, and checking that the local name is answered
-    /// with the board's addresses, when the machine has a local name. They run on the current Tokio
-    /// runtime until the shutdown handle is cancelled, and the handle returned finishes once all of
-    /// them have.
+    /// typing the input that is due into its sessions, sending the push notifications that are due,
+    /// when they are on, and checking that the local name is answered with the board's addresses,
+    /// when the machine has a local name. They run on the current Tokio runtime until the shutdown
+    /// handle is cancelled, and the handle returned finishes once all of them have.
     #[must_use]
     pub fn spawn_background(&self) -> Option<JoinHandle<()>> {
         let mut tasks = JoinSet::new();
@@ -222,6 +225,9 @@ impl App {
                 Arc::clone(&self.state),
                 self.shutdown.clone(),
             ));
+        }
+        if let Ok(push) = &self.state.push {
+            tasks.spawn(Arc::clone(push).run(Arc::clone(&self.state), self.shutdown.clone()));
         }
         Some(tokio::spawn(async move {
             let mut panicked = None;

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use board_core::board::Fields;
+use board_core::board::{Board, Fields};
 use board_core::config::BOARD_NAME;
 use board_core::derived_state::ShownActivity;
 use board_session_host::socket_dir::SocketDirectory;
@@ -43,18 +43,12 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
     let mut unreadable = Vec::new();
     for (sid, board) in locked.all_boards()? {
         let reason = match board {
-            Ok(board) => match locked.view(&sid, &board) {
-                Ok(mut view) => {
-                    let shown = locked.activities().shown(&sid, locked.at());
-                    show_dialogs_and_excerpt(&mut view, shown)?;
-                    locked.forget_unreadable(&sid);
-                    sessions.push(Value::Object(view));
+            Ok(board) => match session(locked, &sid, &board) {
+                Ok(session) => {
+                    sessions.push(session);
                     continue;
                 }
-                Err(error) => {
-                    locked.report_unshowable(&sid, &error);
-                    error.to_string()
-                }
+                Err(error) => error.to_string(),
             },
             Err(unreadable) => unreadable.reason,
         };
@@ -77,6 +71,21 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
         "images": images::accepted(),
         "command": command,
     }))
+}
+
+/// The session as the payload has it. Why one cannot be shown is logged, once until the reason
+/// changes.
+pub(crate) fn session(locked: &mut Locked<'_>, sid: &str, board: &Board) -> Result<Value, Error> {
+    let shown = locked.view(sid, board).and_then(|mut view| {
+        let activity = locked.activities().shown(sid, locked.at());
+        show_dialogs_and_excerpt(&mut view, activity)?;
+        Ok(Value::Object(view))
+    });
+    match &shown {
+        Ok(_) => locked.forget_unreadable(sid),
+        Err(error) => locked.report_unshowable(sid, error),
+    }
+    shown
 }
 
 /// Gives a session of the payload its mirrored items and excerpt, each only when there is one.

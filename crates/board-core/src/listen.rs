@@ -282,11 +282,18 @@ impl ListenAddresses {
     pub fn accepts_origin(&self, origin: &[u8], port: u16) -> bool {
         if let Some(authority) = authority_of(origin, b"http://") {
             self.accepts_http_authority(authority, port)
-        } else if let Some(authority) = authority_of(origin, b"https://") {
-            self.accepts_https_authority(authority, port)
         } else {
-            false
+            self.accepts_https_origin(origin, port)
         }
+    }
+
+    /// Whether `origin` is that of a proxy in front of this server on `port`: an `https` origin at
+    /// a configured host name, as [`accepts_origin`](Self::accepts_origin) takes it. Loopback, an
+    /// address and the local name never are.
+    #[must_use]
+    pub fn accepts_https_origin(&self, origin: &[u8], port: u16) -> bool {
+        authority_of(origin, b"https://")
+            .is_some_and(|authority| self.accepts_https_authority(authority, port))
     }
 
     fn accepts_http_authority(&self, authority: &str, port: u16) -> bool {
@@ -754,6 +761,27 @@ mod tests {
             b"https://Board.Lan",
         ] {
             assert!(listen.accepts_origin(origin, 7433), "{origin:?}");
+        }
+    }
+
+    #[test]
+    fn only_an_https_origin_of_a_configured_name_is_that_of_a_proxy() {
+        let listen = listening(&["192.168.1.5"], &["board.lan", "localhost"]);
+        for origin in ["https://board.lan", "https://BOARD.lan:7433"] {
+            assert!(listen.accepts_https_origin(origin.as_bytes(), 7433), "{origin}");
+        }
+        for origin in [
+            "http://board.lan:7433",
+            "https://pc.lan",
+            "https://localhost",
+            "https://127.0.0.1",
+            "https://192.168.1.5",
+            "https://[::1]",
+            "https://board.lan/",
+            "board.lan",
+            "",
+        ] {
+            assert!(!listen.accepts_https_origin(origin.as_bytes(), 7433), "{origin}");
         }
     }
 

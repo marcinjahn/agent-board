@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use board_core::board::{Board, Fields, MalformedItem, displayed_title};
-use board_core::config::Config;
+use board_core::config::{Config, PushOff};
 use board_core::deploy::Deploys;
 use board_core::events::{EventLog, PendingEvents};
 use board_core::store::{ListedBoard, LoadError, Store, StoreError, UnreadableBoard};
@@ -33,6 +33,7 @@ use crate::name_check::schedule::NameCheck;
 use crate::plan_answers::PlanAnswers;
 use crate::plan_facts::PlanFacts;
 use crate::prompt_turns::PromptTurns;
+use crate::push::engine::{PushEngine, PushParts, PushUnavailable};
 use crate::refused_names::RefusedNames;
 use crate::routes::Id;
 use crate::start::StartTimings;
@@ -68,6 +69,8 @@ pub(crate) struct AppState {
     pub refused_names: RefusedNames,
     /// Shared, as its work blocks and so runs on other threads; it has a lock of its own.
     pub images: Arc<ImagesDirectory>,
+    /// The push notifications, or why there are none.
+    pub push: Result<Arc<PushEngine>, PushUnavailable>,
     events: EventLog,
     boards: Mutex<Boards>,
     endings: Endings,
@@ -110,6 +113,7 @@ impl AppState {
             automatic_pr_listed: Notify::new(),
             refused_names: RefusedNames::default(),
             images: Arc::new(ImagesDirectory::new(&config.state_dir)),
+            push: Err(PushUnavailable::Off(PushOff::NotOn)),
             shutdown,
             config,
         }
@@ -120,6 +124,13 @@ impl AppState {
     pub fn starting_with(mut self, launcher: Option<PathBuf>, timings: StartTimings) -> Self {
         self.launcher = launcher;
         self.start_timings = timings;
+        self
+    }
+
+    /// Opens the push notifications with `parts`, if the configuration has them on.
+    #[must_use]
+    pub fn pushing_with(mut self, parts: PushParts) -> Self {
+        self.push = PushEngine::open(&self.config, parts);
         self
     }
 

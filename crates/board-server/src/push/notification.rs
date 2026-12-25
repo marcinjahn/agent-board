@@ -1,0 +1,304 @@
+//! What a push says: the JSON a browser shows by itself, as a declarative push message, and which
+//! the page's service worker reads as well.
+
+use std::borrow::Cow;
+use std::fmt::Write as _;
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use board_core::config::BOARD_NAME;
+use board_core::notices::{Kind, Notice};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use super::message::{MAX_BODY_BYTES, Topic, Urgency};
+
+/// The value by which a browser knows a declarative push message.
+const DECLARATIVE: u16 = 8030;
+const TOPIC_CHARS: usize = 32;
+/// The tag of many items at once grows with their ids, and it is in the message twice.
+const MAX_TAG_BYTES: usize = 400;
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const NEEDS_YOU_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+const TURN_LIFETIME: Duration = Duration::from_secs(4 * 60 * 60);
+
+/// What is sent at once, wherever the user is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Announcement {
+    /// The user tries out whether pushes arrive.
+    Test,
+}
+
+impl Announcement {
+    const fn tag(self) -> &'static str {
+        match self {
+            Self::Test => "agent-board test",
+        }
+    }
+
+    const fn lifetime(self) -> Duration {
+        match self {
+            Self::Test => HOUR,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Notification {
+    title: String,
+    text: String,
+    tag: String,
+    /// The session a click opens, `None` for the board's first page.
+    sid: Option<String>,
+    view: Option<&'static str>,
+    pub urgency: Urgency,
+    pub lifetime: Duration,
+}
+
+impl Notification {
+    pub fn of_notice(notice: &Notice) -> Self {
+        let shown = notice.shown();
+        let (urgency, lifetime) = match notice.kind {
+            Kind::Items | Kind::Blocked => (Urgency::High, NEEDS_YOU_LIFETIME),
+            Kind::Turn => (Urgency::Normal, TURN_LIFETIME),
+        };
+        let tag = if shown.tag.len() > MAX_TAG_BYTES {
+            format!("{BOARD_NAME} {}", digest(&shown.tag))
+        } else {
+            shown.tag
+        };
+        Self {
+            title: shown.title,
+            text: shown.body,
+            tag,
+            sid: Some(shown.sid),
+            view: shown.view,
+            urgency,
+            lifetime,
+        }
+    }
+
+    pub fn of_announcement(kind: Announcement, text: &str) -> Self {
+        Self {
+            title: BOARD_NAME.to_owned(),
+            text: text.to_owned(),
+            tag: kind.tag().to_owned(),
+            sid: None,
+            view: None,
+            urgency: Urgency::High,
+            lifetime: kind.lifetime(),
+        }
+    }
+
+    /// The topic of the message, from which the push service cannot read the tag.
+    pub fn topic(&self) -> Option<Topic> {
+        Topic::new(&digest(&self.tag))
+    }
+
+    /// The message for a device that has the board at `origin`, its texts cut so that it fits.
+    pub fn message(&self, origin: &str) -> Vec<u8> {
+        let around = self.json(origin, "", "").len();
+        let room = MAX_BODY_BYTES.saturating_sub(around);
+        let title_room = (room / 2).max(room.saturating_sub(written_length(&self.text)));
+        let title = cut(&self.title, title_room);
+        let text = cut(&self.text, room.saturating_sub(written_length(&title)));
+        self.json(origin, &title, &text).into_bytes()
+    }
+
+    fn json(&self, origin: &str, title: &str, text: &str) -> String {
+        json!({
+            "web_push": DECLARATIVE,
+            "notification": {
+                "title": title,
+                "body": text,
+                "navigate": self.address(origin),
+                "tag": self.tag,
+            },
+            "sid": self.sid,
+            "view": self.view,
+            "tag": self.tag,
+        })
+        .to_string()
+    }
+
+    fn address(&self, origin: &str) -> String {
+        let Some(sid) = &self.sid else {
+            return format!("{origin}/");
+        };
+        let view = self
+            .view
+            .map(|view| format!("/{view}"))
+            .unwrap_or_default();
+        format!("{origin}/#{}{view}", encode_uri_component(sid))
+    }
+}
+
+fn digest(tag: &str) -> String {
+    let mut encoded = URL_SAFE_NO_PAD.encode(Sha256::digest(tag.as_bytes()));
+    encoded.truncate(TOPIC_CHARS);
+    encoded
+}
+
+/// As the JavaScript function of that name, with which the page writes its own addresses.
+fn encode_uri_component(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
+/// `text`, cut at the border of a character to take at most `room` bytes when written as JSON.
+fn cut(text: &str, room: usize) -> Cow<'_, str> {
+    const MARK: char = '…';
+
+    if written_length(text) <= room {
+        return Cow::Borrowed(text);
+    }
+    let Some(room) = room.checked_sub(MARK.len_utf8()) else {
+        return Cow::Borrowed("");
+    };
+    let mut used = 0;
+    let mut kept: String = text
+        .chars()
+        .take_while(|&character| {
+            used += written_char_length(character);
+            used <= room
+        })
+        .collect();
+    kept.push(MARK);
+    Cow::Owned(kept)
+}
+
+/// How many bytes `text` takes inside the quotes of a JSON string.
+fn written_length(text: &str) -> usize {
+    text.chars().map(written_char_length).sum()
+}
+
+const fn written_char_length(character: char) -> usize {
+    match character {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        '\0'..='\u{1f}' => 6,
+        _ => character.len_utf8(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use board_core::notices::Entry;
+    use serde_json::Value;
+
+    use super::*;
+
+    const ORIGIN: &str = "https://mypc.tail1234.ts.net";
+
+    fn notice(kind: Kind, title: &str, ids: &[&str]) -> Notice {
+        let entries: Vec<Entry> = ids
+            .iter()
+            .map(|id| Entry {
+                key: format!("s 1/{id}"),
+                id: (*id).to_owned(),
+                text: format!("About {id}"),
+            })
+            .collect();
+        Notice {
+            sid: "s 1".to_owned(),
+            title: title.to_owned(),
+            kind,
+            keys: entries.iter().map(|entry| entry.key.clone()).collect(),
+            entries,
+        }
+    }
+
+    fn message(notice: &Notice) -> Value {
+        let message = Notification::of_notice(notice).message(ORIGIN);
+        assert!(message.len() <= MAX_BODY_BYTES, "{}", message.len());
+        serde_json::from_slice(&message).expect("JSON")
+    }
+
+    #[test]
+    fn the_message_of_an_item_opens_its_session() {
+        assert_eq!(
+            message(&notice(Kind::Items, "Fix the build", &["a"])),
+            json!({
+                "web_push": 8030,
+                "notification": {
+                    "title": "Fix the build",
+                    "body": "About a",
+                    "navigate": "https://mypc.tail1234.ts.net/#s%201",
+                    "tag": "agent-board s 1 a",
+                },
+                "sid": "s 1",
+                "view": null,
+                "tag": "agent-board s 1 a",
+            })
+        );
+    }
+
+    #[test]
+    fn the_message_of_a_block_opens_control() {
+        let message = message(&notice(Kind::Blocked, "Fix the build", &["a"]));
+
+        assert_eq!(
+            message["notification"]["navigate"],
+            "https://mypc.tail1234.ts.net/#s%201/control"
+        );
+        assert_eq!(message["view"], "control");
+    }
+
+    #[test]
+    fn a_text_of_any_length_and_script_fits() {
+        for filler in ["a", "ż", "\u{1f600}", "\"", "\n", "\u{1}"] {
+            let mut long = notice(Kind::Items, &filler.repeat(5000), &["a"]);
+            long.entries[0].text = "Short".to_owned();
+            let cut = message(&long);
+            assert_eq!(cut["notification"]["body"], "Short");
+            let title = cut["notification"]["title"].as_str().expect("a title");
+            assert!(title.starts_with(&filler.repeat(300)) && title.ends_with('…'));
+
+            long.entries[0].text = filler.repeat(5000);
+            let cut = message(&long);
+            for text in ["title", "body"] {
+                let text = cut["notification"][text].as_str().expect("a text");
+                assert!(text.starts_with(&filler.repeat(150)) && text.ends_with('…'));
+            }
+        }
+    }
+
+    #[test]
+    fn many_items_with_long_ids_fit() {
+        let ids: Vec<String> = (0..60).map(|n| format!("{n}-{}", "x".repeat(60))).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+
+        let message = message(&notice(Kind::Items, "Fix the build", &ids));
+
+        assert_eq!(message["notification"]["title"], "Fix the build");
+        assert_eq!(message["notification"]["body"], "60 items need you");
+    }
+
+    #[test]
+    fn a_session_id_is_written_in_an_address_as_the_page_writes_it() {
+        assert_eq!(
+            encode_uri_component("aZ09-_.!~*'()/ #ż"),
+            "aZ09-_.!~*'()%2F%20%23%C5%BC"
+        );
+    }
+
+    #[test]
+    fn the_topic_tells_the_push_service_nothing_of_the_tag() {
+        let item = Notification::of_notice(&notice(Kind::Items, "Fix the build", &["secret-id"]));
+        let other = Notification::of_notice(&notice(Kind::Items, "Fix the build", &["other-id"]));
+
+        let topic = item.topic().expect("a topic");
+
+        assert!(!format!("{topic:?}").contains("secret-id"));
+        assert_eq!(item.topic(), Some(topic.clone()));
+        assert_ne!(other.topic(), Some(topic));
+    }
+}

@@ -14,7 +14,7 @@ use serde_json::json;
 use super::key::PushKey;
 use super::subscriptions::{BrowserKeys, Endpoint};
 
-const MAX_BODY_BYTES: usize = 3000;
+pub(super) const MAX_BODY_BYTES: usize = 3000;
 const MAX_TOPIC_CHARS: usize = 32;
 /// A push service refuses a token that is valid for more than 24 hours.
 const TOKEN_LIFETIME_SECONDS: i64 = 12 * 60 * 60;
@@ -189,7 +189,7 @@ pub(super) mod tests {
     use super::*;
 
     const ENDPOINT: &str = "https://web.push.apple.com/secret-token";
-    const AUTH: [u8; 16] = [7; 16];
+    pub(in crate::push) const AUTH: [u8; 16] = [7; 16];
 
     /// The example of RFC 8291, section 5 and appendix A.
     mod rfc_example {
@@ -218,7 +218,7 @@ pub(super) mod tests {
     }
 
     /// A browser of the tests' own and the keys it gives away.
-    fn browser() -> (SecretKey, BrowserKeys) {
+    pub(in crate::push) fn browser() -> (SecretKey, BrowserKeys) {
         let secret = SecretKey::from_slice(&[5; 32]).expect("key");
         let point = secret.public_key().to_sec1_point(false);
         let keys = BrowserKeys::parse(
