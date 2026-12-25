@@ -19,6 +19,7 @@ p256.workspace = true
 qrcode.workspace = true
 rust-embed.workspace = true
 rustix.workspace = true
+rustls-graviola.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 socket2.workspace = true
@@ -27,8 +28,11 @@ tokio.workspace = true
 tokio-util.workspace = true
 tower-http = { workspace = true, features = ["limit", "set-header"] }
 tracing.workspace = true
+ureq = { workspace = true, features = ["platform-verifier", "rustls-no-provider"] }
+web-push-native.workspace = true
 
 [dev-dependencies]
+ece-native.workspace = true
 rqrr.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 tempfile.workspace = true
