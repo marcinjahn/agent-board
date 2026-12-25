@@ -16,6 +16,13 @@
     cursor: pointer;
   }
 
+  /* In the list at the side a tab is as wide as the column. */
+  .wrap:not([data-arrangement="phone"]) .tab {
+    flex: none;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    max-width: none;
+  }
+
   .tab-lead {
     grid-column: 1;
     display: flex;
@@ -172,7 +179,10 @@
   }
 
   /* With no strip above it the header keeps off the window's edge. */
-  .tabs[hidden] ~ main .head:not(.line) {
+  .wrap[data-arrangement="phone"]
+    .sessions:has(> .tabs[hidden])
+    ~ .workspace
+    .head:not(.line) {
     margin-top: var(--space-3);
   }
 
@@ -1605,7 +1615,7 @@
     touch-action: none;
   }
 
-  .wrap.side-by-side .terminal-frame:focus-within {
+  .wrap[data-view="both"] .terminal-frame:focus-within {
     border-color: var(--term-focus);
   }
 
@@ -1978,14 +1988,6 @@
   .wrap.compact .key-row .btn {
     flex: none;
     min-height: var(--control);
-  }
-
-  /* The notification control and the address panels stay in the Decisions view. */
-  .wrap.desk-control > .notify,
-  .wrap.desk-control > .reach,
-  .wrap.desk-control > .phone-panel,
-  .wrap.desk-control > .reach-warnings {
-    display: none;
   }
 
   @media (max-width: 480px) and (pointer: coarse) {

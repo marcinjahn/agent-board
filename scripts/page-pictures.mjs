@@ -764,8 +764,9 @@ async function takeInBrowser(page, job) {
           .all())
           await summary.click();
       } else if (step.unfold) {
-        const folded = tab.locator('#app button.fold[aria-expanded="false"]');
-        await find("#app button.fold");
+        const folds = "#app button:is(.view-fold, .fold)";
+        const folded = tab.locator(`${folds}[aria-expanded="false"]`);
+        await find(folds);
         // Unfolding one row can bring further folded rows, some only after the server's answer.
         for (let left = 100; left && (await folded.count()); left -= 1) {
           await folded.first().click();
@@ -780,6 +781,7 @@ async function takeInBrowser(page, job) {
     await tab.evaluate(() => {
       document.activeElement?.blur();
       window.scrollTo(0, 0);
+      document.getElementById("main-scroll")?.scrollTo(0, 0);
     });
     // Whether the page has been told of the window's size by now is a matter of timing on a phone.
     await tab.evaluate(() => {

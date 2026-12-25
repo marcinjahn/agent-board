@@ -1,6 +1,8 @@
 @layer layout {
-  /* Layout: one roomy column that also fits a narrow side window or a phone. Session tabs on
-     top, then the session summary, the custom views and the items, each view in a frame. */
+  /* The page's shell. `data-arrangement` on .wrap is "desk", the sessions list, the Decisions view
+     and the Control view side by side, each scrolling by itself; "narrow", the list beside one
+     view, which the document scrolls; or "phone", one column of everything. `data-view` is the
+     view shown: "both", "decisions" or "control". */
 
   body::before {
     content: "";
@@ -14,13 +16,6 @@
   .wrap {
     --pad-left: max(16px, env(safe-area-inset-left, 0px));
     --pad-right: max(16px, env(safe-area-inset-right, 0px));
-    padding-top: env(safe-area-inset-top, 0px);
-    padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px));
-    padding-left: var(--pad-left);
-    padding-right: var(--pad-right);
-    display: flex;
-    flex-direction: column;
-    gap: 24px;
   }
 
   /* The Decisions view: the column of the header and the custom views, then that of the items. */
@@ -32,76 +27,164 @@
     min-width: 0;
   }
 
-  /* The reading column stays narrow; only the session tabs use the full width. */
-  .wrap > :not(.tabs) {
+  /* ---------- desk and narrow ---------- */
+
+  .wrap:not([data-arrangement="phone"]) {
+    display: grid;
+    grid-template-columns: var(--sessions-width) var(--handle) minmax(0, 1fr);
+    min-height: 100vh;
+    background: var(--page);
+  }
+
+  .wrap[data-arrangement="desk"] {
+    grid-template-rows: minmax(0, 1fr);
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  .wrap:not([data-arrangement="phone"]) > .sessions {
+    position: sticky;
+    top: 0;
     box-sizing: border-box;
-    width: 100%;
-    max-width: var(--measure);
-    margin-inline: auto;
-  }
-
-  /* The Control view has no reading column: the terminal takes the window's width. */
-  .wrap > .control {
-    max-width: none;
-  }
-
-  /* The side-by-side layout: the Decisions half is a narrower column at the left, and the terminal
-     half is held in view beside it while the Decisions half scrolls. */
-  .wrap.side-by-side > :not(.tabs):not(.control):not(.divider) {
-    max-width: var(--decisions-width, var(--side-column));
-    margin-inline: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    height: 100vh;
+    padding: var(--space-3);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     overflow-wrap: anywhere;
   }
 
-  .wrap.side-by-side > .control {
-    position: fixed;
-    top: var(--half-top);
-    left: calc(var(--pad-left) + var(--decisions-width, var(--side-column)) + var(--half-gap));
-    right: var(--pad-right);
-    width: auto;
-    max-width: none;
-    z-index: 4;
+  .wrap:not([data-arrangement="phone"]) .sessions > * {
+    flex: none;
   }
 
-  /* The divider fills the gap between the halves as it is on screen: the Decisions half starts at
-     the page's own left edge, which the fixed terminal half does not count. */
-  .divider {
+  .wrap:not([data-arrangement="phone"]) .sessions > .tabs {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-height: 120px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .wrap:not([data-arrangement="phone"]) > .workspace {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .wrap[data-arrangement="desk"][data-view="both"] > .workspace {
+    display: grid;
+    grid-template-columns: var(--main-width) var(--handle) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .wrap:not([data-arrangement="phone"]) .main-scroll {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    padding: var(--space-3);
+    overflow-wrap: anywhere;
+  }
+
+  .wrap:not([data-arrangement="phone"]) .main-scroll > * {
+    flex: none;
+  }
+
+  .wrap[data-arrangement="desk"] .main-scroll {
+    position: relative;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .wrap[data-arrangement="desk"][data-view="decisions"] .main-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  /* The Control view alone keeps only the header and the note above it. */
+  .wrap[data-arrangement="desk"][data-view="control"] .main-scroll {
+    flex: none;
+    max-height: 50%;
+  }
+
+  .wrap[data-view="control"] .main-scroll:not(:has(> :not([hidden]))) {
     display: none;
   }
 
-  .wrap.side-by-side > .divider {
+  /* The terminal takes the column's whole width; what surrounds it keeps off the edges. */
+  .wrap:not([data-arrangement="phone"]) .control {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    padding-top: var(--space-3);
+    background: var(--bg);
+  }
+
+  .wrap[data-arrangement="desk"] .control {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .wrap:not([data-arrangement="phone"]) :is(#control-hint, .control-bar, .control-input) {
+    padding-inline: var(--space-3);
+  }
+
+  /* The lines between the columns. */
+  .divider,
+  .sessions-handle {
+    display: none;
+    box-sizing: border-box;
+    width: var(--handle);
+    border-inline: 4px solid var(--page);
+    background: var(--line-strong);
+  }
+
+  .wrap:not([data-arrangement="phone"]) > .sessions-handle {
     display: block;
-    position: fixed;
-    top: var(--half-top);
-    bottom: 0;
-    left: calc(
-      var(--page-left) + var(--pad-left) + var(--decisions-width, var(--side-column))
-    );
-    width: calc(var(--half-gap) - var(--page-left));
-    margin: 0;
-    z-index: 4;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+  }
+
+  .wrap[data-arrangement="desk"][data-view="both"] .divider {
+    display: block;
+    position: relative;
     cursor: col-resize;
     touch-action: none;
   }
 
-  .divider::before {
+  /* The grip */
+  .divider::after {
     content: "";
     position: absolute;
-    inset-block: 0;
-    left: 50%;
-    transform: translateX(-50%);
-    border-left: 1px solid var(--line);
+    top: calc(50% - 16px);
+    left: -1px;
+    width: 3px;
+    height: 32px;
+    background: var(--edge);
   }
 
-  .divider:hover::before,
-  .divider:focus-visible::before,
-  .wrap.dragging-divider > .divider::before {
-    border-left: 3px solid var(--accent);
+  .divider:hover,
+  .divider:hover::after,
+  .divider:focus-visible::after,
+  .wrap.dragging-divider .divider,
+  .wrap.dragging-divider .divider::after {
+    background: var(--accent);
   }
 
-  /* The thicker line shows the focus; an outline would frame the whole height of the gap. */
+  .wrap.dragging-divider .divider {
+    border-color: var(--bg-selected);
+  }
+
   .divider:focus-visible {
-    outline: none;
+    outline-offset: 0;
   }
 
   .wrap.dragging-divider {
@@ -109,8 +192,65 @@
     user-select: none;
   }
 
-  /* Session tabs */
-  .tabs {
+  /* ---------- phone ---------- */
+
+  .wrap[data-arrangement="phone"] {
+    margin: 8px;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px));
+    padding-left: var(--pad-left);
+    padding-right: var(--pad-right);
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  /* The columns' own boxes go, so that what they hold stands in the one column of the page. */
+  .wrap[data-arrangement="phone"] :is(.sessions, .workspace, .main-scroll) {
+    display: contents;
+  }
+
+  .wrap[data-arrangement="phone"]
+    :is(.start-bar, .start-panel, .note, main, .control, .notify, .reach, .phone-panel, .reach-warnings) {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--measure);
+    margin-inline: auto;
+  }
+
+  /* The Control view has no reading column: the terminal takes the window's width. */
+  .wrap[data-arrangement="phone"] .control {
+    max-width: none;
+  }
+
+  .wrap[data-arrangement="phone"] .start-bar {
+    order: -3;
+  }
+
+  .wrap[data-arrangement="phone"] .start-panel {
+    order: -2;
+  }
+
+  .wrap[data-arrangement="phone"] .tabs {
+    order: -1;
+  }
+
+  .wrap[data-arrangement="phone"] :is(.notify, .reach, .phone-panel, .reach-warnings) {
+    order: 1;
+  }
+
+  /* The view ends with the terminal's input, so the window holds it without scrolling. */
+  .wrap[data-arrangement="phone"][data-view="control"] {
+    padding-bottom: 0;
+  }
+
+  .wrap[data-arrangement="phone"][data-view="control"]
+    :is(.notify, .reach, .phone-panel, .reach-warnings) {
+    display: none;
+  }
+
+  /* The strip of session tabs */
+  .wrap[data-arrangement="phone"] .tabs {
     position: sticky;
     top: env(safe-area-inset-top, 0px);
     z-index: 5;
@@ -126,32 +266,39 @@
     border-bottom: 1px solid var(--line);
   }
 
-  .tabs::-webkit-scrollbar {
+  .wrap[data-arrangement="phone"] .tabs::-webkit-scrollbar {
     display: none;
   }
 
   /* With a terminal on screen the start form opens over the page, so that the terminal keeps its
-     size. The widths are those of the page's columns, within the page's side paddings. */
-  .wrap > .start-panel.over {
+     size. --form-top is set where the form opens below the strip of tabs. */
+  .wrap .start-panel.over {
+    --form-left: calc(var(--sessions-width) + var(--handle) + var(--space-3));
+    box-sizing: border-box;
     position: fixed;
-    top: var(--form-top);
-    left: var(--pad-left);
-    right: var(--pad-right);
+    top: var(--form-top, var(--space-3));
+    left: var(--form-left);
     z-index: 5;
-    width: auto;
-    max-height: calc(100dvh - var(--form-top) - 12px);
+    width: min(var(--measure), 100vw - var(--form-left) - var(--space-3));
+    max-height: calc(100dvh - var(--form-top, var(--space-3)) - 12px);
     overflow-y: auto;
     overscroll-behavior: contain;
     border-color: var(--edge);
+  }
+
+  .wrap[data-arrangement="phone"] .start-panel.over {
+    left: var(--pad-left);
+    right: var(--pad-right);
+    width: auto;
   }
 
   .control-input {
     position: relative;
   }
 
-  /* Keyed on the pointer, not the width: a narrow desktop window gets the same strip. */
+  /* Keyed on the pointer, not the width: a small desktop window gets the same strip. */
   @media (pointer: coarse) {
-    .tabs {
+    .wrap[data-arrangement="phone"] .tabs {
       margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
       padding-inline: var(--pad-left) var(--pad-right);
       scroll-padding-inline: var(--pad-left) var(--pad-right);
@@ -178,7 +325,7 @@
 
   /* The tab strip, where the compact view has one, takes the top edge, and the view what is left
      below it. --strip-height is the strip's height, safe area included, and 0 without a strip. */
-  .wrap.compact > .tabs {
+  .wrap.compact .tabs {
     position: fixed;
     top: var(--visible-top, 0px);
     left: 0;
@@ -188,7 +335,7 @@
     padding: calc(env(safe-area-inset-top, 0px) + 6px) var(--pad-right) 6px var(--pad-left);
   }
 
-  .wrap.compact > .control {
+  .wrap.compact .control {
     position: fixed;
     top: calc(var(--visible-top, 0px) + var(--strip-height, 0px));
     left: 0;
@@ -201,14 +348,8 @@
     background: var(--bg);
   }
 
-  /* In the desk Control view the page ends with the terminal's input, so the window holds it
-     without scrolling. */
-  .wrap.desk-control {
-    padding-bottom: 0;
-  }
-
   @media (max-width: 480px) {
-    .wrap {
+    .wrap[data-arrangement="phone"] {
       gap: 20px;
     }
   }

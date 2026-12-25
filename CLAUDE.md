@@ -242,8 +242,8 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   at most one at its end (`adjustmentStarted()`, `adjustmentEnded()`, `adjustmentCut()`).
   The page loads it before its own script, and the server sends it with `no-store` through
   `fixed_page`. It is a top-level file for the same reason as `terminal-queue.js`.
-- `page-layout.js` (global `PageLayout`) holds the page's layout rules: the window width at which the
-  side-by-side layout applies, the choice of what to show for a session, which parts of the page
+- `page-layout.js` (global `PageLayout`) holds the page's layout rules: how the window is
+  arranged (`arrangement()`: `desk`, `narrow` or `phone`) and the width from which it is `desk`, the choice of what to show for a session, which parts of the page
   surround the terminal (`controlParts()`: tab strip, header, compact bar, terminal frame, key row,
   message box, by pointer and view, and where the start button goes: its own bar, the end of the tab
   strip, or nowhere; its `form` field says whether the start form opens over the page, is a part of it or does
@@ -254,24 +254,29 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   terminal's frame is and which part of a frame lower than the terminal shows
   (`terminalFrame()`, the cursor's row), how high the message box's field is on a phone or tablet,
   where it grows only while the terminal keeps its fewest rows (`messageBoxHeight()`), what a wheel
-  does over the tab strip (`stripWheel()`) and whether the start form's boxes can still scroll under
+  does over the tab strip, which only the `phone` arrangement has (`stripWheel()`) and whether the start form's boxes can still scroll under
   one (`scrollsWithin()`), whether the on-screen keyboard is open (`keyboardOpen()` for one measure,
   `nextKeyboard()` over time, which remembers heights by window width and records them only once
   width and height have been still for `KEYBOARD_SETTLE_MS`, kept shorter than the `settleMs` of
   `terminal-size.js` so that the session is resized once), and the
   recognition of the Alt+` chord. The page loads it before its own script, and the server sends it at `/page-layout.js`
-  with `no-store` through `fixed_page`, like `terminal-size.js`. The side-by-side layout's CSS is
-  keyed on the `side-by-side` class of `.wrap`. The terminal half is fixed, so `terminalPlace()`
-  measures it from the window, not from the page's flow.
+  with `no-store` through `fixed_page`, like `terminal-size.js`. The layout's CSS is
+  keyed on two attributes of `.wrap`, which `renderPage()` writes: `data-arrangement` and `data-view`
+  (`both`, `decisions` or `control`). In `desk` the sessions list, `#main-scroll` and `#control` each
+  scroll by themselves and the document does not; in the others the document scrolls. `scrollerOf()`
+  is the only code that names what scrolls a view: take `decisionsScroller()` and `areaSeen()`,
+  never the window's scroll. `phone` drops the columns' boxes with `display: contents` and orders
+  their parts with `order`. In the Control view alone `#app` stays, because it holds the header.
   It also holds the rule of the split, the Decisions half's share of the width of the two halves,
   which the divider sets (`halves()`, `readSplit()`, `splitText()`, `decisionsWidth()`): without one
   the Decisions half has its default width, with one it is held between 400 px and what leaves the
   terminal half 80 columns, and a limit never rewrites the stored split. It holds the divider's keys
   too (`dividerKey()`: Left and Right move it by 16 px, with Shift by 80 px, Home and End go to the
   limits, Enter resets; a double click resets as well). The page keeps the split in `localStorage`
-  under `session-board.split`. `--side-column` in `:root` is the default width and the only input of
-  `sideBySideWidth()`, so the layout's threshold never depends on the split; the width in use is
-  `--decisions-width` on `.wrap`. The content of the Decisions half must hold at 400 px in a wide
+  under `session-board.split`. `--main-width`, `--sessions-width` and `--handle` in
+  `styles/tokens.css` are the default widths of the columns, and the threshold (`sideBySideWidth()`)
+  depends neither on them nor on the split, apart from the handles. `sizeColumns()` sets
+  the first two on `.wrap` only where the width in use differs. The content of the Decisions half must hold at 400 px in a wide
   window, where the narrow-window CSS does not apply.
 - `session-follow.js` (global `SessionFollow`) holds the rule by which a page follows a session to
   its new `sid` after `/clear` or a resume: which `sid` the page wants, where `moved` (the top-level
@@ -429,12 +434,13 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   margin, padding, width, height or position on the lists' containers. `keepPlace()` runs a change
   and then corrects what anchoring left. A change made outside `render()` that can change a height
   above or in the lists goes through it: `setNote()`, `showCopied()`, `showBoard()`, the rewrite of
-  the time labels every 30 seconds, `sizeHalves()`, through which every change of the halves'
-  widths by the divider passes, and `showPendingRow()`, when the row of pending images comes, goes
+  the time labels every 30 seconds, `sizeColumns()`, through which every change of the
+  columns' widths passes, and `showPendingRow()`, when the row of pending images comes, goes
   or moves. The user's own opening of a closed section or of the start form does
   not. At its very top and end the page does what every web page does, on purpose: there is no
   correction at the top, and what the end of the page leaves of one is dropped. `startAtTop()` goes
-  to the top when another session comes on screen or the lists are shown again.
+  to the top when another session comes on screen; lists that were off the page meanwhile go back to
+  where `leavePlace()` found them.
 - `vendor/xterm/` holds the unmodified third-party files of xterm.js, which the Control view uses.
   Never edit or reformat them (keep formatters away), and make sure their checksums, listed in
   `vendor/xterm/README.md`, still match after a commit. A new version follows the update rule in

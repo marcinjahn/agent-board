@@ -2076,7 +2076,6 @@ function safariPage(phone) {
     const top = view.top + (visibleParts.bar ? PHONE.bar : 0);
     const place = terminalPlace({
       compact: true,
-      sideBySide: false,
       visibleHeight: visible,
       scrollY: pan,
       view,
@@ -2172,7 +2171,6 @@ test("the terminal's place in a compact view does not depend on how far the page
       width: 667,
       ...terminalPlace({
         compact: true,
-        sideBySide: false,
         visibleHeight: 37,
         scrollY: moved,
         view: { top: -moved, height: 37 },
@@ -2188,20 +2186,24 @@ test("the terminal's place in a compact view does not depend on how far the page
   assert.strictEqual(placed(0).height, 21);
 });
 
-test("outside the compact view the terminal is placed in the page, and side by side in the window", function () {
-  const place = (sideBySide) =>
+test("outside the compact view the terminal's place does not depend on how far its view is scrolled", function () {
+  const place = (scrolled) =>
     terminalPlace({
       compact: false,
-      sideBySide,
       visibleHeight: 800,
-      scrollY: 50,
-      view: { top: 100, height: 600 },
-      frame: { top: 150, bottom: 640 },
+      scrollY: scrolled,
+      view: { top: 100 - scrolled, height: 600 },
+      frame: { top: 150 - scrolled, bottom: 640 - scrolled },
       inputsHeight: 44,
-      contentBottom: 700,
+      contentBottom: 700 - scrolled,
       bottomGap: 16,
     });
-  const window = { viewportTop: 0, viewportHeight: 800, below: 76 };
-  assert.deepStrictEqual(place(false), { ...window, frameTop: 200 });
-  assert.deepStrictEqual(place(true), { ...window, frameTop: 150 });
+  const expected = {
+    viewportTop: 0,
+    viewportHeight: 800,
+    frameTop: 150,
+    below: 76,
+  };
+  assert.deepStrictEqual(place(0), expected);
+  assert.deepStrictEqual(place(50), expected);
 });

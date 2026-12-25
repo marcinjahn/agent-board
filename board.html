@@ -13,81 +13,88 @@
 <link rel="stylesheet" href="styles/layout.css" />
 <link rel="stylesheet" href="styles/components.css" />
 
-<div class="wrap">
-  <div class="start-bar" id="start-bar" hidden>
-    <button
-      type="button"
-      class="btn quiet small"
-      id="start-open"
-      aria-expanded="false"
-      aria-controls="start-panel"
-    >
-      new session
-    </button>
+<div class="wrap" data-arrangement="phone" data-view="decisions">
+  <div class="sessions" id="sessions">
+    <div class="start-bar" id="start-bar" hidden>
+      <button
+        type="button"
+        class="btn quiet small"
+        id="start-open"
+        aria-expanded="false"
+        aria-controls="start-panel"
+      >
+        new session
+      </button>
+    </div>
+    <nav class="tabs" id="tabs" aria-label="Sessions" hidden></nav>
+    <div class="notify" id="notify" hidden></div>
+    <p class="reach" id="reach" hidden></p>
+    <div class="phone-panel" id="phone-panel" hidden></div>
+    <div class="reach-warnings" id="reach-warnings" hidden></div>
   </div>
-  <section class="start-panel" id="start-panel" aria-label="Start session" hidden></section>
-  <nav class="tabs" id="tabs" aria-label="Sessions" hidden></nav>
-  <p class="note" id="note" role="status" hidden></p>
-  <main id="app">
-    <div class="main-column" id="main-views">
-      <header class="head" id="session"></header>
+  <div class="sessions-handle" id="sessions-handle"></div>
+  <div class="workspace">
+    <div class="main-scroll" id="main-scroll">
+      <section class="start-panel" id="start-panel" aria-label="Start session" hidden></section>
+      <p class="note" id="note" role="status" hidden></p>
+      <main id="app">
+        <div class="main-column" id="main-views">
+          <header class="head" id="session"></header>
+        </div>
+        <div class="main-column" id="main-items" hidden></div>
+      </main>
     </div>
-    <div class="main-column" id="main-items" hidden></div>
-  </main>
-  <div
-    id="divider"
-    class="divider"
-    role="separator"
-    tabindex="0"
-    aria-orientation="vertical"
-    aria-label="Width of the Decisions half"
-    aria-controls="app"
-  ></div>
-  <section class="control" id="control" aria-label="Control view" hidden>
-    <p class="goal" id="control-hint" role="status" hidden></p>
-    <div class="control-live" id="control-live" hidden>
-      <div class="compact-bar" id="compact-bar" hidden>
-        <span class="compact-title" id="compact-title">
-          <span class="compact-name" id="compact-name"></span>
-          <span class="compact-state" id="compact-state" hidden>
-            <i id="compact-mark" aria-hidden="true"></i>
-            <span class="compact-label" id="compact-label"></span>
+    <div
+      id="divider"
+      class="divider"
+      role="separator"
+      tabindex="0"
+      aria-orientation="vertical"
+      aria-label="Width of the Decisions half"
+      aria-controls="app"
+    ></div>
+    <section class="control" id="control" aria-label="Control view" hidden>
+      <p class="goal" id="control-hint" role="status" hidden></p>
+      <div class="control-live" id="control-live" hidden>
+        <div class="compact-bar" id="compact-bar" hidden>
+          <span class="compact-title" id="compact-title">
+            <span class="compact-name" id="compact-name"></span>
+            <span class="compact-state" id="compact-state" hidden>
+              <i id="compact-mark" aria-hidden="true"></i>
+              <span class="compact-label" id="compact-label"></span>
+            </span>
           </span>
-        </span>
-        <div class="views" id="compact-views" role="group" aria-label="View"></div>
-        <button
-          type="button"
-          class="btn quiet"
-          id="control-menu"
-          aria-label="Session menu"
-          aria-expanded="false"
-          aria-controls="control-bar"
-        ></button>
+          <div class="views" id="compact-views" role="group" aria-label="View"></div>
+          <button
+            type="button"
+            class="btn quiet"
+            id="control-menu"
+            aria-label="Session menu"
+            aria-expanded="false"
+            aria-controls="control-bar"
+          ></button>
+        </div>
+        <div class="control-bar" id="control-bar">
+          <span class="control-state" id="control-state" role="status"></span>
+          <span class="control-keys" id="control-keys" hidden></span>
+          <div class="control-actions" id="control-actions"></div>
+        </div>
+        <div class="terminal-frame" id="terminal-frame"></div>
+        <div class="control-input">
+          <div
+            class="pending-images"
+            id="pending-images"
+            role="list"
+            aria-label="Pending images"
+            hidden
+          ></div>
+          <div class="image-status" id="image-status" role="status"></div>
+          <div class="message-box" id="message-box"></div>
+          <div class="key-row" id="key-row"></div>
+        </div>
       </div>
-      <div class="control-bar" id="control-bar">
-        <span class="control-state" id="control-state" role="status"></span>
-        <span class="control-keys" id="control-keys" hidden></span>
-        <div class="control-actions" id="control-actions"></div>
-      </div>
-      <div class="terminal-frame" id="terminal-frame"></div>
-      <div class="control-input">
-        <div
-          class="pending-images"
-          id="pending-images"
-          role="list"
-          aria-label="Pending images"
-          hidden
-        ></div>
-        <div class="image-status" id="image-status" role="status"></div>
-        <div class="message-box" id="message-box"></div>
-        <div class="key-row" id="key-row"></div>
-      </div>
-    </div>
-  </section>
-  <div class="notify" id="notify" hidden></div>
-  <p class="reach" id="reach" hidden></p>
-  <div class="phone-panel" id="phone-panel" hidden></div>
-  <div class="reach-warnings" id="reach-warnings" hidden></div>
+    </section>
+  </div>
 </div>
 
 <script src="xterm.js"></script>

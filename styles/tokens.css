@@ -31,6 +31,7 @@
     --sessions-width-min: 184px;
     --sessions-width-max: 360px;
     --main-width: 520px;
+    --handle: 9px;
     --rail-width: 48px;
     --space-1: 4px;
     --space-2: 8px;
@@ -41,8 +42,6 @@
     --space-8: 32px;
     --space-10: 40px;
     --space-12: 48px;
-    --side-column: 560px;
-    --half-gap: 24px;
     --pending-height: 60px;
     --page: #eceff2;
     --page-hover: #dfe3e8;

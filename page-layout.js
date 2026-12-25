@@ -501,7 +501,8 @@
      box with `messageFocused` and the terminal otherwise.
      `start` says where the button that starts a new session goes: "bar", its own row above the
      tab strip; "tabs", the end of the tab strip, so that it costs the terminal no row; "none",
-     nowhere. With a fine pointer it is in the strip while a terminal is on screen (`terminal`: side
+     nowhere. Where the tabs are a list at the side, the page puts "tabs" in the bar too. With a
+     fine pointer it is in the strip while a terminal is on screen (`terminal`: side
      by side with a live session, or the Control view of one) and in the bar otherwise, whatever the
      window width; without one the Decisions view has the bar and the compact Control view no
      button.
@@ -569,7 +570,7 @@
 
   /* Where the terminal stands, as the measures of TerminalSize.room() that depend on the layout:
      {viewportTop, viewportHeight, frameTop, below}. `input` holds, in CSS pixels, `visibleHeight`,
-     the visible viewport's height; `scrollY`; the boxes of the Control view (`view`) and of the
+     the visible viewport's height; `scrollY`, how far what holds the Control view is scrolled; the boxes of the Control view (`view`) and of the
      terminal's frame (`frame`) as getBoundingClientRect() gives them; `inputsHeight`, the height of
      the message box and the key row together; `contentBottom`, the bottom of what the Control view
      holds, and `bottomGap`, the gap kept under that.
@@ -577,8 +578,8 @@
      browser reports for the viewport does not: with the keyboard open, Safari on iOS moves the
      visible viewport down the page and counts every box from there, so the offset would be counted
      twice. All that stands under the frame there is the inputs.
-     The terminal half of the side-by-side layout is fixed to the window, so its place on screen is
-     its place; otherwise it is the frame's place in the page, however far that is scrolled. */
+     Otherwise it is the frame's place in what holds the Control view, however far that is
+     scrolled. */
   function terminalPlace(input) {
     if (input.compact) {
       return {
@@ -591,7 +592,7 @@
     return {
       viewportTop: 0,
       viewportHeight: input.visibleHeight,
-      frameTop: input.sideBySide ? input.frame.top : input.frame.top + input.scrollY,
+      frameTop: input.frame.top + input.scrollY,
       below: input.contentBottom - input.frame.bottom + input.bottomGap,
     };
   }

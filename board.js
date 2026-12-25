@@ -142,6 +142,8 @@
     drawnSid: null, // the sid the page was last drawn for
     placeSteps: null, // the steps of rows taken within keepPlace(); null outside of it
     placeRest: { distance: 0, scroll: 0, lists: null }, // what the last correction left, and where
+    placeLeft: null, // where the lists were when they went off the page, see leavePlace()
+    messageLeft: null, // {sid, text}: a message not sent when its Control view went off the page
     folds: Object.create(null), // a view's name to the memory of its folds, see changeFold()
     details: Object.create(null), // viewKey() to {sid, view, askedFor, detail}, see askForDetail()
     detailRequest: null, // {sid, view, askedFor}: the request for a detail that is on its way
@@ -175,13 +177,13 @@
     pressed: false, // the mouse is pressed on a control, see SessionFollow.pressed()
     lastNotices: null,
     needed: null, // the window width the side-by-side layout needs
-    wide: false, // the window is wide enough for the side-by-side layout
+    arrangement: "phone", // desk | narrow | phone, see PageLayout.arrangement()
     sideBySide: false, // both views of the session are shown
     measures: null, // the page's measures behind `needed`, see PageLayout.sideBySideWidth()
     split: null, // the Decisions half's share of the two halves' width, or null for its default
-    decisionsWidth: null, // the Decisions half's width while the split or an adjustment sets it
+    sessionsWidth: null, // the sessions list's width on screen, null where there is no list
+    decisionsWidth: null, // the Decisions half's width on screen side by side, null otherwise
     adjustment: null, // the change of the halves' widths going on, see startAdjustment()
-    halfTop: null, // where the terminal half is held, from the window's top
     terminalFocused: false, // the focus is in the terminal
   };
 
@@ -1180,6 +1182,32 @@
     return S.lists ? rowsBelow(S.lists.columns, false) : [];
   }
 
+  /* What scrolls a column of the workspace, as the page now stands: on a wide desk the column
+     itself, the document otherwise. */
+  function scrollerOf(column) {
+    return wrap().getAttribute("data-arrangement") === "desk"
+      ? column
+      : document.scrollingElement;
+  }
+
+  function decisionsScroller() {
+    return scrollerOf($("main-scroll"));
+  }
+
+  /* The part of the window the lists are seen in: that of what scrolls them, below the strip of
+     tabs where that sticks to its top. */
+  function areaSeen() {
+    var column = $("main-scroll");
+    if (decisionsScroller() === column) {
+      var box = column.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom };
+    }
+    return {
+      top: tabsInStrip() ? $("tabs").getBoundingClientRect().bottom : 0,
+      bottom: document.documentElement.clientHeight,
+    };
+  }
+
   /* Runs `change`, which may change the height of anything on the page, and keeps what is on
      screen where it was. Browsers with scroll anchoring mostly do so themselves; the correction
      makes up for what is left, which is all of it in a browser without. `change` gives the steps
@@ -1191,8 +1219,8 @@
       return;
     }
     var lists = S.lists;
-    var scroll = window.scrollY;
-    var area = { top: $("tabs").getBoundingClientRect().bottom, bottom: window.innerHeight };
+    var scroll = decisionsScroller().scrollTop;
+    var area = areaSeen();
     var before = shownRows().map(function (row) {
       var box = row.el.getBoundingClientRect();
       return { key: row.key, top: box.top, bottom: box.bottom };
@@ -1204,6 +1232,39 @@
       S.placeSteps = null;
     }
     if (lists && S.lists === lists) correctPlace(before, area, scroll, steps);
+    else if (lists && !S.lists) leavePlace(lists.sid, before, area, scroll);
+  }
+
+  /* Remembers what was looked at in lists that are off the page now, for returnToPlace(). */
+  function leavePlace(sid, before, area, scroll) {
+    var key = scroll > 0 ? ListUpdate.lookedAt(before, area, []) : null;
+    S.placeLeft =
+      key === null
+        ? null
+        : {
+            sid: sid,
+            key: key,
+            offset:
+              before.filter(function (row) {
+                return row.key === key;
+              })[0].top - area.top,
+          };
+  }
+
+  /* Scrolls lists that are on the page again to where they were left; says whether it could. */
+  function returnToPlace() {
+    var left = S.placeLeft;
+    S.placeLeft = null;
+    if (!left || left.sid !== S.sid) return false;
+    var row = shownRows().filter(function (shown) {
+      return shown.key === left.key;
+    })[0];
+    if (!row) return false;
+    decisionsScroller().scrollBy({
+      top: row.el.getBoundingClientRect().top - areaSeen().top - left.offset,
+      behavior: "instant",
+    });
+    return true;
   }
 
   function noteSteps(steps) {
@@ -1232,26 +1293,30 @@
       rest: last.lists === S.lists && last.scroll === scroll ? last.distance : 0,
     });
     var rest = correction.rest;
+    var scroller = decisionsScroller();
     if (correction.distance) {
-      var from = window.scrollY;
-      window.scrollBy({ top: correction.distance, behavior: "instant" });
-      rest = ListUpdate.restAfter(correction.distance, window.scrollY - from);
+      var from = scroller.scrollTop;
+      scroller.scrollBy({ top: correction.distance, behavior: "instant" });
+      rest = ListUpdate.restAfter(correction.distance, scroller.scrollTop - from);
     }
-    S.placeRest = { distance: rest, scroll: window.scrollY, lists: S.lists };
+    S.placeRest = { distance: rest, scroll: scroller.scrollTop, lists: S.lists };
   }
 
-  /* The page starts at its top when another session comes on screen, and when the lists are shown
-     again after they were not. */
+  /* The Decisions view starts at its top when another session comes on screen, and lists that are
+     shown again after they were not go back to where they were. */
   function startAtTop(listsBefore) {
-    var arrived = S.drawnSid !== S.sid || (S.lists && S.lists !== listsBefore);
+    var arrived = S.drawnSid !== S.sid;
+    var shownAgain = !!S.lists && S.lists !== listsBefore;
     S.drawnSid = S.sid;
-    if (arrived) window.scrollTo({ top: 0, behavior: "instant" });
+    if (arrived) S.placeLeft = null;
+    if (arrived || (shownAgain && !returnToPlace()))
+      decisionsScroller().scrollTo({ top: 0, behavior: "instant" });
   }
 
-  /* The strip keeps its scroll across a render. The page is measured before a Control view that
-     comes on screen is shown, and may have no scrollbar then, so the strip is wider and its scroll
+  /* The tabs keep their scroll across a render. The page is measured before a Control view that
+     comes on screen is shown, and may have no scrollbar then, so a strip is wider and its scroll
      is clamped to the shorter range. The scroll is put back once the page is complete, and the
-     strip moves only to show the tab of a newly selected session. */
+     tabs move only to show the tab of a newly selected session. */
   function render() {
     draw(keepPlace);
   }
@@ -1259,11 +1324,13 @@
   /* `run` calls the change it is given, which draws the page. */
   function draw(run) {
     var strip = $("tabs");
-    var scrolled = strip.scrollLeft;
+    var left = strip.scrollLeft;
+    var top = strip.scrollTop;
     var lists = S.lists;
     run(renderPage);
     startAtTop(lists);
-    strip.scrollLeft = scrolled;
+    strip.scrollLeft = left;
+    strip.scrollTop = top;
     revealNewCurrentTab();
   }
 
@@ -1280,13 +1347,19 @@
     var shown =
       session && !session.unreadable
         ? PageLayout.views({
-            wide: S.wide,
+            wide: S.arrangement === "desk",
             state: controlState(session),
             view: S.view,
             starting: session.starting,
           })
         : { decisions: true, control: false, switcher: false };
     S.shown = shown;
+    writeAttribute(wrap(), "data-arrangement", S.arrangement);
+    writeAttribute(
+      wrap(),
+      "data-view",
+      !shown.control ? "decisions" : shown.decisions ? "both" : "control",
+    );
     var listed = !!session && !session.unreadable && shown.decisions;
     applyControlParts();
     updateHeader(session);
@@ -1296,7 +1369,8 @@
     var layoutChanged = showSideBySide(shown.decisions && shown.control);
     var steps = updateApp(session, listed);
     dropCopyAdvice();
-    if (placeByMeasures() || layoutChanged) rescaleTerminalSoon();
+    placeByMeasures();
+    if (layoutChanged) rescaleTerminalSoon();
     showControl(shown.control ? session : null);
     renderImageButton(shown.control ? session : null);
     renderEndControl(shown.control ? session : null);
@@ -1361,9 +1435,15 @@
     );
   }
 
+  /* Whether the tabs run sideways above the page; otherwise they stand in the list at its side. */
+  function tabsInStrip() {
+    return wrap().getAttribute("data-arrangement") === "phone";
+  }
+
+  /* One tab alone is no choice, but the list at the side is there anyway. */
   function tabsWanted() {
     return (
-      visibleSessions().length >= 2 || startingSessions().length > 0 || endedSessions().length > 0
+      visibleSessions().length >= (tabsInStrip() ? 2 : 1) || startingSessions().length > 0 || endedSessions().length > 0
     );
   }
 
@@ -1490,8 +1570,8 @@
     if (!strip.hidden && S.stripSid !== S.sid) revealCurrentTab(strip);
   }
 
-  /* Moves the strip itself, never the page, and only when the selected session changed:
-     the board re-renders on every refresh and must not pull a strip the user is scrolling. */
+  /* Moves the tabs themselves, never the page, and only when the selected session changed:
+     the board re-renders on every refresh and must not pull tabs the user is scrolling. */
   function revealCurrentTab(nav) {
     var tab = nav.querySelector('.tab[aria-current="true"]');
     if (!tab) return;
@@ -1503,6 +1583,8 @@
     var right = strip.right - (parseFloat(style.scrollPaddingRight) || 0);
     if (box.left < left) nav.scrollLeft += box.left - left;
     else if (box.right > right) nav.scrollLeft += box.right - right;
+    if (box.top < strip.top) nav.scrollTop += box.top - strip.top;
+    else if (box.bottom > strip.bottom) nav.scrollTop += box.bottom - strip.bottom;
   }
 
   function isOpenActionOrDecision(item) {
@@ -1779,6 +1861,8 @@
       focusInTerminal: $("terminal-frame").contains(document.activeElement),
     });
     S.handOver = null;
+    var shownBefore = S.controlSid;
+    var message = S.messageLeft;
     S.controlSid = sid;
     S.controlState = state;
     var hint = $("control-hint");
@@ -1789,6 +1873,7 @@
     $("control-live").hidden = state !== "live";
     closeTerminal(takeOver.keepSize);
     if (!takeOver.keepMessage) {
+      S.messageLeft = sid ? null : messageLeftBehind(shownBefore);
       emptyMessageBox();
       dropPendingImages();
     }
@@ -1796,7 +1881,16 @@
       S.terminal = openTerminal(sid);
       showTerminalKeys();
       if (takeOver.focus) S.terminal.term.focus();
+      if (message && message.sid === sid && !takeOver.keepMessage) {
+        $("message-text").value = message.text;
+        growMessageBox();
+      }
     }
+  }
+
+  function messageLeftBehind(sid) {
+    var text = $("message-text").value;
+    return text ? { sid: sid, text: text } : S.messageLeft;
   }
 
   /* ---------- parts around the terminal ---------- */
@@ -1815,7 +1909,7 @@
     S.parts = PageLayout.controlParts({
       starting: !!session && session.starting === true,
       finePointer: fine,
-      wide: S.wide,
+      wide: S.arrangement === "desk",
       view: view,
       terminal: S.shown.control && controlLive(),
       keyboardOpen: compact && S.keyboard.open,
@@ -1824,7 +1918,6 @@
     });
     showCompact(compact);
     wrap().classList.toggle("squeezed", compact && S.squeezed);
-    showDeskControl(fine && view === "control" && controlLive());
     var parts = S.parts;
     var strip = $("tabs");
     var arrives = strip.hidden;
@@ -1843,15 +1936,16 @@
      renderTabs() leaves it in the strip while rebuilding the tabs before it. */
   var startButton = $("start-open");
 
-  /* Puts the start button where `place` says: its own bar above the tab strip, the end of the
-     strip when the strip is shown, or nowhere, which also closes an open start panel. The one
+  /* Puts the start button where `place` says: its own bar above the tabs, the end of a tab strip
+     that is shown, or nowhere, which also closes an open start panel. A list at the side has room
+     for the bar, which costs the terminal nothing there. The one
      element moves, so its listener and its state go with it. renderTabs() rebuilds only the tabs, so
      the button keeps its place in the strip. */
   function placeStartButton(place) {
     var bar = $("start-bar");
     var tabs = $("tabs");
     var ready = S.phase === "ready";
-    var inStrip = ready && place === "tabs" && !tabs.hidden;
+    var inStrip = ready && place === "tabs" && tabsInStrip() && !tabs.hidden;
     var home = inStrip ? tabs : bar;
     var entered = inStrip && startButton.parentNode !== tabs;
     if (home.lastElementChild !== startButton) home.append(startButton);
@@ -1861,14 +1955,11 @@
     if (place === "none" && S.start.open) dismissStartPanel();
   }
 
-  /* Measures the page as it now is, and places by it what depends on the size of other parts.
-     Says whether the place of the terminal half changed. */
+  /* Measures the page as it now is, and places by it what depends on the size of other parts. */
   function placeByMeasures() {
     reserveStartButton();
     measureStrip();
-    var moved = placeTerminalHalf();
     placeStartForm();
-    return moved;
   }
 
   function reserveStartButton() {
@@ -1899,11 +1990,6 @@
     document.documentElement.classList.toggle("compact", on);
     if (!on) showControlMenu(false);
     rescaleTerminalSoon();
-  }
-
-  /* Marks the desk Control view, the one that has to fit the window without scrolling. */
-  function showDeskControl(on) {
-    wrap().classList.toggle("desk-control", on);
   }
 
   /* The compact bar's view switch is rebuilt only when what it shows changes, so a refresh never
@@ -1964,7 +2050,7 @@
     $("control-menu").setAttribute("aria-expanded", open ? "true" : "false");
   }
 
-  /* ---------- side-by-side layout ---------- */
+  /* ---------- arrangement and widths ---------- */
 
   var finePointer = matchMedia("(pointer: fine)");
 
@@ -1972,37 +2058,59 @@
     return document.querySelector(".wrap");
   }
 
-  /* Works out from the page's own measures whether the window has room for the side-by-side
-     layout, and renders the page again when that changes. */
+  /* Works out from the page's own measures how the window is arranged, and renders the page again
+     when that changes. */
   function updateLayout() {
-    var padding = getComputedStyle(wrap());
     var frame = getComputedStyle($("terminal-frame"));
-    S.measures = {
-      padLeft: parseFloat(padding.paddingLeft),
-      padRight: parseFloat(padding.paddingRight),
-      column: parseFloat(cssValue("--side-column")),
-      gap: parseFloat(cssValue("--half-gap")),
+    /* What the columns take of the window on a wide desk, where the document does not scroll. */
+    var desk = {
+      padLeft: 0,
+      padRight: 0,
+      scrollbar: 0,
+      handle: parseFloat(cssValue("--handle")),
+      gap: parseFloat(cssValue("--handle")),
+      column: parseFloat(cssValue("--main-width")),
       frameBorders: parseFloat(frame.borderLeftWidth) + parseFloat(frame.borderRightWidth),
       cellWidth: cellWidth(terminalFontSize(), cssValue("--terminal-font")),
-      scrollbar: scrollbarWidth(),
     };
     /* The size differs between the window sizes, and the line height follows the zoom. */
     if (S.terminal) sizeTerminalFont(S.terminal.term);
-    S.needed = PageLayout.sideBySideWidth(S.measures);
-    var wide = PageLayout.wide({
+    S.needed = PageLayout.sideBySideWidth(desk);
+    var arrangement = PageLayout.arrangement({
       windowWidth: window.innerWidth,
       needed: S.needed,
       finePointer: finePointer.matches,
     });
-    if (wide !== S.wide || finePointer.matches !== S.fine) {
-      S.wide = wide;
+    S.measures =
+      arrangement === "desk" ? desk : Object.assign({}, desk, { scrollbar: scrollbarWidth() });
+    S.measures.sessions = PageLayout.sessionsWidth(
+      null,
+      PageLayout.sessionsRoom(S.measures, window.innerWidth),
+    );
+    if (arrangement !== S.arrangement || finePointer.matches !== S.fine) {
+      if (S.sideBySide && arrangement !== "desk") goOnInFocusedView();
+      S.arrangement = arrangement;
       S.fine = finePointer.matches;
+      S.stripSid = null;
       render();
     } else {
-      var resized = sizeHalves();
+      if (sizeColumns()) rescaleTerminalSoon();
       placeStartForm();
-      if (placeTerminalHalf() || resized) rescaleTerminalSoon();
     }
+  }
+
+  /* Where only one of the two views stays on screen, it is the one that has the focus. */
+  function goOnInFocusedView() {
+    var focused = document.activeElement;
+    var view = $("control").contains(focused)
+      ? "control"
+      : $("app").contains(focused)
+        ? "decisions"
+        : S.view;
+    if (!S.sid || view === S.view) return;
+    rememberView(S.sid, view);
+    showFragment(S.sid, view);
+    S.view = view;
   }
 
   /* The width of a classic scrollbar, 0 where scrollbars overlay the page. */
@@ -2021,9 +2129,8 @@
     var changed = on !== S.sideBySide;
     if (!on) endAdjustment(true);
     S.sideBySide = on;
-    wrap().classList.toggle("side-by-side", on);
     if (changed) showTerminalKeys();
-    var resized = sizeHalves();
+    var resized = sizeColumns();
     return changed || resized;
   }
 
@@ -2060,62 +2167,38 @@
     var page = wrap();
     var top =
       page.getBoundingClientRect().top +
-      window.scrollY +
+      decisionsScroller().scrollTop +
       parseFloat(getComputedStyle(page).paddingTop);
     return Math.round(top * 100) / 100;
   }
 
-  /* Holds the terminal half below the session tabs, or level with the session header without
-     them. The tabs are measured where they sit at the top of the page, not where they stick
-     once it scrolls, which the body's margin sets apart, so the place does not depend on the
-     scrolling. Says whether the place changed. */
-  function placeTerminalHalf() {
-    if (!S.sideBySide) return false;
-    var page = wrap();
-    var pageLeft = page.getBoundingClientRect().left + window.scrollX;
-    writeProperty(page, "--page-left", pageLeft + "px");
-    var bar = $("start-bar");
-    var tabs = $("tabs");
-    var top =
-      contentTop() +
-      (bar.hidden
-        ? 0
-        : bar.getBoundingClientRect().height + parseFloat(getComputedStyle(page).rowGap)) +
-      (tabs.hidden
-        ? parseFloat(getComputedStyle($("session")).marginTop)
-        : tabs.getBoundingClientRect().height + parseFloat(cssValue("--half-gap")));
-    if (top === S.halfTop) return false;
-    S.halfTop = top;
-    page.style.setProperty("--half-top", top + "px");
-    return true;
-  }
-
-  /* Gives the halves the widths of the adjustment going on, or else of the split; without either,
-     or in one view, the style sheet's widths hold. Says whether the width changed. */
-  function sizeHalves() {
-    var halves =
-      S.sideBySide && (S.adjustment || S.split !== null)
-        ? PageLayout.halves(S.measures, window.innerWidth)
-        : null;
-    var width = null;
-    if (halves) {
-      width = S.adjustment
-        ? PageLayout.clampDecisions(S.adjustment.width, halves)
-        : PageLayout.decisionsWidth(S.split, halves);
-    }
-    if (width === S.decisionsWidth) return false;
-    S.decisionsWidth = width;
+  /* Gives the sessions list and the Decisions half their widths: the half that of the adjustment
+     going on, or else of the split. Says whether a width changed. */
+  function sizeColumns() {
+    var sessions = S.measures && S.arrangement !== "phone" ? S.measures.sessions : null;
+    var decisions = S.sideBySide ? decisionsWidth() : null;
+    if (sessions === S.sessionsWidth && decisions === S.decisionsWidth) return false;
+    S.sessionsWidth = sessions;
+    S.decisionsWidth = decisions;
     /* The lines in the lists wrap differently at another width. */
     keepPlace(function () {
-      if (width === null) wrap().style.removeProperty("--decisions-width");
-      else wrap().style.setProperty("--decisions-width", width + "px");
+      writeWidth("--sessions-width", sessions);
+      writeWidth("--main-width", decisions);
     });
     return true;
   }
 
-  /* The Decisions half's width on screen side by side. */
-  function shownWidth() {
-    return S.decisionsWidth === null ? S.measures.column : S.decisionsWidth;
+  function decisionsWidth() {
+    var halves = PageLayout.halves(S.measures, window.innerWidth);
+    return S.adjustment
+      ? PageLayout.clampDecisions(S.adjustment.width, halves)
+      : PageLayout.decisionsWidth(S.split, halves);
+  }
+
+  /* The style sheet's own width holds while `width` is that or null. */
+  function writeWidth(name, width) {
+    if (width === null || width === parseFloat(cssValue(name))) wrap().style.removeProperty(name);
+    else writeProperty(wrap(), name, width + "px");
   }
 
   function readStoredSplit() {
@@ -2126,7 +2209,7 @@
      end. The split is stored and the session resized only at the end. */
   function startAdjustment() {
     endAdjustment();
-    var width = shownWidth();
+    var width = S.decisionsWidth;
     S.adjustment = {
       from: width,
       width: width, // what the user's last step asked for
@@ -2156,15 +2239,18 @@
     S.adjustment.width = PageLayout.clampDecisions(width, halves);
     S.adjustment.splitText = PageLayout.splitText(S.adjustment.width, halves);
     S.adjustment.reset = false;
-    if (sizeHalves()) rescaleTerminalSoon();
+    if (sizeColumns()) rescaleTerminalSoon();
   }
 
   function resetWidth() {
     countAsUse();
-    S.adjustment.width = S.measures.column;
+    S.adjustment.width = PageLayout.decisionsWidth(
+      null,
+      PageLayout.halves(S.measures, window.innerWidth),
+    );
     S.adjustment.splitText = null;
     S.adjustment.reset = true;
-    if (sizeHalves()) rescaleTerminalSoon();
+    if (sizeColumns()) rescaleTerminalSoon();
   }
 
   /* `cut` when the adjustment ends because the divider goes. */
@@ -2181,7 +2267,7 @@
     } else if (ended.storedMeanwhile) {
       readStoredSplit();
     }
-    if (sizeHalves()) rescaleTerminalSoon();
+    if (sizeColumns()) rescaleTerminalSoon();
     if (!S.terminal) return;
     if (cut) S.terminal.size.adjustmentCut();
     else S.terminal.size.adjustmentEnded(widthChanged);
@@ -2232,7 +2318,7 @@
      divider is stopped, so that the arrows do not also step between sessions. */
   function pressDividerKey(e) {
     var halves = PageLayout.halves(S.measures, window.innerWidth);
-    var action = PageLayout.dividerKey(e, shownWidth(), halves);
+    var action = PageLayout.dividerKey(e, S.decisionsWidth, halves);
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
@@ -2265,7 +2351,7 @@
     if (!S.sideBySide) return;
     var size = S.terminal ? fittingSize(S.terminal) : null;
     var values = PageLayout.separatorValues(
-      shownWidth(),
+      S.decisionsWidth,
       PageLayout.halves(S.measures, window.innerWidth),
       size ? size.cols : null,
     );
@@ -2277,10 +2363,11 @@
     });
   }
 
-  /* Holds the start form that is open over the page below the session tabs, or below the start
-     bar without them. */
+  /* Holds the start form that is open over the page below the strip of tabs, or below the start
+     bar without it. Beside a list at the side it stands at the window's top. */
   function placeStartForm() {
-    if (!S.start.open || S.parts.form !== "over") return;
+    if (!tabsInStrip()) wrap().style.removeProperty("--form-top");
+    if (!tabsInStrip() || !S.start.open || S.parts.form !== "over") return;
     var above = $("tabs").hidden ? $("start-bar") : $("tabs");
     var top = contentTop() + above.getBoundingClientRect().height + START_FORM_GAP;
     writeProperty(wrap(), "--form-top", top + "px");
@@ -3527,9 +3614,8 @@
     var style = getComputedStyle(frame);
     var place = PageLayout.terminalPlace({
       compact: S.compact,
-      sideBySide: S.sideBySide,
       visibleHeight: visibleHeight(),
-      scrollY: window.scrollY,
+      scrollY: scrollerOf($("control")).scrollTop,
       view: $("control").getBoundingClientRect(),
       frame: box,
       inputsHeight: document.querySelector(".control-input").getBoundingClientRect().height,
@@ -5688,7 +5774,7 @@
         return;
       }
       readStoredSplit();
-      if (sizeHalves()) rescaleTerminalSoon();
+      if (sizeColumns()) rescaleTerminalSoon();
     }
   });
 
@@ -6622,12 +6708,10 @@
     document.fonts.ready.then(updateLayout);
     document.fonts.addEventListener("loadingdone", updateLayout);
   }
-  /* What sits above the terminal moves it: side by side the half is placed again, and in one
-     view the frame's place in the page changes the room. */
+  /* What sits above the terminal moves it, and its place in the page changes its room. */
   var aboveTerminal = new ResizeObserver(function () {
     measureStrip();
     placeStartForm();
-    placeTerminalHalf();
     rescaleTerminalSoon();
   });
   [$("tabs"), $("start-bar")].forEach(function (el) {
@@ -6651,11 +6735,12 @@
   $("control-menu").append(icon("more"));
   startButton.addEventListener("click", toggleStartPanel);
   $("start-panel").addEventListener("wheel", keepWheelInStartPanel, { passive: false });
-  /* A mouse wheel turns the overflowing strip sideways and never scrolls the page. Zooming and a
-     sideways gesture are left to the browser. */
+  /* A mouse wheel turns the overflowing strip sideways and never scrolls the page. Zooming, a
+     sideways gesture and the list at the side are left to the browser. */
   $("tabs").addEventListener(
     "wheel",
     function (e) {
+      if (!tabsInStrip()) return;
       var nav = e.currentTarget;
       var action = PageLayout.stripWheel({
         overflows: nav.scrollWidth > nav.clientWidth,

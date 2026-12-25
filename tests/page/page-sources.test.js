@@ -77,6 +77,14 @@ test("the browser's storage is read and written by one pair of functions", () =>
   assertOnlyInside(/\blocalStorage\b/g, ["storedValue", "storeValue"]);
 });
 
+test("what scrolls a view is named in one function", () => {
+  assertOnlyInside(/\bdocument\.scrollingElement\b/g, ["scrollerOf"]);
+  assert.deepStrictEqual(
+    filesWith(/\bwindow\.(scroll(X|Y|By|To)?|page[XY]Offset)\b/g),
+    [],
+  );
+});
+
 test("board.html holds no script of its own", () => {
   const scripts = [...HTML.matchAll(/<script\b[^>]*>/g)].map(([tag]) => tag);
   assert.ok(scripts.length > 0);

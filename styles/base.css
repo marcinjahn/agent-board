@@ -24,6 +24,7 @@
   }
 
   body {
+    margin: 0;
     background: var(--bg);
     color: var(--ink);
     font: 400 var(--text-body) / var(--leading) var(--font-sans);
