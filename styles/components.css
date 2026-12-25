@@ -1717,6 +1717,42 @@
     overflow-wrap: anywhere;
   }
 
+  /* Stands where the Control view's bar has its last control. */
+  .terminal-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) 0;
+    border-left: 1px solid var(--line-strong);
+    background: var(--bg-head);
+  }
+
+  .terminal-rail > .btn {
+    width: var(--control);
+    padding: 0;
+  }
+
+  .rail-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .rail-state:empty {
+    display: none;
+  }
+
+  .rail-label {
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    font-weight: 600;
+    line-height: var(--leading-small);
+    white-space: nowrap;
+    writing-mode: vertical-rl;
+  }
+
   .end-status,
   .end-reason {
     font-size: var(--text-small);

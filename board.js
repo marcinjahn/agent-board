@@ -33,6 +33,7 @@
   ];
   var SESSION_GONE = "Not opened: this session is no longer on the board.";
   var VIEWS_KEY = "session-board.views";
+  var TERMINAL_KEY = "session-board.terminal";
   var HANDLE_KEYS_END_MS = 250;
   var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
   var TERMINAL_SILENT_MS = 10000;
@@ -117,7 +118,9 @@
     sid: null,
     view: "decisions", // decisions | control
     fine: false, // whether the last render saw a fine pointer
-    shown: { decisions: true, control: false, switcher: false }, // what render() chose to show
+    shown: { decisions: true, control: false, rail: false, switcher: false }, // what render() chose to show
+    terminalClosed: false, // the user closed the Control view of the side-by-side layout
+    railShown: "", // what the rail in its place shows of the session's state
     parts: null, // which parts of the page surround the terminal, set by render()
     compact: false, // whether the Control view is the compact one
     compactShown: "", // what the compact bar's view switch shows now
@@ -142,7 +145,7 @@
     placeSteps: null, // the steps of rows taken within keepPlace(); null outside of it
     placeRest: { distance: 0, scroll: 0, lists: null }, // what the last correction left, and where
     placeLeft: null, // where the lists were when they went off the page, see leavePlace()
-    messageLeft: null, // {sid, text}: a message not sent when its Control view went off the page
+    messageLeft: null, // {sid, text, images}: what was not sent when its Control view went off the page
     folds: Object.create(null), // a view's name to the memory of its folds, see changeFold()
     details: Object.create(null), // viewKey() to {sid, view, askedFor, detail}, see askForDetail()
     detailRequest: null, // {sid, view, askedFor}: the request for a detail that is on its way
@@ -176,7 +179,7 @@
     tabsDrawn: [],
     /* Set once the user folds or unfolds the keyboard shortcuts, which then stay as left. */
     keyHintsChosen: false,
-    keyHintsSideBySide: null,
+    keyHintsTerminal: null, // whether the shortcuts shown name the one into the terminal
     renderDeferred: false,
     pressed: false, // the mouse is pressed on a control, see SessionFollow.pressed()
     lastNotices: null,
@@ -185,7 +188,7 @@
     sideBySide: false, // both views of the session are shown
     measures: null, // the page's measures behind `needed`, see PageLayout.sideBySideWidth()
     sessionsWidth: null, // the sessions list's width on screen, null where there is no list
-    decisionsWidth: null, // the Decisions half's width on screen side by side, null otherwise
+    decisionsWidth: null, // the Decisions half's width beside the Control view or its rail, else null
     adjustment: null, // the change of a handle's width going on, see startAdjustment()
     terminalFocused: false, // the focus is in the terminal
   };
@@ -242,17 +245,20 @@
       else if (key.slice(0, 2) === "on") el.addEventListener(key.slice(2), v);
       else el.setAttribute(key, v === true ? "" : v);
     }
-    for (var i = 2; i < arguments.length; i++) append(el, arguments[i]);
+    append(el, [].slice.call(arguments, 2));
     return el;
   }
 
-  function append(el, kid) {
-    if (kid == null || kid === false) return;
-    if (Array.isArray(kid))
-      kid.forEach(function (k) {
-        append(el, k);
-      });
-    else el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  /* Appends every argument after `el`: a node, a text, an array of them, or nothing. */
+  function append(el) {
+    [].slice.call(arguments, 1).forEach(function (kid) {
+      if (kid == null || kid === false) return;
+      if (Array.isArray(kid))
+        kid.forEach(function (k) {
+          append(el, k);
+        });
+      else el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    });
   }
 
   function str(v) {
@@ -292,6 +298,8 @@
     fold: ["M6 4l4 4-4 4"],
     copy: ["M5.5 5.5h8v8h-8z", "M3.5 10.5h-1v-8h8v1"],
     close: ["M4 4l8 8M12 4l-8 8"],
+    "terminal-open": ["M1.5 2.5h13v11h-13z", "M9.5 2.5v11M7 6L4.5 8 7 10"],
+    "terminal-close": ["M1.5 2.5h13v11h-13z", ["M9 2.5h5.5v11H9z", "solid"]],
     image: [
       "M2 3h12v10H2z",
       "M4.5 6.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0z",
@@ -655,6 +663,7 @@
   function handOverSession(from, to, view) {
     if (hashTarget().sid === from) showFragment(to, view);
     if (S.terminal && S.terminal.sid === from) S.handOver = from;
+    if (S.messageLeft && S.messageLeft.sid === from) S.messageLeft.sid = to;
     selectSession(to, view);
   }
 
@@ -755,12 +764,30 @@
     render();
   }
 
-  /* Gives the keyboard to the terminal shown beside the Decisions view; false when there is
-     none there. */
+  /* Whether the session on screen has its terminal beside the Decisions view, open or closed. */
+  function hasBesideTerminal() {
+    return S.shown.decisions && (S.shown.control || S.shown.rail) && controlLive();
+  }
+
+  /* Gives the keyboard to the terminal beside the Decisions view, which opens if it is closed;
+     false when there is none there. */
   function focusBesideTerminal() {
-    if (!S.sideBySide || !S.terminal) return false;
+    if (!hasBesideTerminal()) return false;
+    if (S.shown.rail) closeControlView(false);
+    if (!S.terminal) return false;
     S.terminal.term.focus();
     return true;
+  }
+
+  function readTerminalClosed() {
+    S.terminalClosed = PageLayout.readTerminalClosed(storedValue(TERMINAL_KEY));
+  }
+
+  /* Closes or opens the Control view of the side-by-side layout, for every session. */
+  function closeControlView(closed) {
+    S.terminalClosed = closed;
+    storeValue(TERMINAL_KEY, closed ? "closed" : null);
+    render();
   }
 
   /* The Control view of the session a mirrored item's row was drawn from. Beside the Decisions
@@ -1356,8 +1383,9 @@
             state: controlState(session),
             view: S.view,
             starting: session.starting,
+            terminalClosed: S.terminalClosed,
           })
-        : { decisions: true, control: false, switcher: false };
+        : { decisions: true, control: false, rail: false, switcher: false };
     S.shown = shown;
     writeAttribute(wrap(), "data-arrangement", S.arrangement);
     writeAttribute(
@@ -1365,6 +1393,7 @@
       "data-view",
       !shown.control ? "decisions" : shown.decisions ? "both" : "control",
     );
+    wrap().toggleAttribute("data-rail", shown.rail);
     var listed = !!session && !session.unreadable && shown.decisions;
     applyControlParts();
     updateHeader(session);
@@ -1377,6 +1406,7 @@
     dropCopyAdvice();
     placeByMeasures();
     if (layoutChanged) rescaleTerminalSoon();
+    renderRail(shown.rail ? session : null);
     showControl(shown.control ? session : null);
     renderImageButton(shown.control ? session : null);
     renderEndControl(shown.control ? session : null);
@@ -1690,8 +1720,9 @@
 
   function renderKeyHints() {
     $("key-hints").hidden = S.phase !== "ready";
-    if (S.keyHintsSideBySide === S.sideBySide) return;
-    S.keyHintsSideBySide = S.sideBySide;
+    var terminal = hasBesideTerminal();
+    if (S.keyHintsTerminal === terminal) return;
+    S.keyHintsTerminal = terminal;
     $("key-list").replaceChildren();
     append(
       $("key-list"),
@@ -1700,7 +1731,7 @@
       keyHint(["h", "l"], "switch session"),
       keyHint(["space"], "check or answer"),
       keyHint(["enter"], "open link"),
-      S.sideBySide ? keyHint(["i"], "type in the terminal") : null,
+      terminal ? keyHint(["i"], "type in the terminal") : null,
     );
   }
 
@@ -1985,12 +2016,43 @@
     return null;
   }
 
+  /* Side by side a Control view without a terminal keeps its bar, which says why; elsewhere the
+     hint is all there is of it. */
+  function showControlHint(state) {
+    var text = controlHint(state);
+    var bar = !!text && S.sideBySide;
+    var hint = $("control-hint");
+    writeText(hint, bar ? "" : text || "");
+    hint.hidden = !text || bar;
+    $("control-live").hidden = state !== "live" && !bar;
+    if (bar) writeText($("control-state"), text);
+  }
+
+  /* What stands in the place of a closed Control view. Its mark is replaced only when it changes. */
+  function renderRail(session) {
+    $("terminal-rail").hidden = !session;
+    if (!session) return;
+    var state = sessionShown(session);
+    var counted = state.shape === "count";
+    var key = JSON.stringify([state.shape, state.tone, state.label, state.count]);
+    if (key === S.railShown) return;
+    S.railShown = key;
+    var box = $("rail-state");
+    box.replaceChildren();
+    append(
+      box,
+      counted ? tabCount(state, true) : state.shape ? stateMark(state) : null,
+      !counted && state.count > 0 ? tabCount(state, false) : null,
+    );
+  }
+
   /* The one place the Control view is told which session it shows and in what state. While
      both stay the same a refresh leaves what is inside untouched. */
   function showControl(session) {
     $("control").hidden = !session;
     var sid = session ? session.id : null;
     var state = session ? controlState(session) : null;
+    showControlHint(state);
     if (sid === S.controlSid && state === S.controlState) return;
     showControlMenu(false);
     /* Read before the old terminal is removed, which takes the focus with it. */
@@ -2005,32 +2067,30 @@
     var message = S.messageLeft;
     S.controlSid = sid;
     S.controlState = state;
-    var hint = $("control-hint");
-    var text = controlHint(state);
-    hint.replaceChildren();
-    append(hint, text);
-    hint.hidden = !text;
-    $("control-live").hidden = state !== "live";
     closeTerminal(takeOver.keepSize);
     if (!takeOver.keepMessage) {
       S.messageLeft = sid ? null : messageLeftBehind(shownBefore);
       emptyMessageBox();
       dropPendingImages();
+      /* Before the terminal opens, which takes its size from the room this leaves. */
+      if (state === "live" && message && message.sid === sid) putMessageBack(message);
     }
-    if (state === "live") {
-      S.terminal = openTerminal(sid);
-      showTerminalKeys();
-      if (takeOver.focus) S.terminal.term.focus();
-      if (message && message.sid === sid && !takeOver.keepMessage) {
-        $("message-text").value = message.text;
-        growMessageBox();
-      }
-    }
+    if (state === "live") S.terminal = openTerminal(sid);
+    showTerminalKeys();
+    if (S.terminal && takeOver.focus) S.terminal.term.focus();
   }
 
   function messageLeftBehind(sid) {
     var text = $("message-text").value;
-    return text ? { sid: sid, text: text } : S.messageLeft;
+    var images = S.pending.list();
+    return text || images.length ? { sid: sid, text: text, images: images } : S.messageLeft;
+  }
+
+  function putMessageBack(message) {
+    $("message-text").value = message.text;
+    S.pending.putBack(message.images);
+    renderPendingImages();
+    growMessageBox();
   }
 
   /* ---------- parts around the terminal ---------- */
@@ -2067,8 +2127,9 @@
     placeStartButton(parts.start);
     $("start-panel").classList.toggle("over", parts.form === "over");
     $("compact-bar").hidden = !parts.bar;
-    $("terminal-frame").hidden = !parts.frame;
-    $("message-box").hidden = !parts.messageBox;
+    var live = controlLive();
+    $("terminal-frame").hidden = !parts.frame || !live;
+    $("message-box").hidden = !parts.messageBox || !live;
     $("key-row").hidden = !parts.keyRow;
   }
 
@@ -2221,7 +2282,7 @@
     S.measures =
       arrangement === "desk" ? desk : Object.assign({}, desk, { scrollbar: scrollbarWidth() });
     if (arrangement !== S.arrangement || finePointer.matches !== S.fine) {
-      if (S.sideBySide && arrangement !== "desk") goOnInFocusedView();
+      if ((S.sideBySide || S.shown.rail) && arrangement !== "desk") goOnInFocusedView();
       S.arrangement = arrangement;
       S.fine = finePointer.matches;
       S.stripSid = null;
@@ -2232,12 +2293,13 @@
     }
   }
 
-  /* Where only one of the two views stays on screen, it is the one that has the focus. */
+  /* Where only one of the two views stays on screen, it is the one that has the focus, or the only
+     one that was open. */
   function goOnInFocusedView() {
     var focused = document.activeElement;
     var view = $("control").contains(focused)
       ? "control"
-      : $("app").contains(focused)
+      : S.shown.rail || $("app").contains(focused)
         ? "decisions"
         : S.view;
     if (!S.sid || view === S.view) return;
@@ -2262,6 +2324,7 @@
     var changed = on !== S.sideBySide;
     S.sideBySide = on;
     if (S.adjustment && !S.adjustment.handle.stands()) endAdjustment(true);
+    $("terminal-close").hidden = !on;
     if (changed) showTerminalKeys();
     var resized = sizeColumns();
     return changed || resized;
@@ -2277,9 +2340,10 @@
       else input.removeAttribute("tabindex");
     }
     var keys = $("control-keys");
-    keys.hidden = !S.sideBySide;
+    var named = S.sideBySide && !!S.terminal;
+    keys.hidden = !named;
     keys.replaceChildren();
-    if (S.sideBySide)
+    if (named)
       keys.append(
         S.terminalFocused
           ? keyHint(["Alt", "`"], "back to Decisions")
@@ -2306,12 +2370,14 @@
   }
 
   /* Gives the sessions list and the Decisions half their widths. The list comes first: the halves
-     share what it leaves. Says whether a width changed. */
+     share what it leaves. Beside the rail the first column of the Decisions view keeps the width it
+     has beside the terminal, so closing and opening wraps none of its lines anew. Says whether a
+     width changed. */
   function sizeColumns() {
     if (!S.measures) return false;
     S.measures.sessions = handleWidth(SESSIONS_HANDLE);
     var sessions = SESSIONS_HANDLE.stands() ? S.measures.sessions : null;
-    var decisions = DIVIDER.stands() ? handleWidth(DIVIDER) : null;
+    var decisions = DIVIDER.stands() || S.shown.rail ? handleWidth(DIVIDER) : null;
     if (sessions === S.sessionsWidth && decisions === S.decisionsWidth) return false;
     S.sessionsWidth = sessions;
     S.decisionsWidth = decisions;
@@ -3377,8 +3443,8 @@
     );
   }
 
-  /* The images on their way become pending ones; showControl() drops those if another session is
-     shown. */
+  /* The images on their way become pending ones, which showControl() then keeps for the session or
+     drops. */
   function closeImageLine(t) {
     if (!t.line) return;
     S.pending.keep(t.line.drop());
@@ -5973,6 +6039,10 @@
       readStoredWidth(handle);
       if (sizeColumns()) rescaleTerminalSoon();
     });
+    if (e.key === TERMINAL_KEY || e.key === null) {
+      readTerminalClosed();
+      requestRender();
+    }
   });
 
   /* Key of a notice -> when a tab entered it, shared by every tab of the origin. */
@@ -6930,6 +7000,16 @@
   HANDLES.forEach(listenToHandle);
   startButton.prepend(icon("plus"));
   $("control-menu").append(icon("more"));
+  $("terminal-close").prepend(icon("terminal-close"));
+  $("terminal-close").addEventListener("click", function () {
+    closeControlView(true);
+    $("terminal-open").focus({ preventScroll: true });
+  });
+  $("terminal-open").append(icon("terminal-open"));
+  $("terminal-open").addEventListener("click", function () {
+    closeControlView(false);
+    $("terminal-close").focus({ preventScroll: true });
+  });
   startButton.addEventListener("click", toggleStartPanel);
   $("start-panel").addEventListener("wheel", keepWheelInStartPanel, { passive: false });
   /* A mouse wheel turns the overflowing strip sideways and never scrolls the page. Zooming, a
@@ -6966,6 +7046,7 @@
   window.addEventListener("online", wakeTerminal);
 
   HANDLES.forEach(readStoredWidth);
+  readTerminalClosed();
   readStoredFolds();
   render();
   updateLayout();

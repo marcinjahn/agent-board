@@ -245,6 +245,11 @@
     });
   };
 
+  /* Puts entries that list() gave back in front of any added since, each as it was. */
+  PendingImages.prototype.putBack = function (entries) {
+    this.entries = entries.concat(this.entries);
+  };
+
   PendingImages.prototype.sending = function (id) {
     var entry = this.find(id);
     if (!entry) return;

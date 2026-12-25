@@ -268,6 +268,12 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   is the only code that names what scrolls a view: take `decisionsScroller()` and `areaSeen()`,
   never the window's scroll. `phone` drops the columns' boxes with `display: contents` and orders
   their parts with `order`. In the Control view alone `#app` stays, because it holds the header.
+  In `desk` the user can close the Control view for every session (`closeControlView()`,
+  `readTerminalClosed()`, `closed` or no key at all under `session-board.terminal`). `data-rail` is
+  then on `.wrap`, `#terminal-rail` stands in the place of `#control`, `data-view` is `decisions`, and
+  `#app` puts its two columns side by side by a container query. Closing goes through
+  `showControl(null)`, like leaving the view, and `S.messageLeft` keeps the text and the pending
+  images.
   It also holds the rule of the split, the Decisions half's share of the width of the two halves,
   which the divider sets (`halves()`, `readSplit()`, `splitText()`, `decisionsWidth()`): without one
   the Decisions half has its default width, with one it is held between 400 px and what leaves the

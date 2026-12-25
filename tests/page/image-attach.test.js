@@ -589,6 +589,24 @@ test("images kept without a reason all wait", function () {
   );
 });
 
+test("images put back stand first, each in the state it was in", function () {
+  const pending = new PendingImages();
+  pending.add(["a", "b"]);
+  pending.keep(pending.list(), "no label");
+  const left = pending.list();
+  pending.clear();
+  pending.add(["later"]);
+  pending.putBack(left);
+  assert.deepStrictEqual(
+    pending.list().map((entry) => [entry.image, entry.state, entry.reason]),
+    [
+      ["a", "failed", "no label"],
+      ["b", "waiting", null],
+      ["later", "waiting", null],
+    ],
+  );
+});
+
 test("an image not taken is accepted as the eleventh", function () {
   const pending = new PendingImages();
   const straight = pending.enter("straight");

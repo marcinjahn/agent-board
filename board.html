@@ -96,6 +96,16 @@
           <span class="control-state" id="control-state" role="status"></span>
           <span class="control-keys" id="control-keys" hidden></span>
           <div class="control-actions" id="control-actions"></div>
+          <button
+            type="button"
+            class="btn"
+            id="terminal-close"
+            aria-label="Close the terminal"
+            title="Close the terminal"
+            hidden
+          >
+            Close
+          </button>
         </div>
         <div class="terminal-frame" id="terminal-frame"></div>
         <div class="control-input">
@@ -111,6 +121,17 @@
           <div class="key-row" id="key-row"></div>
         </div>
       </div>
+    </section>
+    <section class="terminal-rail" id="terminal-rail" aria-label="Control view, closed" hidden>
+      <button
+        type="button"
+        class="btn"
+        id="terminal-open"
+        aria-label="Open the terminal"
+        title="Open the terminal"
+      ></button>
+      <span class="rail-state" id="rail-state"></span>
+      <span class="rail-label">Terminal closed</span>
     </section>
   </div>
 </div>

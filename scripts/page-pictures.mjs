@@ -103,6 +103,13 @@ const SCENES = [
     window: true,
   },
   {
+    name: "terminal-closed",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    steps: [{ click: "#terminal-close", ifShown: true }],
+  },
+  {
     name: "control-end",
     board: "main",
     hash: "loans/control",

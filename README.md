@@ -1397,8 +1397,8 @@ switch in its Control view on a phone as well, so there is a way back to the Dec
 ### Both views side by side
 
 With a mouse or trackpad (a fine pointer) and a window wide enough for the Decisions view's 560 px
-column and an 80-column terminal beside it, a controllable, live session shows its Decisions view on
-the left and its Control view on the right. This is the side-by-side layout. The terminal takes the
+column and an 80-column terminal beside it, a session shows its Decisions view on the left and its
+Control view on the right. This is the side-by-side layout. The terminal takes the
 rest of the width and stays in view while the Decisions view scrolls; the sessions stay in their
 list at the side, the session's header is in the left half, and the Decisions/Control switch is not
 shown.
@@ -1432,20 +1432,26 @@ does not depend on where the divider is, and phones, tablets and narrow windows 
   known at another or in another browser. Other open tabs at the same address follow. A browser that
   refuses storage keeps the split until the page is closed.
 
-- **A session that has ended, or cannot be reached yet,** shows its Decisions view alone in the
-  side-by-side width, with no switch and no empty half. Below that width it keeps its Control view
-  with the hint.
+- **Closing the terminal:** "Close", the last control of the Control view's bar, gives its room to the
+  Decisions view, which then puts the items in a second column where both columns get 400 px. The
+  session's size goes back to its own window or to another page, as when you leave the Control view.
+  A narrow rail at the right edge keeps the session's state and the button that opens the terminal
+  again; `i` and the control of a mirrored item open it as well. Closed or open holds for every
+  session, is kept in the browser like the split, and other open tabs follow. A starting session
+  always shows its terminal, and one view at a time nothing of this applies.
+- **A session that has ended, or cannot be reached yet,** has the hint in its Control view, which can
+  be closed too.
 - **The address** is not rewritten in the side-by-side layout, and neither is the remembered view:
   `#<sid>` and `#<sid>/control` both show both views. The one exception is following a session to its
   new `sid` after `/clear` or a resume, which rewrites the address to the new `sid` in the same form. When the window becomes narrow, the page shows
   the view that the address (or, without one, the remembered view) names.
 - **Keys:** the page's shortcuts work while the focus is outside the terminal, and what you type
   reaches the session only while the terminal has the focus. In this layout `i` moves the focus into
-  the terminal (a click does too), and Alt+` moves it back to the Decisions view; the program does
-  not receive Alt+` there. The terminal is not a stop of the Tab key. The half that has the focus is
-  marked: an accent frame around the terminal, and a hint line in the control bar. The page opens
-  with the focus outside the terminal. When it follows a session to a new `sid`, the focus stays in
-  the terminal only if it was there.
+  the terminal (a click does too) and opens a closed one, and Alt+` moves it back to the Decisions
+  view; the program does not receive Alt+` there. The terminal is not a stop of the Tab key. The
+  half that has the focus is marked: an accent frame around the terminal, and a hint line in the
+  control bar. The page opens with the focus outside the terminal. When it follows a session to a
+  new `sid`, the focus stays in the terminal only if it was there.
 - **The End session control** stays in the control bar of the Control view, in the right half.
 - **The header** stays full, with the state and what the session is doing now, in the left half.
 
@@ -1470,8 +1476,8 @@ there is answered with "a session that has not registered yet takes no images".
   can wait there. The row takes its height from the terminal; in a phone view too short for that it
   lies over the terminal. The server gets an image only when it is about to be pasted. Pending images
   belong to the session like the text in the message box: they are kept when the page follows the
-  session to a new `sid`, and dropped with the text when you leave the session's Control view or
-  reload the page.
+  session to a new `sid` and when you leave the session's Control view or close it, and dropped with
+  the text when you go to another session's Control view or reload the page.
 - **Send** (or Ctrl+Enter) puts the pending images into the prompt one after another, about a second
   apart, then sends the text; with no text it presses Enter. While it runs, "Send", "Add images" and
   the `×` buttons are off and the message box is read-only. "Send" is also off while an image is being
