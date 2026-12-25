@@ -28,24 +28,12 @@
   <section class="start-panel" id="start-panel" aria-label="Start session" hidden></section>
   <nav class="tabs" id="tabs" aria-label="Sessions" hidden></nav>
   <p class="note" id="note" role="status" hidden></p>
-  <header class="head" id="session"></header>
-  <div class="tools" id="tools" hidden>
-    <div class="toolrow">
-      <div class="search">
-        <input
-          type="search"
-          class="field"
-          id="q"
-          placeholder="Search items"
-          aria-label="Search items"
-          autocomplete="off"
-          spellcheck="false"
-        />
-        <kbd aria-hidden="true">/</kbd>
-      </div>
+  <main id="app">
+    <div class="main-column" id="main-views">
+      <header class="head" id="session"></header>
     </div>
-  </div>
-  <main id="app"></main>
+    <div class="main-column" id="main-items" hidden></div>
+  </main>
   <div
     id="divider"
     class="divider"

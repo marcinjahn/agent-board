@@ -1,7 +1,6 @@
 @layer layout {
   /* Layout: one roomy column that also fits a narrow side window or a phone. Session tabs on
-     top, the session summary, a search bar, then the queue as separate cards in the
-     order things have to happen, then the quieter tracking lists. */
+     top, then the session summary, the custom views and the items, each view in a frame. */
 
   body::before {
     content: "";
@@ -24,10 +23,13 @@
     gap: 24px;
   }
 
-  .stack {
+  /* The Decisions view: the column of the header and the custom views, then that of the items. */
+  main,
+  .main-column {
     display: flex;
     flex-direction: column;
-    gap: 32px;
+    gap: var(--space-3);
+    min-width: 0;
   }
 
   /* The reading column stays narrow; only the session tabs use the full width. */
@@ -208,9 +210,6 @@
   @media (max-width: 480px) {
     .wrap {
       gap: 20px;
-    }
-    .stack {
-      gap: 28px;
     }
   }
 }

@@ -168,15 +168,13 @@
     padding-top: 8px;
   }
 
-  .tabs[hidden] + .note[hidden] + .head,
-  .tabs[hidden] + .note + .head {
+  .tabs[hidden] ~ main .head {
     padding-top: 24px;
   }
 
   /* The title and the view switch on one line. */
   .head.line,
-  .tabs[hidden] + .note[hidden] + .head.line,
-  .tabs[hidden] + .note + .head.line {
+  .tabs[hidden] ~ main .head.line {
     flex-direction: row;
     align-items: center;
     gap: 12px;
@@ -292,23 +290,8 @@
     font-weight: 600;
   }
 
-  /* Search bar */
-  .tools {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .toolrow {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-
   .search {
     position: relative;
-    flex: 1 1 200px;
-    min-width: 0;
   }
 
   /* The one look of text fields, text areas and selects. */
@@ -352,9 +335,132 @@
     display: none;
   }
 
-  h2 .n {
-    font-variant-numeric: tabular-nums;
-    letter-spacing: 0;
+  /* The frame of a view: the head with title, count, notes and fold control, the tools row, and
+     the groups and rows. No rule here knows a kind of view. */
+  .view {
+    gap: 0;
+    min-width: 0;
+    border: 1px solid var(--line-strong);
+    background: var(--bg);
+  }
+
+  @media (min-width: 701px) and (min-height: 481px) {
+    .view {
+      overflow: clip;
+      border-radius: var(--radius);
+    }
+  }
+
+  .view-head {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 40px;
+    padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+    background: var(--bg-head);
+  }
+
+  .view-head:not(:last-child) {
+    border-bottom: 1px solid var(--line-strong);
+  }
+
+  .view-fold {
+    display: flex;
+    flex: 1;
+    align-items: flex-start;
+    gap: var(--space-3);
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    scroll-margin: 84px 0 24px;
+  }
+
+  /* The whole head folds the view. */
+  .view-fold::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
+  .view-fold:focus-visible {
+    outline: none;
+  }
+
+  .view-fold:focus-visible::after {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .view-title {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .view-count {
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    font-weight: 400;
+    white-space: nowrap;
+  }
+
+  .view-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-3);
+    padding-right: var(--space-6);
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    overflow-wrap: anywhere;
+  }
+
+  /* Above what folds the view, for the whole time that shows on hover. */
+  .view-summary .since {
+    position: relative;
+    z-index: 1;
+  }
+
+  .view-tools {
+    padding: var(--space-2) var(--space-4);
+  }
+
+  .view-empty {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .view-tools + .view-empty {
+    border-top: 1px solid var(--line);
+  }
+
+  /* A group of rows inside a view, with a small head of its own. */
+  .group {
+    gap: 0;
+  }
+
+  .group-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    box-sizing: border-box;
+    min-height: var(--row);
+    padding: 0 var(--space-3) 0 var(--space-4);
+    border-top: 1px solid var(--line-strong);
+    background: var(--bg-head);
+    color: var(--ink-2);
+    font-size: var(--text-small);
+  }
+
+  .group-head > .n {
+    color: var(--ink-3);
+  }
+
+  .group-head > .icon {
+    margin-left: auto;
   }
 
   .empty {
@@ -389,16 +495,14 @@
     text-align: right;
   }
 
-  /* Needs you: each entry is its own card, the only objects on the page */
-  .queue {
-    gap: 10px;
+  .view .list > li {
+    padding: 14px var(--space-3) 14px var(--space-4);
+    border-top: 1px solid var(--line);
   }
 
-  .queue > li {
-    padding: 16px 18px;
-    background: var(--bg);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+  /* The head of the view has its own line below. */
+  .view > .list > li:first-child {
+    border-top: 0;
   }
 
   .body {
@@ -735,6 +839,11 @@
 
   /* Only a pointer that hovers leaves no hover behind after a press. */
   @media (hover: hover) {
+    .view-head:hover,
+    summary.group-head:hover {
+      background: var(--bg-hover);
+    }
+
     .btn:where(:not(:disabled, [aria-disabled="true"])):hover {
       background: var(--bg-hover);
     }
@@ -768,16 +877,6 @@
     border-radius: var(--radius);
     background: var(--bg-selected);
     overflow-wrap: anywhere;
-  }
-
-  /* Tracking lists: plain rows, no cards */
-  .track > li {
-    padding: 14px 12px;
-    border-top: 1px solid var(--line);
-  }
-
-  .track > li:last-child {
-    border-bottom: 1px solid var(--line);
   }
 
   .ref {
@@ -833,7 +932,7 @@
   }
 
   .custom-view .list > li.nested {
-    padding-left: 34px;
+    padding-left: calc(var(--space-4) + 22px);
   }
 
   .fold {
@@ -859,14 +958,19 @@
 
   /* The chevron of what folds, turned down while it is open. */
   button.fold > .icon,
-  summary h2 > .icon {
-    align-self: flex-start;
+  .view-fold > .icon,
+  .group-head > .icon {
     height: var(--leading);
     color: var(--ink-3);
   }
 
+  button.fold > .icon {
+    align-self: flex-start;
+  }
+
   button.fold[aria-expanded="true"] > .icon,
-  details[open] > summary h2 > .icon {
+  .view-fold[aria-expanded="true"] > .icon,
+  details[open] > .group-head > .icon {
     transform: rotate(90deg);
   }
 
@@ -1547,6 +1651,10 @@
       min-height: 44px;
       padding-block: 10px;
     }
+    .view-head,
+    summary.group-head {
+      min-height: 44px;
+    }
     .reach a,
     .ref a,
     .runs a,
@@ -1735,15 +1843,9 @@
       margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
       border-inline: 0;
     }
-    .queue > li {
-      padding: 14px;
-    }
     .list > li {
       grid-template-columns: 18px minmax(0, 1fr);
       column-gap: 10px;
-    }
-    .track > li {
-      padding-inline: 4px;
     }
   }
 }

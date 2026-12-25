@@ -154,10 +154,11 @@ The rows of a written view are items: a row of `deployments` is an item of kind 
 deploy request and the routes in `handlers/deployments.rs` (over `board_core::deployments`) write
 them; the route for items refuses them. All share the step after a write, `board_core::item_write`.
 
-On the page the view frame in `board.html` draws every custom view as one part of the keyed lists and
+On the page the view frame in `board.js` draws every custom view as one part of the keyed lists and
 knows none by name: what a view shows is decided in its module alone. The rows of a read view are no
 items: they have no `item`, number or `data-item`, and the part shows no count, so code that walks the
-lists' parts and rows must not expect them.
+lists' parts and rows must not expect them. The items stand in the same frame (`framePart()`), but are
+the page's own part and no registered view; their fold (`S.itemsFolded`) is kept in memory only.
 
 ## The live board
 
@@ -381,8 +382,9 @@ package, no `npm install`); CI runs it in the `page` job.
   (`framed()`), the mark of a view's row (`rowMark()`) and the memory of folds, also as several tabs
   share it (`mergedFolds()`). The page loads it before every script that uses it, and the server
   sends it at `/views.js` with `no-store` through `fixed_page`.
-- The view frame is the "custom views" block of `board.html`. It draws the head, asks for a module's
-  `detail`, keeps the folds, and hands `draw()` its `tools`, which are all a module may draw with.
+- The view frame is `framePart()` with the "custom views" block of `board.js`. It draws the head,
+  asks for a module's `detail`, keeps the folds, and hands `draw()` its `tools`, which are all a
+  module may draw with.
   A module's row without `itemId` is keyed `<sid>/view/<name>/<row key>` and rewritten in place; one
   with `itemId` is that item's row, with the item's key and controls, drawn through
   `tools.itemRow()`. The keys in `Views.FRAME_KEYS` are the frame's own.
@@ -395,8 +397,10 @@ package, no `npm install`); CI runs it in the `page` job.
   `smallest`, the smallest session.
 - The lists are never emptied and filled while they stay on screen: `wantedParts()` says which
   sections and rows there are to be, and `updateLists()` alone, by key (`updateChildren()`), puts
-  them on the page and takes them off. A row whose key and mark stay keeps its element; its number,
-  copy labels and time labels, its section's count and whether that is open are written in place.
+  them on the page and takes them off. They stand in two containers of `#app`, `main-views` (the
+  header and the custom views) and `main-items` (the items, the key hints and "Archive session"),
+  which stay the same whether they stand under or beside one another. A row whose key and mark stay
+  keeps its element; its number, copy labels and time labels, its section's count and whether that is open are written in place.
   `updateApp()` replaces the lists as a whole only when they come on screen, leave it or belong to
   another session. The header is not emptied first either: `updateHeader()` replaces its elements in
   one step, only when the mark of what `headerWanted()` builds them from differs, and

@@ -264,7 +264,7 @@ to keep a trial off the board of the session you are in.
 | `title` | The view's heading.                                                                                                                                                               |
 | `count` | A number or text on the title line, or `null`.                                                                                                                                    |
 | `empty` | The sentence shown when there is no row. It must not be empty.                                                                                                                    |
-| `notes` | Optional. Each is a text, or `{text, tone, since}`. A note without a tone stands on the title line, one with a tone (`warn`, `bad`) below it; either shows the time since `since` after its text. |
+| `notes` | Optional. Each is a text, or `{text, tone, since}`. The notes stand under the title, one with a tone (`warn`, `bad`) in its colour; each shows the time since `since` after its text. |
 | `rows`  | The rows, from top to bottom.                                                                                                                                                     |
 
 A row holds `key`, `rowMark` and whatever `draw` needs. The frame and the page read these:
@@ -301,11 +301,11 @@ as wide as the row.
 
 ### The frame's part
 
-The frame is `framed()` in `views.js` with the custom views block of `board.html`. Every view gets
+The frame is `framed()` in `views.js` with the custom views block of `board.js`. Every view gets
 from it, without a line in the module:
 
 - a part of its own above the items, with a head row (`section`) that folds the whole view,
-- a row with `model.empty` (`empty`) when there is no row and no note with a tone,
+- the sentence `model.empty` (`empty`) when there is no row and no note with a tone,
 - the folds and their memory, which a search opens without changing,
 - the hiding of rows that do not match a search,
 - the loading of the detail,

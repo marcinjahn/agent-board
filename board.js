@@ -138,7 +138,7 @@
     items: [],
     itemsBy: {},
     headerMark: "", // the mark of the header on the page, see updateHeader(); "" for an empty one
-    lists: null, // the lists on the page as {sid, el, parts}, see updateLists(); null without any
+    lists: null, // the lists on the page as {sid, columns}, see updateLists(); null without any
     drawnSid: null, // the sid the page was last drawn for
     placeSteps: null, // the steps of rows taken within keepPlace(); null outside of it
     placeRest: { distance: 0, scroll: 0, lists: null }, // what the last correction left, and where
@@ -153,6 +153,7 @@
     copyAdvice: null, // the advice to copy an answer as {form, text}, see dropCopyAdvice()
     query: "",
     cursor: null, // the row the keyboard cursor is on, by rowKey()
+    itemsFolded: false, // whether the frame of the items is folded, see foldItems()
     doneOpen: false,
     finishedPrsOpen: false,
     confirmArchive: null, // the sid whose archiving asks to be confirmed
@@ -766,6 +767,7 @@
       setNote(SESSION_GONE);
       return;
     }
+    S.itemsFolded = false;
     /* A session that cannot be controlled has no Control view to go to. */
     openSession(session.id, controlState(session) === "live" ? notice.view : null);
   }
@@ -945,10 +947,8 @@
     S.copied = copied;
     if (!S.lists) return;
     keepPlace(function () {
-      S.lists.parts.forEach(function (part) {
-        part.rows.forEach(function (row) {
-          if (row.item) writeCopyLabels(row.item);
-        });
+      rowsBelow(S.lists.columns, true).forEach(function (row) {
+        if (row.item) writeCopyLabels(row.item);
       });
     });
   }
@@ -1000,8 +1000,32 @@
 
   function setQuery(text) {
     S.query = text;
-    $("q").value = text;
+    searchInput.value = text;
     render();
+  }
+
+  /* The one search field. It stands in the frame of the items and goes with its text from one
+     session's frame to the next. */
+  var searchInput = h("input", {
+    type: "search",
+    class: "field",
+    id: "q",
+    placeholder: "Search items",
+    "aria-label": "Search items",
+    autocomplete: "off",
+    spellcheck: "false",
+    oninput: function (e) {
+      S.query = e.target.value;
+      render();
+    },
+  });
+
+  function searchTools() {
+    return h(
+      "div",
+      { class: "view-tools" },
+      h("div", { class: "search" }, searchInput, h("kbd", { "aria-hidden": "true", text: "/" })),
+    );
   }
 
   /* ---------- rendering ---------- */
@@ -1036,30 +1060,36 @@
     })[0];
   }
 
+  /* The part "Needs you" of `columns`, which are those on the page or those wanted there, or
+     undefined. */
+  function queueIn(columns) {
+    return withKey(withKey(columns[1].children, "items").children, "queue");
+  }
+
   /* While the redraw waits, draws anew only the rows whose tick the session has taken back: such
      a row would go on saying that Claude has seen what it asks for again. The row of an action
      has no text field, so nothing typed is lost with it, and its focus goes to the new row. */
   function drawTakenBack() {
     if (!S.lists || S.lists.sid !== S.sid) return;
-    var part = withKey(S.lists.parts, "queue");
+    var part = queueIn(S.lists.columns);
     if (!part) return;
-    var stale = part.rows.filter(function (row) {
+    var stale = part.children.filter(function (row) {
       return ItemRules.tickTakenBack(row.item, itemAt(row.el));
     });
     if (!stale.length) return;
-    var queue = withKey(wantedParts(), "queue");
-    var wanted = queue ? queue.rows : [];
+    var queue = queueIn(wantedParts());
+    var wanted = queue ? queue.children : [];
     keepPlace(function () {
       var memo = rememberFocus();
       var update = updateChildren(
-        part.el.querySelector(".list"),
-        part.rows,
-        part.rows.map(function (row) {
+        part.list,
+        part.children,
+        part.children.map(function (row) {
           return (stale.indexOf(row) >= 0 && withKey(wanted, row.key)) || row;
         }),
       );
-      part.rows = update.drawn;
-      part.rows.forEach(function (row) {
+      part.children = update.drawn;
+      part.children.forEach(function (row) {
         writeCopyLabels(row.item);
       });
       restoreFocus(memo);
@@ -1090,8 +1120,7 @@
 
   function rememberFocus() {
     var a = document.activeElement;
-    if (!a || !($("app").contains(a) || $("session").contains(a) || a === startButton))
-      return null;
+    if (!a || !($("app").contains(a) || a === startButton)) return null;
     var row = a.closest("[data-item]");
     return {
       el: a,
@@ -1118,14 +1147,18 @@
     );
   }
 
-  /* The rows of the lists that are not in a closed section, from top to bottom. */
+  /* The rows below `parts`, from top to bottom: with `all` also those in a folded or closed one. */
+  function rowsBelow(parts, all) {
+    return parts.reduce(function (rows, part) {
+      if (!all && (part.el.hidden || part.el.open === false)) return rows;
+      if (part.children) return rows.concat(rowsBelow(part.children, all));
+      return part.isRow ? rows.concat(part) : rows;
+    }, []);
+  }
+
+  /* The rows of both columns that are on the page to be seen. */
   function shownRows() {
-    var shown = [];
-    if (S.lists)
-      S.lists.parts.forEach(function (part) {
-        if (part.el.open !== false) shown = shown.concat(part.rows);
-      });
-    return shown;
+    return S.lists ? rowsBelow(S.lists.columns, false) : [];
   }
 
   /* Runs `change`, which may change the height of anything on the page, and keeps what is on
@@ -1238,8 +1271,9 @@
     var listed = !!session && !session.unreadable && shown.decisions;
     applyControlParts();
     updateHeader(session);
-    $("tools").hidden = !listed;
-    $("app").hidden = !shown.decisions;
+    $("main-items").hidden = !listed;
+    /* The Control view alone keeps the header. */
+    $("app").hidden = !shown.decisions && $("session").hidden;
     var layoutChanged = showSideBySide(shown.decisions && shown.control);
     var steps = updateApp(session, listed);
     dropCopyAdvice();
@@ -1255,21 +1289,32 @@
   /* The Decisions view: the lists of `session`, or what stands in their place. Gives the steps
      applied to rows. */
   function updateApp(session, listed) {
-    var app = $("app");
     if (!listed) {
       S.lists = null;
-      app.replaceChildren();
-      append(app, emptyPage(session));
+      clearColumns();
+      append($("main-views"), emptyPage(session));
       return [];
     }
     if (!S.lists || S.lists.sid !== session.id) {
-      S.lists = { sid: session.id, el: h("div", { class: "stack" }), parts: [] };
-      app.replaceChildren(S.lists.el);
+      clearColumns();
+      S.lists = {
+        sid: session.id,
+        columns: [$("main-views"), $("main-items")].map(function (el) {
+          return { el: el, list: el, children: [] };
+        }),
+      };
     }
     var steps = updateLists();
     markCursor();
     askForDetail();
     return steps;
+  }
+
+  /* The session's header stays where it is, and with it the focus in it. */
+  function clearColumns() {
+    var header = $("session");
+    while (header.nextSibling) header.nextSibling.remove();
+    $("main-items").replaceChildren();
   }
 
   /* What the page says when it has no session to show, or null when it has one. */
@@ -3631,24 +3676,136 @@
     ];
   }
 
-  /* A section with an empty list. The list's rows, the count and whether a collapsed section is open
-     are written by updateLists(). */
+  /* ---------- the frame of a view ---------- */
+
+  /* The frame that every custom view and the items stand in, as a part of the Decisions view.
+     `frame` has its `key` and `props`, the `head` as {mark, title, count, notes, open}, what to do
+     on a `fold`, and the parts of the `body`, which a folded frame hides. Optional are `tools`,
+     which builds what stands with the head, `empty`, the sentence where there is nothing to show,
+     and `headIsRow`, whether the head can be what keeps the page in place. */
+  function framePart(frame) {
+    var titleId = frame.key + "/title";
+    var head = {
+      key: frame.key + "/head",
+      mark: frame.head.mark,
+      isRow: frame.headIsRow,
+      build: function () {
+        return frameHead(frame, titleId);
+      },
+      rewrite: function (el) {
+        writeFrameHead(el, frame.head);
+      },
+    };
+    var tools = frame.tools && { key: frame.key + "/tools", mark: "", build: frame.tools };
+    var empty = frame.empty && {
+      key: frame.key + "/empty",
+      mark: frame.empty,
+      build: function () {
+        return h("p", { class: "empty view-empty", text: frame.empty });
+      },
+    };
+    var body = [empty].concat(frame.body).filter(Boolean);
+    body.forEach(function (part) {
+      part.hidden = !frame.head.open;
+    });
+    return {
+      key: frame.key,
+      mark: "",
+      children: [head, tools].filter(Boolean).concat(body),
+      build: function () {
+        return h("section", Object.assign({ "aria-labelledby": titleId }, frame.props));
+      },
+    };
+  }
+
+  function frameHead(frame, titleId) {
+    var el = h(
+      "div",
+      { class: "view-head" },
+      h(
+        "h2",
+        null,
+        h(
+          "button",
+          {
+            class: "view-fold",
+            type: "button",
+            id: frame.key + "/fold",
+            onclick: function (e) {
+              frame.fold(e.currentTarget.getAttribute("aria-expanded") !== "true");
+            },
+          },
+          h(
+            "span",
+            { class: "view-title" },
+            h("span", { id: titleId }),
+            " ",
+            h("span", { class: "view-count" }),
+          ),
+          icon("fold"),
+        ),
+      ),
+      h("div", { class: "view-summary" }),
+    );
+    writeFrameHead(el, frame.head);
+    return el;
+  }
+
+  /* Its button stays, and with it the focus and a press that has begun. */
+  function writeFrameHead(el, head) {
+    var title = el.querySelector(".view-title");
+    var count = title.querySelector(".view-count");
+    var summary = el.querySelector(".view-summary");
+    writeAttribute(el.querySelector(".view-fold"), "aria-expanded", String(head.open));
+    writeText(title.firstChild, head.title);
+    writeText(count, head.count == null ? "" : head.count);
+    count.hidden = head.count == null;
+    summary.replaceChildren();
+    append(
+      summary,
+      head.notes.map(function (note) {
+        return h(
+          "span",
+          { class: note.tone ? "hint " + note.tone : "hint" },
+          note.text + " ",
+          sinceLabel(note.since),
+        );
+      }),
+    );
+    summary.hidden = !summary.firstChild;
+  }
+
+  /* The user's own folding, like changeFold(). It lasts as long as the page. */
+  function foldItems(open) {
+    if (!searchTerms().length) S.itemsFolded = !open;
+    draw(function (change) {
+      change();
+    });
+  }
+
+  function openItems() {
+    if (S.lists && S.itemsFolded) foldItems(true);
+  }
+
+  /* A group of the items with an empty list. The list's rows, the count and whether a collapsed
+     group is open are written by updateLists(). */
   function section(id, label, list) {
     return h(
       "section",
-      { "aria-labelledby": id },
-      h("h2", { id: id }, label, h("span", { class: "n" })),
+      { class: "group", "aria-labelledby": id },
+      h("div", { class: "group-head" }, h("h3", { id: id, text: label }), h("span", { class: "n" })),
       list,
     );
   }
 
-  /* A section that is closed until the user opens it, which is remembered under `openKey` of the
+  /* A group that is closed until the user opens it, which is remembered under `openKey` of the
      state. A search opens it without that being remembered. */
   function collapsed(toggleId, label, openKey, list) {
     var sid = S.sid;
     return h(
       "details",
       {
+        class: "group",
         ontoggle: function (e) {
           if (!S.query.trim() && S.sid === sid) S[openKey] = e.target.open;
           markCursor();
@@ -3656,27 +3813,13 @@
       },
       h(
         "summary",
-        { id: toggleId },
-        h("h2", null, icon("fold"), label, h("span", { class: "n" })),
+        { class: "group-head", id: toggleId },
+        h("h3", { text: label }),
+        h("span", { class: "n" }),
+        icon("fold"),
       ),
       list,
     );
-  }
-
-  function emptyQueue() {
-    return h(
-      "section",
-      { "aria-labelledby": "h-queue" },
-      h("h2", { id: "h-queue" }, "Needs you"),
-      h("p", { class: "empty", text: "Nothing needs you right now." }),
-    );
-  }
-
-  function noMatch() {
-    return h("p", {
-      class: "empty",
-      text: "No items match “" + S.query.trim() + "”.",
-    });
   }
 
   /* Its buttons are for the session it was drawn for: while a redraw is held back another one may
@@ -3768,45 +3911,50 @@
     var frame = framedView(session, view);
     if (!frame) return null;
     var key = viewKey(session.id, view);
-    return {
+    var head = frame.rows[0];
+    var rows = frame.rows.slice(1);
+    var empty = rows.filter(function (row) {
+      return row.key === Views.FRAME_KEYS.empty;
+    })[0];
+    return framePart({
       key: key,
-      mark: "",
-      rows: frame.rows.map(function (row) {
-        return row.itemId === undefined
-          ? viewRow(session.id, view, row)
-          : viewItemRow(session.id, view, row);
-      }),
-      build: function () {
-        return h(
-          "section",
-          {
-            class: "custom-view",
-            "data-view": view.name,
-            "aria-labelledby": viewTitleId(key),
-          },
-          h("ul", { class: "list track" }),
-        );
+      props: { class: "view custom-view", "data-view": view.name },
+      head: Object.assign({ mark: head.rowMark }, head),
+      headIsRow: true,
+      fold: function (open) {
+        changeFold(session.id, view, head.key, open);
       },
-    };
-  }
-
-  function viewTitleId(key) {
-    return key + "/title";
+      empty: empty && empty.text,
+      body:
+        empty || !rows.length
+          ? []
+          : [
+              {
+                key: key + "/rows",
+                mark: "",
+                children: rows.map(function (row) {
+                  return row.itemId === undefined
+                    ? viewRow(session.id, view, row)
+                    : viewItemRow(session.id, view, row);
+                }),
+                build: function () {
+                  return h("ul", { class: "list track" });
+                },
+              },
+            ],
+    });
   }
 
   /* A row that is no item: it has no number, and the keyboard cursor passes it over. */
   function viewRow(sid, view, row) {
     var key = viewKey(sid, view) + "/" + row.key;
     function build() {
-      var place = { sid: sid, view: view, row: row, id: key };
-      if (row.key === Views.FRAME_KEYS.head) return renderViewHead(place);
-      if (row.key === Views.FRAME_KEYS.empty)
-        return foldingRow(place, {}, h("span", { class: "empty", text: row.text }));
-      return view.draw(row, viewTools(place));
+      return view.draw(row, viewTools({ sid: sid, view: view, row: row, id: key }));
     }
     return {
       key: key,
       mark: row.rowMark,
+      isRow: true,
       build: build,
       rewrite: function (el) {
         rewriteViewRow(el, build());
@@ -3824,6 +3972,7 @@
       mark: S.writing[key]
         ? ListUpdate.rowMark({ item: item, writing: true })
         : JSON.stringify([row.rowMark, ListUpdate.rowMark({ item: item })]),
+      isRow: true,
       number: row.number,
       item: item,
       build: function () {
@@ -3942,54 +4091,6 @@
         idButton(item),
       ),
     );
-  }
-
-  /* The title with the count and the plain notes on its line, and the notes with a tone below. */
-  function renderViewHead(place) {
-    var head = place.row;
-    var hints = [head.count]
-      .concat(
-        head.notes
-          .filter(function (note) {
-            return !note.tone;
-          })
-          .map(function (note) {
-            var since = sinceLabel(note.since);
-            return since ? [note.text + " ", since] : note.text;
-          }),
-      )
-      .filter(function (text) {
-        return text != null;
-      });
-    return foldingRow(
-      place,
-      head,
-      h(
-        "span",
-        { class: "row" },
-        h("span", {
-          class: "title",
-          id: viewTitleId(viewKey(place.sid, place.view)),
-          text: head.title,
-        }),
-        hints.map(function (text) {
-          /* The space parts the texts where the button's name is read. */
-          return [" ", h("span", { class: "hint" }, text)];
-        }),
-      ),
-      head.notes
-        .filter(function (note) {
-          return note.tone;
-        })
-        .map(tonedNote),
-    );
-  }
-
-  function tonedNote(note) {
-    return [
-      h("span", { class: "hint " + note.tone, text: note.text }),
-      sinceLabel(note.since),
-    ];
   }
 
   /* How long ago `iso` was, with the whole time on hover; null where it is no time. */
@@ -4125,6 +4226,7 @@
           writing: S.writing[key],
           editing: S.editing[key],
         }),
+        isRow: true,
         number: entry.n,
         item: item,
         build: function () {
@@ -4156,9 +4258,11 @@
       });
   }
 
-  /* The parts the Decisions view is to have, from top to bottom. A part is `{ key, mark, build }`
-     like a row; one with a list also has the `rows` wanted in it, where its heading shows a number
-     that `count`, and where it can be closed, whether it is to be `open`. */
+  /* What the two columns of the Decisions view are to have, each as its `children` from top to
+     bottom: the custom views, then the items with what stands below them. A child is
+     `{ key, mark, build }`; a part that holds others has them as its own `children`. Where its
+     heading shows a number it has that `count`, where it can be closed, whether it is to be `open`,
+     and where a folded frame hides it, whether it is `hidden`. */
   function wantedParts() {
     var numbered = ItemRules.numbered(openActionsAndDecisions(), matches);
     var mirrored = mirroredEntries();
@@ -4196,11 +4300,12 @@
       });
     var searching = !!S.query.trim();
     var session = currentSession();
-    var parts = viewsOf(session)
+    var views = viewsOf(session)
       .map(function (view) {
         return viewPart(session, view);
       })
       .filter(Boolean);
+    var groups = [];
 
     /* `count` is what the heading shows, when that is not every row. */
     function addList(key, entries, renderEntry, build, openKey, count) {
@@ -4208,12 +4313,12 @@
       var part = {
         key: key,
         mark: "",
-        rows: wantedRows(entries, renderEntry),
+        children: wantedRows(entries, renderEntry),
         count: count === undefined ? entries.length : count,
         build: build,
       };
       if (openKey) part.open = S[openKey] || searching;
-      parts.push(part);
+      groups.push(part);
     }
 
     addList(
@@ -4226,8 +4331,6 @@
       undefined,
       queueCount,
     );
-    if (!queue.length && !searching)
-      parts.push({ key: "queue-empty", mark: "", build: emptyQueue });
     addList("prs", prs.toMerge, renderPr, function () {
       return section(
         "h-prs",
@@ -4266,14 +4369,31 @@
       },
       "doneOpen",
     );
-    if (searching && !parts.length)
-      parts.push({ key: "no-match", mark: S.query.trim(), build: noMatch });
-    parts.push({
+    var empty = null;
+    if (!searching && !queue.length) empty = "Nothing needs you right now.";
+    if (searching && !groups.length) empty = "No items match “" + S.query.trim() + "”.";
+    var open = !S.itemsFolded || searching;
+    var items = framePart({
+      key: "items",
+      props: { class: "view" },
+      head: {
+        mark: JSON.stringify([queueCount, open]),
+        title: "Items",
+        count: queueCount,
+        notes: [],
+        open: open,
+      },
+      fold: foldItems,
+      tools: searchTools,
+      empty: empty,
+      body: groups,
+    });
+    var foot = {
       key: "foot",
       mark: JSON.stringify([S.sideBySide, S.confirmArchive === S.sid]),
       build: renderFoot,
-    });
-    return parts;
+    };
+    return [{ children: views }, { children: [items, foot] }];
   }
 
   /* Turns the children of `parent`, recorded in `drawn`, into the `wanted` ones. A child that stays
@@ -4301,15 +4421,7 @@
         old.mark = next.mark;
         return;
       }
-      if (step.type !== "move") {
-        children[step.key] = {
-          key: next.key,
-          mark: next.mark,
-          item: next.item,
-          el: next.build(),
-          rows: [],
-        };
-      }
+      if (step.type !== "move") children[step.key] = drawnChild(next);
       var el = children[step.key].el;
       if (step.type === "replace") old.el.replaceWith(el);
       else parent.insertBefore(el, step.before === null ? null : children[step.before].el);
@@ -4322,40 +4434,71 @@
     };
   }
 
+  /* The record of a child that is built now. Its own children go into its `.list`, or into the
+     element itself where it has none. */
+  function drawnChild(wanted) {
+    var el = wanted.build();
+    return {
+      key: wanted.key,
+      mark: wanted.mark,
+      item: wanted.item,
+      isRow: wanted.isRow,
+      el: el,
+      list: wanted.children ? el.querySelector(".list") || el : null,
+      children: wanted.children ? [] : null,
+    };
+  }
+
   /* Brings the lists on the page up to date; nothing else puts a part or a row there or takes one
-     off. Gives the steps it applied to rows. */
+     off. The columns are the same two whether they stand beside or under one another, so that
+     changes no list. Gives the steps it applied. */
   function updateLists() {
-    var before = S.lists.parts;
+    var columns = S.lists.columns;
     var wanted = wantedParts();
-    var parts = updateChildren(S.lists.el, before, wanted).drawn;
-    S.lists.parts = parts;
-
-    var steps = [];
-    before.forEach(function (part) {
-      if (parts.indexOf(part) < 0) steps = steps.concat(ListUpdate.steps(part.rows, []));
-    });
-    wanted.forEach(function (want, index) {
-      if (!want.rows) return;
-      var part = parts[index];
-      var update = updateChildren(part.el.querySelector(".list"), part.rows, want.rows);
-      part.rows = update.drawn;
-      steps = steps.concat(update.steps);
-    });
-
-    wanted.forEach(function (want, index) {
-      if (!want.rows) return;
-      var part = parts[index];
-      if ("count" in want) writeText(part.el.querySelector(".n"), want.count);
-      if ("open" in want && part.el.open !== want.open) part.el.open = want.open;
-      part.rows.forEach(function (row, at) {
-        if (row.item) {
-          writeNumber(row.el, want.rows[at].number);
-          writeCopyLabels(row.item);
-        }
-        row.el.querySelectorAll("[data-ts]").forEach(writeTimeLabel);
-      });
+    var steps = columns.reduce(function (steps, column, index) {
+      return steps.concat(updateBelow(column, wanted[index].children));
+    }, []);
+    /* Only now is every id on the page once. */
+    columns.forEach(function (column, index) {
+      writeValuesBelow(column, wanted[index].children);
     });
     return steps;
+  }
+
+  /* Turns all that is below `part` into what is `wanted` there. Gives the steps applied, with one
+     for every row that went with a part taken off. */
+  function updateBelow(part, wanted) {
+    var before = part.children;
+    var update = updateChildren(part.list, before, wanted);
+    var steps = update.steps;
+    part.children = update.drawn;
+    before.forEach(function (child) {
+      if (child.children && part.children.indexOf(child) < 0)
+        steps = steps.concat(ListUpdate.steps(rowsBelow([child], true), []));
+    });
+    wanted.forEach(function (want, index) {
+      if (want.children)
+        steps = steps.concat(updateBelow(part.children[index], want.children));
+    });
+    return steps;
+  }
+
+  function writeValuesBelow(part, wanted) {
+    wanted.forEach(function (want, index) {
+      var child = part.children[index];
+      if ("count" in want) writeText(child.el.querySelector(".n"), want.count);
+      if ("open" in want && child.el.open !== want.open) child.el.open = want.open;
+      if ("hidden" in want && child.el.hidden !== want.hidden) child.el.hidden = want.hidden;
+      if (want.children) {
+        writeValuesBelow(child, want.children);
+        return;
+      }
+      if (child.item) {
+        writeNumber(child.el, want.number);
+        writeCopyLabels(child.item);
+      }
+      child.el.querySelectorAll("[data-ts]").forEach(writeTimeLabel);
+    });
   }
 
   function keyHint(keys, label) {
@@ -5036,8 +5179,14 @@
     });
   }
 
+  /* The rows to step onto from elsewhere. Folded items are opened when there is no other. */
+  function reachableRows() {
+    if (!rows().length) openItems();
+    return rows();
+  }
+
   function focusCursor() {
-    var list = rows();
+    var list = reachableRows();
     var target =
       list.filter(function (el) {
         return el.tabIndex === 0;
@@ -5117,7 +5266,7 @@
   function isTextEntry(el) {
     return (
       !!el &&
-      (el === $("q") ||
+      (el === searchInput ||
         el === $("message-text") ||
         (isTextField(el) && ($("app").contains(el) || $("start-panel").contains(el))))
     );
@@ -5270,7 +5419,7 @@
     if (e.ctrlKey || e.metaKey || e.altKey || S.phase !== "ready") return;
     var t = e.target;
     var tag = t.tagName;
-    var search = $("q");
+    var search = searchInput;
     var rowEl = t.closest ? t.closest("[data-item]") : null;
 
     if (tag === "INPUT" && t.type !== "checkbox") {
@@ -5281,7 +5430,7 @@
           focusCursor();
         } else if (e.key === "ArrowDown" || e.key === "Enter") {
           e.preventDefault();
-          var first = rows()[0];
+          var first = reachableRows()[0];
           if (first) first.focus();
         }
       } else if (e.key === "Escape" && rowEl) {
@@ -5296,6 +5445,7 @@
     switch (e.key) {
       case "/":
         e.preventDefault();
+        openItems();
         search.focus();
         search.select();
         break;
@@ -5530,11 +5680,6 @@
   }
 
   /* ---------- boot ---------- */
-
-  $("q").addEventListener("input", function (e) {
-    S.query = e.target.value;
-    render();
-  });
 
   document.addEventListener("focusout", drawDeferredSoon);
   ["mousedown", "mouseup", "mousemove", "pointercancel"].forEach(function (type) {

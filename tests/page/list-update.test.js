@@ -339,6 +339,30 @@ test("a row that went from one list to another is not looked at", () => {
   assert.strictEqual(lookedAt(placed("a b c", 60), AREA, applied), "b");
 });
 
+test("a view that comes or goes above the items leaves the item on screen in its place", () => {
+  /* The views' column stands above the items' and ends above the area. */
+  const before = placed("v1 v2 i1 i2", -160);
+  const views = list("v1 v2");
+  for (const [wanted, height] of [
+    ["v1 new v2", 100],
+    ["v2", -100],
+  ]) {
+    const applied = [...steps(views, list(wanted)), ...steps(list("i1 i2"), list("i1 i2"))];
+    const key = lookedAt(before, AREA, applied);
+    assert.strictEqual(key, "i1", wanted);
+    const { top } = before.find((row) => row.key === key);
+    assert.strictEqual(
+      correction({ before: top, after: top + height, scroll: 500, rest: 0 }).distance,
+      height,
+    );
+  }
+});
+
+test("a view that goes while it is partly on screen leaves the item below it in its place", () => {
+  const applied = steps(list("v1 v2"), list("v1"));
+  assert.strictEqual(lookedAt(placed("v1 v2 i1 i2", -140), AREA, applied), "i1");
+});
+
 test("a row with no part inside the area is not looked at", () => {
   assert.strictEqual(lookedAt(placed("a b c", -60), AREA, []), "b");
   assert.strictEqual(lookedAt(placed("a b", -50), AREA, []), "b");
