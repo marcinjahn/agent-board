@@ -140,6 +140,8 @@ async fn the_host_guard_accepts_the_configured_addresses_and_host_names() {
         "[fe80::1]:47433",
         "pc.lan:47433",
         "PC.LAN:47433",
+        "pc.lan",
+        "PC.LAN",
         "localhost:47433",
     ] {
         assert_eq!(status(host).await, StatusCode::OK, "{host}");
@@ -147,6 +149,8 @@ async fn the_host_guard_accepts_the_configured_addresses_and_host_names() {
     for host in [
         "192.168.1.20",
         "192.168.1.20:1",
+        "pc.lan:1",
+        "other.lan",
         "other.lan:47433",
         "0.0.0.0:47433",
     ] {

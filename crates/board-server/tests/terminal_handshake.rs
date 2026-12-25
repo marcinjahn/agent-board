@@ -205,6 +205,8 @@ async fn the_boards_own_addresses_and_configured_host_names_may_open_the_termina
         ("pc.lan:47433", "http://PC.LAN:47433"),
         (OWN_HOST, "http://pc.lan:47433"),
         ("192.168.1.20:47433", "http://192.168.1.20:47433"),
+        ("pc.lan", "https://pc.lan"),
+        ("pc.lan:47433", "https://pc.lan:47433"),
     ] {
         assert_eq!(
             desk.refusal(host, Some(origin)).await,
@@ -212,11 +214,18 @@ async fn the_boards_own_addresses_and_configured_host_names_may_open_the_termina
             "{host} {origin}"
         );
     }
-    assert_eq!(
-        desk.refusal("pc.lan:47433", Some("http://other.lan:47433"))
-            .await,
-        (StatusCode::FORBIDDEN, ORIGIN_REFUSAL.to_owned()),
-    );
+    for origin in [
+        "http://other.lan:47433",
+        "https://other.lan:47433",
+        "https://192.168.1.20:47433",
+        "https://localhost:47433",
+    ] {
+        assert_eq!(
+            desk.refusal("pc.lan:47433", Some(origin)).await,
+            (StatusCode::FORBIDDEN, ORIGIN_REFUSAL.to_owned()),
+            "{origin}"
+        );
+    }
 }
 
 #[tokio::test]

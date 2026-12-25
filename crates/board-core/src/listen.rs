@@ -236,39 +236,45 @@ impl ListenAddresses {
     /// Whether `host`, the raw value of a `Host` header, names this server on `port`.
     ///
     /// Names (`localhost`, the configured host names and the local name) match in any letter
-    /// case; addresses and the port match exactly, and a value without the port is not accepted.
-    /// Unspecified addresses (`0.0.0.0`, `::`) are bind targets, never host names.
+    /// case; addresses and the port match exactly. A value without the port is accepted only for a
+    /// configured host name that is neither an IP address nor `localhost`, as a proxy on the
+    /// default port of its scheme passes it on. Unspecified addresses (`0.0.0.0`, `::`) are bind
+    /// targets, never host names.
     #[must_use]
     pub fn accepts_host(&self, host: &[u8], port: u16) -> bool {
         let Ok(host) = std::str::from_utf8(host) else {
             return false;
         };
         let Some((name, host_port)) = host.rsplit_once(':') else {
-            return false;
+            return self.is_configured_name(host);
         };
-        if host_port != port.to_string() {
-            return false;
-        }
-        self.is_address_of_board(name) || self.is_name_of_board(name)
+        host_port == port.to_string()
+            && (self.is_address_of_board(name) || self.is_name_of_board(name))
     }
 
     /// Whether `origin`, the raw value of an `Origin` header, is this server on `port`.
     ///
-    /// Only the plain `http://<authority>` form is accepted: no user information, path, query,
-    /// fragment or trailing `/`. An authority without a port stands for port 80. The authority
-    /// must then pass [`accepts_host`](Self::accepts_host), so both guards accept the same names.
+    /// Only the bare `http://<authority>` and `https://<authority>` forms are accepted: no user
+    /// information, path, query, fragment or trailing `/`.
+    ///
+    /// An `http` authority without a port stands for port 80, and the authority must then pass
+    /// [`accepts_host`](Self::accepts_host), so both guards accept the same names.
+    ///
+    /// The server itself speaks plain HTTP, so an `https` origin is that of a proxy in front of
+    /// it: the authority must be a configured host name that is neither an IP address nor
+    /// `localhost`, with `port` or without a port.
     #[must_use]
     pub fn accepts_origin(&self, origin: &[u8], port: u16) -> bool {
-        let Some(authority) = origin
-            .strip_prefix(b"http://")
-            .filter(|authority| authority.is_ascii())
-            .and_then(|authority| std::str::from_utf8(authority).ok())
-        else {
-            return false;
-        };
-        if authority.contains(['@', '/', '?', '#']) {
-            return false;
+        if let Some(authority) = authority_of(origin, b"http://") {
+            self.accepts_http_authority(authority, port)
+        } else if let Some(authority) = authority_of(origin, b"https://") {
+            self.accepts_https_authority(authority, port)
+        } else {
+            false
         }
+    }
+
+    fn accepts_http_authority(&self, authority: &str, port: u16) -> bool {
         let has_port = authority
             .rsplit_once(':')
             .is_some_and(|(_, last)| !last.ends_with(']'));
@@ -276,6 +282,18 @@ impl ListenAddresses {
             self.accepts_host(authority.as_bytes(), port)
         } else {
             self.accepts_host(format!("{authority}:80").as_bytes(), port)
+        }
+    }
+
+    fn accepts_https_authority(&self, authority: &str, port: u16) -> bool {
+        match authority.rsplit_once(':') {
+            // A browser leaves the default port out, so a written `443` is not from one.
+            Some((name, origin_port)) => {
+                origin_port != "443"
+                    && origin_port == port.to_string()
+                    && self.is_configured_name(name)
+            }
+            None => self.is_configured_name(authority),
         }
     }
 
@@ -312,6 +330,16 @@ impl ListenAddresses {
             .any(|known| known.eq_ignore_ascii_case(name))
     }
 
+    /// Whether `name` is a configured host name that is neither an IP address nor `localhost`.
+    fn is_configured_name(&self, name: &str) -> bool {
+        !name.eq_ignore_ascii_case("localhost")
+            && name.parse::<IpAddr>().is_err()
+            && self
+                .host_names
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(name))
+    }
+
     fn binds_all_ipv4(&self) -> bool {
         self.addresses.contains(&IpAddr::V4(Ipv4Addr::UNSPECIFIED))
     }
@@ -319,6 +347,16 @@ impl ListenAddresses {
     fn binds_all_ipv6(&self) -> bool {
         self.addresses.contains(&IpAddr::V6(Ipv6Addr::UNSPECIFIED))
     }
+}
+
+/// The authority of `origin`, if the origin is `scheme` followed by an ASCII authority and nothing
+/// else.
+fn authority_of<'a>(origin: &'a [u8], scheme: &[u8]) -> Option<&'a str> {
+    origin
+        .strip_prefix(scheme)
+        .filter(|authority| authority.is_ascii())
+        .and_then(|authority| std::str::from_utf8(authority).ok())
+        .filter(|authority| !authority.contains(['@', '/', '?', '#']))
 }
 
 /// An address as it is written in a URL or a `Host` header; IPv6 goes in brackets.
@@ -482,10 +520,41 @@ mod tests {
         assert!(listen.accepts_host(b"BOARD.LAN:7433", 7433));
         assert!(listen.accepts_host(b"Board.lan:7433", 7433));
         assert!(listen.accepts_host(b"LOCALHOST:7433", 7433));
-        assert!(!listen.accepts_host(b"board.lan", 7433));
         assert!(!listen.accepts_host(b"other.lan:7433", 7433));
         assert!(!listen.accepts_host(b"board.lan:7433 ", 7433));
         assert!(!listen.accepts_host(b" board.lan:7433", 7433));
+    }
+
+    fn behind_a_proxy() -> ListenAddresses {
+        listening(
+            &["192.168.1.5", "fd00::5"],
+            &["board.lan", "192.168.1.9", "localhost"],
+        )
+        .with_local_name(LocalName::from_host_name("mypc"))
+    }
+
+    #[test]
+    fn only_a_configured_name_is_accepted_as_a_host_without_the_port() {
+        let listen = behind_a_proxy();
+        for host in [&b"board.lan"[..], b"BOARD.LAN", b"Board.Lan"] {
+            assert!(listen.accepts_host(host, 7433), "{host:?}");
+        }
+        for host in [
+            &b"192.168.1.9"[..],
+            b"localhost",
+            b"LOCALHOST",
+            b"127.0.0.1",
+            b"192.168.1.5",
+            b"[fd00::5]",
+            b"other.lan",
+            b"mypc.local",
+            b"mypc",
+            b"board.lan:",
+            b"board.lan ",
+            b" board.lan",
+        ] {
+            assert!(!listen.accepts_host(host, 7433), "{host:?}");
+        }
     }
 
     #[test]
@@ -614,7 +683,84 @@ mod tests {
     }
 
     #[test]
-    fn only_the_plain_http_origin_form_is_accepted() {
+    fn an_http_origin_of_a_configured_name_without_a_port_stands_for_port_80() {
+        let listen = listening(&[], &["board.lan"]);
+        assert!(!listen.accepts_origin(b"http://board.lan", 7433));
+        assert!(listen.accepts_origin(b"http://board.lan", 80));
+    }
+
+    #[test]
+    fn an_https_origin_of_a_configured_name_is_accepted_with_the_port_or_none() {
+        let listen = behind_a_proxy();
+        for origin in [
+            &b"https://board.lan:7433"[..],
+            b"https://BOARD.LAN:7433",
+            b"https://board.lan",
+            b"https://Board.Lan",
+        ] {
+            assert!(listen.accepts_origin(origin, 7433), "{origin:?}");
+        }
+    }
+
+    #[test]
+    fn an_https_origin_of_anything_else_is_refused() {
+        let listen = behind_a_proxy();
+        for origin in [
+            &b"https://board.lan:7434"[..],
+            b"https://board.lan:443",
+            b"https://other.lan:7433",
+            b"https://other.lan",
+            b"https://localhost:7433",
+            b"https://localhost",
+            b"https://127.0.0.1:7433",
+            b"https://127.0.0.1",
+            b"https://192.168.1.5:7433",
+            b"https://[fd00::5]:7433",
+            b"https://192.168.1.9:7433",
+            b"https://192.168.1.9",
+            b"https://mypc.local:7433",
+            b"https://mypc:7433",
+        ] {
+            assert!(!listen.accepts_origin(origin, 7433), "{origin:?}");
+        }
+    }
+
+    #[test]
+    fn the_default_https_port_is_never_written_in_an_origin() {
+        let listen = listening(&[], &["board.lan"]);
+        assert!(listen.accepts_origin(b"https://board.lan", 443));
+        assert!(!listen.accepts_origin(b"https://board.lan:443", 443));
+    }
+
+    #[test]
+    fn an_https_origin_in_any_other_form_is_refused() {
+        let listen = listening(&[], &["board.lan"]);
+        for origin in [
+            &b"HTTPS://board.lan:7433"[..],
+            b"wss://board.lan:7433",
+            b"board.lan:7433",
+            b"https://",
+            b"https://board.lan:",
+            b"https://board.lan:7433/",
+            b"https://board.lan/",
+            b"https://board.lan:7433/board",
+            b"https://board.lan:7433?x=1",
+            b"https://board.lan:7433#top",
+            b"https://user@board.lan:7433",
+            b"https://user@board.lan",
+            b"https://user:pass@board.lan:7433",
+            b"https://example.com@board.lan:7433",
+            b"https://board.lan:7433 ",
+            b"https://board.lan ",
+            b"https://board.lan:7433\xff",
+            "https://board.lan\u{142}:7433".as_bytes(),
+        ] {
+            assert!(!listen.accepts_origin(origin, 7433), "{origin:?}");
+        }
+    }
+
+    #[test]
+    fn a_loopback_origin_is_accepted_only_in_the_plain_http_form() {
         let listen = ListenAddresses::default();
         for origin in [
             &b"https://localhost:7433"[..],
