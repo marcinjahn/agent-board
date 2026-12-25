@@ -153,7 +153,7 @@ mod tests {
             post(
                 Arc::clone(&fixture.app),
                 request.as_object().unwrap().clone(),
-                caller,
+                caller.clone(),
             )
         };
         assert_eq!(ask(false).await.unwrap()["entries"][0]["id"], "session/s");

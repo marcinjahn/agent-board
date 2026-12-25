@@ -1,0 +1,93 @@
+//! Stand-ins for what no test may touch: the push services and the desktop.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use board_core::config::Config;
+use board_desktop::presence::test_support::PresenceByHand;
+use board_desktop::presence::{Presence, PresenceMonitor};
+use jiff::Timestamp;
+
+use crate::push::engine::PushParts;
+use crate::push::message::PushRequest;
+use crate::push::sender::{Failure, Outcome, PushSender};
+use crate::{App, Options};
+
+/// Takes the place of the push services and of the signal of the user's presence. A push is
+/// accepted unless told otherwise, and the user is at this computer until set otherwise.
+pub struct PushStandIn {
+    pub presence: PresenceByHand,
+    service: Arc<Service>,
+}
+
+#[derive(Default)]
+struct Service {
+    unreachable: AtomicBool,
+    sent_to: Mutex<Vec<String>>,
+}
+
+impl PushSender for Service {
+    fn send(&self, request: PushRequest) -> Outcome {
+        let address = request.into_http().uri().to_string();
+        self.sent_to
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(address);
+        if self.unreachable.load(Ordering::SeqCst) {
+            Outcome::Failed(Failure::NoConnection)
+        } else {
+            Outcome::Accepted
+        }
+    }
+}
+
+impl Default for PushStandIn {
+    fn default() -> Self {
+        Self {
+            presence: PresenceByHand::new("by hand", Presence::AtHost),
+            service: Arc::default(),
+        }
+    }
+}
+
+impl PushStandIn {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// As [`App::new`], with these stand-ins for push notifications.
+    #[must_use]
+    pub fn app(&self, config: Config) -> App {
+        let service = Arc::clone(&self.service);
+        let presence = self.presence.clone();
+        App::build(
+            config,
+            Options {
+                push: PushParts {
+                    sender: Box::new(move || Ok(service)),
+                    presence: Box::new(move |_| {
+                        PresenceMonitor::new(vec![Box::new(presence.clone())])
+                    }),
+                    clock: Arc::new(Timestamp::now),
+                },
+                ..Options::default()
+            },
+        )
+    }
+
+    /// Makes every later push fail to connect.
+    pub fn refuse_connections(&self) {
+        self.service.unreachable.store(true, Ordering::SeqCst);
+    }
+
+    /// The endpoints that pushes were sent to, oldest first.
+    #[must_use]
+    pub fn sent_to(&self) -> Vec<String> {
+        self.service
+            .sent_to
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}

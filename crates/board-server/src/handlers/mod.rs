@@ -11,6 +11,7 @@ pub(crate) mod events;
 pub(crate) mod images;
 pub(crate) mod initiative;
 pub(crate) mod items;
+pub(crate) mod push;
 pub(crate) mod qr;
 pub(crate) mod registration;
 pub(crate) mod sessions;

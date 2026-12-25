@@ -34,6 +34,7 @@ use crate::plan_answers::PlanAnswers;
 use crate::plan_facts::PlanFacts;
 use crate::prompt_turns::PromptTurns;
 use crate::push::engine::{PushEngine, PushParts, PushUnavailable};
+use crate::push::kept::KeptSubscriptions;
 use crate::refused_names::RefusedNames;
 use crate::routes::Id;
 use crate::start::StartTimings;
@@ -71,6 +72,8 @@ pub(crate) struct AppState {
     pub images: Arc<ImagesDirectory>,
     /// The push notifications, or why there are none.
     pub push: Result<Arc<PushEngine>, PushUnavailable>,
+    /// What stays stored while there are no push notifications.
+    pub kept_subscriptions: KeptSubscriptions,
     events: EventLog,
     boards: Mutex<Boards>,
     endings: Endings,
@@ -114,6 +117,7 @@ impl AppState {
             refused_names: RefusedNames::default(),
             images: Arc::new(ImagesDirectory::new(&config.state_dir)),
             push: Err(PushUnavailable::Off(PushOff::NotOn)),
+            kept_subscriptions: KeptSubscriptions::new(&config.push),
             shutdown,
             config,
         }

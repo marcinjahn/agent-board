@@ -87,6 +87,16 @@ pub(crate) enum PushUnavailable {
     Subscriptions(#[from] SubscriptionStoreError),
 }
 
+impl PushUnavailable {
+    /// Why push notifications are off, as it is shown.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Off(off) => off.reason().to_owned(),
+            Self::Subscriptions(error) => error.to_string(),
+        }
+    }
+}
+
 /// What became of a push to one device, told without anything of the subscription.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SendResult {

@@ -7,7 +7,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use axum::http::Method;
+use axum::http::{HeaderMap, Method};
 use serde_json::Value;
 
 use crate::caller::Caller;
@@ -73,7 +73,27 @@ pub(crate) enum Route {
     /// A request to deploy a pull request. Its hub is chosen under the board lock, and the request
     /// is typed into that hub's session after the lock is given back.
     RequestDeploy,
+    /// Push notifications, which the board lock does not guard.
+    Push(PushRoute),
     Locked(LockedRoute),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PushRoute {
+    /// Whether push notifications are on, and whether the device that asks can subscribe.
+    State,
+    /// A device subscribing itself, which this machine never can.
+    Subscribe,
+    /// Whether an endpoint is held, changing its switches if the request names any.
+    Check,
+    /// The end of the subscription at an endpoint.
+    Forget,
+    /// The state and every subscription, for this machine only.
+    Host,
+    /// The end of a subscription named by its id, for this machine only.
+    Remove,
+    /// A test notification, for this machine only.
+    Test,
 }
 
 /// A route that runs under the board-write lock.
@@ -129,6 +149,21 @@ impl Route {
             ("GET", ["board"]) => return Some(Self::Board),
             ("POST", ["cleanup"]) => return Some(Self::Cleanup),
             ("POST", ["deploy-requests"]) => return Some(Self::RequestDeploy),
+            ("GET", ["push"]) => return Some(Self::Push(PushRoute::State)),
+            ("POST", ["push", "subscriptions"]) => {
+                return Some(Self::Push(PushRoute::Subscribe));
+            }
+            ("POST", ["push", "subscriptions", "check"]) => {
+                return Some(Self::Push(PushRoute::Check));
+            }
+            ("POST", ["push", "subscriptions", "forget"]) => {
+                return Some(Self::Push(PushRoute::Forget));
+            }
+            ("GET", ["push", "host"]) => return Some(Self::Push(PushRoute::Host)),
+            ("POST", ["push", "subscriptions", "remove"]) => {
+                return Some(Self::Push(PushRoute::Remove));
+            }
+            ("POST", ["push", "test"]) => return Some(Self::Push(PushRoute::Test)),
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
             ("PATCH", ["sessions", sid, "items", item]) => {
                 LockedRoute::PatchItem(Id::parse(sid)?, Id::parse(item)?)
@@ -172,6 +207,7 @@ impl Route {
         self,
         app: Arc<AppState>,
         input: Fields,
+        headers: &HeaderMap,
         caller: Caller,
     ) -> Result<Value, Error> {
         let remote = caller.address();
@@ -192,6 +228,7 @@ impl Route {
             Self::Board => handlers::board::get(app).await,
             Self::Cleanup => handlers::cleanup::post(app, input, caller).await,
             Self::RequestDeploy => handlers::deploy::request(app, input).await,
+            Self::Push(route) => route.serve(app, input, headers, caller).await,
             Self::Locked(route) => {
                 let handed_to = route.may_make_due().cloned();
                 let reply = app
@@ -202,6 +239,26 @@ impl Route {
                 }
                 Ok(reply)
             }
+        }
+    }
+}
+
+impl PushRoute {
+    async fn serve(
+        self,
+        app: Arc<AppState>,
+        input: Fields,
+        headers: &HeaderMap,
+        caller: Caller,
+    ) -> Result<Value, Error> {
+        match self {
+            Self::State => handlers::push::get(app, headers, caller).await,
+            Self::Subscribe => handlers::push::subscribe(app, input, headers, caller).await,
+            Self::Check => handlers::push::check(app, input).await,
+            Self::Forget => handlers::push::forget(app, input).await,
+            Self::Host => handlers::push::host(app, caller).await,
+            Self::Remove => handlers::push::remove(app, input, caller).await,
+            Self::Test => handlers::push::test(app, input, caller).await,
         }
     }
 }
@@ -341,6 +398,43 @@ mod tests {
                 "app.1".to_owned()
             )))
         );
+    }
+
+    #[test]
+    fn push_notifications_have_a_route_for_each_operation() {
+        for (method, other, path, route) in [
+            (Method::GET, Method::POST, "/api/push", PushRoute::State),
+            (
+                Method::POST,
+                Method::GET,
+                "/api/push/subscriptions",
+                PushRoute::Subscribe,
+            ),
+            (
+                Method::POST,
+                Method::GET,
+                "/api/push/subscriptions/check",
+                PushRoute::Check,
+            ),
+            (
+                Method::POST,
+                Method::GET,
+                "/api/push/subscriptions/forget",
+                PushRoute::Forget,
+            ),
+            (Method::GET, Method::POST, "/api/push/host", PushRoute::Host),
+            (
+                Method::POST,
+                Method::GET,
+                "/api/push/subscriptions/remove",
+                PushRoute::Remove,
+            ),
+            (Method::POST, Method::GET, "/api/push/test", PushRoute::Test),
+        ] {
+            assert_eq!(parse(&method, path), Some(Route::Push(route)), "{path}");
+            assert_eq!(parse(&other, path), None, "{other} {path}");
+            assert_eq!(parse(&method, &format!("{path}/")), None, "{path}/");
+        }
     }
 
     #[test]

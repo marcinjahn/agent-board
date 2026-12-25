@@ -15,9 +15,10 @@ use std::time::Duration;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use board_core::config::{Config, PushSettings, StartSettings};
+use board_core::config::{Config, PushNotifications, PushSettings, StartSettings};
 use board_core::json::to_file_text;
 use board_core::listen::ListenAddresses;
+use board_server::test_support::PushStandIn;
 use board_server::{
     App, GithubSettings, NameCheckSettings, PullRequestRefreshSettings, StartTimings,
 };
@@ -109,6 +110,19 @@ impl Harness {
     /// A board whose name check asks as `settings` say, such as a [`StandInResponder`].
     pub fn with_name_check(adjust: impl FnOnce(&mut Config), settings: NameCheckSettings) -> Self {
         Self::build(adjust, |config| App::with_name_check(config, settings))
+    }
+
+    /// A board with push notifications on, which sends to `stand_in` and takes its word on the
+    /// user's presence.
+    pub fn with_push(adjust: impl FnOnce(&mut Config), stand_in: &PushStandIn) -> Self {
+        Self::build(
+            |config| {
+                let private_directory = config.state_dir.join("private");
+                config.push.notifications = PushNotifications::On { private_directory };
+                adjust(config);
+            },
+            |config| stand_in.app(config),
+        )
     }
 
     /// A board that refreshes its pull requests as `settings` say. Every other one is given a `gh`

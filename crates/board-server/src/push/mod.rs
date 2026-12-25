@@ -2,6 +2,7 @@
 
 pub(crate) mod decision;
 pub(crate) mod engine;
+pub(crate) mod kept;
 pub(crate) mod key;
 pub(crate) mod message;
 pub(crate) mod notification;

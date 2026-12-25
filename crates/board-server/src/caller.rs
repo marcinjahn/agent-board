@@ -3,7 +3,7 @@
 use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::ConnectInfo;
-use axum::http::HeaderName;
+use axum::http::{HeaderMap, HeaderName};
 use axum::http::header::{FORWARDED, HOST};
 use axum::http::request::Parts;
 use board_core::listen::ListenAddresses;
@@ -13,10 +13,11 @@ use board_core::listen::ListenAddresses;
 /// A request comes from this machine only if its peer is loopback and nothing in it shows that a
 /// proxy passed it on. Both signs are asked for, because a proxy may be set not to add headers,
 /// and a client chooses its own `Host`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Caller {
     address: Option<IpAddr>,
     on_this_machine: bool,
+    forwarded_for: Vec<Option<IpAddr>>,
 }
 
 impl Caller {
@@ -36,17 +37,38 @@ impl Caller {
         Self {
             address,
             on_this_machine: loopback_peer && loopback_host && !forwarded,
+            forwarded_for: forwarded_for(&parts.headers),
         }
     }
 
     /// The peer's address, if it is known.
-    pub const fn address(self) -> Option<IpAddr> {
+    pub const fn address(&self) -> Option<IpAddr> {
         self.address
     }
 
-    pub const fn is_this_machine(self) -> bool {
+    pub const fn is_this_machine(&self) -> bool {
         self.on_this_machine
     }
+
+    /// Every address every `X-Forwarded-For` header names, `None` for one that cannot be read.
+    /// The sender may have written any of them, so they may only be a reason to refuse.
+    pub fn forwarded_for(&self) -> &[Option<IpAddr>] {
+        &self.forwarded_for
+    }
+}
+
+fn forwarded_for(headers: &HeaderMap) -> Vec<Option<IpAddr>> {
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .flat_map(|value| match value.to_str() {
+            Ok(list) => list
+                .split(',')
+                .map(|address| address.trim().parse().ok())
+                .collect(),
+            Err(_) => vec![None],
+        })
+        .collect()
 }
 
 fn tells_of_a_proxy(name: &HeaderName) -> bool {
@@ -141,6 +163,28 @@ mod tests {
             let caller = caller(Some("127.0.0.1"), headers);
             assert!(!caller.is_this_machine(), "{headers:?}");
         }
+    }
+
+    #[test]
+    fn every_forwarded_address_of_every_header_is_kept() {
+        let headers = [
+            LOOPBACK_HOST,
+            ("X-Forwarded-For", "192.0.2.7, 2001:db8::1"),
+            ("X-Forwarded-For", "unknown"),
+            ("X-Forwarded-For", ""),
+        ];
+
+        let caller = caller(Some("127.0.0.1"), &headers);
+
+        assert_eq!(
+            caller.forwarded_for(),
+            [
+                Some("192.0.2.7".parse().unwrap()),
+                Some("2001:db8::1".parse().unwrap()),
+                None,
+                None,
+            ]
+        );
     }
 
     #[test]

@@ -11,6 +11,8 @@ use board_core::typed_delivery::{CloseError, SendAgainError};
 use tokio::task::JoinError;
 
 use crate::cleanup::UnreadableDirectory;
+use crate::push::key::PushKeyError;
+use crate::push::subscriptions::SubscriptionStoreError;
 use crate::start::StartFailure;
 
 #[derive(Debug, thiserror::Error)]
@@ -51,6 +53,10 @@ pub(crate) enum Error {
     Start(#[from] StartFailure),
     #[error("the images directory cannot be used")]
     ImagesDirectory(#[source] io::Error),
+    #[error(transparent)]
+    PushSubscriptions(#[from] SubscriptionStoreError),
+    #[error(transparent)]
+    PushKey(#[from] PushKeyError),
 }
 
 impl Error {
@@ -92,7 +98,8 @@ impl Error {
             }
             Self::Close(CloseError::NoOpenDecision(_))
             | Self::Deployment(DeploymentError::IdTaken(_))
-            | Self::SendAgain(SendAgainError::NothingToSendAgain(_)) => {
+            | Self::SendAgain(SendAgainError::NothingToSendAgain(_))
+            | Self::PushSubscriptions(SubscriptionStoreError::Full) => {
                 Some((StatusCode::CONFLICT, self.to_string()))
             }
             Self::UnknownState(_)
@@ -116,7 +123,9 @@ impl Error {
             | Self::Serialize(_)
             | Self::MissingAsset(_)
             | Self::Task(_)
-            | Self::ImagesDirectory(_) => None,
+            | Self::ImagesDirectory(_)
+            | Self::PushSubscriptions(_)
+            | Self::PushKey(_) => None,
         }
     }
 

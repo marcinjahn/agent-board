@@ -126,7 +126,7 @@ impl PushRequest {
             .map_err(|_| MessageError::Request)
     }
 
-    pub(super) fn into_http(self) -> Request<Vec<u8>> {
+    pub(crate) fn into_http(self) -> Request<Vec<u8>> {
         self.0
     }
 }

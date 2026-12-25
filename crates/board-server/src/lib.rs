@@ -30,6 +30,8 @@ mod starting;
 mod starting_fixture;
 mod state;
 mod terminal;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 mod titles;
 mod typed_delivery;
 

@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Stand-ins for the push services and the presence signal, for the integration tests.
+test-support = ["board-desktop/test-support"]
+
 [dependencies]
 axum.workspace = true
 base64.workspace = true
@@ -34,6 +38,7 @@ web-push-native.workspace = true
 
 [dev-dependencies]
 board-desktop = { workspace = true, features = ["test-support"] }
+board-server = { path = ".", features = ["test-support"] }
 ece-native.workspace = true
 rqrr.workspace = true
 rustix = { workspace = true, features = ["fs"] }

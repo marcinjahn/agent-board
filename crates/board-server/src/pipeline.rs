@@ -196,7 +196,9 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
     }
     let route = Route::parse(method, path).ok_or_else(|| unknown_path(parts))?;
     let caller = Caller::of(parts, app.config.port);
-    let value = route.serve(Arc::clone(app), input, caller).await?;
+    let value = route
+        .serve(Arc::clone(app), input, &parts.headers, caller)
+        .await?;
     Ok(Reply::json(StatusCode::OK, &value))
 }
 
