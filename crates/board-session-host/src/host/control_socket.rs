@@ -110,9 +110,10 @@ mod tests {
     use crate::socket_dir::RUNTIME_DIR_VARIABLE;
 
     fn directory_in(runtime: &Path) -> SocketDirectory {
-        SocketDirectory::from_lookup(|variable| {
-            (variable == RUNTIME_DIR_VARIABLE).then(|| OsString::from(runtime))
-        })
+        SocketDirectory::from_lookup(
+            |variable| (variable == RUNTIME_DIR_VARIABLE).then(|| OsString::from(runtime)),
+            None,
+        )
         .unwrap()
     }
 

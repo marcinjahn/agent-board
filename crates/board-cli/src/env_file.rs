@@ -4,6 +4,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use board_core::forwarding;
+
 /// The directory that holds per-user configuration. `xdg_config_home` is the value of
 /// `XDG_CONFIG_HOME`; anything but an absolute path counts as unset, which leaves
 /// `<home>/.config`, or `None` when the home directory is unknown too.
@@ -14,36 +16,47 @@ pub fn config_home(xdg_config_home: Option<PathBuf>, home: Option<&Path>) -> Opt
         .or_else(|| home.map(|home| home.join(".config")))
 }
 
-/// The environment file below `config_home`.
+/// The environment file below `config_home`, of the install below `home`.
 #[must_use]
-pub fn path(config_home: &Path) -> PathBuf {
-    config_home.join("session-board").join("session-board.env")
+pub fn path(config_home: &Path, home: Option<&Path>) -> PathBuf {
+    let name = forwarding::install_name(home);
+    config_home.join(name).join(format!("{name}.env"))
 }
 
-/// The value the file at `path` gives the variable `name`, or `None` when it does not set it or
-/// there is no file.
-///
-/// Reads `KEY=value` lines as systemd's `EnvironmentFile=` does for simple values: blank lines
-/// and lines beginning with `#` or `;` are skipped, whitespace around the line, the key and the
-/// value is trimmed, one pair of single or double quotes around the value is removed, and the
-/// last assignment wins. Line continuations, escapes and expansion are not understood.
-///
-/// # Errors
-///
-/// Fails when the file is there but cannot be read.
-pub fn value(path: &Path, name: &str) -> io::Result<Option<String>> {
-    let content = match fs::read(path) {
-        Ok(content) => content,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    // Lossy, so that stray bytes on other lines do not hide this variable.
-    Ok(String::from_utf8_lossy(&content)
-        .lines()
-        .filter_map(assignment)
-        .filter(|(key, _)| *key == name)
-        .map(|(_, value)| unquoted(value).to_owned())
-        .next_back())
+/// What an environment file says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvFile(String);
+
+impl EnvFile {
+    /// Reads the file at `path`. A missing file sets nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file is there but cannot be read.
+    pub fn read(path: &Path) -> io::Result<Self> {
+        match fs::read(path) {
+            // Lossy, so that stray bytes on one line do not hide the variables of the others.
+            Ok(content) => Ok(Self(String::from_utf8_lossy(&content).into_owned())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The value the file gives the variable `name`, or `None` when it does not set it.
+    ///
+    /// Understands `KEY=value` lines as systemd's `EnvironmentFile=` does for simple values: blank
+    /// lines and lines beginning with `#` or `;` are skipped, whitespace around the line, the key
+    /// and the value is trimmed, one pair of single or double quotes around the value is removed,
+    /// and the last assignment wins. Line continuations, escapes and expansion are not understood.
+    #[must_use]
+    pub fn value(&self, name: &str) -> Option<String> {
+        self.0
+            .lines()
+            .filter_map(assignment)
+            .filter(|(key, _)| *key == name)
+            .map(|(_, value)| unquoted(value).to_owned())
+            .next_back()
+    }
 }
 
 fn assignment(line: &str) -> Option<(&str, &str)> {
@@ -75,11 +88,27 @@ mod tests {
         assert_eq!(config_home(None, None), None);
     }
 
+    #[test]
+    fn the_file_is_named_after_the_install() {
+        let config_home = Path::new("/xdg/config");
+        let home = tempfile::tempdir().unwrap();
+
+        let fresh = path(config_home, Some(home.path()));
+        fs::create_dir_all(home.path().join(".claude/session-board")).unwrap();
+        let old = path(config_home, Some(home.path()));
+
+        assert_eq!(fresh, Path::new("/xdg/config/agent-board/agent-board.env"));
+        assert_eq!(
+            old,
+            Path::new("/xdg/config/session-board/session-board.env")
+        );
+    }
+
     fn value_in(content: &[u8]) -> Option<String> {
         let scratch = tempfile::tempdir().unwrap();
         let path = scratch.path().join("file.env");
         fs::write(&path, content).unwrap();
-        value(&path, "NAME").unwrap()
+        EnvFile::read(&path).unwrap().value("NAME")
     }
 
     #[test]
@@ -135,8 +164,8 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
 
         assert_eq!(
-            value(&scratch.path().join("file.env"), "NAME").unwrap(),
-            None
+            EnvFile::read(&scratch.path().join("file.env")).unwrap(),
+            EnvFile::default()
         );
     }
 
@@ -145,6 +174,6 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
 
         // A directory cannot be read as a file, whoever runs the test.
-        assert!(value(scratch.path(), "NAME").is_err());
+        assert!(EnvFile::read(scratch.path()).is_err());
     }
 }

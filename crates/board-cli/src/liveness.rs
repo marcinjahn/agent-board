@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 
 use board_core::lifeline::is_live;
 use board_core::procfs;
+use board_core::settings::Settings;
 use board_core::store::Store;
 use board_session_host::pty::PROGRAM_PID_VARIABLE;
 
@@ -47,6 +48,16 @@ pub fn session_pid_on_host() -> Option<u32> {
         is_nested_run,
         claude_pid,
     )
+}
+
+/// The process id that a session host gave the program this process runs under.
+#[must_use]
+pub fn program_pid() -> Option<String> {
+    program_pid_from(|name| env::var(name).ok())
+}
+
+fn program_pid_from(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    Settings::new(lookup).value(PROGRAM_PID_VARIABLE)
 }
 
 /// The process id on the host of the session this process runs in, when its run is the session's
@@ -134,8 +145,7 @@ fn claude_ancestors(
 /// This never fails the command that calls it: a session that gets no lifeline is only shown as
 /// not running.
 pub fn keep_alive(ctx: &Context, sid: &str) {
-    let program_pid = env::var(PROGRAM_PID_VARIABLE).ok();
-    if own_session_pid(program_pid.as_deref(), session_pid_on_host).is_none() {
+    if own_session_pid(program_pid().as_deref(), session_pid_on_host).is_none() {
         return;
     }
     let store = Store::new(&ctx.endpoint.state_dir);
@@ -203,6 +213,26 @@ mod tests {
             || nested,
             || claude.map(str::to_owned),
         )
+    }
+
+    #[test]
+    fn the_program_pid_is_read_under_its_new_name_and_else_under_its_old_one() {
+        let new = ("CLAUDE_AGENT_BOARD_PROGRAM_PID", "42");
+        let old = ("CLAUDE_SESSION_BOARD_PROGRAM_PID", "7");
+        for (variables, expected) in [
+            (&[new][..], Some("42")),
+            (&[old], Some("7")),
+            (&[old, new], Some("42")),
+            (&[], None),
+        ] {
+            let pid = program_pid_from(|name| {
+                variables
+                    .iter()
+                    .find(|(variable, _)| *variable == name)
+                    .map(|&(_, value)| value.to_owned())
+            });
+            assert_eq!(pid.as_deref(), expected, "{variables:?}");
+        }
     }
 
     #[test]

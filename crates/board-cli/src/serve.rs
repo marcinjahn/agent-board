@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
 use board_core::config::{Config, ConfigError};
+use board_core::settings::OldNameUsed;
 use board_core::store::{Store, StoreError};
 use board_server::App;
 use board_server::cleanup::{
@@ -66,7 +67,10 @@ pub enum ServeError {
 /// Returns [`ServeError`] when the server cannot start or stops serving.
 pub fn run() -> Result<(), ServeError> {
     logging::init();
-    let config = Config::from_env()?;
+    let (config, old_names_used) = Config::from_env()?;
+    for OldNameUsed { old, new } in old_names_used {
+        tracing::warn!("{old} is the old name of the setting {new}: rename it where it is set");
+    }
     // The lock comes before the bind: the port keeps apart only servers that listen on the same
     // one, and two servers on one state directory would overwrite each other's boards. It is a
     // BSD `flock` so that the Python server, which takes the same one, excludes this one too.

@@ -129,9 +129,10 @@ mod tests {
     fn fixture() -> Fixture {
         let runtime_dir = tempfile::tempdir().unwrap();
         let root = runtime_dir.path().as_os_str().to_owned();
-        let socket_dir = SocketDirectory::from_lookup(|variable| {
-            (variable == RUNTIME_DIR_VARIABLE).then(|| root.clone())
-        })
+        let socket_dir = SocketDirectory::from_lookup(
+            |variable| (variable == RUNTIME_DIR_VARIABLE).then(|| root.clone()),
+            None,
+        )
         .unwrap();
         socket_dir.ensure().unwrap();
         Fixture {

@@ -2,6 +2,7 @@
 
 use std::env;
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use board_cli::cage;
@@ -120,10 +121,10 @@ fn run_install() -> anyhow::Result<()> {
     let in_cage = cage::in_this_cage();
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())
-        .map(Into::into);
+        .map(PathBuf::from);
     let config_home = env::var_os("XDG_CONFIG_HOME").map(Into::into);
     let endpoint = Endpoint::from_lookup(|name| env::var(name).ok(), home.as_deref())?;
-    let socket_dir = SocketDirectory::from_lookup(|name| env::var_os(name)).ok();
+    let socket_dir = SocketDirectory::from_lookup(|name| env::var_os(name), home.as_deref()).ok();
     let ctx = InstallContext::for_binary(
         &env::current_exe()?,
         home,

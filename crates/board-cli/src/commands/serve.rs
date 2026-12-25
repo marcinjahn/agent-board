@@ -3,7 +3,7 @@
 use std::env;
 use std::process::ExitCode;
 
-use board_core::config::parse_port;
+use board_core::config::port_from_lookup;
 
 use crate::client::is_board_server;
 use crate::commands::Failure;
@@ -16,7 +16,7 @@ use crate::commands::Failure;
 ///
 /// Returns the [`Failure`] that says where the server runs.
 pub fn ensure_not_running() -> Result<(), Failure> {
-    match parse_port(env::var("SESSION_BOARD_PORT").ok()) {
+    match port_from_lookup(|name| env::var(name).ok()) {
         Ok(port) if is_board_server(port) => Err(Failure::new(format!(
             "the board server already runs at http://127.0.0.1:{port}/"
         ))),

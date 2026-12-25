@@ -34,15 +34,17 @@ pub struct SocketDirectory {
 
 impl SocketDirectory {
     /// Places the directory through `lookup`, which returns the value of a variable if it is set.
-    /// `SESSION_BOARD_RUNTIME_DIR` wins over `XDG_RUNTIME_DIR`; an empty value counts as unset.
+    /// `AGENT_BOARD_RUNTIME_DIR` wins over `XDG_RUNTIME_DIR`; an empty value counts as unset. `home`
+    /// is the user's home directory, if known, whose install names the directory.
     ///
     /// # Errors
     ///
     /// Returns [`SocketDirectoryError`] when neither variable is set.
     pub fn from_lookup(
         lookup: impl Fn(&str) -> Option<OsString>,
+        home: Option<&Path>,
     ) -> Result<Self, SocketDirectoryError> {
-        control_socket_directory(lookup)
+        control_socket_directory(lookup, home)
             .map(Self::new)
             .ok_or(SocketDirectoryError::NoRuntimeDirectory)
     }
@@ -53,7 +55,7 @@ impl SocketDirectory {
         Self { path }
     }
 
-    /// `<runtime>/session-board`.
+    /// The directory itself, in the runtime directory.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
@@ -202,7 +204,7 @@ pub enum InvalidSessionName {
 
 #[cfg(test)]
 mod tests {
-    use board_core::config::{CONTROL_SOCKETS_SUBDIRECTORY, XDG_RUNTIME_DIR_VARIABLE};
+    use board_core::config::{BOARD_NAME, XDG_RUNTIME_DIR_VARIABLE};
 
     use super::*;
 
@@ -228,18 +230,32 @@ mod tests {
             (XDG_RUNTIME_DIR_VARIABLE, "/run/user/1000"),
         ]);
 
-        let directory = SocketDirectory::from_lookup(lookup).unwrap();
+        let directory = SocketDirectory::from_lookup(lookup, None).unwrap();
 
-        assert_eq!(directory.path(), Path::new("/tmp/board/session-board"));
+        assert_eq!(directory.path(), Path::new("/tmp/board/agent-board"));
     }
 
     #[test]
     fn the_xdg_runtime_directory_is_the_fallback() {
         let lookup = lookup_in(&[(XDG_RUNTIME_DIR_VARIABLE, "/run/user/1000")]);
 
-        let directory = SocketDirectory::from_lookup(lookup).unwrap();
+        let directory = SocketDirectory::from_lookup(lookup, None).unwrap();
 
-        assert_eq!(directory.path(), Path::new("/run/user/1000/session-board"));
+        assert_eq!(directory.path(), Path::new("/run/user/1000/agent-board"));
+    }
+
+    #[test]
+    fn an_old_install_keeps_its_directory_name() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".claude/session-board")).unwrap();
+
+        for variable in [RUNTIME_DIR_VARIABLE, XDG_RUNTIME_DIR_VARIABLE] {
+            let variables = [(variable, "/run/user/1000")];
+            let directory =
+                SocketDirectory::from_lookup(lookup_in(&variables), Some(home.path())).unwrap();
+
+            assert_eq!(directory.path(), Path::new("/run/user/1000/session-board"));
+        }
     }
 
     #[test]
@@ -249,18 +265,18 @@ mod tests {
             (XDG_RUNTIME_DIR_VARIABLE, "/run/user/1000"),
         ]);
 
-        let directory = SocketDirectory::from_lookup(lookup).unwrap();
+        let directory = SocketDirectory::from_lookup(lookup, None).unwrap();
 
-        assert_eq!(directory.path(), Path::new("/run/user/1000/session-board"));
+        assert_eq!(directory.path(), Path::new("/run/user/1000/agent-board"));
     }
 
     #[test]
     fn empty_and_absent_variables_mean_there_is_no_runtime_directory() {
-        let absent = SocketDirectory::from_lookup(lookup_in(&[]));
-        let empty = SocketDirectory::from_lookup(lookup_in(&[
-            (RUNTIME_DIR_VARIABLE, ""),
-            (XDG_RUNTIME_DIR_VARIABLE, ""),
-        ]));
+        let absent = SocketDirectory::from_lookup(lookup_in(&[]), None);
+        let empty = SocketDirectory::from_lookup(
+            lookup_in(&[(RUNTIME_DIR_VARIABLE, ""), (XDG_RUNTIME_DIR_VARIABLE, "")]),
+            None,
+        );
 
         assert!(matches!(
             absent,
@@ -275,19 +291,19 @@ mod tests {
     #[test]
     fn a_socket_path_is_the_session_name_with_the_sock_extension() {
         let lookup = lookup_in(&[(RUNTIME_DIR_VARIABLE, "/tmp/board")]);
-        let directory = SocketDirectory::from_lookup(lookup).unwrap();
+        let directory = SocketDirectory::from_lookup(lookup, None).unwrap();
         let name: SessionName = "work-1".parse().unwrap();
 
         let path = directory.socket_path(&name);
 
-        assert_eq!(path, Path::new("/tmp/board/session-board/work-1.sock"));
+        assert_eq!(path, Path::new("/tmp/board/agent-board/work-1.sock"));
     }
 
     #[test]
     fn ensure_creates_the_directory_with_mode_0700() {
         let runtime = tempfile::tempdir().unwrap();
         let directory = SocketDirectory {
-            path: runtime.path().join(CONTROL_SOCKETS_SUBDIRECTORY),
+            path: runtime.path().join(BOARD_NAME),
         };
 
         directory.ensure().unwrap();
@@ -299,7 +315,7 @@ mod tests {
     fn ensure_fixes_the_mode_of_an_existing_directory() {
         let runtime = tempfile::tempdir().unwrap();
         let directory = SocketDirectory {
-            path: runtime.path().join(CONTROL_SOCKETS_SUBDIRECTORY),
+            path: runtime.path().join(BOARD_NAME),
         };
         std::fs::create_dir(directory.path()).unwrap();
         std::fs::set_permissions(directory.path(), Permissions::from_mode(0o755)).unwrap();
@@ -313,10 +329,7 @@ mod tests {
     fn ensure_does_not_create_the_runtime_directory() {
         let runtime = tempfile::tempdir().unwrap();
         let directory = SocketDirectory {
-            path: runtime
-                .path()
-                .join("missing")
-                .join(CONTROL_SOCKETS_SUBDIRECTORY),
+            path: runtime.path().join("missing").join(BOARD_NAME),
         };
 
         let result = directory.ensure();
@@ -328,7 +341,7 @@ mod tests {
     fn ensure_refuses_a_path_that_is_not_a_directory() {
         let runtime = tempfile::tempdir().unwrap();
         let directory = SocketDirectory {
-            path: runtime.path().join(CONTROL_SOCKETS_SUBDIRECTORY),
+            path: runtime.path().join(BOARD_NAME),
         };
         std::fs::write(directory.path(), b"").unwrap();
 
@@ -340,16 +353,16 @@ mod tests {
     #[test]
     fn the_lock_and_error_paths_sit_next_to_the_socket() {
         let lookup = lookup_in(&[(RUNTIME_DIR_VARIABLE, "/tmp/board")]);
-        let directory = SocketDirectory::from_lookup(lookup).unwrap();
+        let directory = SocketDirectory::from_lookup(lookup, None).unwrap();
         let name: SessionName = "work-1".parse().unwrap();
 
         assert_eq!(
             directory.lock_path(&name),
-            Path::new("/tmp/board/session-board/work-1.lock")
+            Path::new("/tmp/board/agent-board/work-1.lock")
         );
         assert_eq!(
             directory.error_path(&name),
-            Path::new("/tmp/board/session-board/work-1.error")
+            Path::new("/tmp/board/agent-board/work-1.error")
         );
     }
 

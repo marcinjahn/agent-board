@@ -2,12 +2,14 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
+use std::iter;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use board_core::forwarding;
 use rustix::fs::{Mode, OFlags};
 use rustix::pty::OpenptFlags;
 use rustix::termios::Termios;
@@ -23,7 +25,16 @@ pub const TRAMPOLINE_COMMAND: &str = "pty-trampoline";
 ///
 /// Its name starts with `CLAUDE_` because agent-cage passes every such variable into the cage, so
 /// `claude` inside a cage the session host started has it as well.
-pub const PROGRAM_PID_VARIABLE: &str = "CLAUDE_SESSION_BOARD_PROGRAM_PID";
+pub const PROGRAM_PID_VARIABLE: &str = "CLAUDE_AGENT_BOARD_PROGRAM_PID";
+
+/// The variables that give a program its process id `pid`: [`PROGRAM_PID_VARIABLE`], and its old
+/// name for what still reads that one.
+fn program_pid_variables(pid: u32) -> Vec<(String, String)> {
+    iter::once(PROGRAM_PID_VARIABLE.to_owned())
+        .chain(forwarding::old_variable(PROGRAM_PID_VARIABLE))
+        .map(|variable| (variable, pid.to_string()))
+        .collect()
+}
 
 /// The master side of a session's pseudo-terminal, and the path of its slave side.
 ///
@@ -125,7 +136,7 @@ pub fn run_trampoline(slave: &Path, program: &OsStr, args: &[OsString]) -> io::E
     match attach_slave(slave) {
         Ok(()) => Command::new(program)
             .args(args)
-            .env(PROGRAM_PID_VARIABLE, std::process::id().to_string())
+            .envs(program_pid_variables(std::process::id()))
             .exec(),
         Err(error) => error,
     }
@@ -219,6 +230,18 @@ mod tests {
                 OsStr::new("--"),
                 OsStr::new("value"),
             ]
+        );
+    }
+
+    #[test]
+    fn a_program_is_given_its_process_id_under_both_names() {
+        assert_eq!(
+            program_pid_variables(42),
+            [
+                ("CLAUDE_AGENT_BOARD_PROGRAM_PID", "42"),
+                ("CLAUDE_SESSION_BOARD_PROGRAM_PID", "42"),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
         );
     }
 

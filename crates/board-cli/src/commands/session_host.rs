@@ -411,7 +411,7 @@ fn trampoline_exit_code(error: &io::Error) -> u8 {
 }
 
 fn socket_directory(command: &str) -> Result<SocketDirectory, Failure> {
-    SocketDirectory::from_lookup(|name| env::var_os(name)).map_err(|error| match error {
+    SocketDirectory::from_lookup(|name| env::var_os(name), env::home_dir().as_deref()).map_err(|error| match error {
         SocketDirectoryError::NoRuntimeDirectory => Failure::new(format!(
             "{command}: $XDG_RUNTIME_DIR is not set, and the sessions' control sockets live there"
         )),

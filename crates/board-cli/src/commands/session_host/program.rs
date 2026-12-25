@@ -105,5 +105,6 @@ impl Hooked {
 /// `XDG_CONFIG_HOME` places it.
 fn env_file_of(home: Option<&Path>) -> Option<PathBuf> {
     let xdg_config_home = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    env_file::config_home(xdg_config_home, home).map(|config_home| env_file::path(&config_home))
+    env_file::config_home(xdg_config_home, home)
+        .map(|config_home| env_file::path(&config_home, home))
 }

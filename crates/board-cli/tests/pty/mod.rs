@@ -597,9 +597,13 @@ impl Sandbox {
 
     /// The directory of the control sockets, found the way the binary finds it in this sandbox.
     pub fn socket_directory(&self) -> SocketDirectory {
-        SocketDirectory::from_lookup(|variable| {
-            (variable == RUNTIME_DIR_VARIABLE).then(|| self.runtime.path().as_os_str().to_owned())
-        })
+        SocketDirectory::from_lookup(
+            |variable| {
+                (variable == RUNTIME_DIR_VARIABLE)
+                    .then(|| self.runtime.path().as_os_str().to_owned())
+            },
+            None,
+        )
         .expect("the sandbox has a runtime directory")
     }
 

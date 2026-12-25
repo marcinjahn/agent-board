@@ -98,7 +98,7 @@ impl InstallContext {
     /// The board service `install` sets up.
     #[must_use]
     pub fn service(&self) -> Service {
-        Service::default()
+        Service::of_install(Some(&self.home))
     }
 
     /// The systemd user unit of the board service.
@@ -113,7 +113,7 @@ impl InstallContext {
     /// The environment file the board service reads its settings from.
     #[must_use]
     pub fn env_file_path(&self) -> PathBuf {
-        env_file::path(&self.config_home)
+        env_file::path(&self.config_home, Some(&self.home))
     }
 
     /// The directory holding the user's Claude configuration.

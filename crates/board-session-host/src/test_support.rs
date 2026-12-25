@@ -33,9 +33,10 @@ impl Fixture {
                 .starts_with(std::env::temp_dir().canonicalize().unwrap())
         );
         let root = runtime_dir.path().as_os_str().to_owned();
-        let dir = SocketDirectory::from_lookup(|variable| {
-            (variable == RUNTIME_DIR_VARIABLE).then(|| root.clone())
-        })
+        let dir = SocketDirectory::from_lookup(
+            |variable| (variable == RUNTIME_DIR_VARIABLE).then(|| root.clone()),
+            None,
+        )
         .unwrap();
         dir.ensure().unwrap();
         Self {

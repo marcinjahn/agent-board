@@ -1,7 +1,6 @@
 //! The `event` command: the hook that reports a session event of a launched session to the board
 //! server.
 
-use std::env;
 use std::ffi::OsStr;
 use std::io;
 use std::process::ExitCode;
@@ -9,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use board_core::session_event::{EventResult, HookEvent, SessionEvent, SessionEventReply};
 use board_core::store::Store;
-use board_session_host::pty::PROGRAM_PID_VARIABLE;
 use board_session_host::socket_dir::SessionName;
 use jiff::Timestamp;
 
@@ -70,7 +68,7 @@ fn report(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp)
         started.at,
         current_dir,
     )?;
-    let program_pid = env::var(PROGRAM_PID_VARIABLE).ok();
+    let program_pid = liveness::program_pid();
     let host_pid =
         liveness::own_session_pid(program_pid.as_deref(), liveness::session_pid_on_host)?;
     let ctx = Context::from_env().ok()?;

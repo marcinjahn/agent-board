@@ -40,7 +40,10 @@ impl Environment {
     fn from_env() -> Result<Self, Failure> {
         Ok(Self {
             board: Context::from_env().map_err(|error| Failure::new(error.to_string()))?,
-            control_sockets: control_socket_directory(|name| env::var_os(name)),
+            control_sockets: control_socket_directory(
+                |name| env::var_os(name),
+                env::home_dir().as_deref(),
+            ),
         })
     }
 }

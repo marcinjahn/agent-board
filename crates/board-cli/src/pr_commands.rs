@@ -5,10 +5,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use crate::env_file;
+use board_core::settings::{Setting, Settings};
+
+use crate::env_file::EnvFile;
 
 /// The name of the setting that names the further commands.
-pub const SETTING_VARIABLE: &str = "SESSION_BOARD_PR_COMMANDS";
+pub const SETTING_VARIABLE: &str = "AGENT_BOARD_PR_COMMANDS";
 
 /// One further command, as a pattern of [`SETTING_VARIABLE`] names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +65,7 @@ impl PrCommands {
 
 /// A value of [`SETTING_VARIABLE`] with a pattern of another form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("{SETTING_VARIABLE} is not a list of patterns Bash(<command> *) separated by commas")]
+#[error("not a list of patterns Bash(<command> *) separated by commas")]
 pub struct MalformedPrCommands;
 
 impl FromStr for PrCommands {
@@ -94,8 +96,12 @@ pub enum PrCommandsError {
         #[source]
         source: io::Error,
     },
-    #[error(transparent)]
-    Malformed(#[from] MalformedPrCommands),
+    #[error("{variable} is {reason}")]
+    Malformed {
+        /// The name the setting has in the file.
+        variable: String,
+        reason: MalformedPrCommands,
+    },
 }
 
 /// The further commands [`SETTING_VARIABLE`] names in the board's environment file `env_file`.
@@ -105,16 +111,17 @@ pub enum PrCommandsError {
 ///
 /// Fails when the file cannot be read or a pattern has another form.
 pub fn read_setting(env_file: &Path) -> Result<PrCommands, PrCommandsError> {
-    let value = env_file::value(env_file, SETTING_VARIABLE).map_err(|source| {
-        PrCommandsError::Unreadable {
-            path: env_file.to_path_buf(),
-            source,
-        }
+    let file = EnvFile::read(env_file).map_err(|source| PrCommandsError::Unreadable {
+        path: env_file.to_path_buf(),
+        source,
     })?;
-    Ok(value
-        .map(|value| value.parse())
-        .transpose()?
-        .unwrap_or_default())
+    Settings::new(|name: &str| file.value(name))
+        .get(SETTING_VARIABLE)
+        .map_or(Ok(PrCommands::default()), |Setting { variable, value }| {
+            value
+                .parse()
+                .map_err(|reason| PrCommandsError::Malformed { variable, reason })
+        })
 }
 
 #[cfg(test)]
@@ -202,7 +209,7 @@ mod tests {
 
     fn setting_of(text: &str) -> Result<PrCommands, PrCommandsError> {
         let scratch = tempfile::tempdir().unwrap();
-        let path = scratch.path().join("session-board.env");
+        let path = scratch.path().join("agent-board.env");
         std::fs::write(&path, text).unwrap();
         read_setting(&path)
     }
@@ -211,13 +218,29 @@ mod tests {
     fn the_setting_is_read_from_the_environment_file() {
         let expected: PrCommands = "Bash(create-pr *)".parse().unwrap();
         for text in [
+            "AGENT_BOARD_PR_COMMANDS=Bash(create-pr *)\n",
+            "AGENT_BOARD_PR_COMMANDS=\"Bash(create-pr *)\"\n",
             "SESSION_BOARD_PR_COMMANDS=Bash(create-pr *)\n",
-            "SESSION_BOARD_PR_COMMANDS=\"Bash(create-pr *)\"\n",
+            "AGENT_BOARD_PR_COMMANDS=Bash(create-pr *)\nSESSION_BOARD_PR_COMMANDS=Bash(old *)\n",
         ] {
             assert_eq!(setting_of(text).unwrap(), expected, "{text:?}");
         }
-        for text in ["SESSION_BOARD_PR_COMMANDS=\n", "SESSION_BOARD_PORT=1\n"] {
+        for text in ["AGENT_BOARD_PR_COMMANDS=\n", "AGENT_BOARD_PORT=1\n"] {
             assert_eq!(setting_of(text).unwrap(), PrCommands::default(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_setting_is_named_as_the_file_names_it() {
+        for variable in ["AGENT_BOARD_PR_COMMANDS", "SESSION_BOARD_PR_COMMANDS"] {
+            let error = setting_of(&format!("{variable}=create-pr\n")).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "{variable} is not a list of patterns Bash(<command> *) separated by commas"
+                )
+            );
         }
     }
 
@@ -225,7 +248,7 @@ mod tests {
     fn a_missing_environment_file_names_no_command() {
         let scratch = tempfile::tempdir().unwrap();
 
-        let commands = read_setting(&scratch.path().join("session-board.env"));
+        let commands = read_setting(&scratch.path().join("agent-board.env"));
 
         assert_eq!(commands.unwrap(), PrCommands::default());
     }

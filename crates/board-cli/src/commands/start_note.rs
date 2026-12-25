@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use serde_json::json;
 
 use board_core::config::{PORT, RUNTIME_DIR_VARIABLE, STATE};
+use board_core::settings::{Setting, Settings};
 use board_desktop::terminal::shell_quote;
 
 use crate::bash_environment;
@@ -52,7 +53,7 @@ const HEADLESS_ENTRYPOINT: &str = "sdk-cli";
 const ENVIRONMENT_FILE_VARIABLE: &str = "CLAUDE_ENV_FILE";
 
 /// The variables that lead a board command to the board of this hook. In a cage they are set for
-/// the hook alone, so it hands them on.
+/// the hook alone, so it hands them on, each under the name it has there.
 const HANDED_ON: [&str; 3] = [PORT, STATE, RUNTIME_DIR_VARIABLE];
 
 /// Prepares the environment of the session's Bash commands and prints the start note, in the form
@@ -103,9 +104,14 @@ fn prepare_bash_commands(checkout: &Checkout) -> io::Result<()> {
         .filter(|file| !file.is_empty())
         .map(PathBuf::from)
         .ok_or(io::ErrorKind::NotFound)?;
-    let variables: Vec<(&str, OsString)> = HANDED_ON
+    let settings = Settings::new(|name: &str| env::var_os(name));
+    let handed_on: Vec<Setting<OsString>> = HANDED_ON
         .into_iter()
-        .filter_map(|name| Some((name, env::var_os(name)?)))
+        .filter_map(|name| settings.get(name))
+        .collect();
+    let variables: Vec<(&str, &OsString)> = handed_on
+        .iter()
+        .map(|setting| (setting.variable.as_str(), &setting.value))
         .collect();
     bash_environment::append(&file, &checkout.bin(), &variables)
 }
