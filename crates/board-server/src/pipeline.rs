@@ -38,6 +38,7 @@ const SVG: &str = "image/svg+xml";
 const ICO: &str = "image/x-icon";
 const PNG: &str = "image/png";
 const TTF: &str = "font/ttf";
+const WEB_MANIFEST: &str = "application/manifest+json";
 
 /// A reply: its status, the type of its body, the body and, for a file that is revalidated rather
 /// than fetched again, its `ETag`.
@@ -165,12 +166,15 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             "/notification-rules.js" => {
                 return fixed_page(assets::NOTIFICATION_RULES, JAVASCRIPT);
             }
+            "/push-rules.js" => return fixed_page(assets::PUSH_RULES, JAVASCRIPT),
             "/list-update.js" => return fixed_page(assets::LIST_UPDATE, JAVASCRIPT),
             "/image-attach.js" => return fixed_page(assets::IMAGE_ATTACH, JAVASCRIPT),
             "/views.js" => return fixed_page(assets::VIEWS, JAVASCRIPT),
             "/initiative-section.js" => {
                 return fixed_page(assets::INITIATIVE_SECTION, JAVASCRIPT);
             }
+            "/service-worker.js" => return fixed_page(assets::SERVICE_WORKER, JAVASCRIPT),
+            "/manifest.webmanifest" => return fixed_page(assets::MANIFEST, WEB_MANIFEST),
             "/favicon.svg" => return fixed_page(assets::FAVICON, SVG),
             "/favicon-badge.svg" => return fixed_page(assets::FAVICON_BADGE, SVG),
             "/favicon.ico" => return fixed_page(assets::FAVICON_ICO, ICO),

@@ -302,10 +302,12 @@ async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository(
         "session-state.js",
         "mirrored-items.js",
         "notification-rules.js",
+        "push-rules.js",
         "list-update.js",
         "image-attach.js",
         "initiative-section.js",
         "deploy-hub.user.js",
+        "service-worker.js",
     ] {
         let script = board.get(&format!("/{file}")).await;
         assert_eq!(script.status, StatusCode::OK, "{file}");
@@ -429,6 +431,34 @@ async fn the_icons_are_served_from_the_repository() {
 }
 
 #[tokio::test]
+async fn the_web_app_manifest_is_served_with_icons_that_are_served_as_it_names_them() {
+    let board = Harness::new();
+    let manifest = board.get("/manifest.webmanifest").await;
+    assert_eq!(manifest.status, StatusCode::OK);
+    assert_eq!(
+        manifest.headers[header::CONTENT_TYPE],
+        "application/manifest+json"
+    );
+    assert_eq!(manifest.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(manifest.body, repository_file("manifest.webmanifest"));
+
+    let members = manifest.json();
+    assert_eq!(members["display"], "standalone");
+    let icons = members["icons"].as_array().expect("a list of icons");
+    assert!(!icons.is_empty());
+    for icon in icons {
+        let source = icon["src"].as_str().expect("an icon's address");
+        let reply = board.get(&format!("/{source}")).await;
+        assert_eq!(reply.status, StatusCode::OK, "{source}");
+        assert_eq!(
+            reply.headers[header::CONTENT_TYPE],
+            icon["type"].as_str().expect("an icon's type"),
+            "{source}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_known_path_with_another_method_is_a_404_not_a_405() {
     let board = Harness::new();
     let reply = board.post("/api/board", &json!({})).await;
@@ -536,6 +566,14 @@ async fn every_reply_says_not_to_cache_it() {
             .unwrap(),
         board
             .request(Method::GET, "/notification-rules.js")
+            .body(Body::empty())
+            .unwrap(),
+        board
+            .request(Method::GET, "/push-rules.js")
+            .body(Body::empty())
+            .unwrap(),
+        board
+            .request(Method::GET, "/service-worker.js")
             .body(Body::empty())
             .unwrap(),
         board
