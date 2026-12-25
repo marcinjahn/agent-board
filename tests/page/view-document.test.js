@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..", "..");
-const READERS = ["views.js", "board.html"];
+const READERS = ["views.js", "board.js"];
 const MODULES = path.join(ROOT, "views");
 
 function read(...at) {

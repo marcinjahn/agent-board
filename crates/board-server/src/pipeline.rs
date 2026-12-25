@@ -147,6 +147,7 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             "/styles/base.css" => return fixed_page(assets::BASE_STYLE, CSS),
             "/styles/layout.css" => return fixed_page(assets::LAYOUT_STYLE, CSS),
             "/styles/components.css" => return fixed_page(assets::COMPONENTS_STYLE, CSS),
+            "/board.js" => return fixed_page(assets::PAGE_SCRIPT, JAVASCRIPT),
             "/deploy-hub.user.js" => return fixed_page(assets::USERSCRIPT, JAVASCRIPT),
             "/terminal-queue.js" => return fixed_page(assets::TERMINAL_QUEUE, JAVASCRIPT),
             "/terminal-size.js" => return fixed_page(assets::TERMINAL_SIZE, JAVASCRIPT),

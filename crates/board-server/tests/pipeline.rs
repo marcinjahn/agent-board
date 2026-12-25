@@ -191,6 +191,14 @@ async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository(
         assert_eq!(style.body, repository_file(file), "{file}");
     }
 
+    let page_script = board.get("/board.js").await;
+    assert_eq!(page_script.status, StatusCode::OK);
+    assert_eq!(
+        page_script.headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(page_script.body, repository_file("board.js"));
+
     let queue = board.get("/terminal-queue.js").await;
     assert_eq!(queue.status, StatusCode::OK);
     assert_eq!(
@@ -472,6 +480,10 @@ async fn every_reply_says_not_to_cache_it() {
             .body(Body::empty())
             .unwrap(),
         board.request(Method::GET, "/").body(Body::empty()).unwrap(),
+        board
+            .request(Method::GET, "/board.js")
+            .body(Body::empty())
+            .unwrap(),
         board
             .request(Method::GET, "/terminal-queue.js")
             .body(Body::empty())

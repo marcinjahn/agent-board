@@ -64,10 +64,11 @@ async fn the_page_loads_nothing_from_another_site() {
         "/styles/base.css",
         "/styles/layout.css",
         "/styles/components.css",
+        "/board.js",
     ] {
-        let style = board.get(path).await;
-        assert_eq!(style.status, StatusCode::OK, "{path}");
-        served.push((path, style.text().to_owned()));
+        let file = board.get(path).await;
+        assert_eq!(file.status, StatusCode::OK, "{path}");
+        served.push((path, file.text().to_owned()));
     }
     for (path, text) in served {
         for fetched_elsewhere in [
