@@ -2135,8 +2135,8 @@
     width: var(--control-small);
   }
 
-  /* Touch sizes: a phone upright or on its side. */
-  @media (max-width: 700px), (max-height: 480px) {
+  /* Touch sizes, under the same query as their tokens. */
+  @media (pointer: coarse), (max-width: 700px), (max-height: 480px) {
     .btn {
       min-width: var(--control);
     }
@@ -2149,7 +2149,10 @@
       align-items: center;
       min-height: var(--control);
     }
+  }
 
+  /* The layout of a phone upright or on its side. */
+  @media (max-width: 700px), (max-height: 480px) {
     /* The title, and when it was updated on a line of its own. */
     .session-top {
       display: grid;
@@ -2191,9 +2194,6 @@
   @media (pointer: coarse) {
     /* Fingers need bigger targets than a mouse, and long words must wrap rather than
        widen the page. */
-    .tab {
-      min-height: 44px;
-    }
     .check {
       min-height: 44px;
       box-sizing: border-box;
@@ -2209,23 +2209,9 @@
     .opt {
       min-height: var(--control);
     }
-    .btn.quiet,
-    .cmd .btn.small,
-    .row .btn.small,
-    .idc {
-      min-height: var(--control);
-    }
-    .row-fold {
-      width: 44px;
-      height: 44px;
-    }
     button.fold {
       min-height: 44px;
       padding-block: 10px;
-    }
-    .view-head,
-    summary.group-head {
-      min-height: 44px;
     }
     .reach a,
     .ref a,

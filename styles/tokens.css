@@ -188,15 +188,22 @@
     --term-bright-white: #f0f6fc;
   }
 
-  /* Touch sizes: a phone upright or on its side. */
-  @media (max-width: 700px), (max-height: 480px) {
+  /* Touch sizes: a finger at any window size, and a window as small as a phone's. */
+  @media (pointer: coarse), (max-width: 700px), (max-height: 480px) {
     :root {
       --text-field: 16px;
-      --term-size: 12px;
-      --term-leading: 16px;
       --row: 44px;
       --control: 44px;
       --control-small: 44px;
+    }
+  }
+
+  /* The terminal's smaller text goes by the window alone: a large touch screen has room for the
+     usual one. */
+  @media (max-width: 700px), (max-height: 480px) {
+    :root {
+      --term-size: 12px;
+      --term-leading: 16px;
     }
   }
 }
