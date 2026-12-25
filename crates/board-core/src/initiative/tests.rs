@@ -503,6 +503,40 @@ mod reduction {
     }
 
     #[test]
+    fn nothing_of_a_dropped_or_reverted_phase_is_shown() {
+        const MARKER: &str = "NOT-SHOWN";
+        let phase = |status: &str| {
+            json!({
+                "id": format!("{status}-{MARKER}"), "title": MARKER, "dir": status,
+                "status": status, "branch": MARKER,
+            })
+        };
+        let fixture = Fixture::with_phases(&json!([
+            phase("dropped"), {"id": "kept", "dir": "kept"}, phase("reverted"),
+        ]));
+        for dir in ["dropped", "reverted"] {
+            fixture.write_tasks(dir, &json!([{"id": 1, "title": MARKER}]));
+        }
+        let reading = fixture.read();
+        let phases = plan(&reading)["phases"].clone();
+        assert_eq!(phases.as_array().unwrap().len(), 1);
+        assert_eq!(phases[0]["id"], "kept");
+        for shown in [plan(&reading), summary(&reading)] {
+            assert!(!shown.to_string().contains(MARKER), "{shown}");
+        }
+    }
+
+    #[test]
+    fn unusable_fields_of_a_dropped_phase_are_left_out() {
+        let fixture = Fixture::with_phases(&json!([
+            {"id": 1, "status": "dropped", "title": 5, "blockedBy": [{}]},
+        ]));
+        let plan = plan(&fixture.read());
+        assert_eq!(plan["phases"], json!([]));
+        assert_eq!(plan["leftOut"], json!({"entries": 0, "fields": 2}));
+    }
+
+    #[test]
     fn the_name_falls_back_to_the_last_part_of_the_directory() {
         for document in [
             json!({"phases": []}),
@@ -570,12 +604,12 @@ mod counting {
     }
 
     #[test]
-    fn phases_taken_out_of_the_plan_are_not_in_the_total() {
+    fn dropped_and_reverted_phases_are_in_no_count() {
         let summary = summary_of(&["completed", "reverted", "dropped", "pending", "on hold"]);
         assert_eq!(summary["total"], 3);
         assert_eq!(
             summary["counts"],
-            json!({"completed": 1, "reverted": 1, "dropped": 1, "pending": 1, "on hold": 1})
+            json!({"completed": 1, "pending": 1, "on hold": 1})
         );
         assert_eq!(summary["current"], Value::Null);
         assert_eq!(summary["currentCount"], 0);
@@ -809,6 +843,29 @@ mod bounds {
                 "the TASKS.json files of the initiative are too large together"
             );
             assert_eq!(plan["phases"][17]["problem"], Value::Null);
+        }
+    }
+
+    #[test]
+    fn the_tasks_file_of_a_dropped_phase_is_not_opened() {
+        let dropped = |dir: &str| json!({"id": dir, "dir": dir, "status": "dropped"});
+        let mut phases = vec![dropped("large"), dropped("broken")];
+        phases.extend((0..16).map(|id| json!({"id": id, "dir": format!("phase-{id}")})));
+        let fixture = Fixture::with_phases(&json!(phases));
+        let full = filled_to(&json!({"tasks": []}), MIB);
+        fixture.write("large/TASKS.json", &full);
+        fs::create_dir_all(fixture.root().join("broken/TASKS.json")).unwrap();
+        for id in 0..16 {
+            fixture.write(&format!("phase-{id}/TASKS.json"), &full);
+        }
+        let reading = fixture.read();
+        assert_eq!(summary(&reading)["problem"], Value::Null);
+        let plan = plan(&reading);
+        let phases = plan["phases"].as_array().unwrap();
+        assert_eq!(phases.len(), 16);
+        for phase in phases {
+            assert_eq!(phase["tasks"], json!([]), "{phase}");
+            assert_eq!(phase["problem"], Value::Null, "{phase}");
         }
     }
 
@@ -1271,6 +1328,26 @@ mod looks {
         reading.look(at(2));
         assert_eq!(plan(&reading)["phases"][0]["tasks"], json!([]));
         assert_eq!(summary(&reading)["current"]["split"], true);
+    }
+
+    #[test]
+    fn a_phase_that_becomes_dropped_leaves_the_plan_and_changes_the_stamp() {
+        let fixture = Fixture::empty();
+        let write = |status: &str| {
+            fixture.write_phases(&json!([{"id": 1}, {"id": 2, "status": status}]));
+            fixture.date("PHASES.json", -20);
+        };
+        write("completed");
+        let mut reading = fixture.read();
+        let stamped = stamp(&reading);
+
+        write("dropped");
+        reading.look(at(1));
+        let phases = plan(&reading)["phases"].clone();
+        assert_eq!(phases.as_array().unwrap().len(), 1);
+        assert_eq!(phases[0]["id"], "1");
+        assert_eq!(summary(&reading)["total"], 1);
+        assert_ne!(stamp(&reading), stamped);
     }
 
     #[test]

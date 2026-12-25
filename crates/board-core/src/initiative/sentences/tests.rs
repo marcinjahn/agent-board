@@ -10,10 +10,16 @@ const PULL_REQUEST: &str = "https://github.com/made-up/walks/pull/4";
 
 /// A plan of `phases`, each written as in the planning file and with its tasks, if any, in `tasks`.
 fn plan_of(phases: &Value) -> Plan {
-    let reduced = plan::phases(&json!({"phases": phases})).unwrap().phases;
+    let reduced = plan::phases(&json!({"phases": phases})).unwrap();
+    let written = phases
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|phase| !matches!(phase["status"].as_str(), Some("dropped" | "reverted")));
     let planned = reduced
+        .phases
         .into_iter()
-        .zip(phases.as_array().unwrap())
+        .zip(written)
         .map(|(phase, written)| {
             let reduced = written.get("tasks").map(|_| plan::tasks(written).unwrap());
             let (tasks, dropped) = reduced.map_or_else(
@@ -34,7 +40,14 @@ fn plan_of(phases: &Value) -> Plan {
             }
         })
         .collect();
-    Plan::new("made-up".to_owned(), None, None, None, planned)
+    Plan::new(
+        "made-up".to_owned(),
+        None,
+        None,
+        None,
+        planned,
+        reduced.dropped,
+    )
 }
 
 fn working() -> SessionFacts {
@@ -137,7 +150,7 @@ mod any_phase {
 
     #[test]
     fn a_problem_of_its_tasks_comes_before_everything() {
-        for status in ["completed", "pending", "in_progress", "dropped"] {
+        for status in ["completed", "pending", "in_progress", "on hold"] {
             assert_says(
                 &json!([{
                     "id": 1, "status": status, "problem": "TASKS.json is missing",
@@ -156,7 +169,6 @@ mod any_phase {
             "on hold now",
             "other",
         );
-        assert_says(&json!([{"id": 1, "status": "dropped"}]), "dropped", "other");
         assert_says(&json!([{"id": 1}]), "no status", "other");
     }
 }
@@ -260,8 +272,8 @@ mod pending_phase {
             {"id": 3, "status": "completed", "prUrl": PULL_REQUEST},
             {"id": 4, "status": "in_progress"},
             {"id": 5, "status": "pending"},
-            {"id": 6, "status": "dropped"},
-            {"id": 7, "status": "reverted"},
+            {"id": 6, "status": "dropped", "prUrl": PULL_REQUEST},
+            {"id": 7, "status": "reverted", "prUrl": PULL_REQUEST},
             {
                 "id": 8, "status": "pending", "blockedBy": blockers, "upstreamGate": gate,
                 "tasks": [{"id": 1, "status": "pending"}],
@@ -280,15 +292,26 @@ mod pending_phase {
                 "waiting for Phase 4, 5 and x to be merged",
             ),
             (json!([5]), "deployed", "waiting for Phase 5 to be deployed"),
-            (json!([6]), "none", "waiting for Phase 6 (dropped)"),
-            (
-                json!([4, 7]),
-                "none",
-                "waiting for Phase 4 and 7 (reverted)",
-            ),
+            (json!([4, 7]), "none", "waiting for Phase 4"),
         ] {
             assert_says(&blocked(&blockers, gate), text, "waiting");
         }
+        let github = pull_request(PullRequestState::Open, Checks::Passing);
+        for blockers in [json!([6]), json!([7]), json!([6, 7])] {
+            for gate in ["none", "merged", "deployed"] {
+                let phases = blocked(&blockers, gate);
+                assert_last(&phases, &working(), &github, "not started", "open");
+            }
+        }
+    }
+
+    #[test]
+    fn a_blocker_that_no_entry_has_holds_back_beside_a_dropped_one() {
+        assert_says(
+            &blocked(&json!([6, "x"]), "none"),
+            "waiting for Phase x",
+            "waiting",
+        );
     }
 
     #[test]
@@ -315,6 +338,21 @@ mod pending_phase {
     #[test]
     fn a_blocker_is_completed_only_when_every_phase_with_its_id_is() {
         for statuses in [["completed", "pending"], ["pending", "completed"]] {
+            assert_says(
+                &json!([
+                    {"id": 1, "status": statuses[0]},
+                    {"id": 1, "status": statuses[1]},
+                    {"id": 2, "status": "pending", "blockedBy": [1], "tasks": [{"id": 1}]},
+                ]),
+                "waiting for Phase 1",
+                "waiting",
+            );
+        }
+    }
+
+    #[test]
+    fn an_id_of_a_dropped_and_an_unfinished_phase_holds_back() {
+        for statuses in [["dropped", "pending"], ["pending", "dropped"]] {
             assert_says(
                 &json!([
                     {"id": 1, "status": statuses[0]},
@@ -510,7 +548,6 @@ mod phase_in_progress {
         let phases = |blocker| {
             json!([
                 {"id": 1, "status": "completed", "prUrl": PULL_REQUEST},
-                {"id": 2, "status": "dropped"},
                 {
                     "id": 9, "status": "in_progress", "blockedBy": [blocker],
                     "upstreamGate": "merged", "tasks": [
@@ -531,7 +568,25 @@ mod phase_in_progress {
             "waiting",
         );
         assert_last(&phases(1), &session, &open, "next: Task 1 Later", "open");
-        assert_last(&phases(2), &session, &merged, "next: Task 1 Later", "open");
+    }
+
+    #[test]
+    fn a_dropped_blocker_of_the_phase_does_not_keep_a_task_from_being_ready() {
+        for gate in ["none", "merged", "deployed"] {
+            assert_says(
+                &json!([
+                    {"id": 2, "status": "dropped"},
+                    {
+                        "id": 9, "status": "in_progress", "blockedBy": [2], "upstreamGate": gate,
+                        "tasks": [
+                            {"id": 1, "type": "user", "title": "Choose", "status": "pending"},
+                        ],
+                    },
+                ]),
+                "waits for you: Choose",
+                "waiting",
+            );
+        }
     }
 
     const CHECKS: [(Checks, &str, &str); 3] = [
@@ -1211,7 +1266,6 @@ mod dropped_task {
             ("pending", json!([5]), "waiting for Phase 5", "waiting"),
             ("in_progress", json!([]), EVERY_TASK_DONE, "warn"),
             ("completed", json!([]), "done", "done"),
-            ("dropped", json!([]), "dropped", "other"),
         ] {
             let phases = phases(status, blockers);
             assert_says(&phases, text, mark);

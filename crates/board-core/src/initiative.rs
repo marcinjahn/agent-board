@@ -197,7 +197,14 @@ impl Reading {
     /// until the first [`look`](Self::look).
     #[must_use]
     pub fn new(directory: PathBuf) -> Self {
-        let plan = Plan::new(name_from(&directory), None, None, None, Vec::new());
+        let plan = Plan::new(
+            name_from(&directory),
+            None,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+        );
         Self {
             directory,
             phases: None,
@@ -302,6 +309,7 @@ impl Reading {
             read.and_then(|phases| phases.left_out),
             problem,
             phases,
+            read.map_or_else(Vec::new, |phases| phases.dropped.clone()),
         )
     }
 }

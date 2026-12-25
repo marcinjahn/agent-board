@@ -24,7 +24,7 @@ const ADDRESS_CHARS: usize = 2048;
 pub(super) const COMPLETED: &str = "completed";
 pub(super) const IN_PROGRESS: &str = "in_progress";
 /// The statuses of what is no longer part of the plan.
-pub(super) const LEFT_OUT: [&str; 2] = ["reverted", "dropped"];
+const LEFT_OUT: [&str; 2] = ["reverted", "dropped"];
 
 /// What a planning file holds that could not be used.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -39,7 +39,10 @@ pub(super) struct LeftOut {
 #[derive(Debug, Default)]
 pub(super) struct ReducedPhases {
     pub initiative: Option<String>,
+    /// The phases of the plan.
     pub phases: Vec<Phase>,
+    /// The ids of the phases no longer part of the plan.
+    pub dropped: Vec<String>,
     pub left_out: Option<LeftOut>,
 }
 
@@ -126,7 +129,7 @@ pub(super) struct TasksFile {
     pub read_at: Option<String>,
 }
 
-/// The phases of an initiative with their tasks, serialised as the page gets them.
+/// The phases of an initiative's plan with their tasks, serialised as the page gets them.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
@@ -138,6 +141,9 @@ pub struct Plan {
     pub(super) left_out: Option<LeftOut>,
     pub(super) problem: Option<ShownProblem>,
     pub(super) phases: Vec<PlannedPhase>,
+    /// The ids of the phases no longer part of the plan: known to the rule, never sent.
+    #[serde(skip)]
+    pub(super) dropped: Vec<String>,
 }
 
 /// How far an initiative is, serialised as the page gets it with the session.
@@ -175,6 +181,7 @@ impl Plan {
         left_out: Option<LeftOut>,
         problem: Option<ShownProblem>,
         phases: Vec<PlannedPhase>,
+        dropped: Vec<String>,
     ) -> Self {
         let mut hasher = DefaultHasher::new();
         let shown = (&slug, &changed, &left_out, &problem, &phases);
@@ -186,6 +193,7 @@ impl Plan {
             left_out,
             problem,
             phases,
+            dropped,
         }
     }
 
@@ -202,7 +210,7 @@ impl Plan {
         Summary {
             slug: self.slug.clone(),
             stamp: self.stamp.clone(),
-            total: total(&self.phases),
+            total: self.phases.len(),
             counts,
             current: current.map(PlannedPhase::as_current),
             current_count: usize::from(current.is_some()) + in_progress.count(),
@@ -251,21 +259,16 @@ impl PlannedPhase {
 }
 
 /// Whether what has this status is no longer part of the plan.
-pub(super) fn is_left_out(status: Option<&str>) -> bool {
+fn is_left_out(status: Option<&str>) -> bool {
     status.is_some_and(|status| LEFT_OUT.contains(&status))
-}
-
-/// How many of the phases count.
-fn total(phases: &[PlannedPhase]) -> usize {
-    phases
-        .iter()
-        .filter(|phase| !is_left_out(phase.status()))
-        .count()
 }
 
 /// Reduces the content of a `PHASES.json`.
 pub(super) fn phases(document: &Value) -> Result<ReducedPhases, Problem> {
-    let (phases, left_out) = reduce_entries(document, PlanningFile::Phases, phase)?;
+    let (entries, left_out) = reduce_entries(document, PlanningFile::Phases, phase)?;
+    let (dropped, phases): (Vec<_>, Vec<_>) = entries
+        .into_iter()
+        .partition(|phase: &Phase| is_left_out(phase.shown.status.as_deref()));
     Ok(ReducedPhases {
         initiative: document
             .get("initiative")
@@ -273,6 +276,7 @@ pub(super) fn phases(document: &Value) -> Result<ReducedPhases, Problem> {
             .filter(|name| !name.trim().is_empty())
             .map(|name| cut(name, TEXT_CHARS)),
         phases,
+        dropped: dropped.into_iter().map(|phase| phase.shown.id).collect(),
         left_out,
     })
 }

@@ -9,8 +9,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use serde::Serialize;
 
 use super::plan::{
-    COMPLETED, IN_PROGRESS, LEFT_OUT, LeftOut, PhaseFields, Plan, PlannedPhase, ShownProblem,
-    Summary, TEXT_CHARS, Task, TasksFile, cut, is_left_out,
+    COMPLETED, IN_PROGRESS, LeftOut, PhaseFields, Plan, PlannedPhase, ShownProblem, Summary,
+    TEXT_CHARS, Task, TasksFile, cut,
 };
 use crate::commit_address::CommitAddress;
 use crate::derived_state::Condition;
@@ -228,7 +228,12 @@ impl Plan {
             phases: Standings::of(
                 self.phases
                     .iter()
-                    .map(|phase| (phase.fields.id.as_str(), phase.status())),
+                    .map(|phase| (phase.fields.id.as_str(), Standing::of(phase.status())))
+                    .chain(
+                        self.dropped
+                            .iter()
+                            .map(|id| (id.as_str(), Standing::Finished)),
+                    ),
             ),
             unmerged: self
                 .phases
@@ -254,9 +259,6 @@ impl Plan {
     pub fn github_addresses(&self) -> GithubAddresses {
         let mut addresses = GithubAddresses::default();
         for phase in &self.phases {
-            if is_left_out(phase.status()) {
-                continue;
-            }
             let is_open = phase.status() != Some(COMPLETED);
             if let Some(url) = &phase.fields.pr_url
                 && let Some(address) = PullRequest::from_url(url)
@@ -317,42 +319,40 @@ fn is_unmerged(phase: &PlannedPhase, github: &GithubAnswers) -> bool {
 
 /// How a blocker stands, from the best to the worst.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Standing<'a> {
-    Completed,
-    /// No longer part of the plan, with the status that says so.
-    LeftOut(&'a str),
+enum Standing {
+    /// Completed, or no longer part of the plan.
+    Finished,
     Unfinished,
 }
 
-impl<'a> Standing<'a> {
-    fn of(status: Option<&'a str>) -> Self {
+impl Standing {
+    /// How what is part of the plan stands with this status.
+    fn of(status: Option<&str>) -> Self {
         match status {
-            Some(COMPLETED) => Self::Completed,
-            Some(status) if LEFT_OUT.contains(&status) => Self::LeftOut(status),
+            Some(COMPLETED) => Self::Finished,
             _ => Self::Unfinished,
         }
     }
 }
 
 /// How the entries of a list stand, by id.
-struct Standings<'a>(HashMap<&'a str, Standing<'a>>);
+struct Standings<'a>(HashMap<&'a str, Standing>);
 
 impl<'a> Standings<'a> {
     /// Of several entries with one id the worst counts.
-    fn of(entries: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> Self {
+    fn of(entries: impl Iterator<Item = (&'a str, Standing)>) -> Self {
         let mut standings = HashMap::new();
-        for (id, status) in entries {
-            let standing = Standing::of(status);
+        for (id, standing) in entries {
             standings
                 .entry(id)
-                .and_modify(|worst: &mut Standing<'a>| *worst = standing.max(*worst))
+                .and_modify(|worst: &mut Standing| *worst = standing.max(*worst))
                 .or_insert(standing);
         }
         Self(standings)
     }
 
     /// An id that no entry has is unfinished.
-    fn get(&self, id: &str) -> Standing<'a> {
+    fn get(&self, id: &str) -> Standing {
         self.0.get(id).copied().unwrap_or(Standing::Unfinished)
     }
 
@@ -382,8 +382,13 @@ impl<'a> Facts<'a, '_> {
             standings: Standings::of(
                 tasks
                     .iter()
-                    .chain(&phase.dropped)
-                    .map(|task| (task.id.as_str(), task.status())),
+                    .map(|task| (task.id.as_str(), Standing::of(task.status())))
+                    .chain(
+                        phase
+                            .dropped
+                            .iter()
+                            .map(|task| (task.id.as_str(), Standing::Finished)),
+                    ),
             ),
             waits_for: self.waits_for(&phase.fields),
         };
@@ -405,13 +410,11 @@ impl<'a> Facts<'a, '_> {
     fn waits_for(&self, phase: &PhaseFields) -> Vec<String> {
         let until_merged = phase.upstream_gate.as_deref() == Some(MERGED);
         distinct(&phase.blocked_by)
-            .filter_map(|id| match self.phases.get(id) {
-                Standing::Completed => {
-                    (until_merged && self.unmerged.contains(id)).then(|| id.to_owned())
-                }
-                Standing::LeftOut(status) => Some(format!("{id} ({status})")),
-                Standing::Unfinished => Some(id.to_owned()),
+            .filter(|id| match self.phases.get(id) {
+                Standing::Finished => until_merged && self.unmerged.contains(id),
+                Standing::Unfinished => true,
             })
+            .map(str::to_owned)
             .collect()
     }
 }
