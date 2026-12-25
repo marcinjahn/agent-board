@@ -73,6 +73,45 @@ test("a socket is opened from one function", () => {
   assertOnlyInside(/\bnew WebSocket\b/g, ["connectTerminal"]);
 });
 
+test("a terminal's address is secure exactly when the page's is", () => {
+  const addressFrom = (location) =>
+    new Function(
+      "location",
+      "serverAddress",
+      "sessionPath",
+      `${functionText("terminalUrl")}\nreturn terminalUrl("s1");`,
+    )(
+      location,
+      (address) => address,
+      (sid) => `sessions/${sid}`,
+    );
+  const cases = [
+    [
+      { protocol: "http:", host: "pc.lan:8080", pathname: "/" },
+      "ws://pc.lan:8080/api/sessions/s1/terminal",
+    ],
+    [
+      { protocol: "https:", host: "board.lan:8443", pathname: "/" },
+      "wss://board.lan:8443/api/sessions/s1/terminal",
+    ],
+    [
+      { protocol: "https:", host: "mypc.tail1234.ts.net", pathname: "/" },
+      "wss://mypc.tail1234.ts.net/api/sessions/s1/terminal",
+    ],
+    [
+      { protocol: "https:", host: "board.lan", pathname: "/tools/board.html" },
+      "wss://board.lan/tools/api/sessions/s1/terminal",
+    ],
+  ];
+  for (const [location, address] of cases) {
+    assert.strictEqual(addressFrom(location), address);
+  }
+});
+
+test("a socket's scheme is chosen in one function", () => {
+  assertOnlyInside(/\bwss?:\/\//g, ["terminalUrl"]);
+});
+
 test("the browser's storage is read and written by one pair of functions", () => {
   assertOnlyInside(/\blocalStorage\b/g, ["storedValue", "storeValue"]);
 });

@@ -208,7 +208,7 @@
 
   function terminalUrl(sid) {
     return (
-      "ws://" +
+      (location.protocol === "https:" ? "wss://" : "ws://") +
       location.host +
       location.pathname.replace(/[^/]*$/, "") +
       serverAddress("api/" + sessionPath(sid) + "/terminal")
