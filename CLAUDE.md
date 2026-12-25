@@ -210,6 +210,10 @@ of a view module missing there fails `tests/page/view-document.test.js`.
 `cargo-deny` are not part of the toolchain and may need installing. The last command needs Node (no
 package, no `npm install`); CI runs it in the `page` job.
 
+`node scripts/page-pictures.mjs --out <directory>`, not part of CI, takes pictures of the page on a
+throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help` lists the options,
+`--serve` only keeps such a board running.
+
 ## Lints
 
 - `unsafe_code` is forbidden, and clippy `pedantic` is on, which `-D warnings` turns into errors.
