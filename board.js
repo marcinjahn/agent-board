@@ -266,7 +266,7 @@
   }
 
   function str(v) {
-    return typeof v === "string" ? v : v == null ? "" : String(v);
+    return NotificationRules.str(v);
   }
 
   /* Every drawing of the page, on a 16 by 16 grid. A part is the data of a stroked path, or that
@@ -390,7 +390,7 @@
   }
 
   function isOpen(item) {
-    return item.status !== "done" && item.status !== "dropped";
+    return NotificationRules.isOpen(item);
   }
 
   function setNote(text) {
@@ -544,15 +544,15 @@
   /* The list holds the sessions whose Claude Code is running now, whatever state they last
      reported. */
   function isEnded(session) {
-    return !session.live;
+    return NotificationRules.isEnded(session);
   }
 
   function onBoard(session) {
-    return !session.archived && !isEnded(session);
+    return NotificationRules.onBoard(session);
   }
 
   function displayedTitle(session) {
-    return str(session.displayedTitle) || "Untitled session";
+    return NotificationRules.displayedTitle(session);
   }
 
   /* Sessions that left the list when they ended and can be brought back; archived ones stay gone. */
@@ -1802,23 +1802,13 @@
     else if (box.bottom > bottom) nav.scrollTop += box.bottom - bottom;
   }
 
-  function isOpenActionOrDecision(item) {
-    return (item.kind === "action" || item.kind === "decision") && isOpen(item);
+  /* Those of the selected session. */
+  function openActionsAndDecisions() {
+    return NotificationRules.openActionsAndDecisions(S.items);
   }
 
-  function openActionsAndDecisions(items) {
-    return (items || S.items)
-      .filter(isOpenActionOrDecision)
-      .sort(ItemRules.byOrder);
-  }
-
-  /* What needs the user: open actions and decisions not yet handed back. */
   function needsYou(session) {
-    return openActionsAndDecisions(S.itemsBy[session.id] || []).filter(
-      function (i) {
-        return !ItemRules.handedBack(i);
-      },
-    );
+    return NotificationRules.needsYou(S.itemsBy[session.id] || []);
   }
 
   /* How much of `session` waits for the user, as the counts show it: the stored items of
@@ -6305,26 +6295,13 @@
     if (record) storeValue(NOTIFIED_KEY, JSON.stringify(record));
   }
 
-  /* A session as NotificationRules.notices() takes it. */
-  function noticeInput(session) {
-    var ended = !onBoard(session);
-    return {
-      id: session.id,
-      title: displayedTitle(session),
-      ended: ended,
-      items: needsYou(session).map(function (item) {
-        return { id: item.id, title: str(item.title) };
-      }),
-      derivedState: session.derivedState,
-      mirrored: MirroredItems.open(session, ended).map(function (item) {
-        return { id: item.id, text: MirroredItems.summary(item) };
-      }),
-    };
-  }
-
   /* `startedAt` is when the fetch of the board on screen began. */
   function notifyOfBoard(startedAt) {
-    var current = NotificationRules.notices(S.sessions.map(noticeInput));
+    var current = NotificationRules.notices(
+      S.sessions.map(function (session) {
+        return NotificationRules.input(session, S.itemsBy[session.id]);
+      }),
+    );
     var step = NotificationRules.poll({
       previous: S.lastNotices,
       current: current,

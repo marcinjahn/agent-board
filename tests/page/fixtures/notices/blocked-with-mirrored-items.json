@@ -1,0 +1,156 @@
+{
+  "name": "a block with open mirrored items says what each waits for on one line",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Tidy the shed",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "blocked",
+        "reason": "question",
+        "since": "2026-03-01T10:00:00.000Z"
+      },
+      "mirroredItems": [
+        {
+          "id": "dialog:1-1",
+          "kind": "question",
+          "questions": [
+            {
+              "question": "",
+              "options": []
+            },
+            {
+              "question": "  Which   shelf\n\tshould\u00a0it go on?  ",
+              "options": []
+            },
+            {
+              "question": "And when?",
+              "options": []
+            }
+          ]
+        },
+        {
+          "id": "dialog:1-2",
+          "kind": "plan"
+        },
+        {
+          "id": "dialog:1-3",
+          "kind": "permission",
+          "tool": "Bash",
+          "description": "List\nfiles"
+        },
+        {
+          "id": "dialog:1-4",
+          "kind": "permission"
+        },
+        {
+          "id": "dialog:1-5",
+          "kind": "plan",
+          "ended": {
+            "how": "approved",
+            "at": "2026-03-01T10:05:00.000Z"
+          }
+        },
+        {
+          "id": "dialog:1-6",
+          "kind": "riddle"
+        },
+        {
+          "kind": "plan"
+        },
+        {
+          "id": "dialog:1-7",
+          "kind": "question"
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "displayedTitle": "Blank question",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "blocked",
+        "reason": "question",
+        "since": "2026-03-01T10:00:00.000Z"
+      },
+      "mirroredItems": [
+        {
+          "id": "dialog:2-1",
+          "kind": "question",
+          "questions": [
+            {
+              "question": " \n ",
+              "options": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Tidy the shed",
+      "kind": "blocked",
+      "keys": [
+        "s1/blocked/2026-03-01T10:00:00.000Z",
+        "s1/dialog:1-1",
+        "s1/dialog:1-2",
+        "s1/dialog:1-3",
+        "s1/dialog:1-4",
+        "s1/dialog:1-7"
+      ],
+      "entries": [
+        {
+          "key": "s1/dialog:1-1",
+          "id": "dialog:1-1",
+          "text": "Which shelf should it go on?"
+        },
+        {
+          "key": "s1/dialog:1-2",
+          "id": "dialog:1-2",
+          "text": "A plan waits for approval"
+        },
+        {
+          "key": "s1/dialog:1-3",
+          "id": "dialog:1-3",
+          "text": "Bash wants to run: List files"
+        },
+        {
+          "key": "s1/dialog:1-4",
+          "id": "dialog:1-4",
+          "text": "A tool wants to run"
+        },
+        {
+          "key": "s1/dialog:1-7",
+          "id": "dialog:1-7",
+          "text": "A question waits in the terminal"
+        }
+      ],
+      "body": "A question waits in the terminal",
+      "tag": "agent-board s1 blocked dialog:1-1,dialog:1-2,dialog:1-3,dialog:1-4,dialog:1-7",
+      "view": "control"
+    },
+    {
+      "sid": "s2",
+      "title": "Blank question",
+      "kind": "blocked",
+      "keys": [
+        "s2/blocked/2026-03-01T10:00:00.000Z",
+        "s2/dialog:2-1"
+      ],
+      "entries": [
+        {
+          "key": "s2/dialog:2-1",
+          "id": "dialog:2-1",
+          "text": "Blocked in the terminal"
+        }
+      ],
+      "body": "Blocked in the terminal",
+      "tag": "agent-board s2 blocked dialog:2-1",
+      "view": "control"
+    }
+  ]
+}

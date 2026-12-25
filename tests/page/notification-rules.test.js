@@ -2,6 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert");
+const fs = require("node:fs");
 const path = require("node:path");
 
 function asset(name) {
@@ -9,6 +10,9 @@ function asset(name) {
 }
 const NotificationRules = asset("notification-rules.js");
 const MirroredItems = asset("mirrored-items.js");
+
+/* Sessions as the board's payload has them, with their notices. The server's tests read them too. */
+const CASES = path.join(__dirname, "fixtures", "notices");
 
 const POLL_MS = 2000;
 const SETTLE_MS = POLL_MS + 1000;
@@ -572,4 +576,18 @@ test("entries of a kind that is off stay while they hold and are never added", (
     "s1/a",
     "s1/turn/" + T1,
   ]);
+});
+
+test("the sessions of a board's payload give the notices of every case", () => {
+  const files = fs.readdirSync(CASES);
+  assert.ok(files.length > 0);
+  for (const file of files) {
+    const { name, sessions, notices } = JSON.parse(
+      fs.readFileSync(path.join(CASES, file), "utf8"),
+    );
+    const made = NotificationRules.notices(
+      sessions.map((one) => NotificationRules.input(one, one.items)),
+    ).map((one) => ({ ...one, ...NotificationRules.shown(one) }));
+    assert.deepStrictEqual(made, notices, `${file}: ${name}`);
+  }
 });

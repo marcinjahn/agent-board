@@ -1,0 +1,98 @@
+{
+  "name": "a session and an item without a title are called untitled",
+  "sessions": [
+    {
+      "id": "s1",
+      "live": true,
+      "items": [
+        {
+          "id": "a",
+          "kind": "action",
+          "status": "open",
+          "title": ""
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "displayedTitle": "",
+      "live": true,
+      "items": [
+        {
+          "id": "b",
+          "kind": "decision",
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "id": "s3",
+      "displayedTitle": "Count the chairs",
+      "live": true,
+      "items": [
+        {
+          "id": "c",
+          "kind": "action",
+          "status": "open",
+          "title": 12
+        }
+      ]
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Untitled session",
+      "kind": "items",
+      "keys": [
+        "s1/a"
+      ],
+      "entries": [
+        {
+          "key": "s1/a",
+          "id": "a",
+          "text": "Untitled item"
+        }
+      ],
+      "body": "Untitled item",
+      "tag": "agent-board s1 a",
+      "view": null
+    },
+    {
+      "sid": "s2",
+      "title": "Untitled session",
+      "kind": "items",
+      "keys": [
+        "s2/b"
+      ],
+      "entries": [
+        {
+          "key": "s2/b",
+          "id": "b",
+          "text": "Untitled item"
+        }
+      ],
+      "body": "Untitled item",
+      "tag": "agent-board s2 b",
+      "view": null
+    },
+    {
+      "sid": "s3",
+      "title": "Count the chairs",
+      "kind": "items",
+      "keys": [
+        "s3/c"
+      ],
+      "entries": [
+        {
+          "key": "s3/c",
+          "id": "c",
+          "text": "12"
+        }
+      ],
+      "body": "12",
+      "tag": "agent-board s3 c",
+      "view": null
+    }
+  ]
+}

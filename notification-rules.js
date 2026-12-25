@@ -1,14 +1,21 @@
-/* The rules of which browser notifications are due. The page keeps the browser's side: the stored
-   switches and record, the timer and the notifications themselves.
+/* The rules of which browser notifications are due, from a session as `GET /api/board` has it on,
+   and of what needs the user in one. The page keeps the browser's side: the stored switches and
+   record, the timer and the notifications themselves. The server makes the same notices from the
+   same payload (`crates/board-core/src/notices.rs`); the cases in `tests/page/fixtures/notices/`
+   hold both to them.
 
    A notice is what one session may notify of in one kind: `{sid, title, kind, keys, entries}`.
    `entries` are what can make it new, `{key, id, text}` each, and `keys` are all the keys it is
    known by. The record holds, for every tab of the origin, each key a tab has shown or notified of
    and when. A key is known when the tab saw it at its previous poll or the record holds it. */
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.NotificationRules = factory();
-})(this, function () {
+  if (typeof module === "object" && module.exports)
+    module.exports = factory(
+      require("./item-rules.js"),
+      require("./mirrored-items.js"),
+    );
+  else root.NotificationRules = factory(root.ItemRules, root.MirroredItems);
+})(this, function (ItemRules, MirroredItems) {
   "use strict";
 
   var ITEMS = "items";
@@ -27,6 +34,63 @@
 
   function text(value) {
     return typeof value === "string" ? value : "";
+  }
+
+  /* A field of the payload as the page writes it. */
+  function str(value) {
+    return typeof value === "string"
+      ? value
+      : value == null
+        ? ""
+        : String(value);
+  }
+
+  function isEnded(session) {
+    return !session.live;
+  }
+
+  function onBoard(session) {
+    return !session.archived && !isEnded(session);
+  }
+
+  function displayedTitle(session) {
+    return str(session.displayedTitle) || "Untitled session";
+  }
+
+  function isOpen(item) {
+    return item.status !== "done" && item.status !== "dropped";
+  }
+
+  function isOpenActionOrDecision(item) {
+    return (item.kind === "action" || item.kind === "decision") && isOpen(item);
+  }
+
+  function openActionsAndDecisions(items) {
+    return items.filter(isOpenActionOrDecision).sort(ItemRules.byOrder);
+  }
+
+  /* What needs the user: open actions and decisions not yet handed back. */
+  function needsYou(items) {
+    return openActionsAndDecisions(items).filter(function (item) {
+      return !ItemRules.handedBack(item);
+    });
+  }
+
+  /* A session of the payload, with its stored `items`, as notices() takes it. */
+  function noticeInput(session, items) {
+    var ended = !onBoard(session);
+    return {
+      id: session.id,
+      title: displayedTitle(session),
+      ended: ended,
+      items: needsYou(items || []).map(function (item) {
+        return { id: item.id, title: str(item.title) };
+      }),
+      derivedState: session.derivedState,
+      mirrored: MirroredItems.open(session, ended).map(function (item) {
+        return { id: item.id, text: MirroredItems.summary(item) };
+      }),
+    };
   }
 
   function keyOf(entry) {
@@ -90,7 +154,7 @@
     return notice(session, TURN, [entry], []);
   }
 
-  /* The notices of a board, in the order of its sessions. A session is
+  /* The notices of a board, in the order of its sessions. A session is what input() makes of one:
      `{id, title, ended, items, derivedState, mirrored}`: `items` are the stored items that need the
      user, `{id, title}`; `derivedState` is the payload's, if any; `mirrored` are the open mirrored
      items, oldest first, `{id, text}` with the one line that says what waits. */
@@ -247,6 +311,14 @@
   }
 
   return {
+    str: str,
+    isEnded: isEnded,
+    onBoard: onBoard,
+    displayedTitle: displayedTitle,
+    isOpen: isOpen,
+    openActionsAndDecisions: openActionsAndDecisions,
+    needsYou: needsYou,
+    input: noticeInput,
     notices: notices,
     kindsOn: kindsOn,
     poll: poll,

@@ -1,0 +1,69 @@
+{
+  "name": "fields the rules do not read add nothing to what a notice says",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Label the jars",
+      "live": true,
+      "title": "Stored title",
+      "unknownField": {
+        "text": "Not to be shown"
+      },
+      "directory": "/made/up/directory",
+      "cwd": "/made/up/directory",
+      "excerpt": {
+        "text": "Words from the terminal"
+      },
+      "items": [
+        {
+          "id": "a",
+          "kind": "action",
+          "status": "open",
+          "title": "Print labels",
+          "body": "Long words",
+          "unknownField": [1]
+        }
+      ],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "finished",
+        "since": "2026-03-01T10:00:00.000Z",
+        "unknownField": true
+      }
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Label the jars",
+      "kind": "items",
+      "keys": ["s1/a"],
+      "entries": [
+        {
+          "key": "s1/a",
+          "id": "a",
+          "text": "Print labels"
+        }
+      ],
+      "body": "Print labels",
+      "tag": "agent-board s1 a",
+      "view": null
+    },
+    {
+      "sid": "s1",
+      "title": "Label the jars",
+      "kind": "turn",
+      "keys": ["s1/turn/2026-03-01T10:00:00.000Z"],
+      "entries": [
+        {
+          "key": "s1/turn/2026-03-01T10:00:00.000Z",
+          "id": "2026-03-01T10:00:00.000Z",
+          "text": "Its turn ended"
+        }
+      ],
+      "body": "Its turn ended",
+      "tag": "agent-board s1 turn 2026-03-01T10:00:00.000Z",
+      "view": null
+    }
+  ]
+}

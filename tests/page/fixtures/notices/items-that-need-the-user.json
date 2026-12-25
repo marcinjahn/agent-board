@@ -1,0 +1,126 @@
+{
+  "name": "open actions and decisions that are not handed back make one notice",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Paint the fence",
+      "live": true,
+      "items": [
+        {
+          "id": "colour",
+          "kind": "decision",
+          "status": "open",
+          "title": "Pick a colour",
+          "order": 2
+        },
+        {
+          "id": "brush",
+          "kind": "action",
+          "status": "open",
+          "title": "Buy a brush",
+          "order": 1
+        },
+        {
+          "id": "sand",
+          "kind": "action",
+          "status": "open",
+          "title": "Sand the boards",
+          "order": 3,
+          "user": {
+            "done": false
+          }
+        },
+        {
+          "id": "day",
+          "kind": "decision",
+          "status": "open",
+          "title": "Pick a day",
+          "order": 4,
+          "user": {
+            "answer": ""
+          }
+        },
+        {
+          "id": "ladder",
+          "kind": "action",
+          "status": "open",
+          "title": "Find the ladder",
+          "user": {
+            "done": true
+          }
+        },
+        {
+          "id": "height",
+          "kind": "decision",
+          "status": "open",
+          "title": "How high",
+          "user": {
+            "answer": "Low"
+          }
+        },
+        {
+          "id": "old",
+          "kind": "action",
+          "status": "done",
+          "title": "Scrape the paint"
+        },
+        {
+          "id": "gone",
+          "kind": "decision",
+          "status": "dropped",
+          "title": "Pick a fence"
+        },
+        {
+          "id": "note",
+          "kind": "note",
+          "status": "open",
+          "title": "Weather"
+        },
+        {
+          "id": "wait",
+          "kind": "waiting",
+          "status": "open",
+          "title": "Delivery"
+        }
+      ]
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Paint the fence",
+      "kind": "items",
+      "keys": [
+        "s1/brush",
+        "s1/colour",
+        "s1/sand",
+        "s1/day"
+      ],
+      "entries": [
+        {
+          "key": "s1/brush",
+          "id": "brush",
+          "text": "Buy a brush"
+        },
+        {
+          "key": "s1/colour",
+          "id": "colour",
+          "text": "Pick a colour"
+        },
+        {
+          "key": "s1/sand",
+          "id": "sand",
+          "text": "Sand the boards"
+        },
+        {
+          "key": "s1/day",
+          "id": "day",
+          "text": "Pick a day"
+        }
+      ],
+      "body": "4 items need you",
+      "tag": "agent-board s1 brush,colour,day,sand",
+      "view": null
+    }
+  ]
+}

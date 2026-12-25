@@ -1,0 +1,115 @@
+{
+  "name": "notices follow the order of the sessions, a session's items before its block or turn",
+  "sessions": [
+    {
+      "id": "s2",
+      "displayedTitle": "Second in name",
+      "live": true,
+      "items": [
+        {
+          "id": "a",
+          "kind": "action",
+          "status": "open",
+          "title": "Oil the hinge"
+        }
+      ],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "finished",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "s1",
+      "displayedTitle": "First in name",
+      "live": true,
+      "items": [
+        {
+          "id": "a",
+          "kind": "decision",
+          "status": "open",
+          "title": "Pick a hinge"
+        }
+      ],
+      "derivedState": {
+        "state": "blocked",
+        "reason": "permission",
+        "since": "2026-03-01T10:05:00.000Z"
+      }
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s2",
+      "title": "Second in name",
+      "kind": "items",
+      "keys": [
+        "s2/a"
+      ],
+      "entries": [
+        {
+          "key": "s2/a",
+          "id": "a",
+          "text": "Oil the hinge"
+        }
+      ],
+      "body": "Oil the hinge",
+      "tag": "agent-board s2 a",
+      "view": null
+    },
+    {
+      "sid": "s2",
+      "title": "Second in name",
+      "kind": "turn",
+      "keys": [
+        "s2/turn/2026-03-01T10:00:00.000Z"
+      ],
+      "entries": [
+        {
+          "key": "s2/turn/2026-03-01T10:00:00.000Z",
+          "id": "2026-03-01T10:00:00.000Z",
+          "text": "Its turn ended"
+        }
+      ],
+      "body": "Its turn ended",
+      "tag": "agent-board s2 turn 2026-03-01T10:00:00.000Z",
+      "view": null
+    },
+    {
+      "sid": "s1",
+      "title": "First in name",
+      "kind": "items",
+      "keys": [
+        "s1/a"
+      ],
+      "entries": [
+        {
+          "key": "s1/a",
+          "id": "a",
+          "text": "Pick a hinge"
+        }
+      ],
+      "body": "Pick a hinge",
+      "tag": "agent-board s1 a",
+      "view": null
+    },
+    {
+      "sid": "s1",
+      "title": "First in name",
+      "kind": "blocked",
+      "keys": [
+        "s1/blocked/2026-03-01T10:05:00.000Z"
+      ],
+      "entries": [
+        {
+          "key": "s1/blocked/2026-03-01T10:05:00.000Z",
+          "id": "2026-03-01T10:05:00.000Z",
+          "text": "Blocked in the terminal"
+        }
+      ],
+      "body": "Blocked in the terminal",
+      "tag": "agent-board s1 blocked 2026-03-01T10:05:00.000Z",
+      "view": "control"
+    }
+  ]
+}

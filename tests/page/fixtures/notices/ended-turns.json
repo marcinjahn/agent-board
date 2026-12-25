@@ -1,0 +1,115 @@
+{
+  "name": "a turn that finished or failed is told of, an interrupted or unstamped one is not",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Finished",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "finished",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "s2",
+      "displayedTitle": "Failed",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "error",
+        "since": "2026-03-01T10:05:00.000Z"
+      }
+    },
+    {
+      "id": "s3",
+      "displayedTitle": "Interrupted",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "interrupted",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "s4",
+      "displayedTitle": "Started",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "started",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "s5",
+      "displayedTitle": "Unstamped",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "finished"
+      }
+    },
+    {
+      "id": "s6",
+      "displayedTitle": "Working",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "working",
+        "reason": "call",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "s7",
+      "displayedTitle": "No state",
+      "live": true,
+      "items": [],
+      "derivedState": null
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Finished",
+      "kind": "turn",
+      "keys": [
+        "s1/turn/2026-03-01T10:00:00.000Z"
+      ],
+      "entries": [
+        {
+          "key": "s1/turn/2026-03-01T10:00:00.000Z",
+          "id": "2026-03-01T10:00:00.000Z",
+          "text": "Its turn ended"
+        }
+      ],
+      "body": "Its turn ended",
+      "tag": "agent-board s1 turn 2026-03-01T10:00:00.000Z",
+      "view": null
+    },
+    {
+      "sid": "s2",
+      "title": "Failed",
+      "kind": "turn",
+      "keys": [
+        "s2/turn/2026-03-01T10:05:00.000Z"
+      ],
+      "entries": [
+        {
+          "key": "s2/turn/2026-03-01T10:05:00.000Z",
+          "id": "2026-03-01T10:05:00.000Z",
+          "text": "Its turn stopped on an error"
+        }
+      ],
+      "body": "Its turn stopped on an error",
+      "tag": "agent-board s2 turn 2026-03-01T10:05:00.000Z",
+      "view": null
+    }
+  ]
+}

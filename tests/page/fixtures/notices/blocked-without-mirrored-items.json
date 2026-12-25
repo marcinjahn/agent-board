@@ -1,0 +1,95 @@
+{
+  "name": "a block with no open mirrored item is known by the block alone",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Fold the maps",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "blocked",
+        "reason": "permission",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "s2",
+      "displayedTitle": "Stack the crates",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "blocked",
+        "reason": "question",
+        "since": "2026-03-01T10:05:00.000Z"
+      },
+      "mirroredItems": [
+        {
+          "id": "dialog:1-1",
+          "kind": "permission",
+          "tool": "Bash",
+          "description": "List files",
+          "ended": {
+            "how": "closed",
+            "at": "2026-03-01T10:05:00.000Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "s3",
+      "displayedTitle": "No time of the block",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "blocked",
+        "reason": "plan"
+      },
+      "mirroredItems": [
+        {
+          "id": "dialog:1-1",
+          "kind": "permission",
+          "tool": "Bash",
+          "description": "List files"
+        }
+      ]
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Fold the maps",
+      "kind": "blocked",
+      "keys": [
+        "s1/blocked/2026-03-01T10:00:00.000Z"
+      ],
+      "entries": [
+        {
+          "key": "s1/blocked/2026-03-01T10:00:00.000Z",
+          "id": "2026-03-01T10:00:00.000Z",
+          "text": "Blocked in the terminal"
+        }
+      ],
+      "body": "Blocked in the terminal",
+      "tag": "agent-board s1 blocked 2026-03-01T10:00:00.000Z",
+      "view": "control"
+    },
+    {
+      "sid": "s2",
+      "title": "Stack the crates",
+      "kind": "blocked",
+      "keys": [
+        "s2/blocked/2026-03-01T10:05:00.000Z"
+      ],
+      "entries": [
+        {
+          "key": "s2/blocked/2026-03-01T10:05:00.000Z",
+          "id": "2026-03-01T10:05:00.000Z",
+          "text": "Blocked in the terminal"
+        }
+      ],
+      "body": "Blocked in the terminal",
+      "tag": "agent-board s2 blocked 2026-03-01T10:05:00.000Z",
+      "view": "control"
+    }
+  ]
+}

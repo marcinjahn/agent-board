@@ -1,0 +1,74 @@
+{
+  "name": "a session that ended, is archived or is not live has no notices",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Ended",
+      "live": false,
+      "items": [
+        {
+          "id": "a",
+          "kind": "action",
+          "status": "open",
+          "title": "Water the plants"
+        }
+      ],
+      "derivedState": {
+        "state": "blocked",
+        "reason": "permission",
+        "since": "2026-03-01T10:00:00.000Z"
+      },
+      "mirroredItems": [
+        {
+          "id": "dialog:1-1",
+          "kind": "permission",
+          "tool": "Bash",
+          "description": "List files"
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "displayedTitle": "Archived",
+      "live": true,
+      "items": [
+        {
+          "id": "a",
+          "kind": "action",
+          "status": "open",
+          "title": "Water the plants"
+        }
+      ],
+      "archived": true,
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "finished",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "s3",
+      "displayedTitle": "Liveness unsaid",
+      "items": [
+        {
+          "id": "a",
+          "kind": "action",
+          "status": "open",
+          "title": "Water the plants"
+        }
+      ],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "error",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "s4",
+      "displayedTitle": "Nothing to say",
+      "live": true,
+      "items": []
+    }
+  ],
+  "notices": []
+}

@@ -1,0 +1,111 @@
+{
+  "name": "items of the same place are ordered by their ids, punctuation before digits before letters",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Sort the shelf",
+      "live": true,
+      "items": [
+        {
+          "id": "b",
+          "kind": "action",
+          "status": "open",
+          "title": "Box b"
+        },
+        {
+          "id": "a1",
+          "kind": "action",
+          "status": "open",
+          "title": "Box a1"
+        },
+        {
+          "id": "A",
+          "kind": "action",
+          "status": "open",
+          "title": "Box A"
+        },
+        {
+          "id": "a-1",
+          "kind": "action",
+          "status": "open",
+          "title": "Box a-1"
+        },
+        {
+          "id": "a",
+          "kind": "action",
+          "status": "open",
+          "title": "Box a"
+        },
+        {
+          "id": "a_1",
+          "kind": "action",
+          "status": "open",
+          "title": "Box a_1"
+        },
+        {
+          "id": "z",
+          "kind": "action",
+          "status": "open",
+          "title": "Box z",
+          "order": -1
+        }
+      ]
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Sort the shelf",
+      "kind": "items",
+      "keys": [
+        "s1/z",
+        "s1/a",
+        "s1/A",
+        "s1/a_1",
+        "s1/a-1",
+        "s1/a1",
+        "s1/b"
+      ],
+      "entries": [
+        {
+          "key": "s1/z",
+          "id": "z",
+          "text": "Box z"
+        },
+        {
+          "key": "s1/a",
+          "id": "a",
+          "text": "Box a"
+        },
+        {
+          "key": "s1/A",
+          "id": "A",
+          "text": "Box A"
+        },
+        {
+          "key": "s1/a_1",
+          "id": "a_1",
+          "text": "Box a_1"
+        },
+        {
+          "key": "s1/a-1",
+          "id": "a-1",
+          "text": "Box a-1"
+        },
+        {
+          "key": "s1/a1",
+          "id": "a1",
+          "text": "Box a1"
+        },
+        {
+          "key": "s1/b",
+          "id": "b",
+          "text": "Box b"
+        }
+      ],
+      "body": "7 items need you",
+      "tag": "agent-board s1 A,a,a-1,a1,a_1,b,z",
+      "view": null
+    }
+  ]
+}
