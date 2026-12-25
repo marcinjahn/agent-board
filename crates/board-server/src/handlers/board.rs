@@ -1,7 +1,10 @@
+use std::borrow::Cow;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
 use board_core::board::Fields;
+use board_core::config::BOARD_NAME;
 use board_core::derived_state::ShownActivity;
 use board_session_host::socket_dir::SocketDirectory;
 use serde_json::{Value, json};
@@ -33,7 +36,8 @@ pub(crate) async fn get(app: Arc<AppState>) -> Result<Value, Error> {
 
 /// Every session, and apart from them the boards that cannot be read or shown, so that one
 /// broken board hides neither the others nor itself, and the starting sessions among
-/// `answering`, along with the images the board takes.
+/// `answering`, along with the images the board takes and the command that runs the board's
+/// program: the launcher's path, or the program's name when the server was not told one.
 fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Error> {
     let mut sessions = Vec::new();
     let mut unreadable = Vec::new();
@@ -60,12 +64,18 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
     let starting = locked.app().starting.listed(answering, |name| {
         locked.linked_session(name).map(|session| session.is_some())
     })?;
+    let command = locked
+        .app()
+        .launcher
+        .as_deref()
+        .map_or(Cow::Borrowed(BOARD_NAME), Path::to_string_lossy);
     Ok(json!({
         "sessions": sessions,
         "unreadable": unreadable,
         "moved": locked.moves().moved(Instant::now()),
         "starting": starting,
         "images": images::accepted(),
+        "command": command,
     }))
 }
 

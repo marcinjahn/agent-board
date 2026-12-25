@@ -206,7 +206,7 @@
     name: "deployments",
     label: "Deploy hub",
     itemKind: ITEM_KIND,
-    folds: "session-board.deployments-folds",
+    folds: "agent-board.deployments-folds",
     summary: summary,
     model: model,
     search: search,

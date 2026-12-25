@@ -33,7 +33,7 @@ const FAILING_PROGRAMS = [
 const USAGE = `usage: node scripts/page-pictures.mjs --out <directory> [options]
        node scripts/page-pictures.mjs --serve [--scene <name>] [--binary <path>]
 
-  --binary <path>       the board binary (default target/debug/session-board)
+  --binary <path>       the board binary (default target/debug/agent-board)
   --out <directory>     where the pictures go
   --scene <name>        a scene to take, repeatable (default all)
   --size <W>x<H>        a window size, repeatable (default 1400x900, with --phone 390x844)
@@ -722,11 +722,11 @@ function boardEnvironment(root, port) {
     PATH: [bin, "/usr/bin", "/bin"].join(path.delimiter),
     LANG: "C.UTF-8",
     HOME: path.join(root, "home"),
-    SESSION_BOARD_STATE: path.join(root, "state"),
-    SESSION_BOARD_PORT: String(port),
-    SESSION_BOARD_RUNTIME_DIR: path.join(root, "run"),
-    SESSION_BOARD_PROJECTS_DIR: path.join(root, "projects"),
-    SESSION_BOARD_DEPLOY_OWNERS: DEPLOY_OWNER,
+    AGENT_BOARD_STATE: path.join(root, "state"),
+    AGENT_BOARD_PORT: String(port),
+    AGENT_BOARD_RUNTIME_DIR: path.join(root, "run"),
+    AGENT_BOARD_PROJECTS_DIR: path.join(root, "projects"),
+    AGENT_BOARD_DEPLOY_OWNERS: DEPLOY_OWNER,
   };
 }
 
@@ -1235,7 +1235,7 @@ function parseOptions() {
   return {
     ...values,
     binary: path.resolve(
-      values.binary ?? path.join(REPOSITORY, "target/debug/session-board"),
+      values.binary ?? path.join(REPOSITORY, "target/debug/agent-board"),
     ),
     scenes,
     sizes,

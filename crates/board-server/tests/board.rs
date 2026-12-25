@@ -1,6 +1,7 @@
 mod common;
 
 use axum::http::StatusCode;
+use board_server::StartTimings;
 use common::{Harness, capture_logs, logged};
 use serde_json::json;
 
@@ -42,9 +43,24 @@ async fn an_empty_state_directory_has_an_empty_board() {
         concat!(
             r#"{"sessions": [], "unreadable": [], "moved": {}, "starting": [], "#,
             r#""images": {"maxBytes": 5242880, "#,
-            r#""types": ["image/png", "image/jpeg", "image/gif", "image/webp"]}}"#,
+            r#""types": ["image/png", "image/jpeg", "image/gif", "image/webp"]}, "#,
+            r#""command": "agent-board"}"#,
         )
     );
+}
+
+#[tokio::test]
+async fn the_command_is_the_name_of_the_program_without_a_launcher() {
+    let board = Harness::new();
+    let body = board.get("/api/board").await.json();
+    assert_eq!(body["command"], "agent-board");
+}
+
+#[tokio::test]
+async fn the_command_is_the_path_of_the_launcher() {
+    let board = Harness::with_start(|_| {}, "/opt/a board/agent-board", StartTimings::default());
+    let body = board.get("/api/board").await.json();
+    assert_eq!(body["command"], "/opt/a board/agent-board");
 }
 
 #[tokio::test]

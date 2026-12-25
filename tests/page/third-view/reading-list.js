@@ -105,7 +105,7 @@
     name: "reading-list",
     label: "Library member",
     itemKind: "book",
-    folds: "session-board.reading-list-folds",
+    folds: "agent-board.reading-list-folds",
     summary: summary,
     model: model,
     search: search,

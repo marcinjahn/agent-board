@@ -169,7 +169,7 @@
 
   return {
     name: "initiative",
-    folds: "session-board.initiative-folds",
+    folds: "agent-board.initiative-folds",
     startsFolded: true,
     foldScope: function (summary) {
       return summary.initiative.slug;

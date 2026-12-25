@@ -1,7 +1,8 @@
-//! The page, its stylesheets, its own script, its terminal queue, size, layout, session-follow,
-//! session-starting, item-rules, session-state, mirrored-items, notification-rules, list-update,
-//! image-attach, views and initiative-section scripts, the view modules, the userscript, the icons,
-//! the terminal emulator and the symbols font, which the server serves from the repository root.
+//! The page, its stylesheets, its own script, its terminal queue, size, storage-carry-over, layout,
+//! session-follow, session-starting, item-rules, session-state, mirrored-items,
+//! notification-rules, list-update, image-attach, views and initiative-section scripts, the view
+//! modules, the userscript, the icons, the terminal emulator and the symbols font, which the server
+//! serves from the repository root.
 
 use std::borrow::Cow;
 
@@ -22,6 +23,7 @@ use crate::error::Error;
 #[include = "deploy-hub.user.js"]
 #[include = "terminal-queue.js"]
 #[include = "terminal-size.js"]
+#[include = "storage-carry-over.js"]
 #[include = "page-layout.js"]
 #[include = "session-follow.js"]
 #[include = "session-starting.js"]
@@ -66,6 +68,7 @@ pub(crate) const COMPONENTS_STYLE: &str = "styles/components.css";
 pub(crate) const USERSCRIPT: &str = "deploy-hub.user.js";
 pub(crate) const TERMINAL_QUEUE: &str = "terminal-queue.js";
 pub(crate) const TERMINAL_SIZE: &str = "terminal-size.js";
+pub(crate) const STORAGE_CARRY_OVER: &str = "storage-carry-over.js";
 pub(crate) const PAGE_LAYOUT: &str = "page-layout.js";
 pub(crate) const SESSION_FOLLOW: &str = "session-follow.js";
 pub(crate) const SESSION_STARTING: &str = "session-starting.js";

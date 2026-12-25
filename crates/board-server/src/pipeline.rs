@@ -151,6 +151,9 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
             "/deploy-hub.user.js" => return fixed_page(assets::USERSCRIPT, JAVASCRIPT),
             "/terminal-queue.js" => return fixed_page(assets::TERMINAL_QUEUE, JAVASCRIPT),
             "/terminal-size.js" => return fixed_page(assets::TERMINAL_SIZE, JAVASCRIPT),
+            "/storage-carry-over.js" => {
+                return fixed_page(assets::STORAGE_CARRY_OVER, JAVASCRIPT);
+            }
             "/page-layout.js" => return fixed_page(assets::PAGE_LAYOUT, JAVASCRIPT),
             "/session-follow.js" => return fixed_page(assets::SESSION_FOLLOW, JAVASCRIPT),
             "/session-starting.js" => return fixed_page(assets::SESSION_STARTING, JAVASCRIPT),

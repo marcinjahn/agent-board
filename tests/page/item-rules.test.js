@@ -11,6 +11,7 @@ const {
   idControl,
   blockControls,
   agentControl,
+  doneCommand,
   isCopied,
   copyLabel,
   options,
@@ -32,7 +33,7 @@ const {
 } = ItemRules;
 
 const SENTENCE =
-  "This task is an item on a session board. Once you have done it and checked that it worked, mark it done there, with one line on what you did:";
+  "This task is an item on agent-board. Once you have done it and checked that it worked, mark it done there, with one line on what you did:";
 const DONE = "sb done s a '<what you did>'";
 
 const copied = ({ key, label, text }) => ({ key, label, text });
@@ -135,6 +136,21 @@ test("blocks are shown by status and kind", () => {
     );
   }
   assert.deepStrictEqual(shownBlocks(null), []);
+});
+
+test("the command that marks an item done quotes the program's path only when a shell needs it", () => {
+  const rest = " done --session s1 a '<what you did>'";
+  for (const plain of ["agent-board", "/opt/x_1.2/~b+c-d/agent-board"]) {
+    assert.strictEqual(doneCommand(plain, "s1", "a"), plain + rest);
+  }
+  for (const [program, word] of [
+    ["/opt/a board/agent-board", "'/opt/a board/agent-board'"],
+    ["/opt/$HOME;x/agent-board", "'/opt/$HOME;x/agent-board'"],
+    ["/opt/it's/agent-board", "'/opt/it'\\''s/agent-board'"],
+    ["/opt/zażółć/agent-board", "'/opt/zażółć/agent-board'"],
+  ]) {
+    assert.strictEqual(doneCommand(program, "s1", "a"), word + rest);
+  }
 });
 
 test("each control has its own key and copies its own text", () => {

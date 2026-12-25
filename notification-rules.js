@@ -237,7 +237,7 @@
       title: one.title,
       body: body(one),
       tag:
-        "session-board " +
+        "agent-board " +
         one.sid +
         " " +
         (one.kind === ITEMS ? ids : one.kind + " " + ids),

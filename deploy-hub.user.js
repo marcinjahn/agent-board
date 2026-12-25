@@ -2,7 +2,7 @@
 // @name        Send to deploy-hub
 // @namespace   session-board
 // @description Adds a button to GitHub pull requests that hands the PR to the running deploy hub.
-// @version     1.3.1
+// @version     1.3.2
 // @match       https://github.com/*
 // @grant       GM_xmlhttpRequest
 // @connect     127.0.0.1
@@ -11,7 +11,10 @@
 // @updateURL   http://127.0.0.1:7433/deploy-hub.user.js
 // ==/UserScript==
 
-// Served by the session board server, which is where the userscript manager installs and
+// @namespace keeps the program's earlier name: the userscript manager knows a script by it, so a
+// changed one would be installed beside the old copy instead of replacing it.
+
+// Served by the agent-board server, which is where the userscript manager installs and
 // updates it from. The manager only takes an update when @version goes up.
 
 (function () {
@@ -96,7 +99,7 @@
         onerror: function () {
           reject(
             new Error(
-              "the board server is not running; start it with: systemctl --user start session-board.service",
+              "the board server is not running; start it with: systemctl --user start agent-board.service",
             ),
           );
         },

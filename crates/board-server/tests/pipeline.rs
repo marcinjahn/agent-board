@@ -199,6 +199,7 @@ async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository(
         "board.js",
         "terminal-queue.js",
         "terminal-size.js",
+        "storage-carry-over.js",
         "page-layout.js",
         "session-follow.js",
         "session-starting.js",
@@ -420,6 +421,10 @@ async fn every_reply_says_not_to_cache_it() {
             .unwrap(),
         board
             .request(Method::GET, "/session-starting.js")
+            .body(Body::empty())
+            .unwrap(),
+        board
+            .request(Method::GET, "/storage-carry-over.js")
             .body(Body::empty())
             .unwrap(),
         board

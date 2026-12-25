@@ -15,7 +15,7 @@ import { parseArgs, promisify } from "node:util";
 
 const USAGE = `usage: node tests/page/third-view/check.mjs [--binary <path>] [--out <directory>]
 
-  --binary <path>     the board binary (default target/debug/session-board)
+  --binary <path>     the board binary (default target/debug/agent-board)
   --out <directory>   also take a picture of each arrangement`;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

@@ -138,7 +138,7 @@ test("an item that newly needs the user notifies once", () => {
     {
       title: "One",
       body: "Item a",
-      tag: "session-board s1 a",
+      tag: "agent-board s1 a",
       sid: "s1",
       view: null,
     },
@@ -163,7 +163,7 @@ test("several items of a session give one notification with their number", () =>
   const [one, ...rest] = tab.see(session({ items: [item("b"), item("a")] }));
   assert.deepStrictEqual(rest, []);
   assert.strictEqual(one.body, "2 items need you");
-  assert.strictEqual(one.tag, "session-board s1 a,b");
+  assert.strictEqual(one.tag, "agent-board s1 a,b");
 });
 
 test("only the new item of a session counts", () => {
@@ -328,7 +328,7 @@ test("a session that becomes blocked with a mirrored item gives one notice, of t
       {
         title: "One",
         body: "Bash wants to run: List files",
-        tag: "session-board s1 blocked dialog:1-1",
+        tag: "agent-board s1 blocked dialog:1-1",
         sid: "s1",
         view: "control",
       },
@@ -382,7 +382,7 @@ test("a block without a mirrored item gives one notice", () => {
     {
       title: "One",
       body: "Blocked in the terminal",
-      tag: "session-board s1 blocked " + T2,
+      tag: "agent-board s1 blocked " + T2,
       sid: "s1",
       view: "control",
     },
@@ -459,7 +459,7 @@ test("an ended turn opens the session in the view remembered for it", () => {
     {
       title: "One",
       body: "Its turn ended",
-      tag: "session-board s1 turn " + T2,
+      tag: "agent-board s1 turn " + T2,
       sid: "s1",
       view: null,
     },

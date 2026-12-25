@@ -2,19 +2,18 @@
   "use strict";
 
   var POLL_MS = 2000;
-  var PLAIN_TITLE = "Session Board";
+  var PLAIN_TITLE = "agent-board";
   var COPIED_MS = 2000;
   var END_CONFIRM_MS = 5000;
   /* Longer than the board server's grace period and forced stage together. */
   var STARTING_END_MS = 20000;
   /* What the id of a starting session begins with; no sid holds a colon. */
   var STARTING = "starting:";
-  var SESSION_BOARD = "~/code-private/claude-code-board/bin/session-board";
   var UNSAFE_FOR_CLAUDE =
     /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
-  var NOTIFY_PREF_KEY = "session-board.browser-notifications";
-  var TURN_NOTIFY_PREF_KEY = "session-board.turn-notifications";
-  var NOTIFIED_KEY = "session-board.notified";
+  var NOTIFY_PREF_KEY = "agent-board.browser-notifications";
+  var TURN_NOTIFY_PREF_KEY = "agent-board.turn-notifications";
+  var NOTIFIED_KEY = "agent-board.notified";
   /* `name` is the switch as NotificationRules.kindsOn() takes it, `subject` what the button of
      the line switches. */
   var NOTIFY_SWITCHES = [
@@ -32,8 +31,8 @@
     },
   ];
   var SESSION_GONE = "Not opened: this session is no longer on the board.";
-  var VIEWS_KEY = "session-board.views";
-  var TERMINAL_KEY = "session-board.terminal";
+  var VIEWS_KEY = "agent-board.views";
+  var TERMINAL_KEY = "agent-board.terminal";
   var HANDLE_KEYS_END_MS = 250;
   var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
   var TERMINAL_SILENT_MS = 10000;
@@ -93,6 +92,7 @@
     phoneNameEntry: null,
     phoneOpen: false,
     phoneSelected: "",
+    command: "", // the path or name of the board's own program, as the board gives it
     images: null, // the board's {maxBytes, types} for images, if it takes any
     intake: new ImageAttach.ImageIntake(prepareImage), // the shown session's, too
     pending: new ImageAttach.PendingImages(), // the shown session's, like the message box's text
@@ -230,6 +230,9 @@
       else window.localStorage.setItem(key, value);
     } catch (e) {}
   }
+
+  /* Ahead of everything that reads a stored value. */
+  StorageCarryOver.carryOver(storedValue, storeValue);
 
   function $(id) {
     return document.getElementById(id);
@@ -715,9 +718,9 @@
         line:
           "the board server no longer knows " +
           name +
-          "; it may still run: session-board list shows it, session-board attach " +
+          "; it may still run: agent-board list shows it, agent-board attach " +
           name +
-          " joins it, session-board kill " +
+          " joins it, agent-board kill " +
           name +
           " ends it",
         brief: "no longer known; see the menu",
@@ -1480,7 +1483,7 @@
         "p",
         { class: "goal" },
         "Start one with New session, or with ",
-        h("code", { text: "session-board launch" }),
+        h("code", { text: "agent-board launch" }),
         " in a terminal. Its queue of things you need to do, decide and merge will appear here.",
       ),
     );
@@ -2499,7 +2502,7 @@
      stored as, its limits, and what the handle's keys do and its values are. */
   var SESSIONS_HANDLE = {
     id: "sessions-handle",
-    key: "session-board.sessions",
+    key: "agent-board.sessions",
     stored: null, // the sessions list's width, or null for its default
     stands: function () {
       return S.arrangement !== "phone";
@@ -2519,7 +2522,7 @@
   };
   var DIVIDER = {
     id: "divider",
-    key: "session-board.split",
+    key: "agent-board.split",
     stored: null, // the Decisions half's share of the two halves' width, or null for its default
     stands: function () {
       return S.sideBySide;
@@ -5318,8 +5321,7 @@
   function agentControlOf(sid, item) {
     return ItemRules.agentControl(item, {
       link: safeUrl(item.url),
-      doneCommand:
-        SESSION_BOARD + " done --session " + sid + " " + item.id + " '<what you did>'",
+      doneCommand: ItemRules.doneCommand(S.command, sid, item.id),
     });
   }
 
@@ -6412,6 +6414,7 @@
     if (S.startingShown) S.startingShown.session = sessionOf(S.startingShown.session.id);
     S.phase = "ready";
     S.images = board.images || null;
+    S.command = str(board.command);
     S.moved =
       board.moved && typeof board.moved === "object" && !Array.isArray(board.moved)
         ? board.moved
@@ -6514,7 +6517,7 @@
           );
         if (reply.publicAddressesAllowed === true)
           warnings.push(
-            "Public addresses are allowed (SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES): the board may be reachable from the internet, with no authentication.",
+            "Public addresses are allowed (AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES): the board may be reachable from the internet, with no authentication.",
           );
         var box = $("reach-warnings");
         box.replaceChildren();
@@ -7235,7 +7238,7 @@
         if (S.offline) return;
         S.offline = true;
         setNote(
-          "The board server is not running. Start it with: systemctl --user start session-board.service",
+          "The board server is not running. Start it with: systemctl --user start agent-board.service",
         );
       })
       .then(function () {

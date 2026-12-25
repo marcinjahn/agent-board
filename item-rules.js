@@ -169,6 +169,16 @@
     };
   }
 
+  /* `text` as one word of a shell command, quoted only when it holds more than a path needs. */
+  function shellWord(text) {
+    return /^[A-Za-z0-9\/._\-~+]+$/.test(text) ? text : "'" + text.replace(/'/g, "'\\''") + "'";
+  }
+
+  /* The command that marks an item done, run with the board's program `command`. */
+  function doneCommand(command, sid, itemId) {
+    return shellWord(command) + " done --session " + sid + " " + itemId + " '<what you did>'";
+  }
+
   /* The item as a prompt for any agent, whether or not it knows this board: the last lines tell it
      how to hand the item back once it has done the task. `link` is the item's URL if it is safe to
      open, else null. */
@@ -186,7 +196,7 @@
     });
     lines.push(
       "",
-      "This task is an item on a session board. Once you have done it and checked that it worked, mark it done there, with one line on what you did:",
+      "This task is an item on agent-board. Once you have done it and checked that it worked, mark it done there, with one line on what you did:",
       context.doneCommand,
     );
     return {
@@ -373,6 +383,7 @@
     tickTakenBack: tickTakenBack,
     blockControls: blockControls,
     agentControl: agentControl,
+    doneCommand: doneCommand,
     isCopied: isCopied,
     copyLabel: copyLabel,
     pullRef: pullRef,
