@@ -217,7 +217,8 @@ phone. If the host runs a firewall, it may need to allow the port.
 
 To see the result, check the journal (`journalctl --user -u session-board.service`), which shows
 `listening on http://<address>:7433/` for each address that is up. The board page also shows a
-"Reachable at ..." line at its foot, with each address and whether it is listening yet.
+"Reachable at ..." line at the foot of the sessions list, with each address and whether it is
+listening yet.
 `GET /api/addresses` returns the same as JSON. Each entry has a `class` (`private`, `tailnet` or
 `public`), and the top level has `publicAddressesAllowed` and `wildcardConfigured`. The entry for
 the local name has a `nameCheck`, an entry that can go on a phone has a `qrCode`, and at most one
@@ -413,8 +414,8 @@ things:
   a session that has just started.
 
 The last two need the [hook set](#what-a-launched-session-reports). There are two switches at the
-foot of the page, both off until you turn them on: "Browser notifications" for items and blocked
-sessions, and "When a turn ends" for ended turns. The browser asks for permission when a switch needs
+foot of the sessions list, both off until you turn them on: "Browser notifications" for items and
+blocked sessions, and "When a turn ends" for ended turns. The browser asks for permission when a switch needs
 it. The choices are remembered in that browser. Switching off stops them without changing the
 browser's permission.
 
@@ -1011,7 +1012,7 @@ a phone](#on-a-desk-and-on-a-phone)). The first line that applies wins:
 
 | State                       | Meaning                                                                                                                                                   | Mark on the tab             | Header, where it differs                     |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | -------------------------------------------- |
-| Ended                       | The session has ended.                                                                                                                                    | Dash, on a dashed tab       | Session ended                                |
+| Ended                       | The session has ended.                                                                                                                                    | Dash                        | Session ended                                |
 | Ending                      | The session is being ended.                                                                                                                               | Circle with a bar           |                                              |
 | Starting                    | Started [from the page](#starting-a-session-from-the-page) and not registered yet.                                                                        | Dotted circle               |                                              |
 | Blocked in the terminal     | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Red diamond                 |                                              |
@@ -1229,8 +1230,8 @@ only.
 The board page can show a controllable session's terminal, live, and type into it. Every session has
 two views, chosen with the "Decisions" and "Control" buttons at the top of the session's header: the
 Decisions view is the board's items, as always, and the Control view is the terminal. The "Decisions" button
-shows how many items need you, so the count stays in sight in the Control view, where the tab strip
-keeps its counts too (on a phone or tablet the Control view of a live session has no tab strip, and
+shows how many items need you, so the count stays in sight in the Control view, where the sessions
+keep their counts too (on a phone or tablet the Control view of a live session has no tab strip, and
 the switch in its bar keeps the count). The Control view has no search, and the page's keyboard shortcuts are off while
 the focus is in the terminal, the message box or the key row. On a wide screen with a mouse or
 trackpad the two views are shown side by side and the buttons are not shown (see [Both views side by
@@ -1336,17 +1337,21 @@ What the page sends and the session shows is recorded as described under [Securi
 
 The Control view is arranged by the pointer. With a mouse or trackpad (a fine pointer):
 
-- **The tab strip** is one row in every view. A tab narrows only while at least about eight
-  characters of its title stay readable, and then the row scrolls sideways: the mouse wheel over it
-  turns it, and the selected tab stays in view. The wheel over the strip never scrolls the page, also
-  when the strip is at its end or all tabs fit. With Ctrl or Meta held it is left to the browser
-  (Ctrl zooms), and a sideways gesture scrolls the strip only.
-- **The "new session" button** is in the tab strip only while a terminal is on screen (the Control
-  view of a live or starting session, or both views side by side), at the strip's right edge, where
-  it stays while the tabs scroll under it. Otherwise it is above the session tabs, also on
-  a wide window: the Decisions view alone, as for an ended session (see
-  [Starting a session from the page](#starting-a-session-from-the-page)). On a phone or tablet it
-  is above the session tabs in the Decisions view, and the Control view has none.
+- **The sessions** stand in a list at the side, headed by the "New session" button. A title takes
+  at most two lines and shows whole as a tooltip, with the state mark before it and the count and
+  trouble sign after it. When not all rows fit, a line at the lower edge of the list says how many
+  are below and how many of those wait for you; a press on it scrolls on. At the foot are the
+  keyboard shortcuts (folded while the list does not fit), the notification switches and "Open on
+  phone".
+- **In a small window** (and on a phone or tablet) the sessions are a strip above the page instead,
+  one row in every view. A tab narrows only while at least about eight characters of its title stay
+  readable, and then the row scrolls sideways: the mouse wheel over it turns it, and the selected
+  tab stays in view. The wheel over the strip never scrolls the page, also when the strip is at its
+  end or all tabs fit. With Ctrl or Meta held it is left to the browser (Ctrl zooms), and a sideways
+  gesture scrolls the strip only.
+- **The "New session" button** of a strip is in it only while a terminal is on screen, at its right
+  edge, where it stays while the tabs scroll under it; otherwise it is above the strip. On a phone
+  or tablet the Control view has none.
 - **The message box** is one line, and grows while it has the focus or holds text. There is no key
   row.
 - **Below the side-by-side width** the Control view's header is one line: the session's displayed
@@ -1394,8 +1399,9 @@ switch in its Control view on a phone as well, so there is a way back to the Dec
 With a mouse or trackpad (a fine pointer) and a window wide enough for the Decisions view's 560 px
 column and an 80-column terminal beside it, a controllable, live session shows its Decisions view on
 the left and its Control view on the right. This is the side-by-side layout. The terminal takes the
-rest of the width and stays in view while the Decisions view scrolls; the session tabs keep the full
-width, the session's header is in the left half, and the Decisions/Control switch is not shown.
+rest of the width and stays in view while the Decisions view scrolls; the sessions stay in their
+list at the side, the session's header is in the left half, and the Decisions/Control switch is not
+shown.
 
 The page works the width out from its own measures: its side padding, the 560 px column, a 24 px gap,
 the terminal frame's border, the width of a terminal cell in the terminal font and the browser's
@@ -1601,19 +1607,16 @@ available.
 
 ## Starting a session from the page
 
-The "new session" button opens a form that starts a session on the desktop of the machine the board
-runs on. The button is above the session tabs, also on a wide window when the Decisions view is
-alone, as for an ended session. At a desk with a mouse or trackpad, only while a terminal is on
-screen (the Control view of a live or starting session, or both views side by side), it is in the
-tab strip instead, so it takes no row from the terminal; it sits at the strip's right edge however
-few or many tabs there are, and the tabs scroll under it. On a phone or tablet the
-Control view has no button; open the Decisions view.
+The "New session" button opens a form that starts a session on the desktop of the machine the board
+runs on. The button heads the sessions list. Where the sessions are a strip, it is above the strip,
+or at the strip's right edge while a terminal is on screen, so that it takes no row from the
+terminal. On a phone or tablet the Control view has no button; open the Decisions view.
 
-At a desk with a terminal on screen the form opens over the page, below the tab strip (or below the
-button's own row without one): nothing moves, the terminal keeps its size, and the session gets no
+At a desk with a terminal on screen the form opens over the page, beside the sessions list (or below
+the strip of tabs or the button's own row): nothing moves, the terminal keeps its size, and the session gets no
 size change from it. A form taller than the window scrolls inside itself, and the wheel over it
-never scrolls the page behind it. Everywhere else it opens as a part of the page, above the session
-tabs. Its Close button closes it, and so does Escape while the focus is outside the Control view (in
+never scrolls the page behind it. Everywhere else it opens as a part of the page, above the session's
+header, and above a strip of tabs. Its Close button closes it, and so does Escape while the focus is outside the Control view (in
 the terminal, Escape goes to the session); a click beside it does not. It asks for:
 
 - **Directory.** Type an absolute path (`~` and `~/...` stand for the home directory), pick one of

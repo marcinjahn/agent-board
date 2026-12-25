@@ -47,6 +47,7 @@ const {
   messageBoxHeight,
   pendingRow,
   stripWheel,
+  belowEdge,
   scrollsWithin,
   leavesTerminal,
 } = PageLayout;
@@ -2206,4 +2207,12 @@ test("outside the compact view the terminal's place does not depend on how far i
   };
   assert.deepStrictEqual(place(0), expected);
   assert.deepStrictEqual(place(50), expected);
+});
+
+test("the rows mostly below the edge of a list are counted, and those waiting among them", () => {
+  const row = (top, waiting) => ({ top, bottom: top + 40, waiting });
+  const rows = [row(0, true), row(40, false), row(80, true), row(120, false)];
+  assert.deepStrictEqual(belowEdge(rows, 90), { rows: 2, waiting: 1 });
+  assert.deepStrictEqual(belowEdge(rows, 110), { rows: 1, waiting: 0 });
+  assert.deepStrictEqual(belowEdge(rows, 160), { rows: 0, waiting: 0 });
 });

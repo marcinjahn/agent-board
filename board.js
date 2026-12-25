@@ -173,6 +173,11 @@
     showEnded: false,
     shownTabs: "",
     stripSid: null,
+    /* The record of the session list, as updateChildren() keeps it. */
+    tabsDrawn: [],
+    /* Set once the user folds or unfolds the keyboard shortcuts, which then stay as left. */
+    keyHintsChosen: false,
+    keyHintsSideBySide: null,
     renderDeferred: false,
     pressed: false, // the mouse is pressed on a control, see SessionFollow.pressed()
     lastNotices: null,
@@ -1141,7 +1146,8 @@
 
   function rememberFocus() {
     var a = document.activeElement;
-    if (!a || !($("app").contains(a) || a === startButton)) return null;
+    if (!a || !($("app").contains(a) || $("tabs").contains(a) || a === startButton))
+      return null;
     var row = a.closest("[data-item]");
     return {
       el: a,
@@ -1331,6 +1337,7 @@
     startAtTop(lists);
     strip.scrollLeft = left;
     strip.scrollTop = top;
+    fitSessionList();
     revealNewCurrentTab();
   }
 
@@ -1367,6 +1374,7 @@
     /* The Control view alone keeps the header. */
     $("app").hidden = !shown.decisions && $("session").hidden;
     var layoutChanged = showSideBySide(shown.decisions && shown.control);
+    renderKeyHints();
     var steps = updateApp(session, listed);
     dropCopyAdvice();
     placeByMeasures();
@@ -1420,7 +1428,7 @@
         h("h1", { text: "No open sessions" }),
         h("p", {
           class: "goal",
-          text: "Sessions whose Claude Code has ended are hidden. Bring them back from the bar above.",
+          text: "Sessions whose Claude Code has ended are hidden. Bring them back with the “ended” button among the sessions.",
         }),
       );
     return blank(
@@ -1428,7 +1436,7 @@
       h(
         "p",
         { class: "goal" },
-        "Start one with new session, or with ",
+        "Start one with New session, or with ",
         h("code", { text: "session-board launch" }),
         " in a terminal. Its queue of things you need to do, decide and merge will appear here.",
       ),
@@ -1483,17 +1491,6 @@
     });
   }
 
-  /* The state mark and the count at the start of a tab, or null without either. The shape
-     `count` is the count itself. */
-  function tabLead(shown) {
-    var counted = shown.shape === "count";
-    var parts = [
-      shown.shape && !counted ? stateMark(shown) : null,
-      counted || shown.count > 0 ? tabCount(shown, counted) : null,
-    ];
-    return parts.some(Boolean) ? h("span", { class: "tab-lead" }, parts) : null;
-  }
-
   function troubleSign(trouble) {
     return h(
       "i",
@@ -1516,53 +1513,197 @@
     );
   }
 
-  /* The tab of a session or of a starting session. */
-  function sessionTab(session) {
+  /* What the tab of a session or of a starting session shows. */
+  function tabContent(session) {
     var shown = sessionShown(session);
-    return h(
-      "button",
-      {
-        class:
-          "tab" + (session.starting ? " starting" : "") + (isEnded(session) ? " ended" : ""),
-        type: "button",
-        "aria-current": session.id === S.sid ? "true" : null,
-        onclick: function () {
-          openSession(session.id);
-        },
-      },
-      tabLead(shown),
-      h("span", { class: "tab-title", text: displayedTitle(session) }),
-      shown.trouble ? troubleSign(shown.trouble) : null,
+    return {
+      title: displayedTitle(session),
+      shape: shown.shape,
+      tone: shown.tone,
+      label: shown.label,
+      count: shown.count,
+      trouble: shown.trouble,
+      waiting: shown.state === "waiting",
+      current: session.id === S.sid,
+      starting: !!session.starting,
+      ended: isEnded(session),
+    };
+  }
+
+  /* Writes a tab anew into the element it has, which keeps the focus on it. The shape `count` is
+     the count itself and stands where the mark does; any other count stands at the end. */
+  function writeTab(el, tab) {
+    var counted = tab.shape === "count";
+    el.className =
+      "tab" + (tab.starting ? " starting" : "") + (tab.ended ? " ended" : "");
+    el.title = tab.title;
+    if (tab.current) el.setAttribute("aria-current", "true");
+    else el.removeAttribute("aria-current");
+    el.toggleAttribute("data-waiting", tab.waiting);
+    el.replaceChildren();
+    append(
+      el,
+      h(
+        "span",
+        { class: "tab-lead" },
+        counted ? tabCount(tab, true) : tab.shape ? stateMark(tab) : null,
+      ),
+      h("span", { class: "tab-title", text: tab.title }),
+      h(
+        "span",
+        { class: "tab-end" },
+        !counted && tab.count > 0 ? tabCount(tab, false) : null,
+        tab.trouble ? troubleSign(tab.trouble) : null,
+      ),
     );
   }
 
-  function renderTabs() {
-    var nav = $("tabs");
-    var list = visibleSessions();
-    var ended = endedSessions().length;
-    var end = startButton.parentNode === nav ? startButton : null;
-    [].slice.call(nav.children).forEach(function (child) {
-      if (child !== end) child.remove();
-    });
-    list.concat(startingSessions()).forEach(function (s) {
-      nav.insertBefore(sessionTab(s), end);
-    });
-    if (ended)
-      nav.insertBefore(
-        h("button", {
+  /* The entry of a session in the list, as updateChildren() takes it. */
+  function wantedTab(session) {
+    var id = session.id;
+    var tab = tabContent(session);
+    return {
+      key: "s:" + id,
+      mark: JSON.stringify(tab),
+      build: function () {
+        var el = h("button", {
+          type: "button",
+          id: "tab-" + id,
+          onclick: function () {
+            openSession(id);
+          },
+        });
+        writeTab(el, tab);
+        return el;
+      },
+      rewrite: function (el) {
+        writeTab(el, tab);
+      },
+    };
+  }
+
+  function writeEndedToggle(el, ended) {
+    el.setAttribute("aria-expanded", S.showEnded ? "true" : "false");
+    el.replaceChildren(
+      h("span", { text: S.showEnded ? "Hide ended" : ended + " ended" }),
+      icon("fold"),
+    );
+  }
+
+  function wantedEndedToggle(ended) {
+    return {
+      key: "ended",
+      mark: JSON.stringify([ended, S.showEnded]),
+      build: function () {
+        var el = h("button", {
           class: "tab more",
           type: "button",
           id: "ended-toggle",
-          "aria-pressed": S.showEnded ? "true" : "false",
           title: "Sessions whose Claude Code has ended",
-          text: S.showEnded ? "Hide ended" : ended + " ended",
           onclick: function () {
             S.showEnded = !S.showEnded;
             render();
           },
-        }),
-        end,
+        });
+        writeEndedToggle(el, ended);
+        return el;
+      },
+      rewrite: function (el) {
+        writeEndedToggle(el, ended);
+      },
+    };
+  }
+
+  function renderTabs() {
+    var wanted = visibleSessions().concat(startingSessions()).map(wantedTab);
+    var ended = endedSessions().length;
+    if (ended) wanted.push(wantedEndedToggle(ended));
+    S.tabsDrawn = updateChildren($("tab-list"), S.tabsDrawn, wanted).drawn;
+  }
+
+  /* ---------- what does not fit of the list at the side ---------- */
+
+  function listOverflows() {
+    return !tabsInStrip() && $("tab-list").offsetHeight > $("tabs").clientHeight;
+  }
+
+  /* Folded while the list does not fit with them unfolded, and in a strip, which has no list
+     beside them. */
+  function foldKeyHints() {
+    var hints = $("key-hints");
+    if (S.keyHintsChosen) return;
+    if (tabsInStrip()) {
+      hints.open = false;
+      return;
+    }
+    hints.open = true;
+    hints.open = !listOverflows();
+  }
+
+  /* The line at the lower edge of the list. It keeps its room for as long as the list overflows,
+     also with nothing left below, so that showing and clearing it never moves the rows. */
+  function showRowsBelow() {
+    var nav = $("tabs");
+    var line = $("tabs-more");
+    line.hidden = !listOverflows();
+    if (line.hidden) {
+      nav.style.removeProperty("--more-reserve");
+      return;
+    }
+    var rows = [].slice.call($("tab-list").querySelectorAll(".tab:not(.more)"));
+    var edge = nav.getBoundingClientRect().bottom - line.offsetHeight;
+    var below = PageLayout.belowEdge(
+      rows.map(function (el) {
+        var box = el.getBoundingClientRect();
+        return { top: box.top, bottom: box.bottom, waiting: el.hasAttribute("data-waiting") };
+      }),
+      edge,
+    );
+    writeAttribute(line, "data-below", String(below.rows));
+    var mark = JSON.stringify(below);
+    if (line.getAttribute("data-mark") !== mark) {
+      line.setAttribute("data-mark", mark);
+      line.replaceChildren();
+      append(
+        line,
+        h("span", { text: below.rows + " more below" }),
+        below.waiting
+          ? h(
+              "span",
+              { class: "tabs-more-waiting" },
+              h("span", { class: "count count-mark", text: below.waiting }),
+              " waiting for you",
+            )
+          : null,
       );
+    }
+    writeProperty(nav, "--more-reserve", line.offsetHeight + "px");
+  }
+
+  function scrollListOn() {
+    var nav = $("tabs");
+    nav.scrollTop += nav.clientHeight - $("tabs-more").offsetHeight;
+  }
+
+  function fitSessionList() {
+    foldKeyHints();
+    showRowsBelow();
+  }
+
+  function renderKeyHints() {
+    $("key-hints").hidden = S.phase !== "ready";
+    if (S.keyHintsSideBySide === S.sideBySide) return;
+    S.keyHintsSideBySide = S.sideBySide;
+    $("key-list").replaceChildren();
+    append(
+      $("key-list"),
+      keyHint(["/"], "search"),
+      keyHint(["j", "k"], "move"),
+      keyHint(["h", "l"], "switch session"),
+      keyHint(["space"], "check or answer"),
+      keyHint(["enter"], "open link"),
+      S.sideBySide ? keyHint(["i"], "type in the terminal") : null,
+    );
   }
 
   function revealNewCurrentTab() {
@@ -1581,10 +1722,11 @@
     var style = getComputedStyle(nav);
     var left = strip.left + (parseFloat(style.scrollPaddingLeft) || 0);
     var right = strip.right - (parseFloat(style.scrollPaddingRight) || 0);
+    var bottom = strip.bottom - (parseFloat(style.scrollPaddingBottom) || 0);
     if (box.left < left) nav.scrollLeft += box.left - left;
     else if (box.right > right) nav.scrollLeft += box.right - right;
     if (box.top < strip.top) nav.scrollTop += box.top - strip.top;
-    else if (box.bottom > strip.bottom) nav.scrollTop += box.bottom - strip.bottom;
+    else if (box.bottom > bottom) nav.scrollTop += box.bottom - bottom;
   }
 
   function isOpenActionOrDecision(item) {
@@ -1932,15 +2074,12 @@
     $("key-row").hidden = !parts.keyRow;
   }
 
-  /* Held rather than looked up by its id: it moves between the strip and its own bar, and
-     renderTabs() leaves it in the strip while rebuilding the tabs before it. */
+  /* Held rather than looked up by its id: it moves between the strip and its own bar. */
   var startButton = $("start-open");
 
-  /* Puts the start button where `place` says: its own bar above the tabs, the end of a tab strip
-     that is shown, or nowhere, which also closes an open start panel. A list at the side has room
-     for the bar, which costs the terminal nothing there. The one
-     element moves, so its listener and its state go with it. renderTabs() rebuilds only the tabs, so
-     the button keeps its place in the strip. */
+  /* Puts the start button where `place` says: its own bar, which heads the list at the side, the
+     end of a tab strip that is shown, or nowhere, which also closes an open start panel. The one
+     element moves, so its listener and its state go with it. */
   function placeStartButton(place) {
     var bar = $("start-bar");
     var tabs = $("tabs");
@@ -3974,16 +4113,6 @@
       "div",
       { class: "foot" },
       h(
-        "p",
-        { class: "keys", "aria-label": "Keyboard shortcuts" },
-        keyHint(["/"], "search"),
-        keyHint(["j", "k"], "move"),
-        keyHint(["h", "l"], "switch session"),
-        keyHint(["space"], "check or answer"),
-        keyHint(["enter"], "open link"),
-        S.sideBySide ? keyHint(["i"], "type in the terminal") : null,
-      ),
-      h(
         "div",
         { class: "acts" },
         S.confirmArchive === sid
@@ -4534,7 +4663,7 @@
     });
     var foot = {
       key: "foot",
-      mark: JSON.stringify([S.sideBySide, S.confirmArchive === S.sid]),
+      mark: JSON.stringify(S.confirmArchive === S.sid),
       build: renderFoot,
     };
     return [{ children: views }, { children: [items, foot] }];
@@ -5721,7 +5850,7 @@
       h("span", { text: toggle.label + (on ? "on." : "off.") }),
       h("button", {
         type: "button",
-        class: "btn quiet small",
+        class: "btn small",
         disabled: S.notifyAsking,
         "aria-label": action + " " + toggle.subject,
         text: action,
@@ -6716,6 +6845,19 @@
   });
   [$("tabs"), $("start-bar")].forEach(function (el) {
     aboveTerminal.observe(el);
+  });
+  /* A frame later, as fitting the list may change the size of what is observed. */
+  var listSize = new ResizeObserver(function () {
+    requestAnimationFrame(fitSessionList);
+  });
+  [$("tabs"), $("tab-list")].forEach(function (el) {
+    listSize.observe(el);
+  });
+  $("tabs").addEventListener("scroll", showRowsBelow, { passive: true });
+  $("tabs-more").addEventListener("click", scrollListOn);
+  $("key-hints-summary").append(icon("fold"));
+  $("key-hints-summary").addEventListener("click", function () {
+    S.keyHintsChosen = true;
   });
   $("divider").addEventListener("pointerdown", startDividerDrag);
   $("divider").addEventListener("pointermove", moveDivider);

@@ -245,7 +245,8 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
 - `page-layout.js` (global `PageLayout`) holds the page's layout rules: how the window is
   arranged (`arrangement()`: `desk`, `narrow` or `phone`) and the width from which it is `desk`, the choice of what to show for a session, which parts of the page
   surround the terminal (`controlParts()`: tab strip, header, compact bar, terminal frame, key row,
-  message box, by pointer and view, and where the start button goes: its own bar, the end of the tab
+  message box, by pointer and view, and where the start button goes: its own bar (the head of a list at the
+  side), the end of the tab
   strip, or nowhere; its `form` field says whether the start form opens over the page, is a part of it or does
   not show), when a phone's keyboard leaves room only for the part being typed in (`squeezed()`, under
   `SQUEEZED_HEIGHT`), where the terminal stands (`terminalPlace()`, the measures `terminalRoom()`
@@ -372,7 +373,8 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   be well formed. The page loads it before its own script, and the server sends it at
   `/item-rules.js` with `no-store` through `fixed_page`, like `session-follow.js`. Which `commands`
   the server accepts is `board_core::commands`.
-- `list-update.js` (global `ListUpdate`) holds the rules by which the Decisions view's lists change
+- `list-update.js` (global `ListUpdate`) holds the rules by which the Decisions view's lists and the list
+  of sessions change
   while they are on screen: the `steps` that turn one keyed list into another (`steps()`), the `mark`,
   a string of all a row is drawn from (`rowMark()`), the row whose place says how far the page
   shifted (`lookedAt()`) and the `correction`, the one scroll by a difference after an update

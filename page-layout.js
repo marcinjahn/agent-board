@@ -682,6 +682,20 @@
     );
   }
 
+  /* The rows of a list that are out of sight below `edge`, the lower edge of what is seen of it,
+     and how many of those wait for the user. A row counts once more than half of it is below. */
+  function belowEdge(rows, edge) {
+    var below = rows.filter(function (row) {
+      return (row.top + row.bottom) / 2 > edge;
+    });
+    return {
+      rows: below.length,
+      waiting: below.filter(function (row) {
+        return row.waiting;
+      }).length,
+    };
+  }
+
   return {
     SIDE_BY_SIDE_COLUMNS: SIDE_BY_SIDE_COLUMNS,
     sideBySideWidth: sideBySideWidth,
@@ -721,6 +735,7 @@
     messageBoxHeight: messageBoxHeight,
     pendingRow: pendingRow,
     stripWheel: stripWheel,
+    belowEdge: belowEdge,
     scrollsWithin: scrollsWithin,
     leavesTerminal: leavesTerminal,
   };

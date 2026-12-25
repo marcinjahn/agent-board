@@ -48,10 +48,8 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
     min-width: 0;
     height: 100vh;
-    padding: var(--space-3);
     overflow-y: auto;
     overscroll-behavior: contain;
     overflow-wrap: anywhere;
@@ -61,14 +59,50 @@
     flex: none;
   }
 
+  /* The head of the list at its side, the list, which takes what is left and scrolls, and the
+     foot. */
+  .wrap:not([data-arrangement="phone"]) .start-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-height: var(--bar);
+    padding: 0 var(--space-2) 0 var(--space-3);
+  }
+
   .wrap:not([data-arrangement="phone"]) .sessions > .tabs {
     flex: 1 1 0;
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
     min-height: 120px;
     overflow-y: auto;
     overscroll-behavior: contain;
+    scroll-padding-bottom: var(--more-reserve, 0px);
+    border-top: 1px solid var(--line-strong);
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tabs > * {
+    flex: none;
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tab-list {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tabs-more {
+    position: sticky;
+    bottom: 0;
+  }
+
+  .wrap:not([data-arrangement="phone"]) .sessions-foot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin-top: auto;
+    padding: var(--space-3);
+    border-top: 1px solid var(--line-strong);
   }
 
   .wrap:not([data-arrangement="phone"]) > .workspace {
@@ -206,12 +240,28 @@
   }
 
   /* The columns' own boxes go, so that what they hold stands in the one column of the page. */
-  .wrap[data-arrangement="phone"] :is(.sessions, .workspace, .main-scroll) {
+  .wrap[data-arrangement="phone"]
+    :is(.sessions, .sessions-foot, .tab-list, .workspace, .main-scroll) {
     display: contents;
   }
 
+  .wrap[data-arrangement="phone"] .sessions-title {
+    display: none;
+  }
+
   .wrap[data-arrangement="phone"]
-    :is(.start-bar, .start-panel, .note, main, .control, .notify, .reach, .phone-panel, .reach-warnings) {
+    :is(
+      .start-bar,
+      .start-panel,
+      .note,
+      main,
+      .control,
+      .key-hints,
+      .notify,
+      .reach,
+      .phone-panel,
+      .reach-warnings
+    ) {
     box-sizing: border-box;
     width: 100%;
     max-width: var(--measure);
@@ -235,7 +285,8 @@
     order: -1;
   }
 
-  .wrap[data-arrangement="phone"] :is(.notify, .reach, .phone-panel, .reach-warnings) {
+  .wrap[data-arrangement="phone"]
+    :is(.key-hints, .notify, .reach, .phone-panel, .reach-warnings) {
     order: 1;
   }
 
@@ -245,7 +296,7 @@
   }
 
   .wrap[data-arrangement="phone"][data-view="control"]
-    :is(.notify, .reach, .phone-panel, .reach-warnings) {
+    :is(.key-hints, .notify, .reach, .phone-panel, .reach-warnings) {
     display: none;
   }
 

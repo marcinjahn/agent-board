@@ -16,21 +16,31 @@
 <div class="wrap" data-arrangement="phone" data-view="decisions">
   <div class="sessions" id="sessions">
     <div class="start-bar" id="start-bar" hidden>
+      <h2 class="sessions-title">Sessions</h2>
       <button
         type="button"
-        class="btn quiet small"
+        class="btn small"
         id="start-open"
         aria-expanded="false"
         aria-controls="start-panel"
       >
-        new session
+        New session
       </button>
     </div>
-    <nav class="tabs" id="tabs" aria-label="Sessions" hidden></nav>
-    <div class="notify" id="notify" hidden></div>
-    <p class="reach" id="reach" hidden></p>
-    <div class="phone-panel" id="phone-panel" hidden></div>
-    <div class="reach-warnings" id="reach-warnings" hidden></div>
+    <nav class="tabs" id="tabs" aria-label="Sessions" hidden>
+      <div class="tab-list" id="tab-list"></div>
+      <button type="button" class="tabs-more" id="tabs-more" hidden></button>
+    </nav>
+    <div class="sessions-foot">
+      <details class="key-hints" id="key-hints" hidden>
+        <summary id="key-hints-summary">Keyboard shortcuts</summary>
+        <p class="keys" id="key-list"></p>
+      </details>
+      <div class="notify" id="notify" hidden></div>
+      <p class="reach" id="reach" hidden></p>
+      <div class="phone-panel" id="phone-panel" hidden></div>
+      <div class="reach-warnings" id="reach-warnings" hidden></div>
+    </div>
   </div>
   <div class="sessions-handle" id="sessions-handle"></div>
   <div class="workspace">

@@ -16,18 +16,11 @@
     cursor: pointer;
   }
 
-  /* In the list at the side a tab is as wide as the column. */
-  .wrap:not([data-arrangement="phone"]) .tab {
-    flex: none;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    max-width: none;
-  }
-
   .tab-lead {
     grid-column: 1;
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    justify-content: center;
     margin-inline-end: var(--space-2);
   }
 
@@ -39,9 +32,17 @@
     text-align: start;
   }
 
-  .tab .trouble {
+  .tab-end {
     grid-column: 3;
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
     margin-inline-start: var(--space-2);
+  }
+
+  .tab-lead:empty,
+  .tab-end:empty {
+    display: none;
   }
 
   .tab[aria-current="true"] {
@@ -51,7 +52,7 @@
     font-weight: 500;
   }
 
-  .tab.ended {
+  .wrap[data-arrangement="phone"] .tab.ended {
     border-style: dashed;
   }
 
@@ -60,6 +61,136 @@
     display: flex;
     border-color: transparent;
     font-size: var(--text-small);
+  }
+
+  .wrap[data-arrangement="phone"] .tab.more > .icon {
+    display: none;
+  }
+
+  /* In the list at the side the tabs are rows as wide as the column, a title on two lines at
+     most. */
+  .wrap:not([data-arrangement="phone"]) .tab {
+    flex: none;
+    grid-template-columns: auto minmax(8ch, 1fr) auto;
+    align-items: start;
+    width: 100%;
+    max-width: none;
+    min-height: var(--row);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    line-height: var(--leading);
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tab:hover {
+    background: var(--page-hover);
+    color: var(--ink);
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tab:active {
+    background: var(--bg-selected);
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tab[aria-current="true"] {
+    background: var(--bg);
+    color: var(--ink);
+    box-shadow: inset 3px 0 0 var(--accent);
+    font-weight: 600;
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tab:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* Rows with and without a mark start their titles at one line. */
+  .wrap:not([data-arrangement="phone"]) .tab-lead {
+    display: flex;
+    min-width: var(--space-4);
+    min-height: var(--leading);
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tab-title {
+    display: -webkit-box;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tab-end {
+    min-height: var(--leading);
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tab.more {
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 600;
+  }
+
+  .tab.more[aria-expanded="true"] > .icon {
+    transform: rotate(90deg);
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tabs .count:not(.count-mark) {
+    border-color: var(--line-strong);
+    color: var(--ink-3);
+  }
+
+  .wrap:not([data-arrangement="phone"]) .tabs .count.count-mark {
+    min-width: var(--space-4);
+    padding-inline: var(--space-1);
+  }
+
+  .tabs-more {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-3);
+    min-height: var(--row);
+    padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+    border: 0;
+    border-top: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--page);
+    color: var(--ink);
+    font-size: var(--text-small);
+    font-weight: 600;
+    line-height: var(--leading-small);
+    cursor: pointer;
+  }
+
+  .tabs-more[data-below="0"] {
+    visibility: hidden;
+  }
+
+  .tabs-more-waiting {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    white-space: pre;
+  }
+
+  .sessions-title {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: var(--text-small);
+  }
+
+  .key-hints {
+    font-size: var(--text-small);
+  }
+
+  .key-hints > summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+
+  .key-hints[open] > summary > .icon {
+    transform: rotate(90deg);
   }
 
   /* The new session button sits at the strip's right edge, also when the tabs leave room. It stays
@@ -1779,7 +1910,7 @@
 
   /* No keyboard to hint at on touch screens */
   @media (hover: none) {
-    .keys,
+    .key-hints,
     .search kbd {
       display: none;
     }
@@ -1798,6 +1929,9 @@
     }
     .tab.more {
       font-size: var(--text-small);
+    }
+    .wrap:not([data-arrangement="phone"]) .tab {
+      min-height: 44px;
     }
     .list > li {
       scroll-margin-top: calc(96px + env(safe-area-inset-top, 0px));
