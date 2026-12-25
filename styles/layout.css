@@ -170,7 +170,7 @@
     padding-inline: var(--space-3);
   }
 
-  /* The lines between the columns. */
+  /* The handles between the columns. */
   .divider,
   .sessions-handle {
     display: none;
@@ -178,6 +178,8 @@
     width: var(--handle);
     border-inline: 4px solid var(--page);
     background: var(--line-strong);
+    cursor: col-resize;
+    touch-action: none;
   }
 
   .wrap:not([data-arrangement="phone"]) > .sessions-handle {
@@ -190,12 +192,10 @@
   .wrap[data-arrangement="desk"][data-view="both"] .divider {
     display: block;
     position: relative;
-    cursor: col-resize;
-    touch-action: none;
   }
 
   /* The grip */
-  .divider::after {
+  :is(.divider, .sessions-handle)::after {
     content: "";
     position: absolute;
     top: calc(50% - 16px);
@@ -205,23 +205,20 @@
     background: var(--edge);
   }
 
-  .divider:hover,
-  .divider:hover::after,
-  .divider:focus-visible::after,
-  .wrap.dragging-divider .divider,
-  .wrap.dragging-divider .divider::after {
+  :is(.divider, .sessions-handle):is(:hover, .dragging),
+  :is(.divider, .sessions-handle):is(:hover, :focus-visible, .dragging)::after {
     background: var(--accent);
   }
 
-  .wrap.dragging-divider .divider {
+  :is(.divider, .sessions-handle).dragging {
     border-color: var(--bg-selected);
   }
 
-  .divider:focus-visible {
+  :is(.divider, .sessions-handle):focus-visible {
     outline-offset: 0;
   }
 
-  .wrap.dragging-divider {
+  .wrap.dragging-handle {
     -webkit-user-select: none;
     user-select: none;
   }

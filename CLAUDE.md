@@ -237,8 +237,8 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   room the terminal has into a size (`room()` from the page's measures, `fit()` from the room; the
   room has no minimum height in pixels, only the 5-row and 60-column floors of `fit()`;
   `leastHeight()` is the height on screen of those fewest rows), and the
-  rules of when the page takes the size and gives it up, with their timings. An adjustment of the
-  divider (one drag, one run of its key presses or one reset) asks for no size while it lasts and for
+  rules of when the page takes the size and gives it up, with their timings. An adjustment of a
+  handle (one drag, one run of its key presses or one reset) asks for no size while it lasts and for
   at most one at its end (`adjustmentStarted()`, `adjustmentEnded()`, `adjustmentCut()`).
   The page loads it before its own script, and the server sends it with `no-store` through
   `fixed_page`. It is a top-level file for the same reason as `terminal-queue.js`.
@@ -274,7 +274,10 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   terminal half 80 columns, and a limit never rewrites the stored split. It holds the divider's keys
   too (`dividerKey()`: Left and Right move it by 16 px, with Shift by 80 px, Home and End go to the
   limits, Enter resets; a double click resets as well). The page keeps the split in `localStorage`
-  under `session-board.split`. `--main-width`, `--sessions-width` and `--handle` in
+  under `session-board.split`. The sessions list has a handle of its own, with the same keys
+  (`sessionsRoom()`, `sessionsWidth()`, `sessionsKey()`), in `desk` and `narrow`; its width is kept in
+  whole px under `session-board.sessions`. `SESSIONS_HANDLE` and `DIVIDER` in `board.js` hold what
+  differs between the two, and the pointer, key and adjustment code serves both. `--main-width`, `--sessions-width` and `--handle` in
   `styles/tokens.css` are the default widths of the columns, and the threshold (`sideBySideWidth()`)
   depends neither on them nor on the split, apart from the handles. `sizeColumns()` sets
   the first two on `.wrap` only where the width in use differs. The content of the Decisions half must hold at 400 px in a wide

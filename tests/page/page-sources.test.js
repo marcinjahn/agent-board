@@ -109,3 +109,27 @@ test("every address of an asset in board.html is relative", () => {
     [],
   );
 });
+
+test("each handle between the columns is a named separator that Tab reaches and that names the column it sizes", () => {
+  const handle = (id) => {
+    const [tag] = HTML.match(new RegExp(`<div\\s[^>]*\\bid="${id}"[^>]*>`));
+    return Object.fromEntries(
+      [...tag.matchAll(/\s([a-z-]+)="([^"]*)"/g)].map(([, name, value]) => [
+        name,
+        value,
+      ]),
+    );
+  };
+  const names = {
+    "sessions-handle": "Width of the sessions list",
+    divider: "Width of the Decisions half",
+  };
+  for (const [id, name] of Object.entries(names)) {
+    const attributes = handle(id);
+    assert.strictEqual(attributes.role, "separator");
+    assert.strictEqual(attributes.tabindex, "0");
+    assert.strictEqual(attributes["aria-orientation"], "vertical");
+    assert.strictEqual(attributes["aria-label"], name);
+    assert.ok(HTML.includes(` id="${attributes["aria-controls"]}"`));
+  }
+});
