@@ -1011,16 +1011,16 @@ a phone](#on-a-desk-and-on-a-phone)). The first line that applies wins:
 
 | State                       | Meaning                                                                                                                                                   | Mark on the tab             | Header, where it differs                     |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | -------------------------------------------- |
-| Ended                       | The session has ended.                                                                                                                                    | The tab's dashed border     | Session ended                                |
-| Ending                      | The session is being ended.                                                                                                                               | Half-filled circle          |                                              |
-| Starting                    | Started [from the page](#starting-a-session-from-the-page) and not registered yet.                                                                        | The word "starting"         |                                              |
-| Blocked in the terminal     | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Square                      |                                              |
-| Working, no word for 30 min | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board, its state or its "now" line. | Open circle                 |                                              |
-| Claude is working           | A turn is running, or it ended while a background task still runs.                                                                                        | Filled circle               |                                              |
+| Ended                       | The session has ended.                                                                                                                                    | Dash, on a dashed tab       | Session ended                                |
+| Ending                      | The session is being ended.                                                                                                                               | Circle with a bar           |                                              |
+| Starting                    | Started [from the page](#starting-a-session-from-the-page) and not registered yet.                                                                        | Dotted circle               |                                              |
+| Blocked in the terminal     | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Red diamond                 |                                              |
+| Working, no word for 30 min | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board, its state or its "now" line. | Amber half-filled circle    |                                              |
+| Claude is working           | A turn is running, or it ended while a background task still runs.                                                                                        | Green filled circle         |                                              |
 | Waiting for you             | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | The count of what needs you |                                              |
-| Finished                    | It is your turn, and the session reported its work finished (`session-board finished`) and has begun no new turn since.                                   | Check mark                  |                                              |
-| Stopped on an error         | It is your turn, and the turn ended on an error.                                                                                                          | Cross                       | Your turn: the last turn stopped on an error |
-| Your turn                   | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Chevron                     |                                              |
+| Finished                    | It is your turn, and the session reported its work finished (`session-board finished`) and has begun no new turn since.                                   | Green check mark            |                                              |
+| Stopped on an error         | It is your turn, and the turn ended on an error.                                                                                                          | Red cross                   | Your turn: the last turn stopped on an error |
+| Your turn                   | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Purple chevron              |                                              |
 | (no label)                  | None of the above: the session has reported nothing yet. Also a starting session whose terminal may not be connected again, whatever else is known of it. | None                        | Idle                                         |
 
 The header says "may be out of date" in "Working, no word for 30 min" only, and no "how long ago" in
@@ -1359,7 +1359,7 @@ viewport, the part of the window the on-screen keyboard does not cover:
 
 - **A bar** at the top has the session's displayed title, under it the state mark with its label in
   small type, the Decisions/Control switch with the count of items that need you, and a menu button
-  `⋯`. "Waiting for you" is marked with a diamond here, since the count is on the switch; a label too
+  `⋯`. "Waiting for you" is marked with a square here, since the count is on the switch; a label too
   long ends in an ellipsis, and a session without a state shows the title alone. While the terminal
   is not connected, the state of the connection stands in place of title and state. The menu holds
   the state of the connection and the End session control (see [Ending a session from the Control
@@ -1672,8 +1672,8 @@ folder, and it does not recognise what is asked. A first prompt from the form go
 its argument, not through the terminal.
 
 - **The tab.** Every open page shows a tab for each starting session, after the session tabs, with
-  the name and the word "starting", which is its state mark. It has no count. While it is being ended
-  the "Ending" mark stands instead of the word, and once its terminal may not be connected again, it
+  the name and the "Starting" mark. It has no count. While it is being ended the "Ending" mark stands
+  instead, and once its terminal may not be connected again, it
   has neither. Its address is `#starting:<name>`, which survives a reload. On a phone or tablet the
   view of a starting session has no Decisions/Control switch. The tab strip is shown above the
   terminal while the on-screen keyboard is closed, when there is another tab, and the line above the

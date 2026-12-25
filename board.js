@@ -252,6 +252,70 @@
     return typeof v === "string" ? v : v == null ? "" : String(v);
   }
 
+  /* Every drawing of the page, on a 16 by 16 grid. A part is the data of a stroked path, or that
+     and the class that draws it otherwise. */
+  var ICONS = {
+    /* The marks of the states, by the shape SessionState.shown() names. */
+    dash: ["M3.5 8h9"],
+    minus: ["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z", "M5.5 8h5"],
+    dotted: [["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z", "dotted"]],
+    diamond: [["M8 1.5L14.5 8 8 14.5 1.5 8z", "solid"]],
+    half: [
+      "M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z",
+      ["M8 2.5a5.5 5.5 0 0 0 0 11z", "solid"],
+    ],
+    disc: [["M3 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0z", "solid"]],
+    count: ["M2.5 2.5h11v11h-11z"],
+    check: ["M2.5 8.5l3.5 3.5 7.5-8"],
+    cross: ["M3.5 3.5l9 9M12.5 3.5l-9 9"],
+    chevron: ["M5 2.5L11 8l-6 5.5"],
+    /* The trouble signs, by their tone. */
+    "trouble-bad": [
+      ["M8 1.5l7 12.5H1z", "solid"],
+      ["M8 6.5v3", "knockout"],
+      ["M8 11.6v.8", "knockout"],
+    ],
+    "trouble-warn": [
+      "M8 2.5l6 10.5H2z",
+      "M8 6.5v2.5",
+      ["M7.1 11.2a.9.9 0 1 0 1.8 0a.9.9 0 1 0-1.8 0z", "solid"],
+    ],
+    /* The icons of controls. */
+    plus: ["M8 3v10M3 8h10"],
+    fold: ["M6 4l4 4-4 4"],
+    copy: ["M5.5 5.5h8v8h-8z", "M3.5 10.5h-1v-8h8v1"],
+    close: ["M4 4l8 8M12 4l-8 8"],
+    image: [
+      "M2 3h12v10H2z",
+      "M4.5 6.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0z",
+      "M2.5 11.5l3.5-3 2.5 2 2-1.5 3 2.5",
+    ],
+    more: [
+      ["M1.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
+      ["M6.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
+      ["M11.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
+    ],
+  };
+
+  var SVG = "http://www.w3.org/2000/svg";
+
+  /* The drawing of `name`, for the eye alone: what holds it says what it means. */
+  function icon(name) {
+    var svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    ICONS[name].forEach(function (part) {
+      var drawn = [].concat(part);
+      var path = document.createElementNS(SVG, "path");
+      path.setAttribute("d", drawn[0]);
+      if (drawn[1]) path.setAttribute("class", drawn[1]);
+      svg.append(path);
+    });
+    return svg;
+  }
+
   function safeUrl(v) {
     return typeof v === "string" && v.indexOf("https://") === 0 ? v : null;
   }
@@ -1245,18 +1309,22 @@
     return tabbedSessions().length + (endedSessions().length ? 1 : 0) > 1;
   }
 
-  function markClass(shown, shape) {
-    return "mark mark-" + shape + " " + shown.tone;
+  function markClass(shown) {
+    return "mark mark-" + shown.shape + " " + shown.tone;
   }
 
-  /* The mark of a state, as SessionState.shown() gives it, drawn in `shape`. */
-  function stateMark(shown, shape) {
-    return h("i", {
-      class: markClass(shown, shape),
-      role: "img",
-      title: shown.label,
-      "aria-label": shown.label,
-    });
+  /* The mark of a state, as SessionState.shown() gives it. */
+  function stateMark(shown) {
+    return h(
+      "i",
+      {
+        class: markClass(shown),
+        role: "img",
+        title: shown.label,
+        "aria-label": shown.label,
+      },
+      icon(shown.shape),
+    );
   }
 
   /* The count of a tab; `isMark` says that it stands for the state too. */
@@ -1272,28 +1340,27 @@
   }
 
   /* The state mark and the count at the start of a tab, or null without either. The shape
-     `count` is the count itself, and `word` is written after the title. */
+     `count` is the count itself. */
   function tabLead(shown) {
     var counted = shown.shape === "count";
-    var drawn = !!shown.shape && shown.shape !== "word" && !counted;
     var parts = [
-      drawn ? stateMark(shown, shown.shape) : null,
+      shown.shape && !counted ? stateMark(shown) : null,
       counted || shown.count > 0 ? tabCount(shown, counted) : null,
     ];
     return parts.some(Boolean) ? h("span", { class: "tab-lead" }, parts) : null;
   }
 
-  function tabTrail(shown) {
-    if (shown.trouble)
-      return h("i", {
-        class: "trouble " + shown.trouble.tone,
+  function troubleSign(trouble) {
+    return h(
+      "i",
+      {
+        class: "trouble " + trouble.tone,
         role: "img",
-        title: shown.trouble.text,
-        "aria-label": shown.trouble.text,
-      });
-    return shown.shape === "word"
-      ? h("span", { class: "starting-mark", title: shown.label, text: "starting" })
-      : null;
+        title: trouble.text,
+        "aria-label": trouble.text,
+      },
+      icon("trouble-" + trouble.tone),
+    );
   }
 
   /* The tab of a session or of a starting session. */
@@ -1312,7 +1379,7 @@
       },
       tabLead(shown),
       h("span", { class: "tab-title", text: displayedTitle(session) }),
-      tabTrail(shown),
+      shown.trouble ? troubleSign(shown.trouble) : null,
     );
   }
 
@@ -1774,14 +1841,17 @@
   }
 
   /* The state line of the compact bar, hidden without anything to say. The count is on the bar's
-     Decisions button, so a count that is the mark is drawn as a diamond here. */
+     Decisions button, so the mark of a count is drawn without its number here. */
   function showCompactState(shown) {
     var line = $("compact-state");
     var hidden = !shown || !shown.label;
     if (line.hidden !== hidden) line.hidden = hidden;
     if (hidden) return;
-    var shape = shown.shape === "count" ? "diamond" : shown.shape;
-    writeAttribute($("compact-mark"), "class", markClass(shown, shape));
+    var mark = $("compact-mark");
+    if (mark.getAttribute("class") !== markClass(shown)) {
+      mark.setAttribute("class", markClass(shown));
+      mark.replaceChildren(icon(shown.shape));
+    }
     writeText($("compact-label"), shown.label);
   }
 
@@ -2722,6 +2792,7 @@
     $("message-box").append(
       h("textarea", {
         id: "message-text",
+        class: "field",
         rows: "1",
         placeholder: "Message to the session",
         "aria-label": "Message to the session",
@@ -2737,7 +2808,7 @@
       }),
       h("button", {
         type: "button",
-        class: "btn",
+        class: "btn primary",
         id: "message-send",
         title: "Send (Ctrl+Enter)",
         disabled: true,
@@ -2791,33 +2862,40 @@
       },
     });
     $("message-box").insertBefore(
-      h("button", {
-        type: "button",
-        class: "btn",
-        id: "image-add",
-        disabled: true,
-        hidden: true,
-        text: "Add images",
-        onpointerdown: keepFocus,
-        onclick: function () {
-          S.pickerStale = false;
-          field.click();
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn",
+          id: "image-add",
+          disabled: true,
+          hidden: true,
+          onpointerdown: keepFocus,
+          onclick: function () {
+            S.pickerStale = false;
+            field.click();
+          },
         },
-      }),
+        icon("image"),
+        "Add images",
+      ),
       $("message-send"),
     );
     $("control-live").append(field);
     $("image-status").append(
       h("span", { class: "image-status-text" }),
-      h("button", {
-        type: "button",
-        class: "btn quiet",
-        "aria-label": "Close",
-        hidden: true,
-        text: "\u00d7",
-        onpointerdown: keepFocus,
-        onclick: clearFinishedStatus,
-      }),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn quiet",
+          "aria-label": "Close",
+          hidden: true,
+          onpointerdown: keepFocus,
+          onclick: clearFinishedStatus,
+        },
+        icon("close"),
+      ),
     );
   }
 
@@ -3144,16 +3222,19 @@
       { class: "pending-image", role: "listitem", "data-id": entry.id },
       h("img", { src: URL.createObjectURL(entry.image), alt: "" }),
       h("span", { class: "visually-hidden" }),
-      h("button", {
-        type: "button",
-        class: "btn quiet pending-remove",
-        text: "\u00d7",
-        onpointerdown: keepFocus,
-        onclick: function () {
-          S.pending.remove(entry.id);
-          renderPendingImages();
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn quiet pending-remove",
+          onpointerdown: keepFocus,
+          onclick: function () {
+            S.pending.remove(entry.id);
+            renderPendingImages();
+          },
         },
-      }),
+        icon("close"),
+      ),
     );
   }
 
@@ -3576,7 +3657,7 @@
       h(
         "summary",
         { id: toggleId },
-        h("h2", null, label, h("span", { class: "n" })),
+        h("h2", null, icon("fold"), label, h("span", { class: "n" })),
       ),
       list,
     );
@@ -3827,6 +3908,7 @@
           },
         })
       : h("div", { class: "fold" });
+    if (options.foldable) head.append(icon("fold"));
     append(head, name);
     var below = h("div", { class: "row" }, facts);
     below.hidden = !below.firstChild;
@@ -4412,7 +4494,7 @@
         },
       },
       h("span", { class: "idc-text" }),
-      h("span", { class: "copy-glyph", "aria-hidden": "true" }),
+      icon("copy"),
     );
     writeCopyLabel(button, control);
     return button;
@@ -4645,16 +4727,21 @@
         h(
           "label",
           { class: "check" },
-          h("input", {
-            type: "checkbox",
-            id: "chk-" + item.id,
-            checked: !!u.done,
-            disabled: busy,
-            onchange: function (e) {
-              var box = e.currentTarget;
-              save(rowOf(box), ItemRules.tick(itemAt(box), box.checked));
-            },
-          }),
+          h(
+            "span",
+            { class: "tick" },
+            h("input", {
+              type: "checkbox",
+              id: "chk-" + item.id,
+              checked: !!u.done,
+              disabled: busy,
+              onchange: function (e) {
+                var box = e.currentTarget;
+                save(rowOf(box), ItemRules.tick(itemAt(box), box.checked));
+              },
+            }),
+            icon("check"),
+          ),
           h("span", { class: "title", text: str(item.title) }),
         ),
         context(item),
@@ -4775,6 +4862,7 @@
         },
         h("input", {
           type: "text",
+          class: "field",
           id: "ans-" + item.id,
           "data-choice": true,
           placeholder: options.length
@@ -4788,7 +4876,7 @@
           },
         }),
         h("button", {
-          class: "btn",
+          class: "btn primary",
           type: "submit",
           id: "sub-" + item.id,
           disabled: busy,
@@ -5298,7 +5386,7 @@
       h("span", { text: toggle.label + (on ? "on." : "off.") }),
       h("button", {
         type: "button",
-        class: "btn quiet",
+        class: "btn quiet small",
         disabled: S.notifyAsking,
         "aria-label": action + " " + toggle.subject,
         text: action,
@@ -5873,7 +5961,7 @@
           h("label", { for: "start-prompt", text: "First prompt" }),
           h("textarea", {
             id: "start-prompt",
-            class: "start-input",
+            class: "field",
             rows: "4",
             placeholder: "First prompt (optional)",
           }),
@@ -5885,7 +5973,7 @@
         { class: "start-actions" },
         h("button", {
           type: "submit",
-          class: "btn",
+          class: "btn primary",
           id: "start-submit",
           disabled: !available,
           text: "Start",
@@ -5901,7 +5989,7 @@
     var input = h("input", {
       type: "text",
       id: "start-directory",
-      class: "start-input",
+      class: "field",
       autocomplete: "off",
       spellcheck: "false",
       placeholder: str(info.home) || null,
@@ -6043,16 +6131,16 @@
     function choice(value, checked) {
       return h(
         "label",
-        { class: "start-choice" },
+        { class: "segment" },
         h("input", { type: "radio", name: "start-location", value: value, checked: checked }),
-        value,
+        h("span", { text: value }),
       );
     }
     return h(
       "fieldset",
       { class: "start-field" },
       h("legend", { text: "Session location" }),
-      h("div", { class: "start-choices" }, choice("cage", true), choice("host", false)),
+      h("div", { class: "segments" }, choice("cage", true), choice("host", false)),
     );
   }
 
@@ -6064,7 +6152,7 @@
       h("label", { for: "start-mode", text: "Cage mode" }),
       h(
         "select",
-        { id: "start-mode", class: "start-input" },
+        { id: "start-mode", class: "field" },
         stringList(info.cageModes).map(function (mode) {
           return h("option", { value: mode, text: mode, selected: mode === fallback });
         }),
@@ -6315,6 +6403,8 @@
   $("divider").addEventListener("mousedown", function (e) {
     e.preventDefault();
   });
+  startButton.prepend(icon("plus"));
+  $("control-menu").append(icon("more"));
   startButton.addEventListener("click", toggleStartPanel);
   $("start-panel").addEventListener("wheel", keepWheelInStartPanel, { passive: false });
   /* A mouse wheel turns the overflowing strip sideways and never scrolls the page. Zooming and a

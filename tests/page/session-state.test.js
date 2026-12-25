@@ -88,22 +88,22 @@ test("each state has its label, header text, tone and shape", () => {
   const stopped = "Your turn: the last turn stopped on an error";
   const quiet = "Working, no word for 30 min";
   const cases = [
-    ["ended", "Ended", "Session ended", "neutral", "border"],
-    ["ending", "Ending", "Ending", "neutral", "half"],
-    ["starting", "Starting", "Starting", "neutral", "word"],
+    ["ended", "Ended", "Session ended", "neutral", "dash"],
+    ["ending", "Ending", "Ending", "neutral", "minus"],
+    ["starting", "Starting", "Starting", "neutral", "dotted"],
     [
       "blocked",
       "Blocked in the terminal",
       "Blocked in the terminal",
-      "warn",
-      "square",
+      "bad",
+      "diamond",
     ],
-    ["quiet", quiet, quiet, "neutral", "ring"],
-    ["working", "Claude is working", "Claude is working", "accent", "disc"],
+    ["quiet", quiet, quiet, "warn", "half"],
+    ["working", "Claude is working", "Claude is working", "ok", "disc"],
     ["waiting", "Waiting for you", "Waiting for you", "warn", "count"],
     ["finished", "Finished", "Finished", "ok", "check"],
-    ["error", "Stopped on an error", stopped, "warn", "cross"],
-    ["your_turn", "Your turn", "Your turn", "neutral", "chevron"],
+    ["error", "Stopped on an error", stopped, "bad", "cross"],
+    ["your_turn", "Your turn", "Your turn", "turn", "chevron"],
     ["none", "", "Idle", "neutral", ""],
   ];
   assert.deepStrictEqual(

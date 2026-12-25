@@ -111,15 +111,6 @@
     display: none;
   }
 
-  details > summary h2::before {
-    content: "+";
-    font-family: var(--font-mono);
-  }
-
-  details[open] > summary h2::before {
-    content: "\2212";
-  }
-
   @media (pointer: coarse) {
     details > summary {
       display: flex;

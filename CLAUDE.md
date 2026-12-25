@@ -311,7 +311,7 @@ package, no `npm install`); CI runs it in the `page` job.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
 - `session-state.js` (global `SessionState`) holds the one rule for the state of a session and for
   what its tab, the header and the phone's bar show of it: the first state that applies, its texts,
-  tone and shape (the `mark-*` classes), the count, the one trouble sign, since when, the "now" line
+  tone and shape (a drawing of `ICONS` in `board.js`), the count, the one trouble sign, since when, the "now" line
   (`derivedNow` while Claude works, else the `finishedNote` of finished work) and the `excerpt`
   while the turn is over. "Finished" is told only by `finishedAt`. `shown()` is all it exports and
   reads no DOM or clock; `board.html` gathers its facts in one place (`sessionShown()`) and only
