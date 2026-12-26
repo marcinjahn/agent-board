@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 
+import { rowOf, shelves, storedValue } from "./decisions-view";
 import { expect, test } from "./support/test";
 
 /* The control is the same at every size, so most cases run at the desk alone. */
@@ -11,6 +12,12 @@ const PUBLIC_KEY_BYTES = [4, 1, 2, 3, 4, 5];
 
 const ENDPOINT = "https://push.example.org/made-up-device";
 const KEYS = { p256dh: "made-up-p256dh", auth: "made-up-auth" };
+
+const SUBSCRIPTION_KEY = "test.push-subscription";
+const BROWSER_FAILS_KEY = "test.push-service-fails";
+const DEVICE_KEY = "agent-board.push-device";
+
+const FAILURE = "This device is notified only while the board is open here: ";
 
 type Switches = { needsYou: boolean; turnEnded: boolean };
 type HostAnswer = Record<string, unknown>;
@@ -58,12 +65,16 @@ async function standInHost(page: Page, host: () => HostAnswer) {
 
 /**
  * Stands for the browser's push service, which no test may reach: the subscription lives in the
- * tab's session storage and so outlasts a reload.
+ * tab's session storage and so outlasts a reload. `unsubscribe()` waits for `beforeUnsubscribe`.
  */
-async function standInPushService(page: Page): Promise<void> {
+async function standInPushService(
+  page: Page,
+  beforeUnsubscribe?: () => Promise<void>,
+): Promise<void> {
+  if (beforeUnsubscribe)
+    await page.exposeFunction("beforeUnsubscribe", beforeUnsubscribe);
   await page.addInitScript(
-    ({ endpoint, keys }) => {
-      const KEY = "test.push-subscription";
+    ({ endpoint, keys, KEY }) => {
       const held = () => {
         const stored = sessionStorage.getItem(KEY);
         if (!stored) return null;
@@ -74,6 +85,9 @@ async function standInPushService(page: Page): Promise<void> {
           },
           toJSON: () => ({ endpoint, keys }),
           unsubscribe: async () => {
+            await (
+              window as { beforeUnsubscribe?: () => Promise<void> }
+            ).beforeUnsubscribe?.();
             sessionStorage.removeItem(KEY);
             return true;
           },
@@ -90,8 +104,23 @@ async function standInPushService(page: Page): Promise<void> {
         },
       });
     },
-    { endpoint: ENDPOINT, keys: KEYS },
+    { endpoint: ENDPOINT, keys: KEYS, KEY: SUBSCRIPTION_KEY },
   );
+}
+
+/**
+ * Lets a test make the push service of `standInPushService` refuse to subscribe, by storing
+ * BROWSER_FAILS_KEY in the tab's session storage.
+ */
+async function standInFailingPushService(page: Page): Promise<void> {
+  await page.addInitScript((key) => {
+    const { subscribe } = PushManager.prototype;
+    PushManager.prototype.subscribe = function (options) {
+      if (sessionStorage.getItem(key))
+        return Promise.reject(new Error("the push service does not answer"));
+      return subscribe.call(this, options);
+    };
+  }, BROWSER_FAILS_KEY);
 }
 
 /** A browser that has not been asked about notifications yet and allows them when it is. */
@@ -113,6 +142,65 @@ const lines = (page: Page) => page.locator("#notify > div > span");
 const buttons = (page: Page) => page.locator("#notify button");
 const button = (page: Page, name: string) =>
   control(page).getByRole("button", { name, exact: true });
+
+const failureLine = (page: Page) => control(page).getByText(FAILURE);
+const disabledButtons = (page: Page) =>
+  page.locator("#notify button:disabled");
+
+const heldSubscription = (page: Page) =>
+  page.evaluate((key) => sessionStorage.getItem(key), SUBSCRIPTION_KEY);
+
+async function subscribeByTap(page: Page): Promise<void> {
+  await button(page, "Turn on browser notifications").click();
+  await expect(button(page, "Turn off browser notifications")).toBeEnabled();
+}
+
+/**
+ * Leaves a subscribed device with a failure line: at an opening the browser has lost its
+ * subscription and fails to make a new one, which the page survives with the device's id.
+ */
+async function failAtOpening(page: Page): Promise<void> {
+  await subscribeByTap(page);
+  await page.evaluate(
+    ([subscription, fails]) => {
+      sessionStorage.removeItem(subscription);
+      sessionStorage.setItem(fails, "yes");
+    },
+    [SUBSCRIPTION_KEY, BROWSER_FAILS_KEY],
+  );
+  await page.reload();
+  await expect(failureLine(page)).toHaveText(
+    FAILURE + "the browser could not subscribe.",
+  );
+  expect(await storedValue(page, DEVICE_KEY)).toBe("made-up-id");
+}
+
+/** The browser has a subscription again, as when another tab of the board has made one. */
+async function restoreSubscription(page: Page): Promise<void> {
+  await page.evaluate(
+    ([subscription, value, fails]) => {
+      sessionStorage.setItem(subscription, value);
+      sessionStorage.removeItem(fails);
+    },
+    [SUBSCRIPTION_KEY, JSON.stringify(PUBLIC_KEY_BYTES), BROWSER_FAILS_KEY],
+  );
+}
+
+/** Hides the page and shows it again, as a change of tabs does. */
+async function showAgain(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const hidden of [true, false]) {
+      Object.defineProperties(document, {
+        hidden: { configurable: true, get: () => hidden },
+        visibilityState: {
+          configurable: true,
+          get: () => (hidden ? "hidden" : "visible"),
+        },
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+  });
+}
 
 const boardRequest = (page: Page, query: string) =>
   page.waitForRequest((request) => {
@@ -257,6 +345,210 @@ test("without a host that takes a subscription the switches work and nothing is 
   ).toBeEnabled();
   /* Only the two switches: the caller is told of no reason. */
   await expect(control(page).locator("> div")).toHaveCount(2);
+  expect(posted()).toEqual([]);
+});
+
+test("a refused subscription is said when the buttons are enabled again", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, ANY_SIZE);
+  let unsubscribing = false;
+  let letUnsubscribe = () => {};
+  const allowed = new Promise<void>((resolve) => (letUnsubscribe = resolve));
+  await standInPermission(page);
+  await standInPushService(page, () => {
+    unsubscribing = true;
+    return allowed;
+  });
+  await standInHost(page, () => HOST_WITH_PUSH);
+  await page.route(/\/api\/push\/subscriptions$/, (route) =>
+    route.fulfill({
+      status: 403,
+      json: { error: "there are too many devices" },
+    }),
+  );
+  await page.goto("/");
+  await expect(buttons(page)).toHaveText(["Turn on", "Turn on"]);
+  await control(page).evaluate((notify, failure) => {
+    const steps: { failure: boolean; enabled: boolean }[] = [];
+    Object.assign(window, { notifySteps: steps });
+    new MutationObserver(() =>
+      steps.push({
+        failure: notify.textContent!.includes(failure),
+        enabled: Array.from(notify.querySelectorAll("button")).every(
+          (button) => !button.disabled,
+        ),
+      }),
+    ).observe(notify, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+  }, FAILURE);
+
+  await button(page, "Turn on browser notifications").click();
+
+  await expect.poll(() => unsubscribing).toBe(true);
+  await expect(disabledButtons(page)).toHaveCount(2);
+  await expect(failureLine(page)).toHaveCount(0);
+
+  letUnsubscribe();
+
+  await expect(failureLine(page)).toHaveText(
+    FAILURE + "there are too many devices.",
+  );
+  await expect(buttons(page)).toHaveCount(2);
+  await expect(disabledButtons(page)).toHaveCount(0);
+  const steps = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          notifySteps: { failure: boolean; enabled: boolean }[];
+        }
+      ).notifySteps,
+  );
+  const disabled = steps.findIndex((step) => !step.enabled);
+  expect(disabled, "the disabled buttons were recorded").toBeGreaterThan(-1);
+  expect(
+    steps.slice(disabled).filter((step) => step.failure !== step.enabled),
+    "no step has the line or the enabled buttons without the other",
+  ).toEqual([]);
+});
+
+test("a refusal at the opening of the page ends the subscription and is said", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, ANY_SIZE);
+  await standInPermission(page);
+  await standInPushService(page);
+  await standInHost(page, () => HOST_WITH_PUSH);
+  await page.goto("/");
+  await subscribeByTap(page);
+  await page.route(/\/api\/push\/subscriptions\/check$/, (route) =>
+    route.fulfill({
+      status: 403,
+      json: { error: "this device was removed" },
+    }),
+  );
+
+  await page.reload();
+
+  await expect(failureLine(page)).toHaveText(
+    FAILURE + "this device was removed.",
+  );
+  await expect.poll(() => heldSubscription(page)).toBeNull();
+  await expect.poll(() => storedValue(page, DEVICE_KEY)).toBeNull();
+  await expect(buttons(page)).toHaveCount(2);
+  await expect(disabledButtons(page)).toHaveCount(0);
+});
+
+test("the failure line goes when the next opening finds the subscription held", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, ANY_SIZE);
+  await standInPermission(page);
+  await standInPushService(page);
+  await standInFailingPushService(page);
+  const posted = await standInHost(page, () => HOST_WITH_PUSH);
+  await page.goto("/");
+  await failAtOpening(page);
+  await restoreSubscription(page);
+  posted();
+
+  await showAgain(page);
+
+  await expect(failureLine(page)).toHaveCount(0);
+  expect(posted()).toEqual([
+    ["/subscriptions/check", { endpoint: ENDPOINT }],
+  ]);
+  expect(await heldSubscription(page)).not.toBeNull();
+  expect(await storedValue(page, DEVICE_KEY)).toBe("made-up-id");
+});
+
+test("the failure line goes when the next opening drops the subscription", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, ANY_SIZE);
+  await standInPermission(page);
+  await standInPushService(page);
+  await standInFailingPushService(page);
+  const posted = await standInHost(page, () => HOST_WITH_PUSH);
+  await page.goto("/");
+  await failAtOpening(page);
+  await restoreSubscription(page);
+  /* Another tab switches both off. */
+  await page.evaluate(() => {
+    localStorage.removeItem("agent-board.browser-notifications");
+    localStorage.removeItem("agent-board.turn-notifications");
+  });
+  posted();
+
+  await showAgain(page);
+
+  await expect(failureLine(page)).toHaveCount(0);
+  await expect.poll(() => storedValue(page, DEVICE_KEY)).toBeNull();
+  expect(await heldSubscription(page)).toBeNull();
+  expect(posted()).toEqual([["/subscriptions/forget", { endpoint: ENDPOINT }]]);
+});
+
+test("a switch keeps the focus, and the keys of the page work from it", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(isMobile, ANY_SIZE);
+  await standInPermission(page);
+  await standInPushService(page);
+  const posted = await standInHost(page, () => ({
+    on: false,
+    reason: "it is set to off",
+    maySubscribe: false,
+    reasonNot: "push notifications are off",
+  }));
+  const { sid } = await sessions.add({ items: shelves(3) });
+  await page.goto(`/#${sid}`);
+  const rows = page.locator("#main-items [data-item]");
+  const focusedRow = page.locator("#main-items [data-item]:focus");
+  const ticks = page.locator("#main-items input[type=checkbox]");
+  const [first] = await buttons(page).all();
+  await expect(rows).toHaveCount(3);
+  await expect(rowOf(page, "shelf-01")).toBeVisible();
+  await expect(control(page)).toContainText("Push notifications are off");
+
+  await first.focus();
+  await page.keyboard.press("Space");
+
+  await expect(lines(page)).toHaveText([
+    "Browser notifications are on.",
+    "When a turn ends: off.",
+  ]);
+  await expect(first).toBeFocused();
+
+  await page.keyboard.press("Enter");
+
+  await expect(lines(page)).toHaveText([
+    "Browser notifications are off.",
+    "When a turn ends: off.",
+  ]);
+  await expect(first).toBeFocused();
+  await expect(ticks).toHaveCount(3);
+  await expect(page.locator("#main-items input:checked")).toHaveCount(0);
+  await expect(focusedRow).toHaveCount(0);
+
+  for (const key of ["j", "k"]) {
+    await first.focus();
+    await page.keyboard.press(key);
+    await expect(focusedRow, `${key} moves to a row`).toHaveCount(1);
+  }
+
+  await first.focus();
+  await page.keyboard.press("/");
+  await expect(page.locator("#q")).toBeFocused();
   expect(posted()).toEqual([]);
 });
 

@@ -66,7 +66,9 @@ function SwitchLine({ toggle, on }: { toggle: Switch; on: boolean }) {
 }
 
 function pushLine(): string {
-  const failure = NotificationStore.pushFailure.value;
+  /* A failure is written before the tap's work has ended, and is said together with the buttons
+     that the end enables. */
+  const failure = NotificationStore.notifyAsking.value ? null : NotificationStore.pushFailure.value;
   return failure === null
     ? PushRules.hostLine(NotificationStore.pushHost.value)
     : PushRules.failureLine(failure);
