@@ -105,6 +105,12 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     await use(board.address);
   },
 
+  /* The page keeps asking for the board, so a test can end while one of its routes still answers. */
+  page: async ({ page }, use) => {
+    await use(page);
+    await page.unrouteAll({ behavior: "wait" });
+  },
+
   sessions: async ({ board }, use, testInfo) => {
     const sessions = new TestSessions(board, `session-${testInfo.testId}`);
     await use(sessions);

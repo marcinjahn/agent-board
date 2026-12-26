@@ -62,7 +62,8 @@ This repository holds the server and the tools that build and install it.
     generated from it by `scripts/render-rasters` (the ICO that browsers request unasked, and the
     phone home-screen icon), and `symbols.ttf`, a link to the font in `vendor/nerd-fonts/`.
   - `web/build/`: the two plugins of the page build (the development server, and further views for
-    a test) and the licence check of the page's packages.
+    a test), the comment that puts a package's licence into the page, and the licence check of the
+    page's packages.
   - `web/tests/`: the page's tests, see [Running the tests](#running-the-tests).
 - `docs/custom-views.md`: how a custom view is made and the only definition of the view contract.
 - `bin/agent-board`: a shim that runs `.bin/agent-board`, the CLI that sessions and their hooks
@@ -2250,11 +2251,13 @@ To go back to an earlier version that already has the name `agent-board`:
 3. Build it, and run that build's `install`, which puts back the hooks and the skill link that
    version uses.
 
-A commit from before `web/` existed does not ignore `web/node_modules` and `web/dist`, and jj would
-take them into a commit. Before going to such a commit, remove the two directories:
+A commit from before `web/` existed does not ignore the packages, the page build and what a run of
+the browser suite leaves there, and jj would take them into a commit. Before going to such a commit,
+remove these directories:
 
 ```sh
-rm -rf ~/code-private/agent-board/web/node_modules ~/code-private/agent-board/web/dist
+rm -rf ~/code-private/agent-board/web/node_modules ~/code-private/agent-board/web/dist \
+  ~/code-private/agent-board/web/test-results ~/code-private/agent-board/web/playwright-report
 ```
 
 Building such a commit needs no Node. Then:

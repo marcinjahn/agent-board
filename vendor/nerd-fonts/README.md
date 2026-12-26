@@ -2,9 +2,10 @@
 
 The fallback font for Nerd Font symbols in the Control view's terminal: the lock, branch and
 Powerline icons that status lines and prompts draw in the private use areas, which a phone or any
-other device without a Nerd Font would show as blanks. It is vendored so the board needs no network
-and no build step. The server embeds `SymbolsNerdFontMono-Regular.ttf` in the binary and serves it
-at `/symbols.ttf`; the page names it last in the terminal's font stack.
+other device without a Nerd Font would show as blanks. It is vendored so that neither the page nor
+its build fetches it from anywhere. `web/public/symbols.ttf` is a link to
+`SymbolsNerdFontMono-Regular.ttf`: the page build holds a copy of it, which the server serves at
+`/symbols.ttf`; the page names it last in the terminal's font stack.
 
 - Project: Nerd Fonts (https://github.com/ryanoasis/nerd-fonts)
 - Version: `v3.5.1`
