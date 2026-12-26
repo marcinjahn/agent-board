@@ -36,10 +36,11 @@ The first four steps give a view that works. Its rows are written with `agent-bo
    is the order on the page. Set `name`, `kind: ViewKind::Written`, `label` (what the header of a
    session that declared the view says of it, or `None`) and `item_kind` (the `kind` of the items
    that are its rows). Change the length in the type of `VIEWS`.
-2. `web/src/views/<name>.js`: the view module. The file name is the view's name. Its `itemKind` is
-   the same word as `item_kind`: the page leaves items of that kind out of its own lists, such as
-   "Done". The file is registered by being there: it needs no line elsewhere and no route. Rules of
-   the view that are a module of their own go in `web/src/rules/`, and the view module imports them.
+2. `web/src/views/<name>.ts`: the view module, typed with the types of `web/src/views.ts`. The
+   file name is the view's name. Its `itemKind` is the same word as `item_kind`: the page leaves
+   items of that kind out of its own lists, such as "Done". The file is registered by being there:
+   it needs no line elsewhere and no route. Rules of the view that are a module of their own go in
+   `web/src/rules/`, and the view module imports them.
 3. `web/tests/fixtures/views/<name>.json`: the sample of the module, see [Tests](#tests).
 4. `docs/custom-views.md`: a chapter headed ``## The `<name>` view``.
 
@@ -145,42 +146,55 @@ of a custom view counts, whatever its chip says. To ask the user for something, 
 
 ## The view contract
 
-A view module is a file of `web/src/views/`, an ES module whose default export is one object, the
-view's declaration. The page registers every file of that directory. A module uses no browser global:
+A view module is a `.ts` file of `web/src/views/` whose default export is one object, the view's
+declaration. The page registers every file of that directory. A module uses no browser global:
 no `window`, `document`, `localStorage`, `fetch` or timer. All it draws with is `tools`.
 
-A complete module of a written view, `web/src/views/reviews.js`:
+A complete module of a written view, `web/src/views/reviews.ts`:
 
-```js
-import * as Views from "../views.js";
+```ts
+import type { Item } from "../payloads.ts";
+import * as Views from "../views.ts";
+import type {
+  Unmarked,
+  ViewModel,
+  ViewModule,
+  ViewRow,
+  ViewSession,
+  ViewTools,
+} from "../views.ts";
 
-function summary(session) {
+type Row = ViewRow & { itemId: string; number: number; gone: boolean; title: string };
+
+function summary(session: ViewSession): Item[] | null {
   if (!Array.isArray(session.items)) return null;
   return session.items.filter(function (item) {
     return item.kind === "review" && item.status !== "dropped";
   });
 }
 
-function model(items) {
+function reviewRow(item: Item, index: number): Row {
+  const row: Unmarked<Row> = {
+    key: "item/" + item.id,
+    itemId: item.id,
+    number: index + 1,
+    gone: item.status === "done",
+    title: String(item.title || ""),
+  };
+  row.rowMark = Views.rowMark(row);
+  return row as Row;
+}
+
+function model(items: Item[]): ViewModel<Row> {
   return {
     title: "Reviews",
     count: items.length,
     empty: "No reviews yet",
-    rows: items.map(function (item, index) {
-      var row = {
-        key: "item/" + item.id,
-        itemId: item.id,
-        number: index + 1,
-        gone: item.status === "done",
-        title: String(item.title || ""),
-      };
-      row.rowMark = Views.rowMark(row);
-      return row;
-    }),
+    rows: items.map(reviewRow),
   };
 }
 
-function draw(row, tools) {
+function draw(row: Row, tools: ViewTools): Element {
   return tools.itemRow(
     row.itemId,
     { number: row.number, gone: row.gone },
@@ -199,11 +213,14 @@ export default {
   summary: summary,
   model: model,
   draw: draw,
-};
+} satisfies ViewModule<Item[], unknown, Row>;
 ```
 
+`ViewModule` takes the types of the module's summary, detail and row. A stored item's fields are
+`unknown` unless the server makes them, so a module checks what it reads.
+
 A module that needs the page's rules on items, for `search` say, imports them, as
-`web/src/views/deployments.js` does: `import * as ItemRules from "../rules/item-rules.js";`.
+`web/src/views/deployments.ts` does: `import * as ItemRules from "../rules/item-rules.ts";`.
 
 Its sample, `web/tests/fixtures/views/reviews.json`:
 
@@ -290,7 +307,7 @@ lose the focus when the row is drawn anew. Use `tools.link` for links.
 | `tools.pullRequestChips(prState, checks, finished)` | The chips of a pull request.                                                                                                                                                                                                                                                       |
 | `tools.time(iso)`                                   | How long ago `iso` was, kept up to date, or `null` when it is no time.                                                                                                                                                                                                             |
 | `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name`, an element or a text, names the row; the page puts it in the button that folds the row when it is `foldable`, else in a plain box. `facts` stand below the name. |
-| `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `number` is the number or mark in front of the row, the module's choice: `web/src/views/deployments.js` numbers its unfinished rows by their place and gives a finished one `✓`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
+| `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `number` is the number or mark in front of the row, the module's choice: `web/src/views/deployments.ts` numbers its unfinished rows by their place and gives a finished one `✓`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
 
 Classes that already have a style inside a view: `title`, `ref`, `hint`, `hint warn`, `hint bad`,
 `chip`, `why`, `runs`, `stage`, `empty` and `row`.
@@ -301,7 +318,7 @@ as wide as the row.
 
 ### The frame's part
 
-The frame is `framed()` in `web/src/views.js` with the custom views block of `web/src/board.js`.
+The frame is `framed()` in `web/src/views.ts` with the custom views block of `web/src/board.js`.
 Every view gets from it, without a line in the module:
 
 - a part of its own above the items, with a head row (`section`) that folds the whole view and
@@ -318,7 +335,8 @@ Every view gets from it, without a line in the module:
 
 A new view therefore needs no layout code. `web/tests/browser/third-view.spec.ts` checks that in a
 browser: it builds the page with one more, made-up view,
-`web/tests/fixtures/third-view/reading-list.js`, which `BOARD_EXTRA_VIEWS` names.
+`web/tests/fixtures/third-view/reading-list.js`. `BOARD_EXTRA_VIEWS` names its directory, whose
+`.ts` and `.js` files the build takes as further view modules.
 
 ## Tests
 
@@ -326,7 +344,7 @@ browser: it builds the page with one more, made-up view,
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Registration               | A unit test in `crates/board-core/src/views.rs`: when the view is declared and drawn.                                                                         |
 | Rules of rows and commands | Unit tests in `board-core`, route tests in `crates/board-server/tests/it/`, command tests in `crates/board-cli/tests/it/`.                                    |
-| View module                | `web/tests/unit/view-contract.test.js`, which runs by itself for every file of `web/src/views/`, and a test of its own, `web/tests/unit/<name>-view.test.js`. |
+| View module                | `web/tests/unit/view-contract.test.ts`, which runs by itself for every file of `web/src/views/`, and a test of its own, `web/tests/unit/<name>-view.test.ts`. |
 | Chapter                    | A test in `views.rs` wants a chapter for every registered view. `web/tests/unit/view-document.test.js` wants every member of the contract in this document.   |
 
 The contract test demands of a module:
@@ -422,8 +440,8 @@ runs `agent-board initiative <absolute directory>` once, and `--none` takes it b
   `board_core::initiative` reads them. The stored path, `initiativeDir`, is in `SESSION_PRIVATE`.
 - Summary: the session's `initiative`, with the fields below.
 - Detail: `GET /api/sessions/<sid>/initiative`, with the fields below.
-- Module: `web/src/views/initiative.js`. Its rules (the line, grouping, counting, the signs of the
-  marks, rows) are in `web/src/rules/initiative-section.js`.
+- Module: `web/src/views/initiative.ts`. Its rules (the line, grouping, counting, the signs of the
+  marks, rows) are in `web/src/rules/initiative-section.ts`.
 
 What a phase or a task is doing is decided in the server, by `Plan::told` in the `sentences` module
 of `board_core::initiative`, from the files, the answers of GitHub and the facts of the session. It
@@ -511,7 +529,7 @@ What a write leaves alone or removes:
 - `run` without `--stage` removes the run's stage. Without `--label` the label stays.
 - `note` with `""` removes the note.
 
-How `web/src/views/deployments.js` uses the contract:
+How `web/src/views/deployments.ts` uses the contract:
 
 - `itemKind` is `deploy`.
 - `summary` takes the items of kind `deploy` that are not `dropped`.

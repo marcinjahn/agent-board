@@ -12,46 +12,51 @@ This repository holds the server and the tools that build and install it.
   binary carries it. The terminal emulator of the Control view is xterm.js (MIT), the package
   `@xterm/xterm` at an exact version.
   - `web/index.html`: the page's markup.
-  - `web/src/board.js`: the page's own script, which draws the page and talks to the server.
+  - `web/src/board.js`: the page's own script, which draws the page and talks to the server. It is
+    JavaScript; the other modules of `web/src/` are TypeScript.
+  - `web/src/payloads.ts`: the types of what the server sends.
+  - `web/src/server.ts`: the page's requests and the address of a terminal's WebSocket.
+  - `web/src/stores/`: the page's state, one module of signals for each part of it.
   - `web/src/styles/`: the page's styles, in layers: `tokens.css` (the values), `base.css` (the
     elements), `layout.css` (the arrangement) and `components.css` (the parts), see [Changing the
     look](#changing-the-look).
   - `web/src/rules/`: the page's rules, one module for each subject, which the page's script and
     views import:
-    - `terminal-queue.js`: the ordered queue of the terminal WebSocket's frames.
-    - `terminal-size.js`: the page's side of the terminal size (the arithmetic from the room the
+    - `terminal-queue.ts`: the ordered queue of the terminal WebSocket's frames.
+    - `terminal-size.ts`: the page's side of the terminal size (the arithmetic from the room the
       terminal has to a size, and when the page takes the size and gives it up).
-    - `storage-carry-over.js`: copies once the values the browser remembers for the page from the
+    - `storage-carry-over.ts`: copies once the values the browser remembers for the page from the
       keys of the board's earlier name to the present ones.
-    - `page-layout.js`: the layout rules (the window width at which the Decisions view and the
+    - `page-layout.ts`: the layout rules (the window width at which the Decisions view and the
       Control view sit side by side, what to show for a session, which parts of the page surround
       the terminal, how high the terminal's frame, the message box and the status line are, when the
       on-screen keyboard counts as open, and the recognition of the Alt+` chord).
-    - `session-follow.js`: following a session to its new id after `/clear` or a resume (when to
+    - `session-follow.ts`: following a session to its new id after `/clear` or a resume (when to
       go, where to, and when to wait).
-    - `session-starting.js`: a starting session on screen (when to stay on its terminal, follow it
+    - `session-starting.ts`: a starting session on screen (when to stay on its terminal, follow it
       once its session registers, or report that it ended or was forgotten).
-    - `item-rules.js`: items (which command blocks an item shows, what its copy controls copy, what
+    - `item-rules.ts`: items (which command blocks an item shows, what its copy controls copy, what
       a search looks through, and which pull requests are finished).
-    - `session-state.js`: which state a session is in and what its tab, its header and the phone's
+    - `session-state.ts`: which state a session is in and what its tab, its header and the phone's
       bar show of it.
-    - `mirrored-items.js`: the items that stand for dialogs open in a session's terminal (which are
+    - `mirrored-items.ts`: the items that stand for dialogs open in a session's terminal (which are
       open or just ended, and what is written and searched for each).
-    - `notification-rules.js`: browser notifications (which are due, once across tabs, and what each
+    - `notification-rules.ts`: browser notifications (which are due, once across tabs, and what each
       says). The server has the same notices in Rust, for push notifications.
-    - `push-rules.js`: the subscription to push notifications (what to say when the page cannot have
+    - `push-rules.ts`: the subscription to push notifications (what to say when the page cannot have
       one, what an opening of the page does with it, when a failure ends it, and what is sent to the
       server).
-    - `list-update.js`: bringing the lists up to date by key without building them again, and
+    - `list-update.ts`: bringing the lists up to date by key without building them again, and
       keeping what is on screen where it was.
-    - `image-attach.js`: giving a session an image (what a paste or a drop holds, where an image
+    - `image-attach.ts`: giving a session an image (what a paste or a drop holds, where an image
       goes and in what form, which wait at the message box, what becomes of Ctrl+V, how a new image
       label is read from the terminal's screen, and the order in which images and a Send go into the
       prompt).
-    - `initiative-section.js`: the initiative section (its line, the grouping, counting and marks of
+    - `initiative-section.ts`: the initiative section (its line, the grouping, counting and marks of
       phases and tasks, and the rows).
-  - `web/src/views.js`: the page's rules for custom views, the blocks of the Decisions view that only
+  - `web/src/views.ts`: the page's rules for custom views, the blocks of the Decisions view that only
     some sessions have (which are drawn, their rows and their folds).
+  - `web/src/registered-views.ts`: registers every view module.
   - `web/src/views/`: one file for each custom view, which says what the view shows and draws its
     rows.
   - `web/public/`: the files served under their own names as they are: `service-worker.js` (shows
@@ -2328,11 +2333,14 @@ touches a running board. No test runs the real `systemctl`; they use a stand-in 
 or the user manager: the tests of starting a session run the board server on a stand-in desktop.
 
 `npm test` runs the tests in `web/tests/unit/` with Vitest, with no server and no browser: the rules
-of `web/src/rules/` and `web/src/views.js`, the view modules, the service worker, the userscript, the
+of `web/src/rules/` and `web/src/views.ts`, the view modules, the requests of `web/src/server.ts`,
+the remembered values and records of `web/src/stores/`, the service worker, the userscript, the
 development server, the licence check, the version of xterm.js, the page build, and rules about the
 page's sources, such as that the server is asked, the WebSocket opened and the browser's storage read
-and written each in one function of `board.js`, and that no stylesheet but `tokens.css` writes a
-colour, a corner or a type size of its own.
+and written each in one place, and that no stylesheet but `tokens.css` writes a colour, a corner or a
+type size of its own. `npm run check` type-checks the TypeScript, also against the samples of what
+the server sends in `web/tests/fixtures/payloads/`, which a test of `board-server` keeps equal to its
+answers.
 
 `npm run test:browser` runs `web/tests/browser/` with Playwright in Chromium, at the sizes of a desk
 and a phone, on a throwaway board of made-up sessions. It runs `target/debug/agent-board`, or the

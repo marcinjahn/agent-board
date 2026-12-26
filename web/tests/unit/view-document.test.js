@@ -20,7 +20,7 @@ function read(file) {
 }
 
 /* Both readers call a view module `view`, unlike the store's signal of that name; the members that
-   views.js requires are read by a computed name, and every shipped module has them. */
+   views.ts requires are read by a computed name, and every shipped module has them. */
 async function members() {
   const found = new Set();
   for (const file of READERS) {
