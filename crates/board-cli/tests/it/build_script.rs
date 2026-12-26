@@ -22,9 +22,11 @@ const OLD_PATH: &str = ".bin/session-board";
 /// A binary from before: its help lists `toggle`.
 const OLD_BINARY: &str = "#!/bin/sh\nprintf '  start  stop  serve  toggle  relink\\n'\n";
 const NEW_BINARY: &str = "#!/bin/sh\nprintf '  start  stop  serve  relink\\n'\n";
+/// A build whose listing names a running session, whatever it is asked.
+const BUILD_THAT_LISTS_A_SESSION: &str = "#!/bin/sh\necho older\n";
 const REFUSAL: &str = "scripts/build: sessions are still running, so ";
 
-/// A sandbox with a source checkout whose "build" copies `product` to where `cargo` puts the
+/// A sandbox with a source checkout whose "build" links `product` to where `cargo` puts the
 /// binary.
 struct Build {
     sandbox: Sandbox,
@@ -64,11 +66,14 @@ impl Build {
         build
     }
 
+    /// The product is hard linked, as the debug binary is too large to copy in every test. The
+    /// sources are in the target directory's file system for that, and a symbolic link would not
+    /// do: the script prints the resolved path of what it built.
     fn stand_in_cargo(&self) {
         self.sandbox.stand_in_as_given(
             "cargo",
             &format!(
-                "#!/bin/sh\nmkdir -p '{directory}'\ncp '{product}' '{BUILT}'\n",
+                "#!/bin/sh\nmkdir -p '{directory}'\nrm -f '{BUILT}'\nln '{product}' '{BUILT}'\n",
                 directory = Path::new(BUILT).parent().expect("its directory").display(),
                 product = self.product.display(),
             ),
@@ -202,9 +207,8 @@ fn an_old_binary_is_replaced_once_no_session_runs() {
 
 #[test]
 fn a_new_binary_is_replaced_while_a_session_runs() {
-    let build = Build::new();
+    let build = Build::producing(BUILD_THAT_LISTS_A_SESSION);
     install(&build.source(), NEW_BINARY);
-    let _session = FakeSessionHost::start(&build.sandbox, "older", &[0]);
 
     let output = build.run(&[]);
 
@@ -213,11 +217,10 @@ fn a_new_binary_is_replaced_while_a_session_runs() {
 
 #[test]
 fn the_age_of_the_binary_of_the_target_checkout_counts() {
-    let build = Build::new();
+    let build = Build::producing(BUILD_THAT_LISTS_A_SESSION);
     let target = build.root.path().join("target-checkout");
     checkout(&target);
     let into = ["--into", target.to_str().expect("a UTF-8 path")];
-    let _session = FakeSessionHost::start(&build.sandbox, "older", &[0]);
     install(&build.source(), NEW_BINARY);
     install(&target, OLD_BINARY);
 
@@ -284,7 +287,7 @@ fn the_old_path_runs_the_new_program_in_place_of_an_old_binary() {
 
 #[test]
 fn a_second_build_leaves_the_link_at_the_old_path() {
-    let build = Build::new();
+    let build = Build::producing(NEW_BINARY);
     let first = build.run(&[]);
     assert_goes_on(&build, &first, &build.source());
 
