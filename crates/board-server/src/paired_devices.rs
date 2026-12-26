@@ -8,9 +8,9 @@ mod clock;
 mod list;
 mod name;
 mod pairing_code;
+mod terminal_ticket;
 #[cfg(test)]
 mod tests;
-mod terminal_ticket;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -300,12 +300,14 @@ impl PairedDevices {
         let matched = self.find_code(text)?;
         let token = DeviceToken::random()?;
         let mut devices = self.state().list();
-        let taken: Vec<&str> = devices.iter().map(|device| device.name.as_str()).collect();
+        let in_use: Vec<&str> = devices.iter().map(|device| device.name.as_str()).collect();
         let wanted = matched.name.or_else(|| name.and_then(name::cleaned));
         let device = Device {
             token: token.digest(),
-            name: name::unused(wanted, &taken),
-            paired_on: (self.clock.wall)().to_zoned(TimeZone::system()).date(),
+            name: name::unused(wanted, &in_use),
+            paired_on: (self.clock.wall)()
+                .to_zoned_datetime(TimeZone::system())
+                .date(),
             last_use: None,
         };
         devices.push(device.clone());

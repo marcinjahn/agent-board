@@ -149,7 +149,7 @@ fn a_code_is_redeemed_by_one_of_two_at_once() {
             (one.join().unwrap(), other.join().unwrap())
         });
 
-        assert!(one != other);
+        assert_ne!(one, other);
     }
     assert_eq!(names(&devices).len(), 20);
 }

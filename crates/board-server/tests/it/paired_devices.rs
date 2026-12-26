@@ -330,13 +330,7 @@ async fn a_pairing_code_is_redeemed_by_whoever_has_it() {
     }
 
     let code = make_code(&board, OWNER, None).await;
-    let refused = post(
-        &board,
-        device(WRONG_TOKEN),
-        REDEEM,
-        &json!({"code": code}),
-    )
-    .await;
+    let refused = post(&board, device(WRONG_TOKEN), REDEEM, &json!({"code": code})).await;
     assert_refused(&refused, StatusCode::UNAUTHORIZED, NOT_PAIRED);
 }
 
@@ -554,10 +548,7 @@ async fn a_terminal_ticket_ends_after_thirty_seconds_and_with_its_device() {
 
     let late = make_ticket(&board, &phone, TERMINAL).await;
     clock.advance(Duration::from_secs(30));
-    assert_eq!(
-        open(&served, TERMINAL, Some(&late)).await,
-        invalid_ticket()
-    );
+    assert_eq!(open(&served, TERMINAL, Some(&late)).await, invalid_ticket());
 
     let of_the_phone = make_ticket(&board, &phone, TERMINAL).await;
     let of_the_tablet = make_ticket(&board, &tablet, TERMINAL).await;

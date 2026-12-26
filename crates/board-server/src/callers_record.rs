@@ -243,7 +243,7 @@ impl CallersRecord {
         };
         let mut rows = self.rows();
         let tally = rows.entry(key).or_insert_with(|| Tally {
-            kinds: target.row.map(Row::kinds).unwrap_or_default(),
+            kinds: target.row.map_or_default(Row::kinds),
             count: 0,
             last: at,
         });
@@ -361,10 +361,12 @@ mod tests {
     fn program(headers: &[(&'static str, &'static str)]) -> Program {
         let headers = headers
             .iter()
-            .map(|&(name, value)| (
+            .map(|&(name, value)| {
+                (
                     name.parse::<HeaderName>().unwrap(),
                     HeaderValue::from_static(value),
-                ))
+                )
+            })
             .collect();
         Program::of(&headers)
     }

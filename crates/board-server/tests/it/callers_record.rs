@@ -1,5 +1,7 @@
 //! The record of who called which route with which credential, read at `GET /api/callers`.
 
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
 use std::time::Duration;
 
 use axum::body::Body;
@@ -38,12 +40,7 @@ fn bearer(secret: &str) -> String {
 }
 
 /// A GET over the port with `headers`, showing `secret` if there is one.
-async fn get(
-    board: &Harness,
-    path: &str,
-    secret: Option<&str>,
-    headers: &[(&str, &str)],
-) -> Reply {
+async fn get(board: &Harness, path: &str, secret: Option<&str>, headers: &[(&str, &str)]) -> Reply {
     let mut request = board.request(Method::GET, path);
     if let Some(secret) = secret {
         request = request.header(AUTHORIZATION, bearer(secret));
@@ -130,9 +127,11 @@ impl Drop for Host {
 
 impl Desk {
     fn new() -> Self {
-        let private = tempfile::tempdir().expect("a private directory");
+        let private = tempfile::tempdir().expect("a place for the private directory");
         let sockets = tempfile::tempdir().expect("a control-socket directory");
-        let (private_path, sockets_path) = (private.path().to_owned(), sockets.path().to_owned());
+        // The board makes it itself, as it takes none that others can read.
+        let private_path = private.path().join("private");
+        let sockets_path = sockets.path().to_owned();
         let board = Harness::with_config(|config| {
             config.push.private_directory = Some(private_path);
             config.control_sockets = Some(sockets_path);
@@ -220,7 +219,13 @@ async fn each_credential_and_each_kind_of_program_is_counted_by_itself() {
     get(&desk.board, "/api/board", Some(&token), USERSCRIPT).await;
     get_as_owner(&desk.board, "/api/usage", COMMAND_LINE).await;
     for _ in 0..2 {
-        get(&desk.board, "/api/sessions/s", Some(host.key.expose()), OTHER).await;
+        get(
+            &desk.board,
+            "/api/sessions/s",
+            Some(host.key.expose()),
+            OTHER,
+        )
+        .await;
     }
 
     rows_with(
@@ -310,7 +315,10 @@ async fn what_is_outside_the_route_table_is_counted_too() {
     }
     let with_ticket = format!("{terminal}?ticket={ticket}");
     let origin = format!("http://127.0.0.1:{PORT}");
-    let page = [("sec-fetch-site", "same-origin"), ("origin", origin.as_str())];
+    let page = [
+        ("sec-fetch-site", "same-origin"),
+        ("origin", origin.as_str()),
+    ];
     for _ in 0..2 {
         get(&desk.board, &with_ticket, None, &page).await;
     }
@@ -324,7 +332,13 @@ async fn what_is_outside_the_route_table_is_counted_too() {
         row("GET /health", "nothing", "page", "no", 1),
         row("GET /api/qr", "nothing", "page", "yes", 1),
         row("no route", "nothing", "page", "no", 1),
-        row("GET /api/start/<name>/terminal", "nothing", "page", "yes", 1),
+        row(
+            "GET /api/start/<name>/terminal",
+            "nothing",
+            "page",
+            "yes",
+            1,
+        ),
         row(
             "GET /api/sessions/<sid>/terminal",
             "terminal ticket",
@@ -341,7 +355,10 @@ async fn what_is_outside_the_route_table_is_counted_too() {
             1,
         ),
     ] {
-        assert!(held.contains(&expected), "{expected:?} is not among {held:?}");
+        assert!(
+            held.contains(&expected),
+            "{expected:?} is not among {held:?}"
+        );
     }
 }
 

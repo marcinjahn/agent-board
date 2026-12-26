@@ -115,8 +115,15 @@ fn session_terminal(sid: &str) -> String {
 }
 
 fn open_with(board: &Board, terminal: &str, ticket: &str) -> ControlView {
-    ControlView::try_connect_path(board.port, &format!("{terminal}?ticket={ticket}"))
-        .expect("the terminal opens with its ticket")
+    let view = ControlView::try_connect_path(board.port, &format!("{terminal}?ticket={ticket}"))
+        .expect("the terminal opens with its ticket");
+    joined(view)
+}
+
+/// Waits until the board has joined the session for `view`: it drops what is typed before that.
+fn joined(mut view: ControlView) -> ControlView {
+    view.wait_for(|frame| frame.is("responder"));
+    view
 }
 
 /// The status with which the board refuses `ticket` for `terminal`.
@@ -336,7 +343,7 @@ fn revoking_a_paired_device_closes_the_terminals_it_opened_and_no_other() {
     let tablet = pair(board, "Tablet");
     let mut of_the_phone = open_with(board, &terminal, &ticket(board, &phone, &terminal));
     let mut of_the_tablet = open_with(board, &terminal, &ticket(board, &tablet, &terminal));
-    let mut unticketed = ControlView::connect(board.port, &session.sid);
+    let mut unticketed = joined(ControlView::connect(board.port, &session.sid));
     let unused = ticket(board, &phone, &terminal);
 
     let revoked = board.sb(&["devices", "revoke", "Phone"]);

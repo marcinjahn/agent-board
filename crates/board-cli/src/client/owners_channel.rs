@@ -290,7 +290,7 @@ mod tests {
             .post_without_starting("x", text, PATIENCE)
             .unwrap();
 
-        assert!(reply == text);
-        assert!(on_socket.requests()[0].body == text);
+        assert!(reply.bytes().eq(text.bytes()));
+        assert!(on_socket.requests()[0].body.bytes().eq(text.bytes()));
     }
 }

@@ -1009,6 +1009,14 @@ workflow run, `note` says what is happening and `list` prints the rows. `agent-b
 --help` gives the arguments and the states. [docs/custom-views.md](docs/custom-views.md#the-deployments-view)
 says what each write leaves alone.
 
+`agent-board deployment find <URL>...` prints, as JSON, what the latest deploy hub row says of each
+named pull request: its state, title, note, run addresses and whether the hub's session runs, or
+`null` when there is no row. It shows nothing else of any board and takes at most 50 pull requests.
+It needs the session key of the session it names, and exits with 3 when the board refuses it, 4 when
+no server answers and 1 on any other failure. A session launched before the update has no session
+key, so `find` is refused for it; `deploy-watch`, with its updated lines, then reads
+`GET /api/board` as before and reports an error if the board refuses that.
+
 ## Sessions you can leave and rejoin
 
 `agent-board launch` starts Claude Code in the terminal you are in, as a session you can leave and
@@ -1062,13 +1070,13 @@ session start it reports its id, directory and the process id of the nearest `cl
 the board server, which looks for the session host in the control-socket directory and links the
 session only when that process is the host's program. The report prints nothing unless the server
 refuses it at the session's start, never starts the board server and never fails the session, so it
-does nothing while the server is not running. A session event of a launched session that has no link yet (see
-[What a launched session reports](#what-a-launched-session-reports)) sends the same report, unless
-it is the session's end or comes from a subagent, and the session's start sends it whatever link the
-session has. `/clear` and resuming give the session a new id in the same session host, and the
-report moves the link to it. The old session id is then released: its lifeline is ended, so it stops
-being live at once, and its board is deleted when it holds nothing but the link (no title, no items,
-nothing else), otherwise kept, unlinked, as an ended session with everything it holds, so no
+does nothing while the server is not running. A session event of a launched session that has no link
+yet (see [What a launched session reports](#what-a-launched-session-reports)) sends the same report,
+unless it is the session's end or comes from a subagent, and the session's start sends it whatever
+link the session has. `/clear` and resuming give the session a new id in the same session host, and
+the report moves the link to it. The old session id is then released: its lifeline is ended, so it
+stops being live at once, and its board is deleted when it holds nothing but the link (no title, no
+items, nothing else), otherwise kept, unlinked, as an ended session with everything it holds, so no
 leftover "Untitled session" tab stays. Only the board that held that session host's link is
 released; every other session is untouched. Every report that links comes from a session's own
 program, so the session id that loses the link is always released.
@@ -1257,9 +1265,10 @@ These hooks print nothing, but for the one at the session's start when the serve
 registration (see [Linking to the board](#linking-to-the-board)). They run in the background but for
 three that Claude Code waits for: at an interrupt, which gives up within a second, and at the
 session's start and end, for at most 10 seconds each. The one at the start sends the registration
-report before the event, so a session that is started again is live and controllable at once; the one at the end ends the session's lifeline, also
-while the server is not running. Like the registration report, they never start the board server and
-never fail the session, so what happens while the server is not running is not reported later.
+report before the event, so a session that is started again is live and controllable at once; the
+one at the end ends the session's lifeline, also while the server is not running. Like the
+registration report, they never start the board server and never fail the session, so what happens
+while the server is not running is not reported later.
 
 #### The states
 
@@ -2494,12 +2503,13 @@ Playwright.
 The board has no authentication yet: [pairing a device](#pairing-and-callers) is built, and optional
 until the board requires a credential. It speaks plain HTTP with no TLS, though [`tailscale
 serve`](#over-tailscale-serve) can put https in front of it. Whoever can reach the board can read
-every session's board (titles, items and answers), answer decisions, tick actions as done, archive sessions, and request deployments
-through the deploy hub. An answer or a tick is also typed into a session with the hook set as a
-message (see [Answers from the page](#answers-from-the-page)), which allows no more than the Control
-view already does; they can also close an open decision. Titles from Claude Code (the names you give
-with `/rename` and Claude Code's automatic titles) appear on the board too, read from the
-transcripts. Through the Control view they can also watch the terminal of every controllable
+every session's board (titles, items and answers), answer decisions, tick actions as done,
+archive sessions, and request deployments through the deploy hub. An answer or a tick is also typed
+into a session with the hook set as a message (see
+[Answers from the page](#answers-from-the-page)), which allows no more than the Control view already
+does; they can also close an open decision. Titles from Claude Code (the names you give with
+`/rename` and Claude Code's automatic titles) appear on the board too, read from the transcripts.
+Through the Control view they can also watch the terminal of every controllable
 session, host sessions included, and type into it: a host session runs what they type as you, on the
 host. A process in a cage that can reach the board can do the same.
 

@@ -144,10 +144,13 @@ async fn deploy_watch_is_told_the_asked_rows_and_nothing_else_of_any_board() {
 #[tokio::test]
 async fn deploy_watch_gets_the_row_written_last_of_all_boards_in_the_order_it_asked() {
     let waiting = Waiting::new();
-    waiting.put("old-hub", &json!({"deploy-shop-12": row(PULL, 5, "failed")}));
+    waiting.put(
+        "old-hub",
+        &json!({"deploy-shop-12": row(PULL, 5, "failed")}),
+    );
     waiting.put("hub", &json!({"deploy-shop-12": row(PULL, 9, "cancelled")}));
     let _old_hub = waiting.run("old-hub");
-    let unknown = "https://github.com/another.example-owner/shop/pull/1";
+    let unknown = "https://github.com/another-example-owner/shop/pull/1";
     let other_letters = "https://github.com/Example-Org/Shop/pull/12/files";
 
     let answer = waiting.ask(&format!("{unknown} {other_letters}")).await;

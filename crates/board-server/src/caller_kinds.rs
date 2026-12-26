@@ -516,7 +516,10 @@ mod tests {
                 .err()
                 .and_then(|error| error.reply())
                 .map(|(status, _)| status);
-            assert_eq!(status, refusal, "{row:?} {on_owners_channel} {credential:?}");
+            assert_eq!(
+                status, refusal,
+                "{row:?} {on_owners_channel} {credential:?}"
+            );
         }
     }
 }

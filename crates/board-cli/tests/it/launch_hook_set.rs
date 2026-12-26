@@ -152,13 +152,24 @@ fn matchers<'a>(settings: &'a Value, event: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The command every entry of the hook set runs but the one of the start note.
+/// The command every entry of the hook set runs but the two that keep their output.
 fn hook_command(settings: &Value) -> &str {
-    the_command(settings, |command| !gives_the_start_note(command))
+    the_command(settings, |command| !keeps_its_output(command))
+}
+
+/// The command that posts the start of the session.
+fn start_command(settings: &Value) -> &str {
+    the_command(settings, |command| {
+        keeps_its_output(command) && !gives_the_start_note(command)
+    })
 }
 
 fn start_note_command(settings: &Value) -> &str {
     the_command(settings, gives_the_start_note)
+}
+
+fn keeps_its_output(command: &str) -> bool {
+    !command.ends_with(" >/dev/null 2>&1 || true")
 }
 
 fn gives_the_start_note(command: &str) -> bool {
@@ -197,6 +208,7 @@ fn a_host_session_started_with_a_prompt_gets_the_hook_set_before_everything_else
     assert_eq!(own, ["--", "--settings are odd"]);
     assert_eq!(events(&settings), EVENTS);
     assert!(hook_command(&settings).contains("event 'api' "));
+    assert!(start_command(&settings).contains("event 'api' "));
     assert_eq!(started.shown_before, "");
 }
 
@@ -217,6 +229,7 @@ fn a_cage_session_started_with_a_prompt_gets_the_hook_set_behind_the_options_of_
         let settings = given.settings;
         assert_eq!(events(&settings), EVENTS);
         assert!(hook_command(&settings).contains("event 'api' "));
+        assert!(start_command(&settings).contains("event 'api' "));
         assert_eq!(given.own, [own, &["--", "--", "hello"]].concat());
         assert_eq!(started.shown_before, "");
     }
@@ -366,6 +379,7 @@ fn a_name_the_launcher_chose_is_the_one_the_hooks_report() {
     assert!(name.contains("harbor"), "{name}");
     let settings = started.given().settings;
     assert!(hook_command(&settings).contains(&format!("event '{name}' ")));
+    assert!(start_command(&settings).contains(&format!("event '{name}' ")));
 }
 
 #[test]
@@ -604,6 +618,7 @@ fn a_hook_ends_quietly_and_successfully_without_its_binary_and_with_one_that_doe
 
         checkout.remove_binary();
         assert_quiet_success(&run_hook(command, scratch.path()));
+        assert_quiet_success(&run_hook(start_command(&settings), scratch.path()));
         assert_quiet_success(&run_hook(start_note_command(&settings), scratch.path()));
         checkout.add_binary_that_refuses(&called);
         assert_quiet_success(&run_hook(command, scratch.path()));
@@ -630,15 +645,20 @@ fn a_hook_ends_quietly_and_successfully_without_its_binary_and_with_one_that_doe
             "{location}"
         );
 
-        fs::remove_file(&called).expect("the record is removed");
-        let start_note = run_hook(start_note_command(&settings), scratch.path());
-        assert_eq!(start_note.status.code(), Some(0), "{start_note:?}");
-        assert_eq!(start_note.stdout, b"to stdout\n");
-        assert!(start_note.stderr.is_empty(), "{start_note:?}");
-        assert_eq!(
-            fs::read_to_string(&called).expect("the binary was called"),
-            format!("start-note\n{}\n", board.join("\n")),
-            "{location}"
-        );
+        for (command, arguments) in [
+            (start_command(&settings), "event api"),
+            (start_note_command(&settings), "start-note"),
+        ] {
+            fs::remove_file(&called).expect("the record is removed");
+            let output = run_hook(command, scratch.path());
+            assert_eq!(output.status.code(), Some(0), "{output:?}");
+            assert_eq!(output.stdout, b"to stdout\n");
+            assert!(output.stderr.is_empty(), "{output:?}");
+            assert_eq!(
+                fs::read_to_string(&called).expect("the binary was called"),
+                format!("{arguments}\n{}\n", board.join("\n")),
+                "{location}"
+            );
+        }
     }
 }

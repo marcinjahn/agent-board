@@ -46,7 +46,7 @@ The board:
       show the phases and tasks of the initiative in this directory on the
       session's tab
   deployment <verb> ...
-      the rows of a deploy hub: hub, add, state, run, note, list
+      the rows of a deploy hub: hub, add, state, run, note, list, find
   --session <SID>, with any of these six:
       another session than the one this runs in
   serve  event  start-note";
@@ -402,7 +402,7 @@ Run states: {run_states}
 succeeded and cancelled finish a row, and a cancelled one is not shown.
 add of a finished row starts it anew; of a requested one (asked for by the user,
 set by the server only) takes it over; of any other leaves it as it is.
-Silent on success but for add, list and find. A failure prints why, exits with 1.
+Only add, list and find print on success. A failure prints why and exits with 1.
 An agent that is handed a row writes only that row: its state, runs and note.
 
 Example:
@@ -424,8 +424,7 @@ the board server.
 Reading the usage must be switched on: set AGENT_BOARD_USAGE=1 for the board
 server.";
 
-pub const CALLERS_ABOUT: &str =
-    "Who called which route of the board server with which credential.";
+pub const CALLERS_ABOUT: &str = "Who called which route of the board server with which credential.";
 
 pub const CALLERS_AFTER_HELP: &str =
     "Prints what the running board server counted since it started, which it keeps
@@ -439,7 +438,7 @@ for its kinds of caller alone. Nothing is refused because of this record.
   program     the command line, the page in a browser, the userscript or other
 
 A session key on a tab that is not its session's own is marked \"another's tab\".
-These commands never start the board server.";
+This command never starts the board server.";
 
 pub const PUSH_ABOUT: &str = "The devices subscribed to the board's push notifications.";
 

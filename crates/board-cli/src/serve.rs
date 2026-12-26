@@ -102,7 +102,7 @@ async fn open_owners_channel(
     });
     let Some(directory) = directory else {
         tracing::warn!(
-            "no owner's channel: neither AGENT_BOARD_RUNTIME_DIR nor XDG_RUNTIME_DIR names a directory that exists, so `agent-board cleanup`, `pair` and `devices` cannot work while this server runs"
+            "no owner's channel: neither AGENT_BOARD_RUNTIME_DIR nor XDG_RUNTIME_DIR names a directory that exists, so `agent-board cleanup`, `pair`, `devices` and `callers` cannot work while this server runs"
         );
         return Ok(None);
     };

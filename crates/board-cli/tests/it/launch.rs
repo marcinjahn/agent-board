@@ -8,6 +8,7 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use board_core::config::SESSION_KEY_VARIABLE;
 use board_session_host::Size;
 use rustix::process::Signal;
 use tempfile::TempDir;
@@ -94,10 +95,13 @@ fn the_program_gets_a_controlling_terminal_the_terminal_size_and_the_launchers_e
         format!("{}\n", canonical.display())
     );
     let environ = fs::read(reports.path().join("environ")).expect("the environment");
-    let environment: BTreeSet<&[u8]> = environ
+    let session_key = format!("{SESSION_KEY_VARIABLE}=").into_bytes();
+    let (session_keys, environment): (BTreeSet<&[u8]>, BTreeSet<&[u8]>) = environ
         .split(|&byte| byte == 0)
         .filter(|entry| !entry.is_empty())
-        .collect();
+        .partition(|entry| entry.starts_with(&session_key));
+    // Only counted, because a failure must not print the key.
+    assert_eq!(session_keys.len(), 1);
     let given: Vec<Vec<u8>> = sandbox
         .env()
         .iter()

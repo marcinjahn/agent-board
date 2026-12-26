@@ -153,7 +153,7 @@ mod tests {
         assert_eq!(mode_of(&directory.owners_channel_path(PORT)), 0o600);
         assert_eq!(names_in(&directory), ["owner-7000.channel"]);
         drop(channel);
-        assert!(names_in(&directory).is_empty());
+        assert_eq!(names_in(&directory), Vec::<String>::new());
     }
 
     #[tokio::test]
@@ -222,6 +222,6 @@ mod tests {
         assert!(accepted.is_err());
         let mut answer = Vec::new();
         client.read_to_end(&mut answer).unwrap();
-        assert!(answer.is_empty());
+        assert_eq!(answer, Vec::<u8>::new());
     }
 }

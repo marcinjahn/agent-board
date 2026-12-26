@@ -9,7 +9,10 @@ const DEFAULT: &str = "device";
 pub(super) fn cleaned(text: &str) -> Option<String> {
     let mut name = String::new();
     for word in text.split_whitespace() {
-        let mut printable = word.chars().filter(|&letter| is_printable(letter)).peekable();
+        let mut printable = word
+            .chars()
+            .filter(|&letter| is_printable(letter))
+            .peekable();
         if printable.peek().is_some() && !name.is_empty() {
             name.push(' ');
         }

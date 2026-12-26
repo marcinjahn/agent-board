@@ -174,10 +174,10 @@ mod tests {
         for _ in 0..200 {
             let code = PairingCode::random().unwrap();
 
-            assert!(code.0.len() == 8);
+            assert_eq!(code.0.len(), 8);
             assert!(code.0.bytes().all(|letter| ALPHABET.contains(&letter)));
             assert!(!code.0.contains(['0', 'O', '1', 'I', 'L']));
-            assert!(code.expose().len() == 9);
+            assert_eq!(code.expose().len(), 9);
         }
     }
 
@@ -204,7 +204,11 @@ mod tests {
         let mut codes = PairingCodes::default();
         let code = codes.make(None, Maker::Owner, start).unwrap().expose();
 
-        assert!(codes.find(&code, start + LIFE - Duration::from_secs(1)).is_ok());
+        assert!(
+            codes
+                .find(&code, start + LIFE.saturating_sub(Duration::from_secs(1)))
+                .is_ok()
+        );
         assert!(is_invalid(&codes.find(&code, start + LIFE)));
     }
 

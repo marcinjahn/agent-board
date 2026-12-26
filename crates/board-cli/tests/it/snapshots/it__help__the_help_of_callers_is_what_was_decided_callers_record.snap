@@ -17,4 +17,4 @@ for its kinds of caller alone. Nothing is refused because of this record.
   program     the command line, the page in a browser, the userscript or other
 
 A session key on a tab that is not its session's own is marked "another's tab".
-These commands never start the board server.
+This command never starts the board server.

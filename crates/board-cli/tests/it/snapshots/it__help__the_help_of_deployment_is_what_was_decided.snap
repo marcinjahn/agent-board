@@ -28,7 +28,7 @@ Run states: queued, running, waiting_approval, succeeded, failed, cancelled
 succeeded and cancelled finish a row, and a cancelled one is not shown.
 add of a finished row starts it anew; of a requested one (asked for by the user,
 set by the server only) takes it over; of any other leaves it as it is.
-Silent on success but for add, list and find. A failure prints why, exits with 1.
+Only add, list and find print on success. A failure prints why and exits with 1.
 An agent that is handed a row writes only that row: its state, runs and note.
 
 Example:

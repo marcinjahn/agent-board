@@ -741,6 +741,11 @@ Usage of the Claude subscriptions:
   usage
       the last reading the board holds; see 'agent-board usage --help'
 
+Callers of the board server:
+  callers
+      who called which route with which credential since it started; see
+      'agent-board callers --help'
+
 The board:
   item <id> [json]        show                      done <id> [note]
   finished [<one line>]
@@ -749,7 +754,7 @@ The board:
       show the phases and tasks of the initiative in this directory on the
       session's tab
   deployment <verb> ...
-      the rows of a deploy hub: hub, add, state, run, note, list
+      the rows of a deploy hub: hub, add, state, run, note, list, find
   --session <SID>, with any of these six:
       another session than the one this runs in
   serve  event  start-note"

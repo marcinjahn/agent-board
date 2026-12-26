@@ -61,8 +61,8 @@ pub use crate::github::{
     read_pull_request,
 };
 pub use crate::name_check::{NameCheckSettings, NameCheckSources};
-pub use crate::pull_request_refresh::PullRequestRefreshSettings;
 use crate::paired_devices::Clock;
+pub use crate::pull_request_refresh::PullRequestRefreshSettings;
 use crate::push::engine::PushParts;
 pub use crate::push::subscriptions::MAX_SUBSCRIPTIONS as MAX_PUSH_SUBSCRIPTIONS;
 pub use crate::session_hosts::SessionHostTimings;

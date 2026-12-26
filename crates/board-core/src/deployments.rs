@@ -519,16 +519,16 @@ pub fn latest_row_of<'a>(
 ) -> Option<(&'a str, WaitedRow)> {
     boards
         .iter()
-        .flat_map(|(sid, board)| {
-            board
-                .items()
-                .map(move |(_, item)| (sid.as_str(), item))
-        })
+        .flat_map(|(sid, board)| board.items().map(move |(_, item)| (sid.as_str(), item)))
         .filter(|(_, item)| {
             is_row(item) && item.url().and_then(PullRequest::from_url).as_ref() == Some(pull)
         })
         .max_by(|(one_sid, one), (other_sid, other)| {
-            (one.seq(), one.updated_at(), one_sid).cmp(&(other.seq(), other.updated_at(), other_sid))
+            (one.seq(), one.updated_at(), one_sid).cmp(&(
+                other.seq(),
+                other.updated_at(),
+                other_sid,
+            ))
         })
         .map(|(sid, item)| (sid, waited_row(&item)))
 }

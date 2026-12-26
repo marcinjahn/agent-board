@@ -80,7 +80,11 @@ fn list(client: &Client) -> Result<(), Failure> {
 
 fn revoke(client: &Client, name: &str) -> Result<(), Failure> {
     let reply = client
-        .post_without_starting("devices/revoke", &json!({"name": name}).to_string(), TIMEOUT)
+        .post_without_starting(
+            "devices/revoke",
+            &json!({"name": name}).to_string(),
+            TIMEOUT,
+        )
         .map_err(|error| owners_failure(client, &error))?;
     let revoked: Revoked = read(&reply)?;
     println!("revoked: {}", printable(&revoked.name));

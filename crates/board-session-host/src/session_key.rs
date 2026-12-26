@@ -149,8 +149,8 @@ mod tests {
             .iter()
             .map(|held| (held.holder.name().clone(), held.digest))
             .collect();
-        assert!(held == keys);
-        assert!(answers.unanswered.is_empty());
+        assert_eq!(held, keys);
+        assert_eq!(answers.unanswered, Vec::<SessionName>::new());
         for host in hosts {
             host.join().unwrap();
         }
@@ -177,7 +177,7 @@ mod tests {
         let answers = ask_all(&fixture.dir).await.unwrap();
 
         assert!(answers.held.is_empty());
-        assert!(answers.unanswered.is_empty());
+        assert_eq!(answers.unanswered, Vec::<SessionName>::new());
         host.join().unwrap();
     }
 

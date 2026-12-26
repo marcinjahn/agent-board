@@ -111,7 +111,7 @@ mod tests {
         let in_time = tickets.make(TERMINAL.to_owned(), phone, start).unwrap();
         let late = tickets.make(TERMINAL.to_owned(), phone, start).unwrap();
 
-        let just_before = start + LIFE - Duration::from_secs(1);
+        let just_before = start + LIFE.saturating_sub(Duration::from_secs(1));
         assert_eq!(
             tickets.spend(in_time.expose(), TERMINAL, just_before),
             Some(phone)

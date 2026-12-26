@@ -34,6 +34,9 @@ pub fn run(name: Option<&str>) -> Result<ExitCode, Failure> {
         .map_err(|error| owners_failure(&client, &error))?;
     let made: PairingCode = read(&reply)?;
     println!("pairing code: {}", printable(&made.code));
-    println!("it pairs one device, within {}", span(made.expires_in_seconds));
+    println!(
+        "it pairs one device, within {}",
+        span(made.expires_in_seconds)
+    );
     Ok(ExitCode::SUCCESS)
 }

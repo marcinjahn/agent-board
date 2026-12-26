@@ -160,8 +160,10 @@ mod session_key_tests {
         let one = SessionKey::random().unwrap();
         let other = SessionKey::random().unwrap();
 
-        assert!(one.expose() != other.expose());
-        assert!(one.digest() != other.digest());
+        // Not `assert_ne!`, which would print the keys.
+        let same = one.expose() == other.expose();
+        assert!(!same);
+        assert_ne!(one.digest(), other.digest());
     }
 
     #[test]
@@ -170,7 +172,7 @@ mod session_key_tests {
 
         let shown = SessionKey::shown(key.expose()).unwrap();
 
-        assert!(shown.digest() == key.digest());
+        assert_eq!(shown.digest(), key.digest());
     }
 
     #[test]
@@ -185,7 +187,7 @@ mod session_key_tests {
         let key = SessionKey::shown("abs_example").unwrap();
 
         let expected: [u8; 32] = Sha256::digest(b"abs_example").into();
-        assert!(key.digest() == SecretDigest(expected));
+        assert_eq!(key.digest(), SecretDigest(expected));
     }
 
     #[test]
@@ -194,7 +196,10 @@ mod session_key_tests {
 
         let written = serde_json::to_string(&digest).unwrap();
 
-        assert!(serde_json::from_str::<SecretDigest>(&written).unwrap() == digest);
+        assert_eq!(
+            serde_json::from_str::<SecretDigest>(&written).unwrap(),
+            digest
+        );
         for other in [r#""""#, r#""AAAA""#, r#""not base64url!""#, "7"] {
             assert!(serde_json::from_str::<SecretDigest>(other).is_err());
         }
