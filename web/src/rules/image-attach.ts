@@ -30,7 +30,13 @@ type Deliver<I> = (ready: I[], refusals: string[]) => void;
 type Gesture<I> = { images: I[]; ready: I[]; refusals: string[]; deliver: Deliver<I> };
 
 type PendingState = "waiting" | "sending" | "failed";
-type PendingImage<I> = { id: number; image: I; state: PendingState; reason: string | null };
+type PendingImage<I> = {
+  id: number;
+  image: I;
+  state: PendingState;
+  reason: string | null;
+  mayBeInPrompt: boolean;
+};
 
 type Timer = number | ReturnType<typeof setTimeout>;
 type Timers = {
@@ -65,7 +71,7 @@ type Readiness = "disconnected" | "wait" | "noPaste" | "ready";
 type LinePage<I> = {
   readiness: () => Readiness;
   read: () => PromptReading;
-  upload: (image: I, done: Done<string>) => void;
+  upload: (image: I, done: Done<string>) => (() => void) | void;
   paste: (path: string) => void;
   sendMessage: (text: string) => void;
   pressEnter: () => void;
@@ -74,6 +80,7 @@ type LinePage<I> = {
   /* Only whether the answer is truthy counts. */
   taken: (image: I) => unknown;
   kept: (images: I[], reason: string) => void;
+  resume?: (images: I[], text: string) => boolean;
   status: (sentence: string | null, underWay?: boolean) => void;
   ended: (sent: boolean) => void;
   idle: () => void;
@@ -94,24 +101,41 @@ type PromptPhase = {
 type LabelPhase = {
   name: "label";
   due: number;
+  end: number;
   before: PromptReading;
+  readableMs: number;
+  readableAt: number | null;
   wrote: boolean;
   path?: undefined;
 };
 type SettlingPhase = {
   name: "settling";
   due: number;
-  shown: PromptReading;
+  end: number;
   repeated: boolean;
+  path?: undefined;
+};
+type UploadPhase = {
+  name: "upload";
+  due: number;
+  cancel: (() => void) | null;
   path?: undefined;
 };
 type LinePhase =
   | PromptPhase
+  | UploadPhase
   | LabelPhase
   | SettlingPhase
-  | { name: "held" | "ready"; due: number; path?: undefined }
-  | { name: "upload" | "writing"; due?: undefined; path?: undefined };
-type MissedImage<I> = { image: I; before: PromptReading; searching: boolean };
+  | { name: "ready"; due: number; path?: undefined }
+  | { name: "writing"; due?: undefined; path?: undefined };
+type MissedImage<I> = {
+  image: I;
+  before: PromptReading;
+  send: LineSend | null;
+  steps: LineStep<I>[];
+  wrote: boolean;
+  end: number;
+};
 
 /* A label as it ends the prompt text, which holds no blanks. */
 var LABEL_AT_END = /\[Image#\d+\]$/;
@@ -131,9 +155,19 @@ var PASTE_KEY_WAIT_MS = 250;
 var LATE_PASTE_MS = 1000;
 /* The keyCode of V, which is the same with Caps Lock and in a layout of another script. */
 var V_KEY = 86;
-/* How long a pasted path waits for its label, and how long the line waits for a terminal that can
-   be read. */
+/* For how long the screen can be read without a pasted path's label before the session counts as
+   not having taken the image. */
 var LABEL_WAIT_MS = 10000;
+/* The whole wait for a label from the paste, readable or not. With UPLOAD_LIMIT_MS it stays under
+   the 120 seconds for which the server keeps a hold on the prompt that is not renewed. */
+var LABEL_LIMIT_MS = 60000;
+/* Between two looks for a label while nothing else makes the line look. */
+var LABEL_LOOK_MS = 250;
+/* The most that counts as readable between two looks: a page asleep in the background does not
+   look, and what it missed is not yet on its screen when it wakes. */
+var LABEL_LOOK_COUNTS_MS = 1000;
+var UPLOAD_LIMIT_MS = 90000;
+/* How long the line waits for a terminal that can be read. */
 var READY_WAIT_MS = 10000;
 /* From a label to the page's next write. A message or Enter sooner after it may lose the image. */
 var AFTER_LABEL_MS = 500;
@@ -148,16 +182,21 @@ var SAY_LOOKING_MS = 1000;
    the first row, and counts as the key. */
 var REPORT =
   /^\x1b(?:\[(?:[IO]|(?!1;[2-8]R)[?>=]?[\d;]*\$?[cnyRt]|\?\d+u)|[P\]][^]*(?:\x07|\x1b\\))$/;
+/* The emulator's mouse reports in SGR form: scrolling and clicking are no input to the prompt. */
+var MOUSE_REPORTS = /^(?:\x1b\[<\d+;\d+;\d+[Mm])+$/;
 
 var SENTENCES = {
-  sending: "Sending image\u2026",
+  uploading: "Uploading image\u2026",
+  waiting: "Waiting for the session\u2026",
   looking: "Looking for the session's prompt\u2026",
   noPrompt:
     "The session shows no prompt that can take an image: a menu, a question or its transcript " +
     "is in front of it, or the prompt's last line is empty. Close what is open in the " +
     "terminal, then send again. Nothing was sent; your message and images are kept.",
   unsteady:
-    "The session's screen kept changing for 10 seconds, so the board could not find its " +
+    "The session's screen kept changing for " +
+    READY_WAIT_MS / 1000 +
+    " seconds, so the board could not find its " +
     "prompt. Send again when it is calm. Nothing was sent; your message and images are kept.",
   notConnected:
     "The terminal is not connected to the session. Send again when it shows the session. " +
@@ -172,6 +211,23 @@ var SENTENCES = {
     "transcript. The image is kept at the message box. If its path shows in the prompt as " +
     "text, delete it there. If the terminal shows [Image #N] for it after all, remove the " +
     "image here.",
+  uploadTooSlow:
+    "The image could not be uploaded within " +
+    UPLOAD_LIMIT_MS / 1000 +
+    " seconds. The connection may be too slow. Nothing was sent; your message and images are kept.",
+  couldNotCheckInSend:
+    "The board could not check whether the session took the image. Your message was not sent; it " +
+    "and your images are kept. Look at the terminal: if it shows [Image #N] for it, remove the " +
+    "image here before you send again.",
+  couldNotCheck:
+    "The board could not check whether the session took the image. It is kept at the message box. " +
+    "Look at the terminal: if it shows [Image #N] for it, remove the image here.",
+  mayBeInPrompt:
+    "This image may already be in the session's prompt: look at the terminal for [Image #N]. " +
+    "Nothing was sent. Send again to attach it once more, or send the text alone.",
+  mayBeInPromptNoText:
+    "This image may already be in the session's prompt: look at the terminal for [Image #N]. " +
+    "Nothing was sent. Send again to attach it once more, or remove it here.",
   promptChanged:
     "The image's label showed, then the prompt changed. Nothing more was sent; look at the " +
     "terminal.",
@@ -186,22 +242,32 @@ var SENTENCES = {
   tooLarge: "the image is larger than 5 MiB, even when made smaller",
 };
 
-/* The status of a Send while it puts its image `position` of `total` into the prompt. */
-function sendingSentence(position: number, total: number): string {
-  return "Sending image " + position + " of " + total + "\u2026";
+/* The status of a Send while it uploads its image `position` of `total`. */
+function uploadingSentence(position: number, total: number): string {
+  return "Uploading image " + position + " of " + total + "\u2026";
 }
 
-/* Why a Send stopped after `taken` of its images were in the prompt: `refusal` is the server's
-   sentence, or nothing when the session did not take the next image. */
-function stoppedSendSentence(taken: number, refusal?: string | null): string {
+/* Why a Send stopped after `taken` of its images were in the prompt. `reason` is couldNotCheck or
+   uploadTooSlow of SENTENCES, the server's refusal, or nothing when the session did not take the
+   next image. */
+function stoppedSendSentence(taken: number, reason?: string | null): string {
   var there = taken === 1 ? "1 image is" : taken + " images are";
+  var why =
+    reason ||
+    "The session did not take the next one: it may be showing a question, a menu or its " +
+      "transcript.";
+  if (reason === SENTENCES.couldNotCheck) {
+    why =
+      "The board could not check whether the session took the next one: look at the terminal for " +
+      "its [Image #N].";
+  } else if (reason === SENTENCES.uploadTooSlow) {
+    why = "The next one could not be uploaded within " + UPLOAD_LIMIT_MS / 1000 + " seconds.";
+  }
   return (
     "The message was not sent. " +
     there +
     " already in the session's prompt; the others are kept here. " +
-    (refusal ||
-      "The session did not take the next one: it may be showing a question, a menu or its " +
-        "transcript.")
+    why
   );
 }
 
@@ -316,8 +382,9 @@ class ImageIntake<I> {
 }
 
 /* The pending images of one session, in the order they were given to the page. Each is an entry
-   `{id, image, state, reason}`: `image` is the page's own value, `state` "waiting", "sending" or
-   "failed", and `reason` says why it failed. */
+   `{id, image, state, reason, mayBeInPrompt}`: `image` is the page's own value, `state` "waiting",
+   "sending" or "failed", `reason` says why it failed, and `mayBeInPrompt` marks an image of which
+   the board could not check whether the session took it, until warnBeforeSend() or a new try. */
 class PendingImages<I> {
   entries: PendingImage<I>[];
   lastId: number;
@@ -331,7 +398,13 @@ class PendingImages<I> {
      order for an image that goes straight into the prompt and may still have to be kept. */
   enter(image: I): PendingImage<I> {
     this.lastId += 1;
-    return { id: this.lastId, image: image, state: "waiting", reason: null };
+    return {
+      id: this.lastId,
+      image: image,
+      state: "waiting",
+      reason: null,
+      mayBeInPrompt: false,
+    };
   }
 
   /* Adds what fits and returns the images that did not. */
@@ -349,12 +422,19 @@ class PendingImages<I> {
     kept.forEach(function (this: PendingImages<I>, entry, position) {
       var held = this.find(entry.id);
       if (!held) {
-        held = { id: entry.id, image: entry.image, state: "waiting", reason: null };
+        held = {
+          id: entry.id,
+          image: entry.image,
+          state: "waiting",
+          reason: null,
+          mayBeInPrompt: false,
+        };
         this.entries.push(held);
       }
       var failed = position === 0 && !!reason;
       held.state = failed ? "failed" : "waiting";
       held.reason = failed ? reason! : null;
+      if (failed && reason === SENTENCES.couldNotCheck) held.mayBeInPrompt = true;
     }, this);
     this.entries.sort(function (a, b) {
       return a.id - b.id;
@@ -371,6 +451,19 @@ class PendingImages<I> {
     if (!entry) return;
     entry.state = "sending";
     entry.reason = null;
+    entry.mayBeInPrompt = false;
+  }
+
+  /* Whether the user has to be warned that a Send could attach an image twice. It answers so once
+     for each image, so the next press of Send goes through. */
+  warnBeforeSend(): boolean {
+    var marked = this.entries.filter(function (entry) {
+      return entry.mayBeInPrompt;
+    });
+    marked.forEach(function (entry) {
+      entry.mayBeInPrompt = false;
+    });
+    return marked.length > 0;
   }
 
   /* The entry removed, or null when `id` is not pending. */
@@ -388,7 +481,7 @@ class PendingImages<I> {
 
   list(): PendingImage<I>[] {
     return this.entries.map(function (entry) {
-      return { id: entry.id, image: entry.image, state: entry.state, reason: entry.reason };
+      return { ...entry };
     });
   }
 
@@ -646,10 +739,10 @@ function sameReading(a: PromptReading, b: PromptReading): boolean {
   );
 }
 
-/* Whether `data`, which the emulator hands over for the session, is its own report and not the
-   user's input. A report changes nothing in the prompt. */
+/* Whether `data`, which the emulator hands over for the session, is its own report or mouse reports
+   and not typed or pasted input. A report changes nothing in the prompt. */
 function isReport(data: string): boolean {
-  return REPORT.test(data);
+  return REPORT.test(data) || MOUSE_REPORTS.test(data);
 }
 
 /* The line in which everything the page itself writes into one terminal's prompt goes: images, each
@@ -662,13 +755,18 @@ function isReport(data: string): boolean {
      not parsed or a size is under way, "noPaste" when bracketed paste is off, or "ready";
    - `read()`: the reading of readPrompt(); called only for "ready" and "noPaste", because the
      screen cannot be read otherwise;
-   - `upload(image, done)`, which calls `done(refusal, path)` with one of the two;
+   - `upload(image, done)`, which calls `done(refusal, path)` with one of the two and returns a
+     function that cancels the upload, or nothing;
    - `paste(path)`, `sendMessage(text)` and `pressEnter()`;
    - `hold()`: nothing else is to be written into the prompt from now on; called again for each
-     further step and after an interruption, which renews it. `release()`: the line that held
+     further step and at each interruption, which renews it. `release()`: the line that held
      has ended, once for all its calls of `hold()`;
    - `taken(image)`: its label has shown; answers whether the image was at the message box;
    - `kept(images, reason)`: these are pending images now, the first failed with the reason;
+   - `resume(images, text)`, which may be left out: the label of the first of `images` has shown
+     after its Send had stopped, and these are the images that Send still had to put into the
+     prompt. Answers whether the page still holds just them and `text`, and so lets the line finish
+     that Send, which then is under way again until `ended`;
    - `status(sentence, underWay)`, or null when there is nothing more to say; `underWay` when the
      sentence is about work that goes on;
    - `ended(sent)`: the Send is over;
@@ -680,10 +778,10 @@ class ImageLine<I extends { id: number }> {
   phase: LinePhase | null;
   timer: Timer | null;
   progress: string | null;
-  pasted: boolean;
+  shown: PromptReading | null;
+  interruptedSinceShown: boolean;
   holding: boolean;
   missed: MissedImage<I> | null;
-  heldUntil: number;
 
   constructor(page: LinePage<I>, clock: Clock) {
     this.page = page;
@@ -697,17 +795,17 @@ class ImageLine<I extends { id: number }> {
     this.timer = null;
     /* The sentence about work under way that the page shows, or null. */
     this.progress = null;
-    /* Whether the line has pasted an image since it was last idle. */
-    this.pasted = false;
+    /* The reading in which the last label had shown, while the line's images are in the prompt, or
+       null. After an interruption nothing more is written unless the prompt still holds it. */
+    this.shown = null;
+    this.interruptedSinceShown = false;
     /* Whether the line holds the prompt, from before it reads it for a path to paste until it
        ends. */
     this.holding = false;
-    /* The last image whose wait ended without a label, until the page's next write:
-       `{image, before, searching}`. */
+    /* The last image whose wait ended without a label, until the line's next write: `steps` are
+       those of its `send` that were not done, `wrote` says whether something else was written to the
+       terminal since, and then it is looked for only until `end`. */
     this.missed = null;
-    /* Until when the line writes nothing because an interruption cut short the wait for a label or
-       the pause after it. */
-    this.heldUntil = 0;
   }
 
   pasteImages(images: I[]): void {
@@ -734,64 +832,54 @@ class ImageLine<I extends { id: number }> {
     this.look();
   }
 
-  /* The terminal disconnected, is sent its screen anew or changed its size. What that does to a
-     prompt the line has pasted into is not known, so the line goes on only if it has not yet. */
+  /* The terminal disconnected, is sent its screen anew or changed its size. The line goes on, but
+     what it read before counts for nothing, and with an image in the prompt it writes only once it
+     has seen that the prompt still holds it. */
   interrupted(): void {
     var phase = this.phase;
     if (!phase) return;
-    if (phase.name === "label") {
-      this.endWait(phase);
-    } else if (phase.name === "settling") {
-      this.heldUntil = phase.due;
-      if (this.steps.length) this.stop(SENTENCES.promptChanged);
-      else this.finish();
-    } else if (phase.name === "upload" || phase.name === "prompt") {
-      if (this.pasted) {
-        this.stop(SENTENCES.noLabel);
-      } else if (phase.name === "prompt") {
-        phase.previous = null;
-        phase.agreed = false;
-        /* The server forgets the hold of a terminal that disconnects. */
-        if (this.holding) this.page.hold();
-      }
+    /* The server forgets the hold of a terminal that disconnects. */
+    if (this.holding) this.page.hold();
+    if (this.shown) this.interruptedSinceShown = true;
+    if (phase.name === "prompt") {
+      phase.previous = null;
+      phase.agreed = false;
+    } else if (phase.name === "label") {
+      phase.readableAt = null;
     }
   }
 
   /* The page wrote something to the terminal that is not the line's own, typing included, but not
-     what isReport() tells. */
+     what isReport() tells. A label that shows is still taken; without one the line cannot tell
+     whether the image was refused. */
   wrote(): void {
     if (this.phase && this.phase.name === "label") this.phase.wrote = true;
-    if (this.missed) this.missed.searching = false;
+    if (this.missed) this.missed.wrote = true;
   }
 
   /* The terminal closes. Ends everything without a word to the page and answers `{images, reason}`
      for PendingImages.keep(): the images whose labels have not shown, and why the first of them has
-     failed, or null. It has when its path is pasted and its label still awaited, so that sending it
-     again could put it into the prompt twice. */
+     failed, or null. It has when its path is pasted and its label still awaited: whether the
+     session took it can no longer be checked. */
   drop(): { images: I[]; reason: string | null } {
     var awaitsLabel = !!this.phase && this.phase.name === "label";
     this.missed = null;
-    this.heldUntil = 0;
     this.progress = null;
-    return { images: imagesOf(this.halt()), reason: awaitsLabel ? SENTENCES.noLabel : null };
+    return {
+      images: imagesOf(this.halt()),
+      reason: awaitsLabel ? SENTENCES.couldNotCheck : null,
+    };
   }
 
-  /* Whether something the page writes now could come too soon for an image. That is so for a while
-     after the line has ended, too, when it was interrupted. */
+  /* Whether something the page writes now could come too soon for an image. */
   isBusy(): boolean {
-    return this.phase !== null || this.isHeld();
+    return this.phase !== null;
   }
 
   isSending(): boolean {
     return this.steps.some(function (step) {
       return !step.image;
     });
-  }
-
-  /* Whether the label of an image may still be on its way, and would be taken for the next image's,
-     or has only just shown. */
-  isHeld(): boolean {
-    return this.clock.now() < this.heldUntil;
   }
 
   append(steps: LineStep<I>[]): void {
@@ -808,22 +896,22 @@ class ImageLine<I extends { id: number }> {
       this.finish();
       return;
     }
-    if (this.isHeld()) {
-      this.enter({ name: "held", due: this.heldUntil });
-      this.showProgress(step);
-    } else if (step.image) {
+    if (step.image) {
       this.findPrompt(null);
-      this.showProgress(step);
+      this.sayUnderWay(stepSentence(step, null));
       this.look();
     } else if (clear) {
       this.write(step.send!);
     } else {
-      this.enter({ name: "ready", due: this.clock.now() + READY_WAIT_MS });
+      var phase: LinePhase = { name: "ready", due: this.clock.now() + READY_WAIT_MS };
+      this.enter(phase);
       this.look();
+      if (this.phase === phase) this.sayUnderWay(SENTENCES.waiting);
     }
   }
 
   enter(phase: LinePhase): void {
+    this.cancelUpload();
     if (phase.path) this.holding = true;
     if (this.holding) this.page.hold();
     this.phase = phase;
@@ -847,13 +935,6 @@ class ImageLine<I extends { id: number }> {
     );
   }
 
-  showProgress(step: LineStep<I>): void {
-    var send = step.send;
-    this.sayUnderWay(
-      step.image && send ? sendingSentence(send.taken + 1, send.total) : SENTENCES.sending,
-    );
-  }
-
   sayUnderWay(sentence: string): void {
     if (sentence === this.progress) return;
     this.progress = sentence;
@@ -864,19 +945,19 @@ class ImageLine<I extends { id: number }> {
      the background fires late, with the label there. */
   look(): void {
     /* The page asks at every output, and finding its readiness can mean measuring its layout. */
-    if (!this.phase && !(this.missed && this.missed.searching)) return;
+    if (!this.phase && !this.missed) return;
     var readiness = this.page.readiness();
     var readable = readiness === "ready" || readiness === "noPaste";
     if (readable && this.findMissedLabel()) return;
     var phase = this.phase;
     if (!phase) return;
-    if (phase.name === "held") {
-      if (!this.isHeld()) this.next(false);
-    } else if (phase.name === "ready") {
+    if (phase.name === "ready") {
       if (readable) this.write(this.steps[0].send!);
       else if (this.clock.now() >= phase.due) this.stop(noSteadyScreen(readiness));
     } else if (phase.name === "prompt") {
       this.lookForPrompt(phase, readiness);
+    } else if (phase.name === "upload") {
+      if (this.clock.now() >= phase.due) this.stop(SENTENCES.uploadTooSlow);
     } else if (phase.name === "label") {
       this.lookForLabel(phase, readable);
     } else if (phase.name === "settling") {
@@ -913,15 +994,17 @@ class ImageLine<I extends { id: number }> {
       phase.agreed = !!phase.previous && sameReading(phase.previous, reading);
       phase.previous = reading;
       phase.readAt = now;
-      if (phase.agreed && !reading.blank) {
-        this.showProgress(this.steps[0]);
+      if (phase.agreed && !reading.blank && this.stillHolds(reading)) {
+        this.sayUnderWay(stepSentence(this.steps[0], phase.path));
         if (phase.path) this.paste(phase.path, reading);
         else this.upload();
         return;
       }
     }
     if (now >= phase.due) {
-      this.stop(readable && phase.agreed ? SENTENCES.noPrompt : noSteadyScreen(readiness));
+      if (!readable || !phase.agreed) this.stop(noSteadyScreen(readiness));
+      else if (this.stillHolds(phase.previous!)) this.stop(SENTENCES.noPrompt);
+      else this.stop(SENTENCES.promptChanged);
       return;
     }
     var wakeAt = phase.due;
@@ -931,67 +1014,128 @@ class ImageLine<I extends { id: number }> {
     this.wakeAt(wakeAt);
   }
 
+  /* Whether nothing speaks against the line's images still being in the prompt of `reading`. Only
+     an interruption makes the line ask. */
+  stillHolds(reading: PromptReading): boolean {
+    return !this.interruptedSinceShown || labelHolds(this.shown!, reading);
+  }
+
   upload(): void {
     var self = this;
-    var phase: LinePhase = { name: "upload" };
+    var phase: UploadPhase = {
+      name: "upload",
+      due: this.clock.now() + UPLOAD_LIMIT_MS,
+      cancel: null,
+    };
     this.enter(phase);
-    this.page.upload(this.steps[0].image!, function (refusal, path) {
+    var cancel = this.page.upload(this.steps[0].image!, function (refusal, path) {
       if (self.phase !== phase) return;
+      phase.cancel = null;
       if (refusal) {
         self.stop(refusal);
         return;
       }
       self.findPrompt(path!);
+      self.sayUnderWay(stepSentence(self.steps[0], path!));
       self.look();
     });
+    if (this.phase === phase) phase.cancel = cancel || null;
+  }
+
+  /* Leaves the phase of an upload that has not been answered, and cancels it. The phase goes first,
+     because a cancelled upload may still answer. */
+  cancelUpload(): void {
+    var phase = this.phase;
+    if (!phase || phase.name !== "upload" || !phase.cancel) return;
+    this.phase = null;
+    phase.cancel();
   }
 
   paste(path: string, before: PromptReading): void {
+    var now = this.clock.now();
     this.missed = null;
-    this.pasted = true;
     this.enter({
       name: "label",
-      due: this.clock.now() + LABEL_WAIT_MS,
+      due: now + LABEL_LOOK_MS,
+      end: now + LABEL_LIMIT_MS,
       before: before,
+      /* For how long the screen could be read since the paste, and when it last could, or null when
+         the next look has none to count from. */
+      readableMs: 0,
+      readableAt: now,
       wrote: false,
     });
     this.page.paste(path);
   }
 
   lookForLabel(phase: LabelPhase, readable: boolean): void {
+    var now = this.clock.now();
     if (readable) {
       var reading = this.page.read();
       if (labelShown(phase.before, reading)) {
         this.labelled(this.steps[0].image!, reading);
         return;
       }
+      if (phase.readableAt !== null) {
+        phase.readableMs += Math.min(now - phase.readableAt, LABEL_LOOK_COUNTS_MS);
+      }
     }
-    if (this.clock.now() >= phase.due) this.endWait(phase);
+    phase.readableAt = readable ? now : null;
+    if (phase.readableMs >= LABEL_WAIT_MS) {
+      this.endWait(phase, phase.wrote ? SENTENCES.couldNotCheck : SENTENCES.noLabel);
+    } else if (now >= phase.end) {
+      this.endWait(phase, SENTENCES.couldNotCheck);
+    } else {
+      phase.due = Math.min(
+        now + LABEL_LOOK_MS,
+        now + LABEL_WAIT_MS - phase.readableMs,
+        phase.end,
+      );
+      this.wakeAt(phase.due);
+    }
   }
 
-  endWait(phase: LabelPhase): void {
+  endWait(phase: LabelPhase, reason: string): void {
+    var step = this.steps[0];
     this.missed = {
-      image: this.steps[0].image!,
+      image: step.image!,
       before: phase.before,
-      searching: !phase.wrote,
+      send: step.send,
+      steps: this.steps.filter(function (other) {
+        return other.send === step.send;
+      }),
+      wrote: false,
+      end: this.clock.now() + LABEL_LIMIT_MS,
     };
-    this.heldUntil = phase.due;
-    this.stop(SENTENCES.noLabel);
+    this.stop(reason);
   }
 
-  /* Whether the label of an image whose wait had ended shows after all. */
+  /* Whether the label of an image whose wait had ended shows after all. Its Send then goes on,
+     unless something was written since or the page has something else to send by now. */
   findMissedLabel(): boolean {
     var missed = this.missed;
-    if (!missed || !missed.searching) return false;
+    if (!missed) return false;
+    if (missed.wrote && this.clock.now() >= missed.end) {
+      this.missed = null;
+      return false;
+    }
     var reading = this.page.read();
     if (!labelShown(missed.before, reading)) return false;
     this.missed = null;
-    this.heldUntil = 0;
-    if (this.labelled(missed.image, reading)) {
+    if (this.resumes(missed)) {
+      this.steps = missed.steps;
+      this.sayUnderWay(SENTENCES.waiting);
+      this.labelled(missed.image, reading);
+    } else if (this.labelled(missed.image, reading)) {
       this.progress = null;
       this.page.status(SENTENCES.lateLabel);
     }
     return true;
+  }
+
+  resumes(missed: MissedImage<I>): boolean {
+    if (this.phase || missed.wrote || !missed.send || !this.page.resume) return false;
+    return this.page.resume(imagesOf(missed.steps), missed.send.text);
   }
 
   /* The image is in the prompt, so nothing has to send it any more. A step under way for another
@@ -1004,31 +1148,31 @@ class ImageLine<I extends { id: number }> {
     });
     /* A label that shows late finds the line released, and what it writes next goes with it. */
     if (this.steps.length) this.holding = true;
-    this.enter({
-      name: "settling",
-      due: this.clock.now() + AFTER_LABEL_MS,
-      shown: reading,
-      repeated: false,
-    });
+    this.shown = reading;
+    this.interruptedSinceShown = false;
+    var due = this.clock.now() + AFTER_LABEL_MS;
+    this.enter({ name: "settling", due: due, end: due + READY_WAIT_MS, repeated: false });
     return this.page.taken(image);
   }
 
-  /* The second look, which matters only to what the line itself writes next. */
+  /* The second look, which matters only to what the line itself writes next. A redraw can make it
+     fail once; after an interruption the prompt may take longer to come back. */
   lookAgain(phase: SettlingPhase, readable: boolean): void {
     var now = this.clock.now();
     if (now < phase.due) return;
     if (!this.steps.length) {
       this.finish();
-    } else if (!readable) {
-      if (now >= phase.due + READY_WAIT_MS) this.stop(SENTENCES.promptChanged);
-      else this.wakeAt(phase.due + READY_WAIT_MS);
-    } else if (labelHolds(phase.shown, this.page.read())) {
+    } else if (readable && labelHolds(this.shown!, this.page.read())) {
       this.next(true);
-    } else if (phase.repeated) {
+    } else if (now >= phase.end) {
+      this.stop(SENTENCES.promptChanged);
+    } else if (!readable) {
+      this.wakeAt(phase.end);
+    } else if (phase.repeated && !this.interruptedSinceShown) {
       this.stop(SENTENCES.promptChanged);
     } else {
       phase.repeated = true;
-      phase.due = now + READING_GAP_MS;
+      phase.due = Math.min(now + READING_GAP_MS, phase.end);
       this.wakeAt(phase.due);
     }
   }
@@ -1042,6 +1186,7 @@ class ImageLine<I extends { id: number }> {
     }
     this.steps.shift();
     this.missed = null;
+    this.forgetShown();
     var phase: LinePhase = { name: "writing" };
     this.enter(phase);
     if (send.text) this.page.sendMessage(send.text);
@@ -1053,15 +1198,21 @@ class ImageLine<I extends { id: number }> {
   /* Ends the line's work and returns the steps that were not done. */
   halt(): LineStep<I>[] {
     var steps = this.steps;
+    this.cancelUpload();
     this.steps = [];
     this.phase = null;
-    this.pasted = false;
+    this.forgetShown();
     this.wakeAt();
     if (this.holding) {
       this.holding = false;
       this.page.release();
     }
     return steps;
+  }
+
+  forgetShown(): void {
+    this.shown = null;
+    this.interruptedSinceShown = false;
   }
 
   finish(): void {
@@ -1098,6 +1249,13 @@ function imagesOf<I>(steps: LineStep<I>[]): I[] {
     });
 }
 
+/* What the line says while it works on the image of `step`: uploaded already when it has a `path`. */
+function stepSentence<I>(step: LineStep<I>, path: string | null): string {
+  if (path) return SENTENCES.waiting;
+  var send = step.send;
+  return send ? uploadingSentence(send.taken + 1, send.total) : SENTENCES.uploading;
+}
+
 /* Why the line stops at its limit when it found no steady screen. */
 function noSteadyScreen(readiness: Readiness): string {
   return readiness === "disconnected" ? SENTENCES.notConnected : SENTENCES.unsteady;
@@ -1113,7 +1271,8 @@ function stoppedSentence(send: LineSend, reason: string): string {
     SENTENCES.notConnected,
   ].includes(reason);
   if (send.taken) return stoppedSendSentence(send.taken, notTaken ? null : reason);
-  return reason === SENTENCES.noLabel ? SENTENCES.noLabelInSend : reason;
+  if (reason === SENTENCES.noLabel) return SENTENCES.noLabelInSend;
+  return reason === SENTENCES.couldNotCheck ? SENTENCES.couldNotCheckInSend : reason;
 }
 
 export {
@@ -1122,7 +1281,7 @@ export {
   labelHolds,
   isReport,
   SENTENCES,
-  sendingSentence,
+  uploadingSentence,
   stoppedSendSentence,
   handedOver,
   destination,

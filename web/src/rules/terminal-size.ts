@@ -159,6 +159,8 @@ class Follower {
   catchingUp: boolean;
   isResponder: boolean;
   asked: Size | null;
+  underWay: Size | null;
+  corrected: boolean;
   firstRequestPending: boolean;
   adjusting: boolean;
   requestHeldBack: boolean;
@@ -193,6 +195,13 @@ class Follower {
     this.isResponder = false;
     /* The size this page has asked for and not been answered about yet, or null. */
     this.asked = null;
+    /* The size last asked for until the terminal has it. The answer that makes the page the
+       responder comes before that size and ends `asked`. */
+    this.underWay = null;
+    /* Whether the page has asked anew because the room had changed before its request was answered.
+       It does so once until the room changes again or the page is used, so a room that depends on
+       the terminal's size cannot keep it asking. */
+    this.corrected = false;
     /* Set while a pending settle is to ask even when the page is not the responder: from the end of
        a catch-up, for the first request, and from the cut of an adjustment that held a request
        back. */
@@ -240,6 +249,7 @@ class Follower {
     this.catchingUp = false;
     this.isResponder = false;
     this.asked = null;
+    this.underWay = null;
     this.requestHeldBack = false;
   }
 
@@ -250,6 +260,7 @@ class Follower {
     this.catchingUp = false;
     this.isResponder = false;
     this.asked = null;
+    this.underWay = null;
     this.requestHeldBack = false;
     this.firstRequestPending = false;
     this.cancelSettle();
@@ -262,11 +273,13 @@ class Follower {
 
   /* A responder frame outside a catch-up comes from someone else changing the size or the size
      owner, or answers this page's own request; either way the page does not ask in answer, so two
-     active pages cannot keep taking the size from each other. */
+     active pages cannot keep taking the size from each other. No size follows when the session had
+     the one asked for already, so that one is not waited for. */
   responderApplied(isResponder: boolean) {
     if (this.closed) return;
     this.isResponder = isResponder;
     this.asked = null;
+    if (!isResponder || sameSize(this.underWay, this.page!.current())) this.underWay = null;
     if (!this.catchingUp) return;
     this.catchingUp = false;
     this.caughtUp = true;
@@ -275,10 +288,20 @@ class Follower {
   }
 
   /* The terminal has taken a size the session sent. A page that was the responder already when it
-     asked gets no other answer. */
+     asked gets no other answer. When the size is the one this page asked for and its room has
+     changed meanwhile, the page asks for what the room holds now: while the terminal still had that
+     size there was nothing to ask for. */
   sizeApplied() {
-    if (this.closed || !this.isResponder || !this.asked) return;
-    if (sameSize(this.asked, this.page!.current())) this.asked = null;
+    if (this.closed || !this.isResponder) return;
+    var size = this.page!.current();
+    if (sameSize(this.asked, size)) this.asked = null;
+    if (!sameSize(this.underWay, size)) return;
+    this.underWay = null;
+    if (this.corrected || this.catchingUp || this.settleTimer !== null || !this.active()) return;
+    var held = this.page!.measure();
+    if (!held || sameSize(held, size)) return;
+    this.corrected = true;
+    this.take();
   }
 
   visible(isVisible: boolean) {
@@ -338,6 +361,7 @@ class Follower {
 
   roomChanged() {
     if (this.closed) return;
+    this.corrected = false;
     this.startSettle();
   }
 
@@ -348,6 +372,7 @@ class Follower {
     this.cancelBlur();
     this.cancelHold();
     this.hasFocus = true;
+    this.corrected = false;
     if (this.active()) this.take();
     this.mayHaveSettled();
   }
@@ -437,10 +462,13 @@ class Follower {
       cols: size.cols,
       rows: size.rows,
     });
-    if (sent) this.asked = { cols: size.cols, rows: size.rows };
+    if (!sent) return;
+    this.asked = { cols: size.cols, rows: size.rows };
+    this.underWay = this.asked;
   }
 
   giveUp() {
+    this.underWay = null;
     if (!this.isResponder && !this.asked) return;
     if (this.isConnected) this.page!.send({ type: "release" });
     this.isResponder = false;

@@ -1332,3 +1332,151 @@ test("a page that is not the responder and has asked for nothing is settled at a
   t.state.measure = OTHER_SIZE;
   assert.strictEqual(t.follower.isSettled(), true);
 });
+
+const THIRD_SIZE = { cols: 90, rows: 25 };
+
+/* The terminal takes a size the session sent. */
+function applySize(t: ReturnType<typeof setup>, size: Size) {
+  t.state.current = size;
+  t.follower.sizeApplied();
+}
+
+function changeRoom(t: ReturnType<typeof setup>, size: Size) {
+  t.state.measure = size;
+  t.follower.roomChanged();
+  t.clock.advance(SETTLE_MS);
+}
+
+test("a responder whose room is back before its request is answered ends at the room's size", function () {
+  const t = settled();
+  changeRoom(t, OTHER_SIZE);
+  changeRoom(t, SIZE);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+  applySize(t, OTHER_SIZE);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE), fitFrame(SIZE)]);
+  assert.strictEqual(t.follower.isSettled(), false);
+  applySize(t, SIZE);
+  assert.strictEqual(t.follower.isSettled(), true);
+  assert.strictEqual(t.sent.length, 2);
+});
+
+test("a page that becomes the responder after its room is back ends at the room's size", function () {
+  const t = setup({ current: SIZE, measure: OTHER_SIZE });
+  catchUp(t, false);
+  changeRoom(t, SIZE);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+  t.follower.responderApplied(true);
+  assert.strictEqual(t.sent.length, 1);
+  applySize(t, OTHER_SIZE);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE), fitFrame(SIZE)]);
+  applySize(t, SIZE);
+  assert.strictEqual(t.follower.isSettled(), true);
+});
+
+test("an answer that comes while the room still settles leaves the request to the settle", function () {
+  const t = settled();
+  changeRoom(t, OTHER_SIZE);
+  t.state.measure = SIZE;
+  t.follower.roomChanged();
+  applySize(t, OTHER_SIZE);
+  assert.strictEqual(t.sent.length, 1);
+  t.clock.advance(SETTLE_MS);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE), fitFrame(SIZE)]);
+});
+
+test("a room that depends on the terminal's size is asked for once more at most", function () {
+  const t = settled();
+  changeRoom(t, OTHER_SIZE);
+  t.state.measure = THIRD_SIZE;
+  applySize(t, OTHER_SIZE);
+  t.state.measure = OTHER_SIZE;
+  applySize(t, THIRD_SIZE);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE), fitFrame(THIRD_SIZE)]);
+
+  t.follower.used();
+  t.state.measure = THIRD_SIZE;
+  applySize(t, OTHER_SIZE);
+  t.state.measure = OTHER_SIZE;
+  applySize(t, THIRD_SIZE);
+  assert.strictEqual(t.sent.length, 4);
+});
+
+test("two active pages do not keep taking the size from each other", function () {
+  const pages = [setup({ current: SIZE }), setup({ current: SIZE, measure: THIRD_SIZE })];
+  const frames: { from: number; size: Size }[] = [];
+  let owner = 0;
+  let size: Size = SIZE;
+  pages.forEach(function (t, from) {
+    t.follower.page!.send = function (frame) {
+      if (frame.type === "fit") frames.push({ from: from, size: frame });
+      return true;
+    };
+    catchUp(t, from === owner);
+  });
+  /* The session's answer to each request in turn: who is the responder now, then the size. */
+  function answerAll() {
+    let answered = 0;
+    for (; frames.length && answered < 20; answered++) {
+      const asked = frames.shift()!;
+      if (asked.from !== owner) {
+        pages[owner].follower.responderApplied(false);
+        pages[asked.from].follower.responderApplied(true);
+        owner = asked.from;
+      }
+      const next = { cols: asked.size.cols, rows: asked.size.rows };
+      if (next.cols === size.cols && next.rows === size.rows) continue;
+      size = next;
+      pages.forEach((t) => applySize(t, size));
+    }
+    return answered;
+  }
+
+  answerAll();
+  assert.deepStrictEqual(size, THIRD_SIZE);
+
+  pages[0].state.measure = OTHER_SIZE;
+  pages[0].follower.used();
+  changeRoom(pages[0], SIZE);
+  changeRoom(pages[1], { cols: 80, rows: 20 });
+  assert.strictEqual(frames.length, 2);
+  assert.strictEqual(answerAll(), 3);
+  assert.deepStrictEqual(size, SIZE);
+  assert.deepStrictEqual(
+    pages.map((t) => t.follower.isSettled()),
+    [true, true],
+  );
+});
+
+for (const [name, end] of [
+  [
+    "the page became the responder at that size",
+    function (t) {
+      t.state.current = OTHER_SIZE;
+      t.follower.responderApplied(true);
+    },
+  ],
+  ["another page took the size", (t) => t.follower.responderApplied(false)],
+  ["the terminal disconnected", (t) => t.follower.disconnected()],
+  [
+    "the page gave the size up",
+    function (t) {
+      t.follower.focused(false);
+      t.clock.advance(BLUR_MS);
+      t.follower.used();
+    },
+  ],
+] satisfies [string, (t: ReturnType<typeof setup>) => void][]) {
+  test("a size asked for earlier is not answered by a later one after " + name, function () {
+    const t = setup({ current: SIZE, measure: OTHER_SIZE });
+    catchUp(t, false);
+    assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+    t.state.measure = THIRD_SIZE;
+    end(t);
+    if (!t.follower.isConnected) catchUp(t, true);
+    t.follower.responderApplied(true);
+    applySize(t, THIRD_SIZE);
+    t.sent.length = 0;
+    applySize(t, OTHER_SIZE);
+    assert.deepStrictEqual(t.sent, []);
+  });
+}
