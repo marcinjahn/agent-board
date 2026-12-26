@@ -1,0 +1,442 @@
+// Starts board servers with made-up sessions for whatever looks at the page, with no Node package.
+// Everything a run writes is in one temporary directory, and `end()` stops what it started and
+// removes that directory.
+
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+
+const LIVE_PORT = 7433;
+export const DEPLOY_OWNER = "example-org";
+/* What the server would otherwise ask this computer about. */
+const FAILING_PROGRAMS = [
+  "alacritty",
+  "claude",
+  "claude-cage",
+  "gh",
+  "podman",
+  "systemctl",
+  "systemd-run",
+  "umbriel",
+];
+
+/**
+ * A made-up session: `items` by id and what its hooks last said (`turn`). `ended` leaves its
+ * lifeline free.
+ *
+ * @typedef {object} Session
+ * @property {string} title
+ * @property {Record<string, object>} [items]
+ * @property {{state: "stopped" | "working", minutes: number, excerpt?: string, description?: string}} [turn]
+ * @property {object[]} [deployments]
+ * @property {{name: string, phases: object[]}} [initiative]
+ * @property {boolean} [ended]
+ */
+
+/* ---------- a run ---------- */
+
+export class ThrowawayRun {
+  #stops = [];
+  #ending = null;
+
+  /** @param {string} name the start of the temporary directory's name */
+  constructor(name) {
+    this.directory = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
+  }
+
+  /**
+   * What has to be stopped at the end, the latest first.
+   *
+   * @param {() => Promise<unknown>} stop
+   */
+  onEnd(stop) {
+    this.#stops.push(stop);
+  }
+
+  /** @returns {Promise<void>} */
+  end() {
+    this.#ending ??= (async () => {
+      for (const stop of this.#stops.reverse())
+        await stop().catch((error) => console.error(error.message));
+      fs.rmSync(this.directory, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+      });
+    })();
+    return this.#ending;
+  }
+}
+
+/* ---------- processes and files ---------- */
+
+function exited(child) {
+  if (child.exitCode !== null || child.signalCode !== null)
+    return Promise.resolve();
+  return new Promise((resolve) => child.once("exit", resolve));
+}
+
+/* The output of a program, or an error that says what it wrote. */
+export function runProgram(program, args, options) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(program, args, {
+      ...options,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    let errors = "";
+    child.stdout.setEncoding("utf8").on("data", (text) => (output += text));
+    child.stderr.setEncoding("utf8").on("data", (text) => (errors += text));
+    child.on("error", reject);
+    child.on("close", (status) => {
+      if (status === 0) resolve(output);
+      else
+        reject(
+          new Error(
+            `${path.basename(program)} ${args[0]} failed:\n${errors || output}`,
+          ),
+        );
+    });
+  });
+}
+
+async function until(what, check) {
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    const result = await check().catch(() => null);
+    if (result) return result;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`gave up waiting for ${what}`);
+}
+
+export function writeFile(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.partial`, text);
+  fs.renameSync(`${file}.partial`, file);
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port === LIVE_PORT ? freePort() : port));
+    });
+  });
+}
+
+function minutesBefore(now, minutes) {
+  return new Date(now - minutes * 60000).toISOString();
+}
+
+/* The environment of everything a board starts: nothing of the caller's is passed on. It names no
+   listen address, so the server is on loopback alone. */
+function boardEnvironment(root, bin, port) {
+  if (port === LIVE_PORT)
+    throw new Error(`port ${LIVE_PORT} belongs to the user's own board`);
+  for (const name of FAILING_PROGRAMS) {
+    const program = path.join(bin, name);
+    writeFile(program, "#!/bin/sh\nexit 1\n");
+    fs.chmodSync(program, 0o755);
+  }
+  return {
+    PATH: [bin, "/usr/bin", "/bin"].join(path.delimiter),
+    LANG: "C.UTF-8",
+    HOME: path.join(root, "home"),
+    AGENT_BOARD_STATE: path.join(root, "state"),
+    AGENT_BOARD_PRIVATE_DIR: path.join(root, "private"),
+    AGENT_BOARD_PORT: String(port),
+    AGENT_BOARD_RUNTIME_DIR: path.join(root, "run"),
+    AGENT_BOARD_PROJECTS_DIR: path.join(root, "projects"),
+    AGENT_BOARD_DEPLOY_OWNERS: DEPLOY_OWNER,
+  };
+}
+
+/* ---------- a board ---------- */
+
+/**
+ * Starts a board server that ends with `run`.
+ *
+ * @param {ThrowawayRun} run
+ * @param {{binary: string, name?: string}} options `name` tells the boards of one run apart
+ * @returns {Promise<ThrowawayBoard>}
+ */
+export async function startBoard(run, { binary, name = "board" }) {
+  const root = path.join(run.directory, name);
+  const port = await freePort();
+  const env = boardEnvironment(root, path.join(run.directory, "bin"), port);
+  for (const part of ["home", "state", "private", "run", "projects"])
+    fs.mkdirSync(path.join(root, part), { recursive: true, mode: 0o700 });
+  const address = `http://127.0.0.1:${port}/`;
+
+  const server = spawn(binary, ["serve"], {
+    env,
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let log = "";
+  server.stderr
+    .setEncoding("utf8")
+    .on("data", (text) => (log = (log + text).slice(-4000)));
+  server.on("error", (error) => (log = error.message));
+  run.onEnd(async () => {
+    if (server.pid === undefined) return;
+    server.kill("SIGTERM");
+    const force = setTimeout(() => server.kill("SIGKILL"), 5000);
+    await exited(server);
+    clearTimeout(force);
+  });
+  const board = new ThrowawayBoard({ run, binary, root, env, address });
+  await until("the board server", async () => {
+    if (server.pid === undefined || server.exitCode !== null)
+      throw new Error("the server has ended");
+    return (await board.request("health")).service === "session-board";
+  }).catch((error) => {
+    throw new Error(`${error.message}\n${log}`);
+  });
+  return board;
+}
+
+class ThrowawayBoard {
+  #run;
+  #binary;
+  #root;
+  #env;
+  /* What lets go of a session's lifeline, by its sid. */
+  #lifelines = new Map();
+
+  constructor({ run, binary, root, env, address }) {
+    this.#run = run;
+    this.#binary = binary;
+    this.#root = root;
+    this.#env = env;
+    /** @type {string} */
+    this.address = address;
+  }
+
+  /**
+   * Puts sessions on the board, listed in the order given, and waits until the server shows them.
+   *
+   * @param {Record<string, Session>} sessions by sid
+   * @param {number} [now] what their times are counted back from
+   */
+  async addSessions(sessions, now = Date.now()) {
+    for (const [sid, session] of Object.entries(sessions))
+      await this.#seed(sid, session, now);
+
+    // Writes are stamped with the real time, and the tabs are ordered by it.
+    Object.keys(sessions).forEach((sid, index) => {
+      const file = this.#boardFile(sid);
+      const board = JSON.parse(fs.readFileSync(file, "utf8"));
+      board.session.updatedAt = minutesBefore(now, index + 1);
+      writeFile(file, JSON.stringify(board));
+    });
+
+    await until("the sessions' titles", async () => {
+      const board = await this.request("api/board");
+      const titles = new Map(
+        board.sessions.map((session) => [session.id, session.displayedTitle]),
+      );
+      return Object.entries(sessions).every(
+        ([sid, session]) => titles.get(sid) === session.title,
+      );
+    });
+  }
+
+  /**
+   * A session whose board file is not JSON.
+   *
+   * @param {string} sid
+   */
+  addDamagedSession(sid) {
+    writeFile(this.#boardFile(sid), '{"version": 1, "session": {');
+  }
+
+  /**
+   * Takes a session off the board as if it had never been there.
+   *
+   * @param {string} sid
+   */
+  async removeSession(sid) {
+    await this.#lifelines.get(sid)?.();
+    this.#lifelines.delete(sid);
+    await until(`the end of ${sid}`, async () => {
+      for (const file of [
+        this.#boardFile(sid),
+        this.#lifelineFile(sid),
+        this.#transcriptFile(sid),
+      ])
+        fs.rmSync(file, { force: true });
+      const board = await this.request("api/board");
+      return !board.sessions.some((session) => session.id === sid);
+    });
+  }
+
+  /**
+   * Asks the server, with a POST when there is a body.
+   *
+   * @param {string} route
+   * @param {object} [body]
+   * @returns {Promise<any>}
+   */
+  async request(route, body) {
+    const response = await fetch(this.address + route, {
+      method: body ? "POST" : "GET",
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+    const reply = await response.json();
+    if (!response.ok)
+      throw new Error(`${route}: ${response.status} ${reply.error}`);
+    return reply;
+  }
+
+  /**
+   * Runs the board's own command line against this board.
+   *
+   * @param {...string} args
+   * @returns {Promise<string>}
+   */
+  cli(...args) {
+    return runProgram(this.#binary, args, { env: this.#env, cwd: this.#root });
+  }
+
+  #boardFile(sid) {
+    return path.join(this.#root, "state", "boards", `${sid}.json`);
+  }
+
+  #lifelineFile(sid) {
+    return path.join(this.#root, "state", "lifelines", sid);
+  }
+
+  #transcriptFile(sid) {
+    return path.join(this.#root, "projects", "library", `${sid}.jsonl`);
+  }
+
+  /* Holds the session's lifeline for as long as this program runs, and returns the holder's pid. */
+  #holdLifeline(sid) {
+    const file = this.#lifelineFile(sid);
+    writeFile(file, "");
+    // `cat` ends, and the lock with it, when its input closes, however this program ends.
+    const holder = spawn("flock", ["--exclusive", file, "cat"], {
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+    const release = async () => {
+      holder.stdin.end();
+      await exited(holder);
+    };
+    this.#lifelines.set(sid, release);
+    this.#run.onEnd(release);
+    return holder.pid;
+  }
+
+  async #seed(sid, session, now) {
+    const link = {
+      name: sid,
+      programPid: session.ended ? process.pid : this.#holdLifeline(sid),
+      location: "host",
+      cwd: "/srv/lending-library",
+    };
+    writeFile(
+      this.#boardFile(sid),
+      JSON.stringify({
+        version: 1,
+        session: { archived: false, updatedAt: minutesBefore(now, 0) },
+        items: {},
+        deliveries: {},
+        link,
+      }),
+    );
+    writeFile(
+      this.#transcriptFile(sid),
+      `${JSON.stringify({ type: "custom-title", customTitle: session.title, sessionId: sid })}\n`,
+    );
+
+    for (const [id, item] of Object.entries(session.items ?? {}))
+      await this.cli("item", "--session", sid, id, JSON.stringify(item));
+    if (session.deployments)
+      await this.#seedDeployments(sid, session.deployments);
+    if (session.initiative) {
+      const plan = path.join(this.#root, "plans", sid);
+      writePlan(plan, session.initiative, now);
+      await this.cli("initiative", plan, "--session", sid);
+    }
+    if (session.turn && !session.ended)
+      await this.#sendTurn(sid, session.turn, now);
+  }
+
+  async #seedDeployments(sid, deployments) {
+    await this.cli("deployment", "hub", "--session", sid);
+    for (const { number, title, state, run: workflow } of deployments) {
+      const repository = `https://github.com/${DEPLOY_OWNER}/lending-library`;
+      const row = `deploy-lending-library-${number}`;
+      await this.cli(
+        "deployment",
+        "add",
+        "--session",
+        sid,
+        `${repository}/pull/${number}`,
+        "--title",
+        title,
+      );
+      await this.cli("deployment", "state", "--session", sid, row, state);
+      if (workflow)
+        await this.cli(
+          "deployment",
+          "run",
+          "--session",
+          sid,
+          row,
+          `${repository}/actions/runs/${workflow.number}`,
+          workflow.state,
+          "--label",
+          workflow.label,
+          "--stage",
+          workflow.stage,
+        );
+    }
+  }
+
+  async #sendTurn(sid, turn, now) {
+    const send = async (event, minutes, fields) => {
+      const { result } = await this.request(`api/sessions/${sid}/events`, {
+        name: sid,
+        event,
+        at: minutesBefore(now, minutes),
+        ...fields,
+      });
+      if (result !== "taken")
+        throw new Error(`the ${event} event of ${sid} was ${result}`);
+    };
+    await send("UserPromptSubmit", turn.minutes + 1);
+    if (turn.state === "stopped")
+      await send("Stop", turn.minutes, { excerpt: turn.excerpt });
+    else
+      await send("PreToolUse", turn.minutes, {
+        tool: "Read",
+        description: turn.description,
+      });
+  }
+}
+
+function writePlan(plan, { name, phases }, now) {
+  const files = [path.join(plan, "PHASES.json")];
+  const listed = phases.map(({ tasks, ...phase }, index) => {
+    const id = index + 1;
+    const dir = `phase-${id}`;
+    fs.mkdirSync(path.join(plan, dir), { recursive: true });
+    if (tasks) {
+      const file = path.join(plan, dir, "TASKS.json");
+      writeFile(file, JSON.stringify({ tasks }));
+      files.push(file);
+    }
+    return { id, dir, blockedBy: [], upstreamGate: "none", ...phase };
+  });
+  writeFile(files[0], JSON.stringify({ initiative: name, phases: listed }));
+  const changed = new Date(now - 3 * 60000);
+  for (const file of files) fs.utimesSync(file, changed, changed);
+}

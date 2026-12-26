@@ -3,32 +3,24 @@
 // package: the browser is driven through the `playwright-cli` program on PATH. Everything the board
 // and the browser write goes into a temporary directory that is removed at the end.
 
-import { spawn } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+
+import {
+  DEPLOY_OWNER,
+  runProgram,
+  startBoard,
+  ThrowawayRun,
+  writeFile,
+} from "./lib/throwaway-board.mjs";
 
 const REPOSITORY = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
-const LIVE_PORT = 7433;
 const BROWSER_SESSION = `page-pictures-${process.pid}`;
-const DEPLOY_OWNER = "example-org";
-/* What the server would otherwise ask this computer about. */
-const FAILING_PROGRAMS = [
-  "alacritty",
-  "claude",
-  "claude-cage",
-  "gh",
-  "podman",
-  "systemctl",
-  "systemd-run",
-  "umbriel",
-];
 
 const USAGE = `usage: node scripts/page-pictures.mjs --out <directory> [options]
        node scripts/page-pictures.mjs --serve [--scene <name>] [--binary <path>]
@@ -322,7 +314,6 @@ const ADDRESS_ANSWERS = {
   "made-up-code": { GET: { type: "image/svg+xml", body: QR_CODE } },
 };
 
-/* A session is `items` and what its hooks last said (`turn`); `ended` leaves its lifeline free. */
 const BOARDS = {
   main: {
     loans: {
@@ -636,300 +627,12 @@ const SCENES = [
   },
 ];
 
-/* ---------- processes and files ---------- */
-
-/* What has to be stopped at the end, the latest first. */
-const stops = [];
-let directory = null;
-let cleaning = null;
-
-function cleanUp() {
-  cleaning ??= (async () => {
-    for (const stop of stops.reverse())
-      await stop().catch((error) => console.error(error.message));
-    if (directory)
-      fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10 });
-  })();
-  return cleaning;
-}
-
-function exited(child) {
-  if (child.exitCode !== null || child.signalCode !== null)
-    return Promise.resolve();
-  return new Promise((resolve) => child.once("exit", resolve));
-}
-
-/* The output of a program, or an error that says what it wrote. */
-function run(program, args, options) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(program, args, {
-      ...options,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-    let errors = "";
-    child.stdout.setEncoding("utf8").on("data", (text) => (output += text));
-    child.stderr.setEncoding("utf8").on("data", (text) => (errors += text));
-    child.on("error", reject);
-    child.on("close", (status) => {
-      if (status === 0) resolve(output);
-      else
-        reject(
-          new Error(
-            `${path.basename(program)} ${args[0]} failed:\n${errors || output}`,
-          ),
-        );
-    });
-  });
-}
-
-async function until(what, check) {
-  const deadline = Date.now() + 20000;
-  while (Date.now() < deadline) {
-    const result = await check().catch(() => null);
-    if (result) return result;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`gave up waiting for ${what}`);
-}
-
-function writeFile(file, text) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.partial`, text);
-  fs.renameSync(`${file}.partial`, file);
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      server.close(() => resolve(port === LIVE_PORT ? freePort() : port));
-    });
-  });
-}
-
-/* The environment of everything this starts: nothing of the caller's is passed on. */
-function boardEnvironment(root, port) {
-  const bin = path.join(directory, "bin");
-  for (const name of FAILING_PROGRAMS) {
-    const program = path.join(bin, name);
-    writeFile(program, "#!/bin/sh\nexit 1\n");
-    fs.chmodSync(program, 0o755);
-  }
-  return {
-    PATH: [bin, "/usr/bin", "/bin"].join(path.delimiter),
-    LANG: "C.UTF-8",
-    HOME: path.join(root, "home"),
-    AGENT_BOARD_STATE: path.join(root, "state"),
-    AGENT_BOARD_PORT: String(port),
-    AGENT_BOARD_RUNTIME_DIR: path.join(root, "run"),
-    AGENT_BOARD_PROJECTS_DIR: path.join(root, "projects"),
-    AGENT_BOARD_DEPLOY_OWNERS: DEPLOY_OWNER,
-  };
-}
-
-/* ---------- a board ---------- */
-
-/* Starts a board server holding the sessions of `BOARDS[name]`, their times counted back from
-   `now`, and returns its address. */
-async function startBoard(binary, name, now) {
-  const root = path.join(directory, name);
-  const port = await freePort();
-  const env = boardEnvironment(root, port);
-  for (const part of ["home", "state", "run", "projects"])
-    fs.mkdirSync(path.join(root, part), { recursive: true, mode: 0o700 });
-  const address = `http://127.0.0.1:${port}/`;
-
-  const server = spawn(binary, ["serve"], {
-    env,
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-  let log = "";
-  server.stderr
-    .setEncoding("utf8")
-    .on("data", (text) => (log = (log + text).slice(-4000)));
-  server.on("error", (error) => (log = error.message));
-  stops.push(async () => {
-    if (server.pid === undefined) return;
-    server.kill("SIGTERM");
-    const force = setTimeout(() => server.kill("SIGKILL"), 5000);
-    await exited(server);
-    clearTimeout(force);
-  });
-  await until("the board server", async () => {
-    if (server.pid === undefined || server.exitCode !== null)
-      throw new Error("the server has ended");
-    return (await request(address, "health")).service === "session-board";
-  }).catch((error) => {
-    throw new Error(`${error.message}\n${log}`);
-  });
-
-  const sessions = BOARDS[name];
-  const cli = (...args) => run(binary, args, { env, cwd: root });
-  for (const [sid, session] of Object.entries(sessions))
-    await seed({ sid, session, root, address, cli, now });
-  if (name === "main")
-    writeFile(boardFile(root, DAMAGED), '{"version": 1, "session": {');
-
-  // Writes are stamped with the real time, and the tabs are ordered by it.
-  Object.keys(sessions).forEach((sid, index) => {
-    const file = boardFile(root, sid);
-    const board = JSON.parse(fs.readFileSync(file, "utf8"));
-    board.session.updatedAt = minutesBefore(now, index + 1);
-    writeFile(file, JSON.stringify(board));
-  });
-
-  await until("the sessions' titles", async () => {
-    const board = await request(address, "api/board");
-    const titles = board.sessions.map((session) => session.displayedTitle);
-    return Object.values(sessions).every((session) =>
-      titles.includes(session.title),
-    );
-  });
-  return address;
-}
-
-async function request(address, route, body) {
-  const response = await fetch(address + route, {
-    method: body ? "POST" : "GET",
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body && JSON.stringify(body),
-    signal: AbortSignal.timeout(10000),
-  });
-  const reply = await response.json();
-  if (!response.ok)
-    throw new Error(`${route}: ${response.status} ${reply.error}`);
-  return reply;
-}
-
-function boardFile(root, sid) {
-  return path.join(root, "state", "boards", `${sid}.json`);
-}
-
-function minutesBefore(now, minutes) {
-  return new Date(now - minutes * 60000).toISOString();
-}
-
-/* Holds the session's lifeline for as long as this program runs, and returns the holder's pid. */
-function holdLifeline(root, sid) {
-  const file = path.join(root, "state", "lifelines", sid);
-  writeFile(file, "");
-  // `cat` ends, and the lock with it, when its input closes, however this program ends.
-  const holder = spawn("flock", ["--exclusive", file, "cat"], {
-    stdio: ["pipe", "ignore", "ignore"],
-  });
-  stops.push(async () => {
-    holder.stdin.end();
-    await exited(holder);
-  });
-  return holder.pid;
-}
-
-async function seed({ sid, session, root, address, cli, now }) {
-  const link = {
-    name: sid,
-    programPid: session.ended ? process.pid : holdLifeline(root, sid),
-    location: "host",
-    cwd: "/srv/lending-library",
-  };
-  writeFile(
-    boardFile(root, sid),
-    JSON.stringify({
-      version: 1,
-      session: { archived: false, updatedAt: minutesBefore(now, 0) },
-      items: {},
-      deliveries: {},
-      link,
-    }),
-  );
-  writeFile(
-    path.join(root, "projects", "library", `${sid}.jsonl`),
-    `${JSON.stringify({ type: "custom-title", customTitle: session.title, sessionId: sid })}\n`,
-  );
-
-  for (const [id, item] of Object.entries(session.items ?? {}))
-    await cli("item", "--session", sid, id, JSON.stringify(item));
-  if (session.deployments) await seedDeployments(sid, session.deployments, cli);
-  if (session.initiative) {
-    const plan = writePlan(path.join(root, "plan"), session.initiative, now);
-    await cli("initiative", plan, "--session", sid);
-  }
-  if (session.turn && !session.ended)
-    await sendTurn(address, sid, session.turn, now);
-}
-
-async function seedDeployments(sid, deployments, cli) {
-  await cli("deployment", "hub", "--session", sid);
-  for (const { number, title, state, run: workflow } of deployments) {
-    const repository = `https://github.com/${DEPLOY_OWNER}/lending-library`;
-    const row = `deploy-lending-library-${number}`;
-    await cli(
-      "deployment",
-      "add",
-      "--session",
-      sid,
-      `${repository}/pull/${number}`,
-      "--title",
-      title,
-    );
-    await cli("deployment", "state", "--session", sid, row, state);
-    if (workflow)
-      await cli(
-        "deployment",
-        "run",
-        "--session",
-        sid,
-        row,
-        `${repository}/actions/runs/${workflow.number}`,
-        workflow.state,
-        "--label",
-        workflow.label,
-        "--stage",
-        workflow.stage,
-      );
-  }
-}
-
-function writePlan(plan, { name, phases }, now) {
-  const files = [path.join(plan, "PHASES.json")];
-  const listed = phases.map(({ tasks, ...phase }, index) => {
-    const id = index + 1;
-    const dir = `phase-${id}`;
-    fs.mkdirSync(path.join(plan, dir), { recursive: true });
-    if (tasks) {
-      const file = path.join(plan, dir, "TASKS.json");
-      writeFile(file, JSON.stringify({ tasks }));
-      files.push(file);
-    }
-    return { id, dir, blockedBy: [], upstreamGate: "none", ...phase };
-  });
-  writeFile(files[0], JSON.stringify({ initiative: name, phases: listed }));
-  const changed = new Date(now - 3 * 60000);
-  for (const file of files) fs.utimesSync(file, changed, changed);
-  return plan;
-}
-
-async function sendTurn(address, sid, turn, now) {
-  const send = async (event, minutes, fields) => {
-    const { result } = await request(address, `api/sessions/${sid}/events`, {
-      name: sid,
-      event,
-      at: minutesBefore(now, minutes),
-      ...fields,
-    });
-    if (result !== "taken")
-      throw new Error(`the ${event} event of ${sid} was ${result}`);
-  };
-  await send("UserPromptSubmit", turn.minutes + 1);
-  if (turn.state === "stopped")
-    await send("Stop", turn.minutes, { excerpt: turn.excerpt });
-  else
-    await send("PreToolUse", turn.minutes, {
-      tool: "Read",
-      description: turn.description,
-    });
+/* Starts the made-up board `name`, its times counted back from `now`, and returns its address. */
+async function startMadeUpBoard(run, binary, name, now) {
+  const board = await startBoard(run, { binary, name });
+  await board.addSessions(BOARDS[name], now);
+  if (name === "main") board.addDamagedSession(DAMAGED);
+  return board.address;
 }
 
 /* ---------- the browser ---------- */
@@ -1147,9 +850,9 @@ function findProgram(name) {
 }
 
 /* A browser of its own, in a session and a home of its own. */
-async function openBrowser() {
+async function openBrowser(run) {
   const program = findProgram("playwright-cli");
-  const root = path.join(directory, "browser");
+  const root = path.join(run.directory, "browser");
   for (const part of ["home", "tmp", "sessions"])
     fs.mkdirSync(path.join(root, part), { recursive: true });
   const env = {
@@ -1163,8 +866,8 @@ async function openBrowser() {
     PLAYWRIGHT_DAEMON_SESSION_DIR: path.join(root, "sessions"),
   };
   const cli = (...args) =>
-    run(program, [`-s=${BROWSER_SESSION}`, ...args], { env, cwd: root });
-  stops.push(() => cli("close"));
+    runProgram(program, [`-s=${BROWSER_SESSION}`, ...args], { env, cwd: root });
+  run.onEnd(() => cli("close"));
   // Without these, Chrome does not lay out and draw the same page the same way every time.
   const config = path.join(root, "config.json");
   const args = [
@@ -1245,26 +948,31 @@ function parseOptions() {
   };
 }
 
-async function serve(options, now) {
+async function serve(run, options, now) {
   const scene = options.scene ? options.scenes[0] : SCENES[0];
-  const address = await startBoard(options.binary, scene.board, now);
+  const address = await startMadeUpBoard(
+    run,
+    options.binary,
+    scene.board,
+    now,
+  );
   console.log(`${address}#${scene.hash}`);
   console.log("Press Ctrl+C to stop.");
   // The signal handlers end the program; the timer keeps it running until then.
   await new Promise(() => setInterval(() => {}, 60000));
 }
 
-async function takePictures(options, now) {
+async function takePictures(run, options, now) {
   const out = path.resolve(options.out);
   fs.mkdirSync(out, { recursive: true });
-  const take = await openBrowser();
+  const take = await openBrowser(run);
   const boards = new Map();
   let failed = 0;
   for (const scene of options.scenes) {
     if (!boards.has(scene.board))
       boards.set(
         scene.board,
-        await startBoard(options.binary, scene.board, now),
+        await startMadeUpBoard(run, options.binary, scene.board, now),
       );
     for (const viewport of options.sizes)
       for (const theme of options.themes) {
@@ -1303,20 +1011,22 @@ async function main() {
   if (options.help) return console.log(USAGE);
   fs.accessSync(options.binary, fs.constants.X_OK);
 
+  const run = new ThrowawayRun("page-pictures");
   for (const [signal, status] of [
     ["SIGINT", 130],
     ["SIGTERM", 143],
     ["SIGHUP", 129],
   ])
-    process.on(signal, () => cleanUp().finally(() => process.exit(status)));
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), "page-pictures-"));
+    process.on(signal, () => run.end().finally(() => process.exit(status)));
   // Times on the page are relative, so with the browser's clock stopped here every run shows the
   // same ones.
   const now = Date.now();
   try {
-    await (options.serve ? serve(options, now) : takePictures(options, now));
+    await (options.serve
+      ? serve(run, options, now)
+      : takePictures(run, options, now));
   } finally {
-    await cleanUp();
+    await run.end();
   }
 }
 
