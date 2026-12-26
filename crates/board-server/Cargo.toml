@@ -22,7 +22,7 @@ jiff.workspace = true
 p256.workspace = true
 qrcode.workspace = true
 rust-embed.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["param"] }
 rustls-graviola.workspace = true
 serde.workspace = true
 serde_json.workspace = true

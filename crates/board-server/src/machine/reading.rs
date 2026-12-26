@@ -15,14 +15,23 @@ impl CpuCounters {
     /// The busy share of the time since `earlier`, as a percentage with one decimal. `None` if no
     /// time passed or a sum went backwards, which the kernel's counters can do.
     pub fn busy_percent_since(self, earlier: Self) -> Option<f64> {
+        let (busy, total) = self.growth_since(earlier)?;
+        let tenths = (u128::from(busy) * 1000 + u128::from(total) / 2) / u128::from(total);
+        Some(f64::from(u32::try_from(tenths).ok()?) / 10.0)
+    }
+
+    /// The ticks that all cores together had since `earlier`, busy or not. `None` where
+    /// [`Self::busy_percent_since`] has no value.
+    pub fn capacity_since(self, earlier: Self) -> Option<u64> {
+        self.growth_since(earlier).map(|(_, total)| total)
+    }
+
+    /// The busy ticks and all ticks since `earlier`, the latter not zero.
+    fn growth_since(self, earlier: Self) -> Option<(u64, u64)> {
         let total = self.total.checked_sub(earlier.total)?;
         let not_busy = self.not_busy.checked_sub(earlier.not_busy)?;
         let busy = total.checked_sub(not_busy)?;
-        if total == 0 {
-            return None;
-        }
-        let tenths = (u128::from(busy) * 1000 + u128::from(total) / 2) / u128::from(total);
-        Some(f64::from(u32::try_from(tenths).ok()?) / 10.0)
+        (total > 0).then_some((busy, total))
     }
 }
 
@@ -56,7 +65,11 @@ pub(super) fn read(stat_file: &Path, meminfo_file: &Path) -> Readings {
     }
 }
 
-fn read_file<T>(file: &Path, parse: fn(&str) -> Option<T>) -> Result<T, ReadFailure> {
+/// What `parse` finds in the text of `file`. It blocks.
+pub(super) fn read_file<T>(
+    file: &Path,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Result<T, ReadFailure> {
     let text = fs::read_to_string(file).map_err(|error| ReadFailure::Unreadable(error.kind()))?;
     parse(&text).ok_or(ReadFailure::NotUnderstood)
 }
@@ -170,6 +183,15 @@ mod tests {
     #[test]
     fn no_time_passed_gives_no_value() {
         assert_eq!(percent(&line([100; 8]), &line([100; 8])), None);
+    }
+
+    #[test]
+    fn the_capacity_is_the_time_of_all_cores_between_two_samples() {
+        let earlier = cpu_counters("cpu 100 0 0 300 0").unwrap();
+        let later = cpu_counters("cpu 200 0 0 1000 0").unwrap();
+        assert_eq!(later.capacity_since(earlier), Some(800));
+        assert_eq!(later.capacity_since(later), None);
+        assert_eq!(earlier.capacity_since(later), None);
     }
 
     #[test]

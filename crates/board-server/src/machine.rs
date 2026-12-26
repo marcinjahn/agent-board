@@ -1,9 +1,16 @@
 //! The CPU and memory of the machine, read only while somebody asks for them.
 
 pub(crate) mod answer;
+mod control_group;
 mod history;
+mod identities;
+mod members;
+mod other;
+mod processes;
 mod reading;
 pub(crate) mod sampler;
+mod session_cpu;
+mod session_memory;
 
 use std::path::PathBuf;
 use std::sync::Arc;
