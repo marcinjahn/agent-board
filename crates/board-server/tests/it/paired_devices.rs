@@ -5,7 +5,7 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-use std::fs;
+use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -15,12 +15,18 @@ use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use axum::http::{Method, StatusCode};
 use board_server::test_support::PairingClockByHand;
+use board_session_host::Size;
+use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::socket_dir::{SessionName, SocketDirectory};
+use futures_util::SinkExt;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, UnixListener, UnixStream};
+use tokio::time::timeout;
 use tokio_tungstenite::client_async;
-use tokio_tungstenite::tungstenite::Error as WebSocketError;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::handshake::client::Request;
+use tokio_tungstenite::tungstenite::{Error as WebSocketError, Message as PageMessage};
 
 use crate::common::{Harness, Reply, Served, capture_logs, logged, page_build_names};
 
@@ -158,13 +164,8 @@ fn board_with_private(directory: &Path) -> Harness {
     Harness::with_config(|config| config.push.private_directory = Some(directory.to_owned()))
 }
 
-/// The answer to an upgrade of the terminal at `path`, which no session host is behind.
-async fn refused_upgrade(
-    served: &Served,
-    path: &str,
-    token: Option<&str>,
-    origin: &str,
-) -> (StatusCode, String) {
+/// The request to upgrade the terminal at `path`.
+fn upgrade_request(served: &Served, path: &str, token: Option<&str>, origin: &str) -> Request {
     let address = served.address();
     let mut request = format!("ws://{address}{path}")
         .into_client_request()
@@ -176,7 +177,20 @@ async fn refused_upgrade(
         let bearer = format!("Bearer {token}").parse().expect("a token header");
         headers.insert(AUTHORIZATION, bearer);
     }
-    let stream = TcpStream::connect(address).await.expect("connected");
+    request
+}
+
+/// The answer to an upgrade of the terminal at `path`, which no session host is behind.
+async fn refused_upgrade(
+    served: &Served,
+    path: &str,
+    token: Option<&str>,
+    origin: &str,
+) -> (StatusCode, String) {
+    let request = upgrade_request(served, path, token, origin);
+    let stream = TcpStream::connect(served.address())
+        .await
+        .expect("connected");
     match client_async(request, stream).await {
         Err(WebSocketError::Http(response)) => {
             let body = response.body().as_deref().expect("a body");
@@ -577,6 +591,103 @@ async fn a_terminal_ticket_is_for_the_path_of_a_terminal_alone() {
         let reply = post(&board, device(&token), TICKETS, &body).await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{body}");
     }
+}
+
+/// Takes the next connection to the session host that `listener` plays, up to the join.
+async fn joined_host(listener: &UnixListener) -> UnixStream {
+    let (mut host, _) = listener.accept().await.expect("a connection");
+    protocol::accept(&mut host, &Hello::new(Role::SessionHost))
+        .await
+        .expect("a handshake");
+    let info = SessionInfo {
+        name: "work".to_owned(),
+        location: SessionLocation::Host,
+        directory: "/work".to_owned(),
+        program_pid: 48211,
+        session_host_pids: vec![48210, 1],
+        size: Size { cols: 80, rows: 24 },
+        viewers: Vec::new(),
+        size_owner: None,
+        takes_deliveries: true,
+    };
+    protocol::write_message(&mut host, &Message::SessionInfo(info))
+        .await
+        .expect("the session is described");
+    let joined = protocol::read_message(&mut host).await.expect("a message");
+    assert_eq!(joined, Some(Message::Join));
+    host
+}
+
+#[tokio::test]
+async fn a_revoked_device_ends_the_wait_within_a_second() {
+    const PATIENCE: Duration = Duration::from_secs(5);
+    /// How much later than due a loaded machine may be.
+    const MARGIN: Duration = Duration::from_secs(1);
+    let directory = TempDir::new().expect("a directory");
+    let sockets = SocketDirectory::new(directory.path().join("sockets"));
+    fs::create_dir(directory.path().join("sockets")).expect("a control-socket directory");
+    let board = Harness::with_config(|config| {
+        config.push.private_directory = Some(directory.path().join("private"));
+        config.control_sockets = Some(directory.path().join("sockets"));
+    });
+    board.write_board(
+        "s",
+        &json!({
+            "version": 1,
+            "seq": 3,
+            "session": {"title": "Work"},
+            "items": {},
+            "deliveries": {},
+            "link": {"name": "work", "programPid": 48211, "location": "host", "cwd": "/work"},
+        }),
+    );
+    fs::create_dir_all(board.path("lifelines")).expect("a lifelines directory");
+    let lifeline = File::create(board.path("lifelines/s")).expect("a lifeline");
+    lifeline.try_lock().expect("nothing else locks it");
+    let name: SessionName = "work".parse().expect("a session name");
+    let _claim = sockets.claim(&name).expect("the name is free");
+    let listener = UnixListener::bind(sockets.socket_path(&name)).expect("a socket");
+    let served = board.serve().await;
+    let token = pair(&board, "phone").await;
+    let ticket = make_ticket(&board, &token, TERMINAL).await;
+    let path = format!("{TERMINAL}?ticket={ticket}");
+    let request = upgrade_request(&served, &path, None, OWN_ORIGIN);
+    let stream = TcpStream::connect(served.address())
+        .await
+        .expect("connected");
+
+    let (page, mut host) = tokio::join!(client_async(request, stream), joined_host(&listener));
+    let Ok((mut page, _)) = page else {
+        panic!("the page got no terminal");
+    };
+    page.send(PageMessage::binary(b"typed".to_vec()))
+        .await
+        .expect("input is sent");
+    page.close(None).await.expect("the page goes");
+    for expected in [Some(Message::Input(b"typed".to_vec())), None] {
+        let received = timeout(PATIENCE, protocol::read_message(&mut host))
+            .await
+            .expect("in time")
+            .expect("a message or the end");
+        assert_eq!(received, expected);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let output = Message::Output(b"output".to_vec());
+    protocol::write_message(&mut host, &output)
+        .await
+        .expect("the server waits for the session host");
+
+    let reply = revoke(&board, "phone").await;
+    assert_eq!(reply.status, StatusCode::OK);
+
+    let closed = async {
+        while protocol::write_message(&mut host, &output).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(Duration::from_secs(1) + MARGIN, closed)
+        .await
+        .expect("the server closes the connection");
 }
 
 #[tokio::test]

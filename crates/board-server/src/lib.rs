@@ -10,6 +10,7 @@ pub mod cleanup;
 mod controllable;
 mod ending;
 mod error;
+mod finishing;
 mod github;
 mod handlers;
 mod images;

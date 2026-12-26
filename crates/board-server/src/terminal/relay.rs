@@ -4,6 +4,11 @@
 //! is to be shown, a task that writes that queue (and the keepalives) to the page, a task that
 //! writes what the page sends to the session host, and the relay itself, which reads what the page
 //! sends, hands it to that task and decides when to join the session again or end.
+//!
+//! When the page goes, what the relay accepted from it still goes to the session host. A session
+//! host drops the input of a connection it cannot write to, but handles all of it when only the
+//! writing half is closed, and then closes the connection. So the relay closes that half, reads on
+//! and waits for the close.
 
 use std::net::IpAddr;
 use std::pin::Pin;
@@ -31,6 +36,7 @@ use super::frames::{PageFrame, ServerFrame};
 use super::outbox::{HostStep, Outbox, SizeRequest, TurnRequest};
 use super::queue::{Outgoing, PAGE_QUEUE_BYTES, PageQueue, Pushed};
 use super::release::PendingRelease;
+use crate::finishing::ConnectionInOrder;
 use crate::pipeline::remote_text;
 use crate::prompt_turns::PagePrompt;
 use crate::starting::HostIdentity;
@@ -51,8 +57,16 @@ const LOOKUP_INTERVAL: Duration = Duration::from_secs(1);
 const KEY_INPUT_EVENT_INTERVAL: Duration = Duration::from_secs(60);
 /// How long the closing frame may take to reach a page.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
-/// How long what still waits for the session host may take to be written once the relay ends.
+/// How long the session host may still take for the page's input once the relay has to close.
 const HOST_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long the session host may take for the input of a page that went, whatever its progress. A
+/// page that comes back waits for the old connection for as long at most.
+const FINISH_LIMIT: Duration = Duration::from_secs(30);
+/// How long the session host may show no progress with the input of a page that went.
+const STALL_LIMIT: Duration = Duration::from_secs(10);
+/// After how many inputs and messages the session host is asked to confirm them, which shows its
+/// progress.
+const MARK_INTERVAL: u32 = 32;
 
 /// The session a page's terminal shows.
 #[derive(Debug, Clone)]
@@ -70,8 +84,9 @@ pub(crate) struct Target {
 }
 
 /// Relays `socket` to the session host `host` was opened to, whose handshake is done, until
-/// either ends or `closing` is cancelled, which the server's shutdown does too. Every connection and
-/// task it opens is closed and ended by the time it returns.
+/// either ends or `closing` is cancelled, which the server's shutdown does too. After a page that
+/// went, it returns only once the session host has handled the page's input, within limits. Every
+/// connection and task it opens is closed and ended by the time it returns.
 pub(crate) async fn relay(
     app: Arc<AppState>,
     socket: WebSocket,
@@ -97,6 +112,9 @@ struct Settings {
     key_input_event_interval: Duration,
     close_timeout: Duration,
     host_close_timeout: Duration,
+    finish_limit: Duration,
+    stall_limit: Duration,
+    mark_interval: u32,
 }
 
 impl Default for Settings {
@@ -109,18 +127,29 @@ impl Default for Settings {
             key_input_event_interval: KEY_INPUT_EVENT_INTERVAL,
             close_timeout: CLOSE_TIMEOUT,
             host_close_timeout: HOST_CLOSE_TIMEOUT,
+            finish_limit: FINISH_LIMIT,
+            stall_limit: STALL_LIMIT,
+            mark_interval: MARK_INTERVAL,
         }
     }
 }
 
 struct Relay {
-    closing: CancellationToken,
+    shared: Shared,
+    events: TerminalEvents,
+}
+
+/// What a relay shares with its connections to the session host, one after the other.
+#[derive(Clone)]
+struct Shared {
     target: Arc<Target>,
     queue: PageQueue,
     /// Outlives the connections to the session host, so that a page that holds the prompt still
     /// does after the session is joined again.
     prompt: Arc<PagePrompt>,
-    events: TerminalEvents,
+    /// The relay's place among those of its session host.
+    order: Arc<ConnectionInOrder>,
+    closing: CancellationToken,
     settings: Settings,
 }
 
@@ -134,9 +163,18 @@ impl Relay {
         closing: CancellationToken,
     ) -> Self {
         let target = Arc::new(target);
+        let order =
+            app.finishing_connections
+                .connection(&target.name, connection, settings.finish_limit);
         Self {
-            closing,
-            prompt: Arc::new(app.prompt_turns.page(&target.name)),
+            shared: Shared {
+                prompt: Arc::new(app.prompt_turns.page(&target.name)),
+                target: Arc::clone(&target),
+                queue: PageQueue::new(PAGE_QUEUE_BYTES),
+                order: Arc::new(order),
+                closing,
+                settings,
+            },
             events: TerminalEvents::new(
                 app,
                 &target,
@@ -144,9 +182,6 @@ impl Relay {
                 connection,
                 settings.key_input_event_interval,
             ),
-            target,
-            queue: PageQueue::new(PAGE_QUEUE_BYTES),
-            settings,
         }
     }
 
@@ -158,21 +193,16 @@ impl Relay {
             + Unpin
             + 'static,
     {
+        let settings = self.shared.settings;
         let (sink, mut page) = socket.split();
         let mut writer = tokio::spawn(write_page(
             sink,
-            self.queue.clone(),
-            self.closing.clone(),
-            self.settings,
+            self.shared.queue.clone(),
+            self.shared.closing.clone(),
+            settings,
         ));
-        let mut host = Host::joining(join_or_look_again(
-            host,
-            Arc::clone(&self.target),
-            self.queue.clone(),
-            Arc::clone(&self.prompt),
-            self.settings,
-        ));
-        let silence = tokio::time::sleep(self.settings.page_silence_limit);
+        let mut host = Host::joining(join_or_look_again(host, self.shared.clone()));
+        let silence = tokio::time::sleep(settings.page_silence_limit);
         tokio::pin!(silence);
         let mut writer_ended = false;
         let mut was_reading = true;
@@ -184,12 +214,12 @@ impl Relay {
             if reading && !was_reading {
                 silence
                     .as_mut()
-                    .reset(Instant::now() + self.settings.page_silence_limit);
+                    .reset(Instant::now() + settings.page_silence_limit);
             }
             was_reading = reading;
             tokio::select! {
                 biased;
-                () = self.closing.cancelled() => break,
+                () = self.shared.closing.cancelled() => break,
                 _ = &mut writer => {
                     writer_ended = true;
                     break;
@@ -199,7 +229,7 @@ impl Relay {
                     let Some(Ok(frame)) = frame else { break };
                     silence
                         .as_mut()
-                        .reset(Instant::now() + self.settings.page_silence_limit);
+                        .reset(Instant::now() + settings.page_silence_limit);
                     if matches!(frame, ws::Message::Close(_)) {
                         break;
                     }
@@ -215,10 +245,12 @@ impl Relay {
                         self.end(Some(exit_code));
                         host = Host::Ended;
                     }
-                    Change::Departed(Departure::Lost) => host.join_again(self.look_again()),
+                    Change::Departed(Departure::Lost) => {
+                        host.join_again(look_again(self.shared.clone()));
+                    }
                     Change::Departed(Departure::Overflowed(left)) => {
-                        let look_again = self.look_again();
-                        let timeout = self.settings.host_close_timeout;
+                        let look_again = look_again(self.shared.clone());
+                        let timeout = settings.host_close_timeout;
                         host.join_again(async move {
                             until_handled(left, timeout).await;
                             look_again.await
@@ -232,25 +264,22 @@ impl Relay {
             }
         }
 
-        host.close(self.settings.host_close_timeout).await;
-        if !writer_ended {
-            // When it has to close, the writer closes the WebSocket as going away by itself, within
-            // its close timeout; otherwise the page is gone or does not answer.
-            if !self.closing.is_cancelled() {
-                writer.abort();
+        // Before anything is waited for, so that a page that comes back right now finds it.
+        let _finishing = self.shared.order.finish();
+        drop(page);
+        let close_page = async {
+            if !writer_ended {
+                // When it has to close, the writer closes the WebSocket as going away by itself,
+                // within its close timeout; otherwise the page is gone or does not answer.
+                if !self.shared.closing.is_cancelled() {
+                    writer.abort();
+                }
+                let _ = writer.await;
             }
-            let _ = writer.await;
-        }
+        };
+        tokio::join!(close_page, host.finish());
+        self.shared.prompt.release();
         self.events.finish().await;
-    }
-
-    fn look_again(&self) -> impl Future<Output = Option<Joined>> + Send + use<> {
-        look_again(
-            Arc::clone(&self.target),
-            self.queue.clone(),
-            Arc::clone(&self.prompt),
-            self.settings,
-        )
     }
 
     /// Passes what the page sent on to the session host, recording the input and messages that
@@ -272,11 +301,11 @@ impl Relay {
     /// the WebSocket normally.
     fn end(&self, exit_code: Option<u8>) {
         let ended = Outgoing::Frame(ServerFrame::Ended { exit_code });
-        if self.queue.push(ended.clone()) == Pushed::Overflowed {
+        if self.shared.queue.push(ended.clone()) == Pushed::Overflowed {
             // The overflow emptied the queue, so the frame fits now.
-            self.queue.push(ended);
+            self.shared.queue.push(ended);
         }
-        self.queue.close();
+        self.shared.queue.close();
     }
 }
 
@@ -390,9 +419,9 @@ impl Host {
         }
     }
 
-    async fn close(self, timeout: Duration) {
+    async fn finish(self) {
         if let Self::Joined(joined) = self {
-            joined.close(timeout).await;
+            joined.finish().await;
         }
     }
 }
@@ -403,15 +432,60 @@ struct Joined {
     /// Reads from the session host into the page's queue until the connection must be replaced
     /// or the session ended.
     reader: JoinHandle<Departure>,
+    shared: Shared,
 }
 
 impl Joined {
-    /// Closes both halves of the connection, which makes the session host remove the viewer,
-    /// once what still waits is written or `timeout` passed.
-    async fn close(self, timeout: Duration) {
-        self.writer.finish(timeout).await;
-        self.reader.abort();
-        let _ = self.reader.await;
+    /// Takes nothing more for the session host and shows nothing more of it, and lets it handle
+    /// what was accepted: closes the connection once the session host has closed it, makes no
+    /// progress or has reached the limit, or soon after the relay has to close.
+    async fn finish(mut self) {
+        let Settings {
+            host_close_timeout,
+            finish_limit,
+            stall_limit,
+            ..
+        } = self.shared.settings;
+        let pending = Arc::clone(&self.writer.pending);
+        let closing = self.shared.closing.clone();
+        pending.finish();
+        let given_up = tokio::select! {
+            biased;
+            () = self.closed_by_the_session_host() => false,
+            () = async {
+                closing.cancelled().await;
+                tokio::time::sleep(host_close_timeout).await;
+            } => false,
+            () = tokio::time::sleep(finish_limit) => true,
+            () = pending.stalled(stall_limit) => true,
+        };
+        self.writer.task.abort();
+        let _ = (&mut self.writer.task).await;
+        // One that has finished may have given its result already.
+        if !self.reader.is_finished() {
+            self.reader.abort();
+            let _ = (&mut self.reader).await;
+        }
+        if given_up {
+            tracing::warn!(
+                "session {} did not take all input of a page that went: {}",
+                self.shared.target.name,
+                pending.unfinished()
+            );
+        }
+    }
+
+    /// Reads on until the session host closes the connection or the program ended. Cancelling it
+    /// loses nothing.
+    async fn closed_by_the_session_host(&mut self) {
+        // The page may have fallen behind just before it went, which stopped the reader.
+        while let Ok(Departure::Overflowed(reader)) = (&mut self.reader).await {
+            self.reader = tokio::spawn(read_host(
+                reader,
+                Arc::clone(&self.writer.pending),
+                self.shared.clone(),
+            ));
+        }
     }
 }
 
@@ -424,8 +498,10 @@ struct HostWriter {
 }
 
 /// What waits for the writer task, shared with it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Pending {
+    /// Whether the session host answers `ConfirmHandled`.
+    confirms: bool,
     state: Mutex<PendingState>,
     /// Holds a permit while there may be something for the writer task to do.
     wake: Notify,
@@ -433,20 +509,26 @@ struct Pending {
     room: Notify,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct PendingState {
     outbox: Outbox,
     release: PendingRelease,
-    /// The writer task ends once the outbox is empty.
-    closing: bool,
+    /// The writer task ends once the outbox is empty, and the reader queues nothing for the page.
+    finishing: bool,
+    /// Whether an input or message was taken out of the outbox and is not written in full.
+    writing_typed: bool,
+    /// Whether the writer task waits for an older connection.
+    held_back: bool,
+    /// When the session host was last seen to get on, or could last not be expected to.
+    progressed: Instant,
 }
 
 impl HostWriter {
     /// `confirms` says whether the session host answers `ConfirmHandled`.
-    fn spawn(writer: OwnedWriteHalf, prompt: Arc<PagePrompt>, confirms: bool) -> Self {
-        let pending = Arc::new(Pending::default());
+    fn spawn(writer: OwnedWriteHalf, shared: Shared, confirms: bool) -> Self {
+        let pending = Arc::new(Pending::new(confirms));
         Self {
-            task: tokio::spawn(write_host(writer, Arc::clone(&pending), prompt, confirms)),
+            task: tokio::spawn(write_host(writer, Arc::clone(&pending), shared)),
             pending,
         }
     }
@@ -497,13 +579,6 @@ impl HostWriter {
     fn is_full(&self) -> bool {
         self.pending.state().outbox.is_full()
     }
-
-    /// Lets the writer task write what still waits, for at most `timeout`.
-    async fn finish(mut self, timeout: Duration) {
-        self.pending.state().closing = true;
-        self.pending.wake.notify_one();
-        let _ = tokio::time::timeout(timeout, &mut self.task).await;
-    }
 }
 
 impl Drop for HostWriter {
@@ -513,6 +588,22 @@ impl Drop for HostWriter {
 }
 
 impl Pending {
+    fn new(confirms: bool) -> Self {
+        Self {
+            confirms,
+            state: Mutex::new(PendingState {
+                outbox: Outbox::default(),
+                release: PendingRelease::default(),
+                finishing: false,
+                writing_typed: false,
+                held_back: false,
+                progressed: Instant::now(),
+            }),
+            wake: Notify::new(),
+            room: Notify::new(),
+        }
+    }
+
     fn state(&self) -> MutexGuard<'_, PendingState> {
         // The state is consistent between its updates, so a panicking holder leaves nothing to
         // repair.
@@ -523,25 +614,103 @@ impl Pending {
     /// the page has asked for it again since.
     fn confirmed(&self, prompt: &PagePrompt) {
         let mut state = self.state();
+        state.progressed = Instant::now();
         if state.release.answered() {
             // Under the lock, so that the writer cannot renew the hold in between.
             prompt.release();
         }
     }
+
+    /// Lets the writer task write what still waits and end, and the reader queue nothing more for
+    /// the page. The size is no longer taken for a page that is not there.
+    fn finish(&self) {
+        let mut state = self.state();
+        state.finishing = true;
+        state.progressed = Instant::now();
+        state.outbox.drop_waiting_take();
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// Queues `item` for the page, or returns `None` when nothing more is shown to it.
+    fn show(&self, item: Outgoing, queue: &PageQueue) -> Option<Pushed> {
+        // Queued under the lock, so that nothing is once `finish` has returned.
+        let state = self.state();
+        (!state.finishing).then(|| queue.push(item))
+    }
+
+    /// Waits until no older connection to the session host is finishing, within the bounds of
+    /// `shared`.
+    async fn older_finished(&self, shared: &Shared) {
+        self.state().held_back = true;
+        tokio::select! {
+            biased;
+            () = shared.closing.cancelled() => {}
+            () = shared.order.older_finished() => {}
+        }
+        let mut state = self.state();
+        state.held_back = false;
+        state.progressed = Instant::now();
+    }
+
+    /// Completes once the session host has shown no progress for `limit`.
+    async fn stalled(&self, limit: Duration) {
+        loop {
+            let now = Instant::now();
+            let due = {
+                let state = self.state();
+                // A session host that confirms nothing shows no progress after the last write.
+                let shows_progress =
+                    self.confirms || state.writing_typed || !state.outbox.is_empty();
+                if shows_progress && !state.held_back {
+                    state.progressed + limit
+                } else {
+                    now + limit
+                }
+            };
+            if due <= now {
+                return;
+            }
+            tokio::time::sleep_until(due).await;
+        }
+    }
+
+    /// How much the session host did not take, without any of the typed text.
+    fn unfinished(&self) -> String {
+        let state = self.state();
+        let unwritten = state.outbox.typed() + usize::from(state.writing_typed);
+        let unwritten = format!("{unwritten} inputs and messages not written");
+        if self.confirms {
+            let marks = state.release.unanswered_marks();
+            format!("{unwritten}, {marks} progress marks not answered")
+        } else {
+            unwritten
+        }
+    }
 }
 
 /// Writes what waits in the outbox to the session host, one message at a time, until it is
-/// closing and empty or the connection fails, which the reader notices. Where the page asks to
-/// hold the prompt, what it sent after that waits until it does. Where it gives the prompt back, a
-/// session host that `confirms` is asked to, and the reader ends the hold with the reply; nothing
-/// waits for that here.
-async fn write_host(
-    mut writer: OwnedWriteHalf,
-    pending: Arc<Pending>,
-    prompt: Arc<PagePrompt>,
-    confirms: bool,
-) {
+/// finishing and empty or the connection fails, which the reader notices. Nothing is taken out
+/// while an older connection is finishing. Where the page asks to hold the prompt, what it sent
+/// after that waits until it does. Where it gives the prompt back, a session host that confirms is
+/// asked to, and the reader ends the hold with the reply; nothing waits for that here.
+async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>, shared: Shared) {
+    let prompt = &shared.prompt;
+    let mut typed_written: u32 = 0;
     loop {
+        let (empty, finishing) = {
+            let state = pending.state();
+            (state.outbox.is_empty(), state.finishing)
+        };
+        if empty {
+            if finishing {
+                return;
+            }
+            pending.wake.notified().await;
+            continue;
+        }
+        // Before the prompt is held, which the older connection may still need.
+        pending.older_finished(&shared).await;
         // The request stays in the outbox while the turn is waited for, so that it is not lost
         // with the connection.
         let holds_next = {
@@ -557,38 +726,63 @@ async fn write_host(
         }
         let next = {
             let mut state = pending.state();
+            state.progressed = Instant::now();
             match state.outbox.pop() {
-                Some(HostStep::Turn(TurnRequest::Release)) if confirms => {
+                Some(HostStep::Turn(TurnRequest::Release)) if pending.confirms => {
                     state.release.ask();
                     Some(HostStep::Write(Message::ConfirmHandled))
                 }
-                Some(step) => Some(step),
-                None if state.closing => return,
-                None => None,
+                next => {
+                    state.writing_typed = matches!(
+                        next,
+                        Some(HostStep::Write(Message::Input(_) | Message::Message { .. }))
+                    );
+                    next
+                }
             }
         };
         let message = match next {
             Some(HostStep::Write(message)) => message,
-            Some(HostStep::Turn(TurnRequest::Hold)) => continue,
             Some(HostStep::Turn(TurnRequest::Release)) => {
                 prompt.release();
                 continue;
             }
-            None => {
-                pending.wake.notified().await;
-                continue;
-            }
+            Some(HostStep::Turn(TurnRequest::Hold)) | None => continue,
         };
         pending.room.notify_one();
-        match protocol::write_message(&mut writer, &message).await {
-            Ok(()) => {}
-            Err(error @ ProtocolError::FrameTooLarge(_)) => {
-                tracing::debug!("cannot pass the page's message on to the session host: {error}");
+        if !write(&mut writer, &message).await {
+            return;
+        }
+        let marks = {
+            let mut state = pending.state();
+            let typed = std::mem::take(&mut state.writing_typed);
+            typed_written = typed_written.wrapping_add(typed.into());
+            let marks = typed
+                && pending.confirms
+                && typed_written.is_multiple_of(shared.settings.mark_interval);
+            if marks {
+                state.release.mark();
             }
-            Err(error) => {
-                tracing::debug!("cannot pass the page's input on to the session host: {error}");
-                return;
-            }
+            marks
+        };
+        if marks && !write(&mut writer, &Message::ConfirmHandled).await {
+            return;
+        }
+    }
+}
+
+/// Writes `message` to the session host, or leaves it out when it is too large. Returns whether the
+/// connection can be written to.
+async fn write(writer: &mut OwnedWriteHalf, message: &Message) -> bool {
+    match protocol::write_message(writer, message).await {
+        Ok(()) => true,
+        Err(error @ ProtocolError::FrameTooLarge(_)) => {
+            tracing::debug!("cannot pass the page's message on to the session host: {error}");
+            true
+        }
+        Err(error) => {
+            tracing::debug!("cannot pass the page's input on to the session host: {error}");
+            false
         }
     }
 }
@@ -615,48 +809,24 @@ async fn until_handled(mut reader: OwnedReadHalf, timeout: Duration) {
 
 /// Joins on the connection the relay started with, or, when that fails, looks for the session
 /// host again.
-async fn join_or_look_again(
-    connection: Connection,
-    target: Arc<Target>,
-    queue: PageQueue,
-    prompt: Arc<PagePrompt>,
-    settings: Settings,
-) -> Option<Joined> {
-    match join(
-        connection,
-        target.identity,
-        queue.clone(),
-        Arc::clone(&prompt),
-    )
-    .await
-    {
+async fn join_or_look_again(connection: Connection, shared: Shared) -> Option<Joined> {
+    match join(connection, shared.clone()).await {
         Ok(joined) => Some(joined),
         Err(NotJoined::AnotherSessionHost) => None,
-        Err(NotJoined::Failed) => look_again(target, queue, prompt, settings).await,
+        Err(NotJoined::Failed) => look_again(shared).await,
     }
 }
 
 /// Opens new connections to the session host and joins on the first that works, giving up once
 /// the session host is gone, another one has its name, or after the attempts the settings allow.
-async fn look_again(
-    target: Arc<Target>,
-    queue: PageQueue,
-    prompt: Arc<PagePrompt>,
-    settings: Settings,
-) -> Option<Joined> {
-    for attempt in 0..settings.lookup_attempts {
+async fn look_again(shared: Shared) -> Option<Joined> {
+    let target = &shared.target;
+    for attempt in 0..shared.settings.lookup_attempts {
         if attempt > 0 {
-            tokio::time::sleep(settings.lookup_interval).await;
+            tokio::time::sleep(shared.settings.lookup_interval).await;
         }
         match client::connect(&target.directory, &target.name, Role::Server).await {
-            Ok(connection) => match join(
-                connection,
-                target.identity,
-                queue.clone(),
-                Arc::clone(&prompt),
-            )
-            .await
-            {
+            Ok(connection) => match join(connection, shared.clone()).await {
                 Ok(joined) => return Some(joined),
                 Err(NotJoined::AnotherSessionHost) => return None,
                 Err(NotJoined::Failed) => {}
@@ -680,56 +850,49 @@ enum NotJoined {
 
 /// Joins as a browser viewer on `connection`: the session host's first message describes the
 /// session, and once joined it sends the size, the snapshot and whether this viewer is the
-/// responder, so the page is told to reset before that. With an `expected` identity, a session
+/// responder, so the page is told to reset before that. Where the target has an identity, a session
 /// host that announces another one is left before the page is told or sends it anything.
-async fn join(
-    connection: Connection,
-    expected: Option<HostIdentity>,
-    queue: PageQueue,
-    prompt: Arc<PagePrompt>,
-) -> Result<Joined, NotJoined> {
+async fn join(connection: Connection, shared: Shared) -> Result<Joined, NotJoined> {
     let (mut reader, mut writer) = connection.stream.into_split();
     let Ok(Some(Message::SessionInfo(info))) = protocol::read_message(&mut reader).await else {
         return Err(NotJoined::Failed);
     };
+    let expected = shared.target.identity;
     if expected.is_some() && HostIdentity::of(&info) != expected {
         return Err(NotJoined::AnotherSessionHost);
     }
-    if queue.push(Outgoing::Frame(ServerFrame::Reset)) != Pushed::Queued {
+    if shared.queue.push(Outgoing::Frame(ServerFrame::Reset)) != Pushed::Queued {
         return Err(NotJoined::Failed);
     }
     protocol::write_message(&mut writer, &Message::Join)
         .await
         .map_err(|_| NotJoined::Failed)?;
-    let writer = HostWriter::spawn(writer, Arc::clone(&prompt), info.takes_deliveries);
-    let reader = read_host(reader, queue, Arc::clone(&writer.pending), prompt);
+    let writer = HostWriter::spawn(writer, shared.clone(), info.takes_deliveries);
+    let reader = read_host(reader, Arc::clone(&writer.pending), shared.clone());
     Ok(Joined {
         writer,
         reader: tokio::spawn(reader),
+        shared,
     })
 }
 
 /// Queues what the session host sends for the page, without ever waiting for the page, and ends the
-/// page's hold on the prompt where the session host confirms a release.
-async fn read_host(
-    mut reader: OwnedReadHalf,
-    queue: PageQueue,
-    pending: Arc<Pending>,
-    prompt: Arc<PagePrompt>,
-) -> Departure {
+/// page's hold on the prompt where the session host confirms a release. Once the connection is
+/// finishing, what would be shown is thrown away.
+async fn read_host(mut reader: OwnedReadHalf, pending: Arc<Pending>, shared: Shared) -> Departure {
     loop {
         let Ok(Some(message)) = protocol::read_message(&mut reader).await else {
             return Departure::Lost;
         };
         match translate(message) {
-            Some(Step::Show(item)) => match queue.push(item) {
-                Pushed::Queued => {}
-                Pushed::Overflowed => return Departure::Overflowed(reader),
+            Some(Step::Show(item)) => match pending.show(item, &shared.queue) {
+                Some(Pushed::Queued) | None => {}
+                Some(Pushed::Overflowed) => return Departure::Overflowed(reader),
                 // The page is told the session ended already; nothing more is shown.
-                Pushed::Closed => return Departure::Lost,
+                Some(Pushed::Closed) => return Departure::Lost,
             },
             Some(Step::Exit(exit_code)) => return Departure::Exited(exit_code),
-            Some(Step::Confirmed) => pending.confirmed(&prompt),
+            Some(Step::Confirmed) => pending.confirmed(&shared.prompt),
             None => {}
         }
     }
@@ -952,8 +1115,10 @@ mod tests {
     use tokio_util::sync::PollSender;
 
     use super::*;
+    use crate::finishing::FinishingConnections;
     use crate::name_check::NameCheckSettings;
     use crate::prompt_turns::PromptTurns;
+    use crate::terminal::outbox::OUTBOX_LIMIT_COUNT;
 
     #[test]
     fn output_and_snapshots_are_shown_as_terminal_bytes() {
@@ -1130,6 +1295,33 @@ mod tests {
         Arc::new(PromptTurns::default().page(&target().name))
     }
 
+    /// What a relay without other company shares with its connections to [`target`].
+    fn shared(queue: &PageQueue, prompt: Arc<PagePrompt>) -> Shared {
+        let target = target();
+        let settings = Settings::default();
+        let order =
+            FinishingConnections::default().connection(&target.name, 1, settings.finish_limit);
+        Shared {
+            target: Arc::new(target),
+            queue: queue.clone(),
+            prompt,
+            order: Arc::new(order),
+            closing: CancellationToken::new(),
+            settings,
+        }
+    }
+
+    /// Like [`shared`], where only the session host with `identity` is to be joined.
+    fn shared_expecting(identity: HostIdentity, queue: &PageQueue) -> Shared {
+        Shared {
+            target: Arc::new(Target {
+                identity: Some(identity),
+                ..target()
+            }),
+            ..shared(queue, prompt())
+        }
+    }
+
     /// The identity `session_info` announces.
     const IDENTITY: HostIdentity = HostIdentity {
         session_host_pid: 4240,
@@ -1184,7 +1376,7 @@ mod tests {
     async fn joined(queue: &PageQueue) -> (Joined, UnixStream) {
         let (connection, mut host) = connection();
         send(&mut host, session_info()).await;
-        let joined = timeout(SOON, join(connection, None, queue.clone(), prompt()))
+        let joined = timeout(SOON, join(connection, shared(queue, prompt())))
             .await
             .unwrap()
             .unwrap();
@@ -1222,7 +1414,7 @@ mod tests {
         let (connection, mut host) = connection();
         send(&mut host, Message::Output(b"x".to_vec())).await;
 
-        let joined = timeout(SOON, join(connection, None, queue.clone(), prompt()))
+        let joined = timeout(SOON, join(connection, shared(&queue, prompt())))
             .await
             .unwrap();
 
@@ -1235,12 +1427,9 @@ mod tests {
         let (connection, mut host) = connection();
         send(&mut host, session_info()).await;
 
-        let joined = timeout(
-            SOON,
-            join(connection, Some(IDENTITY), queue.clone(), prompt()),
-        )
-        .await
-        .unwrap();
+        let joined = timeout(SOON, join(connection, shared_expecting(IDENTITY, &queue)))
+            .await
+            .unwrap();
 
         assert!(joined.is_ok());
         assert_eq!(received(&mut host).await, Some(Message::Join));
@@ -1255,7 +1444,7 @@ mod tests {
 
         let joined = timeout(
             SOON,
-            join(connection, Some(ANOTHER_IDENTITY), queue.clone(), prompt()),
+            join(connection, shared_expecting(ANOTHER_IDENTITY, &queue)),
         )
         .await
         .unwrap();
@@ -1310,9 +1499,16 @@ mod tests {
         let queue = PageQueue::new(PAGE_QUEUE_BYTES);
         let (joined, mut host) = joined(&queue).await;
 
-        joined.close(HOST_CLOSE_TIMEOUT).await;
+        let finishing = tokio::spawn(joined.finish());
 
         assert_eq!(received(&mut host).await, None);
+        ends_once_closed(finishing, host).await;
+    }
+
+    /// Closes the session host's end, and expects the relay's to end with it.
+    async fn ends_once_closed(ending: JoinHandle<()>, host: UnixStream) {
+        drop(host);
+        timeout(SOON, ending).await.unwrap().unwrap();
     }
 
     #[tokio::test]
@@ -1422,8 +1618,9 @@ mod tests {
             received(&mut host).await,
             Some(Message::Input(b"y".to_vec()))
         );
-        joined.close(HOST_CLOSE_TIMEOUT).await;
+        let finishing = tokio::spawn(joined.finish());
         assert_eq!(received(&mut host).await, None);
+        ends_once_closed(finishing, host).await;
     }
 
     #[tokio::test]
@@ -1436,24 +1633,112 @@ mod tests {
         joined
             .writer
             .pass_on(PageRequest::Size(SizeRequest::Release));
-        let closing = tokio::spawn(joined.close(SOON));
+        let finishing = tokio::spawn(joined.finish());
 
         read_filler(&mut host, filler).await;
         assert_eq!(received(&mut host).await, Some(Message::ReleaseSize));
         assert_eq!(received(&mut host).await, None);
-        timeout(SOON, closing).await.unwrap().unwrap();
+        ends_once_closed(finishing, host).await;
     }
 
     #[tokio::test]
-    async fn closing_with_nothing_waiting_does_not_wait_for_the_session_host() {
+    async fn closing_waits_for_the_session_host_although_nothing_waits_to_be_written() {
         let queue = PageQueue::new(PAGE_QUEUE_BYTES);
         let (joined, mut host) = joined(&queue).await;
 
-        timeout(Duration::from_millis(100), joined.close(SOON))
-            .await
-            .unwrap();
+        let mut finishing = tokio::spawn(joined.finish());
 
         assert_eq!(received(&mut host).await, None);
+        assert!(timeout(QUIET, &mut finishing).await.is_err());
+        ends_once_closed(finishing, host).await;
+    }
+
+    #[tokio::test]
+    async fn a_waiting_size_request_of_a_gone_page_is_discarded_and_its_release_is_written() {
+        for (request, written) in [
+            (SizeRequest::Take(SIZE), None),
+            (SizeRequest::Release, Some(Message::ReleaseSize)),
+        ] {
+            let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+            let (joined, mut host) = joined(&queue).await;
+            let filler = filler();
+            fill(&joined, &filler).await;
+            joined.writer.pass_on(PageRequest::Size(request));
+            joined.writer.pass_on(PageRequest::Input(b"last".to_vec()));
+
+            let finishing = tokio::spawn(joined.finish());
+
+            read_filler(&mut host, filler).await;
+            if written.is_some() {
+                assert_eq!(received(&mut host).await, written);
+            }
+            assert_eq!(
+                received(&mut host).await,
+                Some(Message::Input(b"last".to_vec()))
+            );
+            assert_eq!(received(&mut host).await, None);
+            ends_once_closed(finishing, host).await;
+        }
+    }
+
+    /// Sends more output than the connection and the page's queue hold together.
+    async fn send_much_output(host: &mut UnixStream) {
+        let sending = async {
+            for _ in 0..40 {
+                send(host, Message::Output(vec![b'x'; 64 * 1024])).await;
+            }
+        };
+        timeout(SOON, sending).await.expect("the output is read");
+    }
+
+    /// Takes what is left in `queue`, which must be only the reset that comes with joining.
+    async fn assert_only_reset(queue: &PageQueue) {
+        queue.close();
+        assert_eq!(queued(queue).await, Outgoing::Frame(ServerFrame::Reset));
+        assert_eq!(timeout(SOON, queue.next()).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn what_the_session_host_sends_after_its_page_went_is_never_queued_for_the_page() {
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let (joined, mut host) = joined(&queue).await;
+        let filler = filler();
+        fill(&joined, &filler).await;
+        let pending = Arc::clone(&joined.writer.pending);
+
+        let finishing = tokio::spawn(joined.finish());
+        while !pending.state().finishing {
+            tokio::task::yield_now().await;
+        }
+        send_much_output(&mut host).await;
+
+        read_filler(&mut host, filler).await;
+        assert_eq!(received(&mut host).await, None);
+        ends_once_closed(finishing, host).await;
+        assert_only_reset(&queue).await;
+    }
+
+    #[tokio::test]
+    async fn input_of_a_page_that_fell_behind_just_before_it_went_arrives_in_full() {
+        let queue = PageQueue::new(1000);
+        let (joined, mut host) = joined(&queue).await;
+        let filler = filler();
+        fill(&joined, &filler).await;
+        for _ in 0..2 {
+            send(&mut host, Message::Output(vec![b'x'; 900])).await;
+        }
+        while !joined.reader.is_finished() {
+            tokio::task::yield_now().await;
+        }
+
+        let finishing = tokio::spawn(joined.finish());
+        send_much_output(&mut host).await;
+
+        read_filler(&mut host, filler).await;
+        assert_eq!(received(&mut host).await, None);
+        ends_once_closed(finishing, host).await;
+        queue.close();
+        assert_eq!(timeout(SOON, queue.next()).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -1489,8 +1774,7 @@ mod tests {
     async fn a_size_request_sent_while_joining_is_passed_on_after_the_join() {
         let queue = PageQueue::new(PAGE_QUEUE_BYTES);
         let (connection, mut session_host) = connection();
-        let mut host =
-            Host::joining(join(connection, None, queue.clone(), prompt()).map(Result::ok));
+        let mut host = Host::joining(join(connection, shared(&queue, prompt())).map(Result::ok));
 
         host.pass_on(PageRequest::Size(SizeRequest::Take(SIZE)));
         host.pass_on(PageRequest::Input(b"dropped".to_vec()));
@@ -1507,8 +1791,9 @@ mod tests {
             received(&mut session_host).await,
             Some(Message::ReleaseSize)
         );
-        host.close(HOST_CLOSE_TIMEOUT).await;
+        let finishing = tokio::spawn(host.finish());
         assert_eq!(received(&mut session_host).await, None);
+        ends_once_closed(finishing, session_host).await;
     }
 
     #[tokio::test]
@@ -1531,7 +1816,7 @@ mod tests {
             Change::Departed(Departure::Lost)
         ));
         let (connection, mut session_host) = connection();
-        host.join_again(join(connection, None, queue.clone(), prompt()).map(Result::ok));
+        host.join_again(join(connection, shared(&queue, prompt())).map(Result::ok));
         send(&mut session_host, session_info()).await;
 
         assert!(matches!(
@@ -1543,8 +1828,9 @@ mod tests {
             received(&mut session_host).await,
             Some(Message::TakeSize(SIZE))
         );
-        host.close(HOST_CLOSE_TIMEOUT).await;
+        let finishing = tokio::spawn(host.finish());
         assert_eq!(received(&mut session_host).await, None);
+        ends_once_closed(finishing, session_host).await;
     }
 
     #[tokio::test]
@@ -1554,22 +1840,13 @@ mod tests {
             directory: SocketDirectory::new(runtime_dir.path().to_owned()),
             ..target()
         };
-        let settings = Settings {
-            lookup_interval: Duration::from_secs(3600),
-            ..Settings::default()
+        let shared = Shared {
+            target: Arc::new(target),
+            settings: without_second_look(),
+            ..shared(&PageQueue::new(PAGE_QUEUE_BYTES), prompt())
         };
 
-        let joined = timeout(
-            SOON,
-            look_again(
-                Arc::new(target),
-                PageQueue::new(PAGE_QUEUE_BYTES),
-                prompt(),
-                settings,
-            ),
-        )
-        .await
-        .unwrap();
+        let joined = timeout(SOON, look_again(shared)).await.unwrap();
 
         assert!(joined.is_none());
     }
@@ -1666,6 +1943,11 @@ mod tests {
             Some(frame)
         }
 
+        /// Waits until the relay has let go of the page: it neither reads it nor sends to it.
+        async fn gone(&self) {
+            timeout(SOON, self.frames.closed()).await.unwrap();
+        }
+
         /// How many frames the page sent that the relay has not read yet.
         fn unread(&self) -> usize {
             self.frames.max_capacity() - self.frames.capacity()
@@ -1714,7 +1996,8 @@ mod tests {
         host: Connection,
     ) -> JoinHandle<()> {
         let closing = app.shutdown.clone();
-        tokio::spawn(Relay::new(app, target, None, 1, settings, closing).run(page, host))
+        let connection = app.next_page_connection();
+        tokio::spawn(Relay::new(app, target, None, connection, settings, closing).run(page, host))
     }
 
     #[tokio::test]
@@ -1752,8 +2035,8 @@ mod tests {
 
         page_handle.send(ws::Message::Close(None)).await;
 
-        timeout(SOON, relay).await.unwrap().unwrap();
         assert_eq!(received(&mut host).await, None);
+        ends_once_closed(relay, host).await;
     }
 
     /// Settings under which a second look for a session host never comes within a test.
@@ -1847,7 +2130,8 @@ mod tests {
 
     /// A relay running between a stand-in page and a session host it joined.
     struct Running {
-        _state: tempfile::TempDir,
+        /// Where the server writes, unless another relay on the same server keeps it.
+        _state: Option<tempfile::TempDir>,
         app: Arc<AppState>,
         relay: JoinHandle<()>,
         page: PageHandle,
@@ -1865,17 +2149,44 @@ mod tests {
 
     async fn start_with(info: Message, settings: Settings, page_capacity: usize) -> Running {
         let (state, app) = app();
+        Running {
+            _state: Some(state),
+            ..start_on(app, info, settings, page_capacity).await
+        }
+    }
+
+    async fn start_on(
+        app: Arc<AppState>,
+        info: Message,
+        settings: Settings,
+        page_capacity: usize,
+    ) -> Running {
         let (page, page_handle) = StandInPage::new(page_capacity);
         let (connection, mut host) = connection();
         send(&mut host, info).await;
         let relay = spawn_relay(Arc::clone(&app), target(), settings, page, connection);
         assert_eq!(received(&mut host).await, Some(Message::Join));
         Running {
-            _state: state,
+            _state: None,
             app,
             relay,
             page: page_handle,
             host,
+        }
+    }
+
+    impl Running {
+        /// Another page's relay to the same session on the same server, which `self` must outlive.
+        async fn another(&self, settings: Settings) -> Self {
+            start_on(Arc::clone(&self.app), session_info(), settings, 4).await
+        }
+
+        /// Has the page send `input` and a close frame, and waits until the relay has let go of
+        /// the page.
+        async fn send_and_go(&self, input: &[Vec<u8>]) {
+            send_input(&self.page, input).await;
+            self.page.send(ws::Message::Close(None)).await;
+            self.page.gone().await;
         }
     }
 
@@ -2030,6 +2341,9 @@ mod tests {
 
         drop(running.page);
 
+        assert_eq!(received(&mut running.host).await, None);
+        assert!(!may_deliver(&running.app, QUIET).await);
+        drop(running.host);
         assert!(may_deliver(&running.app, SOON).await);
         timeout(SOON, running.relay).await.unwrap().unwrap();
     }
@@ -2041,9 +2355,8 @@ mod tests {
         let page = Arc::new(turns.page(&name));
         let (connection, mut session_host) = connection();
         send(&mut session_host, confirming_session_info()).await;
-        let joined = join(connection, None, PageQueue::new(PAGE_QUEUE_BYTES), page)
-            .await
-            .unwrap();
+        let queue = PageQueue::new(PAGE_QUEUE_BYTES);
+        let joined = join(connection, shared(&queue, page)).await.unwrap();
         joined.writer.pass_on(PageRequest::Turn(TurnRequest::Hold));
         joined
             .writer
@@ -2070,7 +2383,7 @@ mod tests {
         let page = Arc::new(turns.page(&target().name));
         let (connection, mut session_host) = connection();
         send(&mut session_host, confirming_session_info()).await;
-        let joined = join(connection, None, queue.clone(), Arc::clone(&page))
+        let joined = join(connection, shared(queue, Arc::clone(&page)))
             .await
             .unwrap();
         joined.writer.pass_on(PageRequest::Turn(TurnRequest::Hold));
@@ -2097,7 +2410,7 @@ mod tests {
         let (turns, page, mut host) = lost_before_the_reply(&queue).await;
         let name = target().name;
         let (connection, mut session_host) = connection();
-        host.join_again(join(connection, None, queue, page).map(Result::ok));
+        host.join_again(join(connection, shared(&queue, page)).map(Result::ok));
         assert!(timeout(QUIET, turns.deliver(&name)).await.is_err());
 
         send(&mut session_host, confirming_session_info()).await;
@@ -2118,7 +2431,7 @@ mod tests {
         let queue = PageQueue::new(PAGE_QUEUE_BYTES);
         let (turns, page, mut host) = lost_before_the_reply(&queue).await;
         let (connection, mut session_host) = connection();
-        host.join_again(join(connection, None, queue, page).map(Result::ok));
+        host.join_again(join(connection, shared(&queue, page)).map(Result::ok));
 
         host.pass_on(PageRequest::Turn(TurnRequest::Hold));
         send(&mut session_host, confirming_session_info()).await;
@@ -2162,6 +2475,9 @@ mod tests {
 
         drop(running.page);
 
+        assert_eq!(received(&mut running.host).await, None);
+        assert!(!may_deliver(&running.app, QUIET).await);
+        drop(running.host);
         assert!(may_deliver(&running.app, SOON).await);
         timeout(SOON, running.relay).await.unwrap().unwrap();
     }
@@ -2178,9 +2494,7 @@ mod tests {
             // The hold is asked for while joining, and still waits for the delivery both times
             // the connection is lost.
             let (connection, mut session_host) = connection();
-            host.join_again(
-                join(connection, None, queue.clone(), Arc::clone(&page)).map(Result::ok),
-            );
+            host.join_again(join(connection, shared(&queue, Arc::clone(&page))).map(Result::ok));
             if asks {
                 host.pass_on(PageRequest::Turn(TurnRequest::Hold));
             }
@@ -2197,7 +2511,7 @@ mod tests {
             ));
         }
         let (connection, mut session_host) = connection();
-        host.join_again(join(connection, None, queue, page).map(Result::ok));
+        host.join_again(join(connection, shared(&queue, page)).map(Result::ok));
         send(&mut session_host, session_info()).await;
         timeout(SOON, host.changed()).await.unwrap();
         host.pass_on(PageRequest::Input(b"path".to_vec()));
@@ -2257,11 +2571,11 @@ mod tests {
             _state,
             relay,
             mut host,
-            page: _page,
+            page,
             ..
         } = start(short_timings(), 1).await;
 
-        timeout(LIMIT + MARGIN, relay).await.unwrap().unwrap();
+        timeout(LIMIT + MARGIN, page.gone()).await.unwrap();
 
         assert!(
             started.elapsed() >= LIMIT,
@@ -2269,6 +2583,8 @@ mod tests {
             started.elapsed()
         );
         assert_eq!(received(&mut host).await, None);
+        assert!(!relay.is_finished());
+        ends_once_closed(relay, host).await;
     }
 
     #[tokio::test]
@@ -2372,12 +2688,15 @@ mod tests {
         let resumed = Instant::now();
         read_filler(&mut host, input).await;
 
-        timeout(LIMIT + MARGIN, relay).await.unwrap().unwrap();
+        timeout(LIMIT + MARGIN, page.gone()).await.unwrap();
         assert!(
             resumed.elapsed() >= LIMIT,
             "dropped {:?} after reading resumed",
             resumed.elapsed()
         );
+        assert_eq!(received(&mut host).await, None);
+        assert!(!relay.is_finished());
+        ends_once_closed(relay, host).await;
     }
 
     /// How a page goes.
@@ -2473,6 +2792,400 @@ mod tests {
                 .all(|(_, reading)| reading.input == sent && reading.output_failed_after.is_none()),
             "{described:#?}"
         );
+    }
+
+    #[tokio::test]
+    async fn the_page_is_not_read_while_too_many_inputs_wait() {
+        let mut running = start(Settings::default(), 2 * OUTBOX_LIMIT_COUNT).await;
+        let filler = filler();
+        send_input(&running.page, &filler).await;
+        let small: Vec<Vec<u8>> = (0..OUTBOX_LIMIT_COUNT + 20)
+            .map(|n| n.to_string().into_bytes())
+            .collect();
+        send_input(&running.page, &small).await;
+
+        tokio::time::sleep(QUIET).await;
+
+        assert!(running.page.unread() > 0, "the relay kept reading the page");
+        read_filler(&mut running.host, filler).await;
+        read_filler(&mut running.host, small).await;
+        assert_eq!(running.page.unread(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_prompt_a_gone_page_held_stays_held_until_its_input_is_handled() {
+        let mut running = start_confirming().await;
+        let filler = filler();
+        running.page.send(ws::Message::Text(HOLD.into())).await;
+        running.send_and_go(&filler).await;
+        assert!(!may_deliver(&running.app, QUIET).await);
+
+        read_filler(&mut running.host, filler).await;
+        assert_eq!(received(&mut running.host).await, None);
+        assert!(!may_deliver(&running.app, QUIET).await);
+
+        drop(running.host);
+        assert!(may_deliver(&running.app, SOON).await);
+    }
+
+    #[tokio::test]
+    async fn a_page_that_went_is_no_longer_pinged_while_its_input_finishes() {
+        let mut running = start(short_timings(), 64).await;
+        running.send_and_go(&filler()).await;
+
+        // What was sent before is still there to take; the end after it leaves no way to send more.
+        while running.page.take().await.is_some() {}
+
+        assert!(!running.relay.is_finished());
+    }
+
+    /// As many small inputs, each of which names itself in a log.
+    fn small_inputs(count: usize) -> Vec<Vec<u8>> {
+        (0..count)
+            .map(|n| format!("typed {n}").into_bytes())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_session_host_that_makes_progress_is_waited_for_past_the_stall_limit() {
+        let settings = Settings {
+            stall_limit: Duration::from_secs(1),
+            mark_interval: 2,
+            ..Settings::default()
+        };
+        let mut running = start_with(confirming_session_info(), settings, 64).await;
+        let input = small_inputs(11);
+        running.send_and_go(&input).await;
+        let went = Instant::now();
+        for pair in input.chunks(2) {
+            read_filler(&mut running.host, pair.to_vec()).await;
+            if pair.len() == 2 {
+                assert_eq!(
+                    received(&mut running.host).await,
+                    Some(Message::ConfirmHandled)
+                );
+            }
+        }
+        assert_eq!(received(&mut running.host).await, None);
+
+        for _ in 0..5 {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            send(&mut running.host, Message::Handled).await;
+        }
+
+        assert!(went.elapsed() > settings.stall_limit);
+        assert!(!running.relay.is_finished());
+        ends_once_closed(running.relay, running.host).await;
+    }
+
+    /// What is logged on this thread while it lives.
+    struct Log {
+        file: tempfile::NamedTempFile,
+        _logging: tracing::subscriber::DefaultGuard,
+        /// While only one dispatcher exists, a log line first reached on the thread of another
+        /// test is switched off for all threads.
+        _second: tracing::Dispatch,
+    }
+
+    impl Log {
+        fn new() -> Self {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_ansi(false)
+                .with_writer(file.reopen().unwrap())
+                .finish();
+            Self {
+                file,
+                _logging: tracing::subscriber::set_default(subscriber),
+                _second: tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()),
+            }
+        }
+
+        /// The lines about input that was not taken.
+        fn lines(&self) -> Vec<String> {
+            self.text()
+                .lines()
+                .filter(|line| line.contains("did not take all input"))
+                .map(str::to_owned)
+                .collect()
+        }
+
+        fn text(&self) -> String {
+            std::fs::read_to_string(self.file.path()).unwrap()
+        }
+    }
+
+    fn stalling_soon() -> Settings {
+        Settings {
+            stall_limit: LIMIT,
+            mark_interval: 1,
+            ..Settings::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_host_that_makes_no_progress_is_left_at_the_stall_limit() {
+        let log = Log::new();
+        let mut running = start_with(confirming_session_info(), stalling_soon(), 4).await;
+        let went = Instant::now();
+        running.send_and_go(&small_inputs(2)).await;
+
+        timeout(SOON, running.relay).await.unwrap().unwrap();
+
+        assert!(went.elapsed() >= LIMIT, "left after {:?}", went.elapsed());
+        let lines = log.lines();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].ends_with("0 inputs and messages not written, 2 progress marks not answered"),
+            "{lines:?}"
+        );
+        let output = Message::Output(b"x".to_vec());
+        let sent = protocol::write_message(&mut running.host, &output).await;
+        assert!(sent.is_err(), "the connection still stands");
+    }
+
+    #[tokio::test]
+    async fn a_session_host_that_stops_reading_is_left_at_the_stall_limit() {
+        let log = Log::new();
+        let input = filler();
+        let mut running = start(stalling_soon(), 4).await;
+        let went = Instant::now();
+        running.send_and_go(&input).await;
+
+        timeout(SOON, running.relay).await.unwrap().unwrap();
+
+        assert!(went.elapsed() >= LIMIT, "left after {:?}", went.elapsed());
+        let mut whole = 0;
+        while let Ok(Some(Message::Input(_))) = protocol::read_message(&mut running.host).await {
+            whole += 1;
+        }
+        let lines = log.lines();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let unwritten = format!(": {} inputs and messages not written", input.len() - whole);
+        assert!(lines[0].ends_with(&unwritten), "{lines:?}, {whole} arrived");
+    }
+
+    #[tokio::test]
+    async fn a_session_host_that_confirms_nothing_is_waited_for_until_the_cap() {
+        let settings = Settings {
+            finish_limit: Duration::from_secs(1),
+            stall_limit: Duration::from_millis(200),
+            ..stalling_soon()
+        };
+        let mut running = start(settings, 4).await;
+        let input = small_inputs(3);
+        let went = Instant::now();
+        running.send_and_go(&input).await;
+        read_filler(&mut running.host, input).await;
+        assert_eq!(received(&mut running.host).await, None);
+
+        timeout(SOON, running.relay).await.unwrap().unwrap();
+
+        assert!(
+            went.elapsed() >= settings.finish_limit,
+            "left after {:?}",
+            went.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_wait_ends_at_the_cap_whatever_the_progress() {
+        let log = Log::new();
+        let settings = Settings {
+            finish_limit: Duration::from_secs(3),
+            stall_limit: Duration::from_secs(2),
+            mark_interval: 1,
+            ..Settings::default()
+        };
+        let mut running = start_with(confirming_session_info(), settings, 16).await;
+        // Keeps what follows the request to hold the prompt from being written.
+        let _delivery = running.app.prompt_turns.deliver(&target().name).await;
+        let input = small_inputs(3);
+        send_input(&running.page, &input).await;
+        running.page.send(ws::Message::Text(HOLD.into())).await;
+        running
+            .page
+            .send(ws::Message::Text(
+                r#"{"type":"message","text":"typed message"}"#.into(),
+            ))
+            .await;
+        let went = Instant::now();
+        running.send_and_go(&small_inputs(2)).await;
+        for chunk in input {
+            assert_eq!(
+                received(&mut running.host).await,
+                Some(Message::Input(chunk))
+            );
+            assert_eq!(
+                received(&mut running.host).await,
+                Some(Message::ConfirmHandled)
+            );
+        }
+
+        for _ in 0..2 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            send(&mut running.host, Message::Handled).await;
+        }
+        timeout(SOON, running.relay).await.unwrap().unwrap();
+
+        let waited = went.elapsed();
+        assert!(
+            waited >= settings.finish_limit && waited < settings.finish_limit + MARGIN,
+            "left after {waited:?}"
+        );
+        let lines = log.lines();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].ends_with(
+                "session work did not take all input of a page that went: \
+                 3 inputs and messages not written, 1 progress marks not answered"
+            ),
+            "{lines:?}"
+        );
+        assert!(!log.text().contains("typed"), "{}", log.text());
+    }
+
+    #[tokio::test]
+    async fn a_stopping_server_ends_the_wait_within_a_second() {
+        let running = start(Settings::default(), 4).await;
+        running.send_and_go(&filler()).await;
+        assert!(!running.relay.is_finished());
+
+        running.app.shutdown.cancel();
+
+        timeout(HOST_CLOSE_TIMEOUT + MARGIN, running.relay)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stopping_server_is_not_held_up_by_a_page_and_a_session_host_that_both_hang() {
+        /// How long the server waits for its connections when it stops.
+        const DRAIN: Duration = Duration::from_secs(2);
+        let mut running = start(Settings::default(), 4).await;
+        send_input(&running.page, &filler()).await;
+        let page_takes = running.page.sent.max_capacity();
+        for _ in 0..=page_takes {
+            send(&mut running.host, Message::Output(b"x".to_vec())).await;
+        }
+        while running.page.sent.len() < page_takes {
+            tokio::task::yield_now().await;
+        }
+
+        running.app.shutdown.cancel();
+
+        timeout(DRAIN, running.relay).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_page_that_comes_back_types_after_what_the_old_connection_left() {
+        let mut old = start(Settings::default(), 4).await;
+        let left = filler();
+        old.send_and_go(&left).await;
+
+        let mut new = old.another(Settings::default()).await;
+        new.page.send(input(b"new")).await;
+
+        assert_nothing_received(&mut new.host).await;
+        read_filler(&mut old.host, left).await;
+        assert_eq!(received(&mut old.host).await, None);
+        assert_nothing_received(&mut new.host).await;
+        drop(old.host);
+        assert_eq!(
+            received(&mut new.host).await,
+            Some(Message::Input(b"new".to_vec()))
+        );
+    }
+
+    #[tokio::test]
+    async fn late_input_of_the_old_connection_does_not_take_the_size_from_the_page_that_came_back()
+    {
+        let mut old = start(Settings::default(), 4).await;
+        let left = filler();
+        old.send_and_go(&left).await;
+
+        let mut new = old.another(Settings::default()).await;
+        new.page
+            .send(ws::Message::Text(
+                r#"{"type":"fit","cols":80,"rows":24}"#.into(),
+            ))
+            .await;
+
+        // Input takes the size for its connection, so the request comes after all of it.
+        read_filler(&mut old.host, left).await;
+        assert_nothing_received(&mut new.host).await;
+        drop(old.host);
+        assert_eq!(received(&mut new.host).await, Some(Message::TakeSize(SIZE)));
+    }
+
+    #[tokio::test]
+    async fn a_page_that_comes_back_goes_ahead_once_its_own_bound_passed() {
+        let old = start(Settings::default(), 4).await;
+        old.send_and_go(&filler()).await;
+        let settings = Settings {
+            finish_limit: Duration::from_secs(1),
+            ..Settings::default()
+        };
+        let mut new = old.another(settings).await;
+
+        let began = Instant::now();
+        new.page.send(input(b"first")).await;
+        assert_eq!(
+            received(&mut new.host).await,
+            Some(Message::Input(b"first".to_vec()))
+        );
+        assert!(
+            began.elapsed() >= settings.finish_limit,
+            "went ahead after {:?}",
+            began.elapsed()
+        );
+
+        let again = Instant::now();
+        new.page.send(input(b"second")).await;
+        assert_eq!(
+            received(&mut new.host).await,
+            Some(Message::Input(b"second".to_vec()))
+        );
+        assert!(again.elapsed() < settings.finish_limit, "it waited again");
+        assert!(!old.relay.is_finished());
+    }
+
+    #[tokio::test]
+    async fn a_page_that_comes_back_before_the_old_one_counts_as_gone_does_not_wait() {
+        let old = start(Settings::default(), 4).await;
+        send_input(&old.page, &filler()).await;
+
+        let mut new = old.another(Settings::default()).await;
+        new.page.send(input(b"new")).await;
+
+        assert_eq!(
+            received(&mut new.host).await,
+            Some(Message::Input(b"new".to_vec()))
+        );
+        assert!(!old.page.frames.is_closed());
+    }
+
+    #[tokio::test]
+    async fn waiting_for_an_older_connection_is_no_stall_of_the_session_host() {
+        let old = start(Settings::default(), 4).await;
+        old.send_and_go(&filler()).await;
+        let settings = Settings {
+            stall_limit: Duration::from_millis(300),
+            ..Settings::default()
+        };
+        let mut new = old.another(settings).await;
+        new.send_and_go(&[b"new".to_vec()]).await;
+
+        tokio::time::sleep(settings.stall_limit * 3).await;
+        drop(old.host);
+
+        assert_eq!(
+            received(&mut new.host).await,
+            Some(Message::Input(b"new".to_vec()))
+        );
+        assert_eq!(received(&mut new.host).await, None);
     }
 
     fn target() -> Target {

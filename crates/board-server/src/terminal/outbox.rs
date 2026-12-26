@@ -12,6 +12,9 @@ use board_session_host::protocol::Message;
 
 /// The most bytes of input and messages that may wait before the page is no longer read.
 pub(super) const OUTBOX_LIMIT_BYTES: usize = 1024 * 1024;
+/// The most inputs and messages that may wait before the page is no longer read. How long a session
+/// host takes for them follows their number more than their size.
+pub(super) const OUTBOX_LIMIT_COUNT: usize = 512;
 
 /// What the page asks the session size to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +54,8 @@ pub(super) struct Outbox {
     waiting: VecDeque<Waiting>,
     /// The bytes of input and messages in `waiting`.
     bytes: usize,
+    /// How many inputs and messages are in `waiting`.
+    typed: usize,
     /// Where in `waiting` the size request is, when one waits.
     size_at: Option<usize>,
 }
@@ -66,11 +71,13 @@ enum Waiting {
 impl Outbox {
     pub(super) fn push_input(&mut self, bytes: Vec<u8>) {
         self.bytes += bytes.len();
+        self.typed += 1;
         self.waiting.push_back(Waiting::Input(bytes));
     }
 
     pub(super) fn push_message(&mut self, text: String) {
         self.bytes += text.len();
+        self.typed += 1;
         self.waiting.push_back(Waiting::Message(text));
     }
 
@@ -87,6 +94,15 @@ impl Outbox {
         match self.waiting.remove(at) {
             Some(Waiting::Size(request)) => Some(request),
             other => unreachable!("the outbox lost track of its size request: {other:?}"),
+        }
+    }
+
+    /// Drops a request to take the size that still waits; one to give it up stays.
+    pub(super) fn drop_waiting_take(&mut self) {
+        if let Some(at) = self.size_at
+            && matches!(self.waiting[at], Waiting::Size(SizeRequest::Take(_)))
+        {
+            self.take_size();
         }
     }
 
@@ -117,10 +133,12 @@ impl Outbox {
         Some(match next {
             Waiting::Input(bytes) => {
                 self.bytes -= bytes.len();
+                self.typed -= 1;
                 HostStep::Write(Message::Input(bytes))
             }
             Waiting::Message(text) => {
                 self.bytes -= text.len();
+                self.typed -= 1;
                 HostStep::Write(Message::Message { text })
             }
             Waiting::Size(request) => HostStep::Write(request.into()),
@@ -128,14 +146,18 @@ impl Outbox {
         })
     }
 
-    #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
         self.waiting.is_empty()
     }
 
+    /// How many inputs and messages wait.
+    pub(super) fn typed(&self) -> usize {
+        self.typed
+    }
+
     /// Whether more input and messages wait than the page may send before it is read again.
     pub(super) fn is_full(&self) -> bool {
-        self.bytes > OUTBOX_LIMIT_BYTES
+        self.bytes > OUTBOX_LIMIT_BYTES || self.typed > OUTBOX_LIMIT_COUNT
     }
 }
 
@@ -280,6 +302,24 @@ mod tests {
         outbox.push_input(vec![b'x'; OUTBOX_LIMIT_BYTES - 5]);
         outbox.push_message("hello".into());
         outbox.push_size(SizeRequest::Take(SMALL));
+        assert!(!outbox.is_full());
+
+        outbox.push_input(b"!".to_vec());
+        assert!(outbox.is_full());
+
+        outbox.pop();
+        assert!(!outbox.is_full());
+    }
+
+    #[test]
+    fn the_outbox_is_full_above_the_limit_by_count_of_inputs_and_messages() {
+        let mut outbox = Outbox::default();
+        for _ in 1..OUTBOX_LIMIT_COUNT {
+            outbox.push_input(b"x".to_vec());
+        }
+        outbox.push_message("hello".into());
+        outbox.push_size(SizeRequest::Take(SMALL));
+        outbox.push_turn(TurnRequest::Hold);
         assert!(!outbox.is_full());
 
         outbox.push_input(b"!".to_vec());

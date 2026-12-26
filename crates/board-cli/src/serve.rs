@@ -35,7 +35,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 
 /// How long a stop request waits for the open pages to be closed and for the typed deliveries
 /// under way: the page's closing frame and what still waits for the session host may take up to a
-/// second each.
+/// second each, side by side.
 const CONNECTIONS_CLOSE_DRAIN: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]

@@ -25,6 +25,7 @@ use crate::addresses::ListenStates;
 use crate::callers_record::CallersRecord;
 use crate::ending::Endings;
 use crate::error::{Error, chain};
+use crate::finishing::FinishingConnections;
 use crate::images;
 use crate::images::directory::ImagesDirectory;
 use crate::initiative_readings::InitiativeReadings;
@@ -68,6 +69,7 @@ pub(crate) struct AppState {
     /// closed its page.
     pub page_relays: TaskTracker,
     pub prompt_turns: PromptTurns,
+    pub finishing_connections: FinishingConnections,
     pub typed_deliveries: TypedDeliveries,
     /// The starts that succeeded, from which the starting sessions are worked out.
     pub starting: StartingSessions,
@@ -125,6 +127,7 @@ impl AppState {
             starts: tokio::sync::Mutex::new(()),
             page_relays: TaskTracker::new(),
             prompt_turns: PromptTurns::default(),
+            finishing_connections: FinishingConnections::default(),
             typed_deliveries: TypedDeliveries::default(),
             starting: StartingSessions::default(),
             automatic_pr_listed: Notify::new(),
