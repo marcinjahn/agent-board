@@ -2278,8 +2278,18 @@ The server carries these files in its binary: build it again to see a change on 
 
 ## Running the tests
 
+While working, the Rust tests of one crate and of all that depends on it (`rdeps`), or of that
+crate alone (`package`):
+
 ```sh
-cargo nextest run --workspace
+cargo nextest run --locked --workspace -E 'rdeps(<crate>)'
+cargo nextest run --locked --workspace -E 'package(<crate>)'
+```
+
+Everything, once before a push:
+
+```sh
+cargo nextest run --locked --workspace
 node --test tests/page/*.test.js
 ```
 

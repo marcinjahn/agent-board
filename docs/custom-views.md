@@ -56,7 +56,7 @@ Then, as far as the view needs them:
    each item through `board_core::item_write::write`), the routes and handler as in step 6, a module
    in `crates/board-cli/src/commands/`, the command and its dispatch in `commands/mod.rs` (also
    `COMMANDS_WITH_HELP`), the help texts in `crates/board-cli/src/commands/help.rs` and the help
-   snapshots in `crates/board-cli/tests/help.rs`.
+   snapshots in `crates/board-cli/tests/it/help.rs`.
 8. `styles/components.css`: CSS under `.custom-view` in its layer, with the values of
    `styles/tokens.css`, only if the classes listed in
    [The view contract](#the-view-contract) are not enough.
@@ -332,7 +332,7 @@ A new view therefore needs no layout code. `node tests/page/third-view/check.mjs
 | Part                       | Test                                                                                                                                                    |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Registration               | A unit test in `crates/board-core/src/views.rs`: when the view is declared and drawn.                                                                   |
-| Rules of rows and commands | Unit tests in `board-core`, route tests in `crates/board-server/tests/`, command tests in `crates/board-cli/tests/`.                                    |
+| Rules of rows and commands | Unit tests in `board-core`, route tests in `crates/board-server/tests/it/`, command tests in `crates/board-cli/tests/it/`.                              |
 | View module                | `tests/page/view-contract.test.js`, which runs by itself for every file of `views/`, and a test of its own, `tests/page/<name>-view.test.js`.           |
 | Chapter                    | A test in `views.rs` wants a chapter for every registered view. `tests/page/view-document.test.js` wants every member of the contract in this document. |
 
@@ -354,16 +354,26 @@ The contract test demands of a module:
 
 `tools` in this test only records the calls, so `draw` must not read what a tool returns.
 
+While working, run the Rust tests of the crate you changed and of all that depends on it
+(`rdeps`), or of that crate alone (`package`):
+
+```sh
+cargo nextest run --locked --workspace -E 'rdeps(<crate>)'
+cargo nextest run --locked --workspace -E 'package(<crate>)'
+```
+
+Once before a push, everything:
+
 ```sh
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
-cargo nextest run --locked --workspace --no-fail-fast
+cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
 node --test tests/page/*.test.js
 ```
 
-A new or changed help text fails its snapshot in `crates/board-cli/tests/help.rs`. Read the
+A new or changed help text fails its snapshot in `crates/board-cli/tests/it/help.rs`. Read the
 `.snap.new` file beside the snapshot and rename it over the old one if it is right.
 
 ## Requests from outside
