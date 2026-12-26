@@ -1,0 +1,8 @@
+---
+source: crates/board-cli/tests/it/board_commands.rs
+expression: "report(&board, &output)"
+---
+exit: 1
+--- stdout ---
+--- stderr ---
+agent-board: session missing has no board; a session gets one when it is started with `agent-board launch`

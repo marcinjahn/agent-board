@@ -1,0 +1,8 @@
+---
+source: crates/board-cli/tests/it/board_commands.rs
+expression: "report(&board, &output)"
+---
+exit: 0
+--- stdout ---
+rotate-key is marked done on the board; its session checks it and closes it
+--- stderr ---

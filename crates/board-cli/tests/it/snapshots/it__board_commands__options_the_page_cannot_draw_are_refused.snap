@@ -1,0 +1,8 @@
+---
+source: crates/board-cli/tests/it/board_commands.rs
+expression: "report(&board, &output)"
+---
+exit: 1
+--- stdout ---
+--- stderr ---
+agent-board: options must be a list of {"label": "...", "detail": "..."} objects, each with a label; detail is optional

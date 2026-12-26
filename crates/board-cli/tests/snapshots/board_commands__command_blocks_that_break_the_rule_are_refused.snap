@@ -1,8 +1,0 @@
----
-source: crates/board-cli/tests/board_commands.rs
-expression: "report(&board, &output)"
----
-exit: 1
---- stdout ---
---- stderr ---
-agent-board: commands must be a list of {"text": "...", "label": "..."} objects, label optional: a text cannot contain the character U+00A0

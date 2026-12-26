@@ -1,0 +1,30 @@
+---
+source: crates/board-cli/tests/it/board_commands.rs
+expression: "report(&board, &shown)"
+---
+exit: 0
+--- stdout ---
+{
+  "archived": false,
+  "updatedAt": "[time]",
+  "id": "s1",
+  "needsYou": 1,
+  "live": false,
+  "controllable": false,
+  "items": [
+    {
+      "status": "open",
+      "kind": "decision",
+      "title": "Pick a TTL",
+      "options": [
+        {
+          "label": "5m"
+        }
+      ],
+      "updatedAt": "[time]",
+      "seq": 1,
+      "id": "pick-ttl"
+    }
+  ]
+}
+--- stderr ---

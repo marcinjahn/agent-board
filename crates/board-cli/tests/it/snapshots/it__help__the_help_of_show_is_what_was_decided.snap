@@ -1,0 +1,18 @@
+---
+source: crates/board-cli/tests/it/help.rs
+expression: "help_of(&[\"show\", \"--help\"], false)"
+---
+Print a session's board as JSON: the session and its items.
+
+Usage: agent-board show
+
+  --session <SID>  another session than the one this runs in
+
+An item holds the fields written to it and those the server adds. Among them,
+user is what the user handed back: the answer to a decision, or the done mark
+on an action.
+
+A refusal prints the reason and exits with status 1.
+
+Example:
+  agent-board show

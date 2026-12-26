@@ -1,0 +1,42 @@
+---
+source: crates/board-cli/tests/it/help.rs
+expression: "help_of(&[\"kill\", \"--help\"], false)"
+---
+End sessions: their programs are asked to end, and killed if they do not.
+
+Usage: agent-board kill [--force] <NAME>...
+       agent-board kill [--force] --all
+
+Arguments:
+  [NAME]...  The sessions' names, as agent-board list shows them
+
+Options:
+      --all    End every running session
+      --force  Also end a session that cannot be reached or does not go
+  -h, --help   Print this help
+
+Each session named ends for every terminal and viewer showing it, the one it
+was launched from included, and each gets its prompt back as when the program
+exits on its own. The program is asked to terminate first, and is killed if it
+has not ended after 10 seconds. For a cage session the container is removed.
+
+The program is not asked about unsaved work. To end one session politely
+instead, attach to it and exit the program: agent-board attach <NAME>.
+--all ends every running session at once, without asking.
+
+Use --force when kill says that it could not reach a session or that the
+session has not ended. The way above is tried first. Only when it fails is the
+agent-board process that hosts the session ended itself. The program loses
+its terminal then and normally ends with it, but that is not checked, and the
+container of a cage session may keep running.
+
+Examples:
+  agent-board kill api
+  agent-board kill api web
+  agent-board kill --all
+  agent-board kill --force api
+
+Good to know:
+  Run this on the host, not inside a cage.
+  It returns when the sessions are gone. Its status is 0 only when every
+  session ended.
