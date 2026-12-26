@@ -1,7 +1,7 @@
 // A made-up custom view, which the board does not ship.
 
-import * as ItemRules from "../../../src/rules/item-rules.js";
-import * as Views from "../../../src/views.js";
+import * as ItemRules from "../../../src/rules/item-rules.ts";
+import * as Views from "../../../src/views.ts";
 
 var STATES = {
   reading: { tone: "accent", text: "Reading" },

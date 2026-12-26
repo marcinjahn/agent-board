@@ -6,21 +6,21 @@ import "./styles/components.css";
 
 import xterm from "@xterm/xterm/lib/xterm.js";
 
-import { TerminalQueue } from "./rules/terminal-queue.js";
-import * as TerminalSize from "./rules/terminal-size.js";
-import * as StorageCarryOver from "./rules/storage-carry-over.js";
-import * as PageLayout from "./rules/page-layout.js";
-import * as SessionFollow from "./rules/session-follow.js";
-import * as SessionStarting from "./rules/session-starting.js";
-import * as ItemRules from "./rules/item-rules.js";
-import * as SessionState from "./rules/session-state.js";
-import * as MirroredItems from "./rules/mirrored-items.js";
-import * as NotificationRules from "./rules/notification-rules.js";
-import * as PushRules from "./rules/push-rules.js";
-import * as ListUpdate from "./rules/list-update.js";
-import * as ImageAttach from "./rules/image-attach.js";
-import * as Views from "./views.js";
-import "./registered-views.js";
+import { TerminalQueue } from "./rules/terminal-queue.ts";
+import * as TerminalSize from "./rules/terminal-size.ts";
+import * as StorageCarryOver from "./rules/storage-carry-over.ts";
+import * as PageLayout from "./rules/page-layout.ts";
+import * as SessionFollow from "./rules/session-follow.ts";
+import * as SessionStarting from "./rules/session-starting.ts";
+import * as ItemRules from "./rules/item-rules.ts";
+import * as SessionState from "./rules/session-state.ts";
+import * as MirroredItems from "./rules/mirrored-items.ts";
+import * as NotificationRules from "./rules/notification-rules.ts";
+import * as PushRules from "./rules/push-rules.ts";
+import * as ListUpdate from "./rules/list-update.ts";
+import * as ImageAttach from "./rules/image-attach.ts";
+import * as Views from "./views.ts";
+import "./registered-views.ts";
 
 var Terminal = xterm.Terminal;
 

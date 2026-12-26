@@ -114,7 +114,7 @@ test("the licence of xterm.js is in the script and in the stylesheet", () => {
 });
 
 test("the shipped views are in the build and the made-up one is not", () => {
-  const nameOf = (file) => path.basename(file, ".js");
+  const nameOf = (file) => path.parse(file).name;
   const shipped = fs.readdirSync(path.join(WEB, "src", "views")).map(nameOf);
   const madeUp = fs.readdirSync(THIRD_VIEW).map(nameOf);
   assert.ok(madeUp.length > 0);

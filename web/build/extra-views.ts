@@ -20,7 +20,7 @@ function listOf(directory: string | undefined): string {
   const files = directory
     ? fs
         .readdirSync(directory)
-        .filter((file) => file.endsWith(".js"))
+        .filter((file) => /\.[jt]s$/.test(file) && !file.endsWith(".d.ts"))
         .sort()
         .map((file) => path.resolve(directory, file))
     : [];

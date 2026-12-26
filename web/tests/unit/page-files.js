@@ -9,7 +9,7 @@ const PUBLIC = path.join(ROOT, "web", "public");
 
 export const PAGE = path.join(ROOT, "web", "index.html");
 export const PAGE_SCRIPT = path.join(SOURCES, "board.js");
-export const VIEWS_SCRIPT = path.join(SOURCES, "views.js");
+export const VIEWS_SCRIPT = path.join(SOURCES, "views.ts");
 export const VIEW_MODULES = path.join(SOURCES, "views");
 export const STYLES = path.join(SOURCES, "styles");
 export const SERVICE_WORKER = path.join(PUBLIC, "service-worker.js");
@@ -22,7 +22,7 @@ export const SCRIPTS = [
     PAGE_SCRIPT,
     ...fs
       .readdirSync(SOURCES, { recursive: true })
-      .filter((file) => file.endsWith(".js"))
+      .filter((file) => /\.[jt]s$/.test(file) && !file.endsWith(".d.ts"))
       .map((file) => path.join(SOURCES, file)),
   ]),
 ];
