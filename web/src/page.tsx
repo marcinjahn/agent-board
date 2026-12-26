@@ -2,6 +2,7 @@
 
 import { render } from "preact";
 
+import { foldKeyHints } from "./components/key-hints.tsx";
 import { Page, observeStartBar } from "./components/page.tsx";
 import type { PageProps } from "./components/page.tsx";
 import * as PhoneBar from "./components/phone-bar.tsx";
@@ -13,14 +14,17 @@ import { isInControlBar, markMenuOpen, placeControlBar } from "./control-bar.ts"
 import { barStands, writeArrangement, writeBarHeight, writeSessionsOpen } from "./frame.ts";
 import { chooseParts, closeControlView, handleValues } from "./layout.ts";
 import { pageScript } from "./page-script.ts";
+import { hasBesideTerminal } from "./sessions.ts";
 import type { Arrangement, ControlParts, ShownViews } from "./rules/page-layout.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
 export { cutAdjustment, cutStrandedAdjustment } from "./components/handle.tsx";
+export { mainScroll } from "./components/page.tsx";
+export { mountPageState, readPageState, unmountPageState } from "./components/page-states.tsx";
 export { barBottom, barHasFocus, barHeight, focusBarTitle } from "./components/phone-bar.tsx";
-export { listOverflows, listScroll, revealNewCurrentTab } from "./components/sessions-list.tsx";
+export { listScroll, revealNewCurrentTab } from "./components/sessions-list.tsx";
 export { focusStartButton } from "./components/start-button.tsx";
 export { focusRailButton } from "./components/terminal-rail.tsx";
 
@@ -32,6 +36,7 @@ let drawn: PageProps = {
   startFormShown: false,
   timeLabels: 0,
   moreBelow: { overflows: false, below: null },
+  note: "",
   handleValues: {},
   onListScroll: showRowsBelow,
   onListResize: fitSessionList,
@@ -65,10 +70,16 @@ export function drawPage(chosen: { arrangement: Arrangement; shown: ShownViews }
       ...chosen,
       ready: BoardStore.phase.value === "ready",
       sessions: SessionsList.readSessions(chosen.arrangement),
+      besideTerminal: hasBesideTerminal(),
       pageOpen: LayoutStore.pageOpen.value,
       rail: chosen.shown.rail ? readRail() : null,
     },
   });
+}
+
+/* Has the note say what it now is to say; the caller keeps the place in the lists. */
+export function drawNote(): void {
+  draw({ note: BoardStore.note.value });
 }
 
 /* Shows the bar where the parts around the terminal include it, and puts the Control bar into its
@@ -185,7 +196,7 @@ export function settleSessionList(top: number): void {
 }
 
 function fitSessionList(): void {
-  pageScript().foldKeyHints();
+  foldKeyHints();
   showRowsBelow();
 }
 

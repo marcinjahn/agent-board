@@ -33,6 +33,9 @@ export const phase = signal<"loading" | "ready">("loading");
 
 export const offline = signal(false);
 
+/* What the page says above the lists; "" for nothing. */
+export const note = signal("");
+
 export const shownBoard = signal("");
 
 /* Counts the reads of the board, in the order they were asked for. */

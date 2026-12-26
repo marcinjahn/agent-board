@@ -3,18 +3,19 @@ import type { ComponentChildren, HTMLAttributes } from "preact";
 
 /* The elements whose content and attributes `board.js` writes, each with all that is in it. */
 export const HANDED_OVER = [
-  "key-hints",
   "notify",
   "reach",
   "phone-panel",
   "reach-warnings",
-  "main-scroll",
   "start-panel",
-  "note",
   "app",
   "control",
   "control-bar",
 ] as const;
+
+/* The elements that `board.js` makes, empty, and removes for a component to render into, by
+   selector. */
+export const MOUNT_POINTS = [".blank"] as const;
 
 /* The elements of which `board.js` writes only the attributes, by selector. A component draws what
    is in them and gives them attributes that never change. */
@@ -36,7 +37,7 @@ export const FRAME_ATTRIBUTES = [
 ] as const;
 
 type Props = Omit<HTMLAttributes<HTMLElement>, "id"> & {
-  as: "div" | "details" | "p" | "section" | "main";
+  as: "div" | "p" | "section" | "main";
   id: (typeof HANDED_OVER)[number];
   children?: ComponentChildren;
 };

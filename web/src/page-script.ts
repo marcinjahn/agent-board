@@ -35,8 +35,6 @@ export type PageScript = {
   /** Shows or hides the ended sessions in the list. */
   toggleEnded(): void;
   pressStartButton(): void;
-  /** Folds the keyboard shortcuts where the list of sessions needs their room. */
-  foldKeyHints(): void;
 };
 
 let registered: PageScript | null = null;

@@ -45,9 +45,6 @@ export const placeRest = signal<{ distance: number; scroll: number; lists: Drawn
 /* Where the lists were when they went off the page, see leavePlace(). */
 export const placeLeft = signal<{ sid: string; key: string; offset: number } | null>(null);
 
-/* Whether the shortcuts shown name the one into the terminal. */
-export const keyHintsTerminal = signal<boolean | null>(null);
-
 /* A redraw was put off, see requestRender(). */
 export const renderDeferred = signal(false);
 

@@ -243,7 +243,7 @@ function namedOfWrap(lookup, nodes, attributes) {
 /**
  * Every place where an element of the page has a second owner, as sentences. A source is
  * `{ file, text }`; `components` are those that render the page, `mount` the one of them that
- * mounts it in `.wrap`. The three lists are those of `components/handed-over.tsx`.
+ * mounts it in `.wrap`. The four lists are those of `components/handed-over.tsx`.
  */
 export function secondOwners({
   script,
@@ -252,6 +252,7 @@ export function secondOwners({
   handedOver,
   attributesHandedOver,
   frameAttributes,
+  mountPoints = [],
 }) {
   const faults = [];
   const sources = components.map((source) => ({
@@ -328,6 +329,10 @@ export function secondOwners({
     }
   }
 
+  for (const selector of mountPoints)
+    if (found(selector).length)
+      faults.push(`${selector} is a mount point, but rendered by a component`);
+
   for (const { file, nodes } of sources)
     for (const { node, ids, selectors } of lookupsIn(nodes)) {
       const asked = selectors ?? ids?.map((id) => `#${id}`);
@@ -354,6 +359,18 @@ export function secondOwners({
       .filter((node) => isText(node) && !asking.has(node))
       .map((node) => node.value),
   );
+  for (const selector of mountPoints) {
+    const made = nodes.filter((node) => isMadeBy(node, selector));
+    if (!made.length)
+      faults.push(`${selector} is a mount point, but ${script.file} does not make it`);
+    for (const node of made)
+      if (node.arguments.length > 2 || node.arguments[1].properties.length > 1)
+        faults.push(`${script.file} fills ${selector}, which a component renders into`);
+  }
+  for (const { selectors } of lookups)
+    for (const selector of selectors ?? [])
+      if (mountPoints.includes(selector))
+        faults.push(`${script.file} reaches ${selector}, which a component renders into`);
   const owned = (selector) =>
     found(selector).filter((element) => !isLent(element));
   for (const { node, ids, selectors } of lookups) {
@@ -410,6 +427,18 @@ export function secondOwners({
         `${script.file} names #${node.value.value} in a record, which a component owns`,
       );
   return faults;
+}
+
+/* Whether `node` is the call of `h()` that makes an element of the class `selector` names. */
+function isMadeBy(node, selector) {
+  return (
+    node.type === "CallExpression" &&
+    node.callee.name === "h" &&
+    !!node.arguments[1]?.properties?.some(
+      (property) =>
+        property.key.name === "class" && `.${property.value.value}` === selector,
+    )
+  );
 }
 
 /* Whether what `lookup` finds is kept in a variable of which no property is used. */

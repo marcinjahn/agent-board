@@ -10,6 +10,7 @@ import {
   ATTRIBUTES_HANDED_OVER,
   FRAME_ATTRIBUTES,
   HANDED_OVER,
+  MOUNT_POINTS,
 } from "../../src/components/handed-over.tsx";
 import {
   COMPONENTS,
@@ -36,6 +37,7 @@ test("no element of the page has a second owner", () => {
       handedOver: HANDED_OVER,
       attributesHandedOver: ATTRIBUTES_HANDED_OVER,
       frameAttributes: FRAME_ATTRIBUTES,
+      mountPoints: MOUNT_POINTS,
     }),
     [],
   );
@@ -85,6 +87,7 @@ describe("a second owner is found", () => {
     mount = "",
     handedOver = ["lent"],
     attributesHandedOver = [".wrap", ".foot"],
+    mountPoints = [],
   }) {
     return secondOwners({
       script: { file: "script.js", text: SCRIPT + script },
@@ -97,6 +100,7 @@ describe("a second owner is found", () => {
       handedOver,
       attributesHandedOver,
       frameAttributes: ["data-view", "dragging", "--width"],
+      mountPoints,
     });
   }
 
@@ -337,6 +341,42 @@ describe("a second owner is found", () => {
     assert.ok(
       faults.includes("<p> of other.tsx renders #lent, which is handed over"),
     );
+  });
+
+  const made = `$("lent").append(h("div", { class: "spot" }));`;
+
+  test("but none where it only makes a mount point", () => {
+    assert.deepStrictEqual(
+      faultsOf({ script: made, mountPoints: [".spot"] }),
+      [],
+    );
+  });
+
+  test.each([
+    [
+      "the script fills a mount point",
+      { script: `h("div", { class: "spot" }, "text");` },
+      /script\.js fills \.spot/,
+    ],
+    [
+      "the script gives a mount point its text",
+      { script: `h("div", { class: "spot", text: "text" });` },
+      /script\.js fills \.spot/,
+    ],
+    [
+      "the script looks a mount point up",
+      { script: `${made} document.querySelector(".spot").remove();` },
+      /script\.js reaches \.spot/,
+    ],
+    ["nothing makes a mount point", {}, /does not make it/],
+    [
+      "a component renders a mount point",
+      { script: made, component: `const a = <div class="spot" />;` },
+      /rendered by a component/,
+    ],
+  ])("when %s", (_, sources, expected) => {
+    const faults = faultsOf({ ...sources, mountPoints: [".spot"] });
+    assert.ok(faults.some((fault) => expected.test(fault)), faults.join("; "));
   });
 
   test("when a list names an element that no component hands over", () => {

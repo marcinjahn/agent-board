@@ -8,6 +8,7 @@ import { isEnded, needsYou as needingUser, onBoard } from "./rules/notification-
 import * as SessionState from "./rules/session-state.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
+import * as LayoutStore from "./stores/layout.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 
@@ -135,6 +136,12 @@ export function controlState(session: ListedSession): "unlinked" | "ended" | "li
 export function controlLive(): boolean {
   const session = BoardStore.phase.value === "ready" ? currentSession() : undefined;
   return !!session && !session.unreadable && controlState(session) === "live";
+}
+
+/* Whether the session on screen has its terminal beside the Decisions view, open or closed. */
+export function hasBesideTerminal(): boolean {
+  const { decisions, control, rail } = LayoutStore.shown.value;
+  return decisions && (control || rail) && controlLive();
 }
 
 export function otherSessionsWaiting(): number {

@@ -4,6 +4,8 @@ import type { Arrangement, DividerValues, ShownViews } from "../rules/page-layou
 import type { HandleId } from "../stores/layout.ts";
 import { HandedOver } from "./handed-over.tsx";
 import { Handle } from "./handle.tsx";
+import { KeyHints } from "./key-hints.tsx";
+import { Note } from "./note.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
 import type { BarSnapshot } from "./phone-bar.tsx";
 import { SessionsList } from "./sessions-list.tsx";
@@ -19,6 +21,8 @@ export type PageSnapshot = {
   /** The board was read. */
   ready: boolean;
   sessions: SessionsSnapshot;
+  /** The terminal stands beside the Decisions view, open or closed. */
+  besideTerminal: boolean;
   /** The sessions page is open. */
   pageOpen: boolean;
   /** Null while the Control view is not closed. */
@@ -34,6 +38,7 @@ export type PageProps = {
   startFormShown: boolean;
   timeLabels: number;
   moreBelow: MoreBelow;
+  note: string;
   /** Of each handle that was on screen, the values it had last. */
   handleValues: Partial<Record<HandleId, DividerValues>>;
   onListScroll: () => void;
@@ -68,6 +73,13 @@ export function Page(props: PageProps) {
 }
 
 const startBar = createRef<HTMLDivElement>();
+const scroller = createRef<HTMLDivElement>();
+
+/* What scrolls the workspace where its columns do not scroll by themselves. */
+export function mainScroll(): HTMLElement {
+  if (!scroller.current) throw new Error("the workspace is not on the page");
+  return scroller.current;
+}
 
 export function observeStartBar(observer: ResizeObserver): void {
   if (startBar.current) observer.observe(startBar.current);
@@ -101,19 +113,16 @@ function SessionsColumn({
       >
         {paged && startButton}
       </SessionsList>
-      <SessionsFoot covered={!!snapshot?.pageOpen} />
+      <SessionsFoot snapshot={snapshot} />
     </div>
   );
 }
 
-/* Nothing behind the sessions page takes the focus: `covered` says that it is open. */
-function SessionsFoot({ covered }: { covered: boolean }) {
+/* Nothing behind the sessions page takes the focus. */
+function SessionsFoot({ snapshot }: { snapshot: PageSnapshot | null }) {
   return (
-    <div class="sessions-foot" inert={covered}>
-      <HandedOver as="details" class="key-hints" id="key-hints" hidden>
-        <summary id="key-hints-summary">Keyboard shortcuts</summary>
-        <p class="keys" id="key-list"></p>
-      </HandedOver>
+    <div class="sessions-foot" inert={!!snapshot?.pageOpen}>
+      <KeyHints hidden={!snapshot?.ready} terminal={!!snapshot?.besideTerminal} />
       <HandedOver as="div" class="notify" id="notify" hidden />
       <HandedOver as="p" class="reach" id="reach" hidden />
       <HandedOver as="div" class="phone-panel" id="phone-panel" hidden />
@@ -122,10 +131,10 @@ function SessionsFoot({ covered }: { covered: boolean }) {
   );
 }
 
-function Workspace({ snapshot, handleValues, onOpenTerminal }: PageProps) {
+function Workspace({ snapshot, note, handleValues, onOpenTerminal }: PageProps) {
   return (
     <div class="workspace" inert={!!snapshot?.pageOpen}>
-      <HandedOver as="div" class="main-scroll" id="main-scroll">
+      <div ref={scroller} class="main-scroll" id="main-scroll">
         <HandedOver
           as="section"
           class="start-panel"
@@ -133,14 +142,14 @@ function Workspace({ snapshot, handleValues, onOpenTerminal }: PageProps) {
           aria-label="Start session"
           hidden
         />
-        <HandedOver as="p" class="note" id="note" role="status" hidden />
+        <Note text={note} />
         <HandedOver as="main" id="app">
           <div class="main-column" id="main-views">
             <header class="head" id="session"></header>
           </div>
           <div class="main-column" id="main-items" hidden></div>
         </HandedOver>
-      </HandedOver>
+      </div>
       <Handle
         id="divider"
         class="divider"

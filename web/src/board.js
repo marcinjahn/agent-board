@@ -27,7 +27,7 @@ import {
   currentSession,
   displayedTitle,
   endStage,
-  endedSessions,
+  hasBesideTerminal,
   isEnded,
   needsYou,
   needsYouCount,
@@ -49,6 +49,7 @@ import {
   drawBar,
   drawBarTitle,
   drawHandleValues,
+  drawNote,
   drawPage,
   drawParts,
   drawStartButton,
@@ -56,15 +57,18 @@ import {
   focusBarTitle,
   focusRailButton,
   focusStartButton,
-  listOverflows,
   listScroll,
+  mainScroll,
   measureBar,
   mountPage,
+  mountPageState,
+  readPageState,
   revealNewCurrentTab,
   sessionListHasFocus,
   sessionStatesChanged,
   settleSessionList,
   showSessionMenu,
+  unmountPageState,
 } from "./page.tsx";
 import { cssValue } from "./css-values.ts";
 import { barStands, drawnAs, writeCompactView } from "./frame.ts";
@@ -136,7 +140,6 @@ registerPageScript({
   },
   toggleEnded: toggleEnded,
   pressStartButton: pressStartButton,
-  foldKeyHints: foldKeyHints,
 });
 
 var Terminal = xterm.Terminal;
@@ -316,12 +319,10 @@ function isOpen(item) {
 }
 
 function setNote(text) {
-  var note = $("note");
-  if (note.textContent === (text || "")) return;
+  if (BoardStore.note.value === text) return;
   keepPlace(function () {
-    note.replaceChildren();
-    if (text) append(note, noticeContent("warn", text));
-    note.hidden = !text;
+    BoardStore.note.value = text;
+    drawNote();
   });
 }
 
@@ -623,15 +624,6 @@ function openSession(sid, view) {
   closeSessionsPage();
 }
 
-/* Whether the session on screen has its terminal beside the Decisions view, open or closed. */
-function hasBesideTerminal() {
-  return (
-    LayoutStore.shown.value.decisions &&
-    (LayoutStore.shown.value.control || LayoutStore.shown.value.rail) &&
-    controlLive()
-  );
-}
-
 /* Gives the keyboard to the terminal beside the Decisions view, which opens if it is closed;
    false when there is none there. */
 function focusBesideTerminal() {
@@ -767,7 +759,7 @@ function dropCopyAdvice() {
   if (!advice || advice.form.contains(document.activeElement)) return;
   RowStore.copyAdvice.value = null;
   advice.form.querySelector(".unsaved").hidden = true;
-  if ($("note").textContent === advice.text) setNote("");
+  if (BoardStore.note.value === advice.text) setNote("");
 }
 
 /* Says why a change was not saved, also in the row's line `at` where it has one, since the
@@ -1022,13 +1014,6 @@ function restoreFocus(memo) {
   if (id) $(id).focus({ preventScroll: true });
 }
 
-function blank() {
-  return h.apply(
-    null,
-    ["div", { class: "blank" }].concat([].slice.call(arguments)),
-  );
-}
-
 /* The rows below `parts`, from top to bottom: with `all` also those in a folded or closed one. */
 function rowsBelow(parts, all) {
   return parts.reduce(function (rows, part) {
@@ -1050,13 +1035,13 @@ function scrollerOf(column) {
 }
 
 function decisionsScroller() {
-  return scrollerOf($("main-scroll"));
+  return scrollerOf(mainScroll());
 }
 
 /* The part of the window the lists are seen in: that of what scrolls them, below the bar where
    that sticks to its top. */
 function areaSeen() {
-  var column = $("main-scroll");
+  var column = mainScroll();
   if (decisionsScroller() === column) {
     var box = column.getBoundingClientRect();
     return { top: box.top, bottom: box.bottom };
@@ -1220,7 +1205,6 @@ function renderPage() {
   /* The Control view alone keeps the header. */
   $("app").hidden = !shown.decisions && $("session").hidden;
   var layoutChanged = showSideBySide(shown.decisions && shown.control);
-  renderKeyHints();
   var steps = updateApp(session, listed);
   dropCopyAdvice();
   placeByMeasures();
@@ -1239,7 +1223,7 @@ function updateApp(session, listed) {
   if (!listed) {
     DrawingStore.lists.value = null;
     clearColumns();
-    append($("main-views"), emptyPage(session));
+    showPageState(session);
     return [];
   }
   if (!DrawingStore.lists.value || DrawingStore.lists.value.sid !== session.id) {
@@ -1260,40 +1244,18 @@ function updateApp(session, listed) {
 /* The session's header stays where it is, and with it the focus in it. */
 function clearColumns() {
   var header = $("session");
+  unmountPageState();
   while (header.nextSibling) header.nextSibling.remove();
   $("main-items").replaceChildren();
 }
 
-/* What the page says when it has no session to show, or null when it has one. */
-function emptyPage(session) {
-  if (BoardStore.phase.value === "loading")
-    return blank(
-      h(
-        "p",
-        { class: "empty loading" },
-        h("span", { class: "mark", "aria-hidden": "true" }, icon("dotted")),
-        "Loading sessions…",
-      ),
-    );
-  if (session) return null;
-  if (endedSessions().length)
-    return blank(
-      h("h1", { text: "No open sessions" }),
-      h("p", {
-        class: "goal",
-        text: "Sessions whose Claude Code has ended are hidden. Bring them back with the “ended” button among the sessions.",
-      }),
-    );
-  return blank(
-    h("h1", { text: "No sessions on this board yet" }),
-    h(
-      "p",
-      { class: "goal" },
-      "Start one with New session, or with ",
-      h("code", { text: "agent-board launch" }),
-      " in a terminal. Its queue of things you need to do, decide and merge will appear here.",
-    ),
-  );
+/* What stands in place of a session, if anything does, goes below the header. */
+function showPageState(session) {
+  var state = readPageState(session);
+  if (!state) return;
+  var box = h("div", { class: "blank" });
+  mountPageState(box, state);
+  append($("main-views"), box);
 }
 
 /* The DOM forms of the marks, counts and notices; marks.ts says what each carries. */
@@ -1335,36 +1297,6 @@ function toggleEnded() {
 }
 
 /* ---------- what does not fit of the list at the side ---------- */
-
-/* Folded while the list does not fit with them unfolded, and under the bar, where no list
-   stands beside them. */
-function foldKeyHints() {
-  var hints = $("key-hints");
-  if (LayoutStore.keyHintsChosen.value) return;
-  if (barStands()) {
-    hints.open = false;
-    return;
-  }
-  hints.open = true;
-  hints.open = !listOverflows();
-}
-
-function renderKeyHints() {
-  $("key-hints").hidden = BoardStore.phase.value !== "ready";
-  var terminal = hasBesideTerminal();
-  if (DrawingStore.keyHintsTerminal.value === terminal) return;
-  DrawingStore.keyHintsTerminal.value = terminal;
-  $("key-list").replaceChildren();
-  append(
-    $("key-list"),
-    keyHint(["/"], "search"),
-    keyHint(["j", "k"], "move"),
-    keyHint(["h", "l"], "switch session"),
-    keyHint(["space"], "check or answer"),
-    keyHint(["enter"], "open link"),
-    terminal ? keyHint(["i"], "type in the terminal") : null,
-  );
-}
 
 /* Those of the selected session. */
 function openActionsAndDecisions() {
@@ -6593,10 +6525,6 @@ if (document.fonts) {
   document.fonts.ready.then(updateLayout);
   document.fonts.addEventListener("loadingdone", updateLayout);
 }
-$("key-hints-summary").append(icon("fold"));
-$("key-hints-summary").addEventListener("click", function () {
-  LayoutStore.keyHintsChosen.value = true;
-});
 $("terminal-close").prepend(icon("terminal-close"));
 $("terminal-close").addEventListener("click", function () {
   closeControlView(true);
