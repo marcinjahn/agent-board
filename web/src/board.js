@@ -8,7 +8,6 @@ import xterm from "@xterm/xterm/lib/xterm.js";
 
 import { TerminalQueue } from "./rules/terminal-queue.ts";
 import * as TerminalSize from "./rules/terminal-size.ts";
-import * as StorageCarryOver from "./rules/storage-carry-over.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import * as SessionStarting from "./rules/session-starting.ts";
@@ -20,6 +19,19 @@ import * as PushRules from "./rules/push-rules.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import * as ImageAttach from "./rules/image-attach.ts";
 import * as Views from "./views.ts";
+import {
+  STARTING,
+  getJson,
+  postJson,
+  request,
+  sendForReply,
+  serverAddress,
+  sessionPath,
+  startingName,
+  terminalUrl,
+} from "./server.ts";
+import { put } from "./stores/keyed.ts";
+import * as Remembered from "./stores/remembered.ts";
 import "./registered-views.ts";
 
 var Terminal = xterm.Terminal;
@@ -30,15 +42,8 @@ var COPIED_MS = 2000;
 var END_CONFIRM_MS = 5000;
 /* Longer than the board server's grace period and forced stage together. */
 var STARTING_END_MS = 20000;
-/* What the id of a starting session begins with; no sid holds a colon. */
-var STARTING = "starting:";
 var UNSAFE_FOR_CLAUDE =
   /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
-var NOTIFY_PREF_KEY = "agent-board.browser-notifications";
-var TURN_NOTIFY_PREF_KEY = "agent-board.turn-notifications";
-var NOTIFIED_KEY = "agent-board.notified";
-/* The id the host gave this browser when a tap subscribed it to push notifications. */
-var PUSH_DEVICE_KEY = "agent-board.push-device";
 var PUSH_WAIT_MS = 30000;
 /* The type of the message service-worker.js sends for a tap on a notification. */
 var NOTIFICATION_TAPPED = "agent-board-notification";
@@ -47,20 +52,18 @@ var NOTIFICATION_TAPPED = "agent-board-notification";
 var NOTIFY_SWITCHES = [
   {
     name: "needsYou",
-    key: NOTIFY_PREF_KEY,
+    key: Remembered.NOTIFY_PREF_KEY,
     label: "Browser notifications are ",
     subject: "browser notifications",
   },
   {
     name: "turnEnded",
-    key: TURN_NOTIFY_PREF_KEY,
+    key: Remembered.TURN_NOTIFY_PREF_KEY,
     label: "When a turn ends: ",
     subject: "notifications when a turn ends",
   },
 ];
 var SESSION_GONE = "Not opened: this session is no longer on the board.";
-var VIEWS_KEY = "agent-board.views";
-var TERMINAL_KEY = "agent-board.terminal";
 var HANDLE_KEYS_END_MS = 250;
 var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
 var TERMINAL_SILENT_MS = 10000;
@@ -148,7 +151,6 @@ var S = {
   view: "decisions", // decisions | control
   fine: false, // whether the last render saw a fine pointer
   shown: { decisions: true, control: false, rail: false, switcher: false }, // what render() chose to show
-  terminalClosed: false, // the user closed the Control view of the side-by-side layout
   railShown: "", // what the rail in its place shows of the session's state
   parts: null, // which parts of the page surround the terminal, set by render()
   compact: false, // whether the Control view is the compact one
@@ -178,7 +180,6 @@ var S = {
   placeRest: { distance: 0, scroll: 0, lists: null }, // what the last correction left, and where
   placeLeft: null, // where the lists were when they went off the page, see leavePlace()
   messageLeft: null, // {sid, text, images}: what was not sent when its Control view went off the page
-  folds: Object.create(null), // a view's name to the memory of its folds, see changeFold()
   details: Object.create(null), // viewKey() to {sid, view, askedFor, detail}, see askForDetail()
   detailRequest: null, // {sid, view, askedFor}: the request for a detail that is on its way
   detailsFailed: Object.create(null), // viewKey() to true where one failed since the last poll
@@ -224,46 +225,6 @@ var S = {
   adjustment: null, // the change of a handle's width going on, see startAdjustment()
   terminalFocused: false, // the focus is in the terminal
 };
-
-/* ---------- the server and the browser's storage ---------- */
-
-/* The address of something the server serves. It is relative, so the page also works below a
-   path prefix. */
-function serverAddress(path) {
-  return path;
-}
-
-function request(path, options) {
-  return fetch(serverAddress(path), options);
-}
-
-function terminalUrl(sid) {
-  return (
-    (location.protocol === "https:" ? "wss://" : "ws://") +
-    location.host +
-    location.pathname.replace(/[^/]*$/, "") +
-    serverAddress("api/" + sessionPath(sid) + "/terminal")
-  );
-}
-
-/* A browser may refuse storage altogether; that reads as nothing stored. */
-function storedValue(key) {
-  try {
-    return window.localStorage.getItem(key);
-  } catch (e) {
-    return null;
-  }
-}
-
-function storeValue(key, value) {
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, value);
-  } catch (e) {}
-}
-
-/* Ahead of everything that reads a stored value. */
-StorageCarryOver.carryOver(storedValue, storeValue);
 
 function $(id) {
   return document.getElementById(id);
@@ -463,11 +424,6 @@ function showFragment(sid, view) {
   } catch (e) {}
 }
 
-/* The name of the starting session with this id, or null for the sid of a session. */
-function startingName(id) {
-  return id.indexOf(STARTING) === 0 ? id.slice(STARTING.length) : null;
-}
-
 /* A starting session in the shape the Control view takes a session in. It has no board, so it
    is kept out of S.sessions. */
 function startingSession(entry) {
@@ -521,44 +477,21 @@ function sessionOf(id) {
   })[0];
 }
 
-/* Where the board server's API has the terminal and the ending of a session. */
-function sessionPath(id) {
-  var name = startingName(id);
-  return name === null
-    ? "sessions/" + encodeURIComponent(id)
-    : "start/" + encodeURIComponent(name);
-}
-
-/* Maps a sid to "control"; a session without an entry opens in the Decisions view. A starting
-   session has only the Control view and gets no entry. */
-function rememberedViews() {
-  try {
-    var views = JSON.parse(storedValue(VIEWS_KEY));
-    return views && typeof views === "object" && !Array.isArray(views) ? views : {};
-  } catch (e) {
-    return {};
-  }
-}
-
-function storeViews(views) {
-  storeValue(VIEWS_KEY, Object.keys(views).length ? JSON.stringify(views) : null);
-}
-
 function rememberedView(sid) {
   if (startingName(sid) !== null) return "control";
-  return rememberedViews()[sid] === "control" ? "control" : "decisions";
+  return Remembered.rememberedViews()[sid] === "control" ? "control" : "decisions";
 }
 
 function rememberView(sid, view) {
   if (rememberedView(sid) === view) return;
-  var views = rememberedViews();
+  var views = Remembered.rememberedViews();
   if (view === "control") views[sid] = "control";
   else delete views[sid];
-  storeViews(views);
+  Remembered.storeViews(views);
 }
 
 function forgetViewsOfOtherSessions() {
-  var views = rememberedViews();
+  var views = Remembered.rememberedViews();
   var known = S.sessions.map(function (s) {
     return s.id;
   });
@@ -569,7 +502,7 @@ function forgetViewsOfOtherSessions() {
   gone.forEach(function (sid) {
     delete views[sid];
   });
-  storeViews(views);
+  Remembered.storeViews(views);
 }
 
 /* The list holds the sessions whose Claude Code is running now, whatever state they last
@@ -687,11 +620,11 @@ function followSession(fromPoll) {
   }
   S.held = null;
   if (decision.action !== "follow") return;
-  var views = rememberedViews();
+  var views = Remembered.rememberedViews();
   if (Object.prototype.hasOwnProperty.call(views, sid)) {
     views[decision.sid] = views[sid];
     delete views[sid];
-    storeViews(views);
+    Remembered.storeViews(views);
   }
   handOverSession(sid, decision.sid, decision.view);
 }
@@ -823,13 +756,15 @@ function focusBesideTerminal() {
 }
 
 function readTerminalClosed() {
-  S.terminalClosed = PageLayout.readTerminalClosed(storedValue(TERMINAL_KEY));
+  Remembered.terminalClosed.value = PageLayout.readTerminalClosed(
+    Remembered.storedValue(Remembered.TERMINAL_KEY),
+  );
 }
 
 /* Closes or opens the Control view of the side-by-side layout, for every session. */
 function closeControlView(closed) {
-  S.terminalClosed = closed;
-  storeValue(TERMINAL_KEY, closed ? "closed" : null);
+  Remembered.terminalClosed.value = closed;
+  Remembered.storeValue(Remembered.TERMINAL_KEY, closed ? "closed" : null);
   render();
 }
 
@@ -874,14 +809,6 @@ function stepSession(delta) {
   openSession(list[(at + delta + list.length) % list.length].id);
 }
 
-function postJson(path, body) {
-  return request("api/" + path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
 /* `settle` is handed to refresh(). */
 function send(path, body, settle) {
   return postJson(path, body).then(function (response) {
@@ -897,20 +824,6 @@ function send(path, body, settle) {
         refusal.sentence = str(body && body.error);
         throw refusal;
       });
-  });
-}
-
-/* Unlike send, this keeps the status and the JSON body of a refusal; it rejects only when
-   the board cannot be reached. */
-function sendForReply(path, body) {
-  return postJson(path, body).then(function (response) {
-    return response.text().then(function (text) {
-      var parsed = null;
-      try {
-        parsed = JSON.parse(text);
-      } catch (e) {}
-      return { ok: response.ok, status: response.status, body: parsed };
-    });
   });
 }
 
@@ -1423,7 +1336,7 @@ function renderPage() {
           state: controlState(session),
           view: S.view,
           starting: session.starting,
-          terminalClosed: S.terminalClosed,
+          terminalClosed: Remembered.terminalClosed.value,
         })
       : { decisions: true, control: false, rail: false, switcher: false };
   S.shown = shown;
@@ -2524,7 +2437,7 @@ function sizeColumns() {
 var SESSIONS_HANDLE = {
   id: "sessions-handle",
   key: "agent-board.sessions",
-  stored: null, // the sessions list's width, or null for its default
+  stored: Remembered.storedSessionsWidth,
   stands: function () {
     return S.arrangement !== "phone";
   },
@@ -2544,7 +2457,7 @@ var SESSIONS_HANDLE = {
 var DIVIDER = {
   id: "divider",
   key: "agent-board.split",
-  stored: null, // the Decisions half's share of the two halves' width, or null for its default
+  stored: Remembered.storedSplit,
   stands: function () {
     return S.sideBySide;
   },
@@ -2570,7 +2483,7 @@ var HANDLES = [SESSIONS_HANDLE, DIVIDER];
 function handleWidth(handle) {
   return adjusting(handle)
     ? handle.clamp(S.adjustment.width, handle.limits())
-    : handle.storedWidth(handle.stored, handle.limits());
+    : handle.storedWidth(handle.stored.value, handle.limits());
 }
 
 function adjusting(handle) {
@@ -2584,7 +2497,7 @@ function writeWidth(name, width) {
 }
 
 function readStoredWidth(handle) {
-  handle.stored = handle.read(storedValue(handle.key));
+  handle.stored.value = handle.read(Remembered.storedValue(handle.key));
 }
 
 /* An adjustment is one change of a handle's width by the user, from its first step to its end.
@@ -2644,8 +2557,8 @@ function endAdjustment(cut) {
   if (ended.drag) releaseHandle(ended.handle, ended.drag.pointer);
   var widthChanged = ended.width !== ended.from;
   if (widthChanged || ended.reset) {
-    ended.handle.stored = ended.handle.read(ended.text);
-    storeValue(ended.handle.key, ended.text);
+    ended.handle.stored.value = ended.handle.read(ended.text);
+    Remembered.storeValue(ended.handle.key, ended.text);
   } else if (ended.storedMeanwhile) {
     readStoredWidth(ended.handle);
   }
@@ -4541,7 +4454,7 @@ function framedView(session, view) {
   return Views.framed(view, {
     session: withItems(session),
     detail: held ? held.detail : null,
-    memory: S.folds[view.name] || [],
+    memory: Remembered.folds.value[view.name] || [],
     terms: searchTerms(),
   });
 }
@@ -4756,11 +4669,15 @@ function changeFold(sid, view, key, open) {
       return candidate.key === key;
     })[0];
   if (row && row.open !== open) {
-    S.folds[view.name] = Views.toggled(
-      S.folds[view.name] || [],
-      frame.scope,
-      key,
-      row.defaultOpen,
+    put(
+      Remembered.folds,
+      view.name,
+      Views.toggled(
+        Remembered.folds.value[view.name] || [],
+        frame.scope,
+        key,
+        row.defaultOpen,
+      ),
     );
     storeFolds(view, frame.scope);
   }
@@ -4771,21 +4688,26 @@ function changeFold(sid, view, key, open) {
 
 function readStoredFolds() {
   Views.registered().forEach(function (view) {
-    if (view.folds) S.folds[view.name] = Views.readFolds(storedValue(view.folds));
+    if (view.folds)
+      put(Remembered.folds, view.name, Views.readFolds(Remembered.storedValue(view.folds)));
   });
 }
 
 /* Another tab may have stored folds of other scopes since this one read them. */
 function storeFolds(view, scope) {
   if (!view.folds) return;
-  var stored = storedValue(view.folds);
+  var stored = Remembered.storedValue(view.folds);
   if (stored !== null)
-    S.folds[view.name] = Views.mergedFolds(
-      Views.readFolds(stored),
-      S.folds[view.name],
-      scope,
+    put(
+      Remembered.folds,
+      view.name,
+      Views.mergedFolds(
+        Views.readFolds(stored),
+        Remembered.folds.value[view.name],
+        scope,
+      ),
     );
-  storeValue(view.folds, Views.foldsText(S.folds[view.name]));
+  Remembered.storeValue(view.folds, Views.foldsText(Remembered.folds.value[view.name]));
 }
 
 /* The stamp of the detail that the board speaks of for a view of session `sid`, or null where
@@ -6216,7 +6138,7 @@ function notificationsUnavailable() {
 function storedSwitches() {
   var on = {};
   NOTIFY_SWITCHES.forEach(function (toggle) {
-    on[toggle.name] = storedValue(toggle.key) === "on";
+    on[toggle.name] = Remembered.storedValue(toggle.key) === "on";
   });
   return on;
 }
@@ -6288,14 +6210,14 @@ function noSwitchOn() {
 function switchNotifications(toggle, on) {
   S.pushFailure = null;
   if (!on) {
-    storeValue(toggle.key, null);
-    if (noSwitchOn()) storeValue(NOTIFIED_KEY, null);
-    if (storedValue(PUSH_DEVICE_KEY) === null) showNotificationControl();
+    Remembered.storeValue(toggle.key, null);
+    if (noSwitchOn()) Remembered.storeValue(Remembered.NOTIFIED_KEY, null);
+    if (Remembered.storedValue(Remembered.PUSH_DEVICE_KEY) === null) showNotificationControl();
     else carryOutTap(switchPushOff);
     return;
   }
   if (Notification.permission === "granted") {
-    storeValue(toggle.key, "on");
+    Remembered.storeValue(toggle.key, "on");
     if (pushPossible()) carryOutTap(subscribeByTap);
     else showNotificationControl();
     return;
@@ -6303,7 +6225,7 @@ function switchNotifications(toggle, on) {
   carryOutTap(function () {
     return Promise.resolve(Notification.requestPermission()).then(function (result) {
       if (result !== "granted") return;
-      storeValue(toggle.key, "on");
+      Remembered.storeValue(toggle.key, "on");
       showNotificationControl();
       return pushPossible() ? subscribeByTap() : undefined;
     });
@@ -6369,7 +6291,7 @@ function updatePush(host) {
     .then(heldSubscription)
     .then(function (subscription) {
       var step = PushRules.opening({
-        device: storedValue(PUSH_DEVICE_KEY),
+        device: Remembered.storedValue(Remembered.PUSH_DEVICE_KEY),
         on: storedSwitches(),
         permission: notificationPermission(),
         maySubscribe: maySubscribe,
@@ -6490,7 +6412,7 @@ function storePush(subscription) {
 }
 
 function rememberDevice(id) {
-  storeValue(PUSH_DEVICE_KEY, id);
+  Remembered.storeValue(Remembered.PUSH_DEVICE_KEY, id);
   S.pushFailure = null;
 }
 
@@ -6511,7 +6433,7 @@ function postPush(path, body) {
 }
 
 function pushFailed(error) {
-  var device = storedValue(PUSH_DEVICE_KEY);
+  var device = Remembered.storedValue(Remembered.PUSH_DEVICE_KEY);
   var status = typeof error.status === "number" ? error.status : null;
   if (!PushRules.givesUp(device, status)) {
     // A browser that failed is said so here; a host that is away or failing is not.
@@ -6548,7 +6470,7 @@ function dropPush() {
 }
 
 function forgetDevice() {
-  storeValue(PUSH_DEVICE_KEY, null);
+  Remembered.storeValue(Remembered.PUSH_DEVICE_KEY, null);
 }
 
 /* A tap on a push notification while the board is open. A page that was suspended may not know the
@@ -6580,30 +6502,11 @@ window.addEventListener("storage", function (e) {
     readStoredWidth(handle);
     if (sizeColumns()) rescaleTerminalSoon();
   });
-  if (e.key === TERMINAL_KEY || e.key === null) {
+  if (e.key === Remembered.TERMINAL_KEY || e.key === null) {
     readTerminalClosed();
     requestRender();
   }
 });
-
-/* Key of a notice -> when a tab entered it, shared by every tab of the origin. */
-function readNotified() {
-  var record = Object.create(null);
-  try {
-    var stored = JSON.parse(storedValue(NOTIFIED_KEY));
-    if (stored && typeof stored === "object" && !Array.isArray(stored)) {
-      Object.keys(stored).forEach(function (key) {
-        record[key] = stored[key];
-      });
-    }
-  } catch (e) {}
-  return record;
-}
-
-/* NotificationRules gives no record where there is nothing to write. */
-function writeNotified(record) {
-  if (record) storeValue(NOTIFIED_KEY, JSON.stringify(record));
-}
 
 /* `startedAt` is when the fetch of the board on screen began. */
 function notifyOfBoard(startedAt) {
@@ -6615,14 +6518,14 @@ function notifyOfBoard(startedAt) {
   var step = NotificationRules.poll({
     previous: S.lastNotices,
     current: current,
-    record: readNotified(),
+    record: Remembered.readNotified(),
     kinds: NotificationRules.kindsOn(notificationSwitches()),
     hidden: document.hidden,
     startedAt: startedAt,
     now: Date.now(),
   });
   S.lastNotices = current;
-  writeNotified(step.record);
+  Remembered.writeNotified(step.record);
   if (step.settle.length) {
     setTimeout(function () {
       settleNotices(step.settle);
@@ -6634,12 +6537,12 @@ function settleNotices(waiting) {
   var step = NotificationRules.settle({
     waiting: waiting,
     current: S.lastNotices,
-    record: readNotified(),
+    record: Remembered.readNotified(),
     kinds: NotificationRules.kindsOn(notificationSwitches()),
     hidden: document.hidden,
     now: Date.now(),
   });
-  writeNotified(step.record);
+  Remembered.writeNotified(step.record);
   step.raise.map(NotificationRules.shown).forEach(raiseNotification);
 }
 
@@ -6757,7 +6660,7 @@ function refresh(settle) {
   var startedAt = Date.now();
   var read = ++S.reads;
   var query = PushRules.boardQuery(
-    storedValue(PUSH_DEVICE_KEY),
+    Remembered.storedValue(Remembered.PUSH_DEVICE_KEY),
     document.visibilityState === "visible",
   );
   return request("api/board" + query)
@@ -6991,21 +6894,6 @@ function renderPhonePanel() {
 }
 
 /* ---------- start session ---------- */
-
-/* The body of a reply that is JSON, or the reason it is not one that can be used. */
-function getJson(path) {
-  return request("api/" + path).then(function (response) {
-    return response
-      .json()
-      .catch(function () {
-        return {};
-      })
-      .then(function (body) {
-        if (!response.ok) throw new Error(str(body.error) || "HTTP " + response.status);
-        return body;
-      });
-  });
-}
 
 function stringList(value) {
   return (Array.isArray(value) ? value : []).filter(function (entry) {

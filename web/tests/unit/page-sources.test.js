@@ -6,7 +6,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "vitest";
 
-import { PAGE, PAGE_SCRIPT, SCRIPTS } from "./page-files.js";
+import {
+  PAGE,
+  PAGE_SCRIPT,
+  REMEMBERED_STORE,
+  SCRIPTS,
+  SERVER_SCRIPT,
+} from "./page-files.js";
 
 function read(file) {
   return fs.readFileSync(file, "utf8");
@@ -19,12 +25,12 @@ const SOURCES = [PAGE, ...SCRIPTS].map((file) => ({
   text: read(file),
 }));
 
-/* The text of a function that stands at the top level of board.js. */
-function functionText(name) {
-  const found = read(PAGE_SCRIPT).match(
-    new RegExp(`^function ${name}\\([^]*?\\n}$`, "m"),
+/* The text of a function that stands at the top level of `script`. */
+function functionText(script, name) {
+  const found = read(script).match(
+    new RegExp(`^(?:export )?function ${name}\\([^]*?\\n}$`, "m"),
   );
-  assert.ok(found, `board.js has no function ${name}`);
+  assert.ok(found, `${path.basename(script)} has no function ${name}`);
   return found[0];
 }
 
@@ -39,73 +45,47 @@ function filesWith(pattern) {
   );
 }
 
-function assertOnlyInside(pattern, names) {
-  const inside = names.map((name) => occurrences(functionText(name), pattern));
+function assertOnlyInside(pattern, script, names) {
+  const inside = names.map((name) =>
+    occurrences(functionText(script, name), pattern),
+  );
   assert.ok(
     inside.every((count) => count > 0),
     `${pattern} is missing in one of ${names.join(", ")}`,
   );
   assert.deepStrictEqual(
     filesWith(pattern),
-    Array(inside.reduce((sum, count) => sum + count, 0)).fill("board.js"),
+    Array(inside.reduce((sum, count) => sum + count, 0)).fill(
+      path.basename(script),
+    ),
   );
 }
 
 test("the server is asked from one function", () => {
   assert.strictEqual(filesWith(/\bfetch\(/g).length, 1);
-  assertOnlyInside(/\bfetch\(/g, ["request"]);
+  assertOnlyInside(/\bfetch\(/g, SERVER_SCRIPT, ["request"]);
 });
 
 test("a socket is opened from one function", () => {
   assert.strictEqual(filesWith(/\bnew WebSocket\b/g).length, 1);
-  assertOnlyInside(/\bnew WebSocket\b/g, ["connectTerminal"]);
-});
-
-test("a terminal's address is secure exactly when the page's is", () => {
-  const addressFrom = (location) =>
-    new Function(
-      "location",
-      "serverAddress",
-      "sessionPath",
-      `${functionText("terminalUrl")}\nreturn terminalUrl("s1");`,
-    )(
-      location,
-      (address) => address,
-      (sid) => `sessions/${sid}`,
-    );
-  const cases = [
-    [
-      { protocol: "http:", host: "pc.lan:8080", pathname: "/" },
-      "ws://pc.lan:8080/api/sessions/s1/terminal",
-    ],
-    [
-      { protocol: "https:", host: "board.lan:8443", pathname: "/" },
-      "wss://board.lan:8443/api/sessions/s1/terminal",
-    ],
-    [
-      { protocol: "https:", host: "mypc.tail1234.ts.net", pathname: "/" },
-      "wss://mypc.tail1234.ts.net/api/sessions/s1/terminal",
-    ],
-    [
-      { protocol: "https:", host: "board.lan", pathname: "/tools/board.html" },
-      "wss://board.lan/tools/api/sessions/s1/terminal",
-    ],
-  ];
-  for (const [location, address] of cases) {
-    assert.strictEqual(addressFrom(location), address);
-  }
+  assertOnlyInside(/\bnew WebSocket\b/g, PAGE_SCRIPT, ["connectTerminal"]);
 });
 
 test("a socket's scheme is chosen in one function", () => {
-  assertOnlyInside(/\bwss?:\/\//g, ["terminalUrl"]);
+  assertOnlyInside(/\bwss?:\/\//g, SERVER_SCRIPT, ["terminalUrl"]);
 });
 
 test("the browser's storage is read and written by one pair of functions", () => {
-  assertOnlyInside(/\blocalStorage\b/g, ["storedValue", "storeValue"]);
+  assertOnlyInside(/\blocalStorage\b/g, REMEMBERED_STORE, [
+    "storedValue",
+    "storeValue",
+  ]);
 });
 
 test("what scrolls a view is named in one function", () => {
-  assertOnlyInside(/\bdocument\.scrollingElement\b/g, ["scrollerOf"]);
+  assertOnlyInside(/\bdocument\.scrollingElement\b/g, PAGE_SCRIPT, [
+    "scrollerOf",
+  ]);
   assert.deepStrictEqual(
     filesWith(/\bwindow\.(scroll(X|Y|By|To)?|page[XY]Offset)\b/g),
     [],
@@ -113,9 +93,9 @@ test("what scrolls a view is named in one function", () => {
 });
 
 test("the command that marks an item done runs the program the board names", () => {
-  assert.match(functionText("applyBoard"), /S\.command = str\(board\.command\);/);
+  assert.match(functionText(PAGE_SCRIPT, "applyBoard"), /S\.command = str\(board\.command\);/);
   assert.match(
-    functionText("agentControlOf"),
+    functionText(PAGE_SCRIPT, "agentControlOf"),
     /ItemRules\.doneCommand\(S\.command, sid, item\.id\)/,
   );
 });

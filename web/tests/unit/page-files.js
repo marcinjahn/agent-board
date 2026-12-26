@@ -9,6 +9,8 @@ const PUBLIC = path.join(ROOT, "web", "public");
 
 export const PAGE = path.join(ROOT, "web", "index.html");
 export const PAGE_SCRIPT = path.join(SOURCES, "board.js");
+export const SERVER_SCRIPT = path.join(SOURCES, "server.ts");
+export const REMEMBERED_STORE = path.join(SOURCES, "stores", "remembered.ts");
 export const VIEWS_SCRIPT = path.join(SOURCES, "views.ts");
 export const VIEW_MODULES = path.join(SOURCES, "views");
 export const STYLES = path.join(SOURCES, "styles");

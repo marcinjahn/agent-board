@@ -1404,9 +1404,11 @@ const TURNS: [from: Side, to: Side, first: "width" | "height"][] = [
 ];
 
 test("the keyboard's settling is shorter than the wait before the session is resized", function () {
-  /* The page is left empty, as only the wait is read. */
-  const Follower = TerminalSize.Follower as unknown as new (page: object) => { settleMs: number };
-  const follower = new Follower({});
+  const follower = new TerminalSize.Follower({
+    measure: () => null,
+    current: () => null,
+    send: () => false,
+  });
   assert.strictEqual(KEYBOARD_SETTLE_MS, 150);
   assert.ok(KEYBOARD_SETTLE_MS < follower.settleMs);
 });
