@@ -19,10 +19,10 @@ const SOURCES = [PAGE, ...SCRIPTS].map((file) => ({
   text: read(file),
 }));
 
-/* The text of a function that stands directly in the closure of board.js. */
+/* The text of a function that stands at the top level of board.js. */
 function functionText(name) {
   const found = read(PAGE_SCRIPT).match(
-    new RegExp(`^  function ${name}\\([^]*?\\n  }$`, "m"),
+    new RegExp(`^function ${name}\\([^]*?\\n}$`, "m"),
   );
   assert.ok(found, `board.js has no function ${name}`);
   return found[0];
@@ -120,7 +120,7 @@ test("the command that marks an item done runs the program the board names", () 
   );
 });
 
-test("board.html holds no script of its own", () => {
+test("index.html holds no script of its own", () => {
   const scripts = [...HTML.matchAll(/<script\b[^>]*>/g)].map(([tag]) => tag);
   assert.ok(scripts.length > 0);
   assert.deepStrictEqual(
@@ -130,18 +130,17 @@ test("board.html holds no script of its own", () => {
   assert.deepStrictEqual(HTML.match(/<[^>]*\son[a-z]+\s*=/gi), null);
 });
 
-test("board.html names no address of the server's interface", () => {
+test("index.html names no address of the server's interface", () => {
   assert.ok(!HTML.includes("api/"));
 });
 
-test("every address of an asset in board.html is relative", () => {
+test("every address of an asset in index.html but the script's source is relative", () => {
   const addresses = [...HTML.matchAll(/\s(?:src|href)="([^"]*)"/g)].map(
     ([, address]) => address,
   );
-  assert.ok(addresses.includes("board.js"));
   assert.deepStrictEqual(
     addresses.filter((address) => /^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(address)),
-    [],
+    ["/src/board.js"],
   );
 });
 

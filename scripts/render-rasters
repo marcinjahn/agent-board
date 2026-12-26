@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Regenerates the favicon.ico and apple-touch-icon.png rasters from favicon.svg. Needs ImageMagick 7
-# with SVG support. Re-run after any change to favicon.svg and commit the results.
+# Regenerates the favicon.ico and apple-touch-icon.png rasters of web/public from its favicon.svg.
+# Needs ImageMagick 7 with SVG support. Re-run after any change to favicon.svg and commit the results.
 set -euo pipefail
 
-cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../web/public"
 
 # The mark is rendered at a high density and scaled down: rendering small and scaling up blurs it.
 magick -background none -density 1152 favicon.svg \
