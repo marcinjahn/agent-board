@@ -2,6 +2,7 @@
 //! refuses when there is none to reach.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use board_session_host::client::{self, ClientError, Connection};
@@ -80,6 +81,18 @@ impl ControllableSession {
     /// Connects to the session host and completes the handshake as `role`.
     pub(crate) async fn connect(&self, role: Role) -> Result<Connection, Refusal> {
         client::connect(&self.directory, &self.name, role)
+            .await
+            .map_err(|error| self.unreachable(&error))
+    }
+
+    /// As [`connect`](Self::connect), with the session host given `handshake` to answer the
+    /// handshake.
+    pub(crate) async fn connect_within(
+        &self,
+        role: Role,
+        handshake: Duration,
+    ) -> Result<Connection, Refusal> {
+        client::connect_within(&self.directory, &self.name, role, handshake)
             .await
             .map_err(|error| self.unreachable(&error))
     }

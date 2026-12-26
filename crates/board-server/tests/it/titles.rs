@@ -16,7 +16,9 @@ const PROJECT: &str = "-home-user-project";
 /// What a transcript holds besides its titles, which must never reach the log.
 const MARKER: &str = "secret conversation";
 
-/// Long enough for several passes of the titles task, which runs every two seconds.
+/// How often the titles are read in the tests.
+const PASS: Duration = Duration::from_millis(20);
+/// Long enough for several passes of the titles task.
 const WAIT: Duration = Duration::from_secs(10);
 
 fn filler(sid: &str) -> String {
@@ -49,7 +51,7 @@ struct Bench {
 impl Bench {
     fn new() -> Self {
         Self {
-            board: Harness::new(),
+            board: Harness::new().reading_titles_every(PASS),
             lifelines: Vec::new(),
         }
     }

@@ -19,7 +19,8 @@ use board_core::json::to_file_text;
 use board_core::listen::ListenAddresses;
 use board_server::test_support::PushStandIn;
 use board_server::{
-    App, GithubSettings, NameCheckSettings, PullRequestRefreshSettings, StartTimings,
+    App, GithubSettings, NameCheckSettings, PullRequestRefreshSettings, SessionHostTimings,
+    StartTimings,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -106,6 +107,22 @@ impl Harness {
         })
     }
 
+    /// A board that waits for the session hosts it ends or types into as `timings` say.
+    ///
+    /// As with [`Harness::with_start`], the configuration must have no local name.
+    pub fn with_session_host_timings(
+        adjust: impl FnOnce(&mut Config),
+        timings: SessionHostTimings,
+    ) -> Self {
+        Self::build(adjust, |config| {
+            assert!(
+                config.listen.local_name().is_none(),
+                "a board with waits of its own must not run the name check"
+            );
+            App::with_session_host_timings(config, timings)
+        })
+    }
+
     /// A board whose name check asks as `settings` say, such as a [`StandInResponder`].
     pub fn with_name_check(adjust: impl FnOnce(&mut Config), settings: NameCheckSettings) -> Self {
         Self::build(adjust, |config| App::with_name_check(config, settings))
@@ -135,6 +152,12 @@ impl Harness {
     /// The same board, looked through for input to type every `interval`.
     pub fn sweeping_every(mut self, interval: Duration) -> Self {
         self.app = self.app.sweeping_every(interval);
+        self
+    }
+
+    /// The same board, with the titles of its sessions read every `interval`.
+    pub fn reading_titles_every(mut self, interval: Duration) -> Self {
+        self.app = self.app.reading_titles_every(interval);
         self
     }
 

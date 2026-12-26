@@ -37,6 +37,7 @@ use crate::push::engine::{PushEngine, PushParts, PushUnavailable};
 use crate::push::kept::KeptSubscriptions;
 use crate::refused_names::RefusedNames;
 use crate::routes::Id;
+use crate::session_hosts::SessionHostTimings;
 use crate::start::StartTimings;
 use crate::starting::StartingSessions;
 use crate::titles::Titles;
@@ -54,6 +55,7 @@ pub(crate) struct AppState {
     /// is, and then it cannot start them.
     pub launcher: Option<PathBuf>,
     pub start_timings: StartTimings,
+    pub session_host_timings: SessionHostTimings,
     /// Taken by each start for its whole run, its event record included, so that one runs at a
     /// time; never the board-write lock.
     pub starts: tokio::sync::Mutex<()>,
@@ -108,6 +110,7 @@ impl AppState {
             page_connections: AtomicU64::new(0),
             launcher: None,
             start_timings: StartTimings::default(),
+            session_host_timings: SessionHostTimings::default(),
             starts: tokio::sync::Mutex::new(()),
             page_relays: TaskTracker::new(),
             prompt_turns: PromptTurns::default(),
@@ -128,6 +131,13 @@ impl AppState {
     pub fn starting_with(mut self, launcher: Option<PathBuf>, timings: StartTimings) -> Self {
         self.launcher = launcher;
         self.start_timings = timings;
+        self
+    }
+
+    /// Waits for the session hosts it ends or types into as `timings` say.
+    #[must_use]
+    pub const fn waiting_for_session_hosts(mut self, timings: SessionHostTimings) -> Self {
+        self.session_host_timings = timings;
         self
     }
 

@@ -6,14 +6,24 @@ use std::time::Duration;
 use board_core::config::Config;
 use board_core::procfs;
 use board_session_host::client::{self, ClientError};
+use board_session_host::end::EndTimings;
 use board_session_host::list::{self, ListedState};
 use board_session_host::protocol::{self, Message, Role, SessionInfo};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use tokio::task::JoinError;
 
+use crate::typed_delivery::DeliveryTimings;
+
 /// How long one session host has to send its session information, for a caller of
 /// [`session_info`].
 pub(crate) const ASK_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long the server waits for a session host that it ends or types into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SessionHostTimings {
+    pub ending: EndTimings,
+    pub delivery: DeliveryTimings,
+}
 
 /// The session host whose program is `pid` or the nearest of its ancestors, if any. Every call
 /// asks the session hosts afresh; one that does not answer as a running session takes no part.

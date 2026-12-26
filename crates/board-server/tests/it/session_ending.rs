@@ -12,15 +12,22 @@ use crate::common::{Harness, Reply};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, StatusCode, header};
+use board_server::SessionHostTimings;
+use board_session_host::end::EndTimings;
 use board_session_host::socket_dir::{NameClaim, SessionName, SocketDirectory};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle;
 
-/// How long an ending may take to be over: a session host that does not answer is given up on
-/// after about seven seconds.
+/// How long an ending may take to be over.
 const SETTLED_WITHIN: Duration = Duration::from_secs(20);
+/// The waits of an ending that is to fail soon. A session host that says nothing still has the two
+/// seconds in which it may answer, so the ending is seen under way before it fails.
+const GIVES_UP_SOON: EndTimings = EndTimings {
+    grace: Duration::from_millis(100),
+    after_force: Duration::from_millis(100),
+};
 const POLL: Duration = Duration::from_millis(50);
 /// How long the board may take to answer while a session is being ended.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(1);
@@ -38,19 +45,29 @@ struct Desk {
 
 impl Desk {
     fn new() -> Self {
-        Self::build(true)
+        Self::build(true, EndTimings::default())
     }
 
     /// A server that knows no control-socket directory.
     fn without_control_sockets() -> Self {
-        Self::build(false)
+        Self::build(false, EndTimings::default())
     }
 
-    fn build(with_sockets: bool) -> Self {
+    /// A server that soon gives up on a session host that does not go.
+    fn giving_up_soon() -> Self {
+        Self::build(true, GIVES_UP_SOON)
+    }
+
+    fn build(with_sockets: bool, ending: EndTimings) -> Self {
         let sockets = tempfile::tempdir().expect("a control-socket directory");
         let path = sockets.path().to_owned();
-        let board =
-            Harness::with_config(|config| config.control_sockets = with_sockets.then_some(path));
+        let board = Harness::with_session_host_timings(
+            |config| config.control_sockets = with_sockets.then_some(path),
+            SessionHostTimings {
+                ending,
+                ..SessionHostTimings::default()
+            },
+        );
         Self { board, sockets }
     }
 
@@ -341,7 +358,7 @@ async fn a_linked_session_that_is_not_live_has_ended() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_that_does_not_answer_is_shown_ending_then_failed_with_the_reason() {
-    let desk = Desk::new();
+    let desk = Desk::giving_up_soon();
     desk.linked("s", "work");
     let _lifeline = desk.live("s");
     let _host = desk.stalled("work");
@@ -378,7 +395,7 @@ async fn a_session_that_does_not_answer_is_shown_ending_then_failed_with_the_rea
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_request_joins_the_ending_in_progress() {
-    let desk = Desk::new();
+    let desk = Desk::giving_up_soon();
     desk.linked("s", "work");
     let _lifeline = desk.live("s");
     let host = desk.stalled("work");
@@ -421,7 +438,7 @@ async fn a_second_request_joins_the_ending_in_progress() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn using_the_control_again_clears_the_failure() {
-    let desk = Desk::new();
+    let desk = Desk::giving_up_soon();
     desk.linked("s", "work");
     let _lifeline = desk.live("s");
     let _host = desk.stalled("work");

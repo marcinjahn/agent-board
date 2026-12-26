@@ -13,7 +13,7 @@ use board_core::board::Input;
 use board_core::store::LoadError;
 use board_core::time::epoch_seconds;
 use board_core::typed_delivery::{due, message, record_failed, record_sent};
-use board_session_host::client::{ClientError, Connection};
+use board_session_host::client::{ClientError, Connection, HANDSHAKE_TIMEOUT};
 use board_session_host::protocol::{self, Message, ProtocolError, Role};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
@@ -28,12 +28,26 @@ use crate::state::{AppState, Locked};
 /// How often the boards are looked through for input that is due.
 pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 
-/// How long a session host has to take a message.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a delivery waits for the session host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeliveryTimings {
+    /// For it to answer the handshake.
+    pub handshake: Duration,
+    /// For it to take the message.
+    pub write: Duration,
+    /// For it to close the connection, which it does once the message is in its program's input.
+    pub close: Duration,
+}
 
-/// How long to wait for the session host to close the connection, which it does once the message
-/// is in its program's input.
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+impl Default for DeliveryTimings {
+    fn default() -> Self {
+        Self {
+            handshake: HANDSHAKE_TIMEOUT,
+            write: Duration::from_secs(5),
+            close: Duration::from_secs(5),
+        }
+    }
+}
 
 /// The runs under way.
 #[derive(Debug, Default)]
@@ -208,7 +222,7 @@ impl Run {
         let Some((input, text)) = self.with_board(take_next).await? else {
             return Ok(false);
         };
-        if let Err(error) = send(&mut connection, text).await {
+        if let Err(error) = send(&mut connection, text, self.timings()).await {
             tracing::warn!("typing into session {} failed: {error}", self.sid);
             self.with_board(move |locked, sid| record_failure(locked, sid, &input))
                 .await?;
@@ -222,8 +236,14 @@ impl Run {
     async fn connect(&self) -> Result<(DeliveryTurn, Connection), Refusal> {
         let session = controllable::resolve(&self.app, &self.sid).await?;
         let turn = self.app.prompt_turns.deliver(session.name()).await;
-        let connection = session.connect(Role::Server).await?;
+        let connection = session
+            .connect_within(Role::Server, self.timings().handshake)
+            .await?;
         Ok((turn, connection))
+    }
+
+    fn timings(&self) -> DeliveryTimings {
+        self.app.session_host_timings.delivery
     }
 
     async fn with_board<R: Send + 'static>(
@@ -293,17 +313,21 @@ fn record_failure(locked: &mut Locked<'_>, sid: &Id, input: &Input) -> Result<()
 
 /// Sends the message and waits until the session host closes the connection, so that nothing
 /// sent afterwards overtakes it. A session host that keeps the connection open is not waited for
-/// longer than [`CLOSE_TIMEOUT`], and that is no failure.
-async fn send(connection: &mut Connection, text: String) -> Result<(), ClientError> {
+/// longer than `timings` say, and that is no failure.
+async fn send(
+    connection: &mut Connection,
+    text: String,
+    timings: DeliveryTimings,
+) -> Result<(), ClientError> {
     let stream = &mut connection.stream;
-    tokio::time::timeout(WRITE_TIMEOUT, async {
+    tokio::time::timeout(timings.write, async {
         protocol::write_message(stream, &Message::Deliver { text }).await?;
         stream.shutdown().await.map_err(ProtocolError::from)
     })
     .await
     .map_err(|_| ClientError::Timeout)??;
     let mut unread = tokio::io::sink();
-    match tokio::time::timeout(CLOSE_TIMEOUT, tokio::io::copy(stream, &mut unread)).await {
+    match tokio::time::timeout(timings.close, tokio::io::copy(stream, &mut unread)).await {
         // A connection is reset, not closed, when the message was left unread.
         Ok(Err(error)) => Err(ProtocolError::from(error).into()),
         Ok(Ok(_)) | Err(_) => Ok(()),

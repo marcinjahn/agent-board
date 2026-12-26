@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::http::Method;
-use board_session_host::end::{self, EndTimings, Podman};
+use board_session_host::end::{self, Podman};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -115,7 +115,7 @@ impl Ending {
         let result = end::end_session(
             &self.directory,
             &self.name,
-            EndTimings::default(),
+            self.app.session_host_timings.ending,
             podman.as_ref(),
         )
         .await;

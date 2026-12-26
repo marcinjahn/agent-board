@@ -57,8 +57,10 @@ pub use crate::name_check::{NameCheckSettings, NameCheckSources};
 pub use crate::pull_request_refresh::PullRequestRefreshSettings;
 use crate::push::engine::PushParts;
 pub use crate::push::subscriptions::MAX_SUBSCRIPTIONS as MAX_PUSH_SUBSCRIPTIONS;
+pub use crate::session_hosts::SessionHostTimings;
 pub use crate::start::StartTimings;
 use crate::state::AppState;
+pub use crate::typed_delivery::DeliveryTimings;
 
 /// What an [`App`] may be given besides its configuration.
 #[derive(Default)]
@@ -66,6 +68,7 @@ struct Options {
     name_check: NameCheckSettings,
     launcher: Option<PathBuf>,
     start_timings: StartTimings,
+    session_host_timings: SessionHostTimings,
     push: PushParts,
 }
 
@@ -77,6 +80,7 @@ pub struct App {
     state: Arc<AppState>,
     pull_request_refresh: PullRequestRefreshSettings,
     sweep_interval: Duration,
+    titles_interval: Duration,
     shutdown: CancellationToken,
 }
 
@@ -124,11 +128,25 @@ impl App {
         )
     }
 
+    /// As [`App::new`], with the waits for the session hosts it ends or types into given by
+    /// `timings`.
+    #[must_use]
+    pub fn with_session_host_timings(config: Config, timings: SessionHostTimings) -> Self {
+        Self::build(
+            config,
+            Options {
+                session_host_timings: timings,
+                ..Options::default()
+            },
+        )
+    }
+
     fn build(config: Config, options: Options) -> Self {
         let shutdown = CancellationToken::new();
         let state = Arc::new(
             AppState::new(config, shutdown.clone(), options.name_check)
                 .starting_with(options.launcher, options.start_timings)
+                .waiting_for_session_hosts(options.session_host_timings)
                 .pushing_with(options.push),
         );
         let router = Router::new()
@@ -144,6 +162,7 @@ impl App {
             state,
             pull_request_refresh: PullRequestRefreshSettings::default(),
             sweep_interval: typed_delivery::SWEEP_INTERVAL,
+            titles_interval: titles::PASS_INTERVAL,
             shutdown,
         }
     }
@@ -161,6 +180,14 @@ impl App {
     #[must_use]
     pub const fn sweeping_every(mut self, interval: Duration) -> Self {
         self.sweep_interval = interval;
+        self
+    }
+
+    /// The application with the titles of its sessions read every `interval`, in place of every two
+    /// seconds.
+    #[must_use]
+    pub const fn reading_titles_every(mut self, interval: Duration) -> Self {
+        self.titles_interval = interval;
         self
     }
 
@@ -206,6 +233,7 @@ impl App {
         let mut tasks = JoinSet::new();
         tasks.spawn(titles::keep_forever(
             Arc::clone(&self.state),
+            self.titles_interval,
             self.shutdown.clone(),
         ));
         tasks.spawn(pull_request_refresh::refresh_forever(
@@ -247,5 +275,58 @@ impl App {
                 std::panic::resume_unwind(payload);
             }
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use board_core::config::{PushSettings, StartSettings};
+    use board_core::listen::ListenAddresses;
+    use board_session_host::end::EndTimings;
+
+    use super::*;
+
+    fn new_app() -> App {
+        App::new(Config {
+            state_dir: "/nonexistent/state".into(),
+            port: 47433,
+            projects_dir: "/nonexistent/projects".into(),
+            deploy_owners: BTreeSet::new(),
+            listen: ListenAddresses::default(),
+            control_sockets: None,
+            search_path: None,
+            start: StartSettings::defaults(None),
+            push: PushSettings::defaults(None),
+        })
+    }
+
+    #[test]
+    fn a_new_application_reads_the_titles_every_two_seconds() {
+        assert_eq!(new_app().titles_interval, Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_new_application_gives_an_ending_ten_seconds_and_five_after_force() {
+        assert_eq!(
+            new_app().state.session_host_timings.ending,
+            EndTimings {
+                grace: Duration::from_secs(10),
+                after_force: Duration::from_secs(5),
+            }
+        );
+    }
+
+    #[test]
+    fn a_new_application_gives_each_step_of_a_typed_delivery_five_seconds() {
+        assert_eq!(
+            new_app().state.session_host_timings.delivery,
+            DeliveryTimings {
+                handshake: Duration::from_secs(5),
+                write: Duration::from_secs(5),
+                close: Duration::from_secs(5),
+            }
+        );
     }
 }

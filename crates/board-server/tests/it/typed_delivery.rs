@@ -11,6 +11,7 @@ use std::time::Duration;
 use crate::common::{Harness, PORT, Reply, Served, capture_logs, logged};
 use axum::http::StatusCode;
 use axum::http::header::{HOST, ORIGIN};
+use board_server::{DeliveryTimings, SessionHostTimings};
 use board_session_host::Size;
 use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
 use board_session_host::socket_dir::{NameClaim, SessionName, SocketDirectory};
@@ -26,7 +27,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{WebSocketStream, client_async};
 
 const PROGRAM_PID: u32 = 48211;
-/// Longer than a session host that does not answer is waited for.
+/// Longer than anything a test waits for takes.
 const PATIENCE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 /// How long a test waits to see that nothing is typed.
@@ -34,6 +35,8 @@ const QUIET: Duration = Duration::from_millis(300);
 /// How long a delivery may take that nothing holds up. A session host that hangs holds one up for
 /// five seconds.
 const UNHINDERED: Duration = Duration::from_secs(3);
+/// How long a server waits for the handshake in the tests of a session host that never answers it.
+const HANDSHAKE: Duration = Duration::from_millis(100);
 /// How often a server sweeps its boards in the tests of the sweep.
 const SWEEP: Duration = Duration::from_millis(20);
 const HANDED_BACK_AT: &str = "2025-12-15T10:00:00Z";
@@ -49,7 +52,7 @@ enum Manner {
     Takes,
     /// Takes what it is given, and closes the connection only when the test lets it.
     ClosesWhenTold,
-    /// Never answers the handshake.
+    /// Never answers the handshake, and closes the connection only when the test lets it.
     Hangs,
     SpeaksAnotherVersion,
     /// Closes the connection instead of answering the handshake.
@@ -82,7 +85,7 @@ impl Host {
         self.heard.joined.load(Ordering::SeqCst)
     }
 
-    /// Closes the connection of one delivery of a host that closes when told.
+    /// Closes the connection of one delivery to a host that closes it only when told.
     fn close_one(&self) {
         self.closing.add_permits(1);
     }
@@ -111,7 +114,10 @@ async fn play_host(
 ) {
     let mut hello = Hello::new(Role::SessionHost);
     match manner {
-        Manner::Hangs => std::future::pending().await,
+        Manner::Hangs => {
+            until_told_to_close(&closing).await;
+            return;
+        }
         Manner::HangsUp => return,
         Manner::SpeaksAnotherVersion => hello.versions = vec![u16::MAX],
         Manner::Takes | Manner::ClosesWhenTold | Manner::ClosesEarly => {}
@@ -137,17 +143,30 @@ async fn play_host(
                 heard.joined.fetch_add(1, Ordering::SeqCst);
                 continue;
             }
+            Message::ConfirmHandled => {
+                if protocol::write_message(&mut stream, &Message::Handled)
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                continue;
+            }
             _ => continue,
         };
         heard.typed.lock().expect("what was typed").push(typed);
     }
     if delivered && manner == Manner::ClosesWhenTold {
-        closing
-            .acquire()
-            .await
-            .expect("the semaphore is open")
-            .forget();
+        until_told_to_close(&closing).await;
     }
+}
+
+async fn until_told_to_close(closing: &Semaphore) {
+    closing
+        .acquire()
+        .await
+        .expect("the semaphore is open")
+        .forget();
 }
 
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -166,12 +185,23 @@ struct Desk {
 
 impl Desk {
     fn new() -> Self {
+        Self::waiting(DeliveryTimings::default())
+    }
+
+    /// A desk whose server waits for the session hosts it types into as `delivery` says.
+    fn waiting(delivery: DeliveryTimings) -> Self {
         let sockets = tempfile::tempdir().expect("a control-socket directory");
         let path = sockets.path().to_owned();
-        let board = Harness::with_config(|config| {
-            config.control_sockets = Some(path);
-            config.deploy_owners = ["example-org".to_owned()].into();
-        });
+        let board = Harness::with_session_host_timings(
+            |config| {
+                config.control_sockets = Some(path);
+                config.deploy_owners = ["example-org".to_owned()].into();
+            },
+            SessionHostTimings {
+                delivery,
+                ..SessionHostTimings::default()
+            },
+        );
         Self { board, sockets }
     }
 
@@ -258,7 +288,10 @@ impl Desk {
 
     /// The board holds what became of an input before the events tell it.
     async fn until_told(&self, count: usize) {
-        until(&format!("told {count} events"), || self.told().len() >= count).await;
+        until(&format!("told {count} events"), || {
+            self.told().len() >= count
+        })
+        .await;
     }
 
     /// The events of typed delivery so far, as event and item.
@@ -587,7 +620,7 @@ async fn several_inputs_are_typed_one_after_the_other_in_the_order_they_were_giv
 #[tokio::test]
 async fn a_session_that_does_not_answer_holds_up_no_other() {
     let desk = Desk::new();
-    let _hanging = desk.host("hanging", Manner::Hangs);
+    let hanging = desk.host("hanging", Manner::Hangs);
     let host = desk.host("work", Manner::Takes);
     let items = json!({"pick": decision("Which?")});
     desk.board.write_board("h", &linked("hanging", &items));
@@ -601,6 +634,7 @@ async fn a_session_that_does_not_answer_holds_up_no_other() {
 
     assert!(started.elapsed() < UNHINDERED, "{:?}", started.elapsed());
     assert_eq!(desk.recorded("h", "pick"), json!(null));
+    hanging.close_one();
     desk.until_recorded("h", "pick", "failed").await;
 }
 
@@ -640,7 +674,14 @@ async fn an_input_that_cannot_be_typed_is_recorded_as_failed_and_not_tried_again
         Manner::HangsUp,
         Manner::ClosesEarly,
     ] {
-        let desk = Desk::new();
+        let desk = if manner == Manner::Hangs {
+            Desk::waiting(DeliveryTimings {
+                handshake: HANDSHAKE,
+                ..DeliveryTimings::default()
+            })
+        } else {
+            Desk::new()
+        };
         let host = desk.host("work", manner);
         let items = json!({"pick": decision("Which?"), "todo": action("Log in")});
         desk.board.write_board("s", &linked("work", &items));

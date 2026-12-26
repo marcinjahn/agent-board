@@ -10,8 +10,8 @@ use tokio::runtime::Builder;
 use crate::protocol::{self, Hello, ProtocolError, Role, SUPPORTED_VERSIONS};
 use crate::socket_dir::{SessionName, SocketDirectory};
 
-/// How long the session host has to answer the handshake.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the session host has to answer the handshake of [`connect`].
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A connection to a session host whose handshake is done.
 #[derive(Debug)]
@@ -76,23 +76,34 @@ pub async fn connect(
     name: &SessionName,
     role: Role,
 ) -> Result<Connection, ClientError> {
+    connect_within(dir, name, role, HANDSHAKE_TIMEOUT).await
+}
+
+/// As [`connect`], with the session host given `handshake` to answer the handshake.
+///
+/// # Errors
+///
+/// As [`connect`].
+pub async fn connect_within(
+    dir: &SocketDirectory,
+    name: &SessionName,
+    role: Role,
+    handshake: Duration,
+) -> Result<Connection, ClientError> {
     let mut stream = dir
         .connect(name)
         .await
         .map_err(|error| connect_error(name, error))?;
-    let opened = tokio::time::timeout(
-        HANDSHAKE_TIMEOUT,
-        protocol::open(&mut stream, &Hello::new(role)),
-    )
-    .await
-    .map_err(|_| ClientError::Timeout)?
-    .map_err(|error| match error {
-        ProtocolError::NoCommonVersion { theirs, .. } => ClientError::Incompatible {
-            name: name.clone(),
-            theirs,
-        },
-        error => ClientError::Protocol(error),
-    })?;
+    let opened = tokio::time::timeout(handshake, protocol::open(&mut stream, &Hello::new(role)))
+        .await
+        .map_err(|_| ClientError::Timeout)?
+        .map_err(|error| match error {
+            ProtocolError::NoCommonVersion { theirs, .. } => ClientError::Incompatible {
+                name: name.clone(),
+                theirs,
+            },
+            error => ClientError::Protocol(error),
+        })?;
     Ok(Connection {
         stream,
         version: opened.version,

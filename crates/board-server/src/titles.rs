@@ -19,7 +19,7 @@ use crate::error::{Error, chain};
 use crate::state::{AppState, Locked};
 
 /// How often the transcripts are looked at.
-const PASS_INTERVAL: Duration = Duration::from_secs(2);
+pub(crate) const PASS_INTERVAL: Duration = Duration::from_secs(2);
 
 /// The titles of the sessions, as the views show them.
 #[derive(Debug, Default)]
@@ -42,14 +42,19 @@ impl Titles {
     }
 }
 
-/// Reads the transcripts every so often until the server stops, and keeps the titles in `state`.
-pub(crate) async fn keep_forever(state: Arc<AppState>, shutdown: CancellationToken) {
-    keep_forever_with(state, shutdown, Arc::new(Filesystem)).await;
+/// Reads the transcripts every `interval` until the server stops, and keeps the titles in `state`.
+pub(crate) async fn keep_forever(
+    state: Arc<AppState>,
+    interval: Duration,
+    shutdown: CancellationToken,
+) {
+    keep_forever_with(state, interval, shutdown, Arc::new(Filesystem)).await;
 }
 
 /// As [`keep_forever`], with the transcripts opened by `opener`.
 pub(crate) async fn keep_forever_with(
     state: Arc<AppState>,
+    interval: Duration,
     shutdown: CancellationToken,
     opener: Arc<dyn Opener>,
 ) {
@@ -57,7 +62,7 @@ pub(crate) async fn keep_forever_with(
     loop {
         tokio::select! {
             () = shutdown.cancelled() => return,
-            () = tokio::time::sleep(PASS_INTERVAL) => {}
+            () = tokio::time::sleep(interval) => {}
         }
         let sessions = match state.with_lock(listed_sessions).await {
             Ok(sessions) => sessions,
@@ -481,6 +486,7 @@ mod tests {
         let shutdown = app.shutdown().clone();
         let task = tokio::spawn(keep_forever_with(
             Arc::clone(&app.state),
+            Duration::from_millis(20),
             shutdown.clone(),
             Arc::new(stalling),
         ));
