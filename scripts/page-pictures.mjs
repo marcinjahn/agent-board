@@ -563,7 +563,8 @@ const SCENES = [
     hash: "loans",
     ready: "#session h1",
     answers: ADDRESS_ANSWERS,
-    steps: [{ click: ".open-on-phone" }],
+    // A phone has nothing to scan the code with, so only a desk's picture has the panel.
+    steps: [{ click: ".open-on-phone", ifShown: true }],
   },
   { name: "no-sessions", board: "none", hash: "", ready: "#app .blank" },
   { name: "all-ended", board: "over", hash: "", ready: "#app .blank" },
