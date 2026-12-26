@@ -2380,6 +2380,101 @@ mod tests {
         );
     }
 
+    /// How a page goes.
+    #[derive(Debug, Clone, Copy)]
+    enum Going {
+        /// It stops answering.
+        Silent,
+        /// It sends a close frame.
+        Closing,
+    }
+
+    /// What a session host that reads late met on its connection to a page that went.
+    #[derive(Debug)]
+    struct LateReading {
+        input: Vec<Vec<u8>>,
+        /// How long after the page went a write of output failed, if one did before the end of the
+        /// input was read.
+        output_failed_after: Option<Duration>,
+    }
+
+    /// Writes output every millisecond until that fails, and gives when it did.
+    async fn write_output_until_it_fails(mut host: OwnedWriteHalf) -> Instant {
+        let output = Message::Output(vec![b'x'; 256]);
+        while protocol::write_message(&mut host, &output).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        Instant::now()
+    }
+
+    /// Has a page send `input` and go, and the session host read only `delay` after that, while it
+    /// sends output all the time.
+    async fn read_late(going: Going, input: &[Vec<u8>], delay: Duration) -> LateReading {
+        let Running {
+            _state,
+            relay: _relay,
+            page,
+            host,
+            ..
+        } = start(short_timings(), 64).await;
+        let (mut reading, writing) = host.into_split();
+        let output = tokio::spawn(write_output_until_it_fails(writing));
+
+        send_input(&page, input).await;
+        match going {
+            Going::Silent => tokio::time::sleep(LIMIT).await,
+            Going::Closing => page.send(ws::Message::Close(None)).await,
+        }
+        let went = Instant::now();
+        tokio::time::sleep(delay).await;
+
+        let mut read = Vec::new();
+        timeout(SOON, async {
+            while let Ok(Some(message)) = protocol::read_message(&mut reading).await {
+                if let Message::Input(bytes) = message {
+                    read.push(bytes);
+                }
+            }
+        })
+        .await
+        .expect("the input ends");
+        output.abort();
+        LateReading {
+            input: read,
+            output_failed_after: output.await.ok().map(|failed| failed - went),
+        }
+    }
+
+    #[tokio::test]
+    async fn input_the_relay_accepted_reaches_a_slow_session_host_after_its_page_went() {
+        const DELAY: Duration = Duration::from_millis(1500);
+        let sent = filler();
+
+        let (silent, closing) = tokio::join!(
+            read_late(Going::Silent, &sent, DELAY),
+            read_late(Going::Closing, &sent, DELAY),
+        );
+
+        let outcomes = [(Going::Silent, silent), (Going::Closing, closing)];
+        let described: Vec<String> = outcomes
+            .iter()
+            .map(|(going, reading)| {
+                format!(
+                    "{going:?}: {} of {} inputs came, output failed after {:?}",
+                    reading.input.len(),
+                    sent.len(),
+                    reading.output_failed_after
+                )
+            })
+            .collect();
+        assert!(
+            outcomes
+                .iter()
+                .all(|(_, reading)| reading.input == sent && reading.output_failed_after.is_none()),
+            "{described:#?}"
+        );
+    }
+
     fn target() -> Target {
         Target {
             session: Some("a1b2".into()),

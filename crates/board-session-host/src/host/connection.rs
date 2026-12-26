@@ -233,7 +233,10 @@ async fn write_queued(mut writer: OwnedWriteHalf, queue: ViewerQueue, drained: A
 
 #[cfg(test)]
 mod tests {
+    use std::net::Shutdown;
+
     use super::*;
+    use crate::host::viewer_queue::Pushed;
     use crate::secret::SessionKey;
 
     const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -407,6 +410,48 @@ mod tests {
             served.requests.recv().await,
             Some(Request::Closed { id: ViewerId(2) })
         ));
+        served.serving.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_joined_server_connection_that_cannot_be_written_to_hands_on_all_it_reads() {
+        const INPUTS: u8 = 20;
+        let mut served = start();
+        let queue = open(&mut served, Role::Server, 2, Message::Size(SIZE)).await;
+        send(&mut served.peer, Message::Join).await;
+        let peer = served.peer.into_std().unwrap();
+        peer.shutdown(Shutdown::Read).unwrap();
+        let mut peer = UnixStream::from_std(peer).unwrap();
+        timeout(HANDSHAKE_TIMEOUT, async {
+            while queue.push(Message::Size(SIZE)) != Pushed::Closed {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a write to the peer fails");
+
+        let sending = tokio::spawn(async move {
+            for n in 0..INPUTS {
+                send(&mut peer, Message::Input(vec![n])).await;
+            }
+        });
+
+        assert!(matches!(
+            served.requests.recv().await,
+            Some(Request::Join { id: ViewerId(2) })
+        ));
+        for n in 0..INPUTS {
+            assert!(matches!(
+                served.requests.recv().await,
+                Some(Request::Input { id: ViewerId(2), bytes }) if bytes == [n]
+            ));
+        }
+        assert!(matches!(
+            served.requests.recv().await,
+            Some(Request::Closed { id: ViewerId(2) })
+        ));
+        assert!(served.requests.recv().await.is_none());
+        sending.await.unwrap();
         served.serving.await.unwrap();
     }
 

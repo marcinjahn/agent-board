@@ -864,6 +864,7 @@ async fn elapsed(timer: &mut Option<Pin<Box<Sleep>>>) {
 
 #[cfg(test)]
 mod tests {
+    use std::net::Shutdown;
     use std::os::fd::{AsFd, OwnedFd};
     use std::process::Stdio;
 
@@ -983,6 +984,12 @@ mod tests {
             let id = self.connect_server().await;
             self.request(Request::Join { id }).await;
             id
+        }
+
+        /// Handles the next request that a connection made of the session.
+        async fn handle_next(&mut self) {
+            let request = self.session.requests.recv().await.unwrap();
+            self.request(request).await;
         }
 
         fn info(&self) -> SessionInfo {
@@ -1161,6 +1168,84 @@ mod tests {
             finished = session.run() => panic!("the session ended: {:?}", finished.ending),
             done = timeout(PATIENCE, exchange) => done.unwrap(),
         }
+    }
+
+    /// What a session made of the input of a page that shut its connection down.
+    struct ShutDown {
+        /// Whether the page was still a viewer when its input came to be handled.
+        still_a_viewer: bool,
+        sent: Vec<u8>,
+        written: Vec<u8>,
+    }
+
+    /// Has a page send input and shut its connection down, and the session handle the input only
+    /// after it relayed output.
+    async fn input_handled_after_output(shutdown: Shutdown) -> ShutDown {
+        // More than the request channel holds, so that part of it is still on the socket.
+        const INPUTS: u8 = 20;
+        let launching = Terminal::open();
+        let mut stage = stage(&launching, true);
+        let requests = stage.requests.clone();
+        let (mut page, ()) = tokio::join!(connect(&requests), stage.handle_next());
+        protocol::write_message(&mut page, &Message::Join)
+            .await
+            .unwrap();
+        stage.handle_next().await;
+        assert_eq!(stage.info().viewers.len(), 2);
+
+        let sent: Vec<u8> = (b'a'..).take(INPUTS.into()).collect();
+        for &byte in &sent {
+            protocol::write_message(&mut page, &Message::Input(vec![byte]))
+                .await
+                .unwrap();
+        }
+        let page = page.into_std().unwrap();
+        page.shutdown(shutdown).unwrap();
+        let mut page = UnixStream::from_std(page).unwrap();
+        let reading = tokio::spawn(async move {
+            while let Ok(Some(_)) = protocol::read_message(&mut page).await {}
+        });
+        // The connection's writer runs in between: the first output it cannot write closes the
+        // queue, and the next one finds it closed.
+        for _ in 0..100 {
+            stage.session.relay_output(b"output\r\n", None);
+            tokio::task::yield_now().await;
+        }
+        let still_a_viewer = stage.info().viewers.len() == 2;
+
+        while let Some(request) = stage.session.requests.recv().await {
+            let closed = matches!(request, Request::Closed { .. });
+            stage.request(request).await;
+            if closed {
+                break;
+            }
+        }
+        reading.await.unwrap();
+        ShutDown {
+            still_a_viewer,
+            sent,
+            written: stage.written(),
+        }
+    }
+
+    #[tokio::test]
+    async fn input_of_a_page_that_can_no_longer_be_written_to_does_not_reach_the_program() {
+        let page = timeout(PATIENCE, input_handled_after_output(Shutdown::Both))
+            .await
+            .unwrap();
+
+        assert!(!page.still_a_viewer);
+        assert_eq!(page.written, b"");
+    }
+
+    #[tokio::test]
+    async fn input_of_a_page_that_closed_only_its_writing_half_reaches_the_program_in_full() {
+        let page = timeout(PATIENCE, input_handled_after_output(Shutdown::Write))
+            .await
+            .unwrap();
+
+        assert!(page.still_a_viewer);
+        assert_eq!(page.written, page.sent);
     }
 
     #[tokio::test]
