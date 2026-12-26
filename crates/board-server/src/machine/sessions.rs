@@ -17,7 +17,7 @@ use super::members::members;
 use super::other::SessionUse;
 use super::processes::{self, Process, ProcessKey};
 use super::reading::{CpuCounters, ReadFailure, log_change};
-use super::session_cpu::SessionCpuSample;
+use super::session_cpu::{SessionCpuSample, Walk};
 use super::{MachineSettings, container_record, session_memory};
 use crate::error::Error;
 use crate::state::{AppState, Locked};
@@ -101,6 +101,7 @@ struct Moment<'a> {
     settings: &'a MachineSettings,
     /// The uptime in ticks.
     mark: u64,
+    walk: Arc<Walk>,
     /// The ticks of all cores since the earlier sample, `None` without one.
     capacity: Option<u64>,
     ticks_per_second: u64,
@@ -194,6 +195,7 @@ impl Sessions {
         let moment = Moment {
             settings,
             mark,
+            walk: Arc::new(Walk::new(table, &members)),
             capacity: earlier
                 .zip(now)
                 .and_then(|(earlier, now)| now.capacity_since(earlier)),
@@ -276,6 +278,7 @@ impl Found {
         };
         let sample = SessionCpuSample::new(
             moment.mark,
+            Arc::clone(&moment.walk),
             processes,
             container.map(|container| container.cpu_usec),
         );

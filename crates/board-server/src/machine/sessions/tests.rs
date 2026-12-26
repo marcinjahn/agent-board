@@ -106,11 +106,16 @@ impl Machine {
 
     /// A process that has used `ticks`.
     fn process(&self, pid: u32, parent: u32, started: u64, ticks: u64) {
+        self.process_that_waited(pid, parent, started, ticks, 0);
+    }
+
+    /// A process that has used `ticks`, and waited for ended children that had used `waited`.
+    fn process_that_waited(&self, pid: u32, parent: u32, started: u64, ticks: u64, waited: u64) {
         self.write(
             &format!("proc/{pid}/stat"),
             &format!(
                 "{pid} (made up) S {parent} 1 1 0 -1 0 0 0 0 0 \
-                 {ticks} 0 0 0 20 0 1 0 {started} 0 0\n"
+                 {ticks} 0 {waited} 0 20 0 1 0 {started} 0 0\n"
             ),
         );
     }
@@ -221,6 +226,14 @@ impl Machine {
         self.processes(pid, program);
         self.board(sid, 1, Some(link(name, program.pid)));
         self.serve(name, SessionLocation::Host, pid, program.pid)
+    }
+
+    /// A live session as [`Self::host_session`] makes it, launched by the process `parent` of
+    /// another session.
+    fn nested_session(&mut self, sid: &str, name: &str, pid: u32, parent: u32) -> JoinHandle<()> {
+        let answering = self.host_session(sid, name, pid);
+        self.process(pid, parent, 500, 10);
+        answering
     }
 
     /// A live session in a cage, whose program is [`CAGE`].
@@ -361,6 +374,45 @@ async fn two_samples_give_the_figures_of_each_session_and_of_the_rest() {
                 "memoryBytes": 10_000 * KIB - 950 * KIB - 800_000,
             },
         })
+    );
+}
+
+#[tokio::test]
+async fn the_time_of_an_inner_session_that_ended_stays_out_of_the_outer_one_and_of_the_rest() {
+    let mut machine = Machine::new();
+    machine.host_session("session-1", "outer", 100);
+    machine.process(102, 101, 700, 0);
+    machine.nested_session("session-2", "inner", 200, 102);
+    machine.process(201, 200, 600, 60_000);
+    machine.confirm().await;
+    machine.sample().await;
+    let cpu = |sessions: &Value| {
+        [
+            &sessions["list"][0],
+            &sessions["list"][1],
+            &sessions["other"],
+        ]
+        .map(|figures| figures["cpuPercent"].as_f64())
+    };
+
+    machine.process(201, 200, 600, 60_300);
+    // Of 1000 ticks the machine used 400 and the inner session 300.
+    assert_eq!(
+        cpu(&machine.next_sample().await),
+        [Some(0.0), Some(30.0), Some(10.0)]
+    );
+
+    machine.remove("proc/200");
+    machine.remove("proc/201");
+    machine.process_that_waited(102, 101, 700, 0, 10 + 60_300);
+    let sessions = machine.next_sample().await;
+    assert_eq!(states(&sessions), ["ok", "cannot_be_read"]);
+    assert_eq!(cpu(&sessions), [Some(0.0), None, Some(40.0)]);
+
+    machine.process(101, 100, 600, 20 + 50);
+    assert_eq!(
+        cpu(&machine.next_sample().await),
+        [Some(5.0), None, Some(35.0)]
     );
 }
 

@@ -267,8 +267,9 @@ container of a cage (`container_record.rs`, `control_group.rs`), and the body of
 - After a pause every value is measured anew: no sample is compared with one from before the pause.
 - A session's CPU is counted for each process, never as the growth of the sum over its processes. A
   parent takes over the time of a child it waits for, and the time of a child nobody waits for is
-  gone, so the plain sum falls when a process ends, and time already counted would count again. The
-  rule and the cases it must hold are in `session_cpu.rs`.
+  gone, so the plain sum falls when a process ends, and time already counted would count again.
+  What a session launched inside another had used by the last sample is taken off the outer one the
+  same way when it ends. The rule and the cases it must hold are in `session_cpu.rs`.
 - The record of a cage's container is `agent-cage/container-<pid>.json`, with the pid of the
   session's program, in the server's own `XDG_RUNTIME_DIR` (given in
   `crates/board-cli/src/serve.rs`), never in `AGENT_BOARD_RUNTIME_DIR`. It is believed only after
