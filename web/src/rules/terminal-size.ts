@@ -195,8 +195,10 @@ class Follower {
     this.isResponder = false;
     /* The size this page has asked for and not been answered about yet, or null. */
     this.asked = null;
-    /* The size last asked for until the terminal has it. The answer that makes the page the
-       responder comes before that size and ends `asked`. */
+    /* The size last asked for until the terminal has it. It outlasts `asked`, which ends with any
+       responder frame: the one that answers comes before the size, and one for another page's
+       earlier request may come before both. Other sizes may come first, from this page's earlier
+       requests. */
     this.underWay = null;
     /* Whether the page has asked anew because the room had changed before its request was answered.
        It does so once until the room changes again or the page is used, so a room that depends on
@@ -274,13 +276,17 @@ class Follower {
   /* A responder frame outside a catch-up comes from someone else changing the size or the size
      owner, or answers this page's own request; either way the page does not ask in answer, so two
      active pages cannot keep taking the size from each other. No size follows when the session had
-     the one asked for already, so that one is not waited for. */
+     the one asked for already, so a page that becomes the responder with the terminal at that size
+     looks at its room here. */
   responderApplied(isResponder: boolean) {
     if (this.closed) return;
     this.isResponder = isResponder;
     this.asked = null;
-    if (!isResponder || sameSize(this.underWay, this.page!.current())) this.underWay = null;
-    if (!this.catchingUp) return;
+    if (!this.catchingUp) {
+      if (isResponder && sameSize(this.underWay, this.page!.current())) this.correct();
+      return;
+    }
+    this.underWay = null;
     this.catchingUp = false;
     this.caughtUp = true;
     this.firstRequestPending = true;
@@ -288,18 +294,22 @@ class Follower {
   }
 
   /* The terminal has taken a size the session sent. A page that was the responder already when it
-     asked gets no other answer. When the size is the one this page asked for and its room has
-     changed meanwhile, the page asks for what the room holds now: while the terminal still had that
-     size there was nothing to ask for. */
+     asked gets no other answer. */
   sizeApplied() {
     if (this.closed || !this.isResponder) return;
     var size = this.page!.current();
     if (sameSize(this.asked, size)) this.asked = null;
-    if (!sameSize(this.underWay, size)) return;
+    if (sameSize(this.underWay, size)) this.correct();
+  }
+
+  /* The terminal has the size this page asked for. When the room has changed meanwhile, the page
+     asks for what it holds now: while the terminal still had that size there was nothing to ask
+     for. */
+  correct() {
     this.underWay = null;
     if (this.corrected || this.catchingUp || this.settleTimer !== null || !this.active()) return;
     var held = this.page!.measure();
-    if (!held || sameSize(held, size)) return;
+    if (!held || sameSize(held, this.page!.current())) return;
     this.corrected = true;
     this.take();
   }

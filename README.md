@@ -1868,6 +1868,16 @@ Known limits:
   be read long enough, or something was typed meanwhile, it cannot tell whether the image was taken,
   and sending it again can attach it twice.
 - A label that shows very late still finishes a "Send" whose text stands unchanged in the box.
+- When two pages use the same session at almost the same moment, for example one on the PC and one
+  on a tablet, the terminal can keep a size that does not fit the page that holds it. One page can get
+  there too, more rarely, when its own size changes several times before the session has answered. A
+  tap, a click or a key press in the Control view ends that, and so does a change of the page's size
+  while its window has the focus. More rarely, when the board is slow to pass a page's request on to
+  the session, the page can go on waiting for an answer that does not come. A tap does not end that;
+  switching to another tab for a few seconds and back does. In either case, until it ends, the board
+  cannot read the screen: an image on its way when this happens, or one dropped on the page, may stop
+  with the board saying that it could not check whether the session took it, or that the screen kept
+  changing. Text and picture are kept.
 - The resize case is held by changing the window's size in a test browser. It was not tried with a real
   tablet's keyboard, a real photo from a tablet, or a large photo in a busy session.
 - A path that arrives as plain text is not attached. The model may then read the file without asking

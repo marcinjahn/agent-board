@@ -1373,6 +1373,74 @@ test("a page that becomes the responder after its room is back ends at the room'
   assert.strictEqual(t.follower.isSettled(), true);
 });
 
+test("a page that becomes the responder of a terminal already at the size asked for ends at the room's size", function () {
+  const t = setup({ current: SIZE, measure: OTHER_SIZE });
+  catchUp(t, false);
+  t.state.current = OTHER_SIZE;
+  changeRoom(t, SIZE);
+  t.follower.responderApplied(true);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE), fitFrame(SIZE)]);
+  applySize(t, SIZE);
+  assert.strictEqual(t.follower.isSettled(), true);
+  assert.strictEqual(t.sent.length, 2);
+});
+
+test("a press at the terminal's size followed by a room change ends at the room's size", function () {
+  const t = settled();
+  t.follower.responderApplied(false);
+  t.follower.used();
+  changeRoom(t, OTHER_SIZE);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE)]);
+  t.follower.responderApplied(true);
+  assert.deepStrictEqual(t.sent, [fitFrame(SIZE), fitFrame(OTHER_SIZE)]);
+  applySize(t, OTHER_SIZE);
+  assert.strictEqual(t.follower.isSettled(), true);
+  assert.strictEqual(t.sent.length, 2);
+});
+
+test("a responder told of another page's earlier request still ends at the room's size", function () {
+  const t = settled();
+  changeRoom(t, OTHER_SIZE);
+  changeRoom(t, SIZE);
+  t.follower.responderApplied(false);
+  t.follower.responderApplied(true);
+  applySize(t, OTHER_SIZE);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE), fitFrame(SIZE)]);
+  applySize(t, SIZE);
+  assert.strictEqual(t.follower.isSettled(), true);
+  assert.strictEqual(t.sent.length, 2);
+});
+
+test("a responder whose room is back before two requests are answered ends at the room's size", function () {
+  const t = settled();
+  changeRoom(t, OTHER_SIZE);
+  changeRoom(t, THIRD_SIZE);
+  changeRoom(t, SIZE);
+  applySize(t, OTHER_SIZE);
+  applySize(t, THIRD_SIZE);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE), fitFrame(THIRD_SIZE), fitFrame(SIZE)]);
+  applySize(t, SIZE);
+  assert.strictEqual(t.follower.isSettled(), true);
+  assert.strictEqual(t.sent.length, 3);
+});
+
+test("a page that asks twice before it becomes the responder ends at the room's size", function () {
+  const t = settled();
+  t.follower.responderApplied(false);
+  changeRoom(t, OTHER_SIZE);
+  t.follower.used();
+  t.state.measure = THIRD_SIZE;
+  t.follower.used();
+  changeRoom(t, SIZE);
+  t.follower.responderApplied(true);
+  applySize(t, OTHER_SIZE);
+  applySize(t, THIRD_SIZE);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE), fitFrame(THIRD_SIZE), fitFrame(SIZE)]);
+  applySize(t, SIZE);
+  assert.strictEqual(t.follower.isSettled(), true);
+  assert.strictEqual(t.sent.length, 3);
+});
+
 test("an answer that comes while the room still settles leaves the request to the settle", function () {
   const t = settled();
   changeRoom(t, OTHER_SIZE);
@@ -1447,6 +1515,18 @@ test("two active pages do not keep taking the size from each other", function ()
   );
 });
 
+test("a size asked for earlier is not answered by a later one after another page took the size", function () {
+  const t = setup({ current: SIZE, measure: OTHER_SIZE });
+  catchUp(t, false);
+  t.follower.responderApplied(true);
+  applySize(t, OTHER_SIZE);
+  t.follower.responderApplied(false);
+  changeRoom(t, THIRD_SIZE);
+  /* The size comes back to this page with no request of its own, as after typing in it. */
+  t.follower.responderApplied(true);
+  assert.deepStrictEqual(t.sent, [fitFrame(OTHER_SIZE)]);
+});
+
 for (const [name, end] of [
   [
     "the page became the responder at that size",
@@ -1455,7 +1535,6 @@ for (const [name, end] of [
       t.follower.responderApplied(true);
     },
   ],
-  ["another page took the size", (t) => t.follower.responderApplied(false)],
   ["the terminal disconnected", (t) => t.follower.disconnected()],
   [
     "the page gave the size up",
