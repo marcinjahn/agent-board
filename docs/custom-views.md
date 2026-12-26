@@ -30,35 +30,32 @@ so storing, commands on a row, the id button and the keyboard cursor are there a
 
 ### A written view
 
-The first five steps give a view that works. Its rows are written with `agent-board item`.
+The first four steps give a view that works. Its rows are written with `agent-board item`.
 
 1. `crates/board-core/src/views.rs`: add a `CustomView` and put it in `VIEWS`. The order of `VIEWS`
    is the order on the page. Set `name`, `kind: ViewKind::Written`, `label` (what the header of a
    session that declared the view says of it, or `None`) and `item_kind` (the `kind` of the items
    that are its rows). Change the length in the type of `VIEWS`.
-2. `views/<name>.js`: the view module. The file name is the view's name. Its `itemKind` is the same
-   word as `item_kind`: the page leaves items of that kind out of its own lists, such as "Done".
-3. `board.html`: a `<script src="views/<name>.js"></script>` line after the other view modules, before
-   that of `board.js`. The server embeds and serves every `.js` file of `views/` by itself. A
-   top-level script with rules of
-   the view would need an `#[include]` line in `crates/board-server/src/assets.rs` and a route in
-   `crates/board-server/src/pipeline.rs`.
-4. `tests/page/fixtures/views/<name>.json`: the sample of the module, see [Tests](#tests).
-5. `docs/custom-views.md`: a chapter headed ``## The `<name>` view``.
+2. `web/src/views/<name>.js`: the view module. The file name is the view's name. Its `itemKind` is
+   the same word as `item_kind`: the page leaves items of that kind out of its own lists, such as
+   "Done". The file is registered by being there: it needs no line elsewhere and no route. Rules of
+   the view that are a module of their own go in `web/src/rules/`, and the view module imports them.
+3. `web/tests/fixtures/views/<name>.json`: the sample of the module, see [Tests](#tests).
+4. `docs/custom-views.md`: a chapter headed ``## The `<name>` view``.
 
 Then, as far as the view needs them:
 
-6. A declaration, so that the view shows before it has a row. `Board::declare_view` and
+5. A declaration, so that the view shows before it has a row. `Board::declare_view` and
    `Board::take_back_view` (`crates/board-core/src/board.rs`) store it in the session's `views`. It
    needs a route in `crates/board-server/src/routes.rs` and a handler in
    `crates/board-server/src/handlers/`.
-7. Subcommands of its own, when `agent-board item` is too loose: the rules in `board-core` (write
-   each item through `board_core::item_write::write`), the routes and handler as in step 6, a module
+6. Subcommands of its own, when `agent-board item` is too loose: the rules in `board-core` (write
+   each item through `board_core::item_write::write`), the routes and handler as in step 5, a module
    in `crates/board-cli/src/commands/`, the command and its dispatch in `commands/mod.rs` (also
    `COMMANDS_WITH_HELP`), the help texts in `crates/board-cli/src/commands/help.rs` and the help
    snapshots in `crates/board-cli/tests/it/help.rs`.
-8. `styles/components.css`: CSS under `.custom-view` in its layer, with the values of
-   `styles/tokens.css`, only if the classes listed in
+7. `web/src/styles/components.css`: CSS under `.custom-view` in its layer, with the values of
+   `web/src/styles/tokens.css`, only if the classes listed in
    [The view contract](#the-view-contract) are not enough.
 
 `link()` in `crates/board-server/src/handlers/registration.rs` carries every declared written view to
@@ -82,8 +79,8 @@ a session's new id. Nothing has to be added there.
    carry it.
 5. `crates/board-server/src/handlers/registration.rs`: `Carried` takes the source to a new session id.
 6. The subcommand that names the source (`crates/board-cli/src/commands/initiative.rs`), registered
-   as in step 7 above.
-7. The module, the script line, the sample and the chapter, as in steps 2 to 5 above, without `itemKind`.
+   as in step 6 above.
+7. The module, the sample and the chapter, as in steps 2 to 4 above, without `itemKind`.
 
 ## The data contract
 
@@ -148,74 +145,67 @@ of a custom view counts, whatever its chip says. To ask the user for something, 
 
 ## The view contract
 
-A view module is a file of `views/`. It calls `root.Views.register` with an object when the page
-loads it. Under Node it exports the same object, for the tests. It uses no browser global: no `window`,
-`document`, `localStorage`, `fetch` or timer. All it draws with is `tools`.
+A view module is a file of `web/src/views/`, an ES module whose default export is one object, the
+view's declaration. The page registers every file of that directory. A module uses no browser global:
+no `window`, `document`, `localStorage`, `fetch` or timer. All it draws with is `tools`.
 
-A complete module of a written view, `views/reviews.js`:
+A complete module of a written view, `web/src/views/reviews.js`:
 
 ```js
-(function (root, factory) {
-  if (typeof module === "object" && module.exports)
-    module.exports = factory(require("../views.js"));
-  else root.Views.register(factory(root.Views));
-})(this, function (Views) {
-  "use strict";
+import * as Views from "../views.js";
 
-  function summary(session) {
-    if (!Array.isArray(session.items)) return null;
-    return session.items.filter(function (item) {
-      return item.kind === "review" && item.status !== "dropped";
-    });
-  }
+function summary(session) {
+  if (!Array.isArray(session.items)) return null;
+  return session.items.filter(function (item) {
+    return item.kind === "review" && item.status !== "dropped";
+  });
+}
 
-  function model(items) {
-    return {
-      title: "Reviews",
-      count: items.length,
-      empty: "No reviews yet",
-      rows: items.map(function (item, index) {
-        var row = {
-          key: "item/" + item.id,
-          itemId: item.id,
-          number: index + 1,
-          gone: item.status === "done",
-          title: String(item.title || ""),
-        };
-        row.rowMark = Views.rowMark(row);
-        return row;
-      }),
-    };
-  }
-
-  function draw(row, tools) {
-    return tools.itemRow(
-      row.itemId,
-      { number: row.number, gone: row.gone },
-      tools.element(
-        "div",
-        { class: "row" },
-        tools.element("span", { class: "title", text: row.title }),
-        tools.chip(row.gone ? "ok" : "accent", row.gone ? "Done" : "Open"),
-      ),
-    );
-  }
-
+function model(items) {
   return {
-    name: "reviews",
-    itemKind: "review",
-    summary: summary,
-    model: model,
-    draw: draw,
+    title: "Reviews",
+    count: items.length,
+    empty: "No reviews yet",
+    rows: items.map(function (item, index) {
+      var row = {
+        key: "item/" + item.id,
+        itemId: item.id,
+        number: index + 1,
+        gone: item.status === "done",
+        title: String(item.title || ""),
+      };
+      row.rowMark = Views.rowMark(row);
+      return row;
+    }),
   };
-});
+}
+
+function draw(row, tools) {
+  return tools.itemRow(
+    row.itemId,
+    { number: row.number, gone: row.gone },
+    tools.element(
+      "div",
+      { class: "row" },
+      tools.element("span", { class: "title", text: row.title }),
+      tools.chip(row.gone ? "ok" : "accent", row.gone ? "Done" : "Open"),
+    ),
+  );
+}
+
+export default {
+  name: "reviews",
+  itemKind: "review",
+  summary: summary,
+  model: model,
+  draw: draw,
+};
 ```
 
-A module that needs the page's rules on items, for `search` say, takes `ItemRules` as a further
-argument of its factory, as `views/deployments.js` does: `require("../item-rules.js")` under Node and
-`root.ItemRules` in the page.
+A module that needs the page's rules on items, for `search` say, imports them, as
+`web/src/views/deployments.js` does: `import * as ItemRules from "../rules/item-rules.js";`.
 
-Its sample, `tests/page/fixtures/views/reviews.json`:
+Its sample, `web/tests/fixtures/views/reviews.json`:
 
 ```json
 {
@@ -229,12 +219,14 @@ Its sample, `tests/page/fixtures/views/reviews.json`:
 }
 ```
 
-To see it, run the build with `agent-board serve` on a temporary board: set `AGENT_BOARD_STATE`,
-`AGENT_BOARD_PORT`, `AGENT_BOARD_RUNTIME_DIR` (a short path), `AGENT_BOARD_PROJECTS_DIR` and
-`HOME` to temporary values, for the server and for every command. Never try a view on the live board.
-A debug build reads the page's files from disk. A session gets its tab when it is started with
-`agent-board launch`, so for a trial write an empty board into the temporary state directory, then
-give it a row:
+To see it, build the page (`npm ci --ignore-scripts` and `npm run build` in `web/`) and the binary
+(`cargo build --locked -p board-cli`), and run `agent-board serve` of that build on a temporary
+board: set `AGENT_BOARD_STATE`, `AGENT_BOARD_PORT`, `AGENT_BOARD_RUNTIME_DIR` (a short path),
+`AGENT_BOARD_PROJECTS_DIR` and `HOME` to temporary values, for the server and for every command.
+Never try a view on the live board. A debug build reads the built page from `web/dist` on disk, so
+after a change of the module only the page needs building. A session gets its tab when it is started
+with `agent-board launch`, so for a trial write an empty board into the temporary state directory,
+then give it a row:
 
 ```sh
 mkdir -p "$AGENT_BOARD_STATE/boards"
@@ -298,7 +290,7 @@ lose the focus when the row is drawn anew. Use `tools.link` for links.
 | `tools.pullRequestChips(prState, checks, finished)` | The chips of a pull request.                                                                                                                                                                                                                                                       |
 | `tools.time(iso)`                                   | How long ago `iso` was, kept up to date, or `null` when it is no time.                                                                                                                                                                                                             |
 | `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name`, an element or a text, names the row; the page puts it in the button that folds the row when it is `foldable`, else in a plain box. `facts` stand below the name. |
-| `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `number` is the number or mark in front of the row, the module's choice: `views/deployments.js` numbers its unfinished rows by their place and gives a finished one `✓`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
+| `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `number` is the number or mark in front of the row, the module's choice: `web/src/views/deployments.js` numbers its unfinished rows by their place and gives a finished one `✓`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
 
 Classes that already have a style inside a view: `title`, `ref`, `hint`, `hint warn`, `hint bad`,
 `chip`, `why`, `runs`, `stage`, `empty` and `row`.
@@ -309,8 +301,8 @@ as wide as the row.
 
 ### The frame's part
 
-The frame is `framed()` in `views.js` with the custom views block of `board.js`. Every view gets
-from it, without a line in the module:
+The frame is `framed()` in `web/src/views.js` with the custom views block of `web/src/board.js`.
+Every view gets from it, without a line in the module:
 
 - a part of its own above the items, with a head row (`section`) that folds the whole view and
   shows its title, its count and its notes,
@@ -324,22 +316,23 @@ from it, without a line in the module:
 - its place on the page at every window size: with the header above the items, and beside them where
   the closed terminal leaves room for two columns.
 
-A new view therefore needs no layout code. `node tests/page/third-view/check.mjs`, which needs
-`playwright-cli` on `PATH` and a built board, checks that in a browser.
+A new view therefore needs no layout code. `web/tests/browser/third-view.spec.ts` checks that in a
+browser: it builds the page with one more, made-up view,
+`web/tests/fixtures/third-view/reading-list.js`, which `BOARD_EXTRA_VIEWS` names.
 
 ## Tests
 
-| Part                       | Test                                                                                                                                                    |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Registration               | A unit test in `crates/board-core/src/views.rs`: when the view is declared and drawn.                                                                   |
-| Rules of rows and commands | Unit tests in `board-core`, route tests in `crates/board-server/tests/it/`, command tests in `crates/board-cli/tests/it/`.                              |
-| View module                | `tests/page/view-contract.test.js`, which runs by itself for every file of `views/`, and a test of its own, `tests/page/<name>-view.test.js`.           |
-| Chapter                    | A test in `views.rs` wants a chapter for every registered view. `tests/page/view-document.test.js` wants every member of the contract in this document. |
+| Part                       | Test                                                                                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Registration               | A unit test in `crates/board-core/src/views.rs`: when the view is declared and drawn.                                                                         |
+| Rules of rows and commands | Unit tests in `board-core`, route tests in `crates/board-server/tests/it/`, command tests in `crates/board-cli/tests/it/`.                                    |
+| View module                | `web/tests/unit/view-contract.test.js`, which runs by itself for every file of `web/src/views/`, and a test of its own, `web/tests/unit/<name>-view.test.js`. |
+| Chapter                    | A test in `views.rs` wants a chapter for every registered view. `web/tests/unit/view-document.test.js` wants every member of the contract in this document.   |
 
 The contract test demands of a module:
 
 - `name` is the file's name.
-- There is a sample, `tests/page/fixtures/views/<name>.json`, with `session` (a polled session with
+- There is a sample, `web/tests/fixtures/views/<name>.json`, with `session` (a polled session with
   its `items`) and `smallest` (a session with as little as the board sends). It has `detail` exactly
   when the module has `detail`.
 - `summary`, `model` and `draw` work with no browser global, for `smallest`, for `session` without its
@@ -365,12 +358,15 @@ cargo nextest run --locked --workspace -E 'package(<crate>)'
 Once before a push, everything:
 
 ```sh
+(cd web && npm ci --ignore-scripts && npm run check && npm run build && npm test)
+(cd web && npm run licences && npm audit --omit=dev)
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
-node --test tests/page/*.test.js
+cargo build --locked -p board-cli
+(cd web && npm run test:browser)
 ```
 
 A new or changed help text fails its snapshot in `crates/board-cli/tests/it/help.rs`. Read the
@@ -426,8 +422,8 @@ runs `agent-board initiative <absolute directory>` once, and `--none` takes it b
   `board_core::initiative` reads them. The stored path, `initiativeDir`, is in `SESSION_PRIVATE`.
 - Summary: the session's `initiative`, with the fields below.
 - Detail: `GET /api/sessions/<sid>/initiative`, with the fields below.
-- Module: `views/initiative.js`. Its rules (the line, grouping, counting, the signs of the marks,
-  rows) are in `initiative-section.js`.
+- Module: `web/src/views/initiative.js`. Its rules (the line, grouping, counting, the signs of the
+  marks, rows) are in `web/src/rules/initiative-section.js`.
 
 What a phase or a task is doing is decided in the server, by `Plan::told` in the `sentences` module
 of `board_core::initiative`, from the files, the answers of GitHub and the facts of the session. It
@@ -515,7 +511,7 @@ What a write leaves alone or removes:
 - `run` without `--stage` removes the run's stage. Without `--label` the label stays.
 - `note` with `""` removes the note.
 
-How `views/deployments.js` uses the contract:
+How `web/src/views/deployments.js` uses the contract:
 
 - `itemKind` is `deploy`.
 - `summary` takes the items of kind `deploy` that are not `dropped`.

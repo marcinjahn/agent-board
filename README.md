@@ -8,60 +8,63 @@ This repository holds the server and the tools that build and install it.
 ## Repository layout
 
 - `CLAUDE.md`: notes for agents changing the board's code.
-- `board.html`: the page the server serves: its markup, which loads the styles and the scripts.
-- `board.js`: the page's own script, which draws the page and talks to the server.
-- `styles/`: the page's styles, in layers: `tokens.css` (the values), `base.css` (the elements),
-  `layout.css` (the arrangement) and `components.css` (the parts), see [Changing the
-  look](#changing-the-look).
-- `terminal-queue.js`: the page's ordered queue of the terminal WebSocket's frames, served beside
-  the page and loaded before the page's own script.
-- `terminal-size.js`: the page's side of the terminal size (the arithmetic from the room the terminal
-  has to a size, and when the page takes the size and gives it up), served and loaded the same way.
-- `storage-carry-over.js`: copies once the values the browser remembers for the page from the keys
-  of the board's earlier name to the present ones, served and loaded the same way.
-- `page-layout.js`: the page's layout rules (the window width at which the Decisions view and the
-  Control view sit side by side, what to show for a session, which parts of the page surround the
-  terminal, how high the terminal's frame, the message box and the status line are, when the
-  on-screen keyboard counts as open, and the recognition of the Alt+` chord), served and loaded the
-  same way.
-- `session-follow.js`: the page's rule for following a session to its new id after `/clear` or a
-  resume (when to go, where to, and when to wait), served and loaded the same way.
-- `session-starting.js`: the page's rule for a starting session on screen (when to stay on its
-  terminal, follow it once its session registers, or report that it ended or was forgotten), served
-  and loaded the same way.
-- `item-rules.js`: the page's rules on items (which command blocks an item shows, what its copy
-  controls copy, what a search looks through, and which pull requests are finished), served and
-  loaded the same way.
-- `session-state.js`: the page's one rule for which state a session is in and what its tab, its
-  header and the phone's bar show of it, served and loaded the same way.
-- `mirrored-items.js`: the page's rules for the items that stand for dialogs open in a session's
-  terminal (which are open or just ended, and what is written and searched for each), served and
-  loaded the same way.
-- `notification-rules.js`: the page's rules for browser notifications (which are due, once across
-  tabs, and what each says), served and loaded the same way. The server has the same notices in Rust,
-  for push notifications.
-- `push-rules.js`: the page's rules for its subscription to push notifications (what to say when it
-  cannot have one, what an opening of the page does with it, when a failure ends it, and what is sent
-  to the server), served and loaded the same way.
-- `service-worker.js`: the board's service worker, which shows the notification a push describes and,
-  on a tap, brings the board up on its session. It is served at the root of the page's address.
-- `manifest.webmanifest`: the web app manifest, with which a board added to the Home Screen from a
-  secure address opens as an app of its own.
-- `list-update.js`: the page's rules for bringing its lists up to date by key without building them
-  again, and for keeping what is on screen where it was, served and loaded the same way.
-- `image-attach.js`: the page's rules for giving a session an image (what a paste or a drop holds,
-  where an image goes and in what form, which wait at the message box, what becomes of Ctrl+V, how a
-  new image label is read from the terminal's screen, and the order in which images and a Send go into
-  the prompt), served and loaded the same way.
-- `initiative-section.js`: the page's rules for the initiative section (its line, the grouping,
-  counting and marks of phases and tasks, and the rows), served the same way.
-- `views.js`: the page's rules for custom views, the blocks of the Decisions view that only some
-  sessions have (which are drawn, their rows and their folds), served the same way.
-- `views/`: one file for each custom view, which says what the view shows and draws its rows.
+- `web/`: the page and its npm package. Its build, `web/dist`, is what the server serves; the
+  binary carries it. The terminal emulator of the Control view is xterm.js (MIT), the package
+  `@xterm/xterm` at an exact version.
+  - `web/index.html`: the page's markup.
+  - `web/src/board.js`: the page's own script, which draws the page and talks to the server.
+  - `web/src/styles/`: the page's styles, in layers: `tokens.css` (the values), `base.css` (the
+    elements), `layout.css` (the arrangement) and `components.css` (the parts), see [Changing the
+    look](#changing-the-look).
+  - `web/src/rules/`: the page's rules, one module for each subject, which the page's script and
+    views import:
+    - `terminal-queue.js`: the ordered queue of the terminal WebSocket's frames.
+    - `terminal-size.js`: the page's side of the terminal size (the arithmetic from the room the
+      terminal has to a size, and when the page takes the size and gives it up).
+    - `storage-carry-over.js`: copies once the values the browser remembers for the page from the
+      keys of the board's earlier name to the present ones.
+    - `page-layout.js`: the layout rules (the window width at which the Decisions view and the
+      Control view sit side by side, what to show for a session, which parts of the page surround
+      the terminal, how high the terminal's frame, the message box and the status line are, when the
+      on-screen keyboard counts as open, and the recognition of the Alt+` chord).
+    - `session-follow.js`: following a session to its new id after `/clear` or a resume (when to
+      go, where to, and when to wait).
+    - `session-starting.js`: a starting session on screen (when to stay on its terminal, follow it
+      once its session registers, or report that it ended or was forgotten).
+    - `item-rules.js`: items (which command blocks an item shows, what its copy controls copy, what
+      a search looks through, and which pull requests are finished).
+    - `session-state.js`: which state a session is in and what its tab, its header and the phone's
+      bar show of it.
+    - `mirrored-items.js`: the items that stand for dialogs open in a session's terminal (which are
+      open or just ended, and what is written and searched for each).
+    - `notification-rules.js`: browser notifications (which are due, once across tabs, and what each
+      says). The server has the same notices in Rust, for push notifications.
+    - `push-rules.js`: the subscription to push notifications (what to say when the page cannot have
+      one, what an opening of the page does with it, when a failure ends it, and what is sent to the
+      server).
+    - `list-update.js`: bringing the lists up to date by key without building them again, and
+      keeping what is on screen where it was.
+    - `image-attach.js`: giving a session an image (what a paste or a drop holds, where an image
+      goes and in what form, which wait at the message box, what becomes of Ctrl+V, how a new image
+      label is read from the terminal's screen, and the order in which images and a Send go into the
+      prompt).
+    - `initiative-section.js`: the initiative section (its line, the grouping, counting and marks of
+      phases and tasks, and the rows).
+  - `web/src/views.js`: the page's rules for custom views, the blocks of the Decisions view that only
+    some sessions have (which are drawn, their rows and their folds).
+  - `web/src/views/`: one file for each custom view, which says what the view shows and draws its
+    rows.
+  - `web/public/`: the files served under their own names as they are: `service-worker.js` (shows
+    the notification a push describes and, on a tap, brings the board up on its session),
+    `manifest.webmanifest` (with which a board added to the Home Screen from a secure address opens
+    as an app of its own), `deploy-hub.user.js` (the userscript that adds a "Send to deploy-hub"
+    button to GitHub pull requests), the favicon in plain and badged form as SVG with the rasters
+    generated from it by `scripts/render-rasters` (the ICO that browsers request unasked, and the
+    phone home-screen icon), and `symbols.ttf`, a link to the font in `vendor/nerd-fonts/`.
+  - `web/build/`: the two plugins of the page build (the development server, and further views for
+    a test) and the licence check of the page's packages.
+  - `web/tests/`: the page's tests, see [Running the tests](#running-the-tests).
 - `docs/custom-views.md`: how a custom view is made and the only definition of the view contract.
-- `deploy-hub.user.js`: the userscript that adds a "Send to deploy-hub" button to GitHub pull requests.
-- `icons/`: the favicon in plain and badged form as SVG, and the rasters generated from it by
-  `icons/render-rasters` (the ICO that browsers request unasked, and the phone home-screen icon).
 - `bin/agent-board`: a shim that runs `.bin/agent-board`, the CLI that sessions and their hooks
   call.
 - `crates/`: the Cargo workspace that builds the `agent-board` binary: `board-core` (the board's
@@ -77,28 +80,18 @@ This repository holds the server and the tools that build and install it.
   `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
   (DECSTBM homes it, and an invalid region is ignored). It is removed once upstream releases the fix
   (https://github.com/doy/vt100-rust/pull/60).
-- `vendor/xterm/`: xterm.js 6.1.0-beta.340 (MIT), the terminal emulator of the Control view, unmodified
-  and served to the page. Its README has the version, the checksums and the rule for updating it.
 - `vendor/nerd-fonts/`: the Nerd Fonts symbols-only font (v3.5.1, "Symbols Nerd Font Mono"), unmodified
   and served to the page as the last font of the terminal's font stack, so the icons of a status line
   or prompt show on a device that has no Nerd Font. Its README has the version, the checksums, the
   rule for updating it and the licence of every glyph set it bundles (a mix of MIT, Apache 2.0,
   CC BY 4.0 and OFL 1.1, and one set that upstream lists as unlicensed).
-- `scripts/build`: builds the binary and places it at `.bin/agent-board`.
-- `scripts/page-pictures.mjs`: takes pictures of the page on a throwaway board of made-up sessions.
+- `scripts/build`: builds the page and the binary and places the binary at `.bin/agent-board`.
+- `scripts/page-pictures.mjs`: takes pictures of the page on a throwaway board of made-up sessions;
+  `scripts/lib/` starts that board, for this script and the browser tests.
+- `scripts/render-rasters`: generates the favicon's rasters.
 - `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
-  starts the board with `bin/agent-board serve`. Every board test is in Rust, except the page's.
-- `tests/page/`: the Node tests of page logic that lives outside `board.js` and of the page's files,
-  and in `third-view/` a check in a browser that a further custom view finds its place on the page
-  (`terminal-queue.test.js` runs against the vendored xterm.js itself; `terminal-size.test.js`,
-  `storage-carry-over.test.js`, `page-layout.test.js`, `session-follow.test.js`,
-  `session-starting.test.js`, `item-rules.test.js`, `session-state.test.js`,
-  `mirrored-items.test.js`, `notification-rules.test.js`, `push-rules.test.js`,
-  `service-worker.test.js`, `list-update.test.js`, `image-attach.test.js`,
-  `initiative-section.test.js` and `views.test.js` test the fifteen other scripts; `view-contract.test.js` runs every view module of `views/` through the same checks and
-  `view-document.test.js` checks that `docs/custom-views.md` names every member of a view module;
-  the screens `image-attach.test.js` reads and the samples of the view modules are in
-  `tests/page/fixtures/`).
+  starts the board with `bin/agent-board serve`. Every board test is in Rust, except the page's,
+  which are in `web/tests/`.
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -111,8 +104,9 @@ On the host:
 - `setsid`, which the board uses to start lifelines detached.
 - `jj`, for the update procedure below.
 - Python 3, only for the tests of skills that use the Python fixture (`deploy-watch`).
-- Node, only for the page's tests (`tests/page/`) and the picture script. It needs no package and no
-  `npm install`. The picture script and the third view's check also need `playwright-cli`.
+- Node 22.12 or later with npm, and access to the npm registry (`registry.npmjs.org`), to build the
+  page and so the board. The browser tests and the picture script also need Playwright's Chromium:
+  `npx playwright install --only-shell chromium` in `web/`.
 - `gh`, optional, for the state and checks of the pull requests on the board (see [State and
   checks](#state-and-checks)) and of the pull requests and commits of an initiative's plan (see
   [What it asks GitHub](#what-it-asks-github)). The board server runs it, so it has to be on the
@@ -126,15 +120,17 @@ On the host:
 scripts/build
 ```
 
-This builds a static (musl) release binary with the pinned toolchain and places it atomically at
-`.bin/agent-board` in the checkout the script lives in. `bin/agent-board` runs that file, and the
-page, the userscript, the terminal emulator and the symbols font are embedded in it, so rebuild after
-changing any of them.
+The script first checks that `rustup`, npm and a new enough Node are there. It then installs the
+page's packages (`npm ci --ignore-scripts`) and builds the page (`npm run build`) in `web/`, builds a
+static (musl) release binary with the pinned toolchain and places it atomically at `.bin/agent-board`
+in the checkout the script lives in. `bin/agent-board` runs that file, and the built page, with the
+userscript and the symbols font, is embedded in it, so rebuild after changing any of them.
 
-The board tells browsers not to keep what it serves (`Cache-Control: no-store`), with one exception:
-the vendored files (`/xterm.js`, `/xterm.css` and `/symbols.ttf`) are sent with an `ETag` of their
-content and `Cache-Control: no-cache`, so a device downloads each once and afterwards only
-revalidates, and a new build with a changed file is picked up at once.
+The board tells browsers not to keep what it serves (`Cache-Control: no-store`), with two exceptions.
+The page's script and stylesheet, under `/assets/`, have a hash of their content in their names and
+are kept for good, so a new build is picked up by the new names. The symbols font (`/symbols.ttf`) is
+sent with an `ETag` of its content and `Cache-Control: no-cache`, so a device downloads it once and
+afterwards only revalidates it.
 
 To build the sources of one checkout and place the binary into another, for example from a separate
 workspace into the default checkout, pass `--into`:
@@ -2254,6 +2250,15 @@ To go back to an earlier version that already has the name `agent-board`:
 3. Build it, and run that build's `install`, which puts back the hooks and the skill link that
    version uses.
 
+A commit from before `web/` existed does not ignore `web/node_modules` and `web/dist`, and jj would
+take them into a commit. Before going to such a commit, remove the two directories:
+
+```sh
+rm -rf ~/code-private/agent-board/web/node_modules ~/code-private/agent-board/web/dist
+```
+
+Building such a commit needs no Node. Then:
+
 ```sh
 cd ~/code-private/agent-board
 jj new <earlier commit>
@@ -2266,15 +2271,30 @@ The earlier binary reads boards that the newer one saved.
 ## Changing the look
 
 The page's colours, spaces, type sizes and fixed sizes are custom properties in
-`styles/tokens.css`, the dark theme's colours among them; the other stylesheets take them from there.
+`web/src/styles/tokens.css`, the dark theme's colours among them; the other stylesheets take them
+from there.
 `--radius` is the one source of every rounded corner: raise it, and boxes, fields, buttons, cards and
 images round, a group only at its outer corners.
 
-The order of the layers is declared at the top of `styles/tokens.css`: `tokens`, `base`, `layout`,
+The order of the layers is declared at the top of `tokens.css`: `tokens`, `base`, `layout`,
 `components`. A rule of a later layer wins over one of an earlier layer whatever their selectors.
 The terminal emulator's `xterm.css` stays outside the layers, so its rules win over all four.
 
-The server carries these files in its binary: build it again to see a change on the installed board.
+The server carries the built page in its binary: build it again to see a change on the installed
+board. While working on the page, `npm run dev` serves it from its sources and passes its `/api`
+requests to the board that `BOARD_ADDRESS` names:
+
+```sh
+cd web
+npm ci --ignore-scripts
+BOARD_ADDRESS=http://127.0.0.1:8000 npm run dev
+```
+
+It listens on `127.0.0.1` only and refuses an address with port 7433, the live board's. It knows the
+live board by that port alone, so never name another address that leads to it, such as an https
+address without a port that forwards to the live board. For a board to develop against,
+`node scripts/page-pictures.mjs --serve` keeps a throwaway board of made-up sessions running and
+prints its address.
 
 ## Running the tests
 
@@ -2289,40 +2309,38 @@ cargo nextest run --locked --workspace -E 'package(<crate>)'
 Everything, once before a push:
 
 ```sh
+(cd web && npm ci --ignore-scripts && npm run check && npm run build && npm test)
 cargo nextest run --locked --workspace
-node --test tests/page/*.test.js
+cargo build --locked -p board-cli
+(cd web && npm run test:browser)
 ```
+
+Every cargo command that compiles the server needs the page build (`web/dist`) first, in each
+checkout. A debug build reads the page from `web/dist` on disk, so build the page again after
+changing it.
 
 Every Rust test runs its own server on a free port with a temporary state directory and home, so none
 touches a running board. No test runs the real `systemctl`; they use a stand-in service named
 `board-test.service`. No test runs the real `gh`. No test opens a window or reaches a window manager
 or the user manager: the tests of starting a session run the board server on a stand-in desktop.
 
-The Node tests run the page's terminal queue (against the vendored xterm.js), its terminal size rules,
-its layout rules, its rule for following a moved session, its rule for a starting session, its rules
-on items (command blocks, what the copy controls copy, the search and the finished pull requests), its
-rule for the shown state, its rules for dialogs open in a terminal, its rules for browser
-notifications, its rules for its subscription to push notifications, its service worker, its rules
-for updating its lists in place, its rules for giving a session an image
-(against screens of Claude Code kept in `tests/page/fixtures/`), its rules for the initiative
-section and its rules for custom views, with no server and no browser; they need Node and nothing
-installed. They also check the page's files: that the server is asked, the WebSocket opened and the
-browser's storage read and written each in one function of `board.js`, and that no stylesheet but
-`styles/tokens.css` writes a colour, a corner or a type size of its own.
+`npm test` runs the tests in `web/tests/unit/` with Vitest, with no server and no browser: the rules
+of `web/src/rules/` and `web/src/views.js`, the view modules, the service worker, the userscript, the
+development server, the licence check, the version of xterm.js, the page build, and rules about the
+page's sources, such as that the server is asked, the WebSocket opened and the browser's storage read
+and written each in one function of `board.js`, and that no stylesheet but `tokens.css` writes a
+colour, a corner or a type size of its own.
 
-Two further scripts drive a browser and need `playwright-cli` on `PATH`:
+`npm run test:browser` runs `web/tests/browser/` with Playwright in Chromium, at the sizes of a desk
+and a phone, on a throwaway board of made-up sessions. It runs `target/debug/agent-board`, or the
+binary that `BROWSER_SUITE_BINARY` names. One of its tests builds the page with a custom view the
+board does not ship, written from `docs/custom-views.md`, and checks that it gets the frame of a view.
+It needs the browser once: `npx playwright install --only-shell chromium` in `web/`.
 
-```sh
-node tests/page/third-view/check.mjs
-node scripts/page-pictures.mjs --out <directory>
-```
-
-Neither is part of `node --test`. Both run a built board, `target/debug/agent-board` unless
-`--binary <path>` names another, on a throwaway board of made-up sessions. The first checks, in
-Chrome, that a custom view the board does not ship, written from `docs/custom-views.md`, gets the
-frame of a view on a desk, a narrow window and a phone; with `--out <directory>` it also takes a
-picture of each arrangement. The second takes pictures of the page; `--help` lists its options and
-`--serve` only keeps such a board running.
+`node scripts/page-pictures.mjs --out <directory>` takes pictures of the page on such a board, with
+a built binary (`target/debug/agent-board` unless `--binary <path>` names another) and the Playwright
+of `web/`. `--help` lists its options and `--serve` only keeps the board running, which needs no
+Playwright.
 
 ## Security
 

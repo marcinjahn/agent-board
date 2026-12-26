@@ -133,9 +133,9 @@ directory to a session's new id. The stored path, `initiativeDir`, is in `SESSIO
 the board file and goes with it, so `board_server::cleanup` has nothing to decide about initiatives,
 and nothing ever deletes the planning files.
 
-On the page the initiative section is the view module `views/initiative.js`, drawn by the view frame
-like every custom view. Its rules are in `initiative-section.js`; `board.js` has no code of its own
-for it. `docs/custom-views.md` has its chapter.
+On the page the initiative section is the view module `web/src/views/initiative.js`, drawn by the
+view frame like every custom view. Its rules are in `web/src/rules/initiative-section.js`; `board.js`
+has no code of its own for it. `docs/custom-views.md` has its chapter.
 
 What a phase or a task is doing is decided only in the `sentences` module of
 `board_core::initiative`, from what `board_server::plan_facts` tells of the session and from
@@ -223,13 +223,21 @@ added. They all pass before a change is pushed. When a task states which checks 
 otherwise run them all once at the end of the work, not after each step:
 
 ```sh
+(cd web && npm ci --ignore-scripts && npm run check && npm run build && npm test)
+(cd web && npm run licences && npm audit --omit=dev)
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --doc --locked
 cargo deny check advisories bans licenses sources
-node --test tests/page/*.test.js
+cargo build --locked -p board-cli
+(cd web && npm run test:browser)
 ```
+
+Clippy and every cargo test need the page build first, in each workspace: `web/dist` is not
+committed, and `board-server` does not compile without it. A debug build reads `web/dist` from disk,
+so build the page again after changing it. The browser suite needs its browser once:
+`npx playwright install --only-shell chromium` in `web/`.
 
 While working, run the Rust tests of the crate you changed and of all that depends on it
 (`rdeps`), or of that crate alone (`package`):
@@ -244,16 +252,18 @@ retries and the `ci` profile are set in `.config/nextest.toml`. On a 16-core mac
 build with `--build-jobs 12`.
 
 A registered view without a chapter in `docs/custom-views.md` fails a test of `board-core`, a member
-of a view module missing there fails `tests/page/view-document.test.js`.
+of a view module missing there fails `web/tests/unit/view-document.test.js`.
 
 `cargo test --doc` is separate because nextest does not run doc tests. `cargo-nextest` and
-`cargo-deny` are not part of the toolchain and may need installing. The last command needs Node (no
-package, no `npm install`); CI runs it in the `page` job.
+`cargo-deny` are not part of the toolchain and may need installing. The page's commands need Node
+22.12 or later with npm, and the npm registry; CI runs them in the `page`, `deny` and `browser` jobs,
+and builds the page in `rust` too.
 
 `node scripts/page-pictures.mjs --out <directory>`, not part of CI, takes pictures of the page on a
-throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help` lists the options,
-`--serve` only keeps such a board running. `node tests/page/third-view/check.mjs`, with
-`playwright-cli` too, checks that a further view needs no layout code.
+throwaway board of made-up sessions. It runs a built board (`target/debug/agent-board` unless
+`--binary` names another) and takes Playwright and its browser from `web/` (`npm ci --ignore-scripts`
+and `npx playwright install --only-shell chromium` there). `--help` lists the options; `--serve` only
+keeps such a board running and needs no Playwright.
 
 ## Lints
 
@@ -265,26 +275,30 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
 
 ## Page and assets
 
-- `board.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
+- `web/` holds the page and its npm package. `web/index.html` holds markup only,
+  `web/src/board.js` the page's script, `web/src/rules/` the modules of rules it imports,
+  `web/src/views/` the view modules, `web/src/styles/` the styles, `web/public/` the files that are
+  served under their own names with their bytes unchanged, `web/build/` the Vite plugins and the
+  licence check, and `web/tests/` the tests. The modules named below without a directory are in
+  `web/src/rules/`.
+- `web/index.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
   you meant to change.
-- `board.html` holds markup only, `board.js` the page's script, `styles/` the styles
-  (`layout.css` the arrangement's rules, `page-layout.js` the decisions behind them), in the layers
-  declared atop `styles/tokens.css`. Other stylesheets take colours, corners and type sizes from its
-  tokens. In `board.js` requests go through `request`, the terminal's WebSocket is opened in
-  `connectTerminal`, its address made in `terminalUrl` only, and the browser's storage is used
-  through `storedValue` and `storeValue`.
-  `tests/page/page-sources.test.js` and `page-styles.test.js` hold these rules.
-- `crates/board-server/src/assets.rs` embeds each asset by name (`#[include = ...]`); a new asset
-  needs its own line there, a view module in `views/` none (see `docs/custom-views.md`). Debug builds read the files from disk,
-  release builds embed them.
-- `storage-carry-over.js` (global `StorageCarryOver`) copies what the browser stored under the keys
-  of the page's earlier name to the present keys, once in each browser. The page loads it before its
-  own script, and the server sends it at `/storage-carry-over.js` with `no-store` through
-  `fixed_page`.
-- `terminal-queue.js` is the page's ordered queue of the terminal WebSocket's frames. The page loads
-  it before its own script, and the server sends it with `no-store` through `fixed_page`. It is a
-  top-level file because `vendor/` holds only unmodified third-party files. Anything that reacts to
-  a terminal frame goes through it.
+- In `web/src/styles/`, `layout.css` holds the arrangement's rules (`page-layout.js` the decisions
+  behind them), in the layers declared atop `tokens.css`. Other stylesheets take colours, corners and
+  type sizes from its tokens. In `board.js` requests go through `request`, the terminal's WebSocket
+  is opened in `connectTerminal`, its address made in `terminalUrl` only, and the browser's storage is
+  used through `storedValue` and `storeValue`.
+  `web/tests/unit/page-sources.test.js` and `page-styles.test.js` hold these rules.
+- `npm run build` in `web/` makes `web/dist`: `index.html`, the files of `web/public/` at its root,
+  and one script and one stylesheet with a content hash in their names under `assets/`. The server
+  serves every file of it under its name, `/` being `index.html`, so a new file needs no line there.
+  `crates/board-server/src/assets.rs` embeds the directory (release builds; debug builds read it from
+  disk) and gives a file its content type by its extension. A new extension needs a line in
+  `content_type()` there and in the table of `crates/board-server/tests/it/page.rs`.
+- `storage-carry-over.js` copies what the browser stored under the keys of the page's earlier name
+  to the present keys, once in each browser.
+- `terminal-queue.js` is the page's ordered queue of the terminal WebSocket's frames. Anything that
+  reacts to a terminal frame goes through it.
 - `terminal-size.js` holds the page's side of the terminal size: the arithmetic that turns the
   room the terminal has into a size (`room()` from the page's measures, `fit()` from the room; the
   room has no minimum height in pixels, only the 5-row and 60-column floors of `fit()`;
@@ -292,9 +306,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   rules of when the page takes the size and gives it up, with their timings. An adjustment of a
   handle (one drag, one run of its key presses or one reset) asks for no size while it lasts and for
   at most one at its end (`adjustmentStarted()`, `adjustmentEnded()`, `adjustmentCut()`).
-  The page loads it before its own script, and the server sends it with `no-store` through
-  `fixed_page`. It is a top-level file for the same reason as `terminal-queue.js`.
-- `page-layout.js` (global `PageLayout`) holds the page's layout rules: how the window is
+- `page-layout.js` holds the page's layout rules: how the window is
   arranged (`arrangement()`: `desk`, `narrow` or `phone`) and the width from which it is `desk`, the choice of what to show for a session, which parts of the page
   surround the terminal (`controlParts()`: header, bar, terminal frame, key row, message box, by
   pointer, arrangement and view; its `form` field says whether the start form opens over the page, as
@@ -311,8 +323,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   `terminal-size.js` so that the session is resized once), the
   recognition of the Alt+` chord, the status line's greatest height (`statusRoom()`, applied by
   `fitImageStatus()`) and what counts as a short upright screen (`shortUpright()`, the class
-  `short-upright` on `.wrap`). The page loads it before its own script, and the server sends it at
-  `/page-layout.js` with `no-store` through `fixed_page`, like `terminal-size.js`. The layout's CSS is
+  `short-upright` on `.wrap`). The layout's CSS is
   keyed on two attributes of `.wrap`, which `renderPage()` writes: `data-arrangement` and `data-view`
   (`both`, `decisions` or `control`). In `desk` the sessions list, `#main-scroll` and `#control` each
   scroll by themselves and the document does not; in the others the document scrolls. `scrollerOf()`
@@ -338,37 +349,32 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   (`sessionsRoom()`, `sessionsWidth()`, `sessionsKey()`), in `desk` and `narrow`; its width is kept in
   whole px under `agent-board.sessions`. `SESSIONS_HANDLE` and `DIVIDER` in `board.js` hold what
   differs between the two, and the pointer, key and adjustment code serves both. `--main-width`, `--sessions-width` and `--handle` in
-  `styles/tokens.css` are the default widths of the columns, and the threshold (`sideBySideWidth()`)
+  `tokens.css` are the default widths of the columns, and the threshold (`sideBySideWidth()`)
   depends neither on them nor on the split, apart from the handles; the terminal frame's side margins
   (`--term-inset`) are part of it. `sizeColumns()` sets
   the first two on `.wrap` only where the width in use differs. The content of the Decisions half must hold at 400 px in a wide
   window, where the narrow-window CSS does not apply.
-- `session-follow.js` (global `SessionFollow`) holds the rule by which a page follows a session to
+- `session-follow.js` holds the rule by which a page follows a session to
   its new `sid` after `/clear` or a resume: which `sid` the page wants, where `moved` (the top-level
   object of `GET /api/board`, old `sid` to new `sid`) leads, whether a kept board without its link is
   followed, and when to hold the terminal during the gap between the old session's end and the new
   one's start. `terminalSwitch()` says what a replacing terminal takes over from the one on screen:
   the session size, only if it was in that terminal, the focus, and whether the message box keeps what
   it holds. `itemPlace()` finds the item a row's input is for, or says that its session or item is
-  gone; it never follows `moved`, since items stay under the old `sid`. The page loads it before its
-  own script, and the server sends it at `/session-follow.js` with `no-store` through `fixed_page`,
-  like `page-layout.js`. The server only remembers the moves; the link stays in the board file, and
+  gone; it never follows `moved`, since items stay under the old `sid`. The server only remembers the moves; the link stays in the board file, and
   `moved` decides nothing but where a page looks.
-- `session-starting.js` (global `SessionStarting`) holds the rule for a starting session on screen,
+- `session-starting.js` holds the rule for a starting session on screen,
   a session host the board server started through `POST /api/start` to which no live session is
   linked yet: on each poll, whether the page stays on the terminal, asks `GET /api/start/<name>`, follows the session to its `sid`, or reports that
-  it ended or that the board server forgot it (`decide()`). The page loads it before its own script,
-  and the server sends it at `/session-starting.js` with `no-store` through `fixed_page`, like
-  `session-follow.js`.
-- `image-attach.js` (global `ImageAttach`) holds the page's rules for an image given to a session,
+  it ended or that the board server forgot it (`decide()`).
+- `image-attach.js` holds the page's rules for an image given to a session,
   the line in which images and a Send go into the prompt (`ImageLine`) included. It touches no DOM or
-  network; `board.js` does that for it. The page loads it before its own script, and the server
-  sends it at `/image-attach.js` with `no-store` through `fixed_page`, like `session-starting.js`.
+  network; `board.js` does that for it.
   - Whether Claude Code took an image is read from the screen (`readPrompt`, `labelShown`,
     `labelHolds`), by a rule measured on real Claude Code 2.1.355, which a new release can break.
     The agent list below the prompt was measured on 2.1.358, with one subagent; `inList` in a
     reading says that the list has the focus.
-    The cases of `tests/page/fixtures/prompt-screens.json` marked `recorded` come from real
+    The cases of `web/tests/fixtures/prompt-screens.json` marked `recorded` come from real
     sessions. A new case is written there by hand: only the screens it compares (`cols`, `cursor`,
     `rows` of one-cell characters, and `shaded`, the rows with a background of their own), from a
     throwaway session, with private text replaced. Never commit the recording itself. A single
@@ -386,52 +392,45 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
     limits, under a lock of its own and without following links; beside it only
     `board_server::cleanup` removes there, the directories of session hosts that are gone.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
-- `session-state.js` (global `SessionState`) holds the one rule for the state of a session and for
+- `session-state.js` holds the one rule for the state of a session and for
   what its row, the header and the phone's bar show of it: the first state that applies, its texts,
   tone and shape (a drawing of `ICONS` in `board.js`), the count, the one trouble sign, since when, the "now" line
   (`derivedNow` while Claude works, else the `finishedNote` of finished work) and the `excerpt`
   while the turn is over. "Finished" is told only by `finishedAt`. `shown()` is all it exports and
   reads no DOM or clock; `board.js` gathers its facts in one place (`sessionShown()`) and only
   draws. Time alone can make a session quiet, so the page's 30-second timer redraws when a tab's
-  state changed (`tabStates()`). The page loads it before its own script, and the server sends it at
-  `/session-state.js` with `no-store` through `fixed_page`, like `session-follow.js`. `derivedNow`
+  state changed (`tabStates()`). `derivedNow`
   can hold a tool call's words and `excerpt` is Claude's, so both are inserted as text. No other
   code reads `session.excerpt`.
-- `mirrored-items.js` (global `MirroredItems`) holds the page's rules on the `mirroredItems` of a
+- `mirrored-items.js` holds the page's rules on the `mirroredItems` of a
   session: which are open or just ended (`open()`, `listed()`), what a row shows of one (`lines()`),
   its one line for a notification (`summary()`) and what the search looks through (`searchText()`).
   No field is taken to be well formed, and every text is inserted as text. No other code reads
   `session.mirroredItems`. Open ones count with the items that need the user in what the page shows
-  (`waitingCount()`), never in what is handed back or delivered (`needsYou()`). The page loads it
-  before its own script, and the server sends it at `/mirrored-items.js` with `no-store` through
-  `fixed_page`, like `session-follow.js`.
-- `notification-rules.js` (global `NotificationRules`) holds the rules of which browser notifications
+  (`waitingCount()`), never in what is handed back or delivered (`needsYou()`).
+- `notification-rules.js` holds the rules of which browser notifications
   are due, in three kinds: items that need the user, a blocked session and an ended turn. `input()`
   makes what `notices()` takes from a session of `GET /api/board` and its stored items. The server
   makes the same notices in Rust (`crates/board-core/src/notices.rs`), and the cases in
-  `tests/page/fixtures/notices/` hold both together: change one side with the other and the cases.
+  `web/tests/fixtures/notices/` hold both together: change one side with the other and the cases.
   It gives the `notices` of a board with the keys the shared record knows them by (`notices()`), what
   one poll leads to (`poll()`), what is left to raise after the settle time (`settle()`), and the title, body,
   tag and view of one (`shown()`). It touches no storage, timer or clock: the record and the times
   come in and a new record goes out. The page keeps the record (`agent-board.notified`) and the two
-  switches (`NOTIFY_SWITCHES`), and forgets the record only when both are off. The page loads it
-  before its own script, and the server sends it at `/notification-rules.js` with `no-store` through
-  `fixed_page`, like `session-follow.js`.
-- `push-rules.js` (global `PushRules`) holds the rules of the page's subscription to push
+  switches (`NOTIFY_SWITCHES`), and forgets the record only when both are off.
+- `push-rules.js` holds the rules of the page's subscription to push
   notifications: why notifications cannot be used (`unavailable()`), the lines about push (`hostLine()`,
   `failureLine()`), what an opening of the page and the host's answer to a check lead to (`opening()`,
   `afterCheck()`), when a failure ends the subscription (`givesUp()`), the request bodies and the
   query of `api/board` (`boardQuery()`). It touches no browser API of notifications or push, storage
   or request: `board.js` gathers the facts and carries out the answers. The browser keeps the id the
-  host gave under `agent-board.push-device`, the only sign that it was ever subscribed. The page loads
-  it before its own script, and the server sends it at `/push-rules.js` with `no-store` through
-  `fixed_page`, like `session-follow.js`.
-- `service-worker.js` has two jobs: it shows the notification of a push, and on a tap it focuses the
+  host gave under `agent-board.push-device`, the only sign that it was ever subscribed.
+- `web/public/service-worker.js` has two jobs: it shows the notification of a push, and on a tap it focuses the
   board and tells it the session, or opens a window. It keeps no cache and has no `fetch` handler. It
   shows something for every push, also for one it cannot read, as a browser may withdraw the
   permission of a worker that does not. It is served at the root under this fixed name, which
   installed devices have registered and which gives it the page's scope.
-- `manifest.webmanifest`, at the root too, makes a board added to the Home Screen from a secure
+- `web/public/manifest.webmanifest`, served at the root too, makes a board added to the Home Screen from a secure
   address an app of its own.
 - The server remembers each start that succeeded (`crates/board-server/src/starting.rs`): the
   identity of its session host (its own pid and the program's), location and directory, in memory
@@ -444,7 +443,7 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   message box. It never sends anything to the terminal by itself (no Enter, message, start-form text
   or page shortcut) and never moves the focus into it: what the program asks there may be a
   folder-trust question. Only what the user types or presses on the key row reaches it.
-- `item-rules.js` (global `ItemRules`) holds the page's rules on items: which command blocks and
+- `item-rules.js` holds the page's rules on items: which command blocks and
   answer options an item shows (`options()`), whether it still has an option as the user was shown it
   (`hasOption()`), what each copy control copies and its button id (the id, a block, the answer, "Copy for
   agent"), what that button reads and is named (`copyLabel()`), what the search looks through, which
@@ -453,43 +452,35 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   shows that reads it and not the item's delivery
   fields. `tick()` says what a click on an action's box asks of the server, and `tickTakenBack()`
   whether its row still shows a tick the session has taken back. A stored item is not taken to
-  be well formed. The page loads it before its own script, and the server sends it at
-  `/item-rules.js` with `no-store` through `fixed_page`, like `session-follow.js`. Which `commands`
-  the server accepts is `board_core::commands`.
-- `list-update.js` (global `ListUpdate`) holds the rules by which the Decisions view's lists and the list
+  be well formed. Which `commands` the server accepts is `board_core::commands`.
+- `list-update.js` holds the rules by which the Decisions view's lists and the list
   of sessions change
   while they are on screen: the `steps` that turn one keyed list into another (`steps()`), the `mark`,
   a string of all a row is drawn from (`rowMark()`), the row whose place says how far the page
   shifted (`lookedAt()`) and the `correction`, the one scroll by a difference after an update
-  (`correction()`, `restAfter()`). The page loads it before its own script, and the server sends it
-  at `/list-update.js` with `no-store` through `fixed_page`, like `session-follow.js`.
-- `initiative-section.js` (global `InitiativeSection`) holds the rules of the initiative section:
-  which shapes of a session's `initiative` and of its plan the page knows, the section's line, the
-  grouping, the count of the tasks it lists (the server leaves out the dropped ones), the signs of
-  the marks, the `pr` item of a phase, and the flat list of rows below the line.
-  `views/initiative.js` draws from it. It uses
-  `ItemRules`, so it is loaded after `item-rules.js`, and the server sends it at
-  `/initiative-section.js` with `no-store` through `fixed_page`. The plan's texts come from files,
-  so they are inserted as text. A plan's pull request address may be `http`, which `safeUrl`
-  refuses, so the row carries its own `href`.
-- `views.js` (global `Views`) holds the page's rules for custom views, the blocks of the Decisions
-  view that only some sessions have: the registry of view modules, which of them a session draws
-  (`compose()`), the words they add to its title (`labels()`), the rows of a view with its head first, as they are now or in a search
-  (`framed()`), the mark of a view's row (`rowMark()`) and the memory of folds, also as several tabs
-  share it (`mergedFolds()`). The page loads it before every script that uses it, and the server
-  sends it at `/views.js` with `no-store` through `fixed_page`.
+  (`correction()`, `restAfter()`).
+- `initiative-section.js` holds the rules of the initiative section: which shapes of a session's
+  `initiative` and of its plan the page knows, the section's line, the grouping, the count of the
+  tasks it lists (the server leaves out the dropped ones), the signs of the marks, the `pr` item of a
+  phase, and the flat list of rows below the line. `web/src/views/initiative.js` draws from it. The
+  plan's texts come from files, so they are inserted as text. A plan's pull request address may be
+  `http`, which `safeUrl` refuses, so the row carries its own `href`.
+- `web/src/views.js` holds the page's rules for custom views, the blocks of the Decisions view that
+  only some sessions have: the registry of view modules, which of them a session draws (`compose()`),
+  the words they add to its title (`labels()`), the rows of a view with its head first, as they are
+  now or in a search (`framed()`), the mark of a view's row (`rowMark()`) and the memory of folds,
+  also as several tabs share it (`mergedFolds()`).
 - The view frame is `framePart()` with the "custom views" block of `board.js`. It draws the head,
   asks for a module's `detail`, keeps the folds, and hands `draw()` its `tools`, which are all a
   module may draw with.
   A module's row without `itemId` is keyed `<sid>/view/<name>/<row key>` and rewritten in place; one
   with `itemId` is that item's row, with the item's key and controls, drawn through
   `tools.itemRow()`. The keys in `Views.FRAME_KEYS` are the frame's own.
-- A view module is `views/<name>.js`. It registers itself with `Views` when its `<script>` line in
-  `board.html` loads it and exports its declaration to Node; it takes other page scripts as factory
-  arguments and touches no global and no DOM of the page. The server serves every `.js` file that
-  lies in `views/` at `/views/<name>.js`, so a new module needs no line there.
-  `tests/page/view-contract.test.js` runs each one against its sample,
-  `tests/page/fixtures/views/<name>.json`: `session`, `detail` where the module has one, and
+- A view module is `web/src/views/<name>.js`, an ES module whose default export is its declaration.
+  `web/src/registered-views.js` registers every file of that directory, so a new module needs no
+  line elsewhere. It imports what it uses and touches no browser global and no DOM of the page.
+  `web/tests/unit/view-contract.test.js` runs each one against its sample,
+  `web/tests/fixtures/views/<name>.json`: `session`, `detail` where the module has one, and
   `smallest`, the smallest session.
 - The lists are never emptied and filled while they stay on screen: `wantedParts()` says which
   sections and rows there are to be, and `updateLists()` alone, by key (`updateChildren()`), puts
@@ -526,26 +517,30 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   correction at the top, and what the end of the page leaves of one is dropped. `startAtTop()` goes
   to the top when another session comes on screen; lists that were off the page meanwhile go back to
   where `leavePlace()` found them.
-- `vendor/xterm/` holds the unmodified third-party files of xterm.js, which the Control view uses.
-  Never edit or reformat them (keep formatters away), and make sure their checksums, listed in
-  `vendor/xterm/README.md`, still match after a commit. A new version follows the update rule in
-  that README.
-- `vendor/nerd-fonts/` holds the unmodified Nerd Fonts symbols-only font (`SymbolsNerdFontMono-Regular.ttf`),
-  which the server embeds and serves at `/symbols.ttf`. The page's `@font-face` names it
-  "Symbols Nerd Font Mono" with a `unicode-range` of the Nerd Font code points, and
-  `--terminal-font` in `styles/tokens.css` lists that family last, after `var(--font-mono)`. Never
-  edit or reformat the font, keep `jj fix` away from it, and check the checksums in
-  `vendor/nerd-fonts/README.md` after a commit. To update it, fetch the release asset with
+- xterm.js, which the Control view uses, is the npm package `@xterm/xterm` at an exact version. The
+  page imports `@xterm/xterm/lib/xterm.js` and `css/xterm.css`. The package's `module` entry,
+  `lib/xterm.mjs`, is a different file, which has not been checked and is not used. A version is
+  taken only on purpose: install it with
+  `npm install --save-exact --ignore-scripts @xterm/xterm@<version>` in `web/`, check touch
+  scrolling, the kitty keyboard protocol and the picture of a session joined late in it, then write
+  the SHA-256 of the two files into `web/tests/unit/xterm-package.test.js`, which fails until then.
+- `vendor/nerd-fonts/` holds the unmodified Nerd Fonts symbols-only font
+  (`SymbolsNerdFontMono-Regular.ttf`). `web/public/symbols.ttf` is a link to it, so the page build
+  has it at its root and the server sends it at `/symbols.ttf`. The `@font-face` in
+  `web/src/styles/base.css` names it from the root (`url("/symbols.ttf")`), as "Symbols Nerd Font
+  Mono" with a `unicode-range` of the Nerd Font code points, and `--terminal-font` in `tokens.css`
+  lists that family last, after `var(--font-mono)`. Never edit or reformat the font, keep `jj fix`
+  away from it, and check the checksums in `vendor/nerd-fonts/README.md` after a commit. To update
+  it, fetch the release asset with
   `gh release download <version> -R ryanoasis/nerd-fonts -p NerdFontsSymbolsOnly.tar.xz`, extract
   only the `.ttf`, `LICENSE` and `README.md`, copy the font and licence with `cp`, and update the
   version, checksums and the licence table of the glyph sets in that README. The font is 2.6 MB, over
   jj's default size limit for new files: `jj --config snapshot.max-new-file-size=<bytes>` lets one
   command snapshot it.
-- Caching: every response is `Cache-Control: no-store`, except the vendored files (`/xterm.js`,
-  `/xterm.css`, `/symbols.ttf`), which `vendored_file` in `crates/board-server/src/pipeline.rs`
-  sends with an `ETag` of the content (the SHA-256 that `rust-embed` records) and
-  `Cache-Control: no-cache` and answers with an empty 304 to a matching `If-None-Match`. A new
-  vendored route goes through that function, not `fixed_page`.
+- Caching: the files under `assets/`, whose names change with their content, are sent with
+  `Cache-Control: public, max-age=31536000, immutable`; `/symbols.ttf` with an `ETag` of its content
+  and `Cache-Control: no-cache`, and an empty 304 answers a matching `If-None-Match`; every other
+  response is `Cache-Control: no-store`.
 
 ## Tests
 
@@ -621,9 +616,18 @@ throwaway board of made-up sessions, with `playwright-cli` from `PATH`; `--help`
   its directories with the assertions of `crates/board-cli/tests/it/common/temporary.rs`: a cleared
   environment alone would leave the binary free to delete the user's data.
 - `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
-- `tests/page/` holds the Node tests of page logic that lives outside `board.js`, run in Node
-  (`terminal-queue.js` against the vendored xterm.js itself). They are the page's only tests that CI
-  runs. New page logic that can live outside `board.js` gets its test there.
+- `web/tests/unit/` holds the Vitest tests of page logic that lives outside `board.js`
+  (`terminal-queue.js` against xterm.js itself), with their data in `web/tests/fixtures/`.
+  `page-build.test.js` reads `web/dist`, so build the page before `npm test`. New page logic that can
+  live outside `board.js` gets its test there.
+- `web/tests/browser/` is the browser suite (`npm run test:browser`, Chromium only), which CI runs:
+  the built page on a throwaway board of made-up sessions (`scripts/lib/throwaway-board.mjs`, which
+  the picture script uses too), with a scripted stand-in for the terminal's WebSocket. It has no
+  sleeps, retries or picture comparison, and is kept under 2 minutes with four workers. It runs
+  `target/debug/agent-board`, or the binary that `BROWSER_SUITE_BINARY` names.
+- `web/tests/browser/third-view.spec.ts` builds the page with one more, made-up view
+  (`web/tests/fixtures/third-view/`, named by `BOARD_EXTRA_VIEWS`) and proves that a further view
+  needs no layout code.
 - Session-host tests run the real binary with stand-in programs on a real pseudo-terminal, through
   the support in `crates/board-cli/tests/it/pty/`. They give the control sockets a temporary runtime
   directory through `AGENT_BOARD_RUNTIME_DIR` (keep it short: a socket path is limited to 107
