@@ -1,4 +1,3 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
@@ -22,26 +21,42 @@ import {
   PasteKey,
   ImageLine,
 } from "../../src/rules/image-attach.ts";
+import type {
+  Clock,
+  Composing,
+  Done,
+  ImageLimits,
+  ImageSource,
+  LinePage,
+  PromptReading,
+  Readiness,
+  ScreenBuffer,
+  TerminalKey,
+  Timer,
+} from "../../src/rules/image-attach.ts";
 import screens from "../fixtures/prompt-screens.json";
 
 const { Terminal } = xterm;
 
+type Screen = { cols: number; cursor: number[]; rows: string[]; shaded: number[] };
+type ScreenParts = { above: string[]; prompt: string[]; below: string[]; list: string[] };
+
 /* The emulator's buffer showing `screen`, whose characters are all one cell wide. */
-function bufferOf(screen) {
+function bufferOf(screen: Screen): ScreenBuffer {
   return {
     baseY: 0,
     length: screen.rows.length,
     cursorX: screen.cursor[0],
     cursorY: screen.cursor[1],
-    getLine: function (y) {
+    getLine: function (y: number) {
       if (y < 0 || y >= screen.rows.length) return undefined;
       const text = screen.rows[y].padEnd(screen.cols);
       return {
-        translateToString: function (trimRight, start, end) {
+        translateToString: function (trimRight?: boolean, start?: number, end?: number) {
           const part = text.slice(start, end);
           return trimRight ? part.trimEnd() : part;
         },
-        getCell: function (x) {
+        getCell: function (x: number) {
           if (x < 0 || x >= screen.cols) return undefined;
           return {
             isBgDefault: function () {
@@ -54,14 +69,14 @@ function bufferOf(screen) {
   };
 }
 
-function read(screen) {
+function read(screen: Screen): PromptReading {
   return readPrompt(bufferOf(screen));
 }
 
 /* The reading of a real emulator that was given `data`. */
-async function readTerminal(data, options) {
+async function readTerminal(data: string, options?: ConstructorParameters<typeof Terminal>[0]) {
   const term = new Terminal({ allowProposedApi: true, cols: 40, rows: 5, ...options });
-  await new Promise(function (resolve) {
+  await new Promise<void>(function (resolve) {
     term.write(data, resolve);
   });
   return readPrompt(term.buffer.active);
@@ -102,7 +117,7 @@ for (const screen of screens.prompts) {
 
 /* A subagent's view with the focus on the subagent's row of the agent list, or the same screen with
    other parts. */
-function listScreen(parts) {
+function listScreen(parts?: Partial<ScreenParts>): Screen {
   const { above, prompt, below, list } = {
     above: ["● done", "", "──────── wait calmly ─"],
     prompt: ["❯ look"],
@@ -130,7 +145,7 @@ for (const [name, parts] of [
   ["with two marks of the focus", { list: ["❯ ◯ main", "❯ ● waiter"] }],
   ["without a blank row above it", { below: ["────────", "  ↑/↓ to select"] }],
   ["under a prompt with no upper rule", { above: ["● done", "", ""] }],
-]) {
+] satisfies [string, Partial<ScreenParts>][]) {
   test("no prompt is read above an agent list " + name, function () {
     const reading = read(listScreen(parts));
     assert.strictEqual(reading.blank, true);
@@ -277,7 +292,7 @@ test("a drop without image files is nothing", function () {
   assert.strictEqual(handedOver({ text: "words", files: [PDF] }, true).kind, "nothing");
 });
 
-function from(source, state) {
+function from(source: ImageSource, state?: Partial<Omit<Composing, "from">>) {
   return destination({
     from: source,
     messageFocused: false,
@@ -306,13 +321,13 @@ test("the button's image goes into the prompt when nothing is being composed", f
   assert.strictEqual(from("button"), "prompt");
 });
 
-function bytesOf(head, length) {
+function bytesOf(head: string, length?: number) {
   const bytes = new Uint8Array(length || head.length);
   bytes.set(Array.from(head, (character) => character.charCodeAt(0)));
   return bytes;
 }
 
-const LIMITS = {
+const LIMITS: ImageLimits = {
   maxBytes: 5242880,
   types: ["image/png", "image/jpeg", "image/gif", "image/webp"],
 };
@@ -350,7 +365,7 @@ test("an image over the limit is made smaller", function () {
 
 test("an image of another type is made smaller", function () {
   assert.strictEqual(sendForm(bytesOf("BM"), LIMITS), "smaller");
-  const onlyPng = { maxBytes: LIMITS.maxBytes, types: ["image/png"] };
+  const onlyPng: ImageLimits = { maxBytes: LIMITS.maxBytes, types: ["image/png"] };
   assert.strictEqual(sendForm(bytesOf(HEADS["image/gif"]), onlyPng), "smaller");
 });
 
@@ -376,19 +391,26 @@ test("an image is drawn at least 1 by 1", function () {
 
 /* An intake whose images are made ready by hand: `finish(refusal)` ends the one under way. */
 function newIntake() {
-  const world = { prepared: [], delivered: [], done: null };
-  world.intake = new ImageIntake(function (image, done) {
-    world.prepared.push(image);
-    world.done = done;
-  });
-  world.give = function (images) {
-    world.intake.give(images, function (ready, refusals) {
-      world.delivered.push([ready, refusals, world.intake.isBusy()]);
-    });
-  };
-  world.finish = function (refusal) {
-    const image = world.prepared[world.prepared.length - 1];
-    world.done(refusal || null, refusal ? undefined : image + "!");
+  const unasked: Done<string> = () => assert.fail("no image is being made ready");
+  const prepared: string[] = [];
+  const delivered: [string[], string[], boolean][] = [];
+  const world = {
+    prepared: prepared,
+    delivered: delivered,
+    done: unasked,
+    intake: new ImageIntake<string>(function (image, done) {
+      world.prepared.push(image);
+      world.done = done;
+    }),
+    give: function (images: string[]) {
+      world.intake.give(images, function (ready, refusals) {
+        world.delivered.push([ready, refusals, world.intake.isBusy()]);
+      });
+    },
+    finish: function (refusal?: string) {
+      const image = world.prepared[world.prepared.length - 1];
+      world.done(refusal || null, refusal ? undefined : image + "!");
+    },
   };
   return world;
 }
@@ -438,16 +460,16 @@ test("what was given before a drop is never delivered, what is given after it is
   assert.deepStrictEqual(world.delivered, [[["d!"], [], false]]);
 });
 
-function images(pending) {
+function images(pending: PendingImages<string>) {
   return pending.list().map((entry) => entry.image);
 }
 
-function numbered(count) {
+function numbered(count: number) {
   return Array.from({ length: count }, (_, index) => "image " + (index + 1));
 }
 
 test("pending images are added in order, each waiting and with an id of its own", function () {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   assert.deepStrictEqual(pending.add(["a", "b"]), []);
   pending.add(["c"]);
   assert.deepStrictEqual(images(pending), ["a", "b", "c"]);
@@ -456,7 +478,7 @@ test("pending images are added in order, each waiting and with an id of its own"
 });
 
 test("what does not fit among 10 pending images is given back", function () {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   pending.add(numbered(8));
   assert.deepStrictEqual(pending.add(["i", "j", "k", "l"]), ["k", "l"]);
   assert.strictEqual(pending.list().length, 10);
@@ -464,16 +486,16 @@ test("what does not fit among 10 pending images is given back", function () {
 });
 
 test("a pending image is removed by its id, once", function () {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   pending.add(["a", "b"]);
   const [first] = pending.list();
-  assert.strictEqual(pending.remove(first.id).image, "a");
+  assert.strictEqual(pending.remove(first.id)!.image, "a");
   assert.strictEqual(pending.remove(first.id), null);
   assert.deepStrictEqual(images(pending), ["b"]);
 });
 
 test("clearing gives back every pending image", function () {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   pending.add(["a", "b"]);
   assert.deepStrictEqual(
     pending.clear().map((entry) => entry.image),
@@ -483,7 +505,7 @@ test("clearing gives back every pending image", function () {
 });
 
 test("an image on its way is marked as being sent", function () {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   pending.add(["a"]);
   const [entry] = pending.list();
   pending.sending(entry.id);
@@ -492,14 +514,14 @@ test("an image on its way is marked as being sent", function () {
 });
 
 test("changing the list given out changes nothing pending", function () {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   pending.add(["a"]);
   pending.list()[0].state = "failed";
   assert.strictEqual(pending.list()[0].state, "waiting");
 });
 
 test("images not taken stay where they are, the first one failed with the reason", function () {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   pending.add(["a", "b"]);
   const sent = pending.list();
   sent.forEach((entry) => pending.sending(entry.id));
@@ -514,10 +536,10 @@ test("images not taken stay where they are, the first one failed with the reason
 });
 
 /* What the emulator hands over for the session after the program wrote `output`. */
-function answers(output) {
-  return new Promise(function (resolve) {
+function answers(output: string) {
+  return new Promise<string[]>(function (resolve) {
     const term = new Terminal({ allowProposedApi: true, windowOptions: { getWinSizeChars: true } });
-    const handed = [];
+    const handed: string[] = [];
     term.onData((data) => handed.push(data));
     term.write(output, () => resolve(handed));
   });
@@ -571,7 +593,7 @@ test("keys, pastes and mouse reports are not the emulator's own reports", functi
 });
 
 test("images kept without a reason all wait", function () {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   pending.add(["a", "b"]);
   const sent = pending.list();
   pending.sending(sent[0].id);
@@ -586,7 +608,7 @@ test("images kept without a reason all wait", function () {
 });
 
 test("images put back stand first, each in the state it was in", function () {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   pending.add(["a", "b"]);
   pending.keep(pending.list(), "no label");
   const left = pending.list();
@@ -604,7 +626,7 @@ test("images put back stand first, each in the state it was in", function () {
 });
 
 test("an image not taken is accepted as the eleventh", function () {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   const straight = pending.enter("straight");
   pending.add(numbered(10));
   pending.keep([straight], "no label");
@@ -612,7 +634,7 @@ test("an image not taken is accepted as the eleventh", function () {
 });
 
 test("images not taken stand before those added later, in the order given", function () {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   pending.add(["earlier"]);
   const first = pending.enter("first");
   const second = pending.enter("second");
@@ -624,18 +646,24 @@ test("images not taken stand before those added later, in the order given", func
 /* A Ctrl+V on a fake clock; `keys` records each key given back. */
 function pasteKey() {
   const clock = newClock();
-  const keys = [];
+  const keys: string[] = [];
   const key = new PasteKey(() => keys.push("given back"), clock);
   return { clock: clock, keys: keys, key: key };
 }
 
+type TestClock = Clock & {
+  pending: () => number;
+  advance: (ms: number) => void;
+  sleep: (ms: number) => void;
+};
+
 /* A clock the test moves by hand. `advance` runs each timer at its due time, `sleep` runs them all
    late, at the end, as in a page that was asleep. */
-function newClock() {
+function newClock(): TestClock {
   let now = 0;
   let lastId = 0;
-  const timers = new Map();
-  function runNext(until) {
+  const timers = new Map<Timer, { callback: () => void; due: number }>();
+  function runNext(until: number) {
     const due = [...timers].filter(([, timer]) => timer.due <= until);
     if (!due.length) return false;
     const [id, timer] = due.reduce((a, b) => (b[1].due < a[1].due ? b : a));
@@ -670,7 +698,7 @@ function newClock() {
   };
 }
 
-for (const kind of ["text", "images"]) {
+for (const kind of ["text", "images"] as const) {
   test("a paste with " + kind + " within the wait takes the key's place", function () {
     const { clock, keys, key } = pasteKey();
     key.press();
@@ -772,7 +800,7 @@ test("cancelling a wait gives nothing back", function () {
   assert.strictEqual(key.pasted("nothing"), "leave");
 });
 
-function keyEvent(type, changes) {
+function keyEvent(type: string, changes?: Partial<KeyboardEvent>): TerminalKey {
   return {
     type: type,
     keyCode: 86,
@@ -830,8 +858,8 @@ test("each repeat of a held Ctrl+V is a press of its own", function () {
 for (const way of ["a timeout", "an empty paste"]) {
   test("the key given back after " + way + " passes", function () {
     const clock = newClock();
-    const passed = [];
-    const key = new PasteKey(function () {
+    const passed: boolean[] = [];
+    const key: PasteKey = new PasteKey(function () {
       passed.push(!key.withholds(keyEvent("keydown")));
     }, clock);
     key.withholds(keyEvent("keydown"));
@@ -846,7 +874,7 @@ for (const way of ["a timeout", "an empty paste"]) {
 test("a key handled while it is given back gives nothing more back", function () {
   const clock = newClock();
   let given = 0;
-  const key = new PasteKey(function () {
+  const key: PasteKey = new PasteKey(function () {
     given += 1;
     key.otherKey();
   }, clock);
@@ -895,55 +923,65 @@ test("a Send stopped after some images says how many are in the prompt", functio
 });
 
 /* A prompt that holds `text` in a terminal wide enough for it. */
-function promptScreen(text) {
+function promptScreen(text: string): Screen {
   return { cols: 200, cursor: [2 + text.length, 1], rows: ["────────", "❯ " + text], shaded: [] };
 }
 
-function labelCase(name) {
-  return screens.label.find((screen) => screen.name === name);
+function labelCase(name: string) {
+  return screens.label.find((screen) => screen.name === name)!;
 }
 
+/* For a case in which the screen must not be read: a reading of it throws. */
+const NO_SCREEN = null as unknown as Screen;
 /* What the page answers while the screen cannot be read. */
-const UNREADABLE = ["wait", "disconnected"];
+const UNREADABLE: Readiness[] = ["wait", "disconnected"];
 const NO_PROMPT = labelCase("a picker covers the prompt").before;
 const [A, B, C, D] = ["a", "b", "c", "d"].map((image, index) => ({ id: index + 1, image: image }));
+
+type LineImage = { id: number; image: string };
+type Write = { kind: "paste" | "message" | "taken"; image?: string; at: number; held: boolean };
+type World = {
+  clock: TestClock;
+  line: ImageLine<LineImage>;
+  calls: string[];
+  log: string[];
+  held: boolean;
+  readiness: Readiness;
+  screen: Screen;
+  prompt: string;
+  labels: number;
+  labelAfter: number | null;
+  reads: number;
+  refusals: Record<string, string>;
+  uploads: (() => void)[] | null;
+  writes: Write[];
+  atMessageBox: Set<number>;
+  inSend: string[];
+  statuses: [string | null, boolean][];
+  show: (screen: Screen) => void;
+  type: (more: string, text?: string) => void;
+  showLabel: () => void;
+  send: (sent: LineImage[], text: string) => void;
+  ready: (readiness: Readiness) => void;
+  take: () => string[];
+};
 
 /* An image line on a fake page, clock and session. The session shows a label 40 ms after a paste,
    or after `labelAfter` ms, or never when that is null. `calls` holds all that the line did, except
    that `reads` only counts the readings and that `hold` and `release` are only in `log`, which holds
    them among the calls. */
-function newWorld() {
+function newWorld(): World {
   const clock = newClock();
-  const world = {
-    clock: clock,
-    calls: [],
-    log: [],
-    held: false,
-    readiness: "ready",
-    screen: promptScreen(""),
-    prompt: "",
-    labels: 0,
-    labelAfter: 40,
-    reads: 0,
-    refusals: {},
-    /* The callbacks of uploads left unanswered, when it is a list. */
-    uploads: null,
-    writes: [],
-    atMessageBox: new Set(),
-    inSend: [],
-    /* Every sentence with whether it is about work that goes on. */
-    statuses: [],
-  };
 
-  function record(call) {
+  function record(call: string) {
     world.calls.push(call);
     world.log.push(call);
   }
-  function write(kind, image) {
+  function write(kind: Write["kind"], image?: string) {
     world.writes.push({ kind: kind, image: image, at: clock.now(), held: world.held });
   }
 
-  const page = {
+  const page: LinePage<LineImage> = {
     readiness: () => world.readiness,
     read: function () {
       assert.ok(!UNREADABLE.includes(world.readiness), "read while the screen cannot be read");
@@ -1001,36 +1039,55 @@ function newWorld() {
     idle: () => record("idle"),
   };
   const line = new ImageLine(page, clock);
-  world.line = line;
-
-  world.show = function (screen) {
-    world.screen = screen;
-    line.changed();
-  };
-  /* The prompt now holds `text`, or what it held and `more`. */
-  world.type = function (more, text) {
-    world.prompt = (text === undefined ? world.prompt : text) + more;
-    world.show(promptScreen(world.prompt));
-  };
-  world.showLabel = function () {
-    world.labels += 1;
-    world.type("[Image #" + world.labels + "]");
-  };
-  /* Images from the message box, as new values each time, like the list of pending images. */
-  world.send = function (sent, text) {
-    sent.forEach((image) => world.atMessageBox.add(image.id));
-    world.inSend = sent.map((image) => image.image);
-    line.send(
-      sent.map((image) => ({ ...image })),
-      text,
-    );
-  };
-  world.ready = function (readiness) {
-    world.readiness = readiness;
-    line.changed();
-  };
-  world.take = function () {
-    return world.calls.splice(0);
+  const world: World = {
+    clock: clock,
+    line: line,
+    calls: [],
+    log: [],
+    held: false,
+    readiness: "ready",
+    screen: promptScreen(""),
+    prompt: "",
+    labels: 0,
+    labelAfter: 40,
+    reads: 0,
+    refusals: {},
+    /* The callbacks of uploads left unanswered, when it is a list. */
+    uploads: null,
+    writes: [],
+    atMessageBox: new Set(),
+    inSend: [],
+    /* Every sentence with whether it is about work that goes on. */
+    statuses: [],
+    show: function (screen) {
+      world.screen = screen;
+      line.changed();
+    },
+    /* The prompt now holds `text`, or what it held and `more`. */
+    type: function (more, text) {
+      world.prompt = (text === undefined ? world.prompt : text) + more;
+      world.show(promptScreen(world.prompt));
+    },
+    showLabel: function () {
+      world.labels += 1;
+      world.type("[Image #" + world.labels + "]");
+    },
+    /* Images from the message box, as new values each time, like the list of pending images. */
+    send: function (sent, text) {
+      sent.forEach((image) => world.atMessageBox.add(image.id));
+      world.inSend = sent.map((image) => image.image);
+      line.send(
+        sent.map((image) => ({ ...image })),
+        text,
+      );
+    },
+    ready: function (readiness) {
+      world.readiness = readiness;
+      line.changed();
+    },
+    take: function () {
+      return world.calls.splice(0);
+    },
   };
   return world;
 }
@@ -1038,11 +1095,11 @@ function newWorld() {
 /* What holds in every case: a message or Enter only with all labels of its Send there and at least
    500 ms after the last one, and no paste while another image waits for its label. A paste is
    written while the prompt is held, and no idle line holds it. */
-function checkWrites(world) {
+function checkWrites(world: World) {
   if (!world.line.phase) assert.strictEqual(world.held, false, "an idle line holds the prompt");
-  let waiting = null;
+  let waiting: Write | null = null;
   let lastLabel = -Infinity;
-  const taken = new Set();
+  const taken = new Set<string | undefined>();
   for (const write of world.writes) {
     if (write.kind === "taken") {
       taken.add(write.image);
@@ -1063,7 +1120,10 @@ function checkWrites(world) {
   }
 }
 
-function lineTest(name, run) {
+function lineTest(
+  name: string,
+  run: (world: World, line: World["line"], clock: TestClock) => void,
+) {
   test("line: " + name, function () {
     const world = newWorld();
     run(world, world.line, world.clock);
@@ -1071,11 +1131,11 @@ function lineTest(name, run) {
   });
 }
 
-const status = (sentence) => "status: " + sentence;
+const status = (sentence: string | null) => "status: " + sentence;
 /* The log without the renewals of a hold. */
-const turns = (world) =>
+const turns = (world: World) =>
   world.log.filter((call, at, log) => call !== "hold" || log[at - 1] !== "hold");
-const count = (world, call) => world.log.filter((one) => one === call).length;
+const count = (world: World, call: string) => world.log.filter((one) => one === call).length;
 const SENDING = status(SENTENCES.sending);
 const LOOKING = status(SENTENCES.looking);
 const FIRST_OF_ONE = sendingSentence(1, 1);
@@ -1083,7 +1143,7 @@ const DONE = [status(null), "idle"];
 /* From the start of a paste to its path in the prompt: two pairs of readings. */
 const TO_PASTE = 200;
 
-function stopped(images, reason, sentence) {
+function stopped(images: string, reason: string, sentence?: string) {
   return ["kept " + images + ": " + reason, status(sentence || reason)];
 }
 
@@ -1119,7 +1179,7 @@ lineTest("only a sentence about work that goes on is told as such", function (wo
 });
 
 lineTest("output with nothing in the line does not ask the page anything", function (world, line) {
-  world.screen = null;
+  world.screen = NO_SCREEN;
   Object.defineProperty(world, "readiness", {
     get: () => assert.fail("asked for the readiness"),
   });
@@ -1167,7 +1227,7 @@ lineTest("no label in a Send", function (world, line, clock) {
   assert.strictEqual(line.isSending(), false);
 });
 
-function missOne(world) {
+function missOne(world: World) {
   world.labelAfter = null;
   world.line.pasteImages([A]);
   world.clock.advance(TO_PASTE + 10000);
@@ -1242,7 +1302,7 @@ lineTest("the late label of an image that is being sent again", function (world,
     "taken a",
     status(SENTENCES.lateLabel),
   ]);
-  world.uploads.shift()();
+  world.uploads!.shift()!();
   world.uploads = null;
   world.labelAfter = 40;
   clock.advance(500 + TO_PASTE + 40 + 500);
@@ -1331,7 +1391,7 @@ for (const name of [
 
 /* Sends image A with "look" and brings the line to the start of its look before the "upload" or the
    "paste"; `prepare` sets what the session shows from then on. */
-function beginLook(world, look, prepare) {
+function beginLook(world: World, look: string, prepare: () => void) {
   if (look === "upload") {
     prepare();
     world.send([A], "look");
@@ -1340,22 +1400,28 @@ function beginLook(world, look, prepare) {
     world.send([A], "look");
     world.clock.advance(100);
     prepare();
-    world.uploads.shift()();
+    world.uploads!.shift()!();
     world.uploads = null;
   }
   world.take();
 }
 
 /* All that the line does once such a look has found the prompt. */
-function afterLook(look) {
+function afterLook(look: string) {
   const rest = ["paste a", "taken a", "message look", "sent", ...DONE];
   return look === "upload" ? ["upload a", ...rest] : rest;
 }
 
+type FailedLook = {
+  prepare: (world: World) => void;
+  goOn: (world: World, ms: number) => void;
+  reason: string;
+};
+
 /* What the session may show through a whole look, with the sentence at its end. `goOn` passes the
    time. */
-const goOnQuietly = (world, ms) => world.clock.advance(ms);
-const FAILED_LOOKS = {
+const goOnQuietly = (world: World, ms: number) => world.clock.advance(ms);
+const FAILED_LOOKS: Record<string, FailedLook> = {
   "a screen without a prompt": {
     prepare: (world) => (world.screen = NO_PROMPT),
     goOn: goOnQuietly,
@@ -1494,7 +1560,7 @@ lineTest("no prompt before the paste keeps every image", function (world, line, 
   line.pasteImages([A, B]);
   clock.advance(100);
   world.show(NO_PROMPT);
-  world.uploads.shift()();
+  world.uploads!.shift()!();
   clock.advance(10000);
   assert.deepStrictEqual(world.take(), [
     SENDING,
@@ -1511,7 +1577,7 @@ lineTest("the reading compared with is the one right before the paste", function
   line.pasteImages([A]);
   clock.advance(100);
   world.type("", "new ");
-  world.uploads.shift()();
+  world.uploads!.shift()!();
   clock.advance(100 + 40);
   assert.deepStrictEqual(world.take(), [SENDING, "upload a", "paste a", "taken a"]);
 });
@@ -1615,7 +1681,7 @@ for (const readiness of UNREADABLE) {
 }
 
 /* Everything that arrives as an interruption, as the page and the session go through it. */
-const INTERRUPTIONS = {
+const INTERRUPTIONS: Record<string, (world: World) => void> = {
   "a disconnect and reconnect": function (world) {
     world.readiness = "disconnected";
     world.line.interrupted();
@@ -1868,7 +1934,7 @@ lineTest("a text alone waits after an early end too", function (world, line, clo
 for (const [readiness, reason] of [
   ["wait", SENTENCES.unsteady],
   ["disconnected", SENTENCES.notConnected],
-]) {
+] satisfies [Readiness, string][]) {
   lineTest("a text that waited is not written while the page says " + readiness, function (world, line, clock) {
     world.labelAfter = null;
     line.pasteImages([A]);
@@ -1948,7 +2014,7 @@ for (const [name, interrupt] of Object.entries(INTERRUPTIONS)) {
     interrupt(world);
     clock.advance(5000);
     assert.deepStrictEqual(world.take(), []);
-    world.uploads.shift()();
+    world.uploads!.shift()!();
     clock.advance(60000);
     assert.deepStrictEqual(world.take(), afterLook("paste"));
   });
@@ -1960,7 +2026,7 @@ for (const [name, interrupt] of Object.entries(INTERRUPTIONS)) {
     clock.advance(100);
     world.take();
     interrupt(world);
-    world.uploads.shift()();
+    world.uploads!.shift()!();
     clock.advance(60000);
     assert.deepStrictEqual(world.take(), [
       ...stopped("b", SENTENCES.noLabel, stoppedSendSentence(1)),
@@ -1987,7 +2053,7 @@ lineTest("a disconnect and reconnect during the wait for a label", function (wor
   assert.deepStrictEqual(world.take(), ["upload b", "paste b", "taken b", ...DONE]);
 });
 
-for (const [name, reach, reason = null] of [
+const DROPS: [string, (world: World) => void, string?][] = [
   ["waiting for the terminal", (world) => world.ready("wait")],
   ["reading", (world) => world.clock.advance(50)],
   ["uploading", (world) => world.clock.advance(100)],
@@ -1995,7 +2061,7 @@ for (const [name, reach, reason = null] of [
     "about to paste",
     function (world) {
       world.clock.advance(100);
-      world.uploads.shift()();
+      world.uploads!.shift()!();
       world.clock.advance(50);
     },
   ],
@@ -2003,12 +2069,13 @@ for (const [name, reach, reason = null] of [
     "waiting for the label",
     function (world) {
       world.clock.advance(100);
-      world.uploads.shift()();
+      world.uploads!.shift()!();
       world.clock.advance(100);
     },
     SENTENCES.noLabel,
   ],
-]) {
+];
+for (const [name, reach, reason = null] of DROPS) {
   lineTest("dropped while " + name, function (world, line, clock) {
     world.uploads = [];
     world.send([A, B], "look");
@@ -2022,7 +2089,7 @@ for (const [name, reach, reason = null] of [
     assert.strictEqual(dropped.reason, reason);
     assert.strictEqual(line.isBusy(), false);
     assert.strictEqual(line.isSending(), false);
-    world.uploads.forEach((answer) => answer());
+    world.uploads!.forEach((answer) => answer());
     world.ready("ready");
     clock.advance(60000);
     assert.deepStrictEqual(world.take(), []);
@@ -2030,7 +2097,7 @@ for (const [name, reach, reason = null] of [
 }
 
 lineTest("an image dropped while its label is awaited is kept as failed", function (world, line, clock) {
-  const pending = new PendingImages();
+  const pending = new PendingImages<string>();
   pending.add([A.image, B.image]);
   world.labelAfter = null;
   line.send(pending.list(), "look");
@@ -2136,7 +2203,7 @@ lineTest("bracketed paste switched off during the upload", function (world, line
   line.pasteImages([A]);
   clock.advance(100);
   world.readiness = "noPaste";
-  world.uploads.shift()();
+  world.uploads!.shift()!();
   assert.deepStrictEqual(world.take(), [
     SENDING,
     "upload a",
@@ -2323,7 +2390,7 @@ lineTest("the prompt is held from before the first paste to after the message", 
   world.send([A], "look");
   clock.advance(5000);
   assert.strictEqual(count(world, "hold"), 0);
-  world.uploads.shift()();
+  world.uploads!.shift()!();
   assert.deepStrictEqual(world.log.slice(-1), ["hold"]);
   const reads = world.reads;
   clock.advance(60000);
@@ -2348,7 +2415,7 @@ lineTest("the hold is renewed for each further step", function (world, line, clo
   world.uploads = [];
   world.send([A, B], "");
   clock.advance(100);
-  world.uploads.shift()();
+  world.uploads!.shift()!();
   clock.advance(100 + 40 + 499);
   world.log.length = 0;
   clock.advance(1);
@@ -2356,7 +2423,7 @@ lineTest("the hold is renewed for each further step", function (world, line, clo
   clock.advance(100);
   assert.deepStrictEqual(world.log.slice(-2), ["hold", "upload b"]);
   world.log.length = 0;
-  world.uploads.shift()();
+  world.uploads!.shift()!();
   clock.advance(60000);
   assert.deepStrictEqual(turns(world), [
     "hold",
@@ -2400,7 +2467,7 @@ lineTest("a line dropped during the first upload never held", function (world, l
   world.send([A], "look");
   clock.advance(100);
   line.drop();
-  world.uploads.shift()();
+  world.uploads!.shift()!();
   clock.advance(60000);
   assert.strictEqual(count(world, "hold") + count(world, "release"), 0);
 });
@@ -2408,19 +2475,19 @@ lineTest("a line dropped during the first upload never held", function (world, l
 for (const [name, end] of [
   ["interrupted during the next upload", (world, line) => line.interrupted()],
   ["dropped during the next upload", (world, line) => line.drop()],
-  ["refused the next image", (world) => world.uploads.shift()()],
-]) {
+  ["refused the next image", (world) => world.uploads!.shift()!()],
+] satisfies [string, (world: World, line: World["line"]) => void][]) {
   lineTest("a line " + name + " releases once", function (world, line, clock) {
     world.uploads = [];
     world.refusals.b = REFUSAL;
     world.send([A, B], "look");
     clock.advance(100);
-    world.uploads.shift()();
+    world.uploads!.shift()!();
     clock.advance(100 + 40 + 500 + 100);
     assert.strictEqual(world.held, true);
     end(world, line);
     assert.strictEqual(world.held, false);
-    world.uploads.forEach((answer) => answer());
+    world.uploads!.forEach((answer) => answer());
     line.drop();
     line.interrupted();
     clock.advance(60000);
@@ -2428,13 +2495,14 @@ for (const [name, end] of [
   });
 }
 
-const INTERRUPT = ["interrupted", (line) => line.interrupted()];
-const DROP = ["dropped", (line) => line.drop()];
+type LineEnd = [string, (line: World["line"]) => void];
+const INTERRUPT: LineEnd = ["interrupted", (line) => line.interrupted()];
+const DROP: LineEnd = ["dropped", (line) => line.drop()];
 for (const [name, after, ends] of [
   ["reading for the paste", 100, [DROP]],
   ["waiting for the label", 100 + 100, [INTERRUPT, DROP]],
   ["pausing after the label", 100 + 100 + 40, [INTERRUPT, DROP]],
-]) {
+] satisfies [string, number, LineEnd[]][]) {
   for (const [how, end] of ends) {
     lineTest("a line " + how + " while " + name + " releases once", function (world, line, clock) {
       world.send([A, B], "look");
@@ -2486,7 +2554,7 @@ lineTest("a label that shows late with nothing to write holds nothing", function
 });
 
 /* The recorded case `name`, with the line's image pasted and its label shown. */
-function takeRecorded(world, name) {
+function takeRecorded(world: World, name: string) {
   const { before, after } = labelCase(name);
   world.labelAfter = null;
   world.screen = before;
