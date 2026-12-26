@@ -12,10 +12,6 @@ export const HANDED_OVER = [
    selector. */
 export const MOUNT_POINTS = [".blank"] as const;
 
-/* The elements of which `board.js` writes only the attributes, by selector. A component draws what
-   is in them and gives them attributes that never change. */
-export const ATTRIBUTES_HANDED_OVER = [] as const;
-
 /* The attributes, classes and style properties of `.wrap` that only `frame.ts` reads and writes. */
 export const FRAME_ATTRIBUTES = [
   "data-arrangement",

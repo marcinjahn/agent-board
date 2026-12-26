@@ -7,7 +7,6 @@ import path from "node:path";
 import { describe, test } from "vitest";
 
 import {
-  ATTRIBUTES_HANDED_OVER,
   FRAME_ATTRIBUTES,
   HANDED_OVER,
   MOUNT_POINTS,
@@ -35,7 +34,6 @@ test("no element of the page has a second owner", () => {
       ).map(source),
       mount: path.basename(MOUNT_SCRIPT),
       handedOver: HANDED_OVER,
-      attributesHandedOver: ATTRIBUTES_HANDED_OVER,
       frameAttributes: FRAME_ATTRIBUTES,
       mountPoints: MOUNT_POINTS,
     }),
@@ -53,9 +51,6 @@ test("index.html leaves the mount point empty", () => {
 describe("a second owner is found", () => {
   const SCRIPT = `
     function $(id) { return document.getElementById(id); }
-    function wrap() { return document.querySelector(".wrap"); }
-    wrap().toggleAttribute("data-open", true);
-    [".foot"].forEach(function (part) { document.querySelector(part).inert = true; });
     ["lent", "within"].some(function (id) { return $(id).hidden; });
     $("lent").append(h("p", { id: "made" }));
     $("made").hidden = $("within").hidden;
@@ -75,6 +70,7 @@ describe("a second owner is found", () => {
       );
     }
   `;
+  const WRAP = 'document.querySelector(".wrap")';
   const MOUNT = `
     const wrap = document.querySelector(".wrap");
     if (wrap) render(<Page count={1} />, wrap);
@@ -86,7 +82,6 @@ describe("a second owner is found", () => {
     component = "",
     mount = "",
     handedOver = ["lent"],
-    attributesHandedOver = [".wrap", ".foot"],
     mountPoints = [],
   }) {
     return secondOwners({
@@ -98,7 +93,6 @@ describe("a second owner is found", () => {
       ],
       mount: "mount.tsx",
       handedOver,
-      attributesHandedOver,
       frameAttributes: ["data-view", "dragging", "--width"],
       mountPoints,
     });
@@ -147,15 +141,23 @@ describe("a second owner is found", () => {
     ],
     [
       "by a selector in a list",
-      `[".foot", ".title"].forEach(function (at) { document.querySelector(at); });`,
+      `[".lent", ".title"].forEach(function (at) { document.querySelector(at); });`,
       ".title",
     ],
     [
-      "from the mount point",
-      `wrap().querySelector(".total").textContent = "";`,
+      "from what a function finds",
+      `function lent() { return document.querySelector(".lent"); }
+       lent().querySelector(".title");`,
+      ".title",
+    ],
+    [
+      "from the body",
+      `document.body.querySelector(".total").textContent = "";`,
       ".total",
     ],
     ["upwards from within", `$("lent").closest(".title");`, ".title"],
+    ["by the mount point", `${WRAP}.inert = true;`, ".wrap"],
+    ["by the mount point kept in a variable", `var el = ${WRAP}; write(el);`, ".wrap"],
   ])("when the script reaches an element of a component %s", (_, script, named) => {
     const faults = faultsOf({ script });
     assert.strictEqual(faults.length, 1);
@@ -182,16 +184,6 @@ describe("a second owner is found", () => {
       `document.getElementsByClassName("title");`,
       /does not tell/,
     ],
-    [
-      "the content of the mount point",
-      `wrap().append(x);`,
-      /the content of \.wrap/,
-    ],
-    [
-      "the content of a box",
-      `document.querySelector(".foot").textContent = "";`,
-      /the content of \.foot/,
-    ],
   ])("when the script reaches %s", (_, script, expected) => {
     const faults = faultsOf({ script });
     assert.strictEqual(faults.length, 1);
@@ -199,32 +191,24 @@ describe("a second owner is found", () => {
   });
 
   test.each([
-    ["sets an attribute", `wrap().setAttribute("data-view", "both");`, "data-view"],
-    ["reads an attribute", `if (wrap().getAttribute("data-view")) go();`, "data-view"],
-    ["writes by a function", `write(wrap(), "data-view", "both");`, "data-view"],
-    ["writes the data set", `wrap().dataset.view = "both";`, "data-view"],
-    ["toggles a class", `wrap().classList.toggle("dragging", on);`, "dragging"],
-    ["removes a property", `wrap().style.removeProperty("--width");`, "--width"],
-    [
-      "asks by the selector",
-      `document.querySelector(".wrap").style.setProperty("--width", "1px");`,
-      "--width",
-    ],
+    ["sets an attribute", `${WRAP}.setAttribute("data-view", "both");`, "data-view"],
+    ["reads an attribute", `if (${WRAP}.getAttribute("data-view")) go();`, "data-view"],
+    ["writes by a function", `write(${WRAP}, "data-view", "both");`, "data-view"],
+    ["writes the data set", `${WRAP}.dataset.view = "both";`, "data-view"],
+    ["toggles a class", `${WRAP}.classList.toggle("dragging", on);`, "dragging"],
+    ["removes a property", `${WRAP}.style.removeProperty("--width");`, "--width"],
+    ["sets a property", `${WRAP}.style.setProperty("--width", "1px");`, "--width"],
   ])("when the script %s of the mount point that the frame owns", (_, script, name) => {
     assert.deepStrictEqual(faultsOf({ script }), [
       `script.js reaches ${name} of .wrap, which the frame owns`,
     ]);
   });
 
-  test("when the script keeps the mount point in a variable", () => {
-    assert.deepStrictEqual(faultsOf({ script: `var el = wrap(); write(el);` }), [
-      "script.js keeps .wrap in a variable, which hides what it does there",
-    ]);
-  });
-
   test("but none for an attribute of the same name on another element", () => {
     assert.deepStrictEqual(
-      faultsOf({ script: `h("p", { "data-view": "own" }); wrap().inert = true;` }),
+      faultsOf({
+        script: `h("p", { "data-view": "own" }); $("lent").setAttribute("data-view", "own");`,
+      }),
       [],
     );
   });
@@ -241,19 +225,6 @@ describe("a second owner is found", () => {
         faults.includes(`script.js reaches #${id}, which a component owns`),
       );
   });
-
-  test.each([
-    [".wrap", [".foot"]],
-    [".foot", [".wrap"]],
-  ])(
-    "when the attributes of %s are taken off the list and the script still writes them",
-    (selector, attributesHandedOver) => {
-      assert.deepStrictEqual(
-        [...new Set(faultsOf({ attributesHandedOver }))],
-        [`script.js reaches ${selector}, which a component owns`],
-      );
-    },
-  );
 
   test.each([
     [
@@ -301,40 +272,20 @@ describe("a second owner is found", () => {
 
   test.each([
     [
-      "changes one of a box",
-      {
-        page: replaced('<div class="foot">', '<div class="foot" inert={!count}>'),
-      },
-      /changes inert/,
-    ],
-    [
-      "spreads some on a box",
-      { page: replaced('<div class="foot">', '<div class="foot" {...rest}>') },
-      /changes \.\.\./,
-    ],
-    [
-      "looks up a box",
-      { component: `document.querySelector(".foot").inert = true;` },
-      /other\.tsx reaches \.foot/,
-    ],
-    [
       "looks up the mount point",
       { component: `document.querySelector(".wrap").inert = true;` },
-      /other\.tsx reaches \.wrap/,
+      /other\.tsx reaches \.wrap, which the frame owns/,
     ],
     [
       "mounts the page and writes there",
       { mount: `wrap.setAttribute("data-view", "both");` },
-      /mount\.tsx reaches \.wrap/,
+      /mount\.tsx reaches \.wrap, which the frame owns/,
     ],
-  ])(
-    "when a component %s, though the attributes are handed over",
-    (_, sources, expected) => {
-      const faults = faultsOf(sources);
-      assert.strictEqual(faults.length, 1);
-      assert.match(faults[0], expected);
-    },
-  );
+  ])("when a component %s", (_, sources, expected) => {
+    const faults = faultsOf(sources);
+    assert.strictEqual(faults.length, 1);
+    assert.match(faults[0], expected);
+  });
 
   test("when a component renders an element of its own that is handed over", () => {
     const faults = faultsOf({ component: `const a = <p id="lent" />;` });
@@ -380,15 +331,8 @@ describe("a second owner is found", () => {
   });
 
   test("when a list names an element that no component hands over", () => {
-    assert.deepStrictEqual(
-      faultsOf({
-        handedOver: ["lent", "gone"],
-        attributesHandedOver: [".wrap", ".foot", ".gone"],
-      }),
-      [
-        "#gone is handed over, but not rendered once as such",
-        ".gone is handed over, but rendered by no component",
-      ],
-    );
+    assert.deepStrictEqual(faultsOf({ handedOver: ["lent", "gone"] }), [
+      "#gone is handed over, but not rendered once as such",
+    ]);
   });
 });

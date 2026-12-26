@@ -304,12 +304,13 @@ keeps such a board running and needs no Playwright.
 
 ## Page and assets
 
-- `web/` holds the page and its npm package. `web/index.html` holds markup only,
-  `web/src/board.js` the page's script, `web/src/rules/` the modules of rules it imports,
-  `web/src/views/` the view modules, `web/src/stores/` the page's state, `web/src/styles/` the
-  styles, `web/public/` the files that are served under their own names with their bytes unchanged,
-  `web/build/` the Vite plugins and the licence check, and `web/tests/` the tests. The modules named
-  below without a directory are in `web/src/rules/`.
+- `web/` holds the page and its npm package. `web/index.html` holds the head and one empty element,
+  `.wrap`, in which `web/src/page.tsx` mounts the page. `web/src/components/` holds the page's
+  Preact components, `web/src/board.js` the script that draws the parts handed over to it,
+  `web/src/rules/` the modules of rules, `web/src/views/` the view modules, `web/src/stores/` the
+  page's state, `web/src/styles/` the styles, `web/public/` the files that are served under their own
+  names with their bytes unchanged, `web/build/` the Vite plugins and the licence check, and
+  `web/tests/` the tests. The modules named below without a directory are in `web/src/rules/`.
 - `board.js` is JavaScript and is not type-checked. The other modules of `web/src/` are TypeScript,
   `strict`, and an import names a file with its ending (`./rules/page-layout.ts`).
   `web/src/payloads.ts` has the types of what the server sends. A field of a session or an item is
@@ -338,17 +339,63 @@ keeps such a board running and needs no Playwright.
   - Plain data is replaced: the signal gets a new value. An opaque record (the open terminal, the
     pending images, the drawn lists and the like, as the store's comment says) is changed in place
     by `board.js`, and some are known by their identity.
-  - Only the notifications control, the panel with the page's address for a phone and the start form
-    (`notifications-control.tsx`, `open-on-phone.tsx` and `start-form.tsx` of `components/`) rely on
-    their signals to redraw. For all else `requestRender()` stays the only way to a redraw.
   - `web/src/start-form.ts` has the requests of the start form and the course of a start, and writes
     only `stores/start-form.ts`. An answer that comes late changes nothing in a form opened since.
   - The browser's storage is reached only through `stores/remembered.ts`.
+- The page's frame is `Page` of `components/page.tsx`. `page.tsx` mounts it, before `board.js`
+  looks up or wires any element, and has what `board.js` asks of it. Its parts are the phone's bar
+  (`phone-bar.tsx`), the sessions column (the start button, `start-button.tsx`; the list,
+  `sessions-list.tsx`; at its foot `key-hints.tsx`, `notifications-control.tsx` and
+  `open-on-phone.tsx`), the two handles (`handle.tsx`), `#main-scroll` (the start form,
+  `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`), `#control`, and the
+  rail of a closed terminal (`terminal-rail.tsx`), all in `components/`. `components/marks.tsx` has
+  the marks, counts and notices they share. Beside them, `web/src/frame.ts` alone writes the
+  attributes, classes and style properties of `.wrap` (and the class `compact` of the root element)
+  and says how the page is drawn, `web/src/control-bar.ts` places `#control-bar` and opens it as the
+  session menu, `web/src/layout.ts` chooses the arrangement, the parts around the terminal and the
+  column widths, `web/src/addresses.ts` reads the board's addresses, `web/src/clipboard.ts` copies
+  (`copyText()`) and `web/src/css-values.ts` reads the style sheets' values.
+- Every element of the page has one owner, a component or `board.js`. `HANDED_OVER` of
+  `components/handed-over.tsx` names the elements that are `board.js`'s with all that is in them.
+  `HandedOver` renders each once and never again, so a component gives it, and what it starts with,
+  no attribute or content that changes:
+  - `#app`: the header `#session` (also the text of an unreadable board, `renderUnreadable()`, and
+    its Decisions/Control switch, `viewButtons()`; the phone's bar draws its own), the custom views
+    in `main-views`, and the items with "Archive session" in `main-items`.
+  - `#control`: the hint `#control-hint`, and in `#control-live` the terminal's frame
+    `#terminal-frame`, the image status, the pending images, the message box and the key row.
+  - `#control-bar`, which stands in `#control-live` or under the phone's bar: the terminal's mark and
+    state, the key hints, the End session control and the button that closes the terminal. Its place
+    and its class `open` are the frame's (`control-bar.ts`).
+
+  `#main-scroll` is not handed over, because a handed-over element is never rendered again and the
+  note in it has to be; `board.js` reads and scrolls it through `mainScroll()`. `MOUNT_POINTS`
+  names what `board.js` makes, empty, for a component to render into: the box `.blank` below the
+  header (`showPageState()`), which `mountPageState()` fills and `unmountPageState()` empties before
+  the box goes. `web/tests/unit/page-owners.test.js` holds this from the sources of `board.js`,
+  `page.tsx` and the components; an id that is worked out at run time, as in `rememberFocus()` and
+  `restoreFocus()`, it does not see.
+- The other modules call into `board.js` only through `web/src/page-script.ts`: one typed record,
+  `PageScript`, which `board.js` fills once (`registerPageScript()`) and they read with
+  `pageScript()`.
+- The page redraws in two ways:
+  - The frame itself, the sessions list, the phone's bar, the rail and `#note` are drawn before the
+    call returns, from values passed as props: `renderPage()` of `board.js` calls `drawPage()` with
+    one snapshot, then `drawParts()` and `drawBar()`, and `page.tsx` draws a single change (such as
+    `setNote()`). These components do not subscribe to signals: a redraw waits while the user types
+    or holds the mouse on a control, or the page is hidden (`requestRender()`), and the place in the
+    lists is kept around it (`keepPlace()`). So one of them reads no `signal.value` while rendering.
+  - The notifications control, the panel with the page's address for a phone and the start form
+    subscribe to the signals they read and redraw themselves.
+
+  In a redraw everything is brought up to date before anything is measured, and the terminal comes
+  last: keep the order of `renderPage()`.
+- What the page shows in place of a session is in `components/page-states.tsx`. A further state is
+  added there alone: to `PageState`, its case in `readPageState()` and its text in `PageStateText`.
 - `web/src/board-reading.ts` reads the board (`poll()`, `refresh()`) and takes it into the stores
   (`applyBoard()`, whose order of steps matters). `web/src/selected-session.ts` chooses the session on
   screen, follows it to another id and holds what becomes of a starting one; `web/src/address.ts`
-  reads and writes the page's hash. None of them touches the page's DOM: what `board.js` has to do
-  for them, they ask of it through `page-script.ts`.
+  reads and writes the page's hash.
 - `web/src/needs-you.ts` writes the count that needs the user into the title and the icon.
   `web/src/notices.ts` raises the notifications of a hidden page and opens what one was about.
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
@@ -401,15 +448,13 @@ keeps such a board running and needs no Playwright.
   keyed on attributes of `.wrap`, which only `frame.ts` writes, first of all `data-arrangement` and `data-view`
   (`both`, `decisions` or `control`). In `desk` the sessions list, `#main-scroll` and `#control` each
   scroll by themselves and the document does not; in the others the document scrolls. `scrollerOf()`
-  is the only code that names what scrolls a view: take `decisionsScroller()` and `areaSeen()`,
+  of `board.js` is the only code that names what scrolls a view: take `decisionsScroller()` and `areaSeen()`,
   never the window's scroll. `phone` drops the columns' boxes with `display: contents` and orders
   their parts with `order`. Its sessions are a page (`#tabs`) that the title of `#phone-bar` opens,
-  drawn by the component that draws the list at the side (`components/sessions-list.tsx`). The bar is
-  `components/phone-bar.tsx`; `page.tsx` opens and closes the page and the session menu.
-  `components/page.tsx` renders the start button at the end of that page or at the head of the list,
-  and `placeControlBar()` of `control-bar.ts` moves the Control bar (there the session menu, whose
-  content is still `board.js`'s) into place, so each exists
-  once. In the Control view alone `#app` stays, because it holds the header.
+  drawn by the component that draws the list at the side; `page.tsx` opens and closes that page and
+  the session menu. `components/page.tsx` renders the start button at the end of that page or at the
+  head of the list, and `placeControlBar()` moves the Control bar, there the session menu, so each
+  exists once. In the Control view alone `#app` stays, because it holds the header.
   In `desk` the user can close the Control view for every session (`closeControlView()` and
   `readTerminalClosed()` of `layout.ts`, `closed` or no key at all under `agent-board.terminal`). `data-rail` is
   then on `.wrap`, `#terminal-rail` (`components/terminal-rail.tsx`) stands in the place of `#control`, `data-view` is `decisions`, and
@@ -477,7 +522,7 @@ keeps such a board running and needs no Playwright.
   while the turn is over. "Finished" is told only by `finishedAt`. `shown()` is all it exports and
   reads no DOM or clock; `sessions.ts`, which holds what the stores say of the sessions, gathers
   its facts in one place (`sessionShown()`), and the page only draws. Time alone can make a session quiet, so the page's 30-second timer redraws when a tab's
-  state changed (`sessionStatesChanged()`). `derivedNow`
+  state changed (`sessionStatesChanged()` of `page.tsx`). `derivedNow`
   can hold a tool call's words and `excerpt` is Claude's, so both are inserted as text. No other
   code reads `session.excerpt`.
 - The drawings are in `drawings.ts`, and the classes and words of a state mark, a count and a
@@ -564,7 +609,7 @@ keeps such a board running and needs no Playwright.
   `web/tests/unit/view-contract.test.ts` runs each one against its sample,
   `web/tests/fixtures/views/<name>.json`: `session`, `detail` where the module has one, and
   `smallest`, the smallest session.
-- The lists are never emptied and filled while they stay on screen: `wantedParts()` says which
+- The lists are never emptied and filled while they stay on screen: `wantedParts()` of `board.js` says which
   sections and rows there are to be, and `updateLists()` alone, by key (`updateChildren()`), puts
   them on the page and takes them off. They stand in two containers of `#app`, `main-views` (the
   header and the custom views) and `main-items` (the items and "Archive session"),
@@ -591,10 +636,10 @@ keeps such a board running and needs no Playwright.
 - The browser's scroll anchoring stays on: nothing sets `overflow-anchor`, and an update sets no
   margin, padding, width, height or position on the lists' containers. `keepPlace()` runs a change
   and then corrects what anchoring left. A change made outside `render()` that can change a height
-  above or in the lists goes through it: `setNote()`, `showCopied()`, `showBoard()`, the rewrite of
-  the time labels every 30 seconds, `sizeColumns()`, through which every change of the
-  columns' widths passes, and `showPendingRow()`, when the row of pending images comes, goes
-  or moves. The user's own opening of a closed section or of the start form does
+  above or in the lists goes through it: `setNote()`, `showCopied()`, `showBoard()` of
+  `board-reading.ts`, the rewrite of the time labels every 30 seconds, `sizeColumns()` of
+  `layout.ts`, through which every change of the columns' widths passes, and `showPendingRow()`, when
+  the row of pending images comes, goes or moves. The user's own opening of a closed section or of the start form does
   not. At its very top and end the page does what every web page does, on purpose: there is no
   correction at the top, and what the end of the page leaves of one is dropped. `startAtTop()` goes
   to the top when another session comes on screen; lists that were off the page meanwhile go back to

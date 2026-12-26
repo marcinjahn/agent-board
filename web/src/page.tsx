@@ -276,7 +276,7 @@ function drawMoreBelow(change: Partial<MoreBelow>): void {
 /* ---------- the focus in the list and on the start button ---------- */
 
 /* The selected session's row, else the first one, else the start button. */
-export function focusSessionList(): void {
+function focusSessionList(): void {
   if (!SessionsList.focusCurrentTab()) focusStartButton();
 }
 

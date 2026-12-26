@@ -11,9 +11,11 @@ This repository holds the server and the tools that build and install it.
 - `web/`: the page and its npm package. Its build, `web/dist`, is what the server serves; the
   binary carries it. The terminal emulator of the Control view is xterm.js (MIT), the package
   `@xterm/xterm` at an exact version.
-  - `web/index.html`: the page's markup.
-  - `web/src/board.js`: the page's own script, which draws the page and talks to the server. It is
-    JavaScript; the other modules of `web/src/` are TypeScript.
+  - `web/index.html`: the page's head and the empty element the page is mounted in.
+  - `web/src/page.tsx` and `web/src/components/`: the page's frame and its parts, Preact
+    components.
+  - `web/src/board.js`: the script that draws the Decisions view and the Control view within the
+    frame. It is JavaScript; the other modules of `web/src/` are TypeScript.
   - `web/src/payloads.ts`: the types of what the server sends.
   - `web/src/server.ts`: the page's requests and the address of a terminal's WebSocket.
   - `web/src/stores/`: the page's state, one module of signals for each part of it.

@@ -177,8 +177,6 @@ var Terminal = xterm.Terminal;
 var END_CONFIRM_MS = 5000;
 /* Longer than the board server's grace period and forced stage together. */
 var STARTING_END_MS = 20000;
-var UNSAFE_FOR_CLAUDE =
-  /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
 var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
 var TERMINAL_SILENT_MS = 10000;
 var TERMINAL_MIN_ROWS = 5;

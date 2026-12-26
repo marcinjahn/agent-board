@@ -1,34 +1,8 @@
 /* Tells from the sources who writes which element of the page: a component, or the page script
-   for the elements that are handed over to it. */
+   for the elements that are handed over to it. What a script finds by an id it works out as it
+   runs, as `restoreFocus()` does, the sources do not tell, and it goes unchecked. */
 
 import { parseSync } from "vite";
-
-/* What takes an element's content, or a way to it, rather than its attributes. */
-const CONTENT = new Set([
-  "after",
-  "append",
-  "appendChild",
-  "before",
-  "childNodes",
-  "children",
-  "firstChild",
-  "firstElementChild",
-  "innerHTML",
-  "innerText",
-  "insertAdjacentElement",
-  "insertAdjacentHTML",
-  "insertBefore",
-  "lastChild",
-  "lastElementChild",
-  "outerHTML",
-  "prepend",
-  "remove",
-  "removeChild",
-  "replaceChild",
-  "replaceChildren",
-  "replaceWith",
-  "textContent",
-]);
 
 const SELECTING = new Set(["querySelector", "querySelectorAll"]);
 const COLLECTING = new Set([
@@ -162,7 +136,7 @@ function valuesOf(node) {
     : null;
 }
 
-/* The functions that only give what a selector finds in the document, such as `wrap()`. */
+/* The functions that only give what a selector finds in the document. */
 function shortcutsOf(nodes) {
   const shortcuts = new Map();
   for (const node of nodes) {
@@ -243,14 +217,13 @@ function namedOfWrap(lookup, nodes, attributes) {
 /**
  * Every place where an element of the page has a second owner, as sentences. A source is
  * `{ file, text }`; `components` are those that render the page, `mount` the one of them that
- * mounts it in `.wrap`. The four lists are those of `components/handed-over.tsx`.
+ * mounts it in `.wrap`. The three lists are those of `components/handed-over.tsx`.
  */
 export function secondOwners({
   script,
   components,
   mount,
   handedOver,
-  attributesHandedOver,
   frameAttributes,
   mountPoints = [],
 }) {
@@ -287,8 +260,6 @@ export function secondOwners({
         !element.component || element.lends || element.ids.length > 0,
     ),
   ];
-  const lendsAttributes = (element) =>
-    element.classes.some((name) => attributesHandedOver.includes(`.${name}`));
   const found = (selector) =>
     elements.filter((element) =>
       compoundsOf(selector).some((compound) => fits(element, compound)),
@@ -297,9 +268,6 @@ export function secondOwners({
   for (const id of handedOver)
     if (lent.filter((element) => element.ids.includes(id)).length !== 1)
       faults.push(`#${id} is handed over, but not rendered once as such`);
-  for (const selector of attributesHandedOver)
-    if (!found(selector).length)
-      faults.push(`${selector} is handed over, but rendered by no component`);
 
   for (const element of rendered) {
     const name = `<${element.node.openingElement.name.name}> of ${element.file}`;
@@ -321,11 +289,6 @@ export function secondOwners({
             !["Literal", "JSXEmptyExpression"].includes(child.expression.type))
         )
           faults.push(`${name} changes the content of an element handed over`);
-    } else if (!element.component && lendsAttributes(element)) {
-      for (const attribute of element.changing)
-        faults.push(
-          `${name} changes ${attribute} of an element whose attributes are handed over`,
-        );
     }
   }
 
@@ -341,14 +304,12 @@ export function secondOwners({
         continue;
       }
       for (const selector of asked)
-        for (const element of found(selector)) {
-          const mounts = file === mount && element === wrap;
-          const taken = mounts
-            ? !onlyHandedOn(node, nodes)
-            : isLent(element) || lendsAttributes(element);
-          if (taken)
+        for (const element of found(selector))
+          if (element === wrap) {
+            if (file !== mount || !onlyHandedOn(node, nodes))
+              faults.push(`${file} reaches ${selector}, which the frame owns`);
+          } else if (isLent(element))
             faults.push(`${file} reaches ${selector}, which is handed over`);
-        }
     }
 
   const nodes = nodesOf(script);
@@ -390,27 +351,15 @@ export function secondOwners({
       );
     for (const selector of selectors ?? [])
       for (const element of owned(selector)) {
-        if (element === wrap) {
-          for (const name of namedOfWrap(node, nodes, frameAttributes))
-            faults.push(
-              `${script.file} reaches ${name} of ${selector}, which the frame owns`,
-            );
-          if (node.parent.type === "VariableDeclarator")
-            faults.push(
-              `${script.file} keeps ${selector} in a variable, which hides what it does there`,
-            );
-        }
-        if (!lendsAttributes(element))
+        const framed =
+          element === wrap ? namedOfWrap(node, nodes, frameAttributes) : [];
+        for (const name of framed)
+          faults.push(
+            `${script.file} reaches ${name} of ${selector}, which the frame owns`,
+          );
+        if (!framed.length)
           faults.push(
             `${script.file} reaches ${selector}, which a component owns`,
-          );
-        else if (
-          node.parent.type === "MemberExpression" &&
-          node.parent.object === node &&
-          CONTENT.has(node.parent.property.name)
-        )
-          faults.push(
-            `${script.file} reaches the content of ${selector}, which a component owns`,
           );
       }
   }
