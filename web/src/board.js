@@ -101,7 +101,6 @@ import {
   STARTING,
   getJson,
   postJson,
-  request,
   sendForReply,
   sessionPath,
   startingName,
@@ -1266,7 +1265,6 @@ function leaveTerminal(t) {
 
 /* ---------- End session control ---------- */
 
-/* idle | confirming | ending, as far as the page and the board's `ending` say */
 function endReason(session) {
   if (EndingStore.endError.value && EndingStore.endError.value.sid === session.id)
     return EndingStore.endError.value.reason;
