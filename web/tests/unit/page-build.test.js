@@ -90,7 +90,7 @@ test("the stylesheet loads nothing from another site or under a hashed name", ()
   assert.doesNotMatch(STYLE, /@import\b/);
   assert.deepStrictEqual(
     addresses.filter((address) => !address.startsWith("data:")),
-    ["symbols.ttf"],
+    ["../symbols.ttf"],
   );
 });
 

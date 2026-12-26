@@ -1,16 +1,16 @@
 #!/usr/bin/env node
-// Starts a throwaway board with made-up sessions and takes pictures of the page, with no Node
-// package: the browser is driven through the `playwright-cli` program on PATH. Everything the board
-// and the browser write goes into a temporary directory that is removed at the end.
+// Starts a throwaway board with made-up sessions and takes pictures of the page, with the Playwright
+// package and the browser of the page's own tests in `web/`. `--serve` needs neither. Everything the
+// board and the browser write goes into a temporary directory that is removed at the end.
 
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import {
   DEPLOY_OWNER,
-  runProgram,
   startBoard,
   ThrowawayRun,
   writeFile,
@@ -20,7 +20,7 @@ const REPOSITORY = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
-const BROWSER_SESSION = `page-pictures-${process.pid}`;
+const WEB = path.join(REPOSITORY, "web");
 
 const USAGE = `usage: node scripts/page-pictures.mjs --out <directory> [options]
        node scripts/page-pictures.mjs --serve [--scene <name>] [--binary <path>]
@@ -637,21 +637,18 @@ async function startMadeUpBoard(run, binary, name, now) {
 
 /* ---------- the browser ---------- */
 
-/* Runs inside `playwright-cli run-code`, so it uses nothing but its arguments. */
-async function takeInBrowser(page, job) {
-  const context = await page
-    .context()
-    .browser()
-    .newContext({
-      viewport: job.viewport,
-      deviceScaleFactor: job.phone ? 2 : 1,
-      hasTouch: job.phone,
-      isMobile: job.phone,
-      colorScheme: job.theme,
-      reducedMotion: "reduce",
-      locale: "en-GB",
-      timezoneId: "UTC",
-    });
+/* Takes the picture `job` describes and returns the computed styles it asks for. */
+async function takePicture(browser, job) {
+  const context = await browser.newContext({
+    viewport: job.viewport,
+    deviceScaleFactor: job.phone ? 2 : 1,
+    hasTouch: job.phone,
+    isMobile: job.phone,
+    colorScheme: job.theme,
+    reducedMotion: "reduce",
+    locale: "en-GB",
+    timezoneId: "UTC",
+  });
   try {
     const tab = await context.newPage();
     const errors = [];
@@ -667,15 +664,14 @@ async function takeInBrowser(page, job) {
             body: job.page,
           }),
       );
-    // Terminal output goes in binary frames, and `run-code` has no `Buffer` global.
-    const { constructor: Buffer } = await tab.screenshot();
     await tab.routeWebSocket(/\/api\/(sessions|start)\/[^/]+\/terminal$/, (socket) => {
       const size = (cols, rows) =>
         socket.send(JSON.stringify({ type: "size", cols, rows }));
       socket.send(JSON.stringify({ type: "reset" }));
       size(80, 24);
       socket.send(JSON.stringify({ type: "responder", responder: true }));
-      socket.send(Buffer.from(job.terminal.output, "utf8"));
+      // Terminal output goes in binary frames.
+      socket.send(Buffer.from(TERMINAL.output, "utf8"));
       // The session takes the size the page has room for.
       socket.onMessage((message) => {
         if (typeof message !== "string") return;
@@ -830,68 +826,53 @@ async function takeInBrowser(page, job) {
   }
 }
 
-function findProgram(name) {
-  const found = (process.env.PATH ?? "")
-    .split(path.delimiter)
-    .map((entry) => path.resolve(entry, name))
-    .find((file) => {
-      try {
-        fs.accessSync(file, fs.constants.X_OK);
-        return fs.statSync(file).isFile();
-      } catch {
-        return false;
-      }
-    });
-  if (!found)
+function loadPlaywright() {
+  try {
+    return createRequire(path.join(WEB, "package.json"))("@playwright/test");
+  } catch (error) {
+    if (error.code !== "MODULE_NOT_FOUND") throw error;
     throw new Error(
-      `${name} is not on PATH; it drives the browser that takes the pictures`,
+      `The Playwright package is not installed: run "npm ci --ignore-scripts" in ${WEB}.`,
     );
-  return found;
+  }
 }
 
-/* A browser of its own, in a session and a home of its own. */
+/* A browser with a home of its own, which ends with `run`. */
 async function openBrowser(run) {
-  const program = findProgram("playwright-cli");
-  const root = path.join(run.directory, "browser");
-  for (const part of ["home", "tmp", "sessions"])
-    fs.mkdirSync(path.join(root, part), { recursive: true });
-  const env = {
-    // Its first line asks `env` for `node`, which has to be the one running this.
-    PATH: [path.dirname(process.execPath), "/usr/bin", "/bin"].join(
-      path.delimiter,
-    ),
-    LANG: "C.UTF-8",
-    HOME: path.join(root, "home"),
-    TMPDIR: path.join(root, "tmp"),
-    PLAYWRIGHT_DAEMON_SESSION_DIR: path.join(root, "sessions"),
-  };
-  const cli = (...args) =>
-    runProgram(program, [`-s=${BROWSER_SESSION}`, ...args], { env, cwd: root });
-  run.onEnd(() => cli("close"));
-  // Without these, Chrome does not lay out and draw the same page the same way every time.
-  const config = path.join(root, "config.json");
-  const args = [
-    "--disable-font-subpixel-positioning",
-    "--disable-partial-raster",
-    "--num-raster-threads=1",
-  ];
-  writeFile(config, JSON.stringify({ browser: { launchOptions: { args } } }));
-  await cli("open", "--browser=chrome", `--config=${config}`);
-
-  return async function take(job) {
-    const file = path.join(root, "job.js");
-    writeFile(
-      file,
-      `async page => (${takeInBrowser})(page, ${JSON.stringify(job)})`,
-    );
-    const reply = await cli("--raw", "run-code", `--filename=${file}`);
-    try {
-      return JSON.parse(reply);
-    } catch {
-      // A failure is reported in place of the result, with a status of success.
-      throw new Error(reply.trim());
-    }
-  };
+  const { chromium } = loadPlaywright();
+  const home = path.join(run.directory, "browser", "home");
+  const temporary = path.join(run.directory, "browser", "tmp");
+  for (const directory of [home, temporary])
+    fs.mkdirSync(directory, { recursive: true });
+  // Playwright keeps the browser's profile there, and an interrupted run ends before it is removed.
+  process.env.TMPDIR = temporary;
+  const browser = await chromium
+    .launch({
+      // Without these, the browser does not lay out and draw the same page the same way every time.
+      args: [
+        "--disable-font-subpixel-positioning",
+        "--disable-partial-raster",
+        "--num-raster-threads=1",
+      ],
+      env: {
+        PATH: "/usr/bin:/bin",
+        LANG: "C.UTF-8",
+        HOME: home,
+        TMPDIR: temporary,
+      },
+      // The handlers of `main` close it, and Playwright's own would end the program before them.
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+    })
+    .catch((error) => {
+      if (!error.message.includes("Executable doesn't exist")) throw error;
+      throw new Error(
+        `Playwright's browser is not installed: run "npx playwright install --only-shell chromium" in ${WEB}.`,
+      );
+    });
+  run.onEnd(() => browser.close());
+  return browser;
 }
 
 /* ---------- the run ---------- */
@@ -965,7 +946,7 @@ async function serve(run, options, now) {
 async function takePictures(run, options, now) {
   const out = path.resolve(options.out);
   fs.mkdirSync(out, { recursive: true });
-  const take = await openBrowser(run);
+  const browser = await openBrowser(run);
   const boards = new Map();
   let failed = 0;
   for (const scene of options.scenes) {
@@ -979,7 +960,7 @@ async function takePictures(run, options, now) {
         const size = `${viewport.width}x${viewport.height}${options.phone ? "-phone" : ""}`;
         const name = `${scene.name}-${size}-${theme}`;
         try {
-          const { styles } = await take({
+          const { styles } = await takePicture(browser, {
             url: `${boards.get(scene.board)}#${scene.hash}`,
             scene,
             viewport,
@@ -987,7 +968,6 @@ async function takePictures(run, options, now) {
             phone: options.phone,
             page: options.page,
             styles: options.styles,
-            terminal: TERMINAL,
             now,
             picture: path.join(out, `${name}.png`),
           });
@@ -998,6 +978,7 @@ async function takePictures(run, options, now) {
             );
           console.log(name);
         } catch (error) {
+          if (!browser.isConnected()) throw new Error("the browser has ended");
           failed += 1;
           console.error(`${name}: ${error.message}`);
         }
