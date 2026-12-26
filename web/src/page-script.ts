@@ -29,9 +29,6 @@ export type PageScript = {
   };
   /** Without a view the one remembered for the session applies. */
   openSession(sid: string, view?: View): void;
-  /** Reads the board and opens the session and view that a tapped notification names, or says that
-      the session is gone. */
-  openTappedNotice(notice: { sid: string; view: unknown }): void;
   /** Gives the focus to the button that closes the terminal beside the Decisions view. */
   focusTerminalClose(): void;
   /** Shows or hides the ended sessions in the list. */
@@ -59,10 +56,11 @@ export type PageScript = {
   askForDetails(): void;
   /** Forgets the details that the board just taken in no longer speaks of. */
   reviewDetails(): void;
-  /** Has the title and the icon of the page say how much waits for the user. */
-  showWaitingCount(count: number): void;
-  /** Raises the notifications due by the board just read, which was asked for at `startedAt`. */
-  notifyOfBoard(startedAt: number): void;
+  /** Has the lists say anew how long ago something was. */
+  writeTimeLabels(): void;
+  /** Offers a key of the page to the Decisions view, and says whether it is done with: the view
+      acted on it or leaves it to the field or command block it was pressed in. */
+  takeDecisionsKey(event: KeyboardEvent): boolean;
 };
 
 let registered: PageScript | null = null;

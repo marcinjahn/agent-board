@@ -2,9 +2,9 @@
    registers the worker, makes and drops the subscription and has the host hold the same.
    `rules/push-rules.ts` decides, and the control draws itself from `stores/notifications.ts`. */
 
-import { pageScript } from "./page-script.ts";
 import type { PushCheckReply, PushReply, PushSubscriptionReply, Refusal } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
+import type { View } from "./rules/page-layout.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import type { Switches } from "./rules/push-rules.ts";
 import { getJson, sendForReply, serverAddress } from "./server.ts";
@@ -29,21 +29,25 @@ class PushRefusal extends Error {
   }
 }
 
-/* Follows the taps on push notifications and the switches of other tabs. */
-export function followNotifications(): void {
+type TappedNotice = { sid: string; view: View | null };
+
+/* Follows the taps on push notifications while the board is open and the switches of other tabs. */
+export function followNotifications(openTapped: (notice: TappedNotice) => void): void {
   if ("serviceWorker" in navigator)
-    navigator.serviceWorker.addEventListener("message", followNotificationTap);
+    navigator.serviceWorker.addEventListener("message", ({ data }: MessageEvent) => {
+      const notice = tappedNotice(data);
+      if (notice) openTapped(notice);
+    });
   window.addEventListener("storage", ({ key }) => {
     if (key === null || Object.values(NotificationStore.SWITCH_KEYS).includes(key))
       NotificationStore.readSwitchFacts();
   });
 }
 
-/* A tap on a push notification while the board is open. A page that was suspended may not know the
-   session yet. */
-function followNotificationTap({ data: message }: MessageEvent): void {
-  if (!message || message.type !== NOTIFICATION_TAPPED || !message.sid) return;
-  pageScript().openTappedNotice({ sid: message.sid, view: message.view });
+/* The notification a message of the worker says was tapped; null for any other message. */
+function tappedNotice(message: unknown): TappedNotice | null {
+  const { type, sid, view } = (message || {}) as Partial<TappedNotice> & { type?: unknown };
+  return type === NOTIFICATION_TAPPED && sid ? { sid, view: view ?? null } : null;
 }
 
 /* ---------- a tap on a switch ---------- */

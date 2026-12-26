@@ -54,8 +54,6 @@ export const pressed = signal(false);
 /* The session whose row the list was last moved to; null has the list move to the selected one. */
 export const listSid = signal<string | null>(null);
 
-export const shownCount = signal(0);
-
 /* What the End session control shows now. */
 export const endShown = signal("");
 

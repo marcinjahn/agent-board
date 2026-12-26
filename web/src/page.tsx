@@ -24,7 +24,6 @@ import * as LayoutStore from "./stores/layout.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
 export { cutAdjustment, cutStrandedAdjustment } from "./components/handle.tsx";
-export { closePhonePanel } from "./components/open-on-phone.tsx";
 export { mainScroll } from "./components/page.tsx";
 export { mountPageState, readPageState, unmountPageState } from "./components/page-states.tsx";
 export { barBottom, barHasFocus, barHeight } from "./components/phone-bar.tsx";
@@ -64,7 +63,6 @@ export function mountPage(): void {
   observeStartBar(aboveTerminal);
   /* A tap anywhere but on the session menu or its button closes it. */
   document.addEventListener("pointerdown", closeMenuBeside, true);
-  document.addEventListener("keydown", closeMenuByKey);
 }
 
 /* Brings the frame up to date before it returns. */
@@ -184,9 +182,8 @@ function closeMenuBeside({ target }: PointerEvent): void {
   showSessionMenu(false);
 }
 
-function closeMenuByKey(event: KeyboardEvent): void {
-  if (event.key !== "Escape" || !LayoutStore.menuOpen.value || event.defaultPrevented) return;
-  event.preventDefault();
+/* Closes the session menu for one who is at the keyboard. */
+export function leaveSessionMenu(): void {
   showSessionMenu(false);
   PhoneBar.focusMenuButton();
 }

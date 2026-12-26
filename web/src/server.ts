@@ -4,6 +4,9 @@
 import { str } from "./rules/notification-rules.ts";
 import type { Refusal } from "./payloads.ts";
 
+/* How often the page reads the board. */
+export const POLL_MS = 2000;
+
 /* The status and the JSON body of an answer, null where the body is no JSON. */
 export type Reply = { ok: boolean; status: number; body: unknown };
 

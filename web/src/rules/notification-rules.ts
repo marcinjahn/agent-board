@@ -128,7 +128,10 @@ function needsYou<One extends StoredItem>(items: One[]): One[] {
 }
 
 /* A session of the payload, with its stored `items`, as notices() takes it. */
-function noticeInput(session: Session, items: Item[] | undefined): NoticeSession {
+function noticeInput(
+  session: Omit<Session, "needsYou" | "controllable">,
+  items: Item[] | undefined,
+): NoticeSession {
   var ended = !onBoard(session);
   return {
     id: session.id,

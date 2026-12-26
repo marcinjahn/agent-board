@@ -6,6 +6,8 @@ beforeEach(() => vi.resetModules());
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.doUnmock("../../src/page.tsx");
+  vi.doUnmock("../../src/needs-you.ts");
+  vi.doUnmock("../../src/notices.ts");
 });
 
 const settled = () => new Promise((resolve) => setTimeout(resolve));
@@ -55,6 +57,14 @@ async function loaded(hash = "") {
   vi.doMock("../../src/page.tsx", () => ({
     setNote: (text: string) => void log.push("note " + text.slice(0, 35)),
   }));
+  vi.doMock("../../src/needs-you.ts", () => ({
+    showNeedsYouCount: (count: number) => void log.push("count " + count),
+  }));
+  vi.doMock("../../src/notices.ts", () => ({
+    notifyOfBoard: () => void log.push("notices"),
+    openNotified: ({ sid, view }: { sid: string; view: string | null }) =>
+      void log.push(`opened ${sid} ${view}`),
+  }));
 
   const { registerPageScript } = await import("../../src/page-script.ts");
   const doing =
@@ -71,8 +81,6 @@ async function loaded(hash = "") {
     handOverTerminal: doing("terminal handed over"),
     reviewDetails: doing("details reviewed"),
     askForDetails: doing("details asked for"),
-    showWaitingCount: doing("count"),
-    notifyOfBoard: () => void log.push("notices"),
   } as unknown as Parameters<typeof registerPageScript>[0]);
 
   const reading = await import("../../src/board-reading.ts");
@@ -273,4 +281,17 @@ test("a lost server is said once and asked again, until it answers", async () =>
     "notices",
     "details asked for",
   ]);
+});
+
+test("a tapped notification opens its session once the board is read, and without a server too", async () => {
+  const page = await loaded();
+
+  page.reading.openTappedNotice({ sid: "a", view: "control" });
+  assert.ok(!page.log.includes("opened a control"));
+  await page.requests[0]?.answer({ sessions: [session("a")] });
+  assert.strictEqual(page.log.at(-1), "opened a control");
+
+  page.reading.openTappedNotice({ sid: "b", view: null });
+  await page.requests[1]?.fail();
+  assert.strictEqual(page.log.at(-1), "opened b null");
 });

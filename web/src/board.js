@@ -29,19 +29,16 @@ import {
   endStage,
   hasBesideTerminal,
   isEnded,
-  needsYou,
   sessionOf,
   sessionShown,
   startingListed,
   startingOver,
-  tabbedSessions,
   waitingCount,
 } from "./sessions.ts";
 import {
   barBottom,
   barHasFocus,
   barHeight,
-  closePhonePanel,
   closeSessionsPage,
   closeStartForm,
   cutAdjustment,
@@ -51,7 +48,6 @@ import {
   drawHandleValues,
   drawPage,
   drawParts,
-  drawTimeLabels,
   focusRailButton,
   hideStartForm,
   isInStartForm,
@@ -64,7 +60,6 @@ import {
   readPageState,
   revealNewCurrentTab,
   sessionListHasFocus,
-  sessionStatesChanged,
   setNote,
   settleSessionList,
   showSessionMenu,
@@ -82,8 +77,17 @@ import {
   sizeColumns,
   updateLayout,
 } from "./layout.ts";
-import { POLL_MS, followAddress, poll, refresh, startPolling } from "./board-reading.ts";
+import {
+  followAddress,
+  openTappedNotice,
+  poll,
+  refresh,
+  startPolling,
+} from "./board-reading.ts";
+import { SESSION_GONE } from "./notices.ts";
+import { followKeys } from "./page-keys.ts";
 import { registerPageScript } from "./page-script.ts";
+import { followTime } from "./passing-time.ts";
 import { followNotifications, openPush } from "./push.ts";
 import {
   chooseSession,
@@ -103,7 +107,6 @@ import {
   startingName,
   terminalUrl,
 } from "./server.ts";
-import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as EndingStore from "./stores/ending.ts";
@@ -144,13 +147,6 @@ registerPageScript({
     },
   },
   openSession: openSession,
-  openTappedNotice: function (notice) {
-    refresh()
-      .catch(function () {})
-      .then(function () {
-        openNotified(notice);
-      });
-  },
   focusTerminalClose: function () {
     $("terminal-close").focus({ preventScroll: true });
   },
@@ -170,19 +166,19 @@ registerPageScript({
   },
   askForDetails: askForDetail,
   reviewDetails: reviewDetails,
-  showWaitingCount: showNeedsYouCount,
-  notifyOfBoard: notifyOfBoard,
+  writeTimeLabels: function () {
+    $("app").querySelectorAll("[data-ts]").forEach(writeTimeLabel);
+  },
+  takeDecisionsKey: takeDecisionsKey,
 });
 
 var Terminal = xterm.Terminal;
 
-var PLAIN_TITLE = "agent-board";
 var END_CONFIRM_MS = 5000;
 /* Longer than the board server's grace period and forced stage together. */
 var STARTING_END_MS = 20000;
 var UNSAFE_FOR_CLAUDE =
   /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
-var SESSION_GONE = "Not opened: this session is no longer on the board.";
 var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
 var TERMINAL_SILENT_MS = 10000;
 var TERMINAL_MIN_ROWS = 5;
@@ -228,7 +224,6 @@ var ENTER = KEYS.find(function (spec) {
   return spec.key === "Enter";
 });
 var CTRL_V = { key: "v", code: "KeyV", keyCode: 86, ctrlKey: true };
-var SETTLE_MS = POLL_MS + 1000;
 
 ImageStore.intake.value = new ImageAttach.ImageIntake(prepareImage);
 
@@ -362,36 +357,6 @@ function openControlOf(rowEl) {
   }
   openSession(rowEl.getAttribute("data-session"), "control");
   focusBesideTerminal();
-}
-
-/* The session a notification was about, which may have a new sid since. */
-function openNotified(notice) {
-  var session =
-    sessionOf(notice.sid) ||
-    sessionOf(SessionFollow.target(notice.sid, BoardStore.sessions.value, BoardStore.moved.value));
-  if (!session) {
-    setNote(SESSION_GONE);
-    return;
-  }
-  RowStore.itemsFolded.value = false;
-  needsYou(session)
-    .concat(MirroredItems.open(session, isEnded(session)))
-    .forEach(function (item) {
-      drop(RowStore.folded, SessionFollow.itemKey(session.id, item.id));
-    });
-  /* A session that cannot be controlled has no Control view to go to. */
-  openSession(session.id, controlState(session) === "live" ? notice.view : null);
-}
-
-function stepSession(delta) {
-  var list = tabbedSessions();
-  if (list.length < 2) return;
-  var at = list
-    .map(function (s) {
-      return s.id;
-    })
-    .indexOf(SelectionStore.sid.value);
-  openSession(list[(at + delta + list.length) % list.length].id);
 }
 
 /* `settle` is handed to refresh(). */
@@ -971,22 +936,6 @@ function toggleEnded() {
 /* Those of the selected session. */
 function openActionsAndDecisions() {
   return NotificationRules.openActionsAndDecisions(SelectionStore.items.value);
-}
-
-/* Title and favicon follow the needs-you count. They are written only when the count
-   changes, and the icon link is replaced rather than edited because some browsers only
-   notice a newly inserted one. */
-function showNeedsYouCount(count) {
-  if (count === DrawingStore.shownCount.value) return;
-  DrawingStore.shownCount.value = count;
-  document.title = count > 0 ? "(" + count + ") " + PLAIN_TITLE : PLAIN_TITLE;
-  var current = document.querySelector('link[rel="icon"]');
-  var next = h("link", {
-    rel: "icon",
-    type: "image/svg+xml",
-    href: count > 0 ? "favicon-badge.svg" : "favicon.svg",
-  });
-  current.replaceWith(next);
 }
 
 /* What the header is to show of `session`. `drawn` is all that its elements are built from, and
@@ -4656,36 +4605,16 @@ if (window.visualViewport) {
 followVisibleViewport();
 updateKeyboard();
 
-document.addEventListener("keydown", function (e) {
-  /* The session menu has taken its Escape already. */
-  if (e.key === "Escape" && e.defaultPrevented) return;
-  if (e.key === "Escape" && LayoutStore.pageOpen.value) {
-    e.preventDefault();
-    closeSessionsPage();
-    return;
-  }
-  /* The page's keys act on what the sessions page covers. */
-  if (LayoutStore.pageOpen.value) return;
-  if ($("control").contains(e.target) || $("control-bar").contains(e.target)) return;
-  if (e.key === "Escape" && AddressStore.phoneOpen.value) {
-    e.preventDefault();
-    closePhonePanel();
-    return;
-  }
-  if (e.key === "Escape" && StartFormStore.start.value.form === "shown") {
-    e.preventDefault();
-    closeStartForm();
-    return;
-  }
-  if (isInStartForm(e.target)) return;
-  if (e.ctrlKey || e.metaKey || e.altKey || BoardStore.phase.value !== "ready") return;
+followKeys();
+
+/* Offers a key of the page to the Decisions view, whose rows and search field are drawn here, and
+   says whether it took it. A field and a command block that scrolls keep a key as well. */
+function takeDecisionsKey(e) {
   var t = e.target;
-  var tag = t.tagName;
-  var search = searchInput;
   var rowEl = t.closest ? t.closest("[data-item]") : null;
 
-  if (tag === "INPUT" && t.type !== "checkbox") {
-    if (t === search) {
+  if (t.tagName === "INPUT" && t.type !== "checkbox") {
+    if (t === searchInput) {
       if (e.key === "Escape") {
         e.preventDefault();
         if (SelectionStore.query.value) setQuery("");
@@ -4698,61 +4627,53 @@ document.addEventListener("keydown", function (e) {
     } else if (e.key === "Escape" && rowEl) {
       rowEl.focus();
     }
-    return;
+    return true;
   }
 
   /* In a command block the arrow keys scroll it. */
-  if (t.matches(".cmd pre") && e.key.indexOf("Arrow") === 0) return;
+  if (t.matches(".cmd pre") && e.key.indexOf("Arrow") === 0) return true;
 
   switch (e.key) {
     case "/":
       e.preventDefault();
       openItems();
-      search.focus();
-      search.select();
-      break;
+      searchInput.focus();
+      searchInput.select();
+      return true;
     case "j":
     case "ArrowDown":
       e.preventDefault();
       moveCursor(1, rowEl);
-      break;
+      return true;
     case "k":
     case "ArrowUp":
       e.preventDefault();
       moveCursor(-1, rowEl);
-      break;
-    case "h":
-    case "ArrowLeft":
-      e.preventDefault();
-      stepSession(-1);
-      break;
-    case "l":
-    case "ArrowRight":
-      e.preventDefault();
-      stepSession(1);
-      break;
+      return true;
     case " ":
-      if (t === rowEl && activate(rowEl)) e.preventDefault();
-      break;
+      if (t !== rowEl || !activate(rowEl)) return false;
+      e.preventDefault();
+      return true;
     case "i":
-      if (focusBesideTerminal()) e.preventDefault();
-      break;
+      if (!focusBesideTerminal()) return false;
+      e.preventDefault();
+      return true;
     case "Enter":
-      if (t === rowEl) {
-        var anchor = rowEl.querySelector("a[href]");
-        if (anchor) anchor.click();
-      }
-      break;
+      var anchor = t === rowEl ? rowEl.querySelector("a[href]") : null;
+      if (anchor) anchor.click();
+      return !!anchor;
     case "Escape":
       if (rowEl && t !== rowEl) rowEl.focus();
       else if (SelectionStore.query.value) setQuery("");
-      break;
+      else return false;
+      return true;
   }
-});
+  return false;
+}
 
-/* ---------- browser notifications ---------- */
+/* ---------- notifications and other tabs ---------- */
 
-followNotifications();
+followNotifications(openTappedNotice);
 
 window.addEventListener("storage", function (e) {
   followStoredWidth(e.key);
@@ -4761,60 +4682,6 @@ window.addEventListener("storage", function (e) {
     requestRender();
   }
 });
-
-/* `startedAt` is when the fetch of the board on screen began. */
-function notifyOfBoard(startedAt) {
-  var current = NotificationRules.notices(
-    BoardStore.sessions.value.map(function (session) {
-      return NotificationRules.input(session, BoardStore.itemsBy.value[session.id]);
-    }),
-  );
-  var step = NotificationRules.poll({
-    previous: NotificationStore.lastNotices.value,
-    current: current,
-    record: Remembered.readNotified(),
-    kinds: NotificationRules.kindsOn(NotificationStore.switchesOn()),
-    hidden: document.hidden,
-    startedAt: startedAt,
-    now: Date.now(),
-  });
-  NotificationStore.lastNotices.value = current;
-  Remembered.writeNotified(step.record);
-  if (step.settle.length) {
-    setTimeout(function () {
-      settleNotices(step.settle);
-    }, SETTLE_MS);
-  }
-}
-
-function settleNotices(waiting) {
-  var step = NotificationRules.settle({
-    waiting: waiting,
-    current: NotificationStore.lastNotices.value,
-    record: Remembered.readNotified(),
-    kinds: NotificationRules.kindsOn(NotificationStore.switchesOn()),
-    hidden: document.hidden,
-    now: Date.now(),
-  });
-  Remembered.writeNotified(step.record);
-  step.raise.map(NotificationRules.shown).forEach(raiseNotification);
-}
-
-/* Some browsers only allow notifications from a service worker and throw here. */
-function raiseNotification(notice) {
-  try {
-    var notification = new Notification(notice.title, {
-      body: notice.body,
-      tag: notice.tag,
-      silent: true,
-    });
-    notification.onclick = function () {
-      window.focus();
-      openNotified(notice);
-      notification.close();
-    };
-  } catch (e) {}
-}
 
 /* ---------- boot ---------- */
 
@@ -4827,16 +4694,7 @@ window.addEventListener("blur", followPress);
 
 followAddress();
 
-setInterval(function () {
-  if (!document.hidden)
-    keepPlace(function () {
-      $("app").querySelectorAll("[data-ts]").forEach(writeTimeLabel);
-      drawTimeLabels();
-    });
-  if (BoardStore.phase.value === "ready" && sessionStatesChanged())
-    requestRender();
-  readAddresses();
-}, 30000);
+followTime();
 
 /* ---------- a session just started ---------- */
 

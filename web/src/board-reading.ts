@@ -1,9 +1,12 @@
 /* Reading the board from the server, again and again, and taking what it says into the stores. */
 
+import { showNeedsYouCount } from "./needs-you.ts";
+import { notifyOfBoard, openNotified } from "./notices.ts";
 import { pageScript } from "./page-script.ts";
 import { setNote } from "./page.tsx";
 import type { BoardReply, UnreadableBoard } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
+import type { View } from "./rules/page-layout.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import {
   addressKnown,
@@ -16,7 +19,7 @@ import {
   showAddressed,
   startingSession,
 } from "./selected-session.ts";
-import { request, startingName } from "./server.ts";
+import { POLL_MS, request, startingName } from "./server.ts";
 import { needsYouCount, sessionOf, startingListed } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import type { UnreadableSession } from "./stores/board.ts";
@@ -27,8 +30,6 @@ import * as Remembered from "./stores/remembered.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 import * as TerminalStore from "./stores/terminal.ts";
-
-export const POLL_MS = 2000;
 
 /* ---------- asking ---------- */
 
@@ -42,7 +43,7 @@ export function poll(): void {
   BoardStore.polling.value = true;
   refresh()
     .catch(() => {
-      pageScript().showWaitingCount(0);
+      showNeedsYouCount(0);
       if (BoardStore.offline.value) return;
       BoardStore.offline.value = true;
       setNote(
@@ -77,8 +78,8 @@ export function refresh(settle?: () => void): Promise<void> {
       if (!overtaken) BoardStore.shownRead.value = read;
       showBoard(overtaken ? BoardStore.shownBoard.value : answer, settle);
       followStarting(null);
-      pageScript().showWaitingCount(needsYouCount());
-      pageScript().notifyOfBoard(startedAt);
+      showNeedsYouCount(needsYouCount());
+      notifyOfBoard(startedAt);
     });
 }
 
@@ -112,6 +113,14 @@ export function followAddress(): void {
       .catch(() => {})
       .then(showAddressed);
   });
+}
+
+/* Opens what a tapped push notification names. A page that was suspended may not know the session
+   yet, so the board is read first. */
+export function openTappedNotice(notice: { sid: string; view: View | null }): void {
+  refresh()
+    .catch(() => {})
+    .then(() => openNotified(notice));
 }
 
 /* ---------- taking a board in ---------- */

@@ -349,6 +349,11 @@ keeps such a board running and needs no Playwright.
   screen, follows it to another id and holds what becomes of a starting one; `web/src/address.ts`
   reads and writes the page's hash. None of them touches the page's DOM: what `board.js` has to do
   for them, they ask of it through `page-script.ts`.
+- `web/src/needs-you.ts` writes the count that needs the user into the title and the icon.
+  `web/src/notices.ts` raises the notifications of a hidden page and opens what one was about.
+  `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
+  open menus, panels and forms in turn, then to the Decisions view (`takeDecisionsKey()` of
+  `board.js`). `web/src/passing-time.ts` has the page's 30-second timer.
 - `web/index.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
   you meant to change.
 - In `web/src/styles/`, `layout.css` holds the arrangement's rules (`page-layout.ts` the decisions
