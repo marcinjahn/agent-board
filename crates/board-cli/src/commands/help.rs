@@ -25,6 +25,10 @@ Push notifications:
   push list | status | test [<id>] | remove <id>
       the devices subscribed to them; see 'agent-board push --help'
 
+Usage of the Claude subscriptions:
+  usage
+      the last reading the board holds; see 'agent-board usage --help'
+
 The board:
   item <id> [json]        show                      done <id> [note]
   finished [<one line>]
@@ -399,6 +403,14 @@ Example:
   agent-board deployment state deploy-shop-12 succeeded"
     )
 }
+
+pub const USAGE_REPORT_ABOUT: &str =
+    "The usage of your Claude subscriptions, as the board last read it.";
+
+pub const USAGE_REPORT_AFTER_HELP: &str = "Prints the last reading the board holds. It runs nothing, and it never starts
+the board server.
+Reading the usage must be switched on: set AGENT_BOARD_USAGE=1 for the board
+server.";
 
 pub const PUSH_ABOUT: &str = "The devices subscribed to the board's push notifications.";
 

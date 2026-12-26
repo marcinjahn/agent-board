@@ -43,6 +43,8 @@ impl fmt::Display for Id {
 pub(crate) enum Route {
     /// Reads the record of the listen addresses, which the board lock does not guard.
     Addresses,
+    /// Reads the last reading of the usage, which the board lock does not guard.
+    Usage,
     /// A session's registration report, which asks the session hosts before it takes the board
     /// lock.
     Register(Id),
@@ -125,6 +127,7 @@ impl Route {
         let segments: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
         let locked = match (method.as_str(), segments.as_slice()) {
             ("GET", ["addresses"]) => return Some(Self::Addresses),
+            ("GET", ["usage"]) => return Some(Self::Usage),
             ("POST", ["sessions", sid, "registration"]) => {
                 return Some(Self::Register(Id::parse(sid)?));
             }
@@ -213,6 +216,7 @@ impl Route {
         let remote = caller.address();
         match self {
             Self::Addresses => Ok(handlers::addresses::get(&app)),
+            Self::Usage => Ok(handlers::usage::get(&app)),
             Self::Register(sid) => handlers::registration::register(app, sid, &input).await,
             Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
             Self::EndStarting(name) => handlers::ending::end_starting(app, name, remote).await,
@@ -362,6 +366,7 @@ mod tests {
             parse(&Method::GET, "/api/addresses"),
             Some(Route::Addresses)
         );
+        assert_eq!(parse(&Method::GET, "/api/usage"), Some(Route::Usage));
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s/registration"),
             Some(Route::Register(id("s")))
@@ -560,6 +565,7 @@ mod tests {
         assert_eq!(parse(&Method::GET, "/api/cleanup"), None);
         assert_eq!(parse(&Method::PATCH, "/api/cleanup"), None);
         assert_eq!(parse(&Method::POST, "/api/addresses"), None);
+        assert_eq!(parse(&Method::POST, "/api/usage"), None);
         assert_eq!(parse(&Method::GET, "/api/shutdown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/registration"), None);
         for method in [Method::GET, Method::PATCH, Method::PUT, Method::DELETE] {

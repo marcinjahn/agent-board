@@ -20,6 +20,10 @@ Push notifications:
   push list | status | test [<id>] | remove <id>
       the devices subscribed to them; see 'agent-board push --help'
 
+Usage of the Claude subscriptions:
+  usage
+      the last reading the board holds; see 'agent-board usage --help'
+
 The board:
   item <id> [json]        show                      done <id> [note]
   finished [<one line>]

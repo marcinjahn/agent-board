@@ -17,6 +17,7 @@ pub(crate) mod registration;
 pub(crate) mod sessions;
 pub(crate) mod shutdown;
 pub(crate) mod start;
+pub(crate) mod usage;
 
 use board_core::board::Board;
 use board_core::store::BOARD_VERSION;

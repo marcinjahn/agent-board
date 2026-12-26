@@ -1,0 +1,12 @@
+---
+source: crates/board-cli/tests/it/help.rs
+expression: "help_of(&[\"usage\", \"--help\"], false)"
+---
+The usage of your Claude subscriptions, as the board last read it.
+
+Usage: agent-board usage
+
+Prints the last reading the board holds. It runs nothing, and it never starts
+the board server.
+Reading the usage must be switched on: set AGENT_BOARD_USAGE=1 for the board
+server.

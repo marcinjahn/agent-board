@@ -16,10 +16,12 @@ pub mod initiative;
 pub mod item;
 pub mod lifeline;
 pub mod push;
+mod running_server;
 pub mod serve;
 pub mod session_host;
 pub mod show;
 pub mod start_note;
+pub mod usage;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -34,7 +36,7 @@ use current_session::{SessionOption, ignored_argument};
 use help::USAGE;
 
 /// The commands that have a `--help` and usage errors of their own.
-const COMMANDS_WITH_HELP: [&str; 13] = [
+const COMMANDS_WITH_HELP: [&str; 14] = [
     "launch",
     "list",
     "attach",
@@ -48,6 +50,7 @@ const COMMANDS_WITH_HELP: [&str; 13] = [
     "initiative",
     "deployment",
     "push",
+    "usage",
 ];
 
 const OLDER_SERVER: &str = "the board server is older than this command and has to be restarted";
@@ -245,6 +248,14 @@ pub enum Command {
         #[command(subcommand)]
         verb: push::Verb,
     },
+    #[command(
+        about = help::USAGE_REPORT_ABOUT,
+        help_template = help::BOARD_TEMPLATE,
+        after_help = help::USAGE_REPORT_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Usage,
     /// Make a pseudo-terminal the terminal of a program and run it, for the session host
     #[command(hide = true)]
     PtyTrampoline {
@@ -683,6 +694,10 @@ show, done, finished, initiative and deployment below.
 Push notifications:
   push list | status | test [<id>] | remove <id>
       the devices subscribed to them; see 'agent-board push --help'
+
+Usage of the Claude subscriptions:
+  usage
+      the last reading the board holds; see 'agent-board usage --help'
 
 The board:
   item <id> [json]        show                      done <id> [note]

@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use board_server::UsageRunSettings;
@@ -182,6 +182,24 @@ fn now() -> Timestamp {
     NOW.parse().expect("a timestamp")
 }
 
+/// A clock that stands still until a test moves it.
+#[derive(Clone)]
+struct Clock(Arc<Mutex<Timestamp>>);
+
+impl Clock {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(now())))
+    }
+
+    fn time(&self) -> Timestamp {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn move_to(&self, time: &str) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = time.parse().expect("a timestamp");
+    }
+}
+
 fn accounts(alias: &str) -> Value {
     json!({
         "schemaVersion": 1,
@@ -354,7 +372,71 @@ async fn nothing_runs_while_the_usage_is_off() {
     tokio::time::sleep(ENDLESS).await;
 
     assert_eq!(usage(&board.app), UsageSnapshot::default());
+    assert_eq!(
+        board.get("/api/usage").await.json(),
+        json!({"enabled": false})
+    );
     assert_eq!(manager.clients(), Vec::<i32>::new());
+}
+
+#[tokio::test]
+async fn a_request_neither_waits_for_a_run_nor_starts_one() {
+    let manager = UserManager::new();
+    manager.holds(&accounts("example-one"));
+    let reader = Reader::start(&manager, ENDLESS);
+    until(|| !manager.runs().is_empty(), "the run").await;
+
+    assert_eq!(
+        reader.board.get("/api/usage").await.json(),
+        json!({"enabled": true, "state": "no_reading_yet", "intervalMinutes": 60})
+    );
+    manager.release();
+    reader.until_label("example-one").await;
+    for _ in 0..50 {
+        assert_eq!(reader.board.get("/api/usage").await.json()["state"], "ok");
+    }
+    reader.board.get("/api/board").await;
+    // A run that a request had started would have shown by now.
+    tokio::time::sleep(6 * SHORT).await;
+
+    assert_eq!(manager.clients().len(), 1);
+}
+
+#[tokio::test]
+async fn a_request_tells_ages_by_the_clock_of_the_readings() {
+    let manager = UserManager::new();
+    let clock = Clock::new();
+    let reading_clock = clock.clone();
+    let settings = UsageRunSettings {
+        clock: Arc::new(move || reading_clock.time()),
+        ..manager.settings()
+    };
+    let reader = Reader::start_with(manager.tool(), Duration::from_mins(5), settings);
+    reader.until_label("example-one").await;
+
+    clock.move_to("2030-01-01T04:10:00Z");
+    assert_eq!(
+        reader.board.get("/api/usage").await.json(),
+        json!({
+            "enabled": true,
+            "state": "ok",
+            "intervalMinutes": 5,
+            "readSecondsAgo": 600,
+            "accounts": [{
+                "label": "example-one",
+                "status": "ok",
+                "ageSeconds": 601,
+                "fiveHour": {"percent": 11.0, "resetsAt": "2030-01-01T05:00:00Z"},
+            }],
+            "accountsLeftOut": 0,
+        })
+    );
+
+    clock.move_to("2030-01-01T05:00:00Z");
+    let answer = reader.board.get("/api/usage").await.json();
+    assert_eq!(answer["state"], "stale");
+    assert_eq!(answer["reason"], "run_under_way");
+    assert_eq!(answer["accounts"][0]["fiveHour"], json!({"ended": true}));
 }
 
 #[tokio::test]
@@ -577,8 +659,32 @@ fn everything_in(directory: &Path) -> String {
     found
 }
 
+/// Asserts that no response holds what a run said beside the reading, and that the board's holds
+/// nothing of the reading either.
+async fn assert_responses_hold_nothing_private(board: &Harness) {
+    let reply = board.get("/api/usage").await;
+    let usage = reply.text();
+    for private in [
+        "marker-in-field",
+        "marker-in-value",
+        "marker-in-email",
+        "marker-in-organisation",
+        "marker-in-stdout",
+        "marker-in-stderr",
+        "marker-in-error",
+        PATH_MARKER,
+    ] {
+        assert!(!usage.contains(private), "{private} in {usage}");
+    }
+    let reply = board.get("/api/board").await;
+    let whole = reply.text();
+    for private in ["marker-in", "98.7654", "example-one", "2031-02-03"] {
+        assert!(!whole.contains(private), "{private} in {whole}");
+    }
+}
+
 #[tokio::test]
-async fn nothing_a_run_says_reaches_the_log_or_a_file() {
+async fn nothing_a_run_says_reaches_the_log_a_file_or_a_response() {
     capture_logs();
     let manager = UserManager::new();
     let answer = json!({
@@ -597,13 +703,16 @@ async fn nothing_a_run_says_reaches_the_log_or_a_file() {
     manager.runs_script(&with_stderr(&format!("printf '%s' '{answer}'")));
     let reader = Reader::start(&manager, SHORT);
     reader.until_label("marker-in-alias").await;
+    assert_responses_hold_nothing_private(&reader.board).await;
 
     manager.runs_script(&with_stderr("printf marker-in-stdout; exit 1"));
     reader.until_failure("unreadable_answer").await;
+    assert_responses_hold_nothing_private(&reader.board).await;
     manager.runs_script(&with_stderr(
         r#"printf '%s' '{"error": {"message": "marker-in-error"}}'; exit 1"#,
     ));
     reader.until_failure("tool_error").await;
+    assert_responses_hold_nothing_private(&reader.board).await;
     manager.answers(&accounts("example-one"));
     reader.until_label("example-one").await;
 

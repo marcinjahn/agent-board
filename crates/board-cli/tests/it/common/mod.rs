@@ -11,9 +11,9 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 mod cli;
+mod failing_programs;
 mod fake_server;
 mod fixtures;
-mod github;
 mod http;
 mod listening;
 mod service;
@@ -37,9 +37,9 @@ use serde_json::json;
 use tempfile::TempDir;
 use ureq::Agent;
 
+pub use failing_programs::write_failing_programs;
 pub use fake_server::FakeServer;
 pub use fixtures::{pull_url, wait_until};
-pub use github::write_failing_gh;
 pub use http::agent;
 pub use listening::Listening;
 pub use service::TEST_SERVICE;
@@ -108,8 +108,8 @@ pub struct Board {
     /// Under the system's temporary directory, which keeps socket paths short.
     runtime: TempDir,
     stand_in: StandIn,
-    /// Holds the `gh` stand-in alone: `tools` is not on every board's `PATH`.
-    github: TempDir,
+    /// Holds the failing programs alone: `tools` is not on every board's `PATH`.
+    failing: TempDir,
     pub port: u16,
     /// Set on top of the defaults of every run of the binary, the server included.
     extra_env: Vec<(String, String)>,
@@ -172,15 +172,15 @@ impl Board {
         copy_from_workspace("bin/agent-board", &root.join("bin"));
         let state = temp_dir();
         let stand_in = StandIn::new(temp_dir(), root, state.path());
-        let github = temp_dir();
-        write_failing_gh(github.path());
+        let failing = temp_dir();
+        write_failing_programs(failing.path());
         Self {
             checkout,
             state,
             home: temp_dir(),
             runtime: TempDir::new().expect("a runtime directory"),
             stand_in,
-            github,
+            failing,
             port: free_port(),
             extra_env: Vec::new(),
             runner,
@@ -325,13 +325,14 @@ impl Board {
         command
     }
 
-    /// The test's `PATH`, behind the `gh` stand-in's directory and, on a board whose server is the
-    /// service, the `systemctl` stand-in's.
+    /// The test's `PATH`, behind the directory of the failing programs and, ahead of that one on a
+    /// board whose server is the service, the `systemctl` stand-in's.
     fn path(&self) -> OsString {
         let inherited = std::env::var_os("PATH").unwrap_or_default();
         let tools = (self.runner == Runner::Service).then(|| self.tools().to_owned());
-        let directories = iter::once(self.github.path().to_owned())
-            .chain(tools)
+        let directories = tools
+            .into_iter()
+            .chain(iter::once(self.failing.path().to_owned()))
             .chain(std::env::split_paths(&inherited));
         std::env::join_paths(directories).expect("a PATH")
     }

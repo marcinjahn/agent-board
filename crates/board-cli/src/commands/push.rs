@@ -5,26 +5,22 @@
 //! service's host. Only `list` shows the address a device has the board at. No verb starts the
 //! board server.
 
-use std::env;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use board_server::MAX_PUSH_SUBSCRIPTIONS;
 use clap::Subcommand;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::client::{Client, RequestError};
+use crate::client::Client;
+use crate::commands::running_server::{self, TIMEOUT, failure, printable, read, shareable};
 use crate::commands::{Failure, help};
 use crate::context::Context;
 
-const TIMEOUT: Duration = Duration::from_secs(10);
 /// The server answers a test once every send has ended, and each may take 10 seconds.
 const TEST_TIMEOUT: Duration = Duration::from_secs(60);
 
-const OLDER_SERVER: &str = "the board server is older than this command: update the board";
-const NOT_RUNNING: &str = "the board server is not running, and this command does not start it";
 const NO_DEVICE: &str = "no device is subscribed";
 
 /// What `agent-board push` is asked to do.
@@ -117,10 +113,7 @@ pub fn run(verb: Verb) -> Result<ExitCode, Failure> {
 }
 
 fn host(client: &Client) -> Result<Host, Failure> {
-    let reply = client
-        .get_without_starting("push/host", TIMEOUT)
-        .map_err(|error| failure(client, &error))?;
-    read(&reply)
+    running_server::get(client, "push/host")
 }
 
 fn list(host: &Host) -> Result<(), Failure> {
@@ -210,21 +203,6 @@ fn test(client: &Client, id: Option<&str>) -> Result<ExitCode, Failure> {
     })
 }
 
-fn failure(client: &Client, error: &RequestError) -> Failure {
-    if error.is_unknown_route() {
-        Failure::new(OLDER_SERVER)
-    } else if matches!(error, RequestError::NoAnswer(_)) && !client.server_running() {
-        Failure::new(NOT_RUNNING)
-    } else {
-        Failure::new(shareable(&error.to_string()))
-    }
-}
-
-fn read<T: DeserializeOwned>(reply: &str) -> Result<T, Failure> {
-    serde_json::from_str(reply)
-        .map_err(|_| Failure::new("the board server gave an answer this command cannot read"))
-}
-
 /// Everything `list` and `status` both show of a subscription.
 fn device_line(device: &Device) -> String {
     let switch = |on| if on { "on" } else { "off" };
@@ -241,20 +219,4 @@ fn device_line(device: &Device) -> String {
         format!("last send: {}", printable(&last_send)),
     ]
     .join("  ")
-}
-
-/// A control character, which could be taken for the end of the line or steer the terminal,
-/// becomes a space.
-fn printable(text: &str) -> String {
-    text.replace(char::is_control, " ")
-}
-
-/// A sentence of the server as it can be shared: a file it names under the home directory would
-/// otherwise tell the user's name.
-fn shareable(text: &str) -> String {
-    let text = match env::var("HOME") {
-        Ok(home) if home.len() > 1 => text.replace(&home, "~"),
-        _ => text.to_owned(),
-    };
-    printable(&text)
 }

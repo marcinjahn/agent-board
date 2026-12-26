@@ -1,6 +1,6 @@
 //! Reads the usage at start and once per interval, and keeps the last reading in memory.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -26,13 +26,24 @@ pub struct UsageSnapshot {
     pub failure: Option<RunFailure>,
 }
 
+type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
+
 /// What the server knows of the usage. It is in memory only.
 #[derive(Default)]
-pub(crate) struct KeptUsage(Mutex<UsageSnapshot>);
+pub(crate) struct KeptUsage {
+    snapshot: Mutex<UsageSnapshot>,
+    /// The clock the readings are timed by, once the server began to read.
+    clock: OnceLock<Clock>,
+}
 
 impl KeptUsage {
     pub(crate) fn snapshot(&self) -> UsageSnapshot {
         self.lock().clone()
+    }
+
+    /// The time by the clock of the readings, so that their ages are told by one clock.
+    pub(crate) fn now(&self) -> Timestamp {
+        self.clock.get().map_or_else(Timestamp::now, |clock| clock())
     }
 
     fn begin(&self, now: Timestamp) {
@@ -60,7 +71,7 @@ impl KeptUsage {
 
     fn lock(&self) -> MutexGuard<'_, UsageSnapshot> {
         // No update can panic halfway, so what a panicked holder left is whole.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.snapshot.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -71,6 +82,7 @@ pub(crate) async fn run(
     shutdown: CancellationToken,
 ) {
     let usage = &app.config.usage;
+    app.usage.clock.get_or_init(|| Arc::clone(&settings.clock));
     let collecting = collect(&app.usage, &*settings.clock, usage.refresh, || {
         run::run(&settings, &usage.command, app.config.search_path.as_deref())
     });

@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-const COMMANDS_WITH_HELP: [&str; 13] = [
+const COMMANDS_WITH_HELP: [&str; 14] = [
     "launch",
     "list",
     "attach",
@@ -21,6 +21,7 @@ const COMMANDS_WITH_HELP: [&str; 13] = [
     "initiative",
     "deployment",
     "push",
+    "usage",
 ];
 const VERBS: [&str; 6] = ["hub", "add", "state", "run", "note", "list"];
 const PUSH_VERBS: [&str; 4] = ["list", "remove", "test", "status"];
@@ -154,6 +155,11 @@ fn the_help_of_each_push_verb_is_what_was_decided() {
 }
 
 #[test]
+fn the_help_of_usage_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["usage", "--help"], false));
+}
+
+#[test]
 fn the_top_level_help_is_what_was_decided() {
     insta::assert_snapshot!(help_of(&["--help"], false));
 }
@@ -176,6 +182,7 @@ fn the_short_flag_is_the_same_help() {
         &["deployment", "add"],
         &["push"],
         &["push", "remove"],
+        &["usage"],
         &[],
     ] {
         let mut long = args.to_vec();
@@ -205,6 +212,7 @@ fn help_needs_no_terminal_no_server_and_works_inside_a_cage() {
         &["deployment", "state", "--help"],
         &["push", "--help"],
         &["push", "status", "--help"],
+        &["usage", "--help"],
     ] {
         let outside = help_of(args, false);
         assert!(!outside.is_empty(), "{args:?}");
