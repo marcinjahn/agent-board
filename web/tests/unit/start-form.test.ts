@@ -1,0 +1,152 @@
+import assert from "node:assert";
+import { afterEach, beforeEach, test, vi } from "vitest";
+
+beforeEach(() => vi.resetModules());
+afterEach(() => vi.unstubAllGlobals());
+
+/* The module with a server that answers a request when the test says so, by its order. */
+async function loaded() {
+  const requests: {
+    path: string;
+    body: unknown;
+    answer: (body: unknown, status?: number) => Promise<void>;
+  }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    (path: string, options?: RequestInit) =>
+      new Promise((resolve) => {
+        requests.push({
+          path,
+          body: options?.body ? JSON.parse(String(options.body)) : null,
+          answer: async (body, status = 200) => {
+            resolve(new Response(JSON.stringify(body), { status }));
+            await settled();
+          },
+        });
+      }),
+  );
+  const started: unknown[] = [];
+  const { registerPageScript } = await import("../../src/page-script.ts");
+  registerPageScript({
+    openStartingSession: (session: unknown) => started.push(session),
+  } as unknown as Parameters<typeof registerPageScript>[0]);
+  return {
+    form: await import("../../src/start-form.ts"),
+    store: await import("../../src/stores/start-form.ts"),
+    requests,
+    started,
+  };
+}
+
+const settled = () => new Promise((resolve) => setTimeout(resolve));
+
+const REQUEST = { directory: "/work/made-up", location: "host" };
+
+test("a form that opens asks what may be started", async () => {
+  const { form, store, requests } = await loaded();
+  form.openForm();
+  assert.strictEqual(store.offer.value, null);
+  await requests[0]?.answer({
+    available: true,
+    reason: null,
+    startNotice: null,
+    home: "/home/someone",
+    recentDirectories: ["/work/made-up", 7],
+    cageModes: ["auto", "plan"],
+    defaultCageMode: "plan",
+  });
+  assert.strictEqual(requests[0]?.path, "api/start");
+  assert.deepStrictEqual(store.offer.value, {
+    available: true,
+    reason: "",
+    notice: "",
+    home: "/home/someone",
+    recentDirectories: ["/work/made-up"],
+    cageModes: ["auto", "plan"],
+    cageMode: "plan",
+  });
+});
+
+test("the first cage mode is chosen where the usual one is not offered", async () => {
+  const { form, store, requests } = await loaded();
+  form.openForm();
+  await requests[0]?.answer({ cageModes: ["auto", "plan"], defaultCageMode: "bypass" });
+  assert.partialDeepStrictEqual(store.offer.value, { cageMode: "auto" });
+});
+
+test("an answer for a form closed and opened again changes nothing", async () => {
+  const { form, store, requests } = await loaded();
+  form.openForm();
+  form.closeForm();
+  form.openForm();
+  await requests[0]?.answer({ error: "too late" }, 500);
+  assert.strictEqual(store.offer.value, null);
+  await requests[1]?.answer({ available: true, home: "/second" });
+  assert.partialDeepStrictEqual(store.offer.value, { home: "/second" });
+});
+
+test("a listing for a form closed and opened again changes nothing", async () => {
+  const { form, store, requests } = await loaded();
+  form.openForm();
+  form.browseDirectories("/first");
+  form.closeForm();
+  form.openForm();
+  form.browseDirectories("/second dir");
+  await requests[1]?.answer({ path: "/first", parent: "/", directories: [] });
+  assert.deepStrictEqual(
+    [store.browser.value.loading, store.browser.value.listing],
+    [true, null],
+  );
+  assert.strictEqual(requests[3]?.path, "api/directories?path=%2Fsecond%20dir");
+  await requests[3]?.answer({ path: "/second dir", parent: null, directories: ["a"] });
+  assert.strictEqual(store.browser.value.listing?.path, "/second dir");
+});
+
+test("a directory that cannot be read leaves the last one listed", async () => {
+  const { form, store, requests } = await loaded();
+  form.browseDirectories("");
+  await requests[0]?.answer({ path: "/work", parent: "/", directories: ["locked"] });
+  form.listDirectory("/work/locked");
+  await requests[1]?.answer({ error: "Permission denied" }, 400);
+  assert.strictEqual(requests[0]?.path, "api/directories");
+  assert.strictEqual(store.browser.value.listing?.path, "/work");
+  assert.strictEqual(store.browser.value.problem, "Permission denied");
+});
+
+test("a start goes on to the starting session and leaves the form locked", async () => {
+  const { form, store, requests, started } = await loaded();
+  form.openForm();
+  const failed = form.submitStart(REQUEST);
+  await requests[1]?.answer({ name: "made-up", warning: "Slow" });
+  assert.strictEqual(await failed, false);
+  assert.deepStrictEqual(requests[1]?.body, REQUEST);
+  assert.deepStrictEqual(started, [
+    { name: "made-up", asked: "/work/made-up", warning: "Slow", generation: 1 },
+  ]);
+  assert.strictEqual(store.course.value, "running");
+});
+
+test.each([
+  [{ error: "No such directory", output: "said" }, 400, "No such directory", "said"],
+  [{}, 502, "The board server could not start the session (HTTP 502)", ""],
+])("a refused start says why: %o", async (body, status, failure, output) => {
+  const { form, store, requests, started } = await loaded();
+  form.openForm();
+  const failed = form.submitStart(REQUEST);
+  await requests[1]?.answer(body, status);
+  assert.strictEqual(await failed, true);
+  assert.deepStrictEqual(store.course.value, { failure, output });
+  assert.deepStrictEqual(started, []);
+});
+
+test("a start of a form closed and opened again changes nothing", async () => {
+  const { form, store, requests, started } = await loaded();
+  form.openForm();
+  const failed = form.submitStart(REQUEST);
+  form.closeForm();
+  form.openForm();
+  await requests[1]?.answer({ name: "made-up" });
+  assert.strictEqual(await failed, false);
+  assert.deepStrictEqual(started, []);
+  assert.strictEqual(store.course.value, null);
+});

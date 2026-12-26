@@ -1,6 +1,7 @@
 /* Works out from the page's own measures how the window is arranged and how wide its columns
    are. */
 
+import { placeStartForm } from "./components/start-form.tsx";
 import { cssValue } from "./css-values.ts";
 import { barStands, writeColumnWidths, writeCompactView } from "./frame.ts";
 import { pageScript } from "./page-script.ts";
@@ -51,7 +52,7 @@ export function updateLayout(): void {
     pageScript().redraw();
   } else {
     resizeColumns();
-    pageScript().placeStartForm();
+    placeStartForm();
   }
 }
 
@@ -66,6 +67,12 @@ function goOnInFocusedView(): void {
       : SelectionStore.view.value;
   if (!SelectionStore.sid.value || view === SelectionStore.view.value) return;
   pageScript().goOnIn(view);
+}
+
+/* The focus stays in what now covers the Control view. */
+export function leaveControlView(): void {
+  const focused = document.activeElement;
+  if (focused instanceof HTMLElement && focused.closest("#control")) focused.blur();
 }
 
 /* Works out which parts surround the terminal, as PageLayout.controlParts() says, and whether the

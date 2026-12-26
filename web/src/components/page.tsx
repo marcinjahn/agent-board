@@ -1,6 +1,7 @@
 import { createRef } from "preact";
 
 import type { Arrangement, DividerValues, ShownViews } from "../rules/page-layout.ts";
+import type { StartRequest } from "../start-form.ts";
 import type { HandleId } from "../stores/layout.ts";
 import { HandedOver } from "./handed-over.tsx";
 import { Handle } from "./handle.tsx";
@@ -13,6 +14,7 @@ import type { BarSnapshot } from "./phone-bar.tsx";
 import { SessionsList } from "./sessions-list.tsx";
 import type { MoreBelow, SessionsSnapshot } from "./sessions-list.tsx";
 import { StartButton } from "./start-button.tsx";
+import { StartForm } from "./start-form.tsx";
 import { TerminalRail } from "./terminal-rail.tsx";
 import type { RailSnapshot } from "./terminal-rail.tsx";
 
@@ -48,6 +50,9 @@ export type PageProps = {
   onBarTitle: () => void;
   onMenuButton: () => void;
   onOpenTerminal: () => void;
+  onStartButton: () => void;
+  onCloseStartForm: () => void;
+  onStart: (request: StartRequest) => void;
 };
 
 export function Page(props: PageProps) {
@@ -96,10 +101,13 @@ function SessionsColumn({
   moreBelow,
   onListScroll,
   onListResize,
+  onStartButton,
 }: PageProps) {
   const paged = snapshot?.arrangement === "phone";
   const ready = !!snapshot?.ready;
-  const startButton = <StartButton hidden={!ready} expanded={startFormShown} />;
+  const startButton = (
+    <StartButton hidden={!ready} expanded={startFormShown} onPress={onStartButton} />
+  );
   return (
     <div class="sessions" id="sessions">
       <div ref={startBar} class="start-bar" id="start-bar" hidden={paged || !ready}>
@@ -131,17 +139,18 @@ function SessionsFoot({ snapshot }: { snapshot: PageSnapshot | null }) {
   );
 }
 
-function Workspace({ snapshot, note, handleValues, onOpenTerminal }: PageProps) {
+function Workspace({
+  snapshot,
+  note,
+  handleValues,
+  onOpenTerminal,
+  onCloseStartForm,
+  onStart,
+}: PageProps) {
   return (
     <div class="workspace" inert={!!snapshot?.pageOpen}>
       <div ref={scroller} class="main-scroll" id="main-scroll">
-        <HandedOver
-          as="section"
-          class="start-panel"
-          id="start-panel"
-          aria-label="Start session"
-          hidden
-        />
+        <StartForm onClose={onCloseStartForm} onSubmit={onStart} />
         <Note text={note} />
         <HandedOver as="main" id="app">
           <div class="main-column" id="main-views">

@@ -9,13 +9,16 @@ import * as PhoneBar from "./components/phone-bar.tsx";
 import * as SessionsList from "./components/sessions-list.tsx";
 import type { MoreBelow } from "./components/sessions-list.tsx";
 import { focusStartButton, startButtonHasFocus } from "./components/start-button.tsx";
+import { focusStartForm, isInStartForm, placeStartForm } from "./components/start-form.tsx";
 import { readRail } from "./components/terminal-rail.tsx";
 import { isInControlBar, markMenuOpen, placeControlBar } from "./control-bar.ts";
 import { barStands, writeArrangement, writeBarHeight, writeSessionsOpen } from "./frame.ts";
-import { chooseParts, closeControlView, handleValues } from "./layout.ts";
+import { chooseParts, closeControlView, handleValues, leaveControlView } from "./layout.ts";
 import { pageScript } from "./page-script.ts";
 import { hasBesideTerminal } from "./sessions.ts";
 import type { Arrangement, ControlParts, ShownViews } from "./rules/page-layout.ts";
+import * as StartForm from "./start-form.ts";
+import type { StartRequest } from "./start-form.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as StartFormStore from "./stores/start-form.ts";
@@ -24,9 +27,9 @@ export { cutAdjustment, cutStrandedAdjustment } from "./components/handle.tsx";
 export { closePhonePanel } from "./components/open-on-phone.tsx";
 export { mainScroll } from "./components/page.tsx";
 export { mountPageState, readPageState, unmountPageState } from "./components/page-states.tsx";
-export { barBottom, barHasFocus, barHeight, focusBarTitle } from "./components/phone-bar.tsx";
+export { barBottom, barHasFocus, barHeight } from "./components/phone-bar.tsx";
 export { listScroll, revealNewCurrentTab } from "./components/sessions-list.tsx";
-export { focusStartButton } from "./components/start-button.tsx";
+export { isInStartForm, placeStartForm } from "./components/start-form.tsx";
 export { focusRailButton } from "./components/terminal-rail.tsx";
 
 let drawn: PageProps = {
@@ -44,6 +47,9 @@ let drawn: PageProps = {
   onBarTitle: toggleSessionsPage,
   onMenuButton: () => showSessionMenu(!LayoutStore.menuOpen.value),
   onOpenTerminal: openTerminal,
+  onStartButton: pressStartButton,
+  onCloseStartForm: closeStartForm,
+  onStart: startSession,
 };
 
 export function mountPage(): void {
@@ -51,7 +57,7 @@ export function mountPage(): void {
   /* What sits above the terminal moves it, and its place in the page changes its room. */
   const aboveTerminal = new ResizeObserver(() => {
     measureBar();
-    pageScript().placeStartForm();
+    placeStartForm();
     pageScript().rescaleTerminalSoon();
   });
   aboveTerminal.observe(PhoneBar.barElement());
@@ -107,8 +113,8 @@ export function measureBar(): void {
   writeBarHeight(PhoneBar.barHeight());
 }
 
-/* Has the start button say whether the start form is shown. */
-export function drawStartButton(): void {
+/* Shows or hides the start form before it returns, and has the start button say so. */
+function drawStartForm(): void {
   draw({ startFormShown: StartFormStore.start.value.form === "shown" });
 }
 
@@ -184,6 +190,62 @@ function closeMenuByKey(event: KeyboardEvent): void {
 function openTerminal(): void {
   closeControlView(false);
   pageScript().focusTerminalClose();
+}
+
+/* ---------- the start form ---------- */
+
+/* On the sessions page the button leaves that page for the form. */
+function pressStartButton(): void {
+  const shown = StartFormStore.start.value.form === "shown";
+  if (LayoutStore.pageOpen.value) {
+    closeSessionsPage();
+    if (!shown) showStartForm();
+  } else if (shown) closeStartForm();
+  else showStartForm();
+}
+
+/* A form that was put aside comes back as it is; only a closed one is made anew. */
+function showStartForm(): void {
+  if (StartFormStore.start.value.form === "closed") {
+    StartForm.openForm();
+    drawStartForm();
+    placeStartForm();
+  } else {
+    revealStartForm();
+    focusStartForm();
+  }
+}
+
+function revealStartForm(): void {
+  StartForm.setForm("shown");
+  drawStartForm();
+  placeStartForm();
+}
+
+export function closeStartForm(): void {
+  StartForm.closeForm();
+  drawStartForm();
+  if (barStands()) PhoneBar.focusBarTitle();
+  else focusStartButton();
+}
+
+/* Under the bar the form covers what a view or a session is chosen for, so a choice puts it
+   aside. The focus is not left in it, where it would hold the on-screen keyboard open. */
+export function hideStartForm(): void {
+  if (StartFormStore.start.value.form !== "shown" || !barStands()) return;
+  const focused = document.activeElement;
+  if (focused instanceof HTMLElement && isInStartForm(focused)) focused.blur();
+  StartForm.setForm("hidden");
+  drawStartForm();
+}
+
+/* A form that was put aside comes back by itself when its start fails, over whatever the user went
+   on to, which must not go on taking what is typed from under it. */
+async function startSession(request: StartRequest): Promise<void> {
+  const failed = await StartForm.submitStart(request);
+  if (!failed || StartFormStore.start.value.form !== "hidden") return;
+  revealStartForm();
+  if (LayoutStore.parts.value?.form === "over") leaveControlView();
 }
 
 /* ---------- the list of sessions after a draw ---------- */

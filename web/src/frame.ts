@@ -49,6 +49,12 @@ export function writeBarHeight(height: number): void {
   writeProperty("--bar-height", `${height}px`);
 }
 
+/* The upper edge of the start form that is open over the page; null where the style sheet says it. */
+export function writeFormTop(top: number | null): void {
+  if (top === null) wrap().style.removeProperty("--form-top");
+  else writeProperty("--form-top", `${top}px`);
+}
+
 /* Null where a column has no width of its own. */
 export function writeColumnWidths(sessions: number | null, decisions: number | null): void {
   writeWidth("--sessions-width", sessions);

@@ -47,6 +47,7 @@ import {
   barHeight,
   closePhonePanel,
   closeSessionsPage,
+  closeStartForm,
   cutAdjustment,
   cutStrandedAdjustment,
   drawBar,
@@ -55,16 +56,16 @@ import {
   drawNote,
   drawPage,
   drawParts,
-  drawStartButton,
   drawTimeLabels,
-  focusBarTitle,
   focusRailButton,
-  focusStartButton,
+  hideStartForm,
+  isInStartForm,
   listScroll,
   mainScroll,
   measureBar,
   mountPage,
   mountPageState,
+  placeStartForm,
   readPageState,
   revealNewCurrentTab,
   sessionListHasFocus,
@@ -118,7 +119,6 @@ registerPageScript({
   redraw: render,
   keepPlace: keepPlace,
   goOnIn: goOnIn,
-  placeStartForm: placeStartForm,
   sizeTerminalFont: sizeOpenTerminalFont,
   terminalColumns: terminalColumns,
   rescaleTerminalSoon: rescaleTerminalSoon,
@@ -144,7 +144,7 @@ registerPageScript({
     $("terminal-close").focus({ preventScroll: true });
   },
   toggleEnded: toggleEnded,
-  pressStartButton: pressStartButton,
+  openStartingSession: openStartingSession,
 });
 
 var Terminal = xterm.Terminal;
@@ -1207,7 +1207,7 @@ function showPageState(session) {
   append($("main-views"), box);
 }
 
-/* The DOM forms of the marks, counts and notices; marks.ts says what each carries. */
+/* The DOM forms of the marks and counts; marks.ts says what each carries. */
 function stateMark(shown, worded) {
   return h("i", Marks.markAttributes(shown, worded), icon(shown.shape));
 }
@@ -1225,19 +1225,6 @@ function troubleSign(trouble) {
 
 function signBeside(tone) {
   return h("span", Marks.signAttributes(tone), icon(Marks.troubleDrawing(tone)));
-}
-
-function noticeContent(tone, text) {
-  return [signBeside(tone), h("span", { text: text })];
-}
-
-/* A box that says what is wrong, marked by the sign of `tone`. */
-function noticeBox(tone, text, attributes) {
-  return h(
-    "p",
-    Object.assign({ class: Marks.noticeClass(tone) }, attributes),
-    noticeContent(tone, text),
-  );
 }
 
 function toggleEnded() {
@@ -1538,7 +1525,6 @@ function putMessageBack(message) {
    depends on the size of the parts is left to placeByMeasures(). */
 function applyControlParts() {
   var parts = drawParts();
-  $("start-panel").classList.toggle("over", parts.form === "over");
   var live = controlLive();
   $("terminal-frame").hidden = !parts.frame || !live;
   $("message-box").hidden = !parts.messageBox || !live;
@@ -1552,10 +1538,6 @@ function placeByMeasures() {
 }
 
 /* ---------- the views side by side ---------- */
-
-function wrap() {
-  return document.querySelector(".wrap");
-}
 
 function goOnIn(view) {
   rememberView(SelectionStore.sid.value, view);
@@ -1599,19 +1581,6 @@ function showTerminalKeys() {
 function leaveTerminal(t) {
   if (rows().length) focusCursor();
   else t.term.blur();
-}
-
-/* Holds the start form that is open over the page below the bar. Beside a list at the side it
-   starts at the window's top. */
-function placeStartForm() {
-  if (!barStands()) wrap().style.removeProperty("--form-top");
-  if (
-    !barStands() ||
-    StartFormStore.start.value.form !== "shown" ||
-    LayoutStore.parts.value.form !== "over"
-  )
-    return;
-  writeProperty(wrap(), "--form-top", barBottom() + "px");
 }
 
 /* ---------- End session control ---------- */
@@ -4851,7 +4820,7 @@ function isTextEntry(el) {
     !!el &&
     (el === searchInput ||
       el === $("message-text") ||
-      (isTextField(el) && ($("app").contains(el) || $("start-panel").contains(el))))
+      (isTextField(el) && ($("app").contains(el) || isInStartForm(el))))
   );
 }
 
@@ -4863,7 +4832,7 @@ function keepFieldInView() {
   var field = document.activeElement;
   if (!isTextEntry(field) || !matchMedia("(pointer: coarse)").matches) return;
   /* The compact view is the visible viewport already; the start form over it scrolls by itself. */
-  if (LayoutStore.compact.value && !$("start-panel").contains(field)) return;
+  if (LayoutStore.compact.value && !isInStartForm(field)) return;
   if (field === $("message-text"))
     $("terminal-frame").scrollIntoView({ block: "start" });
   else field.scrollIntoView({ block: "center" });
@@ -4995,10 +4964,10 @@ document.addEventListener("keydown", function (e) {
   }
   if (e.key === "Escape" && StartFormStore.start.value.form === "shown") {
     e.preventDefault();
-    closeStartPanel();
+    closeStartForm();
     return;
   }
-  if ($("start-panel").contains(e.target)) return;
+  if (isInStartForm(e.target)) return;
   if (e.ctrlKey || e.metaKey || e.altKey || BoardStore.phase.value !== "ready") return;
   var t = e.target;
   var tag = t.tagName;
@@ -5274,497 +5243,25 @@ function showBoard(text, settle) {
   });
 }
 
-/* ---------- start session ---------- */
-
-function stringList(value) {
-  return (Array.isArray(value) ? value : []).filter(function (entry) {
-    return typeof entry === "string";
-  });
-}
-
-function countStartForm() {
-  StartFormStore.start.value = Object.assign({}, StartFormStore.start.value, {
-    generation: StartFormStore.start.value.generation + 1,
-  });
-}
-
-function setStartForm(form) {
-  var shown = form === "shown";
-  StartFormStore.start.value = Object.assign({}, StartFormStore.start.value, { form: form });
-  drawStartButton();
-  $("start-panel").hidden = !shown;
-}
-
-/* Under the bar the form covers what a view or a session is chosen for, so a choice puts it
-   aside. The focus is not left in it, where it would hold the on-screen keyboard open. */
-function hideStartForm() {
-  if (StartFormStore.start.value.form !== "shown" || !barStands()) return;
-  if ($("start-panel").contains(document.activeElement)) document.activeElement.blur();
-  setStartForm("hidden");
-}
-
-function revealStartForm() {
-  setStartForm("shown");
-  placeStartForm();
-}
-
-/* A form that was put aside comes back as it is; only a closed one is built. */
-function showStartPanel() {
-  if (StartFormStore.start.value.form === "closed") {
-    openStartPanel();
-    return;
-  }
-  revealStartForm();
-  var directory = $("start-directory");
-  if (directory) focusInStartPanel(directory);
-}
-
-function toggleStartPanel() {
-  if (StartFormStore.start.value.form === "shown") closeStartPanel();
-  else showStartPanel();
-}
-
-/* The form is built once per opening, from what the server says right then, and render()
-   never touches it, so what the user typed survives the polls. */
-function openStartPanel() {
-  var panel = $("start-panel");
-  countStartForm();
-  revealStartForm();
-  var generation = StartFormStore.start.value.generation;
-  panel.replaceChildren(startFormPane("div", {}, startHint("Loading…")));
-  getJson("start").then(
-    function (info) {
-      if (generation === StartFormStore.start.value.generation) renderStartForm(panel, info);
-    },
-    function (error) {
-      if (generation !== StartFormStore.start.value.generation) return;
-      var close = startCloseButton();
-      panel.replaceChildren(
-        startFormPane(
-          "div",
-          {},
-          noticeBox(
-            "bad",
-            "Could not ask the board server whether a session can be started: " + error.message,
-          ),
-          h("div", { class: "start-actions" }, close),
-        ),
-      );
-      focusInStartPanel(close);
-    },
-  );
-}
-
-/* With a coarse pointer the focus stays where it is: in a text field it would open the
-   on-screen keyboard. */
-function focusInStartPanel(el) {
-  if (!matchMedia("(pointer: coarse)").matches) el.focus();
-}
-
-/* A wheel over the form that is open over the page never scrolls the page behind it. */
-function keepWheelInStartPanel(e) {
-  if (LayoutStore.parts.value.form !== "over" || e.ctrlKey || e.metaKey || !e.deltaY) return;
-  var panel = e.currentTarget;
-  var boxes = [];
-  for (var el = e.target; el; el = el === panel ? null : el.parentElement) {
-    if (/^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) boxes.push(el);
-  }
-  if (!PageLayout.scrollsWithin(boxes, e.deltaY)) e.preventDefault();
-}
-
-function closeStartPanel() {
-  dismissStartPanel();
-  if (barStands()) focusBarTitle();
-  else focusStartButton();
-}
-
-/* On the sessions page the button leaves that page for the form. */
-function pressStartButton() {
-  if (!LayoutStore.pageOpen.value) {
-    toggleStartPanel();
-    return;
-  }
-  closeSessionsPage();
-  if (StartFormStore.start.value.form !== "shown") showStartPanel();
-}
-
-function dismissStartPanel() {
-  countStartForm();
-  setStartForm("closed");
-  $("start-panel").replaceChildren();
-}
-
-function startCloseButton() {
-  return h("button", {
-    type: "button",
-    class: "btn quiet",
-    text: "Close",
-    onclick: closeStartPanel,
-  });
-}
-
-/* The pane of the start panel that holds the form, or what stands in its place. */
-function startFormPane(tag, props) {
-  return h(
-    tag,
-    Object.assign({ class: "pane start-form" }, props),
-    h("div", { class: "pane-head" }, h("h2", { text: "Start a session" })),
-    h("div", { class: "pane-body" }, [].slice.call(arguments, 2)),
-  );
-}
-
-function renderStartForm(panel, info) {
-  var available = info.available === true;
-  var reason = str(info.reason);
-  var notice = str(info.startNotice);
-  var directory = h("input", {
-    type: "text",
-    id: "start-directory",
-    class: "field",
-    autocomplete: "off",
-    spellcheck: "false",
-    placeholder: str(info.home) || null,
-  });
-  var browser = startBrowser(directory);
-  var form = startFormPane(
-    "form",
-    {
-      onchange: showStartMode,
-      onsubmit: function (e) {
-        e.preventDefault();
-        submitStart(startRequest());
-      },
-    },
-    available
-      ? notice
-        ? noticeBox("warn", notice, { id: "start-notice" })
-        : null
-      : noticeBox(
-          "bad",
-          "Sessions cannot be started right now" + (reason ? ": " + reason : ""),
-        ),
-    h(
-      "fieldset",
-      { class: "start-fields", id: "start-fields" },
-      h(
-        "div",
-        { class: "start-field" },
-        h("label", { class: "start-label", for: "start-directory", text: "Directory" }),
-        h("div", { class: "start-directory" }, directory, browser.button),
-      ),
-      recentDirectoriesField(info, directory),
-      startLocationField(),
-      startModeField(info),
-      h(
-        "div",
-        { class: "start-field" },
-        h("label", { class: "start-label", for: "start-prompt", text: "First prompt" }),
-        h("textarea", {
-          id: "start-prompt",
-          class: "field",
-          rows: "4",
-          placeholder: "First prompt (optional)",
-        }),
-      ),
-    ),
-    h("div", { class: "start-status", id: "start-status", role: "status" }),
-    h(
-      "div",
-      { class: "start-actions" },
-      h("button", {
-        type: "submit",
-        class: "btn primary",
-        id: "start-submit",
-        disabled: !available,
-        text: "Start",
-      }),
-      startCloseButton(),
-    ),
-  );
-  panel.replaceChildren(form, browser.box);
-  focusInStartPanel(directory);
-}
-
-/* A directory as a row of a list. */
-function directoryButton(label, description, onClick) {
-  return h(
-    "button",
-    {
-      type: "button",
-      class: "btn path",
-      "aria-label": description || null,
-      onclick: onClick,
-    },
-    icon("folder"),
-    h("span", { text: label }),
-  );
-}
-
-function recentDirectoriesField(info, input) {
-  var recent = stringList(info.recentDirectories);
-  if (!recent.length) return null;
-  return h(
-    "div",
-    { class: "start-field" },
-    h("span", { class: "start-label", id: "start-recent-label", text: "Recent directories" }),
-    h(
-      "ul",
-      { class: "path-list", "aria-labelledby": "start-recent-label" },
-      recent.map(function (directory) {
-        return h(
-          "li",
-          null,
-          directoryButton(directory, null, function () {
-            input.value = directory;
-            input.focus();
-          }),
-        );
-      }),
-    ),
-  );
-}
-
-/* The directory browser lists what the server says is in the directory typed in the input,
-   and hands the directory it ends on back to the input. */
-function startBrowser(input) {
-  var box = h("fieldset", { class: "pane start-browser", id: "start-browser", hidden: true });
-  var listing = null; // the last directory that was listed
-  var requests = 0;
-  var button = h("button", {
-    type: "button",
-    class: "btn quiet",
-    "aria-expanded": "false",
-    "aria-controls": "start-browser",
-    text: "Browse",
-    onclick: function () {
-      listing = null;
-      list(input.value.trim());
-    },
-  });
-
-  function setOpen(open) {
-    box.hidden = !open;
-    button.setAttribute("aria-expanded", open ? "true" : "false");
-  }
-
-  function list(path) {
-    var request = ++requests;
-    setOpen(true);
-    if (!listing) box.replaceChildren(startHint("Loading…"));
-    getJson("directories" + (path ? "?path=" + encodeURIComponent(path) : "")).then(
-      function (reply) {
-        if (request !== requests) return;
-        var opened = !listing;
-        listing = reply;
-        draw("");
-        /* On a phone the browser stands below the form. */
-        if (opened && barStands()) box.scrollIntoView({ block: "nearest" });
-      },
-      function (error) {
-        if (request === requests) draw(error.message);
-      },
-    );
-  }
-
-  function close() {
-    requests += 1;
-    listing = null;
-    box.replaceChildren();
-    setOpen(false);
-  }
-
-  function entry(label, path, description) {
-    return directoryButton(label, description, function () {
-      list(path);
-    });
-  }
-
-  function draw(problem) {
-    var here = listing ? str(listing.path) : "";
-    var parent = listing ? listing.parent : null;
-    var names = listing ? stringList(listing.directories) : [];
-    box.replaceChildren();
-    append(box, [
-      h(
-        "div",
-        { class: "pane-head" },
-        listing ? h("h3", { class: "start-path", text: here }) : null,
-        h(
-          "div",
-          { class: "start-actions" },
-          listing
-            ? h("button", {
-                type: "button",
-                class: "btn quiet",
-                text: "Use this directory",
-                onclick: function () {
-                  input.value = here;
-                  close();
-                  input.focus();
-                },
-              })
-            : null,
-          h("button", { type: "button", class: "btn quiet", text: "Close browser", onclick: close }),
-        ),
-      ),
-      problem ? noticeBox("bad", problem, { role: "alert" }) : null,
-      typeof parent === "string" ? entry("..", parent, "Up to " + parent) : null,
-      listing && names.length
-        ? h(
-            "ul",
-            { class: "path-list", "aria-label": "Directories in " + here },
-            names.map(function (name) {
-              var child = here.replace(/\/$/, "") + "/" + name;
-              return h("li", null, entry(name, child));
-            }),
-          )
-        : null,
-      listing && !names.length ? startHint("No directories in here.") : null,
-    ]);
-  }
-
-  return { box: box, button: button };
-}
-
-/* A choice of one of `values`, as joined segments over their radio buttons. */
-function segments(name, values, chosen) {
-  return h(
-    "div",
-    { class: "segments" },
-    values.map(function (value) {
-      return h(
-        "label",
-        { class: "segment" },
-        h("input", { type: "radio", name: name, value: value, checked: value === chosen }),
-        h("span", { text: value }),
-      );
-    }),
-  );
-}
-
-/* A row of the form that holds a choice named by `label`. */
-function startChoiceField(name, label, values, chosen, id) {
-  var labelId = name + "-label";
-  return h(
-    "div",
-    { class: "start-field", id: id || null, role: "radiogroup", "aria-labelledby": labelId },
-    h("span", { class: "start-label", id: labelId, text: label }),
-    segments(name, values, chosen),
-  );
-}
-
-function startLocationField() {
-  return startChoiceField("start-location", "Session location", ["cage", "host"], "cage");
-}
-
-function startModeField(info) {
-  var modes = stringList(info.cageModes);
-  var fallback = str(info.defaultCageMode);
-  return startChoiceField(
-    "start-mode",
-    "Cage mode",
-    modes,
-    modes.indexOf(fallback) === -1 ? modes[0] : fallback,
-    "start-mode-field",
-  );
-}
-
-/* The value chosen in the form's choice `name`, "" where there is none to choose. */
-function chosenValue(name) {
-  var input = $("start-panel").querySelector("input[name=\"" + name + "\"]:checked");
-  return input ? input.value : "";
-}
-
-/* The cage mode applies to a cage only. */
-function showStartMode() {
-  $("start-mode-field").hidden = chosenValue("start-location") !== "cage";
-}
-
-function startRequest() {
-  var location = chosenValue("start-location");
-  var request = { directory: $("start-directory").value.trim(), location: location };
-  if (location === "cage") request.mode = chosenValue("start-mode");
-  var prompt = $("start-prompt").value;
-  if (prompt.trim()) request.prompt = prompt;
-  return request;
-}
-
-/* The fields and the Start button are locked from the submit until the start fails; the Close
-   button stays usable. */
-function setStartBusy(busy) {
-  $("start-fields").disabled = busy;
-  $("start-submit").disabled = busy;
-  $("start-browser").disabled = busy;
-}
-
-function showStartStatus() {
-  $("start-status").replaceChildren();
-  append($("start-status"), Array.prototype.slice.call(arguments));
-}
-
-function startHint(text) {
-  return h("p", { class: "hint", text: text });
-}
-
-function startFailure(text, output) {
-  showStartStatus(
-    noticeBox("bad", text),
-    output ? h("pre", { class: "start-output", tabindex: "0", text: output }) : null,
-  );
-  setStartBusy(false);
-  if (StartFormStore.start.value.form === "hidden") returnStartForm();
-}
-
-/* The form comes back by itself over whatever the user went on to, which must not go on taking
-   what is typed from under it. */
-function returnStartForm() {
-  revealStartForm();
-  if (LayoutStore.parts.value.form === "over" && $("control").contains(document.activeElement))
-    document.activeElement.blur();
-}
-
-function submitStart(request) {
-  var generation = StartFormStore.start.value.generation;
-  setStartBusy(true);
-  showStartStatus(startHint("Opening a window on the desktop…"));
-  sendForReply("start", request).then(
-    function (reply) {
-      if (generation !== StartFormStore.start.value.generation) return;
-      var body = reply.body || {};
-      var name = str(body.name);
-      if (reply.ok && name) {
-        openStartingSession(name, request.directory, str(body.warning), generation);
-      } else {
-        startFailure(
-          str(body.error) || "The board server could not start the session (HTTP " + reply.status + ")",
-          str(body.output),
-        );
-      }
-    },
-    function () {
-      if (generation === StartFormStore.start.value.generation)
-        startFailure("Could not reach the board server");
-    },
-  );
-}
+/* ---------- a session just started ---------- */
 
 /* The session that has just started, on screen before it registers. The board is asked first, as
    the terminal is connected only once the board lists the session. */
-function openStartingSession(name, asked, warning, generation) {
-  var id = STARTING + name;
+function openStartingSession(started) {
+  var id = STARTING + started.name;
   refresh()
     .catch(function () {})
     .then(function () {
-      if (generation !== StartFormStore.start.value.generation) return;
-      closeStartPanel();
+      if (started.generation !== StartFormStore.start.value.generation) return;
+      closeStartForm();
       /* An ended session of the same name may still be on screen; its terminal is not this one's. */
       if (SelectionStore.sid.value === id) {
         selectSession(null, "decisions");
         render();
       }
-      put(StartFormStore.startsMade, id, { asked: asked, warning: warning });
+      put(StartFormStore.startsMade, id, { asked: started.asked, warning: started.warning });
       openSession(id);
-      if (warning) setNote(warning);
+      if (started.warning) setNote(started.warning);
       followStarting(null);
     });
 }
@@ -5865,7 +5362,6 @@ $("terminal-close").addEventListener("click", function () {
   closeControlView(true);
   focusRailButton();
 });
-$("start-panel").addEventListener("wheel", keepWheelInStartPanel, { passive: false });
 window.addEventListener("resize", rescaleTerminalSoon);
 if (window.visualViewport) window.visualViewport.addEventListener("resize", rescaleTerminalSoon);
 if (document.fonts) document.fonts.ready.then(rescaleTerminalSoon);

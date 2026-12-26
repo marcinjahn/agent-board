@@ -338,8 +338,11 @@ keeps such a board running and needs no Playwright.
   - Plain data is replaced: the signal gets a new value. An opaque record (the open terminal, the
     pending images, the drawn lists and the like, as the store's comment says) is changed in place
     by `board.js`, and some are known by their identity.
-  - Only the notifications control (`components/notifications-control.tsx`) subscribes to signals and
-    redraws by itself. For all else `requestRender()` stays the only way to a redraw.
+  - Only the notifications control, the panel with the page's address for a phone and the start form
+    (`notifications-control.tsx`, `open-on-phone.tsx` and `start-form.tsx` of `components/`) rely on
+    their signals to redraw. For all else `requestRender()` stays the only way to a redraw.
+  - `web/src/start-form.ts` has the requests of the start form and the course of a start, and writes
+    only `stores/start-form.ts`. An answer that comes late changes nothing in a form opened since.
   - The browser's storage is reached only through `stores/remembered.ts`.
 - `web/index.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
   you meant to change.
@@ -468,7 +471,8 @@ keeps such a board running and needs no Playwright.
   can hold a tool call's words and `excerpt` is Claude's, so both are inserted as text. No other
   code reads `session.excerpt`.
 - The drawings are in `drawings.ts`, and the classes and words of a state mark, a count and a
-  notice in `marks.ts`. Each has a JSX form in `components/marks.tsx` and a DOM form in `board.js`.
+  notice in `marks.ts`. Each has a JSX form in `components/marks.tsx`; `board.js` has a DOM form of
+  the marks and counts it still draws.
 - `mirrored-items.ts` holds the page's rules on the `mirroredItems` of a
   session: which are open or just ended (`open()`, `listed()`), what a row shows of one (`lines()`),
   its one line for a notification (`summary()`) and what the search looks through (`searchText()`).

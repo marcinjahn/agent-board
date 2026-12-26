@@ -11,7 +11,6 @@ export type PageScript = {
   keepPlace(change: () => void): void;
   /** Goes on in one of the two views of the selected session, without a redraw. */
   goOnIn(view: View): void;
-  placeStartForm(): void;
   /** Gives the open terminal the font of the window's size, and says what the sides of a
       terminal's frame and one cell take. */
   sizeTerminalFont(): { frameSides: number; cellWidth: number };
@@ -38,7 +37,15 @@ export type PageScript = {
   focusTerminalClose(): void;
   /** Shows or hides the ended sessions in the list. */
   toggleEnded(): void;
-  pressStartButton(): void;
+  /** Goes to the terminal of the session that the start form has just started, unless the form has
+      been closed since it was open as `generation`. */
+  openStartingSession(started: {
+    name: string;
+    /** The directory asked for. */
+    asked: string;
+    warning: string;
+    generation: number;
+  }): void;
 };
 
 let registered: PageScript | null = null;
