@@ -32,9 +32,13 @@ import {
 } from "./server.ts";
 import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
+import * as EndingStore from "./stores/ending.ts";
 import { drop, put } from "./stores/keyed.ts";
+import * as NotificationStore from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
+import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
+import * as StartFormStore from "./stores/start-form.ts";
 import "./registered-views.ts";
 
 var Terminal = xterm.Terminal;
@@ -126,11 +130,6 @@ var S = {
   imageRefusals: [], // sentences the image status shows whenever no such work goes on
   shownCount: 0,
   shownNotify: "",
-  notifyAsking: false, // a tap on a notification switch is being carried out
-  pushHost: null, // the last good answer of GET api/push
-  pushFailure: null, // why the last subscribing failed, "" for no reason given
-  pushOpening: null, // the promise of the openPush() under way
-  startsMade: {}, // the starts this page made: the id to the directory asked for and the warning
   fine: false, // whether the last render saw a fine pointer
   shown: { decisions: true, control: false, rail: false, switcher: false }, // what render() chose to show
   railShown: "", // what the rail in its place shows of the session's state
@@ -160,23 +159,8 @@ var S = {
   placeRest: { distance: 0, scroll: 0, lists: null }, // what the last correction left, and where
   placeLeft: null, // where the lists were when they went off the page, see leavePlace()
   messageLeft: null, // {sid, text, images}: what was not sent when its Control view went off the page
-  writing: {}, // by SessionFollow.itemKey(), like the next two
-  drafts: {},
-  editing: {},
-  copied: null, // the copy control used last as {sid, key}, while it reads "Copied"
-  copyAdvice: null, // the advice to copy an answer as {form, text}, see dropCopyAdvice()
-  itemsFolded: false, // whether the frame of the items is folded, see foldItems()
-  folded: {}, // by rowKey(), the items folded to their title line
-  endConfirm: null, // the sid whose End session control asks to be confirmed
-  endConfirmTimer: 0,
-  endRequests: {}, // the ids whose end request is on its way, or accepted for a starting session
-  endError: null, // the last end request that failed, with the sid it was for
   endShown: "", // what the End session control shows now
   endingShown: false, // whether the End session control shows "Ending…"
-  start: {
-    form: "closed", // "closed" | "shown" | "hidden", which keeps what the form holds
-    generation: 0, // counts the openings and closings, so a late reply finds its panel gone
-  },
   shownTabs: "",
   listSid: null,
   /* The record of the session list, as updateChildren() keeps it. */
@@ -186,7 +170,6 @@ var S = {
   keyHintsTerminal: null, // whether the shortcuts shown name the one into the terminal
   renderDeferred: false,
   pressed: false, // the mouse is pressed on a control, see SessionFollow.pressed()
-  lastNotices: null,
   needed: null, // the window width the side-by-side layout needs
   arrangement: "phone", // desk | narrow | phone, see PageLayout.arrangement()
   sideBySide: false, // both views of the session are shown
@@ -645,7 +628,7 @@ function followStarting(lookup) {
   if (decision.action === "ask") {
     lookUpStarting();
   } else if (decision.action === "follow") {
-    var made = S.startsMade[id];
+    var made = StartFormStore.startsMade.value[id];
     rememberView(decision.sid, "control");
     handOverSession(id, decision.sid, "control");
     requestRender();
@@ -780,11 +763,11 @@ function openNotified(notice) {
     setNote(SESSION_GONE);
     return;
   }
-  S.itemsFolded = false;
+  RowStore.itemsFolded.value = false;
   needsYou(session)
     .concat(MirroredItems.open(session, isEnded(session)))
     .forEach(function (item) {
-      delete S.folded[SessionFollow.itemKey(session.id, item.id)];
+      drop(RowStore.folded, SessionFollow.itemKey(session.id, item.id));
     });
   /* A session that cannot be controlled has no Control view to go to. */
   openSession(session.id, controlState(session) === "live" ? notice.view : null);
@@ -830,18 +813,18 @@ function save(rowEl, patch, saved) {
   }
   var sid = rowEl.getAttribute("data-session");
   var key = rowKey(rowEl);
-  if (S.writing[key]) return;
-  S.writing[key] = true;
+  if (RowStore.writing.value[key]) return;
+  put(RowStore.writing, key, true);
   /* An item that is answered is shown open. */
-  delete S.folded[key];
+  drop(RowStore.folded, key);
   requestRender();
   send("sessions/" + sid + "/items/" + place.item.id + "/user", patch, function () {
-    delete S.writing[key];
+    drop(RowStore.writing, key);
     setNote("");
     if (saved) saved();
   }).catch(function (error) {
     keepPlace(function () {
-      delete S.writing[key];
+      drop(RowStore.writing, key);
       requestRender();
       var row = rowNow(rowEl);
       if (error.status === 404) showGone(row, "session or item", at);
@@ -876,14 +859,14 @@ function showGone(rowEl, what, at) {
     " is no longer on the board." +
     (typing ? " Copy your text before you leave this field." : "");
   showUnsaved(rowEl, text, at);
-  if (typing) S.copyAdvice = { form: form, text: text };
+  if (typing) RowStore.copyAdvice.value = { form: form, text: text };
 }
 
 /* Takes the advice to copy an answer away once its field is left, or gone with its session. */
 function dropCopyAdvice() {
-  var advice = S.copyAdvice;
+  var advice = RowStore.copyAdvice.value;
   if (!advice || advice.form.contains(document.activeElement)) return;
-  S.copyAdvice = null;
+  RowStore.copyAdvice.value = null;
   advice.form.querySelector(".unsaved").hidden = true;
   if ($("note").textContent === advice.text) setNote("");
 }
@@ -942,7 +925,7 @@ function copyText(text) {
 
 /* Only the control copied last reads "Copied"; null for none. */
 function showCopied(copied) {
-  S.copied = copied;
+  RowStore.copied.value = copied;
   if (!S.lists) return;
   keepPlace(function () {
     rowsBelow(S.lists.columns, true).forEach(function (row) {
@@ -961,7 +944,7 @@ function copyControl(rowEl, control, failure) {
         showCopied(copied);
       });
       setTimeout(function () {
-        if (S.copied === copied) showCopied(null);
+        if (RowStore.copied.value === copied) showCopied(null);
       }, COPIED_MS);
     })
     .catch(function () {
@@ -2682,7 +2665,12 @@ function describeHandles() {
    starts at the window's top. */
 function placeStartForm() {
   if (!barStands()) wrap().style.removeProperty("--form-top");
-  if (!barStands() || S.start.form !== "shown" || S.parts.form !== "over") return;
+  if (
+    !barStands() ||
+    StartFormStore.start.value.form !== "shown" ||
+    S.parts.form !== "over"
+  )
+    return;
   var top = $("phone-bar").getBoundingClientRect().bottom;
   writeProperty(wrap(), "--form-top", top + "px");
 }
@@ -2692,12 +2680,13 @@ function placeStartForm() {
 /* idle | confirming | ending, as far as the page and the board's `ending` say */
 function endStage(session) {
   var ending = session.ending && session.ending.state;
-  if (S.endRequests[session.id] || ending === "ending") return "ending";
-  return S.endConfirm === session.id ? "confirming" : "idle";
+  if (EndingStore.endRequests.value[session.id] || ending === "ending") return "ending";
+  return EndingStore.endConfirm.value === session.id ? "confirming" : "idle";
 }
 
 function endReason(session) {
-  if (S.endError && S.endError.sid === session.id) return S.endError.reason;
+  if (EndingStore.endError.value && EndingStore.endError.value.sid === session.id)
+    return EndingStore.endError.value.reason;
   var ending = session.ending;
   return ending && ending.state === "failed"
     ? "Could not end this session: " + str(ending.reason)
@@ -2718,12 +2707,12 @@ function endControlSession() {
 /* The confirmation falls back by itself, so a tap meant for another moment cannot end a
    session. */
 function confirmEnd(sid) {
-  clearTimeout(S.endConfirmTimer);
-  S.endConfirm = sid;
+  clearTimeout(EndingStore.endConfirmTimer.value);
+  EndingStore.endConfirm.value = sid;
   if (!sid) return;
-  S.endConfirmTimer = setTimeout(function () {
-    if (S.endConfirm !== sid) return;
-    S.endConfirm = null;
+  EndingStore.endConfirmTimer.value = setTimeout(function () {
+    if (EndingStore.endConfirm.value !== sid) return;
+    EndingStore.endConfirm.value = null;
     renderEndControl(endControlSession());
   }, END_CONFIRM_MS);
 }
@@ -2732,8 +2721,8 @@ function endSession(sid) {
   var starting = startingName(sid) !== null;
   var accepted = false;
   confirmEnd(null);
-  S.endError = null;
-  S.endRequests[sid] = {};
+  EndingStore.endError.value = null;
+  put(EndingStore.endRequests, sid, {});
   renderEndControl(endControlSession());
   requestRender();
   sendForReply(sessionPath(sid) + "/ending", {})
@@ -2748,7 +2737,7 @@ function endSession(sid) {
         var gone = starting && reply.status === 404;
         if (ended) S.terminalEnded = sid;
         else if (!reply.ok && !uncontrollable && !gone)
-          S.endError = {
+          EndingStore.endError.value = {
             sid: sid,
             reason: "Could not end this session: " + (error || "HTTP " + reply.status),
           };
@@ -2756,12 +2745,15 @@ function endSession(sid) {
         return refresh().catch(function () {});
       },
       function () {
-        S.endError = { sid: sid, reason: "Could not reach the board. Try again." };
+        EndingStore.endError.value = {
+          sid: sid,
+          reason: "Could not reach the board. Try again.",
+        };
       },
     )
     .then(function () {
       if (starting && accepted) awaitStartingEnd(sid);
-      else delete S.endRequests[sid];
+      else drop(EndingStore.endRequests, sid);
       requestRender();
     });
 }
@@ -2769,26 +2761,29 @@ function endSession(sid) {
 /* The board says nothing about the ending of a starting session: the session leaves the board
    once it has ended, and stays listed when the ending failed. */
 function awaitStartingEnd(sid) {
-  var request = S.endRequests[sid];
+  var request = EndingStore.endRequests.value[sid];
   if (!request) return;
   setTimeout(function () {
-    if (S.endRequests[sid] !== request) return;
-    delete S.endRequests[sid];
+    if (EndingStore.endRequests.value[sid] !== request) return;
+    drop(EndingStore.endRequests, sid);
     if (S.controlSid === sid)
-      S.endError = { sid: sid, reason: "Could not end this session: it is still running" };
+      EndingStore.endError.value = {
+        sid: sid,
+        reason: "Could not end this session: it is still running",
+      };
     requestRender();
   }, STARTING_END_MS);
 }
 
 function forgetStartingEnds() {
-  Object.keys(S.endRequests).forEach(function (sid) {
-    if (startingName(sid) !== null && !startingListed(sid)) delete S.endRequests[sid];
+  Object.keys(EndingStore.endRequests.value).forEach(function (sid) {
+    if (startingName(sid) !== null && !startingListed(sid)) drop(EndingStore.endRequests, sid);
   });
 }
 
 function forgetStartsMade() {
-  Object.keys(S.startsMade).forEach(function (id) {
-    if (!sessionOf(id)) delete S.startsMade[id];
+  Object.keys(StartFormStore.startsMade.value).forEach(function (id) {
+    if (!sessionOf(id)) drop(StartFormStore.startsMade, id);
   });
 }
 
@@ -2843,10 +2838,11 @@ function renderEndControl(session) {
   var live = session && controlState(session) === "live" && !startingOver(session.id);
   var shown = live ? session : null;
   var sid = shown ? shown.id : null;
-  if (S.endConfirm !== sid) confirmEnd(null);
-  if (S.endError && S.endError.sid !== sid) S.endError = null;
+  if (EndingStore.endConfirm.value !== sid) confirmEnd(null);
+  if (EndingStore.endError.value && EndingStore.endError.value.sid !== sid)
+    EndingStore.endError.value = null;
   var stage = shown ? endStage(shown) : "idle";
-  if (stage === "ending") S.endError = null;
+  if (stage === "ending") EndingStore.endError.value = null;
   var reason = shown && stage !== "ending" ? endReason(shown) : "";
   var title = shown ? displayedTitle(shown) : "";
   var key = JSON.stringify([sid, stage, title, reason]);
@@ -4340,14 +4336,14 @@ function writeFrameHead(el, head) {
 
 /* The user's own folding, like changeFold(). It lasts as long as the page. */
 function foldItems(open) {
-  if (!searchTerms().length) S.itemsFolded = !open;
+  if (!searchTerms().length) RowStore.itemsFolded.value = !open;
   draw(function (change) {
     change();
   });
 }
 
 function openItems() {
-  if (S.lists && S.itemsFolded) foldItems(true);
+  if (S.lists && RowStore.itemsFolded.value) foldItems(true);
 }
 
 /* A group of the items with an empty list. The list's rows, the count and whether a collapsed
@@ -4523,7 +4519,7 @@ function viewItemRow(sid, view, row) {
   var item = itemOf(sid, row.itemId);
   return {
     key: key,
-    mark: S.writing[key]
+    mark: RowStore.writing.value[key]
       ? ListUpdate.rowMark({ item: item, writing: true })
       : JSON.stringify([row.rowMark, ListUpdate.rowMark({ item: item })]),
     isRow: true,
@@ -4623,7 +4619,7 @@ function foldingRow(place, options, name, facts) {
    about the item, as ItemRules.answerDelivery() gives it. */
 function itemRow(item, options, body) {
   var delivery = options.delivery;
-  var busy = !!S.writing[SessionFollow.itemKey(SelectionStore.sid.value, item.id)];
+  var busy = !!RowStore.writing.value[SessionFollow.itemKey(SelectionStore.sid.value, item.id)];
   return row(
     item,
     options.number,
@@ -4802,8 +4798,8 @@ function wantedRows(entries, renderEntry) {
       mark: ListUpdate.rowMark({
         item: item,
         delivery: answerShown(item),
-        writing: S.writing[key],
-        editing: S.editing[key],
+        writing: RowStore.writing.value[key],
+        editing: RowStore.editing.value[key],
       }),
       isRow: true,
       number: entry.n,
@@ -4952,7 +4948,7 @@ function wantedParts() {
   if (!searching && !queue.length) empty = "Nothing needs you right now.";
   if (searching && !groups.length)
     empty = "No items match “" + SelectionStore.query.value.trim() + "”.";
-  var open = !S.itemsFolded || searching;
+  var open = !RowStore.itemsFolded.value || searching;
   var items = framePart({
     key: "items",
     props: { class: "view" },
@@ -5135,7 +5131,10 @@ function writeNumber(rowEl, number) {
 }
 
 function writeCopyLabel(button, control) {
-  var copied = S.copied && S.copied.sid === S.lists.sid ? S.copied.key : null;
+  var copied =
+    RowStore.copied.value && RowStore.copied.value.sid === S.lists.sid
+      ? RowStore.copied.value.key
+      : null;
   var label = ItemRules.copyLabel(copied, control);
   writeText(button.querySelector(".idc-text") || button, label.text);
   if (label.name) writeAttribute(button, "aria-label", label.name);
@@ -5214,15 +5213,15 @@ function foldingItem(item, number, cls, line, name, detail) {
 function writeFold(rowEl) {
   var button = rowEl.querySelector(".row-fold");
   if (!button) return;
-  var open = !!searchTerms().length || !S.folded[rowKey(rowEl)];
+  var open = !!searchTerms().length || !RowStore.folded.value[rowKey(rowEl)];
   writeAttribute(button, "aria-expanded", String(open));
   rowEl.querySelector(".row-detail").hidden = !open;
 }
 
 function setFold(rowEl, open) {
   var key = rowKey(rowEl);
-  if (open) delete S.folded[key];
-  else S.folded[key] = true;
+  if (open) drop(RowStore.folded, key);
+  else put(RowStore.folded, key, true);
   keepPlace(function () {
     writeFold(rowEl);
   });
@@ -5354,7 +5353,8 @@ function deliveryHint(delivery, given) {
    controls or has nothing to say, and whether it offers to close the decision. */
 function answerShown(item) {
   var changing =
-    isOpen(item) && S.editing[SessionFollow.itemKey(SelectionStore.sid.value, item.id)];
+    isOpen(item) &&
+    RowStore.editing.value[SessionFollow.itemKey(SelectionStore.sid.value, item.id)];
   var delivery = changing
     ? null
     : ItemRules.answerDelivery(item, currentSession());
@@ -5389,7 +5389,7 @@ function closeButton(item, busy) {
     onclick: function (e) {
       var rowEl = rowOf(e.currentTarget);
       save(rowEl, { close: true }, function () {
-        delete S.editing[rowKey(rowEl)];
+        drop(RowStore.editing, rowKey(rowEl));
       });
     },
   });
@@ -5498,7 +5498,7 @@ function openControlButton(item) {
 
 function renderQueueItem(entry) {
   var item = entry.item;
-  var busy = !!S.writing[SessionFollow.itemKey(SelectionStore.sid.value, item.id)];
+  var busy = !!RowStore.writing.value[SessionFollow.itemKey(SelectionStore.sid.value, item.id)];
   var u = user(item);
   var shown = answerShown(item);
   if (item.kind === "decision")
@@ -5585,7 +5585,7 @@ function decisionDetail(item, shown, busy) {
           "data-choice": true,
           text: "Change",
           onclick: function (e) {
-            S.editing[rowKey(rowOf(e.currentTarget))] = true;
+            put(RowStore.editing, rowKey(rowOf(e.currentTarget)), true);
             render();
           },
         }),
@@ -5650,10 +5650,10 @@ function decisionDetail(item, shown, busy) {
           ? "Or type a different answer"
           : "Type your answer",
         "aria-label": "Your answer",
-        value: str(S.drafts[SessionFollow.itemKey(SelectionStore.sid.value, item.id)]),
+        value: str(RowStore.drafts.value[SessionFollow.itemKey(SelectionStore.sid.value, item.id)]),
         disabled: busy,
         oninput: function (e) {
-          S.drafts[rowKey(rowOf(e.currentTarget))] = e.currentTarget.value;
+          put(RowStore.drafts, rowKey(rowOf(e.currentTarget)), e.currentTarget.value);
         },
       }),
       h("button", {
@@ -5681,10 +5681,10 @@ function decisionDetail(item, shown, busy) {
    redraw back, so a refused answer is still there to be sent again or copied. */
 function saveAnswer(rowEl, text) {
   var key = rowKey(rowEl);
-  var draft = S.drafts[key];
+  var draft = RowStore.drafts.value[key];
   save(rowEl, { answer: text }, function () {
-    delete S.editing[key];
-    if (S.drafts[key] === draft) delete S.drafts[key];
+    drop(RowStore.editing, key);
+    if (RowStore.drafts.value[key] === draft) drop(RowStore.drafts, key);
     if (rowEl.contains(document.activeElement)) rowEl.focus({ preventScroll: true });
   });
 }
@@ -5850,7 +5850,7 @@ function itemAt(el) {
   return placeOf(rowOf(el)).item;
 }
 
-/* The row's key in `S.drafts`, `S.editing` and `S.writing`, and as the keyboard cursor. */
+/* The row's key in the records of the rows' store, and as the keyboard cursor. */
 function rowKey(rowEl) {
   return SessionFollow.itemKey(
     rowEl.getAttribute("data-session"),
@@ -6060,7 +6060,7 @@ document.addEventListener("keydown", function (e) {
     closePhonePanel();
     return;
   }
-  if (e.key === "Escape" && S.start.form === "shown") {
+  if (e.key === "Escape" && StartFormStore.start.value.form === "shown") {
     e.preventDefault();
     closeStartPanel();
     return;
@@ -6174,16 +6174,16 @@ function notificationSwitches() {
 
 /* What is said below the switches about push notifications, or "". */
 function pushLine() {
-  return S.pushFailure === null
-    ? PushRules.hostLine(S.pushHost)
-    : PushRules.failureLine(S.pushFailure);
+  return NotificationStore.pushFailure.value === null
+    ? PushRules.hostLine(NotificationStore.pushHost.value)
+    : PushRules.failureLine(NotificationStore.pushFailure.value);
 }
 
 function showNotificationControl() {
   var reason = notificationsUnavailable();
   var on = notificationSwitches();
   var line = pushLine();
-  var state = reason || JSON.stringify([S.notifyAsking, on, line]);
+  var state = reason || JSON.stringify([NotificationStore.notifyAsking.value, on, line]);
   if (state === S.shownNotify) return;
   S.shownNotify = state;
   var box = $("notify");
@@ -6208,7 +6208,7 @@ function notificationLine(toggle, on) {
     h("button", {
       type: "button",
       class: "btn small",
-      disabled: S.notifyAsking,
+      disabled: NotificationStore.notifyAsking.value,
       "aria-label": action + " " + toggle.subject,
       text: action,
       onclick: function () {
@@ -6227,7 +6227,7 @@ function noSwitchOn() {
 
 /* Only switching on asks the browser; switching off leaves its permission alone. */
 function switchNotifications(toggle, on) {
-  S.pushFailure = null;
+  NotificationStore.pushFailure.value = null;
   if (!on) {
     Remembered.storeValue(toggle.key, null);
     if (noSwitchOn()) Remembered.storeValue(Remembered.NOTIFIED_KEY, null);
@@ -6254,14 +6254,14 @@ function switchNotifications(toggle, on) {
 /* Keeps the buttons disabled until `work` ends, however it ends. It is started at once: a browser
    asks for permission only while it handles the tap. */
 function carryOutTap(work) {
-  S.notifyAsking = true;
+  NotificationStore.notifyAsking.value = true;
   showNotificationControl();
   new Promise(function (resolve) {
     resolve(work());
   })
     .catch(function () {})
     .then(function () {
-      S.notifyAsking = false;
+      NotificationStore.notifyAsking.value = false;
       showNotificationControl();
     });
 }
@@ -6270,7 +6270,11 @@ function carryOutTap(work) {
 
 /* Whether this browser could be subscribed, as far as is known. */
 function pushPossible() {
-  return pushOffered() && (!S.pushHost || S.pushHost.maySubscribe === true);
+  return (
+    pushOffered() &&
+    (!NotificationStore.pushHost.value ||
+      NotificationStore.pushHost.value.maySubscribe === true)
+  );
 }
 
 function pushOffered() {
@@ -6279,7 +6283,7 @@ function pushOffered() {
 
 function askPushHost() {
   return getJson("push").then(function (host) {
-    S.pushHost = host;
+    NotificationStore.pushHost.value = host;
     showNotificationControl();
     return host;
   });
@@ -6288,19 +6292,19 @@ function askPushHost() {
 /* Brings the subscription up to date each time the page is opened. Whatever fails is tried again
    at the next opening. */
 function openPush() {
-  if (S.pushOpening || S.notifyAsking) return;
-  S.pushOpening = askPushHost()
+  if (NotificationStore.pushOpening.value || NotificationStore.notifyAsking.value) return;
+  NotificationStore.pushOpening.value = askPushHost()
     .then(updatePush)
     .catch(function () {})
     .then(function () {
-      S.pushOpening = null;
+      NotificationStore.pushOpening.value = null;
       showNotificationControl();
     });
 }
 
 /* A tap waits for the opening under way, so that the two never change the subscription at once. */
 function afterPushOpening(work) {
-  return Promise.resolve(S.pushOpening).then(work);
+  return Promise.resolve(NotificationStore.pushOpening.value).then(work);
 }
 
 function updatePush(host) {
@@ -6325,7 +6329,7 @@ function updatePush(host) {
 
 function subscribeByTap() {
   return afterPushOpening(function () {
-    return S.pushHost || askPushHost();
+    return NotificationStore.pushHost.value || askPushHost();
   }).then(function (host) {
     if (host.maySubscribe === true) return subscribePush(host);
   });
@@ -6432,7 +6436,7 @@ function storePush(subscription) {
 
 function rememberDevice(id) {
   Remembered.storeValue(Remembered.PUSH_DEVICE_KEY, id);
-  S.pushFailure = null;
+  NotificationStore.pushFailure.value = null;
 }
 
 /* The host's answer. A failure has the `status` of the refusal, 0 when the host was not reached,
@@ -6456,10 +6460,10 @@ function pushFailed(error) {
   var status = typeof error.status === "number" ? error.status : null;
   if (!PushRules.givesUp(device, status)) {
     // A browser that failed is said so here; a host that is away or failing is not.
-    if (status === null) S.pushFailure = "";
+    if (status === null) NotificationStore.pushFailure.value = "";
     return;
   }
-  S.pushFailure = str(error.sentence);
+  NotificationStore.pushFailure.value = str(error.sentence);
   return heldSubscription()
     .then(function (subscription) {
       if (subscription) return subscription.unsubscribe();
@@ -6472,7 +6476,7 @@ function pushFailed(error) {
    send. The id goes last, so that a page closed halfway drops the subscription at its next
    opening. */
 function dropPush() {
-  S.pushFailure = null;
+  NotificationStore.pushFailure.value = null;
   return heldSubscription()
     .then(function (subscription) {
       if (!subscription) return;
@@ -6535,7 +6539,7 @@ function notifyOfBoard(startedAt) {
     }),
   );
   var step = NotificationRules.poll({
-    previous: S.lastNotices,
+    previous: NotificationStore.lastNotices.value,
     current: current,
     record: Remembered.readNotified(),
     kinds: NotificationRules.kindsOn(notificationSwitches()),
@@ -6543,7 +6547,7 @@ function notifyOfBoard(startedAt) {
     startedAt: startedAt,
     now: Date.now(),
   });
-  S.lastNotices = current;
+  NotificationStore.lastNotices.value = current;
   Remembered.writeNotified(step.record);
   if (step.settle.length) {
     setTimeout(function () {
@@ -6555,7 +6559,7 @@ function notifyOfBoard(startedAt) {
 function settleNotices(waiting) {
   var step = NotificationRules.settle({
     waiting: waiting,
-    current: S.lastNotices,
+    current: NotificationStore.lastNotices.value,
     record: Remembered.readNotified(),
     kinds: NotificationRules.kindsOn(notificationSwitches()),
     hidden: document.hidden,
@@ -6922,9 +6926,15 @@ function stringList(value) {
   });
 }
 
+function countStartForm() {
+  StartFormStore.start.value = Object.assign({}, StartFormStore.start.value, {
+    generation: StartFormStore.start.value.generation + 1,
+  });
+}
+
 function setStartForm(form) {
   var shown = form === "shown";
-  S.start.form = form;
+  StartFormStore.start.value = Object.assign({}, StartFormStore.start.value, { form: form });
   startButton.setAttribute("aria-expanded", shown ? "true" : "false");
   $("start-panel").hidden = !shown;
 }
@@ -6932,7 +6942,7 @@ function setStartForm(form) {
 /* Under the bar the form covers what a view or a session is chosen for, so a choice puts it
    aside. The focus is not left in it, where it would hold the on-screen keyboard open. */
 function hideStartForm() {
-  if (S.start.form !== "shown" || !barStands()) return;
+  if (StartFormStore.start.value.form !== "shown" || !barStands()) return;
   if ($("start-panel").contains(document.activeElement)) document.activeElement.blur();
   setStartForm("hidden");
 }
@@ -6944,7 +6954,7 @@ function revealStartForm() {
 
 /* A form that was put aside comes back as it is; only a closed one is built. */
 function showStartPanel() {
-  if (S.start.form === "closed") {
+  if (StartFormStore.start.value.form === "closed") {
     openStartPanel();
     return;
   }
@@ -6954,7 +6964,7 @@ function showStartPanel() {
 }
 
 function toggleStartPanel() {
-  if (S.start.form === "shown") closeStartPanel();
+  if (StartFormStore.start.value.form === "shown") closeStartPanel();
   else showStartPanel();
 }
 
@@ -6962,16 +6972,16 @@ function toggleStartPanel() {
    never touches it, so what the user typed survives the polls. */
 function openStartPanel() {
   var panel = $("start-panel");
-  S.start.generation += 1;
+  countStartForm();
   revealStartForm();
-  var generation = S.start.generation;
+  var generation = StartFormStore.start.value.generation;
   panel.replaceChildren(startFormPane("div", {}, startHint("Loading…")));
   getJson("start").then(
     function (info) {
-      if (generation === S.start.generation) renderStartForm(panel, info);
+      if (generation === StartFormStore.start.value.generation) renderStartForm(panel, info);
     },
     function (error) {
-      if (generation !== S.start.generation) return;
+      if (generation !== StartFormStore.start.value.generation) return;
       var close = startCloseButton();
       panel.replaceChildren(
         startFormPane(
@@ -7018,11 +7028,11 @@ function pressStartButton() {
     return;
   }
   closeSessionsPage();
-  if (S.start.form !== "shown") showStartPanel();
+  if (StartFormStore.start.value.form !== "shown") showStartPanel();
 }
 
 function dismissStartPanel() {
-  S.start.generation += 1;
+  countStartForm();
   setStartForm("closed");
   $("start-panel").replaceChildren();
 }
@@ -7345,7 +7355,7 @@ function startFailure(text, output) {
     output ? h("pre", { class: "start-output", tabindex: "0", text: output }) : null,
   );
   setStartBusy(false);
-  if (S.start.form === "hidden") returnStartForm();
+  if (StartFormStore.start.value.form === "hidden") returnStartForm();
 }
 
 /* The form comes back by itself over whatever the user went on to, which must not go on taking
@@ -7357,12 +7367,12 @@ function returnStartForm() {
 }
 
 function submitStart(request) {
-  var generation = S.start.generation;
+  var generation = StartFormStore.start.value.generation;
   setStartBusy(true);
   showStartStatus(startHint("Opening a window on the desktop…"));
   sendForReply("start", request).then(
     function (reply) {
-      if (generation !== S.start.generation) return;
+      if (generation !== StartFormStore.start.value.generation) return;
       var body = reply.body || {};
       var name = str(body.name);
       if (reply.ok && name) {
@@ -7375,7 +7385,8 @@ function submitStart(request) {
       }
     },
     function () {
-      if (generation === S.start.generation) startFailure("Could not reach the board server");
+      if (generation === StartFormStore.start.value.generation)
+        startFailure("Could not reach the board server");
     },
   );
 }
@@ -7387,14 +7398,14 @@ function openStartingSession(name, asked, warning, generation) {
   refresh()
     .catch(function () {})
     .then(function () {
-      if (generation !== S.start.generation) return;
+      if (generation !== StartFormStore.start.value.generation) return;
       closeStartPanel();
       /* An ended session of the same name may still be on screen; its terminal is not this one's. */
       if (SelectionStore.sid.value === id) {
         selectSession(null, "decisions");
         render();
       }
-      S.startsMade[id] = { asked: asked, warning: warning };
+      put(StartFormStore.startsMade, id, { asked: asked, warning: warning });
       openSession(id);
       if (warning) setNote(warning);
       followStarting(null);
