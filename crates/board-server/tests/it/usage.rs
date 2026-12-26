@@ -65,7 +65,7 @@ wait $!
         );
         manager.script(
             "systemctl",
-            r#"printf '%s\n' "$@" >question
+            r#"[ -e question ] || printf '%s\n' "$@" >question
 [ ! -e manager-is-out ] || exit 1
 if [ -d "units/${3%.service}" ]; then
   printf 'LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=1\n'
@@ -127,7 +127,9 @@ fi
     /// As [`UserManager::runs_script`], but `script` waits for [`UserManager::release`].
     fn holds_script(&self, script: &str) {
         fs::write(self.path("held"), "").expect("the hold");
-        self.runs_script(&format!("while [ -e held ]; do sleep 0.01; done\n{script}"));
+        self.runs_script(&format!(
+            "echo $$ >>held-runs\nwhile [ -e held ]; do sleep 0.01; done\n{script}"
+        ));
     }
 
     fn release(&self) {
@@ -460,8 +462,7 @@ async fn a_reading_is_stale_for_a_run_under_way_while_one_is_waited_for() {
     let reader = Reader::start_with(manager.tool(), SHORT, settings);
     reader.until_label("example-one").await;
     manager.holds(&accounts("example-two"));
-    let earlier_runs = manager.runs().len();
-    until(|| manager.runs().len() > earlier_runs, "a held run").await;
+    until(|| !manager.processes("held-runs").is_empty(), "a held run").await;
 
     clock.move_to("2030-01-01T04:10:00Z");
     let answer = reader.board.get("/api/usage").await.json();
@@ -526,9 +527,10 @@ async fn a_run_of_an_earlier_server_is_no_failure_and_the_next_tick_reads() {
         question,
         "--user\nshow\nagent-board-usage.service\n-p\nLoadState,ActiveState,SubState,MainPID\n"
     );
+    // Not after the release: a run that ends between a refusal and the question is a failure.
+    assert!(!logged().contains("cannot read the usage"), "{}", logged());
     manager.release();
     reader.until_label("example-one").await;
-    assert!(!logged().contains("cannot read the usage"), "{}", logged());
 }
 
 #[tokio::test]
