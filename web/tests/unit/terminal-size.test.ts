@@ -1,8 +1,8 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
 import * as TerminalSize from "../../src/rules/terminal-size.ts";
+import type { Extent, FollowerPage, Size, SizeFrame, Timer } from "../../src/rules/terminal-size.ts";
 
 const { MIN_COLUMNS, room, fit, leastHeight, Follower } = TerminalSize;
 
@@ -17,33 +17,33 @@ const OTHER_SIZE = { cols: 120, rows: 40 };
 function newClock() {
   let now = 0;
   let nextId = 1;
-  const timers = new Map();
+  const timers = new Map<Timer, { callback: () => void; due: number }>();
   return {
-    setTimeout: function (callback, ms) {
+    setTimeout: function (callback: () => void, ms: number) {
       const id = nextId++;
       timers.set(id, { callback: callback, due: now + ms });
       return id;
     },
-    clearTimeout: function (id) {
+    clearTimeout: function (id: Timer) {
       timers.delete(id);
     },
     pending: function () {
       return timers.size;
     },
-    advance: function (ms) {
+    advance: function (ms: number) {
       const target = now + ms;
       for (;;) {
-        let nextId = null;
+        let nextId: Timer | null = null;
         for (const [id, timer] of timers) {
           if (
             timer.due <= target &&
-            (nextId === null || timer.due < timers.get(nextId).due)
+            (nextId === null || timer.due < timers.get(nextId)!.due)
           ) {
             nextId = id;
           }
         }
         if (nextId === null) break;
-        const timer = timers.get(nextId);
+        const timer = timers.get(nextId)!;
         timers.delete(nextId);
         now = timer.due;
         timer.callback();
@@ -53,18 +53,28 @@ function newClock() {
   };
 }
 
+type SetupOptions = {
+  measure?: Size | null;
+  current?: Size | null;
+  visible?: boolean;
+  focused?: boolean;
+  mayHaveSettled?: () => void;
+};
+
+type State = { measure: Size | null; current: Size | null; sendOk: boolean };
+
 /* A follower on a page whose measured and current sizes the test sets, recording every frame the
    follower sends. */
-function setup(options) {
+function setup(options?: SetupOptions) {
   options = options || {};
   const clock = newClock();
-  const state = {
+  const state: State = {
     measure: options.measure === undefined ? SIZE : options.measure,
     current: options.current === undefined ? null : options.current,
     sendOk: true,
   };
-  const sent = [];
-  const page = {
+  const sent: SizeFrame[] = [];
+  const page: FollowerPage = {
     measure: function () {
       return state.measure;
     },
@@ -89,14 +99,14 @@ function setup(options) {
 }
 
 /* A connection whose first catch-up has ended with `isResponder`. */
-function endCatchUp(t, isResponder) {
+function endCatchUp(t: ReturnType<typeof setup>, isResponder: boolean) {
   t.follower.connected();
   t.follower.resetApplied();
   t.follower.responderApplied(isResponder);
 }
 
 /* A connection whose first catch-up has ended with `isResponder` and whose settle has run out. */
-function catchUp(t, isResponder) {
+function catchUp(t: ReturnType<typeof setup>, isResponder: boolean) {
   endCatchUp(t, isResponder);
   t.clock.advance(SETTLE_MS);
 }
@@ -123,11 +133,17 @@ function hiddenAndLostFocus() {
   return t;
 }
 
-function fitFrame(size) {
+function fitFrame(size: Size) {
   return { type: "fit", cols: size.cols, rows: size.rows };
 }
 
 const RELEASE = { type: "release" };
+
+/* The rules check their measures themselves, so a room or cell without one of its sides is handed
+   over as if it were whole. */
+function incomplete(extent: Partial<Extent>) {
+  return extent as unknown as Extent;
+}
 
 test("fit counts the columns and rows a wide room holds", function () {
   assert.deepStrictEqual(
@@ -156,13 +172,13 @@ test("fit gives a room narrower than the minimum the minimum columns and counts 
 test("fit returns the largest column count whose rounded drawn width fits a fractional character width", function () {
   for (const width of [8.43, 7.8, 9.6015625]) {
     for (const roomWidth of [700, 1000, 1457, 1458, 1459, 1460, 1700]) {
-      const { cols } = fit({ width: roomWidth, height: 900 }, { width, height: 20 });
+      const { cols } = fit({ width: roomWidth, height: 900 }, { width, height: 20 })!;
       assert.ok(Math.round(cols * width) <= roomWidth, `${cols} columns of ${width} overflow ${roomWidth}`);
       assert.ok(Math.round((cols + 1) * width) > roomWidth, `${cols + 1} columns of ${width} fit ${roomWidth}`);
     }
   }
   // 1458 / 8.43 is 172.9, but 173 columns draw round(1458.39) = 1458 pixels.
-  assert.strictEqual(fit({ width: 1458, height: 900 }, { width: 8.43, height: 20 }).cols, 173);
+  assert.strictEqual(fit({ width: 1458, height: 900 }, { width: 8.43, height: 20 })!.cols, 173);
 });
 
 test("fit counts the rows below the minimum from the rounded width of the minimum columns", function () {
@@ -208,8 +224,8 @@ test("fit is null for a measure that is zero, negative, not finite or missing", 
   assert.strictEqual(fit({ width: 1000, height: Infinity }, cell), null);
   assert.strictEqual(fit(room, { width: NaN, height: 20 }), null);
   assert.strictEqual(fit(room, { width: 10, height: Infinity }), null);
-  assert.strictEqual(fit({ width: 1000 }, cell), null);
-  assert.strictEqual(fit(room, { height: 20 }), null);
+  assert.strictEqual(fit(incomplete({ width: 1000 }), cell), null);
+  assert.strictEqual(fit(room, incomplete({ height: 20 })), null);
   assert.strictEqual(fit(undefined, cell), null);
   assert.strictEqual(fit(room, null), null);
 });
@@ -233,9 +249,9 @@ test("the least height is five rows at the scale the terminal is shown at", func
 test("a room of the least height fits 5 rows, and one of twice that height 10", function () {
   const cell = { width: 7.8, height: 18 };
   for (const width of [320, 375, 390, 667, 844]) {
-    const least = leastHeight({ width, height: 500 }, cell);
-    assert.strictEqual(fit({ width, height: least }, cell).rows, 5, `${width} wide`);
-    assert.strictEqual(fit({ width, height: 2 * least }, cell).rows, 10, `${width} wide, twice`);
+    const least = leastHeight({ width, height: 500 }, cell)!;
+    assert.strictEqual(fit({ width, height: least }, cell)!.rows, 5, `${width} wide`);
+    assert.strictEqual(fit({ width, height: 2 * least }, cell)!.rows, 10, `${width} wide, twice`);
   }
 });
 
@@ -267,28 +283,28 @@ test("room is the visible band below the frame less what is held below it, the b
 test("room has no floor in pixels", function () {
   const small = room({ ...BAND, viewportHeight: 190 });
   assert.deepStrictEqual(small, { width: 800, height: 30 });
-  assert.strictEqual(fit(small, { width: 10, height: 20 }).rows, 5);
+  assert.strictEqual(fit(small, { width: 10, height: 20 })!.rows, 5);
 
   const hidden = room({ ...BAND, frameTop: 700 });
   assert.deepStrictEqual(hidden, { width: 800, height: 0 });
-  assert.strictEqual(fit(hidden, { width: 10, height: 20 }).rows, 5);
+  assert.strictEqual(fit(hidden, { width: 10, height: 20 })!.rows, 5);
 });
 
 test("room counts the visible band from where the visible viewport is scrolled to", function () {
-  assert.strictEqual(room({ ...BAND, viewportTop: 120, frameTop: 220 }).height, 440);
+  assert.strictEqual(room({ ...BAND, viewportTop: 120, frameTop: 220 })!.height, 440);
 });
 
 test("room rounds the height down to whole pixels", function () {
-  assert.strictEqual(room({ ...BAND, viewportHeight: 600.9 }).height, 440);
+  assert.strictEqual(room({ ...BAND, viewportHeight: 600.9 })!.height, 440);
 });
 
 test("room keeps the last row of the terminal above the key row as the keyboard opens", function () {
   const cell = { width: 7.8, height: 18 };
   const scale = 375 / 468;
   const phone = { width: 375, viewportTop: 0, frameTop: 44, below: 60, frameBorders: 2, framePadding: 4 };
-  const rowsWith = function (viewportHeight, viewportTop, frameTop) {
+  const rowsWith = function (viewportHeight: number, viewportTop: number, frameTop: number) {
     const measures = { ...phone, viewportTop, viewportHeight, frameTop };
-    const { rows } = fit(room(measures), cell);
+    const { rows } = fit(room(measures), cell)!;
     const lastRowBottom = frameTop + measures.frameBorders + measures.framePadding + rows * cell.height * scale;
     assert.ok(
       lastRowBottom <= viewportTop + viewportHeight - measures.below,
@@ -1153,7 +1169,7 @@ test("a page is not settled while it catches up again on the same connection", f
 /* A settled page and what isSettled() said, and how many frames were sent, at each call of
    mayHaveSettled() since. */
 function settledAndTold() {
-  const told = [];
+  const told: [boolean, number][] = [];
   const t = setup({
     current: SIZE,
     mayHaveSettled: () => told.push([t.follower.isSettled(), t.sent.length]),
@@ -1161,8 +1177,7 @@ function settledAndTold() {
   catchUp(t, true);
   told.length = 0;
   t.sent.length = 0;
-  t.told = told;
-  return t;
+  return { ...t, told: told };
 }
 
 test("the page is told once a changed room has settled", function () {

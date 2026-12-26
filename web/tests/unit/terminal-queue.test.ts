@@ -1,19 +1,24 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
 import xterm from "@xterm/xterm/lib/xterm.js";
+import type { Terminal as XtermTerminal } from "@xterm/xterm";
 import { TerminalQueue } from "../../src/rules/terminal-queue.ts";
+import type { QueueSteps, QueueTerminal } from "../../src/rules/terminal-queue.ts";
 
 const { Terminal } = xterm;
 
-function newTerminal(cols, rows) {
+function newTerminal(cols: number, rows: number) {
   return new Terminal({ allowProposedApi: true, cols: cols, rows: rows });
 }
 
+type Calls = { reset: number; size: number[][]; responder: boolean[]; order: string[] };
+
 /* What the page does after each step, recorded, with the order the steps ran in. */
-function recordingSteps(onResponder) {
-  const calls = { reset: 0, size: [], responder: [], order: [] };
+function recordingSteps(
+  onResponder?: (isResponder: boolean) => void,
+): QueueSteps & { calls: Calls } {
+  const calls: Calls = { reset: 0, size: [], responder: [], order: [] };
   return {
     calls: calls,
     reset: function () {
@@ -34,23 +39,23 @@ function recordingSteps(onResponder) {
 
 /* The text of a screen row (1-based). A resize that shrinks the terminal below the cursor scrolls
    the buffer, so the viewport starts at baseY rather than at line 0. */
-function row(term, n) {
+function row(term: XtermTerminal, n: number) {
   const buffer = term.buffer.active;
-  return buffer.getLine(buffer.baseY + n - 1).translateToString(true);
+  return buffer.getLine(buffer.baseY + n - 1)!.translateToString(true);
 }
 
 /* Resolves when the queue has run its last step, which the test makes a responder step. */
 function finished() {
-  let resolve;
-  const promise = new Promise(function (r) {
+  let resolve!: () => void;
+  const promise = new Promise<void>(function (r) {
     resolve = r;
   });
   return { promise: promise, done: resolve };
 }
 
 /* Resolves once xterm.js has parsed everything it was given before this call. */
-function parsed(term) {
-  return new Promise(function (resolve) {
+function parsed(term: XtermTerminal) {
+  return new Promise<void>(function (resolve) {
     term.write("", resolve);
   });
 }
@@ -103,7 +108,7 @@ test("output after a size is placed for the new size, growing and shrinking", as
 test("output before a size is drawn at the size before and output after it at the size after", async function () {
   const term = newTerminal(80, 24);
   const line = "0123456789".repeat(10);
-  const before = {};
+  const before: { first?: string; second?: string } = {};
   const end = finished();
   /* The first responder step sits between the two sizes' outputs and reads the screen as it is
      then; growing the terminal afterwards reflows the wrapped line, so it cannot be read later. */
@@ -152,9 +157,9 @@ test("steps not started when the connection drops do not run, and nothing runs a
   assert.strictEqual(row(dropped, 1), "pending");
 
   const real = newTerminal(80, 24);
-  const touched = [];
+  const touched: string[] = [];
   let closed = false;
-  const watched = {
+  const watched: QueueTerminal = {
     write: function (data, callback) {
       if (closed) touched.push("write");
       return real.write(data, callback);
@@ -255,7 +260,7 @@ test("two thousand small frames are drawn within a few timer turns", async funct
 test("a responder step takes effect only after the output before it is in the buffer", async function () {
   const term = newTerminal(80, 24);
   const end = finished();
-  let seen = null;
+  let seen: string | null = null;
   const steps = recordingSteps(function () {
     seen = row(term, 1);
     end.done();
@@ -293,7 +298,7 @@ test("the output step runs once for each parsed chunk, before the next step star
   const term = newTerminal(80, 24);
   const end = finished();
   const steps = recordingSteps(end.done);
-  const seen = [];
+  const seen: { text: string; idle: boolean }[] = [];
   steps.output = function () {
     steps.calls.order.push("output");
     seen.push({ text: row(term, 1), idle: queue.isIdle() });
