@@ -1,11 +1,14 @@
-//! `scripts/build` as a process: what it does about sessions that run while it replaces a binary.
-//! It runs as a copy in a temporary source checkout, with stand-ins for `rustup` and `cargo`, so
-//! nothing is compiled and no real checkout is written to.
+//! `scripts/build` as a process: what it needs and runs to build, and what it does about sessions
+//! that run while it replaces a binary. It runs as a copy in a temporary source checkout, with
+//! stand-ins for `rustup`, `cargo`, `node` and `npm`, so nothing is compiled or downloaded and no
+//! real checkout is written to.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
+use std::env;
+use std::ffi::OsStr;
 use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -52,7 +55,15 @@ impl Build {
             source.join("scripts/build"),
         )
         .expect("the script is copied");
+        fs::create_dir(source.join("web")).expect("a directory for the page");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/package.json"),
+            source.join("web/package.json"),
+        )
+        .expect("the page's manifest is copied");
         build.sandbox.stand_in_as_given("rustup", "#!/bin/sh\n");
+        build.stand_in_node("999.0.0");
+        build.stand_in_npm("");
         build.stand_in_cargo();
         build
     }
@@ -73,11 +84,55 @@ impl Build {
         self.sandbox.stand_in_as_given(
             "cargo",
             &format!(
-                "#!/bin/sh\nmkdir -p '{directory}'\nrm -f '{BUILT}'\nln '{product}' '{BUILT}'\n",
+                "#!/bin/sh\n{record}mkdir -p '{directory}'\nrm -f '{BUILT}'\nln '{product}' '{BUILT}'\n",
+                record = self.record("cargo $1"),
                 directory = Path::new(BUILT).parent().expect("its directory").display(),
                 product = self.product.display(),
             ),
         );
+    }
+
+    fn stand_in_node(&self, version: &str) {
+        self.sandbox
+            .stand_in_as_given("node", &format!("#!/bin/sh\necho 'v{version}'\n"));
+    }
+
+    /// An `npm` that records its run and then does what `script` says.
+    fn stand_in_npm(&self, script: &str) {
+        self.sandbox.stand_in_as_given(
+            "npm",
+            &format!("#!/bin/sh\n{}{script}\n", self.record("npm $*")),
+        );
+    }
+
+    /// The line of a stand-in that records `call` and the directory it runs in.
+    fn record(&self, call: &str) -> String {
+        format!(
+            "echo \"{call} in $(pwd -P)\" >> '{}'\n",
+            self.record_file().display()
+        )
+    }
+
+    fn record_file(&self) -> PathBuf {
+        self.root.path().join("steps")
+    }
+
+    /// The recorded steps in their order; none when nothing was built.
+    fn steps(&self) -> Vec<String> {
+        fs::read_to_string(self.record_file())
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Makes `version` the lowest Node version the page can be built with.
+    fn need_node(&self, version: &str) {
+        fs::write(
+            self.source().join("web/package.json"),
+            format!("{{\n  \"engines\": {{\n    \"node\": \">={version}\"\n  }}\n}}\n"),
+        )
+        .expect("the page's manifest is written");
     }
 
     fn source(&self) -> PathBuf {
@@ -92,11 +147,36 @@ impl Build {
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        self.run_with_path(args, &self.sandbox.search_path())
+    }
+
+    /// Runs the script with a `PATH` that has what it needs up to its checks, except `missing`,
+    /// which the system directories may have.
+    fn run_without(&self, missing: &str) -> Output {
+        let programs = report_dir();
+        let search_path = self.sandbox.search_path();
+        for name in [
+            "bash", "dirname", "readlink", "sed", "rustup", "node", "npm",
+        ] {
+            if name == missing {
+                continue;
+            }
+            let program = env::split_paths(&search_path)
+                .map(|directory| directory.join(name))
+                .find(|program| program.exists())
+                .expect("the sandbox has the program");
+            symlink(program, programs.path().join(name)).expect("a link to the program");
+        }
+        self.run_with_path(&[], programs.path().as_os_str())
+    }
+
+    fn run_with_path(&self, args: &[&str], search_path: &OsStr) -> Output {
         Command::new("bash")
             .arg(self.source().join("scripts/build"))
             .args(args)
             .env_clear()
             .envs(self.sandbox.env())
+            .env("PATH", search_path)
             .stdin(Stdio::null())
             .output()
             .expect("the script runs")
@@ -165,6 +245,135 @@ fn printed_commands(refusal: &str) -> [String; 2] {
         .step_by(2)
         .map(str::to_owned);
     [(); 2].map(|()| quoted.next().expect("a command"))
+}
+
+/// The steps of a whole build of the sources at `source`.
+fn whole_build(source: &Path) -> [String; 3] {
+    let source = source.canonicalize().expect("the sources are there");
+    let web = source.join("web");
+    [
+        format!("npm ci --ignore-scripts in {}", web.display()),
+        format!("npm run build in {}", web.display()),
+        format!("cargo build in {}", source.display()),
+    ]
+}
+
+/// The script ended before it built anything, and left the installed [`OLD_BINARY`].
+#[track_caller]
+fn assert_nothing_was_built(build: &Build, output: &Output) {
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(build.steps(), [""; 0]);
+    assert_eq!(installed(&build.source()), OLD_BINARY.as_bytes());
+}
+
+#[test]
+fn the_page_is_built_before_the_program() {
+    let build = Build::producing(NEW_BINARY);
+
+    let output = build.run(&[]);
+
+    assert_goes_on(&build, &output, &build.source());
+    assert_eq!(build.steps(), whole_build(&build.source()));
+}
+
+#[test]
+fn a_build_for_another_checkout_builds_the_page_of_the_sources() {
+    let build = Build::producing(NEW_BINARY);
+    let target = build.root.path().join("target-checkout");
+    checkout(&target);
+
+    let output = build.run(&["--into", target.to_str().expect("a UTF-8 path")]);
+
+    assert_goes_on(&build, &output, &target);
+    assert_eq!(build.steps(), whole_build(&build.source()));
+}
+
+#[test]
+fn a_missing_node_or_npm_is_told_before_anything_is_built() {
+    for missing in ["node", "npm"] {
+        let build = Build::producing(NEW_BINARY);
+        build.need_node("22.12");
+        install(&build.source(), OLD_BINARY);
+
+        let output = build.run_without(missing);
+
+        assert_nothing_was_built(&build, &output);
+        assert!(
+            stderr(&output).contains("Node 22.12 or later, with npm, is required"),
+            "without {missing}: {output:?}"
+        );
+    }
+}
+
+#[test]
+fn a_node_older_than_the_page_needs_is_refused_with_both_versions() {
+    for (needed, found) in [
+        ("22.12", "22.9.0"),
+        ("22.12", "9.11.2"),
+        ("30.2", "24.22.1"),
+    ] {
+        let build = Build::producing(NEW_BINARY);
+        build.need_node(needed);
+        build.stand_in_node(found);
+        install(&build.source(), OLD_BINARY);
+
+        let output = build.run(&[]);
+
+        assert_nothing_was_built(&build, &output);
+        let said = stderr(&output);
+        assert!(
+            said.contains(&format!("Node {found} is too old"))
+                && said.contains(&format!("install {needed} or later")),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn a_node_from_the_needed_version_on_builds_the_page() {
+    for (needed, found) in [
+        ("22.12", "22.12.0"),
+        ("22.9", "22.12.0"),
+        ("22.12", "100.0.0"),
+    ] {
+        let build = Build::producing(NEW_BINARY);
+        build.need_node(needed);
+        build.stand_in_node(found);
+
+        let output = build.run(&[]);
+
+        assert_goes_on(&build, &output, &build.source());
+    }
+}
+
+#[test]
+fn a_failed_page_build_leaves_the_installed_binary() {
+    for (failing, steps_run) in [("ci", 1), ("run", 2)] {
+        let build = Build::producing(NEW_BINARY);
+        build.stand_in_npm(&format!("[ \"$1\" != {failing} ]"));
+        install(&build.source(), OLD_BINARY);
+
+        let output = build.run(&[]);
+
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(build.steps(), whole_build(&build.source())[..steps_run]);
+        assert_eq!(installed(&build.source()), OLD_BINARY.as_bytes());
+    }
+}
+
+#[test]
+fn a_mistaken_target_is_told_before_a_node_that_is_too_old() {
+    let build = Build::new();
+    build.stand_in_node("1.0.0");
+    let target = build.root.path().join("no-checkout");
+
+    let output = build.run(&["--into", target.to_str().expect("a UTF-8 path")]);
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        stderr(&output).contains("is not a board checkout"),
+        "{output:?}"
+    );
 }
 
 #[test]

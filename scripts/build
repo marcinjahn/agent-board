@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
-# Builds the static agent-board binary with the pinned toolchain and installs it at
+# Builds the page and, with the pinned toolchain, the static agent-board binary, and installs it at
 # <checkout>/.bin/agent-board, where bin/agent-board looks for it. <checkout> defaults to the
 # checkout this script lives in; --into builds this checkout's sources for another one.
 set -euo pipefail
 
 target=x86_64-unknown-linux-musl
-
-if ! command -v rustup >/dev/null 2>&1; then
-    echo "scripts/build: rustup is required to build the board; install it from https://rustup.rs" >&2
-    exit 1
-fi
 
 usage() {
     echo "usage: scripts/build [--into <checkout>]" >&2
@@ -29,6 +24,32 @@ if [[ ! -f $checkout/bin/agent-board || ! -f $checkout/Cargo.toml || ! -d $check
     echo "scripts/build: $checkout is not a board checkout (bin/agent-board, Cargo.toml or crates/board-cli is missing)" >&2
     exit 1
 fi
+
+if ! command -v rustup >/dev/null 2>&1; then
+    echo "scripts/build: rustup is required to build the board; install it from https://rustup.rs" >&2
+    exit 1
+fi
+
+needed_node=$(sed -n 's/.*"node": *">=\([0-9.]*\)".*/\1/p' "$source_root/web/package.json")
+if [[ -z $needed_node ]]; then
+    echo "scripts/build: $source_root/web/package.json names no lowest Node version (engines.node as \">=<version>\")" >&2
+    exit 1
+fi
+
+# Version managers choose the Node by directory, so it is asked where the page is built.
+cd "$source_root/web"
+if ! command -v npm >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1 || ! found_node=$(node --version); then
+    echo "scripts/build: Node $needed_node or later, with npm, is required to build the board's page; install it from https://nodejs.org" >&2
+    exit 1
+fi
+found_node=${found_node#v}
+if ! printf '%s\n' "$needed_node" "$found_node" | sort --version-sort --check=quiet; then
+    echo "scripts/build: Node $found_node is too old to build the board's page; install $needed_node or later from https://nodejs.org" >&2
+    exit 1
+fi
+
+npm ci --ignore-scripts
+npm run build
 
 cd "$source_root"
 rustup toolchain install
