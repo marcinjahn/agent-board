@@ -4,24 +4,29 @@ use std::env;
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
 
-use board_core::config::{ConfigError, Endpoint, SESSION_KEY_VARIABLE};
+use board_core::config::{ConfigError, Endpoint, SESSION_KEY_VARIABLE, control_socket_directory};
+use board_session_host::socket_dir::SocketDirectory;
 use ureq::http::HeaderValue;
 
 use crate::checkout::Checkout;
 use crate::service::{InvalidService, ServerControl, Systemctl};
 
-/// The checkout of the running binary, the board server's endpoint, who runs that server and what
-/// its requests are authorized with, read once at process start.
+/// The checkout of the running binary, the board server's endpoint, who runs that server, what
+/// a session's requests to it are authorized with and where the control sockets are, read once at
+/// process start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Context {
     pub checkout: Checkout,
     pub endpoint: Endpoint,
     pub control: ServerControl,
     pub systemctl: Systemctl,
-    /// The `Authorization` of every request to the board server, in a session that has a session
-    /// key.
+    /// The `Authorization` of a session's requests to the board server, in a session that has a
+    /// session key.
     pub authorization: Option<HeaderValue>,
+    /// The directory of the control sockets, unless no runtime directory is set.
+    pub control_sockets: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -48,7 +53,18 @@ impl Context {
             control: ServerControl::from_env()?,
             systemctl: Systemctl::default(),
             authorization: env::var_os(SESSION_KEY_VARIABLE).and_then(|key| bearer(&key)),
+            control_sockets: control_socket_directory(
+                |name| env::var_os(name),
+                env::home_dir().as_deref(),
+            ),
         })
+    }
+
+    /// The socket of the owner's channel, whether or not a server has opened it.
+    #[must_use]
+    pub fn owners_channel(&self) -> Option<PathBuf> {
+        let directory = SocketDirectory::new(self.control_sockets.clone()?);
+        Some(directory.owners_channel_path(self.endpoint.port))
     }
 }
 

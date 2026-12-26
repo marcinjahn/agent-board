@@ -9,14 +9,22 @@ use axum::http::{HeaderMap, HeaderName};
 use board_core::listen::ListenAddresses;
 use board_session_host::secret::{SecretDigest, SessionKey};
 
+/// The mark of a request that came over the owner's channel, as an extension of the request.
+///
+/// Only the code that accepts a connection can set it: nothing a request holds becomes an
+/// extension. It says that the peer has the user's id, which a session on the host has as well.
+#[derive(Debug, Clone, Copy)]
+pub struct OwnersChannel;
+
 /// The sender of a request.
 ///
-/// A request comes from this machine only if its peer is loopback and nothing in it shows that a
-/// proxy passed it on. Both signs are asked for, because a proxy may be set not to add headers,
-/// and a client chooses its own `Host`.
+/// A request over the owner's channel comes from this machine. One to the port does only if its
+/// peer is loopback and nothing in it shows that a proxy passed it on. Both signs are asked for,
+/// because a proxy may be set not to add headers, and a client chooses its own `Host`.
 #[derive(Debug, Clone)]
 pub(crate) struct Caller {
     address: Option<IpAddr>,
+    on_owners_channel: bool,
     on_this_machine: bool,
     forwarded_for: Vec<Option<IpAddr>>,
 }
@@ -24,6 +32,7 @@ pub(crate) struct Caller {
 impl Caller {
     /// The sender of the request with `parts`, to the board on `port`.
     pub fn of(parts: &Parts, port: u16) -> Self {
+        let on_owners_channel = parts.extensions.get::<OwnersChannel>().is_some();
         let address = parts
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
@@ -37,7 +46,8 @@ impl Caller {
         let forwarded = parts.headers.keys().any(tells_of_a_proxy);
         Self {
             address,
-            on_this_machine: loopback_peer && loopback_host && !forwarded,
+            on_owners_channel,
+            on_this_machine: on_owners_channel || (loopback_peer && loopback_host && !forwarded),
             forwarded_for: forwarded_for(&parts.headers),
         }
     }
@@ -45,6 +55,10 @@ impl Caller {
     /// The peer's address, if it is known.
     pub const fn address(&self) -> Option<IpAddr> {
         self.address
+    }
+
+    pub const fn is_on_owners_channel(&self) -> bool {
+        self.on_owners_channel
     }
 
     pub const fn is_this_machine(&self) -> bool {
@@ -170,6 +184,29 @@ mod tests {
             &["Bearer abs_example", "Bearer abs_example"],
         ] {
             assert_eq!(credential(values), Credential::NotRecognised, "{values:?}");
+        }
+    }
+
+    #[test]
+    fn a_request_over_the_owners_channel_is_from_this_machine_and_has_no_address() {
+        for (name, value) in [LOOPBACK_HOST, ("X-Forwarded-For", "192.0.2.7")] {
+            let request = Request::builder()
+                .extension(OwnersChannel)
+                .header(name, value);
+
+            let caller = Caller::of(&request.body(()).unwrap().into_parts().0, PORT);
+
+            assert!(caller.is_this_machine(), "{name}");
+            assert!(caller.is_on_owners_channel(), "{name}");
+            assert_eq!(caller.address(), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn no_header_puts_a_caller_on_the_owners_channel() {
+        for name in ["OwnersChannel", "Owners-Channel", "X-Owners-Channel"] {
+            let caller = caller(Some("127.0.0.1"), &[LOOPBACK_HOST, (name, "true")]);
+            assert!(!caller.is_on_owners_channel(), "{name}");
         }
     }
 

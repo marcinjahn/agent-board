@@ -26,6 +26,8 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 /// `serve` with nothing in its environment but what the test gives it. Its `PATH` holds no program
 /// at all: without a `PATH` it would search the system's directories, where a real `gh` may be.
 fn command(state: &Path, port: u16, home: &Path) -> Command {
+    let runtime = home.join("run");
+    fs::create_dir_all(&runtime).expect("the runtime directory");
     let mut command = Command::new(assert_cmd::cargo::cargo_bin!("agent-board"));
     command
         .arg("serve")
@@ -35,7 +37,7 @@ fn command(state: &Path, port: u16, home: &Path) -> Command {
         .env("AGENT_BOARD_STATE", state)
         .env("AGENT_BOARD_PRIVATE_DIR", home.join("private"))
         .env("AGENT_BOARD_PORT", port.to_string())
-        .env("AGENT_BOARD_RUNTIME_DIR", home.join("run"))
+        .env("AGENT_BOARD_RUNTIME_DIR", runtime)
         .env("AGENT_BOARD_PROJECTS_DIR", home.join(".claude/projects"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

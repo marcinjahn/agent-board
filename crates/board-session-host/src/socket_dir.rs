@@ -24,6 +24,7 @@ pub use naming::SessionNaming;
 const SOCKET_EXTENSION: &str = "sock";
 const LOCK_EXTENSION: &str = "lock";
 pub(crate) const ERROR_EXTENSION: &str = "error";
+const OWNERS_CHANNEL_EXTENSION: &str = "channel";
 const DIRECTORY_MODE: u32 = 0o700;
 
 /// The directory that holds the control sockets, private to the user.
@@ -99,6 +100,13 @@ impl SocketDirectory {
     #[must_use]
     pub fn error_path(&self, name: &SessionName) -> PathBuf {
         self.path.join(format!("{name}.{ERROR_EXTENSION}"))
+    }
+
+    /// `<path>/owner-<port>.channel`, the socket of the owner's channel of the board on `port`.
+    #[must_use]
+    pub fn owners_channel_path(&self, port: u16) -> PathBuf {
+        self.path
+            .join(format!("owner-{port}.{OWNERS_CHANNEL_EXTENSION}"))
     }
 
     /// The names of the sessions that have a control socket, sorted. Entries that are not
@@ -297,6 +305,20 @@ mod tests {
         let path = directory.socket_path(&name);
 
         assert_eq!(path, Path::new("/tmp/board/agent-board/work-1.sock"));
+    }
+
+    #[test]
+    fn the_owners_channel_is_no_file_of_a_session() {
+        let runtime = tempfile::tempdir().unwrap();
+        let directory = SocketDirectory::new(runtime.path().join(BOARD_NAME));
+        directory.ensure().unwrap();
+        let path = directory.owners_channel_path(7000);
+
+        let _channel = std::os::unix::net::UnixListener::bind(&path).unwrap();
+
+        assert_eq!(path, directory.path().join("owner-7000.channel"));
+        assert_eq!(directory.sessions().unwrap(), []);
+        assert!(directory.files().unwrap().is_empty());
     }
 
     #[test]

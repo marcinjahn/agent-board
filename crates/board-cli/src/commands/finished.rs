@@ -28,7 +28,7 @@ pub fn run(
         return Err(Failure::new(USAGE));
     }
     let body = json!({ "note": note }).to_string();
-    Client::new(ctx)
+    Client::of_session(ctx)
         .request("POST", &format!("sessions/{sid}/finished"), Some(&body))
         .map_err(|error| server_failure(&error))?;
     current_session::keep_alive(ctx, sid);

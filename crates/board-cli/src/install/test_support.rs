@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -339,9 +340,17 @@ pub fn unused_port() -> u16 {
         .port()
 }
 
+/// Where a request reached the stub server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Port,
+    OwnersChannel,
+}
+
 /// What the stub server received in one request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
+    pub way: Way,
     pub method: String,
     pub path: String,
     headers: Vec<(String, String)>,
@@ -384,9 +393,21 @@ pub struct StubServer {
 impl StubServer {
     /// A server listening on a port of its own from the start.
     pub fn start(on_shutdown: OnShutdown) -> Self {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        Self::spawn(port, on_shutdown, move |_| Some(listener))
+        let (port, listener) = bind_free_port();
+        Self::spawn(port, on_shutdown, move |_| Some(Listeners::port(listener)))
+    }
+
+    /// As [`StubServer::start`], with an owner's channel in `directory`.
+    pub fn start_with_owners_channel(on_shutdown: OnShutdown, directory: &SocketDirectory) -> Self {
+        let (port, listener) = bind_free_port();
+        directory.ensure().unwrap();
+        let channel = UnixListener::bind(directory.owners_channel_path(port)).unwrap();
+        Self::spawn(port, on_shutdown, move |_| {
+            Some(Listeners {
+                port: listener,
+                channel: Some(channel),
+            })
+        })
     }
 
     /// A server that starts listening on `port` only once `trigger` exists, as the service's
@@ -397,7 +418,7 @@ impl StubServer {
                 if trigger.exists()
                     && let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
                 {
-                    return Some(listener);
+                    return Some(Listeners::port(listener));
                 }
                 thread::sleep(STUB_POLL);
             }
@@ -408,7 +429,7 @@ impl StubServer {
     fn spawn(
         port: u16,
         on_shutdown: OnShutdown,
-        listen: impl FnOnce(&AtomicBool) -> Option<TcpListener> + Send + 'static,
+        listen: impl FnOnce(&AtomicBool) -> Option<Listeners> + Send + 'static,
     ) -> Self {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
@@ -416,8 +437,8 @@ impl StubServer {
             let requests = Arc::clone(&requests);
             let stop = Arc::clone(&stop);
             move || {
-                if let Some(listener) = listen(&stop) {
-                    serve(&listener, &stop, on_shutdown, &requests);
+                if let Some(listeners) = listen(&stop) {
+                    serve(&listeners, &stop, on_shutdown, &requests);
                 }
             }
         });
@@ -444,19 +465,58 @@ impl Drop for StubServer {
     }
 }
 
+fn bind_free_port() -> (u16, TcpListener) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    (listener.local_addr().unwrap().port(), listener)
+}
+
+/// What a stub server listens on.
+struct Listeners {
+    port: TcpListener,
+    channel: Option<UnixListener>,
+}
+
+impl Listeners {
+    fn port(port: TcpListener) -> Self {
+        Self {
+            port,
+            channel: None,
+        }
+    }
+
+    fn set_nonblocking(&self) {
+        self.port.set_nonblocking(true).unwrap();
+        if let Some(channel) = &self.channel {
+            channel.set_nonblocking(true).unwrap();
+        }
+    }
+
+    /// Answers the next request that waits, or fails when none does.
+    fn serve_next(&self) -> io::Result<Request> {
+        if let Some(channel) = &self.channel
+            && let Ok((stream, _)) = channel.accept()
+        {
+            stream.set_nonblocking(false)?;
+            stream.set_read_timeout(Some(STUB_READ_TIMEOUT))?;
+            return serve_one(stream, Way::OwnersChannel);
+        }
+        let (stream, _) = self.port.accept()?;
+        stream.set_nonblocking(false)?;
+        stream.set_read_timeout(Some(STUB_READ_TIMEOUT))?;
+        serve_one(stream, Way::Port)
+    }
+}
+
 fn serve(
-    listener: &TcpListener,
+    listeners: &Listeners,
     stop: &AtomicBool,
     on_shutdown: OnShutdown,
     requests: &Mutex<Vec<Request>>,
 ) {
-    listener.set_nonblocking(true).unwrap();
+    listeners.set_nonblocking();
     while !stop.load(Ordering::Relaxed) {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                let Ok(request) = serve_one(stream) else {
-                    continue;
-                };
+        match listeners.serve_next() {
+            Ok(request) => {
                 let exits = request.path == "/api/shutdown" && on_shutdown == OnShutdown::Exit;
                 requests.lock().unwrap().push(request);
                 if exits {
@@ -468,10 +528,8 @@ fn serve(
     }
 }
 
-fn serve_one(stream: TcpStream) -> io::Result<Request> {
+fn serve_one(stream: impl Read + Write, way: Way) -> io::Result<Request> {
     let received_at = SystemTime::now();
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(STUB_READ_TIMEOUT))?;
     let mut reader = BufReader::new(stream);
     let malformed = || io::Error::new(io::ErrorKind::InvalidData, "malformed request");
 
@@ -512,6 +570,7 @@ fn serve_one(stream: TcpStream) -> io::Result<Request> {
     reader.get_mut().write_all(response.as_bytes())?;
 
     Ok(Request {
+        way,
         method,
         path,
         headers,

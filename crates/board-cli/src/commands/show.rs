@@ -13,7 +13,7 @@ use crate::json_io;
 ///
 /// Fails with the server's error when it rejects the request.
 pub fn run(ctx: &Context, sid: &str) -> Result<ExitCode, Failure> {
-    let board = Client::new(ctx)
+    let board = Client::of_session(ctx)
         .request("GET", &format!("sessions/{sid}"), None)
         .map_err(|error| Failure::new(error.to_string()))?;
     json_io::print_pretty(&board)?;

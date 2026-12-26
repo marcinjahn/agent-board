@@ -412,6 +412,39 @@ async fn this_machine_removes_a_subscription_by_its_id() {
 }
 
 #[tokio::test]
+async fn owners_channel_manages_the_subscriptions_and_makes_none() {
+    let harness = board(&PushStandIn::new());
+    let id = subscribe(&harness, 1).await;
+
+    let host = harness
+        .request(Method::GET, HOST_STATE)
+        .body(Body::empty())
+        .expect("request");
+    let host = harness.send_over_owners_channel(host).await;
+    assert_eq!(host.status, StatusCode::OK, "{}", host.text());
+    assert_eq!(host.json()["subscriptions"][0]["id"], json!(id));
+    let named = json!({"id": id});
+    let tested = harness.post_over_owners_channel(TEST, &named).await;
+    assert_eq!(tested.status, StatusCode::OK, "{}", tested.text());
+    let removed = harness.post_over_owners_channel(REMOVE, &named).await;
+    assert_eq!(removed.json(), named);
+
+    for headers in [&[][..], &[("Origin", ORIGIN), ("X-Forwarded-For", DEVICE)]] {
+        let mut request = Harness::request_to(PROXY_NAME, Method::POST, SUBSCRIPTIONS)
+            .header(header::CONTENT_TYPE, "application/json");
+        for &(name, value) in headers {
+            request = request.header(name, value);
+        }
+        let request = request
+            .body(Body::from(subscription(2).to_string()))
+            .expect("request");
+        let reply = harness.send_over_owners_channel(request).await;
+        assert_refused(&reply, StatusCode::FORBIDDEN, THIS_COMPUTER);
+    }
+    assert_eq!(held(&harness).await, Vec::<Value>::new());
+}
+
+#[tokio::test]
 async fn the_routes_of_this_machine_refuse_a_proxy_and_a_forged_host() {
     let stand_in = PushStandIn::new();
     let harness = board(&stand_in);

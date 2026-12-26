@@ -214,7 +214,7 @@ impl<'a> CarryOver<'a> {
         }
         let port = self.ctx.port;
         if client::is_board_server(port) {
-            service::stop_foreign_server(port, service::STOP_LIMIT)?;
+            service::stop_foreign_server(self.ctx, service::STOP_LIMIT)?;
             actions.push(Action::ForeignServerStopped { port });
         }
         Ok(actions)

@@ -11,8 +11,9 @@ use crate::liveness;
 /// A session start waits for its hooks, so a server that does not answer soon is given up on.
 pub(crate) const REPORT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The status the server answers a report with that it refuses for its session key.
-const REFUSED: u16 = 403;
+/// The statuses the server answers a report with that it refuses for its session key: the key gives
+/// no right to the link, or it could not be checked.
+const REFUSED: [u16; 2] = [403, 503];
 
 /// What became of a registration report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +36,7 @@ pub(crate) fn send_registration(
 ) -> Report {
     let body = json!({"hostPid": host_pid, "cwd": cwd}).to_string();
     let path = format!("sessions/{sid}/registration");
-    match Client::new(ctx).post_without_starting(&path, &body, timeout) {
+    match Client::of_session(ctx).post_without_starting(&path, &body, timeout) {
         Ok(reply) => {
             if is_controllable(&reply) {
                 liveness::keep_alive(ctx, sid);
@@ -49,10 +50,9 @@ pub(crate) fn send_registration(
 /// What a report that failed with `error` came to, which carried a session key or did not.
 fn not_taken(error: RequestError, with_key: bool) -> Report {
     match error {
-        RequestError::Rejected {
-            status: REFUSED,
-            message,
-        } if with_key => Report::Refused(message),
+        RequestError::Rejected { status, message } if with_key && REFUSED.contains(&status) => {
+            Report::Refused(message)
+        }
         _ => Report::NotTaken,
     }
 }
@@ -70,18 +70,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_403_to_a_report_with_a_session_key_is_a_refusal() {
+    fn only_a_403_or_a_503_to_a_report_with_a_session_key_is_a_refusal() {
         let rejected = |status| RequestError::Rejected {
             status,
             message: "not yours".to_owned(),
         };
 
-        assert_eq!(
-            not_taken(rejected(403), true),
-            Report::Refused("not yours".to_owned())
-        );
-        assert_eq!(not_taken(rejected(403), false), Report::NotTaken);
-        for status in [400, 404, 500, 503] {
+        for status in [403, 503] {
+            assert_eq!(
+                not_taken(rejected(status), true),
+                Report::Refused("not yours".to_owned())
+            );
+            assert_eq!(not_taken(rejected(status), false), Report::NotTaken);
+        }
+        for status in [400, 404, 500, 502] {
             assert_eq!(not_taken(rejected(status), true), Report::NotTaken);
         }
     }

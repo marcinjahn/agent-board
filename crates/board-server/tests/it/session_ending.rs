@@ -223,6 +223,23 @@ async fn a_session_whose_session_host_is_gone_is_answered_at_once_and_shown_as_e
 }
 
 #[tokio::test]
+async fn owners_channel_an_end_over_it_is_recorded_without_a_remote_address() {
+    let desk = Desk::new();
+    desk.linked("s", "work");
+    let _lifeline = desk.live("s");
+
+    let reply = desk
+        .board
+        .post_over_owners_channel(ENDING, &json!({}))
+        .await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    desk.until("recorded", async |desk| !desk.end_requests().is_empty())
+        .await;
+    assert_eq!(desk.end_requests()[0].get("remote"), None);
+}
+
+#[tokio::test]
 async fn a_request_without_json_is_refused_and_ends_nothing() {
     let desk = Desk::new();
     desk.linked("s", "work");

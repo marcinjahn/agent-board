@@ -20,12 +20,12 @@ use tempfile::TempDir;
 use crate::common::{Board, FakeServer, Output, assert_temporary};
 use crate::pty::{Sandbox, Terminal};
 
-const DAY: Duration = Duration::from_hours(24);
+pub const DAY: Duration = Duration::from_hours(24);
 const QUESTION: &[u8] = b"Remove? [y/N] ";
 const SERVER_CANNOT_START: &str = "The board server cannot start until this is answered.";
 
 /// Writes the board of a session that has no lifeline, so is dead, last changed `age` ago.
-fn dead_session(state: &Path, sid: &str, age: Duration) -> PathBuf {
+pub fn dead_session(state: &Path, sid: &str, age: Duration) -> PathBuf {
     assert_temporary(state);
     let path = state.join(format!("boards/{sid}.json"));
     let board = json!({

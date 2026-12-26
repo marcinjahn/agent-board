@@ -75,13 +75,13 @@ impl Desk {
     }
 
     async fn list(&self) -> Value {
-        let reply = self.board.post(CLEANUP, &self.request(None)).await;
+        let reply = self.send(&self.request(None)).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
         reply.json()
     }
 
     async fn remove(&self, ids: &[&str]) -> Value {
-        let reply = self.board.post(CLEANUP, &self.request(Some(ids))).await;
+        let reply = self.send(&self.request(Some(ids))).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
         reply.json()
     }
@@ -94,17 +94,9 @@ impl Desk {
         request
     }
 
-    async fn send_from(&self, peer: Option<&str>, body: &str) -> Reply {
-        let mut request = self
-            .board
-            .request(Method::POST, CLEANUP)
-            .header(header::CONTENT_TYPE, "application/json");
-        if let Some(peer) = peer {
-            let peer = SocketAddr::new(peer.parse().expect("an address"), 47434);
-            request = request.extension(ConnectInfo(peer));
-        }
-        let request = request.body(Body::from(body.to_owned())).expect("request");
-        self.board.send_as_is(request).await
+    /// Asks for a cleanup as the user's own command does.
+    async fn send(&self, body: &Value) -> Reply {
+        self.board.post_over_owners_channel(CLEANUP, body).await
     }
 
     /// Every file and directory of the state directory, with its content and time.
@@ -260,27 +252,7 @@ async fn what_cannot_be_removed_is_told_as_failed_and_logged() {
 }
 
 #[tokio::test]
-async fn only_a_caller_on_this_machine_is_answered() {
-    let desk = Desk::new();
-    desk.dead("s1");
-    let before = desk.tree();
-    let removal = desk.request(Some(&["session/s1"])).to_string();
-
-    for peer in [None, Some("192.168.1.5"), Some("::ffff:192.168.1.5")] {
-        for body in [removal.as_str(), "{}"] {
-            let reply = desk.send_from(peer, body).await;
-            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{peer:?} {body}");
-            assert_eq!(reply.error(), "cleanup is answered only on this machine");
-        }
-    }
-    assert_eq!(desk.tree(), before);
-
-    let reply = desk.send_from(Some("::ffff:127.0.0.1"), &removal).await;
-    assert_eq!(ids(&reply.json()["removed"]), ["session/s1"]);
-}
-
-#[tokio::test]
-async fn a_request_that_a_proxy_passed_on_is_refused() {
+async fn owners_channel_only_the_port_never_answers_a_cleanup() {
     let mut desk = Desk::new();
     desk.board = Harness::with_config(|config| {
         config.control_sockets = Some(desk.runtime.path().to_owned());
@@ -292,36 +264,55 @@ async fn a_request_that_a_proxy_passed_on_is_refused() {
     let removal = desk.request(Some(&["session/s1"])).to_string();
     let loopback = format!("127.0.0.1:{}", desk.board.port);
     let named = format!("board.lan:{}", desk.board.port);
-    let forwarded_for: &[(&str, &str)] = &[("X-Forwarded-For", "192.168.1.5")];
     let forwarded: &[(&str, &str)] = &[
         ("X-Forwarded-For", "192.168.1.5"),
         ("X-Forwarded-Host", "board.lan"),
         ("X-Forwarded-Proto", "https"),
     ];
+    let forged: &[(&str, &str)] = &[
+        ("OwnersChannel", "true"),
+        ("X-Owners-Channel", "owner"),
+        ("Authorization", "Bearer owner"),
+    ];
 
-    for (host, headers) in [
-        (loopback.as_str(), forwarded_for),
-        (named.as_str(), &[]),
-        ("board.lan", &[]),
-        (loopback.as_str(), forwarded),
+    for peer in [
+        None,
+        Some("127.0.0.1"),
+        Some("::1"),
+        Some("::ffff:127.0.0.1"),
+        Some("192.168.1.5"),
+        Some("::ffff:192.168.1.5"),
     ] {
-        for body in [removal.as_str(), "{}"] {
-            let mut request = Harness::request_to(host, Method::POST, CLEANUP)
-                .header(header::CONTENT_TYPE, "application/json");
-            for &(name, value) in headers {
-                request = request.header(name, value);
+        for (host, headers) in [
+            (loopback.as_str(), &[][..]),
+            (loopback.as_str(), forwarded),
+            (loopback.as_str(), forged),
+            (named.as_str(), &[]),
+            ("board.lan", &[]),
+        ] {
+            for body in [removal.as_str(), "{}"] {
+                let mut request = Harness::request_to(host, Method::POST, CLEANUP)
+                    .header(header::CONTENT_TYPE, "application/json");
+                for &(name, value) in headers {
+                    request = request.header(name, value);
+                }
+                if let Some(peer) = peer {
+                    let peer = SocketAddr::new(peer.parse().expect("an address"), 47434);
+                    request = request.extension(ConnectInfo(peer));
+                }
+                let request = request.body(Body::from(body.to_owned())).expect("request");
+                let reply = desk.board.send_as_is(request).await;
+                let sent = format!("{peer:?} {host} {headers:?} {body}");
+                assert_eq!(reply.status, StatusCode::FORBIDDEN, "{sent}");
+                let error = reply.error();
+                assert!(error.contains("`agent-board cleanup`"), "{sent}: {error}");
             }
-            let request = request.body(Body::from(body.to_owned())).expect("request");
-            let reply = desk.board.send(request).await;
-            let sent = format!("{host} {headers:?} {body}");
-            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{sent}");
-            assert_eq!(reply.error(), "cleanup is answered only on this machine");
         }
     }
     assert_eq!(desk.tree(), before);
 
-    let reply = desk.send_from(Some("127.0.0.1"), &removal).await;
-    assert_eq!(ids(&reply.json()["removed"]), ["session/s1"]);
+    let report = desk.remove(&["session/s1"]).await;
+    assert_eq!(ids(&report["removed"]), ["session/s1"]);
 }
 
 #[tokio::test]
@@ -334,7 +325,7 @@ async fn a_request_for_another_state_directory_is_refused() {
     for meant in [other.state().to_owned(), desk.state().join("missing")] {
         let mut request = desk.request(Some(&["session/s1"]));
         request["stateDir"] = json!(meant);
-        let reply = desk.board.post(CLEANUP, &request).await;
+        let reply = desk.send(&request).await;
         assert_eq!(reply.status, StatusCode::CONFLICT, "{}", meant.display());
         assert!(
             reply
@@ -348,7 +339,7 @@ async fn a_request_for_another_state_directory_is_refused() {
     symlink(desk.state(), &link).expect("a symlink");
     let mut request = desk.request(None);
     request["stateDir"] = json!(link);
-    let reply = desk.board.post(CLEANUP, &request).await;
+    let reply = desk.send(&request).await;
     assert_eq!(ids(&reply.json()["entries"]), ["session/s1"]);
 }
 
@@ -374,7 +365,13 @@ async fn a_body_that_is_not_exactly_a_cleanup_request_is_refused() {
         format!(r#"{{"stateDir": {state}, "olderThanSeconds": 0, "remove": null}}"#),
         format!(r#"{{"stateDir": {state}, "olderThanSeconds": 0, "dryRun": true}}"#),
     ] {
-        let reply = desk.send_from(Some("127.0.0.1"), &body).await;
+        let request = desk
+            .board
+            .request(Method::POST, CLEANUP)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.clone()))
+            .expect("request");
+        let reply = desk.board.send_over_owners_channel(request).await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{body}");
     }
     assert_eq!(desk.tree(), before);
@@ -392,7 +389,10 @@ async fn other_methods_content_types_and_hosts_are_refused_as_elsewhere() {
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
     for method in [Method::PUT, Method::DELETE] {
         let request = desk.board.request(method, CLEANUP).body(Body::empty());
-        let reply = desk.board.send(request.expect("request")).await;
+        let reply = desk
+            .board
+            .send_over_owners_channel(request.expect("request"))
+            .await;
         assert_eq!(reply.status, StatusCode::NOT_IMPLEMENTED);
     }
     let request = desk
@@ -400,12 +400,18 @@ async fn other_methods_content_types_and_hosts_are_refused_as_elsewhere() {
         .request(Method::POST, CLEANUP)
         .header(header::CONTENT_TYPE, "text/plain")
         .body(Body::from(body.clone()));
-    let reply = desk.board.send(request.expect("request")).await;
+    let reply = desk
+        .board
+        .send_over_owners_channel(request.expect("request"))
+        .await;
     assert_eq!(reply.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     let request = Harness::request_to("evil.example", Method::POST, CLEANUP)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body));
-    let reply = desk.board.send(request.expect("request")).await;
+    let reply = desk
+        .board
+        .send_over_owners_channel(request.expect("request"))
+        .await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
 
     assert!(desk.has_session("s1"));

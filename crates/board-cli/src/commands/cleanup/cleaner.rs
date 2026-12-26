@@ -14,9 +14,9 @@ use board_server::cleanup::{
 use board_session_host::client::{self, ClientError};
 use serde::de::DeserializeOwned;
 
-use super::Environment;
 use crate::client::{Client, RequestError};
 use crate::commands::Failure;
+use crate::context::Context;
 use crate::logging;
 use crate::state_lock::{self, StateLockError};
 
@@ -48,11 +48,11 @@ pub(super) enum Purpose {
 /// The way to the entries that are at least `older_than` old: through the board server when one
 /// answers, and in this process otherwise. A server is never started for it.
 pub(super) fn open<'a>(
-    environment: &'a Environment,
+    ctx: &'a Context,
     older_than: Duration,
     purpose: Purpose,
 ) -> Result<Box<dyn Cleaner + 'a>, Failure> {
-    let configured = &environment.board.endpoint.state_dir;
+    let configured = &ctx.endpoint.state_dir;
     let state_dir = path::absolute(configured)
         .map_err(|error| failure(&format!("cannot read {}: {error}", configured.display())))?;
     // Neither a server nor the lock is asked, as either would have something to say about a
@@ -60,7 +60,7 @@ pub(super) fn open<'a>(
     if fs::metadata(&state_dir).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
         return Ok(Box::new(NoStateDirectory));
     }
-    let client = Client::new(&environment.board);
+    let client = Client::of_owner(ctx);
     if client.server_running() {
         return Ok(Box::new(Server {
             client,
@@ -68,7 +68,7 @@ pub(super) fn open<'a>(
             older_than,
         }));
     }
-    let port = environment.board.endpoint.port;
+    let port = ctx.endpoint.port;
     let lock = match purpose {
         Purpose::Look => {
             if state_lock::is_held(&state_dir).map_err(|error| {
@@ -90,7 +90,7 @@ pub(super) fn open<'a>(
     };
     Ok(Box::new(InProcess {
         state_dir,
-        control_sockets: environment.control_sockets.as_deref(),
+        control_sockets: ctx.control_sockets.as_deref(),
         older_than,
         lock,
     }))

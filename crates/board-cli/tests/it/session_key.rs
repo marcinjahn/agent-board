@@ -25,6 +25,9 @@ const NOT_ITS_TERMINAL: &str = "this Claude does not run under the terminal its 
                                 `agent-board launch`";
 const LINKED_ELSEWHERE: &str = "the board's tab of this session belongs to another terminal that \
                                 still runs: end that one, then resume this session again";
+const KEY_NOT_CHECKED: &str = "the board could not check this session's key just now, so its tab \
+                               was left as it is: if the tab does not show this terminal after \
+                               your next prompt, resume this session again";
 
 /// What a `SessionStart` hook leaves that shows the user `sentence`.
 fn shown(sentence: &str) -> Output {
@@ -206,6 +209,51 @@ fn a_program_outside_its_terminal_with_an_inherited_session_key_is_told_so() {
         (json!("refused"), json!("not_its_terminal"))
     );
     session.quit();
+}
+
+#[test]
+fn a_new_session_whose_terminal_is_silent_is_told_and_gets_its_link_with_a_later_prompt() {
+    for location in PLACES {
+        let world = hooked_world();
+        let session = HookedSession::launch(&world, "own", location);
+
+        session.while_silent(|| {
+            let told = report_start(&session, "SessionStart--startup");
+
+            assert_eq!(told, shown(KEY_NOT_CHECKED));
+            assert_eq!(
+                last_outcome(&world),
+                (json!("refused"), json!("key_not_checked"))
+            );
+            // Any other event of the session stays silent, which `fire` checks.
+            session.fire(hook_sample("UserPromptSubmit--plain"));
+            assert!(!world.board.board_file(&session.sid).exists());
+        });
+        session.fire(hook_sample("UserPromptSubmit--plain"));
+
+        assert_eq!(link(&world, &session.sid)["name"], "own");
+        session.wait_for_lifeline();
+        session.quit();
+    }
+}
+
+#[test]
+fn a_resumed_session_whose_terminal_was_silent_gets_its_link_when_it_is_resumed_again() {
+    let world = hooked_world();
+    let first = HookedSession::launch(&world, "first", Location::Host);
+    first.start();
+    first.quit();
+    let second = HookedSession::launch(&world, "second", Location::Host);
+    let resume = || report_start(&second, "SessionStart--resume");
+
+    second.while_silent(|| assert_eq!(resume(), shown(KEY_NOT_CHECKED)));
+
+    second.fire(hook_sample("UserPromptSubmit--plain"));
+    assert_eq!(link(&world, &second.sid)["name"], "first");
+    assert_eq!(resume(), Output::of(0, ""));
+    assert_eq!(link(&world, &second.sid)["name"], "second");
+    second.wait_for_lifeline();
+    second.quit();
 }
 
 #[test]

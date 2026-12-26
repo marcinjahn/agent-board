@@ -19,8 +19,8 @@ use board_core::json::to_file_text;
 use board_core::listen::ListenAddresses;
 use board_server::test_support::PushStandIn;
 use board_server::{
-    App, GithubSettings, NameCheckSettings, PullRequestRefreshSettings, SessionHostTimings,
-    StartTimings, UsageRunSettings,
+    App, GithubSettings, NameCheckSettings, OwnersChannel, PullRequestRefreshSettings,
+    SessionHostTimings, StartTimings, UsageRunSettings,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -287,6 +287,18 @@ impl Harness {
         }
     }
 
+    /// Sends the request as one that came over the owner's channel, so without a peer address.
+    pub async fn send_over_owners_channel(&self, mut request: Request<Body>) -> Reply {
+        request.extensions_mut().insert(OwnersChannel);
+        self.send_as_is(request).await
+    }
+
+    /// As [`Harness::post`], over the owner's channel.
+    pub async fn post_over_owners_channel(&self, path: &str, body: &Value) -> Reply {
+        self.send_over_owners_channel(self.json(Method::POST, path, body))
+            .await
+    }
+
     pub async fn get(&self, path: &str) -> Reply {
         self.send(
             self.request(Method::GET, path)
@@ -297,20 +309,18 @@ impl Harness {
     }
 
     pub async fn post(&self, path: &str, body: &Value) -> Reply {
-        self.json_request(Method::POST, path, body).await
+        self.send(self.json(Method::POST, path, body)).await
     }
 
     pub async fn patch(&self, path: &str, body: &Value) -> Reply {
-        self.json_request(Method::PATCH, path, body).await
+        self.send(self.json(Method::PATCH, path, body)).await
     }
 
-    async fn json_request(&self, method: Method, path: &str, body: &Value) -> Reply {
-        let request = self
-            .request(method, path)
+    fn json(&self, method: Method, path: &str, body: &Value) -> Request<Body> {
+        self.request(method, path)
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
-            .expect("request");
-        self.send(request).await
+            .expect("request")
     }
 
     /// A request to the board under its own address, to add headers and a body to.

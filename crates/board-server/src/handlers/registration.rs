@@ -106,6 +106,8 @@ enum Refusal {
     NotItsTerminal,
     /// The board of the session is linked to another session host, which still runs.
     LinkedElsewhere,
+    /// The session host that may have made the key did not say whether it did.
+    KeyNotChecked,
 }
 
 impl Refusal {
@@ -114,6 +116,7 @@ impl Refusal {
         match self {
             Self::NotItsTerminal => "not_its_terminal",
             Self::LinkedElsewhere => "linked_elsewhere",
+            Self::KeyNotChecked => "key_not_checked",
         }
     }
 
@@ -128,6 +131,20 @@ impl Refusal {
                 "the board's tab of this session belongs to another terminal that still runs: end \
                  that one, then resume this session again"
             }
+            // An event of a session without a link has its hook report the session again. One of a
+            // session that is still linked to an earlier terminal does not.
+            Self::KeyNotChecked => {
+                "the board could not check this session's key just now, so its tab was left as it \
+                 is: if the tab does not show this terminal after your next prompt, resume this \
+                 session again"
+            }
+        }
+    }
+
+    const fn status(self) -> StatusCode {
+        match self {
+            Self::NotItsTerminal | Self::LinkedElsewhere => StatusCode::FORBIDDEN,
+            Self::KeyNotChecked => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 }
@@ -194,10 +211,7 @@ pub(crate) async fn register(
             return Err(refuse(&app, reported, Refusal::NotItsTerminal).await);
         }
         Some(Origin::Unknown) => {
-            return Err(Error::rejected(
-                StatusCode::SERVICE_UNAVAILABLE,
-                CANNOT_RESOLVE,
-            ));
+            return Err(refuse(&app, reported, Refusal::KeyNotChecked).await);
         }
     }
     let controllable = session_host.is_some();
@@ -219,10 +233,6 @@ pub(crate) async fn register(
     }
     Ok(json!({"controllable": controllable}))
 }
-
-/// What a report with a session key is answered when its session host cannot be asked.
-const CANNOT_RESOLVE: &str =
-    "the terminal of this session did not answer, so its tab was left as it is: try again";
 
 /// Where a report with a session key comes from.
 #[derive(Debug, PartialEq, Eq)]
@@ -356,7 +366,7 @@ async fn refuse(
     reported.push(("outcome", REFUSED.into()));
     reported.push(("reason", refusal.reason().into()));
     record_outside_lock(app, reported).await;
-    Error::forbidden(refusal.message())
+    Error::rejected(refusal.status(), refusal.message())
 }
 
 /// The fields of the entry that are known before the outcome is: who reported and, when there is

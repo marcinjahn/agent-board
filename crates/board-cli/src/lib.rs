@@ -16,6 +16,7 @@ pub mod install;
 pub mod json_io;
 pub mod liveness;
 mod logging;
+mod owners_channel;
 pub mod pr_commands;
 mod pull_request_call;
 mod refusing_listener;

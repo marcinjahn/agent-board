@@ -29,7 +29,7 @@ pub fn run(
         return Err(Failure::new(USAGE));
     };
     let body = json!({ "note": note.unwrap_or_default() }).to_string();
-    Client::new(ctx)
+    Client::of_session(ctx)
         .request(
             "POST",
             &format!("sessions/{sid}/items/{id}/done"),

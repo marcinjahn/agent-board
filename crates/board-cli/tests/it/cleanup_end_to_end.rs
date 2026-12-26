@@ -145,29 +145,25 @@ fn a_dry_run_makes_no_missing_directory() {
     let absent = TempDir::new().expect("a directory");
     let runtime = absent.path().join("runtime");
     let runtime_text = runtime.to_str().expect("a UTF-8 path");
-    for server in BOTH {
-        let board = server.board_with(&[("AGENT_BOARD_RUNTIME_DIR", runtime_text)]);
-        let world = World::new(board.state(), board.home(), &runtime, SystemTime::now());
-        world.session("dead", None, OLD);
-        // Taken after the start, at which a server may make its directory of control sockets.
-        let before = world.snapshot();
+    // Only a command without a server gets here with a missing directory: a server does not
+    // answer a cleanup without a runtime directory, and has made its state directory.
+    let board = Board::without_service();
+    let world = World::new(board.state(), board.home(), &runtime, SystemTime::now());
+    world.session("dead", None, OLD);
+    let before = world.snapshot();
 
-        for args in [
-            &["cleanup", "--dry-run"][..],
-            &["cleanup", "--dry-run", "--yes"],
-        ] {
-            let output = cleaned(&board, args);
+    for args in [
+        &["cleanup", "--dry-run"][..],
+        &["cleanup", "--dry-run", "--yes"],
+    ] {
+        let output = board.sb_with(args, "", &[("AGENT_BOARD_RUNTIME_DIR", runtime_text)]);
 
-            assert!(output.stdout.contains("  dead\n"), "{}", output.stdout);
-            if server == Server::None {
-                assert!(!runtime.exists(), "{args:?}");
-            }
-            assert_eq!(world.snapshot(), before, "{server:?} {args:?}");
-        }
+        assert_eq!(output.code, Some(0), "{output:?}");
+        assert!(output.stdout.contains("  dead\n"), "{}", output.stdout);
+        assert!(!runtime.exists(), "{args:?}");
+        assert_eq!(world.snapshot(), before, "{args:?}");
     }
 
-    // A server's state directory is there by the time it answers, so only a command without one
-    // can meet a missing one.
     let board = Board::without_service();
     let world = world_of(&board);
     world.populate();
@@ -697,10 +693,9 @@ fn a_request_with_ids_that_lead_outside_removes_nothing() {
     let outside = outside.to_str().expect("a UTF-8 path");
     let before = world.snapshot();
 
-    let reply = board.api(
-        "POST",
+    let reply = board.post_over_the_owners_channel(
         "cleanup",
-        Some(&json!({
+        &json!({
             "stateDir": board.state(),
             "olderThanSeconds": 0,
             "remove": [
@@ -715,7 +710,7 @@ fn a_request_with_ids_that_lead_outside_removes_nothing() {
                 "unfinished-write/../../kept.json",
                 "unfinished-write/boards/../../kept.json",
             ],
-        })),
+        }),
     );
 
     for list in ["removed", "kept", "failed"] {

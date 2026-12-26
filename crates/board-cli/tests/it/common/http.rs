@@ -1,6 +1,7 @@
 //! The board server over HTTP, as the page and the userscript talk to it.
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -70,6 +71,28 @@ impl Board {
             .unwrap_or_else(|| panic!("the server dropped {method} {path}"));
         assert_eq!(status, 200, "{method} {path}: {reply}");
         reply
+    }
+
+    /// A POST to the board's API over the owner's channel that must be answered with status 200.
+    pub fn post_over_the_owners_channel(&self, path: &str, body: &Value) -> Value {
+        let body = body.to_string();
+        let mut stream = UnixStream::connect(self.owners_channel()).expect("the owner's channel");
+        stream
+            .set_read_timeout(Some(REQUEST_TIMEOUT))
+            .expect("a read timeout");
+        write!(
+            stream,
+            "POST /api/{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            self.port,
+            body.len()
+        )
+        .expect("the request is sent");
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).expect("the answer");
+        assert!(answer.starts_with("HTTP/1.1 200 "), "POST {path}: {answer}");
+        let (_, reply) = answer.split_once("\r\n\r\n").expect("a body");
+        serde_json::from_str(reply).expect("a JSON answer")
     }
 
     /// What the user hands back of an item, as the page does.

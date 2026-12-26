@@ -193,6 +193,7 @@ mod tests {
                 control,
                 systemctl: Systemctl::new(self.dir.path().join("systemctl")),
                 authorization: None,
+                control_sockets: None,
             }
         }
 
@@ -206,7 +207,7 @@ mod tests {
     }
 
     fn ensure(ctx: &Context) -> Result<(), NoServer> {
-        ensure_server(ctx, &Client::new(ctx))
+        ensure_server(ctx, &Client::of_session(ctx))
     }
 
     #[test]

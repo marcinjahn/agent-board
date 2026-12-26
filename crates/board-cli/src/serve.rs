@@ -6,18 +6,21 @@ use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
+use axum::Extension;
 use board_core::config::{Config, ConfigError};
 use board_core::settings::OldNameUsed;
 use board_core::store::{Store, StoreError};
-use board_server::App;
 use board_server::cleanup::{
     Criteria, Directories, Entry, Extent, UnreadableDirectory, ask_session_hosts, gather, remove,
     select,
 };
+use board_server::{App, OwnersChannel};
+use board_session_host::socket_dir::SocketDirectory;
 use tokio::runtime::Builder;
 
 use crate::checkout::Checkout;
 use crate::logging;
+use crate::owners_channel::{OwnersChannelError, OwnersChannelListener};
 use crate::refusing_listener::{RefusingListener, with_peer_address};
 use crate::sockets;
 use crate::state_lock::{self, StateLockError};
@@ -45,6 +48,8 @@ pub enum ServeError {
         address: SocketAddr,
         source: io::Error,
     },
+    #[error(transparent)]
+    OwnersChannel(#[from] OwnersChannelError),
     #[error(transparent)]
     CleanUp(#[from] StoreError),
     #[error(transparent)]
@@ -87,6 +92,26 @@ pub fn run() -> Result<(), ServeError> {
     served
 }
 
+/// The owner's channel, or `None` when there is no runtime directory to hold it.
+async fn open_owners_channel(
+    config: &Config,
+) -> Result<Option<OwnersChannelListener>, OwnersChannelError> {
+    let directory = config.control_sockets.as_deref().filter(|directory| {
+        let runtime = directory.parent();
+        !runtime.is_some_and(|runtime| matches!(runtime.try_exists(), Ok(false)))
+    });
+    let Some(directory) = directory else {
+        tracing::warn!(
+            "no owner's channel: neither AGENT_BOARD_RUNTIME_DIR nor XDG_RUNTIME_DIR names a directory that exists, so `agent-board cleanup` cannot work while this server runs"
+        );
+        return Ok(None);
+    };
+    let directory = SocketDirectory::new(directory.to_owned());
+    OwnersChannelListener::open(&directory, config.port)
+        .await
+        .map(Some)
+}
+
 async fn serve(config: Config) -> Result<(), ServeError> {
     let port = config.port;
     let primary = config.listen.primary();
@@ -96,6 +121,8 @@ async fn serve(config: Config) -> Result<(), ServeError> {
         address: SocketAddr::new(primary, port),
         source,
     })?;
+    // It comes after the bind, so that of two servers started on one port only one gets here.
+    let channel = open_owners_channel(&config).await?;
     for address in config.listen.refused() {
         tracing::warn!(
             "not serving {address}: it is a public address; set AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES=1 to serve public addresses"
@@ -142,14 +169,24 @@ async fn serve(config: Config) -> Result<(), ServeError> {
     // The shutdown request cancels the token inside its handler, so serving stops accepting
     // only then and its reply is still sent. A graceful shutdown waits for every request, however
     // slow, so it is given a short time and then ended.
-    let serving = axum::serve(
+    let over_port = axum::serve(
         RefusingListener::new(listener, refusal),
         with_peer_address(app.router()),
     )
     .with_graceful_shutdown(stop.clone().cancelled_owned())
     .into_future();
+    let over_channel = async {
+        let Some(channel) = channel else {
+            return Ok(());
+        };
+        axum::serve(channel, app.router().layer(Extension(OwnersChannel)))
+            .with_graceful_shutdown(stop.clone().cancelled_owned())
+            .await
+    };
     tokio::select! {
-        served = serving => served.map_err(ServeError::Serve)?,
+        served = async { tokio::try_join!(over_port, over_channel) } => {
+            served.map_err(ServeError::Serve)?;
+        }
         () = async {
             stop.cancelled().await;
             tokio::time::sleep(SHUTDOWN_GRACE).await;

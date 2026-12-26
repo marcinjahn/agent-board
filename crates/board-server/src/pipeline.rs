@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::assets::{self, Asset, Caching};
 use crate::caller::Caller;
+use crate::caller_kinds::Fixed;
 use crate::error::{Error, chain};
 use crate::handlers;
 use crate::python;
@@ -144,32 +145,44 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
     };
     check_host(&parts.headers, app)?;
 
-    let path = parts.uri.path();
-    if method == Method::GET {
-        match path {
-            "/api/qr" => return qr_code(app, &input),
-            "/health" => {
-                return Ok(Reply::json(
-                    StatusCode::OK,
-                    // The name from before the board was renamed stays: a binary from before the
-                    // rename and one from after it have to recognise each other's server.
-                    &json!({"service": "session-board"}),
-                ));
-            }
-            "/" => return Ok(page_file(parts, assets::page()?)),
-            _ => {
-                if let Some(file) = assets::file(path) {
-                    return Ok(page_file(parts, file));
-                }
-            }
-        }
-    }
-    let route = Route::parse(method, path).ok_or_else(|| unknown_path(parts))?;
     let caller = Caller::of(parts, app.config.port);
+    if method == Method::GET
+        && let Some(reply) = fixed(app, parts, &input, &caller)?
+    {
+        return Ok(reply);
+    }
+    let route = Route::parse(method, parts.uri.path()).ok_or_else(|| unknown_path(parts))?;
+    route.row().admit(&caller)?;
     let value = route
         .serve(Arc::clone(app), input, &parts.headers, caller)
         .await?;
     Ok(Reply::json(StatusCode::OK, &value))
+}
+
+/// The reply to a GET of a fixed route or a file of the page build; `None` for any other path.
+fn fixed(
+    app: &AppState,
+    parts: &Parts,
+    input: &Fields,
+    caller: &Caller,
+) -> Result<Option<Reply>, Error> {
+    let path = parts.uri.path();
+    let fixed = Fixed::at(path);
+    fixed.row().admit(caller)?;
+    let reply = match fixed {
+        Fixed::QrCode => qr_code(app, input)?,
+        Fixed::Health => Reply::json(
+            StatusCode::OK,
+            // The name from before the board was renamed stays: a binary from before the rename
+            // and one from after it have to recognise each other's server.
+            &json!({"service": "session-board"}),
+        ),
+        Fixed::Page => page_file(parts, assets::page()?),
+        Fixed::ServiceWorker | Fixed::Userscript | Fixed::PageFile => {
+            return Ok(assets::file(path).map(|file| page_file(parts, file)));
+        }
+    };
+    Ok(Some(reply))
 }
 
 /// The refusal of a request for a path that is nothing the board serves.

@@ -242,10 +242,7 @@ mod tests {
         let (_sockets, directory) = directory();
         let (dead, now) = (digest(), Instant::now());
         let mut known = Known::default();
-        assert_eq!(
-            known.learn(Answers::default(), dead, now),
-            Resolution::Dead
-        );
+        assert_eq!(known.learn(Answers::default(), dead, now), Resolution::Dead);
 
         let shortly = now + DEAD_FOR / 2;
         assert_eq!(

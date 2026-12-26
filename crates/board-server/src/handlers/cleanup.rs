@@ -1,5 +1,4 @@
-//! Listing and removing what the board keeps for sessions that are gone, for callers on this
-//! machine only.
+//! Listing and removing what the board keeps for sessions that are gone.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -12,7 +11,6 @@ use board_core::config::Config;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::caller::Caller;
 use crate::cleanup::{
     self, CleanupRequest, Criteria, Directories, Extent, Listing, RemovalReport, Selection,
     SessionHosts,
@@ -22,14 +20,7 @@ use crate::state::{AppState, Locked};
 
 /// Lists what can go, or removes those of it that the request names. The session hosts are asked
 /// before the board lock is taken; everything else, the selection included, is done under it.
-pub(crate) async fn post(
-    app: Arc<AppState>,
-    input: Fields,
-    caller: Caller,
-) -> Result<Value, Error> {
-    if !caller.is_this_machine() {
-        return Err(Error::forbidden("cleanup is answered only on this machine"));
-    }
+pub(crate) async fn post(app: Arc<AppState>, input: Fields) -> Result<Value, Error> {
     let request = read(input)?;
     let (opening, state_dir) = (Arc::clone(&app), request.state_dir.clone());
     let directories =
@@ -112,11 +103,7 @@ fn remove(
 #[cfg(test)]
 mod tests {
     use std::fs::File;
-    use std::net::{Ipv4Addr, SocketAddr};
 
-    use axum::extract::ConnectInfo;
-    use axum::http::Request;
-    use axum::http::header::HOST;
     use serde_json::json;
 
     use super::*;
@@ -137,14 +124,6 @@ mod tests {
             .unwrap()
             .set_modified(SystemTime::now() - Duration::from_hours(24))
             .unwrap();
-        let port = fixture.app.config.port;
-        let (parts, ()) = Request::builder()
-            .header(HOST, format!("127.0.0.1:{port}"))
-            .extension(ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 47434))))
-            .body(())
-            .unwrap()
-            .into_parts();
-        let caller = Caller::of(&parts, port);
         let ask = |remove: bool| {
             let mut request = json!({"stateDir": state, "olderThanSeconds": 0});
             if remove {
@@ -153,7 +132,6 @@ mod tests {
             post(
                 Arc::clone(&fixture.app),
                 request.as_object().unwrap().clone(),
-                caller.clone(),
             )
         };
         assert_eq!(ask(false).await.unwrap()["entries"][0]["id"], "session/s");

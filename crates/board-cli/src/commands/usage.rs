@@ -59,7 +59,7 @@ struct Window {
 /// be read.
 pub fn run() -> Result<ExitCode, Failure> {
     let ctx = Context::from_env().map_err(|error| Failure::new(error.to_string()))?;
-    let answer: Answer = running_server::get(&Client::new(&ctx), "usage")?;
+    let answer: Answer = running_server::get(&Client::of_owner(&ctx), "usage")?;
     let lines = report(&answer, &TimeZone::system()).ok_or_else(running_server::unreadable)?;
     for line in lines {
         println!("{line}");

@@ -214,6 +214,12 @@ impl Board {
             )
     }
 
+    /// The socket of the owner's channel, which a running server has.
+    pub fn owners_channel(&self) -> PathBuf {
+        self.runtime()
+            .join(format!("agent-board/owner-{}.channel", self.port))
+    }
+
     /// The checkout's `bin/agent-board`, which every run of the binary goes through.
     pub fn entry(&self) -> PathBuf {
         self.checkout().join("bin/agent-board")

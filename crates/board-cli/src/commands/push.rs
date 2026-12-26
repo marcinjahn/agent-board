@@ -102,7 +102,7 @@ struct TestResult {
 /// a test finds no device to send to. A test that no push service accepted ends with status 1.
 pub fn run(verb: Verb) -> Result<ExitCode, Failure> {
     let ctx = Context::from_env().map_err(|error| Failure::new(error.to_string()))?;
-    let client = Client::new(&ctx);
+    let client = Client::of_owner(&ctx);
     match verb {
         Verb::List => list(&host(&client)?)?,
         Verb::Status => status(&host(&client)?),

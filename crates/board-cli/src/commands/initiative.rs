@@ -36,7 +36,7 @@ pub fn run(
         path => Value::from(path),
     };
     let body = json!({ "directory": directory }).to_string();
-    Client::new(ctx)
+    Client::of_session(ctx)
         .request("POST", &format!("sessions/{sid}/initiative"), Some(&body))
         .map_err(|error| server_failure(&error))?;
     current_session::keep_alive(ctx, sid);

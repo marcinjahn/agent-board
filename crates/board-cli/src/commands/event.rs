@@ -80,13 +80,7 @@ fn report(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp)
     let register = || {
         let cwd = report.cwd.as_deref()?;
         let timeout = deadline.limit(REPORT_TIMEOUT)?;
-        Some(send_registration(
-            &ctx,
-            &report.sid,
-            host_pid,
-            cwd,
-            timeout,
-        ))
+        Some(send_registration(&ctx, &report.sid, host_pid, cwd, timeout))
     };
     let post = || post(&ctx, &report.sid, event, deadline);
 
@@ -127,7 +121,7 @@ fn shown_to_the_user(reason: &str) -> String {
 
 fn post(ctx: &Context, sid: &str, event: &SessionEvent, deadline: Deadline) -> Option<EventResult> {
     let body = serde_json::to_string(event).ok()?;
-    let reply = Client::new(ctx)
+    let reply = Client::of_session(ctx)
         .post_without_starting(
             &format!("sessions/{sid}/events"),
             &body,

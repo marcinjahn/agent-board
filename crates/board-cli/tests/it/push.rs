@@ -13,7 +13,7 @@ use crate::common::{Board, FakeServer, Output};
 
 const PUSH_ON: (&str, &str) = ("AGENT_BOARD_PUSH_NOTIFICATIONS", "1");
 
-const ID: &str = "AAAAAAAAAAAAAAAAAAAAAA";
+pub const ID: &str = "AAAAAAAAAAAAAAAAAAAAAA";
 /// An id may start with a hyphen.
 const HYPHEN_ID: &str = "-AAAAAAAAAAAAAAAAAAAAA";
 const PUSH_TOKEN: &str = "made-up-push-token";
@@ -38,7 +38,7 @@ fn failed(message: &str) -> Output {
     }
 }
 
-fn store_subscription(board: &Board) {
+pub fn store_subscription(board: &Board) {
     let stored = json!({
         "version": 1,
         "subscriptions": [{

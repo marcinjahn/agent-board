@@ -232,7 +232,7 @@ impl Route {
                     .await?
             }
             Self::Board => handlers::board::get(app, &input).await,
-            Self::Cleanup => handlers::cleanup::post(app, input, caller).await,
+            Self::Cleanup => handlers::cleanup::post(app, input).await,
             Self::RequestDeploy => handlers::deploy::request(app, input).await,
             Self::Push(route) => route.serve(app, input, headers, caller).await,
             Self::Locked(route) => {

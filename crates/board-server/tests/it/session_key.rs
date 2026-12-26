@@ -32,8 +32,9 @@ const NOT_ITS_TERMINAL: &str = "this Claude does not run under the terminal its 
                                 `agent-board launch`";
 const LINKED_ELSEWHERE: &str = "the board's tab of this session belongs to another terminal that \
                                 still runs: end that one, then resume this session again";
-const NO_ANSWER: &str =
-    "the terminal of this session did not answer, so its tab was left as it is: try again";
+const KEY_NOT_CHECKED: &str = "the board could not check this session's key just now, so its tab \
+                               was left as it is: if the tab does not show this terminal after \
+                               your next prompt, resume this session again";
 
 /// The process that reports a session, which is this test.
 fn own_pid() -> u32 {
@@ -421,9 +422,9 @@ async fn a_session_host_that_does_not_answer_in_time_leaves_the_board_as_it_was(
     let reply = desk.register_with("s", &own.key).await;
 
     assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(reply.error(), NO_ANSWER);
+    assert_eq!(reply.error(), KEY_NOT_CHECKED);
     assert_eq!(desk.board_text("s"), before);
-    assert!(desk.outcomes().is_empty());
+    assert_eq!(desk.outcomes(), [refused("key_not_checked")]);
 }
 
 #[tokio::test]

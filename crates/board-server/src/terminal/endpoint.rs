@@ -15,6 +15,7 @@ use board_session_host::socket_dir::SessionName;
 
 use super::relay::{Target, relay};
 use crate::caller::Caller;
+use crate::caller_kinds::Terminal;
 use crate::controllable::{self, Refusal};
 use crate::error::Error;
 use crate::pipeline::{check_host, unknown_path};
@@ -27,13 +28,14 @@ const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 
 /// Answers `GET /api/sessions/<sid>/terminal`: the upgrade to a WebSocket that relays the
 /// session's terminal, or the reply that refuses it. The checks run in this order: the `Host`
-/// guard, the `Origin` header, the WebSocket upgrade, the session, the session host.
+/// guard, the `Origin` header, the kind of caller, the WebSocket upgrade, the session, the session
+/// host.
 pub(crate) async fn open(
     app: &Arc<AppState>,
     parts: &mut Parts,
     sid: &Id,
 ) -> Result<Response, Error> {
-    let upgrade = accept_upgrade(app, parts).await?;
+    let upgrade = accept_upgrade(app, parts, Terminal::OfSession).await?;
     let session = controllable::resolve(app, sid).await?;
     let host = session.connect(Role::Server).await?;
     let target = Target {
@@ -53,7 +55,7 @@ pub(crate) async fn open_by_name(
     parts: &mut Parts,
     name: &SessionName,
 ) -> Result<Response, Error> {
-    let upgrade = accept_upgrade(app, parts).await?;
+    let upgrade = accept_upgrade(app, parts, Terminal::OfStartingSession).await?;
     let StartingSession {
         name,
         identity,
@@ -81,9 +83,14 @@ pub(crate) async fn open_by_name(
 }
 
 /// The checks of a request to open a terminal that come before the session is looked at.
-async fn accept_upgrade(app: &AppState, parts: &mut Parts) -> Result<WebSocketUpgrade, Error> {
+async fn accept_upgrade(
+    app: &AppState,
+    parts: &mut Parts,
+    terminal: Terminal,
+) -> Result<WebSocketUpgrade, Error> {
     check_host(&parts.headers, app)?;
     check_origin(parts, app)?;
+    terminal.row().admit(&Caller::of(parts, app.config.port))?;
     WebSocketUpgrade::from_request_parts(parts, &())
         .await
         .map_err(|_| Error::bad_request("expected a WebSocket upgrade"))

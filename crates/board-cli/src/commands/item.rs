@@ -40,7 +40,7 @@ pub fn run(
     let mut fields = json_io::object_argument(json)?;
     set_from_option(&mut fields, "phase", phase)?;
     set_from_option(&mut fields, "task", task)?;
-    Client::new(ctx)
+    Client::of_session(ctx)
         .request(
             "PATCH",
             &format!("sessions/{sid}/items/{id}"),

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use board_core::lifeline::is_live;
 use board_core::store::Store;
+use rustix::process::Signal;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -275,6 +276,13 @@ impl<'a> HookedSession<'a> {
     pub fn print_without_pause(&self) {
         self.tell("print");
         self.terminal.wait_for(b"more output");
+    }
+
+    /// Runs `during` while the session's session host is stopped, so that it answers nobody.
+    pub fn while_silent(&self, during: impl FnOnce()) {
+        self.launcher.signal(Signal::STOP);
+        during();
+        self.launcher.signal(Signal::CONT);
     }
 
     /// Ends the program and the session's lifeline, and returns once both and the launcher have

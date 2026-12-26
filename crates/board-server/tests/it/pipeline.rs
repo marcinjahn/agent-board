@@ -208,6 +208,38 @@ async fn the_host_guard_applies_to_the_health_check_and_accepts_both_names_of_th
 }
 
 #[tokio::test]
+async fn owners_channel_the_host_guard_and_the_body_rules_hold_on_it() {
+    let board = Harness::with_config(|config| {
+        config.listen = ListenAddresses::new(Vec::new(), vec!["pc.lan".to_owned()]);
+    });
+    let loopback = format!("127.0.0.1:{PORT}");
+    for (host, status) in [
+        (loopback.as_str(), StatusCode::OK),
+        ("pc.lan", StatusCode::OK),
+        ("evil.example", StatusCode::FORBIDDEN),
+        ("127.0.0.1:1", StatusCode::FORBIDDEN),
+    ] {
+        let request = || {
+            Harness::request_to(host, Method::GET, "/health")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let over_the_channel = board.send_over_owners_channel(request()).await;
+        assert_eq!(over_the_channel.status, status, "{host}");
+        assert_eq!(board.send(request()).await.status, status, "{host}");
+    }
+
+    let without_json = board
+        .request(Method::POST, "/api/shutdown")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        board.send_over_owners_channel(without_json).await.status,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE
+    );
+}
+
+#[tokio::test]
 async fn the_host_guard_accepts_the_configured_addresses_and_host_names() {
     let board = Harness::with_config(|config| {
         config.listen = ListenAddresses::new(

@@ -29,6 +29,8 @@ const SERVER_FILES: [&str; 3] = [
     "state/server.lock",
     "state/server.log",
 ];
+/// The start of the name of a running server's owner's channel.
+const OWNERS_CHANNEL: &str = "runtime/agent-board/owner-";
 
 /// Where one board keeps what it has, and the directory outside of it.
 pub struct World {
@@ -309,7 +311,9 @@ impl Snapshot {
 
     fn without_server_files(&self) -> Self {
         let mut nodes = self.0.clone();
-        nodes.retain(|name, _| !SERVER_FILES.contains(&name.as_str()));
+        nodes.retain(|name, _| {
+            !SERVER_FILES.contains(&name.as_str()) && !name.starts_with(OWNERS_CHANNEL)
+        });
         Self(nodes)
     }
 

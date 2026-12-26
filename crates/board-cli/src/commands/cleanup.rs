@@ -7,12 +7,9 @@ mod layout;
 mod output;
 
 use std::collections::BTreeSet;
-use std::env;
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::path::PathBuf;
 use std::process::ExitCode;
 
-use board_core::config::control_socket_directory;
 use board_server::cleanup::{Kept, RemovalReport};
 use jiff::tz::TimeZone;
 
@@ -30,24 +27,6 @@ pub struct Arguments {
     pub yes: bool,
 }
 
-/// What the command needs to know about where it runs.
-struct Environment {
-    board: Context,
-    control_sockets: Option<PathBuf>,
-}
-
-impl Environment {
-    fn from_env() -> Result<Self, Failure> {
-        Ok(Self {
-            board: Context::from_env().map_err(|error| Failure::new(error.to_string()))?,
-            control_sockets: control_socket_directory(
-                |name| env::var_os(name),
-                env::home_dir().as_deref(),
-            ),
-        })
-    }
-}
-
 /// Lists what can go, asks, and removes what was listed.
 ///
 /// # Errors
@@ -59,13 +38,13 @@ pub fn run(arguments: Arguments) -> Result<ExitCode, Failure> {
         "cleanup",
         "a cage cannot tell which of the host's sessions are running",
     )?;
-    let environment = Environment::from_env()?;
+    let ctx = Context::from_env().map_err(|error| Failure::new(error.to_string()))?;
     let purpose = if arguments.dry_run {
         Purpose::Look
     } else {
         Purpose::Remove
     };
-    let mut cleaner = cleaner::open(&environment, arguments.older_than.duration(), purpose)?;
+    let mut cleaner = cleaner::open(&ctx, arguments.older_than.duration(), purpose)?;
     clean_up(cleaner.as_mut(), arguments)
 }
 

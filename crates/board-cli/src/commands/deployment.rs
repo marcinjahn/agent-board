@@ -191,7 +191,7 @@ fn write(ctx: &Context, sid: &str, path: &str, body: &Value) -> Result<String, F
         route.push('/');
         route.push_str(path);
     }
-    let reply = Client::new(ctx)
+    let reply = Client::of_session(ctx)
         .request("POST", &route, Some(&body.to_string()))
         .map_err(|error| server_failure(&error))?;
     current_session::keep_alive(ctx, sid);
@@ -199,7 +199,7 @@ fn write(ctx: &Context, sid: &str, path: &str, body: &Value) -> Result<String, F
 }
 
 fn list(ctx: &Context, sid: &str, all: bool) -> Result<(), Failure> {
-    let reply = Client::new(ctx)
+    let reply = Client::of_session(ctx)
         .request("GET", &format!("sessions/{sid}/deployments"), None)
         .map_err(|error| server_failure(&error))?;
     for row in read::<Rows>(&reply)?.rows {

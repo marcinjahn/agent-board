@@ -4,15 +4,21 @@
 //! exit status `curl` gave for it, and an error status with the error text the server sent.
 
 use std::io;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::Value;
-use ureq::http::Request;
+use ureq::config::Config;
 use ureq::http::header::{AUTHORIZATION, CONTENT_TYPE};
+use ureq::http::{HeaderValue, Request};
 use ureq::{Agent, Error as TransportError, http};
 
 use crate::availability::{self, NoServer};
 use crate::context::Context;
+
+mod owners_channel;
+#[cfg(test)]
+mod test_support;
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -97,14 +103,30 @@ struct Reply {
 pub struct Client<'a> {
     ctx: &'a Context,
     agent: Agent,
+    /// The `Authorization` of every request, if it has one.
+    authorization: Option<&'a HeaderValue>,
 }
 
 impl<'a> Client<'a> {
+    /// For what a session does, also when the user types it: over the port, with the session key
+    /// when there is one.
     #[must_use]
-    pub fn new(ctx: &'a Context) -> Self {
+    pub fn of_session(ctx: &'a Context) -> Self {
         Self {
             ctx,
             agent: agent(),
+            authorization: ctx.authorization.as_ref(),
+        }
+    }
+
+    /// For what the owner does: over the owner's channel when the server has one, over the port
+    /// otherwise, and never with a session key.
+    #[must_use]
+    pub fn of_owner(ctx: &'a Context) -> Self {
+        Self {
+            ctx,
+            agent: ctx.owners_channel().map_or_else(agent, owners_agent),
+            authorization: None,
         }
     }
 
@@ -189,14 +211,12 @@ impl<'a> Client<'a> {
             .method(method)
             .uri(format!("http://127.0.0.1:{}{path}", self.ctx.endpoint.port))
             .header(CONTENT_TYPE, "application/json");
-        if let Some(authorization) = &self.ctx.authorization {
+        if let Some(authorization) = self.authorization {
             request = request.header(AUTHORIZATION, authorization);
         }
-        let request = request
-            .body(body.to_owned())
-            .map_err(|_| NoAnswer {
-                curl_exit: CURL_RECV_ERROR,
-            })?;
+        let request = request.body(body.to_owned()).map_err(|_| NoAnswer {
+            curl_exit: CURL_RECV_ERROR,
+        })?;
         let request = self
             .agent
             .configure_request(request)
@@ -225,15 +245,26 @@ fn probe(agent: &Agent, port: u16) -> bool {
     })
 }
 
-/// An agent that hands back error statuses and redirects as they are, as `curl` did, so that the
-/// body of an error reply can be read.
+/// An agent that reaches the server over its port.
 fn agent() -> Agent {
-    Agent::new_with_config(
-        Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .build(),
-    )
+    Agent::new_with_config(config())
+}
+
+/// An agent that reaches the server over the owner's channel at `channel`, and over its port when
+/// nothing listens there.
+pub(crate) fn owners_agent(channel: PathBuf) -> Agent {
+    owners_channel::agent(config(), channel)
+}
+
+/// Error statuses and redirects are handed back as they are, as `curl` did, so that the body of an
+/// error reply can be read. A proxy, which `ureq` takes from the environment by default, would get
+/// the session key and look for the board on its own loopback address.
+fn config() -> Config {
+    Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .proxy(None)
+        .build()
 }
 
 fn read(
@@ -263,178 +294,17 @@ fn error_text(body: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::{Ipv4Addr, TcpListener, TcpStream};
-    use std::path::Path;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::thread::{self, JoinHandle};
-
     use board_core::config::Endpoint;
-    use ureq::http::HeaderValue;
 
+    use super::test_support::{Answer, FakeServer, HEALTH, unused_port};
     use super::*;
-    use crate::checkout::Checkout;
-    use crate::service::{ServerControl, Systemctl};
-
-    const HEALTH: &str = r#"{"service": "session-board"}"#;
-
-    enum Answer {
-        Reply(u16, &'static str),
-        /// Takes the request and never answers.
-        Silence,
-        /// Closes the connection without answering.
-        Hangup,
-    }
-
-    struct SeenRequest {
-        method: String,
-        path: String,
-        content_type: Option<String>,
-        authorization: Option<String>,
-        body: String,
-    }
-
-    /// A board server that answers `/health` and gives `answer` to every other path.
-    struct FakeServer {
-        port: u16,
-        stop: Arc<AtomicBool>,
-        thread: Option<JoinHandle<Vec<SeenRequest>>>,
-    }
-
-    impl FakeServer {
-        fn start(health: &'static str, answer: Answer) -> Self {
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-            listener.set_nonblocking(true).unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let stop = Arc::new(AtomicBool::new(false));
-            let flag = Arc::clone(&stop);
-            let thread = thread::spawn(move || {
-                let answer = Arc::new(answer);
-                let mut seen = Vec::new();
-                let (sender, receiver) = std::sync::mpsc::channel();
-                let mut handlers = Vec::new();
-                while !flag.load(Ordering::Relaxed) {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            let answer = Arc::clone(&answer);
-                            let sender = sender.clone();
-                            handlers.push(thread::spawn(move || {
-                                serve(stream, health, &answer, &sender);
-                            }));
-                        }
-                        Err(_) => thread::sleep(Duration::from_millis(5)),
-                    }
-                }
-                drop(sender);
-                drop(handlers);
-                seen.extend(receiver.try_iter());
-                seen
-            });
-            Self {
-                port,
-                stop,
-                thread: Some(thread),
-            }
-        }
-
-        fn context(&self) -> Context {
-            Context {
-                checkout: Checkout::of_binary(Path::new("/nonexistent/.bin/agent-board")),
-                endpoint: Endpoint {
-                    state_dir: "/nonexistent/state".into(),
-                    port: self.port,
-                },
-                control: ServerControl::Manual,
-                systemctl: Systemctl::new("/nonexistent/systemctl"),
-                authorization: None,
-            }
-        }
-
-        fn requests(mut self) -> Vec<SeenRequest> {
-            self.stop.store(true, Ordering::Relaxed);
-            self.thread.take().unwrap().join().unwrap()
-        }
-    }
-
-    impl Drop for FakeServer {
-        fn drop(&mut self) {
-            self.stop.store(true, Ordering::Relaxed);
-        }
-    }
-
-    fn serve(
-        mut stream: TcpStream,
-        health: &str,
-        answer: &Answer,
-        seen: &std::sync::mpsc::Sender<SeenRequest>,
-    ) {
-        stream.set_nonblocking(false).unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        let mut words = line.split_whitespace();
-        let method = words.next().unwrap().to_owned();
-        let path = words.next().unwrap().to_owned();
-        let mut length = 0;
-        let mut content_type = None;
-        let mut authorization = None;
-        loop {
-            line.clear();
-            reader.read_line(&mut line).unwrap();
-            let Some((name, value)) = line.trim_end().split_once(':') else {
-                break;
-            };
-            match name.to_ascii_lowercase().as_str() {
-                "content-length" => length = value.trim().parse().unwrap(),
-                "content-type" => content_type = Some(value.trim().to_owned()),
-                "authorization" => authorization = Some(value.trim().to_owned()),
-                _ => {}
-            }
-        }
-        let mut body = vec![0; length];
-        reader.read_exact(&mut body).unwrap();
-        let (status, text) = if path == "/health" {
-            (200, health)
-        } else {
-            seen.send(SeenRequest {
-                method,
-                path,
-                content_type,
-                authorization,
-                body: String::from_utf8(body).unwrap(),
-            })
-            .unwrap();
-            match answer {
-                Answer::Reply(status, text) => (*status, *text),
-                Answer::Silence => {
-                    thread::sleep(Duration::from_secs(5));
-                    return;
-                }
-                Answer::Hangup => return,
-            }
-        };
-        write!(
-            stream,
-            "HTTP/1.1 {status} Reason\r\nContent-Type: application/json\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n{text}",
-            text.len()
-        )
-        .unwrap();
-    }
-
-    fn unused_port() -> u16 {
-        TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
-    }
 
     fn api_error(answer: Answer) -> RequestError {
         let server = FakeServer::start(HEALTH, answer);
         let ctx = server.context();
-        Client::new(&ctx).request("GET", "board", None).unwrap_err()
+        Client::of_session(&ctx)
+            .request("GET", "board", None)
+            .unwrap_err()
     }
 
     #[test]
@@ -442,7 +312,7 @@ mod tests {
         let server = FakeServer::start(HEALTH, Answer::Reply(200, r#"{"ok": true}"#));
         let ctx = server.context();
 
-        let reply = Client::new(&ctx).request("PATCH", "sessions/a", Some(r#"{"x": 1}"#));
+        let reply = Client::of_session(&ctx).request("PATCH", "sessions/a", Some(r#"{"x": 1}"#));
 
         assert_eq!(reply.unwrap(), r#"{"ok": true}"#);
         let requests = server.requests();
@@ -461,7 +331,7 @@ mod tests {
         let server = FakeServer::start(HEALTH, Answer::Reply(200, r#"{"ok": true}"#));
         let ctx = server.context();
 
-        let reply = Client::new(&ctx).post_without_starting(
+        let reply = Client::of_session(&ctx).post_without_starting(
             "sessions/a/registration",
             r#"{"x": 1}"#,
             REQUEST_TIMEOUT,
@@ -483,7 +353,7 @@ mod tests {
                 authorization: authorization.map(HeaderValue::from_static),
                 ..server.context()
             };
-            let client = Client::new(&ctx);
+            let client = Client::of_session(&ctx);
 
             client.request("GET", "board", None).unwrap();
             client
@@ -508,7 +378,7 @@ mod tests {
     fn a_post_without_starting_fails_on_an_error_status_and_without_a_server() {
         let server = FakeServer::start(HEALTH, Answer::Reply(404, r#"{"error": "nothing"}"#));
         let ctx = server.context();
-        let rejected = Client::new(&ctx).post_without_starting("x", "{}", REQUEST_TIMEOUT);
+        let rejected = Client::of_session(&ctx).post_without_starting("x", "{}", REQUEST_TIMEOUT);
         assert!(matches!(
             rejected,
             Err(RequestError::Rejected { status: 404, .. })
@@ -516,7 +386,8 @@ mod tests {
 
         let mut ctx = ctx;
         ctx.endpoint.port = unused_port();
-        let unreachable = Client::new(&ctx).post_without_starting("x", "{}", REQUEST_TIMEOUT);
+        let unreachable =
+            Client::of_session(&ctx).post_without_starting("x", "{}", REQUEST_TIMEOUT);
         assert!(matches!(unreachable, Err(RequestError::NoAnswer(_))));
     }
 
@@ -525,7 +396,9 @@ mod tests {
         let server = FakeServer::start(HEALTH, Answer::Reply(200, "{}"));
         let ctx = server.context();
 
-        Client::new(&ctx).request("GET", "board", None).unwrap();
+        Client::of_session(&ctx)
+            .request("GET", "board", None)
+            .unwrap();
 
         let requests = server.requests();
         assert_eq!(
@@ -590,7 +463,7 @@ mod tests {
 
         let server = FakeServer::start(HEALTH, Answer::Silence);
         let ctx = server.context();
-        let silent = Client::new(&ctx)
+        let silent = Client::of_session(&ctx)
             .exchange("POST", "/api/x", "{}", Duration::from_millis(200))
             .err();
         assert_eq!(silent.map(|error| error.curl_exit), Some(28));
@@ -602,7 +475,7 @@ mod tests {
             },
             ..server.context()
         };
-        let refused = Client::new(&ctx)
+        let refused = Client::of_session(&ctx)
             .exchange("POST", "/api/x", "{}", REQUEST_TIMEOUT)
             .err();
         assert_eq!(refused.map(|error| error.curl_exit), Some(7));

@@ -19,7 +19,7 @@ board-session-host.workspace = true
 clap.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["process"] }
 serde.workspace = true
 serde_json.workspace = true
 socket2.workspace = true

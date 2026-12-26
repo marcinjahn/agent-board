@@ -3,8 +3,6 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ureq::Agent;
-
 use super::{Action, InstallContext, InstallError};
 use crate::client;
 use crate::service::SystemctlError;
@@ -59,7 +57,7 @@ fn start_within(
         .map_err(systemctl_failed(format!("is-active --quiet {unit}")))?;
     if !was_active {
         if client::is_board_server(port) {
-            stop_foreign_server(port, stop_limit)?;
+            stop_foreign_server(ctx, stop_limit)?;
             actions.push(Action::ForeignServerStopped { port });
         }
         // The old server stops answering when it closes its port, which is before its process
@@ -85,11 +83,16 @@ pub(super) fn systemctl_failed(command: String) -> impl FnOnce(SystemctlError) -
     move |source| InstallError::Systemctl { command, source }
 }
 
-/// Asks the board server on `port` to stop and waits until it no longer answers.
-pub(super) fn stop_foreign_server(port: u16, limit: Duration) -> Result<(), InstallError> {
-    Agent::new_with_defaults()
+/// Asks the board server on the port of `ctx` to stop and waits until it no longer answers.
+pub(super) fn stop_foreign_server(
+    ctx: &InstallContext,
+    limit: Duration,
+) -> Result<(), InstallError> {
+    let port = ctx.port;
+    client::owners_agent(ctx.socket_dir.owners_channel_path(port))
         .post(format!("http://127.0.0.1:{port}/api/shutdown"))
         .config()
+        .http_status_as_error(true)
         .timeout_global(Some(SHUTDOWN_TIMEOUT))
         .build()
         .content_type("application/json")
@@ -141,11 +144,21 @@ pub(super) fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> boo
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+    use std::io::ErrorKind;
+    use std::net::{Ipv4Addr, TcpListener};
+    use std::os::unix::net::UnixListener;
+    use std::process::Command;
     use std::time::UNIX_EPOCH;
 
-    use super::*;
-    use crate::install::test_support::{Fixture, OnShutdown, StubServer, unused_port};
+    use board_session_host::socket_dir::SocketDirectory;
 
+    use super::*;
+    use crate::install::test_support::{
+        Fixture, OnShutdown, Request, StubServer, Way, unused_port,
+    };
+
+    const STOP_LIMIT: Duration = Duration::from_secs(10);
     const SHORT_LIMIT: Duration = Duration::from_millis(300);
     const UNIT: &str = "agent-board.service";
 
@@ -155,6 +168,13 @@ mod tests {
 
     fn lines(actions: &[Action]) -> Vec<String> {
         actions.iter().map(ToString::to_string).collect()
+    }
+
+    fn shutdown_request(server: &StubServer) -> Request {
+        let mut requests = server.requests().into_iter();
+        requests
+            .find(|request| request.path == "/api/shutdown")
+            .expect("a shutdown request")
     }
 
     fn restart_called(fixture: &Fixture) -> bool {
@@ -223,6 +243,79 @@ mod tests {
             "shutdown at {shutdown_at:?}, restart at {restarted_at:?}"
         );
         assert!(restart_called(&fixture));
+    }
+
+    #[test]
+    fn a_server_with_an_owners_channel_is_asked_to_stop_over_it() {
+        let sockets = tempfile::tempdir().unwrap();
+        let directory = SocketDirectory::new(sockets.path().join("agent-board"));
+        let foreign = StubServer::start_with_owners_channel(OnShutdown::Exit, &directory);
+        let mut fixture = Fixture::bare(foreign.port);
+        fixture.ctx.socket_dir = directory;
+
+        stop_foreign_server(&fixture.ctx, STOP_LIMIT).unwrap();
+
+        let shutdown = shutdown_request(&foreign);
+        assert_eq!(shutdown.way, Way::OwnersChannel);
+        assert_eq!(shutdown.header("content-type"), Some("application/json"));
+        assert_eq!(shutdown.body, "{}");
+    }
+
+    #[test]
+    fn a_server_without_an_owners_channel_is_asked_to_stop_over_the_port() {
+        for left_by_a_dead_server in [false, true] {
+            let foreign = StubServer::start(OnShutdown::Exit);
+            let fixture = Fixture::bare(foreign.port);
+            if left_by_a_dead_server {
+                let directory = &fixture.ctx.socket_dir;
+                directory.ensure().unwrap();
+                let path = directory.owners_channel_path(foreign.port);
+                drop(UnixListener::bind(path).unwrap());
+            }
+
+            stop_foreign_server(&fixture.ctx, STOP_LIMIT).unwrap();
+
+            assert_eq!(shutdown_request(&foreign).way, Way::Port);
+        }
+    }
+
+    /// The two tests above, run once more in a process whose environment names a proxy: a client
+    /// takes one from there, and a test cannot change its own environment.
+    #[test]
+    fn a_server_is_asked_to_stop_past_a_proxy_of_the_environment() {
+        let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let address = format!("http://{}", proxy.local_addr().unwrap());
+
+        let run = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "install::service::tests::a_server_with_an_owners_channel_is_asked_to_stop_over_it",
+                "install::service::tests::a_server_without_an_owners_channel_is_asked_to_stop_over_the_port",
+            ])
+            .env_clear()
+            .envs(
+                [
+                    "ALL_PROXY",
+                    "all_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "HTTP_PROXY",
+                    "http_proxy",
+                ]
+                .map(|name| (name, &address)),
+            )
+            .output()
+            .unwrap();
+
+        let printed = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success(), "{printed}");
+        assert!(printed.contains("2 passed"), "{printed}");
+        let connection = proxy.accept().map_err(|error| error.kind());
+        assert!(
+            matches!(connection, Err(ErrorKind::WouldBlock)),
+            "the proxy was asked: {connection:?}"
+        );
     }
 
     #[test]
