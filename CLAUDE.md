@@ -218,9 +218,9 @@ makes it send while it holds a subscription.
 
 ## Checks
 
-CI runs these on every push to `main` and on pull requests. They all pass before a change is
-pushed. When a task states which checks to run, that wins; otherwise run them all once at the end
-of the work, not after each step:
+CI runs these on every push to `main` and on pull requests, the Rust tests with `--profile ci`
+added. They all pass before a change is pushed. When a task states which checks to run, that wins;
+otherwise run them all once at the end of the work, not after each step:
 
 ```sh
 cargo fmt --check
