@@ -41,8 +41,6 @@ impl SessionKeys {
     /// # Errors
     ///
     /// Fails when the control socket directory cannot be read.
-    // Only a registration depends on a key so far, and it always asks afresh.
-    #[allow(dead_code, reason = "for the requests that need no fresh answer")]
     pub async fn resolve(
         &self,
         directory: &SocketDirectory,

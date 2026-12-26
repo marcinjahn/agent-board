@@ -3,6 +3,9 @@
 //! guard; then a device token, if one was sent; then the fixed routes and the files of the page
 //! build; then the route table; then a 404. A request to open a session's terminal is handed over
 //! before all of that, and makes the checks itself.
+//!
+//! Before any of this, every request that passes the `Host` guard is counted in the record of
+//! callers, the refused ones too.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -22,6 +25,7 @@ use serde_json::{Value, json};
 use crate::assets::{self, Asset, Caching};
 use crate::caller::{Caller, Credential};
 use crate::caller_kinds::Fixed;
+use crate::callers_record;
 use crate::error::{Error, chain};
 use crate::handlers;
 use crate::python;
@@ -88,6 +92,9 @@ impl IntoResponse for Reply {
 /// Answers every request of the board.
 pub(crate) async fn handle(State(app): State<Arc<AppState>>, request: Request) -> Response {
     let (mut parts, body) = request.into_parts();
+    if passes_host_guard(&parts.headers, &app) {
+        callers_record::count(&app, &parts);
+    }
     let (method, path) = (&parts.method, parts.uri.path());
     let opened = if let Some(sid) = terminal_session(method, path) {
         Some(terminal::open(&app, &mut parts, &sid).await)
@@ -315,15 +322,22 @@ pub(crate) fn check_device_token(credential: Credential, app: &AppState) -> Resu
     }
 }
 
+fn passes_host_guard(headers: &HeaderMap, app: &AppState) -> bool {
+    let config = &app.config;
+    headers
+        .get(HOST)
+        .is_some_and(|host| config.listen.accepts_host(host.as_bytes(), config.port))
+}
+
 /// A page on another site can reach this port under its own host name (DNS rebinding), so only
 /// the loopback names of this machine and the addresses and host names the configuration lists
 /// are served.
 pub(crate) fn check_host(headers: &HeaderMap, app: &AppState) -> Result<(), Error> {
-    let config = &app.config;
-    let host = headers.get(HOST).map(HeaderValue::as_bytes);
-    if host.is_some_and(|host| config.listen.accepts_host(host, config.port)) {
+    if passes_host_guard(headers, app) {
         return Ok(());
     }
+    let config = &app.config;
+    let host = headers.get(HOST).map(HeaderValue::as_bytes);
     if let Some(name) = host
         .and_then(|host| admissible_name(host, config.port))
         .and_then(|name| app.refused_names.note(name))

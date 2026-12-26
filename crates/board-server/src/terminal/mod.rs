@@ -9,4 +9,4 @@ mod queue;
 mod relay;
 mod release;
 
-pub(crate) use endpoint::{open, open_by_name};
+pub(crate) use endpoint::{open, open_by_name, sent_ticket};

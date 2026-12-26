@@ -227,6 +227,23 @@ impl PairedDevices {
         Ok(())
     }
 
+    /// Whether `token` is that of a paired device. Unlike [`PairedDevices::check_token`] it takes
+    /// nothing as a use of the device.
+    pub fn is_paired(&self, token: &SecretDigest) -> bool {
+        self.state().find(token).is_some()
+    }
+
+    /// Whether [`PairedDevices::spend_ticket`] would take the ticket, which is not used up here.
+    pub fn ticket_stands(&self, text: &str, terminal: &str, shown: Option<&SecretDigest>) -> bool {
+        let now = (self.clock.monotonic)();
+        let state = self.state();
+        state
+            .tickets
+            .peek(text, terminal, now)
+            .filter(|device| shown.is_none_or(|shown| shown == device))
+            .is_some_and(|device| state.find(&device).is_some())
+    }
+
     /// Whether the last use of the device is due to be written.
     fn note_use(&self, token: &SecretDigest) -> Result<bool, PairingError> {
         let now = (self.clock.wall)();

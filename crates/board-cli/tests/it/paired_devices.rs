@@ -21,7 +21,12 @@ use crate::pty::{
 const NOT_RUNNING: &str = "the board server is not running, and this command does not start it";
 const NO_OWNERS_CHANNEL: &str = "the board server does not take this command over the owner's \
                                  channel: update the board server or restart it";
-const OWNERS_COMMANDS: [&[&str]; 3] = [&["pair"], &["devices"], &["devices", "revoke", "Phone"]];
+const OWNERS_COMMANDS: [&[&str]; 4] = [
+    &["pair"],
+    &["devices"],
+    &["devices", "revoke", "Phone"],
+    &["callers"],
+];
 /// The close code of a server that ends a terminal, "going away".
 const AWAY: u16 = 1001;
 

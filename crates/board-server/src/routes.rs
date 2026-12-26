@@ -45,6 +45,8 @@ pub(crate) enum Route {
     Addresses,
     /// Reads the last reading of the usage, which the board lock does not guard.
     Usage,
+    /// Reads the record of who called, which the board lock does not guard.
+    Callers,
     /// A session's registration report, which asks the session hosts before it takes the board
     /// lock.
     Register(Id),
@@ -143,6 +145,7 @@ impl Route {
         let locked = match (method.as_str(), segments.as_slice()) {
             ("GET", ["addresses"]) => return Some(Self::Addresses),
             ("GET", ["usage"]) => return Some(Self::Usage),
+            ("GET", ["callers"]) => return Some(Self::Callers),
             ("POST", ["sessions", sid, "registration"]) => {
                 return Some(Self::Register(Id::parse(sid)?));
             }
@@ -228,6 +231,40 @@ impl Route {
         Some(Self::Locked(locked))
     }
 
+    /// The route as its method and its path, with a placeholder for each thing a path names.
+    pub const fn pattern(&self) -> &'static str {
+        match self {
+            Self::Addresses => "GET /api/addresses",
+            Self::Usage => "GET /api/usage",
+            Self::Callers => "GET /api/callers",
+            Self::Register(_) => "POST /api/sessions/<sid>/registration",
+            Self::EndSession(_) => "POST /api/sessions/<sid>/ending",
+            Self::EndStarting(_) => "POST /api/start/<name>/ending",
+            Self::TakeImage(_) => "POST /api/sessions/<sid>/images",
+            Self::Initiative(_) => "GET /api/sessions/<sid>/initiative",
+            Self::NameInitiative(_) => "POST /api/sessions/<sid>/initiative",
+            Self::Start => "POST /api/start",
+            Self::StartSignal => "GET /api/start",
+            Self::Directories => "GET /api/directories",
+            Self::Board => "GET /api/board",
+            Self::Cleanup => "POST /api/cleanup",
+            Self::RequestDeploy => "POST /api/deploy-requests",
+            Self::Push(route) => route.pattern(),
+            Self::Devices(route) => route.pattern(),
+            Self::Locked(route) => route.pattern(),
+        }
+    }
+
+    /// The session whose tab a session reads or writes by this route. A registration is not among
+    /// them, as it is what gives a session its tab.
+    pub const fn tab(&self) -> Option<&Id> {
+        match self {
+            Self::NameInitiative(sid) => Some(sid),
+            Self::Locked(route) => route.tab(),
+            _ => None,
+        }
+    }
+
     /// Serves the request, which showed `credential`. Its work on files runs on threads meant for
     /// blocking, off the async workers.
     pub async fn serve(
@@ -242,6 +279,7 @@ impl Route {
         match self {
             Self::Addresses => Ok(handlers::addresses::get(&app)),
             Self::Usage => Ok(handlers::usage::get(&app)),
+            Self::Callers => Ok(handlers::callers::get(&app)),
             Self::Register(sid) => {
                 handlers::registration::register(app, sid, &input, credential).await
             }
@@ -276,6 +314,18 @@ impl Route {
 }
 
 impl PushRoute {
+    const fn pattern(self) -> &'static str {
+        match self {
+            Self::State => "GET /api/push",
+            Self::Subscribe => "POST /api/push/subscriptions",
+            Self::Check => "POST /api/push/subscriptions/check",
+            Self::Forget => "POST /api/push/subscriptions/forget",
+            Self::Host => "GET /api/push/host",
+            Self::Remove => "POST /api/push/subscriptions/remove",
+            Self::Test => "POST /api/push/test",
+        }
+    }
+
     async fn serve(
         self,
         app: Arc<AppState>,
@@ -296,6 +346,16 @@ impl PushRoute {
 }
 
 impl DeviceRoute {
+    const fn pattern(self) -> &'static str {
+        match self {
+            Self::MakeCode => "POST /api/pairing-codes",
+            Self::Redeem => "POST /api/pairing-codes/redeem",
+            Self::List => "GET /api/devices",
+            Self::Revoke => "POST /api/devices/revoke",
+            Self::MakeTicket => "POST /api/terminal-tickets",
+        }
+    }
+
     async fn serve(
         self,
         app: Arc<AppState>,
@@ -313,6 +373,48 @@ impl DeviceRoute {
 }
 
 impl LockedRoute {
+    const fn pattern(&self) -> &'static str {
+        match self {
+            Self::Session(_) => "GET /api/sessions/<sid>",
+            Self::PatchItem(..) => "PATCH /api/sessions/<sid>/items/<item>",
+            Self::SetUserInput(..) => "POST /api/sessions/<sid>/items/<item>/user",
+            Self::MarkDoneByAgent(..) => "POST /api/sessions/<sid>/items/<item>/done",
+            Self::SetArchived(_) => "POST /api/sessions/<sid>/archived",
+            Self::Finish(_) => "POST /api/sessions/<sid>/finished",
+            Self::GetDeployRequest => "GET /api/deploy-requests",
+            Self::DeclareDeployments(_) => "POST /api/sessions/<sid>/deployments/hub",
+            Self::Deployments(_) => "GET /api/sessions/<sid>/deployments",
+            Self::AddDeployment(_) => "POST /api/sessions/<sid>/deployments",
+            Self::SetDeploymentState(..) => "POST /api/sessions/<sid>/deployments/<row>/state",
+            Self::ReportDeploymentRun(..) => "POST /api/sessions/<sid>/deployments/<row>/run",
+            Self::SetDeploymentNote(..) => "POST /api/sessions/<sid>/deployments/<row>/note",
+            Self::Shutdown => "POST /api/shutdown",
+            Self::TakeEvent(_) => "POST /api/sessions/<sid>/events",
+            Self::StartedSession(_) => "GET /api/start/<name>",
+        }
+    }
+
+    const fn tab(&self) -> Option<&Id> {
+        match self {
+            Self::Session(sid)
+            | Self::PatchItem(sid, _)
+            | Self::MarkDoneByAgent(sid, _)
+            | Self::SetArchived(sid)
+            | Self::Finish(sid)
+            | Self::DeclareDeployments(sid)
+            | Self::Deployments(sid)
+            | Self::AddDeployment(sid)
+            | Self::SetDeploymentState(sid, _)
+            | Self::ReportDeploymentRun(sid, _)
+            | Self::SetDeploymentNote(sid, _)
+            | Self::TakeEvent(sid) => Some(sid),
+            Self::SetUserInput(..)
+            | Self::GetDeployRequest
+            | Self::Shutdown
+            | Self::StartedSession(_) => None,
+        }
+    }
+
     /// The session that may have input due for typed delivery once the request is served.
     const fn may_make_due(&self) -> Option<&Id> {
         match self {

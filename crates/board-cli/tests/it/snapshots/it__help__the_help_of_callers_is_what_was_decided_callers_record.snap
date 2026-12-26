@@ -1,0 +1,20 @@
+---
+source: crates/board-cli/tests/it/help.rs
+expression: "help_of(&[\"callers\", \"--help\"], false)"
+---
+Who called which route of the board server with which credential.
+
+Usage: agent-board callers
+
+Prints what the running board server counted since it started, which it keeps
+in memory only. First come the requests that would be refused once each route is
+for its kinds of caller alone. Nothing is refused because of this record.
+
+  for         the kinds of caller the route is for: session, device (a paired
+              device) or owner (the owner's channel); - for anyone
+  credential  what the request came with: a session key, a device token, a
+              terminal ticket, the owner's channel or nothing
+  program     the command line, the page in a browser, the userscript or other
+
+A session key on a tab that is not its session's own is marked "another's tab".
+These commands never start the board server.

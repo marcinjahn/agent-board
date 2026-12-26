@@ -22,6 +22,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::activity::Activities;
 use crate::addresses::ListenStates;
+use crate::callers_record::CallersRecord;
 use crate::ending::Endings;
 use crate::error::{Error, chain};
 use crate::images;
@@ -81,6 +82,7 @@ pub(crate) struct AppState {
     pub kept_subscriptions: KeptSubscriptions,
     pub usage: KeptUsage,
     pub session_keys: SessionKeys,
+    pub callers: CallersRecord,
     /// Shared, as writing its list blocks and so runs on other threads; it has locks of its own.
     pub paired_devices: Arc<PairedDevices>,
     events: EventLog,
@@ -130,6 +132,7 @@ impl AppState {
             kept_subscriptions: KeptSubscriptions::new(&config.push),
             usage: KeptUsage::default(),
             session_keys: SessionKeys::default(),
+            callers: CallersRecord::default(),
             paired_devices: Arc::new(PairedDevices::nowhere(shutdown.clone())),
             shutdown,
             config,

@@ -51,21 +51,31 @@ pub(crate) fn file(path: &str) -> Option<Asset> {
     file_in::<PageBuild>(path)
 }
 
+/// Whether [`file`] has a file at `path`, told without reading it.
+pub(crate) fn has_file(path: &str) -> bool {
+    name_at(path).is_some_and(holds::<PageBuild>)
+}
+
 fn file_in<Files: RustEmbed>(path: &str) -> Option<Asset> {
+    named::<Files>(name_at(path)?)
+}
+
+/// The name of the file that the address `path` can stand for.
+fn name_at(path: &str) -> Option<&str> {
     if path.starts_with(API) {
         return None;
     }
-    let name = path.strip_prefix('/')?;
-    (name != PAGE).then(|| named::<Files>(name)).flatten()
+    path.strip_prefix('/').filter(|&name| name != PAGE)
+}
+
+fn holds<Files: RustEmbed>(name: &str) -> bool {
+    Files::iter().any(|held| held == name)
 }
 
 fn named<Files: RustEmbed>(name: &str) -> Option<Asset> {
     // Only a name of the set is looked up: reading from disk, `get` would also follow a path that
     // leads through the directory.
-    let file = Files::iter()
-        .any(|held| held == name)
-        .then(|| Files::get(name))
-        .flatten()?;
+    let file = holds::<Files>(name).then(|| Files::get(name)).flatten()?;
     Some(Asset {
         sha256: file.metadata.sha256_hash(),
         data: file.data,

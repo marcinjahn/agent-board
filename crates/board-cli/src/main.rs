@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use board_cli::cage;
+use board_cli::commands::callers;
 use board_cli::commands::cleanup;
 use board_cli::commands::current_session::ENVIRONMENT_ID;
 use board_cli::commands::devices;
@@ -78,6 +79,7 @@ fn main() -> ExitCode {
         Command::Pair { name } => finish(pair::run(name.as_deref())),
         Command::Devices { verb } => finish(devices::run(verb)),
         Command::Usage => finish(usage::run()),
+        Command::Callers => finish(callers::run()),
         Command::PtyTrampoline {
             slave,
             program_and_args,

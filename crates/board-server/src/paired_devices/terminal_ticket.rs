@@ -42,7 +42,14 @@ impl TerminalTickets {
     /// when it is for another terminal.
     pub fn spend(&mut self, text: &str, terminal: &str, now: Instant) -> Option<SecretDigest> {
         let ticket = self.0.remove(&TerminalTicket::shown(text)?.digest())?;
-        (ticket.is_live(now) && ticket.terminal == terminal).then_some(ticket.device)
+        ticket.device_at(terminal, now)
+    }
+
+    /// What [`TerminalTickets::spend`] would answer, without using the ticket up.
+    pub fn peek(&self, text: &str, terminal: &str, now: Instant) -> Option<SecretDigest> {
+        self.0
+            .get(&TerminalTicket::shown(text)?.digest())?
+            .device_at(terminal, now)
     }
 
     pub fn end_those_of(&mut self, device: &SecretDigest) {
@@ -53,6 +60,10 @@ impl TerminalTickets {
 impl Unused {
     fn is_live(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.made) < LIFE
+    }
+
+    fn device_at(&self, terminal: &str, now: Instant) -> Option<SecretDigest> {
+        (self.is_live(now) && self.terminal == terminal).then_some(self.device)
     }
 }
 

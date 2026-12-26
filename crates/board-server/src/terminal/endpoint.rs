@@ -124,7 +124,7 @@ async fn accept_upgrade(
 
 /// The ticket in the query, or `None` when it has none. An empty one is a ticket too, so that it is
 /// refused, and of several the first one counts.
-fn sent_ticket(query: Option<&str>) -> Option<Cow<'_, str>> {
+pub(crate) fn sent_ticket(query: Option<&str>) -> Option<Cow<'_, str>> {
     form_urlencoded::parse(query?.as_bytes())
         .find(|(name, _)| name == TICKET_PARAMETER)
         .map(|(_, ticket)| ticket)

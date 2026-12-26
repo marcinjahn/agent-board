@@ -33,6 +33,11 @@ Usage of the Claude subscriptions:
   usage
       the last reading the board holds; see 'agent-board usage --help'
 
+Callers of the board server:
+  callers
+      who called which route with which credential since it started; see
+      'agent-board callers --help'
+
 The board:
   item <id> [json]        show                      done <id> [note]
   finished [<one line>]
@@ -416,6 +421,23 @@ pub const USAGE_REPORT_AFTER_HELP: &str =
 the board server.
 Reading the usage must be switched on: set AGENT_BOARD_USAGE=1 for the board
 server.";
+
+pub const CALLERS_ABOUT: &str =
+    "Who called which route of the board server with which credential.";
+
+pub const CALLERS_AFTER_HELP: &str =
+    "Prints what the running board server counted since it started, which it keeps
+in memory only. First come the requests that would be refused once each route is
+for its kinds of caller alone. Nothing is refused because of this record.
+
+  for         the kinds of caller the route is for: session, device (a paired
+              device) or owner (the owner's channel); - for anyone
+  credential  what the request came with: a session key, a device token, a
+              terminal ticket, the owner's channel or nothing
+  program     the command line, the page in a browser, the userscript or other
+
+A session key on a tab that is not its session's own is marked \"another's tab\".
+These commands never start the board server.";
 
 pub const PUSH_ABOUT: &str = "The devices subscribed to the board's push notifications.";
 

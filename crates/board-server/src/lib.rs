@@ -5,6 +5,7 @@ mod addresses;
 mod assets;
 mod caller;
 mod caller_kinds;
+mod callers_record;
 pub mod cleanup;
 mod controllable;
 mod ending;

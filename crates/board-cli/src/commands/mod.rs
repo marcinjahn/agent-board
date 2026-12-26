@@ -5,6 +5,7 @@
 //! ignored. `deployment` and `show` are strict about their arguments. The commands on the board of
 //! the current session take the option `--session` besides.
 
+pub mod callers;
 pub mod cleanup;
 pub mod current_session;
 pub mod deployment;
@@ -38,7 +39,7 @@ use current_session::{SessionOption, ignored_argument};
 use help::USAGE;
 
 /// The commands that have a `--help` and usage errors of their own.
-const COMMANDS_WITH_HELP: [&str; 16] = [
+const COMMANDS_WITH_HELP: [&str; 17] = [
     "launch",
     "list",
     "attach",
@@ -55,6 +56,7 @@ const COMMANDS_WITH_HELP: [&str; 16] = [
     "pair",
     "devices",
     "usage",
+    "callers",
 ];
 
 const OLDER_SERVER: &str = "the board server is older than this command and has to be restarted";
@@ -284,6 +286,14 @@ pub enum Command {
         term_width = 80
     )]
     Usage,
+    #[command(
+        about = help::CALLERS_ABOUT,
+        help_template = help::BOARD_TEMPLATE,
+        after_help = help::CALLERS_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Callers,
     /// Make a pseudo-terminal the terminal of a program and run it, for the session host
     #[command(hide = true)]
     PtyTrampoline {

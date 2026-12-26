@@ -3,12 +3,15 @@
 //! The table says more than is enforced. Each row says whether it is; one that is not only states
 //! whom the thing is for, and is served to anyone who can reach the board.
 
+use serde::Serialize;
+
 use crate::caller::{Caller, Credential};
 use crate::error::Error;
 use crate::routes::{DeviceRoute, LockedRoute, PushRoute, Route};
 
 /// A kind of caller.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum CallerKind {
     /// A Claude Code session, by its session key.
     Session,
@@ -23,7 +26,7 @@ impl CallerKind {
     /// The kind that a request shows itself to be of, by its credential before its channel; `None`
     /// for one that shows nothing. Whether a session key is of a live session is not looked at. A
     /// device token was checked before.
-    const fn shown_by(caller: &Caller, credential: Credential) -> Option<Self> {
+    pub const fn shown_by(caller: &Caller, credential: Credential) -> Option<Self> {
         match credential {
             Credential::SessionKey(_) => Some(Self::Session),
             Credential::DeviceToken(_) => Some(Self::Device),
@@ -118,6 +121,28 @@ impl Row {
         }
     }
 
+    /// Whether the row is for a caller that shows itself to be of the kind `shown`, whether or not
+    /// it is enforced.
+    pub fn admits_kind(self, shown: Option<CallerKind>) -> bool {
+        self.admit_kind(shown).is_ok()
+    }
+
+    /// The kinds the row is for; none for one that is for anyone.
+    pub const fn kinds(self) -> &'static [CallerKind] {
+        match self.access {
+            Access::Open => &[],
+            Access::Header(kinds) | Access::Ticket(kinds) | Access::NoHeader(kinds) => kinds,
+        }
+    }
+
+    pub const fn is_open(self) -> bool {
+        matches!(self.access, Access::Open)
+    }
+
+    pub const fn takes_ticket(self) -> bool {
+        matches!(self.access, Access::Ticket(_))
+    }
+
     fn admit_kind(self, shown: Option<CallerKind>) -> Result<(), Error> {
         let kinds = match self.access {
             Access::Open => return Ok(()),
@@ -148,6 +173,7 @@ impl Route {
             | Self::RequestDeploy => Row::DEVICE,
             Self::Register(_) | Self::NameInitiative(_) => Row::SESSION,
             Self::Usage => Row::DEVICE_OR_OWNER,
+            Self::Callers => Row::OWNER.enforced(),
             Self::Cleanup => Row::on_owners_channel_alone(
                 "cleanup is not answered on the port; run `agent-board cleanup` on the board's \
                  computer",
@@ -227,6 +253,17 @@ impl Fixed {
         }
     }
 
+    pub const fn pattern(self) -> &'static str {
+        match self {
+            Self::Page => "GET /",
+            Self::ServiceWorker => "GET /service-worker.js",
+            Self::Userscript => "GET /deploy-hub.user.js",
+            Self::PageFile => "GET <page file>",
+            Self::Health => "GET /health",
+            Self::QrCode => "GET /api/qr",
+        }
+    }
+
     pub const fn row(self) -> Row {
         match self {
             Self::Page | Self::ServiceWorker | Self::Userscript | Self::PageFile | Self::Health => {
@@ -245,6 +282,13 @@ pub(crate) enum Terminal {
 }
 
 impl Terminal {
+    pub const fn pattern(self) -> &'static str {
+        match self {
+            Self::OfSession => "GET /api/sessions/<sid>/terminal",
+            Self::OfStartingSession => "GET /api/start/<name>/terminal",
+        }
+    }
+
     pub const fn row(self) -> Row {
         match self {
             Self::OfSession | Self::OfStartingSession => {
@@ -346,6 +390,7 @@ mod tests {
             (Row::SESSION_OR_DEVICE, session_or_device),
             (Row::OWNER, owner),
             (Row::DEVICE_OR_OWNER, &[(&get, "/api/usage")]),
+            (Row::OWNER.enforced(), &[(&get, "/api/callers")]),
             (
                 Row::DEVICE_OR_OWNER.enforced(),
                 &[
