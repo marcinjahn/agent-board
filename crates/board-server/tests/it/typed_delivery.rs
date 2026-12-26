@@ -256,6 +256,11 @@ impl Desk {
         .await;
     }
 
+    /// The board holds what became of an input before the events tell it.
+    async fn until_told(&self, count: usize) {
+        until(&format!("told {count} events"), || self.told().len() >= count).await;
+    }
+
     /// The events of typed delivery so far, as event and item.
     fn told(&self) -> Vec<(String, String)> {
         let text = |value: &Value| value.as_str().expect("a text").to_owned();
@@ -652,6 +657,7 @@ async fn an_input_that_cannot_be_typed_is_recorded_as_failed_and_not_tried_again
             .flat_map(|item| ["typed_sent", "typed_failed"].map(|event| (event, item)))
             .map(|(event, item)| (event.to_owned(), item.to_owned()))
             .collect();
+        desk.until_told(expected.len()).await;
         assert_eq!(desk.told(), expected, "{manner:?}");
     }
 }

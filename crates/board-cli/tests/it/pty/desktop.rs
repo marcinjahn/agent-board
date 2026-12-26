@@ -484,20 +484,20 @@ impl Desktop {
     }
 
     pub fn outputs(&self) -> Vec<DesktopOutput> {
-        self.world().model.outputs.clone()
+        self.settled().model.outputs.clone()
     }
 
     pub fn workspaces(&self) -> Vec<DesktopWorkspace> {
-        self.world().model.workspaces.clone()
+        self.settled().model.workspaces.clone()
     }
 
     pub fn windows(&self) -> Vec<DesktopWindow> {
-        self.world().model.windows.clone()
+        self.settled().model.windows.clone()
     }
 
     /// The id of the window that has the keyboard.
     pub fn focused_window(&self) -> Option<String> {
-        self.world()
+        self.settled()
             .model
             .keyboard_focus()
             .map(|window| window.id.clone())
@@ -613,10 +613,18 @@ impl Desktop {
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut Model) -> T) -> T {
-        let mut world = self.world();
+        let mut world = self.settled();
         let result = change(&mut world.model);
         world.write_model();
         result
+    }
+
+    /// The state with every `umbriel` request that was answered so far applied. A caller of
+    /// `umbriel` has its answer before the window manager in the background acts on the request.
+    fn settled(&self) -> MutexGuard<'_, World> {
+        let mut world = self.world();
+        world.apply_umbriel_requests();
+        world
     }
 
     fn world(&self) -> MutexGuard<'_, World> {
@@ -730,8 +738,14 @@ impl World {
         }
     }
 
-    /// Acts on the `umbriel` requests that succeeded since the last step; whether the desktop
-    /// changed.
+    fn apply_umbriel_requests(&mut self) {
+        if self.handle_umbriel() {
+            self.write_model();
+        }
+    }
+
+    /// Acts on the `umbriel` requests that succeeded and were not handled yet; whether the
+    /// desktop changed.
     fn handle_umbriel(&mut self) -> bool {
         let records = read_records(&self.files.join(UMBRIEL_LOG), 1);
         let handled = self.umbriel_handled;

@@ -217,9 +217,19 @@ impl World {
         &self,
         open: impl Fn(&mut dyn SessionWatch) -> Result<Opened, PlacementError> + Send + Sync + 'static,
     ) -> Result<Started, StartFailure> {
+        self.start_within(short_timings(), open)
+    }
+
+    fn start_within(
+        &self,
+        timings: StartTimings,
+        open: impl Fn(&mut dyn SessionWatch) -> Result<Opened, PlacementError> + Send + Sync + 'static,
+    ) -> Result<Started, StartFailure> {
         let (prepared, _) = self.prepared(open);
         run(
-            &self.app(|_| {}),
+            &self
+                .app(|_| {})
+                .starting_with(Some(PathBuf::from(LAUNCHER)), timings),
             &prepared,
             &self.request(StartLocation::Cage(CageMode::Auto), None),
         )
@@ -559,9 +569,14 @@ fn a_session_that_ends_at_once_fails_the_start() {
     let world = World::new();
     let sockets = world.sockets();
     let name = world.name();
+    // The start stops waiting as soon as it sees the end, so only a missed end takes this long.
+    let timings = StartTimings {
+        settle: Duration::from_secs(10),
+        ..short_timings()
+    };
 
     let failure = world
-        .start(move |_| {
+        .start_within(timings, move |_| {
             let (sockets, name) = (sockets.clone(), name.clone());
             // The program ends just after the placement found the session up.
             thread::spawn(move || {
