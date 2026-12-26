@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 
+import { runUntil } from "./control-view";
 import {
   listsScroller,
   poll,
@@ -152,4 +153,48 @@ test("a start leads to the starting session's terminal, to which the page types 
   await poll(page);
   await poll(page);
   expect(terminal.typed()).toBe("");
+});
+
+test("a starting session that the server no longer knows is said to be so", async ({
+  page,
+  isMobile,
+  terminal,
+}) => {
+  const directory = `${HOME}/opening-hours`;
+  let listed = true;
+  await page.route(/\/api\/board(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const board = await response.json();
+    board.starting = listed ? [{ name: NAME, directory }] : [];
+    await route.fulfill({ response, json: board });
+  });
+  await page.route(`**/api/start/${NAME}`, (route) =>
+    route.fulfill({ json: { sid: null, running: true, directory } }),
+  );
+  await page.clock.install();
+  await page.goto(`/#starting:${NAME}`);
+  await terminal.connected();
+
+  listed = false;
+  terminal.refuse();
+  await terminal.close();
+
+  const note =
+    `the board server no longer knows ${NAME}; it may still run: ` +
+    `agent-board list shows it, agent-board attach ${NAME} joins it, ` +
+    `agent-board kill ${NAME} ends it`;
+  const state = page.locator("#control-state");
+  await runUntil(
+    page,
+    "the page says it",
+    async () => (await state.textContent()) === note,
+  );
+  if (isMobile) {
+    await expect(page.locator("#phone-bar")).toContainText(
+      "no longer known; see the menu",
+    );
+    await page.locator("#control-menu").click();
+  }
+  await expect(state).toBeVisible();
+  await expect(state).toHaveText(note);
 });

@@ -1,8 +1,10 @@
 import type { Page, Route } from "@playwright/test";
 
 import {
+  leaveControl,
   openControl,
   resizeWindow,
+  returnToControl,
   runUntil,
   terminalRows,
   terminalShows,
@@ -188,6 +190,35 @@ test("an image dropped on the terminal goes into the prompt at once, one dropped
   );
   await expect(page.locator(".pending-name")).toHaveText(["waits.png"]);
   expect(terminal.frames("message")).toEqual([]);
+});
+
+test("images that wait are still there after the other view, and not in another session", async ({
+  page,
+  isMobile,
+  sessions,
+  terminal,
+}) => {
+  const given = await takeImages(page, () => ({
+    json: { path: "/images/cover-1.png" },
+  }));
+  const [first, second] = await sessions.addAll([{}, {}]);
+  terminal.screen = PROMPT;
+  await openControl(page, terminal, first.sid);
+  await addPending(page, ["red.png", "blue.png"]);
+  const names = page.locator(".pending-image .pending-name");
+
+  await leaveControl(page, isMobile);
+  await returnToControl(page, isMobile);
+  await expect(names).toHaveText(["red.png", "blue.png"]);
+  await expect(page.locator("#pending-images")).toBeVisible();
+
+  await page.evaluate((sid) => {
+    location.hash = `#${sid}/control`;
+  }, second.sid);
+  await expect.poll(() => terminal.asked.at(-1)).toBe(second.sid);
+  await expect(page.locator(".pending-image")).toHaveCount(0);
+  await expect(page.locator("#pending-images")).toBeHidden();
+  expect(given).toHaveLength(0);
 });
 
 /** Lets a long time pass on the page's clock, with the terminal showing that it is still there. */
