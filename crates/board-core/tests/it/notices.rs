@@ -21,7 +21,7 @@ fn told(notice: &Notice) -> Value {
 
 #[test]
 fn the_sessions_of_a_boards_payload_give_the_notices_of_every_case() {
-    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/page/fixtures/notices");
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/tests/fixtures/notices");
     let files: Vec<_> = fs::read_dir(cases)
         .expect("the directory of the cases")
         .map(|entry| entry.expect("an entry").path())

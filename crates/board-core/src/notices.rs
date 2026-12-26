@@ -1,7 +1,7 @@
 //! Which notices a session of the board may notify of, and what each says.
 //!
 //! The page raises browser notifications by the same rules, in `notification-rules.js`; the cases
-//! in `tests/page/fixtures/notices/` hold both to them. A session is taken as the JSON the board's
+//! in `web/tests/fixtures/notices/` hold both to them. A session is taken as the JSON the board's
 //! payload has for it, and as in the page no field is taken to be well formed. No text here comes
 //! from the session's excerpt, its directory or anything else its terminal shows, but the one line
 //! that says what a dialog waits for.

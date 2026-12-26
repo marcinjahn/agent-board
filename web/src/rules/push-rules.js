@@ -1,0 +1,133 @@
+/* The rules of the page's subscription to push notifications. The page gathers the facts from the
+   browser and the host and carries out what these functions answer.
+
+   `on` is the two switches as stored, `{needsYou, turnEnded}`, whatever the browser's permission
+   is. `device` is the id the host gave when this browser was subscribed by a tap, the only sign
+   that it ever was. */
+
+var NOT_SECURE =
+  "Browser notifications are unavailable here: this address is not a secure origin. They work at the board's https address, and at its loopback address on the computer that runs it.";
+var NOT_ON_HOME_SCREEN =
+  "Add to Home Screen, then open the board from there.";
+var NOT_OFFERED =
+  "Browser notifications are unavailable: this browser does not offer them.";
+var DENIED =
+  "Browser notifications are unavailable: they are blocked for this page in the browser's settings.";
+
+/* Why notifications cannot be used, or "". `standalone` is a boolean only in Apple's browsers,
+   and false there in a tab, which offers no notifications until the page is on the Home
+   Screen. */
+function unavailable(facts) {
+  if (!facts.secure) return NOT_SECURE;
+  if (!facts.offered)
+    return facts.standalone === false ? NOT_ON_HOME_SCREEN : NOT_OFFERED;
+  return facts.permission === "denied" ? DENIED : "";
+}
+
+/* `host` is the answer of `GET api/push`, null for none. */
+function hostLine(host) {
+  if (!host || host.on !== false) return "";
+  return (
+    "Push notifications are off on the board's computer (AGENT_BOARD_PUSH_NOTIFICATIONS): " +
+    host.reason +
+    "."
+  );
+}
+
+function failureLine(reason) {
+  var why = (reason || "the browser could not subscribe").replace(/\.+$/, "");
+  return (
+    "This device is notified only while the board is open here: " + why + "."
+  );
+}
+
+function keyBytes(publicKey) {
+  var binary = atob(publicKey.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(binary, function (character) {
+    return character.charCodeAt(0);
+  });
+}
+
+/* Whether a subscription whose `applicationServerKey` is `buffer` was made with `publicKey`. */
+function sameKey(buffer, publicKey) {
+  if (!buffer) return false;
+  var held = new Uint8Array(buffer);
+  var wanted = keyBytes(publicKey);
+  return (
+    held.length === wanted.length &&
+    held.every(function (byte, index) {
+      return byte === wanted[index];
+    })
+  );
+}
+
+/* What an opening of the page does: "nothing", "drop", "subscribe" or "check". `subscribed` says
+   whether the browser has a subscription, `sameKey` whether it was made with the host's key. */
+function opening(facts) {
+  if (!facts.device) return "nothing";
+  if (!facts.on.needsYou && !facts.on.turnEnded) return "drop";
+  if (facts.permission !== "granted" || !facts.maySubscribe) return "nothing";
+  return facts.subscribed && facts.sameKey ? "check" : "subscribe";
+}
+
+/* What follows the host's answer to a check: "store", "switch" or "keep". Storing renews the
+   record and makes what waits count as known, so only a host that no longer holds the device is
+   sent the subscription again. */
+function afterCheck(answer, on) {
+  if (!answer.held) return "store";
+  return answer.needsYou !== on.needsYou || answer.turnEnded !== on.turnEnded
+    ? "switch"
+    : "keep";
+}
+
+/* Whether a failed subscribing ends the subscription. `status` is the HTTP status of the host's
+   answer, 0 when it was not reached, null when the browser failed. A device subscribed already
+   outlasts a failure of the browser and a host that is away or failing, as the next opening tries
+   again. */
+function givesUp(device, status) {
+  if (!device) return true;
+  return status >= 400 && status < 500;
+}
+
+function withSwitches(body, on) {
+  body.needsYou = on.needsYou;
+  body.turnEnded = on.turnEnded;
+  return body;
+}
+
+/* The body of `POST api/push/subscriptions`, from the browser's subscription. */
+function storeRequest(subscription, on) {
+  var json = subscription.toJSON();
+  return withSwitches(
+    {
+      endpoint: json.endpoint,
+      keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+    },
+    on,
+  );
+}
+
+/* The body of `POST api/push/subscriptions/check`; with `on` it also changes the switches. */
+function checkRequest(endpoint, on) {
+  var body = { endpoint: endpoint };
+  return on ? withSwitches(body, on) : body;
+}
+
+/* What follows `api/board`, so that the host knows this device has the board in sight. */
+function boardQuery(device, visible) {
+  return device && visible ? "?visibleTo=" + encodeURIComponent(device) : "";
+}
+
+export {
+  unavailable,
+  hostLine,
+  failureLine,
+  keyBytes,
+  sameKey,
+  opening,
+  afterCheck,
+  givesUp,
+  storeRequest,
+  checkRequest,
+  boardQuery,
+};
