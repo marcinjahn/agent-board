@@ -4,13 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.join(import.meta.dirname, "..", "..", "..");
-const SOURCES = path.join(ROOT, "web", "src");
+export const SOURCES = path.join(ROOT, "web", "src");
 const PUBLIC = path.join(ROOT, "web", "public");
 
 export const PAGE = path.join(ROOT, "web", "index.html");
-export const PAGE_SCRIPT = path.join(SOURCES, "board.js");
 export const BOARD_READING = path.join(SOURCES, "board-reading.ts");
 export const MOUNT_SCRIPT = path.join(SOURCES, "page.tsx");
+export const FRAME_SCRIPT = path.join(SOURCES, "frame.ts");
 export const PLACE_KEEPER = path.join(SOURCES, "place.ts");
 export const ITEM_PLACES = path.join(SOURCES, "item-place.ts");
 export const COMPONENTS = path.join(SOURCES, "components");
@@ -33,12 +33,7 @@ export const USERSCRIPT = path.join(PUBLIC, "deploy-hub.user.js");
 export const VIEWS_DOCUMENT = path.join(ROOT, "docs", "custom-views.md");
 
 /* Every script of the page's own. */
-export const SCRIPTS = [
-  ...new Set([
-    PAGE_SCRIPT,
-    ...fs
-      .readdirSync(SOURCES, { recursive: true })
-      .filter((file) => /\.[jt]sx?$/.test(file) && !file.endsWith(".d.ts"))
-      .map((file) => path.join(SOURCES, file)),
-  ]),
-];
+export const SCRIPTS = fs
+  .readdirSync(SOURCES, { recursive: true })
+  .filter((file) => /\.[jt]sx?$/.test(file) && !file.endsWith(".d.ts"))
+  .map((file) => path.join(SOURCES, file));

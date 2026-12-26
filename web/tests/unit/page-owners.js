@@ -1,8 +1,9 @@
-/* Tells from the sources who writes which element of the page: a component, or the page script
-   for the elements that are handed over to it. What a script finds by an id it works out as it
-   runs, as `restoreFocus()` does, the sources do not tell, and it goes unchecked. */
+/* Tells from the sources which module reaches an element of the page that it does not own. The
+   components own what they render, the frame what it writes on `.wrap`. What a module finds by an
+   id it works out as it runs, as `restoreFocus()` does, the sources do not tell, and it goes
+   unchecked. */
 
-import { parseSync } from "vite";
+import { nodesOf } from "./source-nodes.js";
 
 const SELECTING = new Set(["querySelector", "querySelectorAll"]);
 const COLLECTING = new Set([
@@ -10,25 +11,6 @@ const COLLECTING = new Set([
   "getElementsByName",
   "getElementsByTagName",
 ]);
-
-/* Every node of a source, with its parent in `parent`. */
-function nodesOf({ file, text }) {
-  const { program, errors } = parseSync(file, text);
-  if (errors.length) throw new Error(`${file}: ${errors[0].message}`);
-  const nodes = [];
-  const visit = (value, parent) => {
-    if (Array.isArray(value)) {
-      value.forEach((entry) => visit(entry, parent));
-    } else if (value && typeof value.type === "string") {
-      const children = Object.values(value);
-      value.parent = parent;
-      nodes.push(value);
-      children.forEach((child) => visit(child, value));
-    }
-  };
-  visit(program, null);
-  return nodes;
-}
 
 function ancestorsOf(node) {
   const ancestors = [];
@@ -87,36 +69,21 @@ function textsOf(attribute) {
   return texts;
 }
 
-function isConstant(attribute) {
-  if (attribute.type !== "JSXAttribute") return false;
-  const { value } = attribute;
-  return (
-    value === null ||
-    value.type === "Literal" ||
-    value.expression?.type === "Literal"
-  );
-}
-
 function elementOf(node, file) {
   const { name, attributes } = node.openingElement;
   const named = (wanted) =>
     attributes.find((attribute) => attribute.name?.name === wanted);
   const component = name.type !== "JSXIdentifier" || /^[A-Z]/.test(name.name);
-  const lends = name.name === "HandedOver";
   return {
     node,
     file,
     component,
-    lends,
-    tag: lends ? textsOf(named("as"))[0] : name.name,
+    tag: name.name,
     ids: textsOf(named("id")),
     classes: textsOf(named("class") ?? named("className")).flatMap((text) =>
       text.split(/\s+/).filter(Boolean),
     ),
     attributes: attributes.map((attribute) => attribute.name?.name ?? "..."),
-    changing: attributes
-      .filter((attribute) => !isConstant(attribute))
-      .map((attribute) => attribute.name?.name ?? "..."),
   };
 }
 
@@ -215,19 +182,19 @@ function namedOfWrap(lookup, nodes, attributes) {
 /* ---------- the check ---------- */
 
 /**
- * Every place where an element of the page has a second owner, as sentences. A source is
+ * Every place where a module reaches an element it does not own, as sentences. A source is
  * `{ file, text }`; `components` are those that render the page, `mount` the one of them that
- * mounts it in `.wrap`. `handedOver` and `frameAttributes` are those of
- * `components/handed-over.tsx`; `mountPoints` are elements the script makes for a component to
- * render into.
+ * mounts it in `.wrap`, and `modules` all other sources. `frame` is the module that alone reaches
+ * `frameAttributes` of `.wrap`. `asks` names, by file, the selectors with which a module finds an
+ * element of a component to read, focus or move it.
  */
 export function secondOwners({
-  script,
+  modules,
   components,
   mount,
-  handedOver,
+  frame,
   frameAttributes,
-  mountPoints = [],
+  asks = {},
 }) {
   const faults = [];
   const sources = components.map((source) => ({
@@ -239,12 +206,6 @@ export function secondOwners({
       .filter((node) => node.type === "JSXElement")
       .map((node) => elementOf(node, file)),
   );
-  const lent = rendered.filter((element) => element.lends);
-  const isLent = (element) =>
-    lent.some(
-      ({ node }) =>
-        node === element.node || ancestorsOf(element.node).includes(node),
-    );
   const wrap = {
     node: null,
     file: "index.html",
@@ -252,51 +213,18 @@ export function secondOwners({
     ids: [],
     classes: ["wrap"],
     attributes: ["class", "data-arrangement", "data-view"],
-    changing: [],
   };
   const elements = [
     wrap,
     /* A component that is given an id renders the element of that id. */
     ...rendered.filter(
-      (element) =>
-        !element.component || element.lends || element.ids.length > 0,
+      (element) => !element.component || element.ids.length > 0,
     ),
   ];
   const found = (selector) =>
     elements.filter((element) =>
       compoundsOf(selector).some((compound) => fits(element, compound)),
     );
-
-  for (const id of handedOver)
-    if (lent.filter((element) => element.ids.includes(id)).length !== 1)
-      faults.push(`#${id} is handed over, but not rendered once as such`);
-
-  for (const element of rendered) {
-    const name = `<${element.node.openingElement.name.name}> of ${element.file}`;
-    for (const id of element.ids) {
-      if (element.lends && !handedOver.includes(id))
-        faults.push(`${name} hands over #${id}, which is not on the list`);
-      if (!element.lends && handedOver.includes(id))
-        faults.push(`${name} renders #${id}, which is handed over`);
-    }
-    if (isLent(element)) {
-      if (element.component && !element.lends)
-        faults.push(`${name} stands within an element handed over`);
-      for (const attribute of element.changing)
-        faults.push(`${name} changes ${attribute} of an element handed over`);
-      for (const child of element.node.children)
-        if (
-          child.type === "JSXSpreadChild" ||
-          (child.type === "JSXExpressionContainer" &&
-            !["Literal", "JSXEmptyExpression"].includes(child.expression.type))
-        )
-          faults.push(`${name} changes the content of an element handed over`);
-    }
-  }
-
-  for (const selector of mountPoints)
-    if (found(selector).length)
-      faults.push(`${selector} is a mount point, but rendered by a component`);
 
   for (const { file, nodes } of sources)
     for (const { node, ids, selectors } of lookupsIn(nodes)) {
@@ -306,90 +234,80 @@ export function secondOwners({
         continue;
       }
       for (const selector of asked)
-        for (const element of found(selector))
-          if (element === wrap) {
-            if (file !== mount || !onlyHandedOn(node, nodes))
-              faults.push(`${file} reaches ${selector}, which the frame owns`);
-          } else if (isLent(element))
-            faults.push(`${file} reaches ${selector}, which is handed over`);
+        if (found(selector).includes(wrap))
+          if (file !== mount || !onlyHandedOn(node, nodes))
+            faults.push(`${file} reaches ${selector}, which the frame owns`);
     }
 
-  const nodes = nodesOf(script);
-  const lookups = lookupsIn(nodes);
-  const asking = new Set(lookups.map(({ node }) => node.arguments[0]));
-  const texts = new Set(
-    nodes
-      .filter((node) => isText(node) && !asking.has(node))
-      .map((node) => node.value),
-  );
-  for (const selector of mountPoints) {
-    const made = nodes.filter((node) => isMadeBy(node, selector));
-    if (!made.length)
-      faults.push(`${selector} is a mount point, but ${script.file} does not make it`);
-    for (const node of made)
-      if (node.arguments.length > 2 || node.arguments[1].properties.length > 1)
-        faults.push(`${script.file} fills ${selector}, which a component renders into`);
-  }
-  for (const { selectors } of lookups)
-    for (const selector of selectors ?? [])
-      if (mountPoints.includes(selector))
-        faults.push(`${script.file} reaches ${selector}, which a component renders into`);
-  const owned = (selector) =>
-    found(selector).filter((element) => !isLent(element));
-  for (const { node, ids, selectors } of lookups) {
-    for (const id of ids ?? []) {
-      if (owned(`#${id}`).length)
-        faults.push(`${script.file} reaches #${id}, which a component owns`);
-      else if (
-        !found(`#${id}`).length &&
-        isText(node.arguments[0]) &&
-        !texts.has(id)
-      )
-        faults.push(`${script.file} reaches #${id}, which it does not make`);
-    }
-    if (selectors === null)
-      faults.push(
-        `${script.file} looks up an element that its source does not tell`,
-      );
-    for (const selector of selectors ?? [])
-      for (const element of owned(selector)) {
-        const framed =
-          element === wrap ? namedOfWrap(node, nodes, frameAttributes) : [];
-        for (const name of framed)
-          faults.push(
-            `${script.file} reaches ${name} of ${selector}, which the frame owns`,
-          );
-        if (!framed.length)
-          faults.push(
-            `${script.file} reaches ${selector}, which a component owns`,
-          );
-      }
-  }
-  /* An id given in a record reaches the lookup by way of a variable; one given to h() makes a
-     second element of that id. */
-  for (const node of nodes)
-    if (
-      node.type === "Property" &&
-      node.key.name === "id" &&
-      isText(node.value) &&
-      owned(`#${node.value.value}`).length
-    )
-      faults.push(
-        `${script.file} names #${node.value.value} in a record, which a component owns`,
-      );
+  const askedFor = new Set();
+  for (const module of modules)
+    faults.push(...faultsOfModule(module));
+  for (const [file, selectors] of Object.entries(asks))
+    for (const selector of selectors)
+      if (!askedFor.has(`${file} ${selector}`))
+        faults.push(`${file} is let ask for ${selector}, which it does not`);
   return faults;
-}
 
-/* Whether `node` is the call of `h()` that makes an element of the class `selector` names. */
-function isMadeBy(node, selector) {
-  return (
-    node.type === "CallExpression" &&
-    node.callee.name === "h" &&
-    !!node.arguments[1]?.properties?.some(
-      (property) =>
-        property.key.name === "class" && `.${property.value.value}` === selector,
-    )
-  );
+  function faultsOfModule(module) {
+    const faults = [];
+    const { file } = module;
+    const nodes = nodesOf(module);
+    const lookups = lookupsIn(nodes);
+    const asking = new Set(lookups.map(({ node }) => node.arguments[0]));
+    const texts = new Set(
+      nodes
+        .filter((node) => isText(node) && !asking.has(node))
+        .map((node) => node.value),
+    );
+    const isAsked = (selector) => {
+      if (!asks[file]?.includes(selector)) return false;
+      askedFor.add(`${file} ${selector}`);
+      return true;
+    };
+    for (const { node, ids, selectors } of lookups) {
+      for (const id of ids ?? []) {
+        if (found(`#${id}`).length) {
+          if (!isAsked(`#${id}`))
+            faults.push(`${file} reaches #${id}, which a component owns`);
+        } else if (isText(node.arguments[0]) && !texts.has(id))
+          faults.push(`${file} reaches #${id}, which it does not make`);
+      }
+      if (selectors === null)
+        faults.push(
+          `${file} looks up an element that its source does not tell`,
+        );
+      for (const selector of selectors ?? [])
+        for (const element of found(selector)) {
+          if (element !== wrap) {
+            if (!isAsked(selector))
+              faults.push(`${file} reaches ${selector}, which a component owns`);
+          } else if (file !== frame) {
+            const framed = namedOfWrap(node, nodes, frameAttributes);
+            for (const name of framed)
+              faults.push(
+                `${file} reaches ${name} of ${selector}, which the frame owns`,
+              );
+            if (!framed.length)
+              faults.push(
+                `${file} reaches ${selector}, which a component owns`,
+              );
+          }
+        }
+    }
+    /* An id given in a record reaches the lookup by way of a variable. */
+    for (const node of nodes)
+      if (
+        node.type === "Property" &&
+        node.key.name === "id" &&
+        isText(node.value) &&
+        found(`#${node.value.value}`).length &&
+        !isAsked(`#${node.value.value}`)
+      )
+        faults.push(
+          `${file} names #${node.value.value} in a record, which a component owns`,
+        );
+    return faults;
+  }
 }
 
 /* Whether what `lookup` finds is kept in a variable of which no property is used. */

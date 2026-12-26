@@ -127,7 +127,7 @@ test("every address of an asset in index.html but the script's source is relativ
   );
   assert.deepStrictEqual(
     addresses.filter((address) => /^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(address)),
-    ["/src/board.js"],
+    ["/src/main.ts"],
   );
 });
 

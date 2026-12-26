@@ -14,16 +14,15 @@ This repository holds the server and the tools that build and install it.
   - `web/index.html`: the page's head and the empty element the page is mounted in.
   - `web/src/page.tsx` and `web/src/components/`: the page's frame and its parts, Preact
     components.
-  - `web/src/board.js`: the script that draws the Decisions view and the Control view within the
-    frame. It is JavaScript; the other modules of `web/src/` are TypeScript.
+  - `web/src/main.ts`: the page's entry. It and the other modules of `web/src/` are TypeScript.
   - `web/src/payloads.ts`: the types of what the server sends.
   - `web/src/server.ts`: the page's requests and the address of a terminal's WebSocket.
   - `web/src/stores/`: the page's state, one module of signals for each part of it.
   - `web/src/styles/`: the page's styles, in layers: `tokens.css` (the values), `base.css` (the
     elements), `layout.css` (the arrangement) and `components.css` (the parts), see [Changing the
     look](#changing-the-look).
-  - `web/src/rules/`: the page's rules, one module for each subject, which the page's script and
-    views import:
+  - `web/src/rules/`: the page's rules, one module for each subject, which the page's other
+    modules and views import:
     - `terminal-queue.ts`: the ordered queue of the terminal WebSocket's frames.
     - `terminal-size.ts`: the page's side of the terminal size (the arithmetic from the room the
       terminal has to a size, and when the page takes the size and gives it up).

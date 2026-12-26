@@ -5,6 +5,22 @@ import { cssValue } from "./css-values.ts";
 import type { Arrangement, ShownViews } from "./rules/page-layout.ts";
 import * as LayoutStore from "./stores/layout.ts";
 
+/* The attributes, classes and style properties of `.wrap` that only this module reads and writes. */
+export const FRAME_ATTRIBUTES = [
+  "data-arrangement",
+  "data-view",
+  "data-rail",
+  "data-sessions-open",
+  "compact",
+  "squeezed",
+  "short-upright",
+  "dragging-handle",
+  "--sessions-width",
+  "--main-width",
+  "--bar-height",
+  "--form-top",
+] as const;
+
 function wrap(): HTMLElement {
   const element = document.querySelector<HTMLElement>(".wrap");
   if (!element) throw new Error("index.html has no .wrap");

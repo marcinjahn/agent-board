@@ -1,3 +1,5 @@
+/* The page's entry: it mounts the page, sets its listeners and draws it for the first time. */
+
 import { readAddresses } from "./addresses.ts";
 import "@xterm/xterm/css/xterm.css";
 import "./styles/tokens.css";

@@ -1,39 +1,49 @@
-/* Every element of the page has one owner: a component, or the page script for what is handed over
-   to it. */
+/* Every element of the page has one owner: a component, or the frame for what it writes on
+   `.wrap`. */
 
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "vitest";
 
-import {
-  FRAME_ATTRIBUTES,
-  HANDED_OVER,
-} from "../../src/components/handed-over.tsx";
+import { FRAME_ATTRIBUTES } from "../../src/frame.ts";
 import {
   COMPONENTS,
+  FRAME_SCRIPT,
   MOUNT_SCRIPT,
   PAGE,
-  PAGE_SCRIPT,
   SCRIPTS,
+  SOURCES,
 } from "./page-files.js";
 import { secondOwners } from "./page-owners.js";
 
+const nameOf = (file) => path.relative(SOURCES, file);
 const source = (file) => ({
-  file: path.basename(file),
+  file: nameOf(file),
   text: fs.readFileSync(file, "utf8"),
 });
 
+/* What the other modules ask the page for: where something is, the rows the cursor walks and the
+   focus is in, and the Control bar's place. */
+const ASKS = {
+  "control-bar.ts": ["#control"],
+  "cursor.ts": ["#app", "#app [data-item]"],
+  "layout.ts": ["#app", "#control"],
+  "page-keys.ts": ["#control, #control-bar"],
+  "redraw.ts": ["form.answer"],
+};
+
 test("no element of the page has a second owner", () => {
+  const rendering = (file) =>
+    file === MOUNT_SCRIPT || path.dirname(file) === COMPONENTS;
   assert.deepStrictEqual(
     secondOwners({
-      script: source(PAGE_SCRIPT),
-      components: SCRIPTS.filter(
-        (file) => file === MOUNT_SCRIPT || path.dirname(file) === COMPONENTS,
-      ).map(source),
-      mount: path.basename(MOUNT_SCRIPT),
-      handedOver: HANDED_OVER,
+      modules: SCRIPTS.filter((file) => !rendering(file)).map(source),
+      components: SCRIPTS.filter(rendering).map(source),
+      mount: nameOf(MOUNT_SCRIPT),
+      frame: nameOf(FRAME_SCRIPT),
       frameAttributes: FRAME_ATTRIBUTES,
+      asks: ASKS,
     }),
     [],
   );
@@ -49,9 +59,8 @@ test("index.html leaves the mount point empty", () => {
 describe("a second owner is found", () => {
   const SCRIPT = `
     function $(id) { return document.getElementById(id); }
-    ["lent", "within"].some(function (id) { return $(id).hidden; });
-    $("lent").append(h("p", { id: "made" }));
-    $("made").hidden = $("within").hidden;
+    document.body.append(make("p", { id: "made" }));
+    $("made").hidden = true;
     document.querySelector('link[rel="icon"]').remove();
   `;
   const PAGE_COMPONENT = `
@@ -59,9 +68,9 @@ describe("a second owner is found", () => {
       return (
         <>
           <h1 class="title" id="owned" data-count={count}>{count}</h1>
-          <HandedOver as="div" class="lent" id="lent" hidden>
+          <div class="box" id="box">
             <span id="within">Text</span>{" "}
-          </HandedOver>
+          </div>
           <Handle id="handle" class="handle" />
           <div class="foot"><b class="total">{count}</b></div>
         </>
@@ -74,33 +83,22 @@ describe("a second owner is found", () => {
     if (wrap) render(<Page count={1} />, wrap);
   `;
 
-  function faultsOf({
-    script = "",
-    page = (text) => text,
-    component = "",
-    mount = "",
-    handedOver = ["lent"],
-    mountPoints = [],
-  }) {
+  function faultsOf({ script = "", component = "", mount = "", asks = {} }) {
     return secondOwners({
-      script: { file: "script.js", text: SCRIPT + script },
+      modules: [
+        { file: "script.js", text: SCRIPT + script },
+        { file: "frame.js", text: `${WRAP}.dataset.view = "both";` },
+      ],
       components: [
-        { file: "page.tsx", text: page(PAGE_COMPONENT) },
+        { file: "page.tsx", text: PAGE_COMPONENT },
         { file: "other.tsx", text: component },
         { file: "mount.tsx", text: MOUNT + mount },
       ],
       mount: "mount.tsx",
-      handedOver,
+      frame: "frame.js",
       frameAttributes: ["data-view", "dragging", "--width"],
-      mountPoints,
+      asks,
     });
-  }
-
-  function replaced(from, to) {
-    return (text) => {
-      assert.ok(text.includes(from));
-      return text.replace(from, to);
-    };
   }
 
   test("but none where each keeps to its own", () => {
@@ -112,7 +110,7 @@ describe("a second owner is found", () => {
     ["by the document", `document.getElementById("owned");`, "#owned"],
     [
       "by an id in a list",
-      `["lent", "owned"].map(function (id) { return $(id); });`,
+      `["made", "owned"].map(function (id) { return $(id); });`,
       "#owned",
     ],
     [
@@ -122,7 +120,7 @@ describe("a second owner is found", () => {
     ],
     [
       "by an id as a selector",
-      `$("lent").parentNode.querySelector("#owned");`,
+      `$("made").parentNode.querySelector("#owned");`,
       "#owned",
     ],
     ["by an id given to a component", `$("handle").focus();`, "#handle"],
@@ -139,13 +137,13 @@ describe("a second owner is found", () => {
     ],
     [
       "by a selector in a list",
-      `[".lent", ".title"].forEach(function (at) { document.querySelector(at); });`,
+      `[".nowhere", ".title"].forEach(function (at) { document.querySelector(at); });`,
       ".title",
     ],
     [
       "from what a function finds",
-      `function lent() { return document.querySelector(".lent"); }
-       lent().querySelector(".title");`,
+      `function nowhere() { return document.querySelector(".nowhere"); }
+       nowhere().querySelector(".title");`,
       ".title",
     ],
     [
@@ -153,10 +151,10 @@ describe("a second owner is found", () => {
       `document.body.querySelector(".total").textContent = "";`,
       ".total",
     ],
-    ["upwards from within", `$("lent").closest(".title");`, ".title"],
+    ["upwards from within", `$("made").closest(".title");`, ".title"],
     ["by the mount point", `${WRAP}.inert = true;`, ".wrap"],
     ["by the mount point kept in a variable", `var el = ${WRAP}; write(el);`, ".wrap"],
-  ])("when the script reaches an element of a component %s", (_, script, named) => {
+  ])("when a module reaches an element of a component %s", (_, script, named) => {
     const faults = faultsOf({ script });
     assert.strictEqual(faults.length, 1);
     assert.match(
@@ -182,7 +180,7 @@ describe("a second owner is found", () => {
       `document.getElementsByClassName("title");`,
       /does not tell/,
     ],
-  ])("when the script reaches %s", (_, script, expected) => {
+  ])("when a module reaches %s", (_, script, expected) => {
     const faults = faultsOf({ script });
     assert.strictEqual(faults.length, 1);
     assert.match(faults[0], expected);
@@ -196,7 +194,7 @@ describe("a second owner is found", () => {
     ["toggles a class", `${WRAP}.classList.toggle("dragging", on);`, "dragging"],
     ["removes a property", `${WRAP}.style.removeProperty("--width");`, "--width"],
     ["sets a property", `${WRAP}.style.setProperty("--width", "1px");`, "--width"],
-  ])("when the script %s of the mount point that the frame owns", (_, script, name) => {
+  ])("when a module %s of the mount point that the frame owns", (_, script, name) => {
     assert.deepStrictEqual(faultsOf({ script }), [
       `script.js reaches ${name} of .wrap, which the frame owns`,
     ]);
@@ -205,67 +203,10 @@ describe("a second owner is found", () => {
   test("but none for an attribute of the same name on another element", () => {
     assert.deepStrictEqual(
       faultsOf({
-        script: `h("p", { "data-view": "own" }); $("lent").setAttribute("data-view", "own");`,
+        script: `h("p", { "data-view": "own" }); $("made").setAttribute("data-view", "own");`,
       }),
       [],
     );
-  });
-
-  test("when an element is taken off the list and the script still writes it", () => {
-    const page = (text) =>
-      replaced(
-        '<HandedOver as="div" class',
-        "<div class",
-      )(text).replace("</HandedOver>", "</div>");
-    const faults = faultsOf({ page, handedOver: [] });
-    for (const id of ["lent", "within"])
-      assert.ok(
-        faults.includes(`script.js reaches #${id}, which a component owns`),
-      );
-  });
-
-  test.each([
-    [
-      "changes an attribute of it",
-      { page: replaced('id="lent" hidden', 'id="lent" hidden={!count}') },
-      /changes hidden/,
-    ],
-    [
-      "spreads attributes on it",
-      { page: replaced('id="lent" hidden', 'id="lent" {...rest}') },
-      /changes \.\.\./,
-    ],
-    [
-      "changes an element in it",
-      {
-        page: replaced('<span id="within">', '<span id="within" title={count}>'),
-      },
-      /changes title/,
-    ],
-    [
-      "changes a text in it",
-      { page: replaced(">Text<", ">{count}<") },
-      /changes the content/,
-    ],
-    [
-      "puts a component in it",
-      { page: replaced(">Text<", "><Other /><") },
-      /<Other> of page\.tsx stands within/,
-    ],
-    [
-      "looks it up",
-      { component: `document.getElementById("lent").hidden = true;` },
-      /other\.tsx reaches #lent/,
-    ],
-    [
-      "looks up what is in it",
-      { component: `document.querySelector("#within");` },
-      /other\.tsx reaches #within/,
-    ],
-  ])("when a component %s, though it is handed over", (_, sources, expected) => {
-    const faults = faultsOf(sources);
-    assert.strictEqual(faults.length, 1);
-    assert.match(faults[0], expected);
   });
 
   test.each([
@@ -285,52 +226,32 @@ describe("a second owner is found", () => {
     assert.match(faults[0], expected);
   });
 
-  test("when a component renders an element of its own that is handed over", () => {
-    const faults = faultsOf({ component: `const a = <p id="lent" />;` });
-    assert.ok(
-      faults.includes("<p> of other.tsx renders #lent, which is handed over"),
-    );
-  });
-
-  const made = `$("lent").append(h("div", { class: "spot" }));`;
-
-  test("but none where it only makes a mount point", () => {
+  test("but none where a module is let ask for an element", () => {
     assert.deepStrictEqual(
-      faultsOf({ script: made, mountPoints: [".spot"] }),
+      faultsOf({
+        script: `$("owned").focus(); $("made").closest(".title");`,
+        asks: { "script.js": ["#owned", ".title"] },
+      }),
       [],
     );
   });
 
-  test.each([
-    [
-      "the script fills a mount point",
-      { script: `h("div", { class: "spot" }, "text");` },
-      /script\.js fills \.spot/,
-    ],
-    [
-      "the script gives a mount point its text",
-      { script: `h("div", { class: "spot", text: "text" });` },
-      /script\.js fills \.spot/,
-    ],
-    [
-      "the script looks a mount point up",
-      { script: `${made} document.querySelector(".spot").remove();` },
-      /script\.js reaches \.spot/,
-    ],
-    ["nothing makes a mount point", {}, /does not make it/],
-    [
-      "a component renders a mount point",
-      { script: made, component: `const a = <div class="spot" />;` },
-      /rendered by a component/,
-    ],
-  ])("when %s", (_, sources, expected) => {
-    const faults = faultsOf({ ...sources, mountPoints: [".spot"] });
-    assert.ok(faults.some((fault) => expected.test(fault)), faults.join("; "));
+  test("when a module is let ask for what it does not", () => {
+    assert.deepStrictEqual(faultsOf({ asks: { "script.js": ["#owned"] } }), [
+      "script.js is let ask for #owned, which it does not",
+    ]);
   });
 
-  test("when a list names an element that no component hands over", () => {
-    assert.deepStrictEqual(faultsOf({ handedOver: ["lent", "gone"] }), [
-      "#gone is handed over, but not rendered once as such",
-    ]);
+  test("when a module that is let ask for the mount point writes what the frame owns", () => {
+    assert.deepStrictEqual(
+      faultsOf({
+        script: `${WRAP}.dataset.view = "both";`,
+        asks: { "script.js": [".wrap"] },
+      }),
+      [
+        "script.js reaches data-view of .wrap, which the frame owns",
+        "script.js is let ask for .wrap, which it does not",
+      ],
+    );
   });
 });

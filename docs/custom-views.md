@@ -342,9 +342,9 @@ The frame is `framed()` in `web/src/views.ts` with `web/src/view-frames.ts`, dra
   the closed terminal leaves room for two columns.
 
 A new view therefore needs no layout code. `web/tests/browser/third-view.spec.ts` checks that in a
-browser: it builds the page with one more, made-up view,
-`web/tests/fixtures/third-view/reading-list.js`. `BOARD_EXTRA_VIEWS` names its directory, whose
-`.ts` and `.js` files the build takes as further view modules.
+browser: it builds the page with two more, made-up views, `reading-list.js` and `loans.js` of
+`web/tests/fixtures/third-view/`. `BOARD_EXTRA_VIEWS` names that directory, whose `.ts` and `.js`
+files the build takes as further view modules.
 
 ## Tests
 

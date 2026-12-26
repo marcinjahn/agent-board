@@ -171,7 +171,7 @@ the board file and goes with it, so `board_server::cleanup` has nothing to decid
 and nothing ever deletes the planning files.
 
 On the page the initiative section is the view module `web/src/views/initiative.ts`, drawn by the
-view frame like every custom view. Its rules are in `web/src/rules/initiative-section.ts`; `board.js`
+view frame like every custom view. Its rules are in `web/src/rules/initiative-section.ts`; the frame
 has no code of its own for it. `docs/custom-views.md` has its chapter.
 
 What a phase or a task is doing is decided only in the `sentences` module of
@@ -195,14 +195,14 @@ The rows of a written view are items: a row of `deployments` is an item of kind 
 deploy request and the routes in `handlers/deployments.rs` (over `board_core::deployments`) write
 them; the route for items refuses them. All share the step after a write, `board_core::item_write`.
 
-On the page the view frame in `board.js` draws every custom view as one part of the keyed lists and
-knows none by name: what a view shows is decided in its module alone. The rows of a read view are no
-items: they have no `item`, number or `data-item`, and the part shows no count, so code that walks the
-lists' parts and rows must not expect them. The items stand in the same frame (`framePart()`), but are
-the page's own part and no registered view; their fold (`itemsFolded` of `stores/rows.ts`) is kept in
-memory only. So is the fold of one item to its title line (`folded` there, rows built by
-`foldingItem()`), which is written on the row in place (`writeFold()`), so that the row's elements
-stay.
+On the page `components/view-frame.tsx` is the frame of every custom view, and
+`components/custom-view.tsx` draws each view in it. Neither knows a view by name: what a view shows is
+decided in its module alone. The rows of a read view are no items: they have no `item`, number or
+`data-item`, and the frame shows no count, so code that walks the lists' frames and rows must not
+expect them. The items stand in the same frame (`components/items-frame.tsx`), but are the page's own
+and no registered view; their fold (`itemsFolded` of `stores/rows.ts`) is kept in memory only. So is
+the fold of one item to its title line (`folded` there, drawn by `FoldingRow` of
+`components/row-parts.tsx`), which changes the row in place, so that the row's elements stay.
 
 ## The live board
 
@@ -382,17 +382,22 @@ keeps such a board running and needs no Playwright.
 ## Page and assets
 
 - `web/` holds the page and its npm package. `web/index.html` holds the head and one empty element,
-  `.wrap`, in which `web/src/page.tsx` mounts the page. `web/src/components/` holds the page's
-  Preact components, `web/src/board.js` the script that draws the parts handed over to it,
-  `web/src/rules/` the modules of rules, `web/src/views/` the view modules, `web/src/stores/` the
-  page's state, `web/src/styles/` the styles, `web/public/` the files that are served under their own
-  names with their bytes unchanged, `web/build/` the Vite plugins and the licence check, and
-  `web/tests/` the tests. The modules named below without a directory are in `web/src/rules/`.
-- `board.js` is JavaScript and is not type-checked. The other modules of `web/src/` are TypeScript,
-  `strict`, and an import names a file with its ending (`./rules/page-layout.ts`).
-  `web/src/payloads.ts` has the types of what the server sends. A field of a session or an item is
-  `unknown` when it is passed on as a board file holds it, so the code that reads it checks it.
-  `web/src/server.ts` has what the page asks of the server.
+  `.wrap`, in which `web/src/page.tsx` mounts the page. `web/src/main.ts` is the page's entry,
+  `web/src/components/` holds the page's Preact components, `web/src/rules/` the modules of rules,
+  `web/src/views/` the view modules, `web/src/stores/` the page's state, `web/src/styles/` the styles,
+  `web/public/` the files that are served under their own names with their bytes unchanged,
+  `web/build/` the Vite plugins and the licence check, and `web/tests/` the tests. The modules named
+  below without a directory are in `web/src/rules/`.
+- The modules of `web/src/` are TypeScript, `strict`, and an import names a file with its ending
+  (`./rules/page-layout.ts`). `web/src/payloads.ts` has the types of what the server sends. A field of
+  a session or an item is `unknown` when it is passed on as a board file holds it, so the code that
+  reads it checks it. `web/src/server.ts` has what the page asks of the server.
+- To add to the page: a component is a file of `components/` that `Page` or a component below it
+  renders, from props unless it stands outside the lists and subscribes (see below); a store is a
+  module of `stores/` with its signals, and a row in the table below; a rule module, which needs no
+  DOM or network, goes into `rules/` with its test in `web/tests/unit/`; `docs/custom-views.md` says
+  how to add a view. The tests are run in `web/`: `npm ci --ignore-scripts`, then `npm run check`,
+  `npm run build`, `npm test` and `npm run test:browser`.
 - A store is a module of `web/src/stores/` whose signals own one part of the page's state:
 
   | Store              | What it owns                                                                   |
@@ -415,58 +420,44 @@ keeps such a board running and needs no Playwright.
   - Each value has one owner, the store that holds its signal.
   - Plain data is replaced: the signal gets a new value. An opaque record (the open terminal, the
     pending images, the drawn lists and the like, as the store's comment says) is changed in place
-    by `board.js`, and some are known by their identity.
+    by the modules that work with it, and some are known by their identity.
   - `web/src/start-form.ts` has the requests of the start form and the course of a start, and writes
     only `stores/start-form.ts`. An answer that comes late changes nothing in a form opened since.
   - The browser's storage is reached only through `stores/remembered.ts`.
-- The page's frame is `Page` of `components/page.tsx`. `page.tsx` mounts it, before `board.js`
-  looks up or wires any element, and has what `board.js` asks of it. Its parts are the phone's bar
+- The page's frame is `Page` of `components/page.tsx`. `page.tsx` mounts it, which `main.ts` has it
+  do before anything looks up or wires an element, and has what other modules ask of it. Its parts
+  are the phone's bar
   (`phone-bar.tsx`), the sessions column (the start button, `start-button.tsx`; the list,
   `sessions-list.tsx`; at its foot `key-hints.tsx`, `notifications-control.tsx` and
   `open-on-phone.tsx`), the two handles (`handle.tsx`), `#main-scroll` (the start form,
-  `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`), `#control`, and the
-  rail of a closed terminal (`terminal-rail.tsx`), all in `components/`. `components/marks.tsx` has
+  `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`, `decisions-view.tsx`),
+  `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
+  closed terminal (`terminal-rail.tsx`), all in `components/`. `components/marks.tsx` has
   the marks, counts and notices they share. Beside them, `web/src/frame.ts` alone writes the
   attributes, classes and style properties of `.wrap` (and the class `compact` of the root element)
   and says how the page is drawn, `web/src/control-bar.ts` places `#control-bar` and opens it as the
   session menu, `web/src/layout.ts` chooses the arrangement, the parts around the terminal and the
   column widths, `web/src/addresses.ts` reads the board's addresses, `web/src/clipboard.ts` copies
   (`copyText()`) and `web/src/css-values.ts` reads the style sheets' values.
-- Every element of the page has one owner, a component or `board.js`. `HANDED_OVER` of
-  `components/handed-over.tsx` names the elements that are `board.js`'s with all that is in them.
-  `HandedOver` renders each once and never again, so a component gives it, and what it starts with,
-  no attribute or content that changes:
-  - `#app`: the header `#session` (also the text of an unreadable board, `renderUnreadable()`, and
-    its Decisions/Control switch, `viewButtons()`; the phone's bar draws its own), the custom views
-    in `main-views`, and the items with "Archive session" in `main-items`.
-  - `#control`: the hint `#control-hint`, and in `#control-live` the terminal's frame
-    `#terminal-frame`, the image status, the pending images, the message box and the key row.
-  - `#control-bar`, which stands in `#control-live` or under the phone's bar: the terminal's mark and
-    state, the key hints, the End session control and the button that closes the terminal. Its place
-    and its class `open` are the frame's (`control-bar.ts`).
-
-  `#main-scroll` is not handed over, because a handed-over element is never rendered again and the
-  note in it has to be; `board.js` reads and scrolls it through `mainScroll()`. `MOUNT_POINTS`
-  names what `board.js` makes, empty, for a component to render into: the box `.blank` below the
-  header (`showPageState()`), which `mountPageState()` fills and `unmountPageState()` empties before
-  the box goes. `web/tests/unit/page-owners.test.js` holds this from the sources of `board.js`,
-  `page.tsx` and the components; an id that is worked out at run time, as in `rememberFocus()` and
-  `restoreFocus()`, it does not see.
-- The other modules call into `board.js` only through `web/src/page-script.ts`: one typed record,
-  `PageScript`, which `board.js` fills once (`registerPageScript()`) and they read with
-  `pageScript()`.
-- The page redraws in two ways:
-  - The frame itself, the sessions list, the phone's bar, the rail and `#note` are drawn before the
-    call returns, from values passed as props: `renderPage()` of `board.js` calls `drawPage()` with
-    one snapshot, then `drawParts()` and `drawBar()`, and `page.tsx` draws a single change (such as
-    `setNote()`). These components do not subscribe to signals: a redraw waits while the user types
-    or holds the mouse on a control, or the page is hidden (`requestRender()`), and the place in the
-    lists is kept around it (`keepPlace()`). So one of them reads no `signal.value` while rendering.
-  - The notifications control, the panel with the page's address for a phone and the start form
-    subscribe to the signals they read and redraw themselves.
+- Every element of the page has one owner, the component that renders it. A module outside
+  `components/` looks such an element up only to read, focus or move it, or to set what no component
+  renders, as `markCursor()` does with a row's tab index; only `frame.ts` writes the attributes,
+  classes and style properties of `.wrap`. `web/tests/unit/page-owners.test.js` holds this from the
+  sources of `web/src/`, its `ASKS` naming what each module may look up; an id that is worked out at
+  run time, as in `restoreFocus()`, it does not see. `page-modules.test.js` holds that `web/src/` has
+  TypeScript only and that nothing is put on `window` or `globalThis`.
+- The page is drawn in two ways:
+  - A redraw is drawn before the call returns, from values passed as props: `redraw()` of `redraw.ts`
+    reads one snapshot from the stores and draws the frame, the sessions list, the phone's bar, the
+    rail, the Decisions view, the Control view and the Control bar through `page.tsx`, which also
+    draws a single change (such as `setNote()`). These components do not subscribe to signals: a
+    redraw waits while the user types or holds the mouse on a control, or the page is hidden
+    (`requestRedraw()`). So one of them reads no `signal.value` while rendering.
+  - The notifications control, the panel with the page's address for a phone and the start form,
+    which stand outside the lists, subscribe to the signals they read and redraw themselves.
 
   In a redraw everything is brought up to date before anything is measured, and the terminal comes
-  last: keep the order of `renderPage()`.
+  last: keep the order of `drawAll()` in `redraw.ts`.
 - What the page shows in place of a session is in `components/page-states.tsx`. A further state is
   added there alone: to `PageState`, its case in `readPageState()` and its text in `PageStateText`.
 - `web/src/board-reading.ts` reads the board (`poll()`, `refresh()`) and takes it into the stores
@@ -477,13 +468,13 @@ keeps such a board running and needs no Playwright.
   `web/src/notices.ts` raises the notifications of a hidden page and opens what one was about.
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
   open menus, panels and forms in turn, then to the Decisions view (`takeDecisionsKey()` of
-  `board.js`). `web/src/passing-time.ts` has the page's 30-second timer.
+  `cursor.ts`). `web/src/passing-time.ts` has the page's 30-second timer.
 - `web/index.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
   you meant to change.
 - In `web/src/styles/`, `layout.css` holds the arrangement's rules (`page-layout.ts` the decisions
   behind them), in the layers declared atop `tokens.css`. Other stylesheets take colours, corners and
   type sizes from its tokens. Requests go through `request` of `server.ts`, the terminal's
-  WebSocket is opened in `connectTerminal` of `board.js`, its address is made in `terminalUrl` of
+  WebSocket is opened in `connectTerminal` of `terminal.ts`, its address is made in `terminalUrl` of
   `server.ts` only, and the browser's storage is used through `storedValue` and `storeValue` of
   `stores/remembered.ts`. `web/tests/unit/page-sources.test.js` and `page-styles.test.js` hold these
   rules.
@@ -525,7 +516,7 @@ keeps such a board running and needs no Playwright.
   keyed on attributes of `.wrap`, which only `frame.ts` writes, first of all `data-arrangement` and `data-view`
   (`both`, `decisions` or `control`). In `desk` the sessions list, `#main-scroll` and `#control` each
   scroll by themselves and the document does not; in the others the document scrolls. `scrollerOf()`
-  of `board.js` is the only code that names what scrolls a view: take `decisionsScroller()` and `areaSeen()`,
+  of `place.ts` is the only code that names what scrolls a view: take `decisionsScroller()` and `areaSeen()`,
   never the window's scroll. `phone` drops the columns' boxes with `display: contents` and orders
   their parts with `order`. Its sessions are a page (`#tabs`) that the title of `#phone-bar` opens,
   drawn by the component that draws the list at the side; `page.tsx` opens and closes that page and
@@ -569,7 +560,7 @@ keeps such a board running and needs no Playwright.
   it ended or that the board server forgot it (`decide()`).
 - `image-attach.ts` holds the page's rules for an image given to a session,
   the line in which images and a Send go into the prompt (`ImageLine`) included. It touches no DOM or
-  network; `board.js` does that for it.
+  network; `image-line.ts`, `image-handover.ts` and `images.ts` do that for it.
   - Whether Claude Code took an image is read from the screen (`readPrompt`, `labelShown`,
     `labelHolds`), by a rule measured on real Claude Code 2.1.355, which a new release can break.
     The agent list below the prompt was measured on 2.1.358, with one subagent; `inList` in a
@@ -581,11 +572,11 @@ keeps such a board running and needs no Playwright.
     screen with its expected reading goes into `prompts`. The test "the fixtures hold every case"
     counts the cases of each array.
   - Whatever else the page writes that can change a session's prompt goes through `sendInput` in
-    `board.js`, which tells the line, so that a label showing later is not taken for its image's.
+    `terminal-input.ts`, which tells the line, so that a label showing later is not taken for its image's.
     Mouse reports change nothing there and go through `sendTerminal`. A change of size makes the
     line read its screen anew and costs time, so while a line runs the page still does not change
     the terminal's room by itself.
-  - While the line holds the prompt, `board.js` tells the server with `holdPrompt` and
+  - While the line holds the prompt, `image-line.ts` tells the server with `holdPrompt` and
     `releasePrompt` frames over the terminal's WebSocket, so that no typed delivery lands between
     its steps.
   - `POST /api/sessions/<sid>/images` runs outside the board-write lock (`handlers/images.rs`).
@@ -604,8 +595,7 @@ keeps such a board running and needs no Playwright.
   can hold a tool call's words and `excerpt` is Claude's, so both are inserted as text. No other
   code reads `session.excerpt`.
 - The drawings are in `drawings.ts`, and the classes and words of a state mark, a count and a
-  notice in `marks.ts`. Each has a JSX form in `components/marks.tsx`; `board.js` has a DOM form of
-  the marks and counts it still draws.
+  notice in `marks.ts`. Each has a JSX form in `components/marks.tsx`.
 - `mirrored-items.ts` holds the page's rules on the `mirroredItems` of a
   session: which are open or just ended (`open()`, `listed()`), what a row shows of one (`lines()`),
   its one line for a notification (`summary()`) and what the search looks through (`searchText()`).
@@ -675,53 +665,49 @@ keeps such a board running and needs no Playwright.
   the words they add to its title (`labels()`), the rows of a view with its head first, as they are
   now or in a search (`framed()`), the mark of a view's row (`rowMark()`) and the memory of folds,
   also as several tabs share it (`mergedFolds()`).
-- The view frame is `framePart()` with the "custom views" block of `board.js`. It draws the head,
-  asks for a module's `detail`, keeps the folds, and hands `draw()` its `tools`, which are all a
-  module may draw with.
-  A module's row without `itemId` is keyed `<sid>/view/<name>/<row key>` and rewritten in place; one
-  with `itemId` is that item's row, with the item's key and controls, drawn through
-  `tools.itemRow()`. The keys in `Views.FRAME_KEYS` are the frame's own.
+- The view frame is `ViewFrame` of `components/view-frame.tsx`. `CustomViewPart` of
+  `components/custom-view.tsx` fills it, folds through `folds.ts` and hands `draw()` its `tools`,
+  which are all a module may draw with; `view-details.ts` asks for a module's `detail`.
+  A module's row without `itemId` is keyed `<sid>/view/<name>/<row key>`; one with `itemId` is that
+  item's row, with the item's key and controls, drawn through `tools.itemRow()`. A row is drawn anew
+  when its mark changes, and only then. The keys in `Views.FRAME_KEYS` are the frame's own.
 - A view module is `web/src/views/<name>.ts`, a module whose default export is its declaration.
   `web/src/registered-views.ts` registers every file of that directory, so a new module needs no
   line elsewhere. It imports what it uses and touches no browser global and no DOM of the page.
   `web/tests/unit/view-contract.test.ts` runs each one against its sample,
   `web/tests/fixtures/views/<name>.json`: `session`, `detail` where the module has one, and
   `smallest`, the smallest session.
-- The lists are never emptied and filled while they stay on screen: `wantedParts()` of `board.js` says which
-  sections and rows there are to be, and `updateLists()` alone, by key (`updateChildren()`), puts
-  them on the page and takes them off. They stand in two containers of `#app`, `main-views` (the
-  header and the custom views) and `main-items` (the items and "Archive session"),
-  which stay the same whether they stand under or beside one another. A row whose key and mark stay
-  keeps its element; its number, copy labels and time labels, its section's count and whether that is open are written in place.
-  `updateApp()` replaces the lists as a whole only when they come on screen, leave it or belong to
-  another session. The header is not emptied first either: `updateHeader()` replaces its elements in
-  one step, only when the mark of what `headerWanted()` builds them from differs, and
-  `writeHeaderValues()` writes the count and the times in place.
-- A new kind of row needs a stable key (`wantedRows()`: the `sid` and the item's id). Everything it
-  shows or uses is in its mark or among what is changed in place; `rowMark()` takes every field of
-  the item except those `list-update.ts` names as drawing nothing. Its handlers ask `itemAt()` or
-  `placeOf()` when they are used, and never act on the item the row was built from, nor on the `sid`
-  or `items` of `stores/selection.ts`: while the user types, or presses a control with the mouse
-  (`SessionFollow.pressed()`), the redraw waits in `requestRender()`, and another session may be
-  selected by then. While the user types, `drawTakenBack()` alone still replaces rows, by key: those whose tick the session has taken
-  back.
-  Drafts, editing and writing are kept by `itemKey()`, the session and the item, and a draft goes
-  only once its answer is saved.
+- The lists are never emptied and filled while they stay on screen: `readLists()` of
+  `decisions-lists.ts` says which frames, groups and rows there are to be, and the components render
+  them by key, so a row whose key stays keeps its element. They stand in two containers of `#app`,
+  `main-views` (the header and the custom views) and `main-items` (the items and "Archive session"),
+  which stay the same whether they stand under or beside one another.
+- A new kind of row needs a stable key (the `sid` and the item's id, `itemKey()` of
+  `session-follow.ts`) and a mark of all it shows (`rowMark()` takes every field of the item except
+  those `list-update.ts` names as drawing nothing): a row whose change is on its way stays as it was
+  drawn while its mark stays. Its handlers ask `itemAt()` or `placeOf()` when they are used, and
+  never act on the item the row was built from, nor on the `sid` or `items` of
+  `stores/selection.ts`: while the user types, or presses a control with the mouse
+  (`SessionFollow.pressed()`), the redraw waits in `requestRedraw()`, and another session may be
+  selected by then. While the user types, `drawTakenBack()` alone still replaces rows, by key: those
+  whose tick the session has taken back. Drafts, editing and writing are kept by `itemKey()`, and a
+  draft goes only once its answer is saved.
   A mirrored item's row is keyed and marked the same way, but it is no item: `itemAt()` finds none
   and it has none of an item's controls and no delivery status: `answerDelivery()` and
-  `offersClose()` give none for its kinds. Its button opens the Control view of the session the row was
-  drawn from (`openControlOf()`), and says so when that session is no longer on the board.
+  `offersClose()` give none for its kinds. Its button opens the Control view of the session the row
+  was drawn from (`openControlOf()`), and says so when that session is no longer on the board.
 - The browser's scroll anchoring stays on: nothing sets `overflow-anchor`, and an update sets no
-  margin, padding, width, height or position on the lists' containers. `keepPlace()` runs a change
-  and then corrects what anchoring left. A change made outside `render()` that can change a height
-  above or in the lists goes through it: `setNote()`, `showCopied()`, `showBoard()` of
+  margin, padding, width, height or position on the lists' containers. `keepPlace()` of `place.ts`
+  runs a change and then corrects what anchoring left, in the one layout effect of
+  `components/decisions-view.tsx`, once all is drawn. A change made outside a redraw that can change a
+  height above or in the lists goes through it: `setNote()`, `showCopied()`, `showBoard()` of
   `board-reading.ts`, the rewrite of the time labels every 30 seconds, `sizeColumns()` of
   `layout.ts`, through which every change of the columns' widths passes, and `showPendingRow()`, when
-  the row of pending images comes, goes or moves. The user's own opening of a closed section or of the start form does
-  not. At its very top and end the page does what every web page does, on purpose: there is no
-  correction at the top, and what the end of the page leaves of one is dropped. `startAtTop()` goes
-  to the top when another session comes on screen; lists that were off the page meanwhile go back to
-  where `leavePlace()` found them.
+  the row of pending images comes, goes or moves. The user's own opening of a closed section or of the
+  start form does not. At its very top and end the page does what every web page does, on purpose:
+  there is no correction at the top, and what the end of the page leaves of one is dropped.
+  `startAtTop()` goes to the top when another session comes on screen; lists that were off the page
+  meanwhile go back to where `leave()` found them.
 - xterm.js, which the Control view uses, is the npm package `@xterm/xterm` at an exact version. The
   page imports `@xterm/xterm/lib/xterm.js` and `css/xterm.css`. The package's `module` entry,
   `lib/xterm.mjs`, is a different file, which has not been checked and is not used. A version is
@@ -828,10 +814,10 @@ keeps such a board running and needs no Playwright.
   server a temporary private directory and a runtime directory, and calls the board as each kind of
   caller: `sb` with the session key of a stand-in session (the real launcher with a stand-in
   `claude`), `request_deploy` with the device token of a device it pairs over the owner's channel.
-- `web/tests/unit/` holds the Vitest tests, `.test.ts` or `.test.js`, of page logic that lives
-  outside `board.js` (`terminal-queue.ts` against xterm.js itself), with their data in
+- `web/tests/unit/` holds the Vitest tests, `.test.ts` or `.test.js`, of the page's logic that needs
+  no browser (`terminal-queue.ts` against xterm.js itself), with their data in
   `web/tests/fixtures/`. `page-build.test.js` reads `web/dist`, so build the page before `npm test`.
-  New page logic that can live outside `board.js` gets its test there.
+  New page logic that needs no browser gets its test there.
 - `web/tests/fixtures/payloads/` holds samples of what the server sends, made in process by
   `crates/board-server/tests/it/samples.rs`. They hold the server and `payloads.ts` together: that
   test fails when an answer differs from its file, and each file has to fit its type. To write them
