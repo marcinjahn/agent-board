@@ -7,6 +7,8 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::thread;
 
 use crate::common::{Board, Output};
+use crate::pty::{HookedSession, Location, hooked_world};
+use board_core::config::SESSION_KEY_VARIABLE;
 use board_core::deployments::{RowState, RunState};
 use serde_json::{Value, json};
 
@@ -314,6 +316,7 @@ fn an_older_server_is_named_by_every_verb() {
         &["run", "--session", "s", ROW, RUN, "queued"],
         &["note", "--session", "s", ROW, "text"],
         &["list", "--session", "s"],
+        &["find", "--session", "s", PULL],
     ] {
         assert_eq!(
             deployment(&board, args),
@@ -321,4 +324,122 @@ fn an_older_server_is_named_by_every_verb() {
             "{args:?}"
         );
     }
+}
+
+const UNDRIVEN_PULL: &str = "https://github.com/example-org/shop/pull/13";
+
+/// A run of `find` that did not get an answer: nothing on standard output.
+fn unanswered(code: i32, sentence: &str) -> Output {
+    Output {
+        code: Some(code),
+        stdout: String::new(),
+        stderr: format!("agent-board: {sentence}\n"),
+    }
+}
+
+/// `deployment find` for the tab `sid`, as a program whose session key is `key` runs it. No
+/// assertion message may hold the key.
+fn find_with_key(board: &Board, key: &str, sid: &str, urls: &[&str]) -> Output {
+    let mut line = vec!["deployment", "find", "--session", sid];
+    line.extend_from_slice(urls);
+    board.sb_with(&line, "", &[(SESSION_KEY_VARIABLE, key)])
+}
+
+#[test]
+fn find_prints_the_rows_to_the_session_of_the_tab_and_refuses_another_tab_and_a_dead_key() {
+    let world = hooked_world();
+    let board = &world.board;
+    board.session("hub", &json!({"title": "secret title"}));
+    silent(board, &["hub", "--session", "hub"]);
+    let added = deployment(board, &["add", "--session", "hub", PULL]);
+    assert_eq!(added.code, Some(0));
+    board.make_live("hub");
+    let own = HookedSession::launch(&world, "own", Location::Host);
+    own.start();
+    let (sid, key) = (own.sid.clone(), own.variable(SESSION_KEY_VARIABLE));
+
+    let found = find_with_key(board, &key, &sid, &[PULL, UNDRIVEN_PULL]);
+
+    assert_eq!((found.code, found.stderr.as_str()), (Some(0), ""));
+    assert_eq!(
+        serde_json::from_str::<Value>(&found.stdout).expect("JSON"),
+        json!({"pulls": [
+            {"pull": PULL, "row": {
+                "url": PULL,
+                "deployState": "queued",
+                "title": "shop#12",
+                "runs": [],
+                "hubLive": true,
+            }},
+            {"pull": UNDRIVEN_PULL, "row": null},
+        ]})
+    );
+    assert_eq!(
+        find_with_key(board, &key, &sid, &["shop#12"]),
+        unanswered(1, "not the URL of a GitHub pull request: shop#12")
+    );
+    assert_eq!(
+        find_with_key(board, &key, "hub", &[PULL]),
+        unanswered(3, "this is for the session of this tab alone")
+    );
+
+    own.quit();
+
+    assert_eq!(
+        find_with_key(board, &key, &sid, &[PULL]),
+        unanswered(3, "this session key is of no session that runs")
+    );
+}
+
+#[test]
+fn find_without_a_session_key_is_a_refusal_and_not_an_empty_answer() {
+    let board = desk();
+
+    assert_eq!(
+        deployment(&board, &["find", "--session", "s", PULL]),
+        unanswered(3, "this needs the session key of a session")
+    );
+}
+
+#[test]
+fn find_says_apart_that_no_server_answers_and_starts_none() {
+    let board = Board::without_service();
+
+    assert_eq!(
+        deployment(&board, &["find", "--session", "s", PULL]),
+        unanswered(4, "the board server did not answer (curl exit 7)")
+    );
+}
+
+#[test]
+fn find_is_not_for_a_paired_device() {
+    let board = desk();
+    let paired = board.sb(&["pair"]);
+    let code = paired
+        .stdout
+        .strip_prefix("pairing code: ")
+        .and_then(|text| text.split_once('\n'))
+        .expect("a line with the code")
+        .0;
+    let (status, reply) = board
+        .http(
+            "POST",
+            "/api/pairing-codes/redeem",
+            Some(&json!({"code": code})),
+        )
+        .expect("the board answers");
+    assert_eq!(status, 200);
+    let bearer = format!("Bearer {}", reply["token"].as_str().expect("a token"));
+
+    let answer = board.http_raw(
+        "GET",
+        "/api/sessions/s/pull-deployments?pulls=shop",
+        &[("Authorization", &bearer)],
+        "",
+    );
+
+    assert_eq!(
+        answer,
+        Some((403, json!({"error": "this is not for a paired device"})))
+    );
 }

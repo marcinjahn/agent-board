@@ -118,7 +118,7 @@ fn is_recent(since: Instant, now: Instant) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::os::unix::net::UnixListener as StdUnixListener;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -142,7 +142,7 @@ mod tests {
     }
 
     /// A stand-in session host that holds a session key, and counts how often it is asked.
-    struct Host {
+    pub(crate) struct Host {
         name: SessionName,
         digest: SecretDigest,
         asked: Arc<AtomicUsize>,
@@ -152,8 +152,15 @@ mod tests {
 
     impl Host {
         fn start(directory: &SocketDirectory, name: &str) -> Self {
+            Self::holding(directory, name, digest())
+        }
+
+        pub(crate) fn holding(
+            directory: &SocketDirectory,
+            name: &str,
+            digest: SecretDigest,
+        ) -> Self {
             let name: SessionName = name.parse().unwrap();
-            let digest = digest();
             let claim = directory.claim(&name).unwrap();
             let listener = StdUnixListener::bind(directory.socket_path(&name)).unwrap();
             listener.set_nonblocking(true).unwrap();

@@ -71,3 +71,14 @@ Options:
       --session <SID>  Another session than the one this runs in
       --all            List the finished rows too
   -h, --help           Print this help
+----
+Print as JSON what any deploy hub's row says of each pull request
+
+Usage: agent-board deployment find [OPTIONS] <URL>...
+
+Arguments:
+  <URL>...  The addresses of the pull requests
+
+Options:
+      --session <SID>  Another session than the one this runs in
+  -h, --help           Print this help

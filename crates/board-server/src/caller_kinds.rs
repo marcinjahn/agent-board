@@ -70,6 +70,8 @@ enum Enforcement {
     OwnersChannel(&'static str),
     /// The kinds of the row, by what the request shows.
     Kinds,
+    /// As [`Self::Kinds`], and a session only on its own tab, which [`crate::own_tab`] looks at.
+    OwnTab,
 }
 
 /// What the table says of one thing the board serves.
@@ -110,6 +112,18 @@ impl Row {
         }
     }
 
+    const fn of_own_tab(self) -> Self {
+        Self {
+            enforcement: Enforcement::OwnTab,
+            ..self
+        }
+    }
+
+    /// Whether a session is let through only on its own tab.
+    pub const fn is_of_own_tab_alone(self) -> bool {
+        matches!(self.enforcement, Enforcement::OwnTab)
+    }
+
     /// Lets the request of `caller` with `credential` through, unless the row is enforced and is
     /// for others.
     pub fn admit(self, caller: &Caller, credential: Credential) -> Result<(), Error> {
@@ -117,7 +131,9 @@ impl Row {
             Enforcement::None => Ok(()),
             Enforcement::OwnersChannel(_) if caller.is_on_owners_channel() => Ok(()),
             Enforcement::OwnersChannel(refusal) => Err(Error::forbidden(refusal)),
-            Enforcement::Kinds => self.admit_kind(CallerKind::shown_by(caller, credential)),
+            Enforcement::Kinds | Enforcement::OwnTab => {
+                self.admit_kind(CallerKind::shown_by(caller, credential))
+            }
         }
     }
 
@@ -151,9 +167,10 @@ impl Row {
         match shown {
             Some(kind) if kinds.contains(&kind) => Ok(()),
             Some(kind) => Err(Error::forbidden(kind.refusal())),
-            None => Err(Error::unauthorized(
-                "this needs the device token of a paired device",
-            )),
+            None => Err(Error::unauthorized(match kinds {
+                [CallerKind::Session] => "this needs the session key of a session",
+                _ => "this needs the device token of a paired device",
+            })),
         }
     }
 }
@@ -220,6 +237,9 @@ impl LockedRoute {
             | Self::ReportDeploymentRun(..)
             | Self::SetDeploymentNote(..)
             | Self::TakeEvent(_) => Row::SESSION,
+            // It tells of the boards of other sessions, so it is enforced although its neighbours
+            // are not.
+            Self::PullDeployments(_) => Row::SESSION.of_own_tab(),
             // A session archives its own tab.
             Self::GetDeployRequest | Self::SetArchived(_) => Row::SESSION_OR_DEVICE,
             Self::Shutdown => Row::OWNER,
@@ -392,6 +412,10 @@ mod tests {
             (Row::DEVICE_OR_OWNER, &[(&get, "/api/usage")]),
             (Row::OWNER.enforced(), &[(&get, "/api/callers")]),
             (
+                Row::SESSION.of_own_tab(),
+                &[(&get, "/api/sessions/s/pull-deployments")],
+            ),
+            (
                 Row::DEVICE_OR_OWNER.enforced(),
                 &[
                     (&post, "/api/pairing-codes"),
@@ -482,6 +506,10 @@ mod tests {
             (device_only, true, none, Some(forbidden)),
             (device_only, true, session, Some(forbidden)),
             (Row::OPEN.enforced(), false, none, None),
+            (Row::SESSION.of_own_tab(), false, none, Some(unauthorized)),
+            (Row::SESSION.of_own_tab(), false, device, Some(forbidden)),
+            (Row::SESSION.of_own_tab(), true, none, Some(forbidden)),
+            (Row::SESSION.of_own_tab(), false, session, None),
         ] {
             let admitted = row.admit(&caller(on_owners_channel), credential);
             let status = admitted

@@ -487,6 +487,69 @@ fn find_row<'a>(board: &'a Board, row_id: &str) -> Result<Item<&'a Fields>, Depl
         .ok_or_else(|| DeploymentError::NoSuchRow(row_id.to_owned()))
 }
 
+/// What someone who waits for a pull request is told of its row, and nothing else of the board
+/// that holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitedRow {
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deploy_state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub runs: Vec<RunAddress>,
+}
+
+/// A workflow run of a [`WaitedRow`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunAddress {
+    pub url: String,
+}
+
+/// The row of the pull request that was written last among those of all boards, with the session
+/// whose board holds it. Rows written before writes were numbered are ordered by their time.
+///
+/// Rows are matched by address and not by id, so that an address in other letters finds them.
+#[must_use]
+pub fn latest_row_of<'a>(
+    boards: &'a [(String, Board)],
+    pull: &PullRequest,
+) -> Option<(&'a str, WaitedRow)> {
+    boards
+        .iter()
+        .flat_map(|(sid, board)| {
+            board
+                .items()
+                .map(move |(_, item)| (sid.as_str(), item))
+        })
+        .filter(|(_, item)| {
+            is_row(item) && item.url().and_then(PullRequest::from_url).as_ref() == Some(pull)
+        })
+        .max_by(|(one_sid, one), (other_sid, other)| {
+            (one.seq(), one.updated_at(), one_sid).cmp(&(other.seq(), other.updated_at(), other_sid))
+        })
+        .map(|(sid, item)| (sid, waited_row(&item)))
+}
+
+fn waited_row<F: Borrow<Fields>>(row: &Item<F>) -> WaitedRow {
+    let text = |key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
+    WaitedRow {
+        url: row.url().unwrap_or_default().to_owned(),
+        deploy_state: text("deployState"),
+        title: text("title"),
+        note: text("note"),
+        runs: stored_runs(row)
+            .iter()
+            .filter_map(|run| run.get("url")?.as_str())
+            .map(|url| RunAddress {
+                url: url.to_owned(),
+            })
+            .collect(),
+    }
+}
+
 fn is_row<F: Borrow<Fields>>(item: &Item<F>) -> bool {
     item.kind() == DEPLOYMENTS.item_kind
 }

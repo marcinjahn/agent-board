@@ -254,6 +254,7 @@ dependencies = [
  "board-server",
  "board-session-host",
  "clap",
+ "form_urlencoded",
  "futures-util",
  "insta",
  "jiff",

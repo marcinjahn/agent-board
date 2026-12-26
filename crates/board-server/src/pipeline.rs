@@ -28,6 +28,7 @@ use crate::caller_kinds::Fixed;
 use crate::callers_record;
 use crate::error::{Error, chain};
 use crate::handlers;
+use crate::own_tab;
 use crate::python;
 use crate::routes::{Route, starting_terminal, terminal_session};
 use crate::state::AppState;
@@ -170,6 +171,9 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
     }
     let route = route.ok_or_else(|| unknown_path(parts))?;
     route.row().admit(&caller, credential)?;
+    if route.row().is_of_own_tab_alone() {
+        own_tab::admit(app, route.tab(), credential).await?;
+    }
     let value = route
         .serve(Arc::clone(app), input, &parts.headers, caller, credential)
         .await?;
@@ -363,6 +367,9 @@ fn admissible_name(host: &[u8], port: u16) -> Option<&str> {
     // An address belongs with the listen addresses, and `localhost` is accepted as it is.
     (is_host_name(name) && is_proxy_name(name)).then_some(name)
 }
+
+#[cfg(test)]
+mod deploy_watch;
 
 #[cfg(test)]
 mod tests {

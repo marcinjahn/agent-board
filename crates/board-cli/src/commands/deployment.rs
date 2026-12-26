@@ -1,8 +1,9 @@
-//! The `deployment` command: declaring a session a deploy hub, and writing and listing the rows
-//! of its deployments.
+//! The `deployment` command: declaring a session a deploy hub, writing and listing the rows of
+//! its deployments, and finding what the hubs say of pull requests.
 
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::time::Duration;
 
 use board_core::deployments::{RowState, RunState, UnknownState};
 use board_core::id::is_valid_id;
@@ -10,10 +11,17 @@ use clap::Subcommand;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::client::Client;
+use crate::client::{Client, RequestError};
 use crate::commands::current_session::{self, SessionOption};
 use crate::commands::{Failure, server_failure};
 use crate::context::Context;
+
+/// What `find` exits with when the server does not let this caller read.
+const REFUSED: u8 = 3;
+/// What `find` exits with when no server answers, so there is no hub to ask.
+const NO_SERVER: u8 = 4;
+
+const FIND_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// What `agent-board deployment` is asked to do. The states are read as texts, so that a wrong
 /// one is refused with the server's sentence and not with `clap`'s.
@@ -88,6 +96,14 @@ pub enum Verb {
         #[arg(long)]
         all: bool,
     },
+    /// Print as JSON what any deploy hub's row says of each pull request
+    Find {
+        #[command(flatten)]
+        session: SessionOption,
+        /// The addresses of the pull requests
+        #[arg(required = true, value_name = "URL")]
+        urls: Vec<String>,
+    },
 }
 
 impl Verb {
@@ -100,7 +116,8 @@ impl Verb {
             | Self::State { session, .. }
             | Self::Run { session, .. }
             | Self::Note { session, .. }
-            | Self::List { session, .. } => session,
+            | Self::List { session, .. }
+            | Self::Find { session, .. } => session,
         }
     }
 }
@@ -128,12 +145,13 @@ struct Added {
     id: String,
 }
 
-/// Runs one verb for session `sid`. Only `add` and `list` print anything.
+/// Runs one verb for session `sid`. Only `add`, `list` and `find` print anything.
 ///
 /// # Errors
 ///
 /// Fails for a word that is no state, before anything is asked of the server, and with the
-/// server's error when it rejects the request.
+/// server's error when it rejects the request. `find` has an exit status of its own for a
+/// refusal and for a server that does not answer.
 pub fn run(ctx: &Context, sid: &str, verb: Verb) -> Result<ExitCode, Failure> {
     match verb {
         Verb::Hub { none, .. } => {
@@ -166,6 +184,7 @@ pub fn run(ctx: &Context, sid: &str, verb: Verb) -> Result<ExitCode, Failure> {
             write(ctx, sid, &format!("{id}/note"), &json!({"note": text}))?;
         }
         Verb::List { all, .. } => list(ctx, sid, all)?,
+        Verb::Find { urls, .. } => find(ctx, sid, &urls)?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -208,6 +227,32 @@ fn list(ctx: &Context, sid: &str, all: bool) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// Prints the server's answer. It starts no server: one that was not running knows of no hub.
+fn find(ctx: &Context, sid: &str, urls: &[String]) -> Result<(), Failure> {
+    let pulls: String = form_urlencoded::byte_serialize(urls.join(" ").as_bytes()).collect();
+    let reply = Client::of_session(ctx)
+        .get_without_starting(
+            &format!("sessions/{sid}/pull-deployments?pulls={pulls}"),
+            FIND_TIMEOUT,
+        )
+        .map_err(|error| find_failure(&error))?;
+    println!("{reply}");
+    Ok(())
+}
+
+fn find_failure(error: &RequestError) -> Failure {
+    match error {
+        RequestError::Rejected {
+            status: 401 | 403,
+            message,
+        } => Failure::with_code(message.clone(), REFUSED),
+        RequestError::NoServer(_) | RequestError::NoAnswer(_) => {
+            Failure::with_code(error.to_string(), NO_SERVER)
+        }
+        RequestError::Rejected { .. } => server_failure(error),
+    }
 }
 
 fn read<'a, T: Deserialize<'a>>(reply: &'a str) -> Result<T, Failure> {

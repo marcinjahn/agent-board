@@ -17,6 +17,7 @@ board-desktop.workspace = true
 board-server.workspace = true
 board-session-host.workspace = true
 clap.workspace = true
+form_urlencoded.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
 rustix = { workspace = true, features = ["process"] }

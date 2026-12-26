@@ -11,10 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use axum::http::header::{ORIGIN, USER_AGENT};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method};
-use board_core::store::Store;
 use board_core::time::format_seconds;
 use board_session_host::secret::SecretDigest;
-use board_session_host::socket_dir::{SessionName, SocketDirectory};
+use board_session_host::socket_dir::SocketDirectory;
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -22,6 +21,7 @@ use serde_json::{Value, json};
 use crate::assets;
 use crate::caller::{Caller, Credential};
 use crate::caller_kinds::{CallerKind, Fixed, Row, Terminal};
+use crate::own_tab;
 use crate::routes::{Id, Route, starting_terminal, terminal_session};
 use crate::session_keys::Resolution;
 use crate::state::AppState;
@@ -344,27 +344,12 @@ async fn count_session_key(
     };
     if refused == Refused::No
         && let (Some(host), Some(sid)) = (host, target.tab.clone())
-        && !is_tab_of(app, sid, host).await
+        // A read that did not finish says nothing against the session.
+        && !own_tab::is_tab_of(app, sid, host).await.unwrap_or(true)
     {
         refused = Refused::AnothersTab;
     }
     app.callers.add(&target, shown, program, refused, at);
-}
-
-/// Whether the board of `sid` is linked to the session host `host`. It is read without the board
-/// lock, as a board file is replaced whole.
-async fn is_tab_of(app: &Arc<AppState>, sid: Id, host: SessionName) -> bool {
-    let store = Store::new(&app.config.state_dir);
-    tokio::task::spawn_blocking(move || {
-        store
-            .load(sid.as_str())
-            .ok()
-            .and_then(|board| board.link())
-            .is_some_and(|link| link.name == host.as_str())
-    })
-    .await
-    // A read that did not finish says nothing against the session.
-    .unwrap_or(true)
 }
 
 #[cfg(test)]

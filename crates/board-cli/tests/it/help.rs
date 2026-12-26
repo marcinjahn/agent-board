@@ -26,7 +26,7 @@ const COMMANDS_WITH_HELP: [&str; 17] = [
     "usage",
     "callers",
 ];
-const VERBS: [&str; 6] = ["hub", "add", "state", "run", "note", "list"];
+const VERBS: [&str; 7] = ["hub", "add", "state", "run", "note", "list", "find"];
 const PUSH_VERBS: [&str; 4] = ["list", "remove", "test", "status"];
 
 fn agent_board(args: &[&str], in_cage: bool) -> Output {

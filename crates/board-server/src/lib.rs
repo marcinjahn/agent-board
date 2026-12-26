@@ -16,6 +16,7 @@ mod images;
 mod initiative_readings;
 mod moves;
 mod name_check;
+mod own_tab;
 mod paired_devices;
 mod pipeline;
 mod plan_answers;

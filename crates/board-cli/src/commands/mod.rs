@@ -1018,6 +1018,7 @@ The board:
             &["deployment", "run", "row", "url", "queued", "--stage", "-s"],
             &["deployment", "note", "row", "--text"],
             &["deployment", "list", "--all"],
+            &["deployment", "find", "url"],
         ] {
             let command_words = if line[0] == "deployment" { 2 } else { 1 };
             let with_option_at = |place: usize| {

@@ -390,6 +390,8 @@ pub fn deployment_after_help() -> String {
   note <ID> <TEXT>       set the note; \"\" removes it
   list [--all]           unfinished rows (--all: every row), tab-separated:
                          id, state, ended/all runs, title, note
+  find <URL>...          what any hub's row says of these pull requests, as JSON
+                         (null: no row); exit 3 refused, 4 no server answers
   --session <SID>        another session than the one this runs in (any verb)
 
 States:     {row_states}
@@ -400,7 +402,7 @@ Run states: {run_states}
 succeeded and cancelled finish a row, and a cancelled one is not shown.
 add of a finished row starts it anew; of a requested one (asked for by the user,
 set by the server only) takes it over; of any other leaves it as it is.
-Silent on success but for add and list. A refusal prints why and exits with 1.
+Silent on success but for add, list and find. A failure prints why, exits with 1.
 An agent that is handed a row writes only that row: its state, runs and note.
 
 Example:
