@@ -12,11 +12,9 @@ import { TerminalQueue } from "./rules/terminal-queue.ts";
 import * as TerminalSize from "./rules/terminal-size.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
-import * as SessionStarting from "./rules/session-starting.ts";
 import * as ItemRules from "./rules/item-rules.ts";
 import * as MirroredItems from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
-import * as PushRules from "./rules/push-rules.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import * as ImageAttach from "./rules/image-attach.ts";
 import { ago } from "./rules/time-ago.ts";
@@ -32,8 +30,6 @@ import {
   hasBesideTerminal,
   isEnded,
   needsYou,
-  needsYouCount,
-  onBoard,
   sessionOf,
   sessionShown,
   startingListed,
@@ -53,7 +49,6 @@ import {
   drawBar,
   drawBarTitle,
   drawHandleValues,
-  drawNote,
   drawPage,
   drawParts,
   drawTimeLabels,
@@ -70,10 +65,12 @@ import {
   revealNewCurrentTab,
   sessionListHasFocus,
   sessionStatesChanged,
+  setNote,
   settleSessionList,
   showSessionMenu,
   unmountPageState,
 } from "./page.tsx";
+import { showFragment } from "./address.ts";
 import { cssValue } from "./css-values.ts";
 import { barStands, drawnAs, writeCompactView } from "./frame.ts";
 import {
@@ -85,8 +82,17 @@ import {
   sizeColumns,
   updateLayout,
 } from "./layout.ts";
+import { POLL_MS, followAddress, poll, refresh, startPolling } from "./board-reading.ts";
 import { registerPageScript } from "./page-script.ts";
 import { followNotifications, openPush } from "./push.ts";
+import {
+  chooseSession,
+  followStarting,
+  rememberView,
+  rememberedView,
+  selectSession,
+  startingSessionEnded,
+} from "./selected-session.ts";
 import {
   STARTING,
   getJson,
@@ -138,18 +144,38 @@ registerPageScript({
     },
   },
   openSession: openSession,
-  readBoard: refresh,
-  openNotified: openNotified,
+  openTappedNotice: function (notice) {
+    refresh()
+      .catch(function () {})
+      .then(function () {
+        openNotified(notice);
+      });
+  },
   focusTerminalClose: function () {
     $("terminal-close").focus({ preventScroll: true });
   },
   toggleEnded: toggleEnded,
   openStartingSession: openStartingSession,
+  terminalConnection: startingConnection,
+  resumeTerminal: resumeStartingTerminal,
+  showTerminalState: function (id) {
+    var t = TerminalStore.terminal.value;
+    if (t && t.sid === id) showTerminalState(t, terminalState(t));
+  },
+  handOverTerminal: function (from, to) {
+    if (TerminalStore.terminal.value && TerminalStore.terminal.value.sid === from)
+      SelectionStore.handOver.value = from;
+    if (TerminalStore.messageLeft.value && TerminalStore.messageLeft.value.sid === from)
+      TerminalStore.messageLeft.value.sid = to;
+  },
+  askForDetails: askForDetail,
+  reviewDetails: reviewDetails,
+  showWaitingCount: showNeedsYouCount,
+  notifyOfBoard: notifyOfBoard,
 });
 
 var Terminal = xterm.Terminal;
 
-var POLL_MS = 2000;
 var PLAIN_TITLE = "agent-board";
 var END_CONFIRM_MS = 5000;
 /* Longer than the board server's grace period and forced stage together. */
@@ -301,298 +327,6 @@ function user(item) {
 
 function isOpen(item) {
   return NotificationRules.isOpen(item);
-}
-
-function setNote(text) {
-  if (BoardStore.note.value === text) return;
-  keepPlace(function () {
-    BoardStore.note.value = text;
-    drawNote();
-  });
-}
-
-/* ---------- data ---------- */
-
-/* #<sid> is the Decisions view and #<sid>/control the Control view; an encoded sid holds no
-   "/", and any other suffix means the Decisions view. #starting:<name> is a starting session. */
-function hashTarget() {
-  var raw = location.hash.replace(/^#/, "");
-  if (raw.indexOf(STARTING) === 0)
-    return {
-      sid: STARTING + decodeURIComponent(raw.slice(STARTING.length)),
-      view: "control",
-    };
-  var slash = raw.indexOf("/");
-  return {
-    sid: decodeURIComponent(slash < 0 ? raw : raw.slice(0, slash)),
-    view: slash >= 0 && raw.slice(slash + 1) === "control" ? "control" : "decisions",
-  };
-}
-
-function showFragment(sid, view) {
-  var name = startingName(sid);
-  var fragment =
-    name === null
-      ? encodeURIComponent(sid) + (view === "control" ? "/control" : "")
-      : STARTING + encodeURIComponent(name);
-  try {
-    history.replaceState(null, "", "#" + fragment);
-  } catch (e) {}
-}
-
-/* A starting session in the shape the Control view takes a session in. It has no board, so it
-   is kept out of the sessions of the board. */
-function startingSession(entry) {
-  var name = str(entry.name);
-  return {
-    id: STARTING + name,
-    displayedTitle: name,
-    starting: true,
-    live: true,
-    controllable: true,
-    directory: str(entry.directory),
-  };
-}
-
-/* What the page keeps of a starting session from when it is selected until it is left.
-   `ended`: null, or `{exitCode}` once it ended. `over`: null while its terminal may be connected
-   again, else the terminal state that says why not, see terminalState(). `asking`: null, or the
-   token of the lookup of its name that is on its way. */
-function shownStarting(id) {
-  return {
-    session: sessionOf(id) || startingSession({ name: startingName(id) }),
-    ended: null,
-    over: null,
-    asking: null,
-  };
-}
-
-function changeStartingShown(change) {
-  SelectionStore.startingShown.value = Object.assign(
-    {},
-    SelectionStore.startingShown.value,
-    change,
-  );
-}
-
-function rememberedView(sid) {
-  if (startingName(sid) !== null) return "control";
-  return Remembered.rememberedViews()[sid] === "control" ? "control" : "decisions";
-}
-
-function rememberView(sid, view) {
-  if (rememberedView(sid) === view) return;
-  var views = Remembered.rememberedViews();
-  if (view === "control") views[sid] = "control";
-  else delete views[sid];
-  Remembered.storeViews(views);
-}
-
-function forgetViewsOfOtherSessions() {
-  var views = Remembered.rememberedViews();
-  var known = BoardStore.sessions.value.map(function (s) {
-    return s.id;
-  });
-  var gone = Object.keys(views).filter(function (sid) {
-    return known.indexOf(sid) < 0;
-  });
-  if (!gone.length) return;
-  gone.forEach(function (sid) {
-    delete views[sid];
-  });
-  Remembered.storeViews(views);
-}
-
-/* The address wins and its view is remembered; without a session in it, the one on screen
-   stays, else the first one opens in the view remembered for it. A starting session in the
-   address is shown even when the board does not list it: followStarting() finds out what became
-   of it. */
-function chooseSession() {
-  var wanted = hashTarget();
-  if (startingName(wanted.sid)) {
-    selectSession(wanted.sid, "control");
-    return;
-  }
-  var match = sessionOf(wanted.sid);
-  if (match) {
-    rememberView(match.id, wanted.view);
-    selectSession(match.id, wanted.view);
-    return;
-  }
-  match = currentSession();
-  if (match && !match.archived) {
-    selectSession(match.id, SelectionStore.view.value);
-    return;
-  }
-  match = BoardStore.sessions.value.filter(onBoard)[0];
-  if (!match) {
-    selectSession(null, "decisions");
-    return;
-  }
-  var view = rememberedView(match.id);
-  showFragment(match.id, view);
-  selectSession(match.id, view);
-}
-
-function selectSession(sid, view) {
-  SelectionStore.view.value = view;
-  if (sid === SelectionStore.sid.value) return;
-  SelectionStore.startingShown.value = sid && startingName(sid) ? shownStarting(sid) : null;
-  SelectionStore.sid.value = sid;
-  SelectionStore.items.value = BoardStore.itemsBy.value[sid] || [];
-  SelectionStore.cursor.value = null;
-  SelectionStore.doneOpen.value = false;
-  SelectionStore.finishedPrsOpen.value = false;
-  SelectionStore.confirmArchive.value = null;
-}
-
-/* Takes the session on screen to its new sid after /clear or a resume, or holds its terminal
-   while the session is between the old sid's end and the new one's start. */
-function followSession(fromPoll) {
-  var address = hashTarget();
-  var sid = address.sid || SelectionStore.sid.value;
-  if (!sid) return;
-  var view = address.sid ? address.view : SelectionStore.view.value;
-  var terminal =
-    TerminalStore.terminal.value && TerminalStore.terminal.value.sid === sid
-      ? TerminalStore.terminal.value
-      : null;
-  var heldPolls =
-    SelectionStore.held.value && SelectionStore.held.value.sid === sid
-      ? SelectionStore.held.value.polls
-      : 0;
-  var decision = SessionFollow.decide({
-    sid: sid,
-    view: view,
-    sessions: BoardStore.sessions.value,
-    moved: BoardStore.moved.value,
-    terminalShown:
-      (!!terminal &&
-        TerminalStore.controlSid.value === sid &&
-        TerminalStore.controlState.value === "live") ||
-      (address.sid === sid && address.view === "control"),
-    connectionOpen: !!terminal && terminal.connected,
-    endedByConnection: TerminalStore.terminalEnded.value === sid,
-    heldPolls: heldPolls,
-  });
-  if (decision.action === "hold") {
-    if (fromPoll) SelectionStore.held.value = { sid: sid, polls: heldPolls + 1 };
-    return;
-  }
-  SelectionStore.held.value = null;
-  if (decision.action !== "follow") return;
-  var views = Remembered.rememberedViews();
-  if (Object.prototype.hasOwnProperty.call(views, sid)) {
-    views[decision.sid] = views[sid];
-    delete views[sid];
-    Remembered.storeViews(views);
-  }
-  handOverSession(sid, decision.sid, decision.view);
-}
-
-/* Puts `to` on screen in the place of `from`, the id the same session host had until now: the
-   address follows, and the terminal of `from` closes without giving the session size up. */
-function handOverSession(from, to, view) {
-  if (hashTarget().sid === from) showFragment(to, view);
-  if (TerminalStore.terminal.value && TerminalStore.terminal.value.sid === from)
-    SelectionStore.handOver.value = from;
-  if (TerminalStore.messageLeft.value && TerminalStore.messageLeft.value.sid === from)
-    TerminalStore.messageLeft.value.sid = to;
-  selectSession(to, view);
-}
-
-/* Decides what becomes of the starting session on screen. `lookup` is what the board server
-   just answered about its name, null when it was not asked. */
-function followStarting(lookup) {
-  var shown = SelectionStore.startingShown.value;
-  if (!shown) return;
-  var id = shown.session.id;
-  var name = startingName(id);
-  var decision = SessionStarting.decide({
-    listed: startingListed(id),
-    lookup: lookup && { sid: lookup.sid, running: lookup.running },
-    sidLive:
-      !!lookup &&
-      BoardStore.sessions.value.some(function (s) {
-        return s.id === lookup.sid && s.live;
-      }),
-    connection: startingConnection(id),
-    ended: shown.ended,
-  });
-  if (decision.action === "ask") {
-    lookUpStarting();
-  } else if (decision.action === "follow") {
-    var made = StartFormStore.startsMade.value[id];
-    rememberView(decision.sid, "control");
-    handOverSession(id, decision.sid, "control");
-    requestRender();
-    noteStarted(
-      name,
-      made ? made.asked : shown.session.directory,
-      lookup.directory,
-      made ? made.warning : "",
-    );
-  } else if (decision.action === "ended") {
-    changeStartingShown({ ended: { exitCode: decision.exitCode } });
-    var ended = "ended before it registered";
-    var known = decision.exitCode !== null;
-    showStartingOver({
-      line: name + " " + ended + (known ? " (exit status " + decision.exitCode + ")" : ""),
-      brief: ended + (known ? " (" + decision.exitCode + ")" : ""),
-    });
-  } else if (decision.action === "forgotten") {
-    showStartingOver({
-      line:
-        "the board server no longer knows " +
-        name +
-        "; it may still run: agent-board list shows it, agent-board attach " +
-        name +
-        " joins it, agent-board kill " +
-        name +
-        " ends it",
-      brief: "no longer known; see the menu",
-    });
-  } else {
-    showStartingOver(null);
-    resumeStartingTerminal(id);
-  }
-}
-
-/* A failed lookup decides nothing: the next poll asks again. */
-function lookUpStarting() {
-  var shown = SelectionStore.startingShown.value;
-  if (shown.asking) return;
-  var asking = {};
-  changeStartingShown({ asking: asking });
-  getJson("start/" + encodeURIComponent(startingName(shown.session.id)))
-    .then(
-      function (found) {
-        return {
-          sid: str(found.sid) || null,
-          running: found.running !== false,
-          directory: str(found.directory),
-        };
-      },
-      function () {
-        return null;
-      },
-    )
-    .then(function (lookup) {
-      /* The session may have been left meanwhile, and even selected again. */
-      var current = SelectionStore.startingShown.value;
-      if (!current || current.asking !== asking) return;
-      changeStartingShown({ asking: null });
-      if (lookup) followStarting(lookup);
-    });
-}
-
-function showStartingOver(over) {
-  var shown = SelectionStore.startingShown.value;
-  if ((shown.over && shown.over.line) === (over && over.line)) return;
-  changeStartingShown({ over: over });
-  var t = TerminalStore.terminal.value;
-  if (t && t.sid === shown.session.id) showTerminalState(t, terminalState(t));
-  requestRender();
 }
 
 /* Without a view the one remembered for the session applies. */
@@ -1675,18 +1409,6 @@ function awaitStartingEnd(sid) {
       };
     requestRender();
   }, STARTING_END_MS);
-}
-
-function forgetStartingEnds() {
-  Object.keys(EndingStore.endRequests.value).forEach(function (sid) {
-    if (startingName(sid) !== null && !startingListed(sid)) drop(EndingStore.endRequests, sid);
-  });
-}
-
-function forgetStartsMade() {
-  Object.keys(StartFormStore.startsMade.value).forEach(function (id) {
-    if (!sessionOf(id)) drop(StartFormStore.startsMade, id);
-  });
 }
 
 function endControlParts(session, stage, reason) {
@@ -2865,26 +2587,14 @@ function terminalMessage(t, text) {
   else if (frame.type === "ended") {
     dropTerminalSocket(t);
     if (startingName(t.sid) !== null) {
-      startingTerminalEnded(t, frame.exitCode);
+      /* The terminal keeps its last screen, which may say why the program ended. */
+      startingSessionEnded(t.sid, frame.exitCode);
       return;
     }
     TerminalStore.terminalEnded.value = t.sid;
     showTerminalState(t, { line: "Ended" });
     render();
   }
-}
-
-/* The terminal keeps its last screen, which may say why the program ended. */
-function startingTerminalEnded(t, exitCode) {
-  var shown = SelectionStore.startingShown.value;
-  if (!shown || shown.session.id !== t.sid) return;
-  changeStartingShown({ ended: { exitCode: typeof exitCode === "number" ? exitCode : null } });
-  followStarting(null);
-}
-
-function forgetTerminalEnd() {
-  var session = sessionOf(TerminalStore.terminalEnded.value);
-  if (!session || !session.live) TerminalStore.terminalEnded.value = null;
 }
 
 /* The session host sends terminal queries only to the responder, yet a query already on its
@@ -5115,36 +4825,7 @@ document.addEventListener("focusout", drawDeferredSoon);
 /* Not captured: that would also bring the blur of every field. */
 window.addEventListener("blur", followPress);
 
-function showAddressed() {
-  followSession(false);
-  chooseSession();
-  render();
-  followStarting(null);
-}
-
-/* Whether the board on the page has what the address names, if it names anything. */
-function addressKnown() {
-  var sid = hashTarget().sid;
-  return (
-    !sid ||
-    startingName(sid) !== null ||
-    !!sessionOf(sid) ||
-    SessionFollow.target(sid, BoardStore.sessions.value, BoardStore.moved.value) !== null
-  );
-}
-
-/* The system can open a notification's address in a page that was suspended before the session
-   began. */
-window.addEventListener("hashchange", function () {
-  if (BoardStore.phase.value !== "ready") return;
-  if (addressKnown()) {
-    showAddressed();
-    return;
-  }
-  refresh()
-    .catch(function () {})
-    .then(showAddressed);
-});
+followAddress();
 
 setInterval(function () {
   if (!document.hidden)
@@ -5156,92 +4837,6 @@ setInterval(function () {
     requestRender();
   readAddresses();
 }, 30000);
-
-/* Takes the board into the state; drawing it is up to the caller. */
-function applyBoard(board) {
-  BoardStore.itemsBy.value = {};
-  BoardStore.sessions.value = board.sessions
-    .map(function (session) {
-      put(BoardStore.itemsBy, session.id, session.items);
-      return session;
-    })
-    .sort(function (a, b) {
-      return str(b.updatedAt).localeCompare(str(a.updatedAt));
-    })
-    .concat((board.unreadable || []).map(unreadableSession));
-  BoardStore.starting.value = (board.starting || []).map(startingSession);
-  if (SelectionStore.startingShown.value)
-    changeStartingShown({ session: sessionOf(SelectionStore.startingShown.value.session.id) });
-  BoardStore.phase.value = "ready";
-  BoardStore.images.value = board.images || null;
-  BoardStore.command.value = str(board.command);
-  BoardStore.moved.value =
-    board.moved && typeof board.moved === "object" && !Array.isArray(board.moved)
-      ? board.moved
-      : {};
-  followSession(true);
-  forgetViewsOfOtherSessions();
-  forgetTerminalEnd();
-  forgetStartingEnds();
-  forgetStartsMade();
-  chooseSession();
-  SelectionStore.items.value = BoardStore.itemsBy.value[SelectionStore.sid.value] || [];
-  reviewDetails();
-}
-
-/* A board the server could not read stays in view as a session of its own, which says so. */
-function unreadableSession(broken) {
-  put(BoardStore.itemsBy, broken.id, []);
-  return {
-    id: broken.id,
-    displayedTitle: "Unreadable board",
-    live: broken.live,
-    unreadable: str(broken.error) || "The server could not read it.",
-    items: [],
-  };
-}
-
-/* Reads the board and draws it if it changed. `settle`, if given, is a change of the page's own
-   that waits for this board: it is made once the board is read and drawn together with it. */
-function refresh(settle) {
-  var startedAt = Date.now();
-  var read = ++BoardStore.reads.value;
-  var query = PushRules.boardQuery(
-    Remembered.storedValue(Remembered.PUSH_DEVICE_KEY),
-    document.visibilityState === "visible",
-  );
-  return request("api/board" + query)
-    .then(function (response) {
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      return response.text();
-    })
-    .then(function (text) {
-      /* An answer overtaken by that of a later read is out of date. */
-      if (read < BoardStore.shownRead.value) text = BoardStore.shownBoard.value;
-      else BoardStore.shownRead.value = read;
-      showBoard(text, settle);
-      followStarting(null);
-      showNeedsYouCount(needsYouCount());
-      notifyOfBoard(startedAt);
-    });
-}
-
-function showBoard(text, settle) {
-  var changed = text !== BoardStore.shownBoard.value || !!SelectionStore.held.value;
-  if (!changed && !settle && !BoardStore.offline.value) return;
-  keepPlace(function () {
-    if (BoardStore.offline.value) {
-      BoardStore.offline.value = false;
-      setNote("");
-    }
-    if (changed) {
-      BoardStore.shownBoard.value = text;
-      applyBoard(JSON.parse(text));
-    }
-    if (settle) settle();
-    if (changed || settle) requestRender();
-  });
-}
 
 /* ---------- a session just started ---------- */
 
@@ -5263,34 +4858,6 @@ function openStartingSession(started) {
       openSession(id);
       if (started.warning) setNote(started.warning);
       followStarting(null);
-    });
-}
-
-/* What the user should know about a started session once it has registered. */
-function noteStarted(name, asked, directory, warning) {
-  var notes = [];
-  if (warning) notes.push(warning);
-  if (directory && directory !== asked) notes.push(name + " runs in " + directory);
-  if (notes.length) setNote(notes.join("; "));
-}
-
-function poll() {
-  if (BoardStore.polling.value) return;
-  BoardStore.polling.value = true;
-  refresh()
-    .catch(function () {
-      showNeedsYouCount(0);
-      if (BoardStore.offline.value) return;
-      BoardStore.offline.value = true;
-      setNote(
-        "The board server is not running. Start it with: systemctl --user start agent-board.service",
-      );
-    })
-    .then(function () {
-      BoardStore.polling.value = false;
-      BoardStore.detailsFailed.value = Object.create(null);
-      if (!BoardStore.offline.value) askForDetail();
-      NotificationStore.readSwitchFacts();
     });
 }
 
@@ -5384,9 +4951,8 @@ render();
 updateLayout();
 NotificationStore.readSwitchFacts();
 openPush();
-poll();
+startPolling();
 readAddresses();
-setInterval(poll, POLL_MS);
 window.addEventListener("focus", function () {
   if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.focused(true);
 });

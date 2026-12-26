@@ -9,6 +9,7 @@ const PUBLIC = path.join(ROOT, "web", "public");
 
 export const PAGE = path.join(ROOT, "web", "index.html");
 export const PAGE_SCRIPT = path.join(SOURCES, "board.js");
+export const BOARD_READING = path.join(SOURCES, "board-reading.ts");
 export const MOUNT_SCRIPT = path.join(SOURCES, "page.tsx");
 export const COMPONENTS = path.join(SOURCES, "components");
 export const SERVER_SCRIPT = path.join(SOURCES, "server.ts");

@@ -1,4 +1,4 @@
-/* The one way from the components into `board.js`, which fills it in once at its start. */
+/* The one way from the other modules into `board.js`, which fills it in once at its start. */
 
 import type { View } from "./rules/page-layout.ts";
 
@@ -29,10 +29,9 @@ export type PageScript = {
   };
   /** Without a view the one remembered for the session applies. */
   openSession(sid: string, view?: View): void;
-  /** Reads the board from the server and draws it; rejects when that fails. */
-  readBoard(): Promise<void>;
-  /** Opens the session and view that a notification names, or says that the session is gone. */
-  openNotified(notice: { sid: string; view: unknown }): void;
+  /** Reads the board and opens the session and view that a tapped notification names, or says that
+      the session is gone. */
+  openTappedNotice(notice: { sid: string; view: unknown }): void;
   /** Gives the focus to the button that closes the terminal beside the Decisions view. */
   focusTerminalClose(): void;
   /** Shows or hides the ended sessions in the list. */
@@ -46,6 +45,24 @@ export type PageScript = {
     warning: string;
     generation: number;
   }): void;
+  /** How the terminal of the starting session `id` is connected; "lost" where there is none. */
+  terminalConnection(id: string): "open" | "connecting" | "lost";
+  /** Connects the terminal of the starting session `id` again, if it is on screen without a
+      connection and the board lists the session. */
+  resumeTerminal(id: string): void;
+  /** Says anew how the terminal of session `id` is doing, if it is the open one. */
+  showTerminalState(id: string): void;
+  /** Has what the page holds of the terminal of session `from` go on under the id `to`: its size
+      and focus, and the message that was not sent. */
+  handOverTerminal(from: string, to: string): void;
+  /** Asks for the detail that a view on screen lacks. */
+  askForDetails(): void;
+  /** Forgets the details that the board just taken in no longer speaks of. */
+  reviewDetails(): void;
+  /** Has the title and the icon of the page say how much waits for the user. */
+  showWaitingCount(count: number): void;
+  /** Raises the notifications due by the board just read, which was asked for at `startedAt`. */
+  notifyOfBoard(startedAt: number): void;
 };
 
 let registered: PageScript | null = null;

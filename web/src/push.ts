@@ -43,10 +43,7 @@ export function followNotifications(): void {
    session yet. */
 function followNotificationTap({ data: message }: MessageEvent): void {
   if (!message || message.type !== NOTIFICATION_TAPPED || !message.sid) return;
-  pageScript()
-    .readBoard()
-    .catch(() => {})
-    .then(() => pageScript().openNotified({ sid: message.sid, view: message.view }));
+  pageScript().openTappedNotice({ sid: message.sid, view: message.view });
 }
 
 /* ---------- a tap on a switch ---------- */

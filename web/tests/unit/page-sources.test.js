@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "vitest";
 
 import {
+  BOARD_READING,
   COMPONENTS,
   PAGE,
   PAGE_SCRIPT,
@@ -95,7 +96,7 @@ test("what scrolls a view is named in one function", () => {
 
 test("the command that marks an item done runs the program the board names", () => {
   assert.match(
-    functionText(PAGE_SCRIPT, "applyBoard"),
+    functionText(BOARD_READING, "applyBoard"),
     /BoardStore\.command\.value = str\(board\.command\);/,
   );
   assert.match(

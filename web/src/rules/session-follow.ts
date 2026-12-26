@@ -7,10 +7,10 @@ import type { Session } from "../payloads.ts";
 
 type Named = { id: string };
 
-export type FollowInput = {
+export type FollowInput<View extends string = string> = {
   sid: string;
-  view: string;
-  sessions: Pick<Session, "id" | "live" | "controllable">[];
+  view: View;
+  sessions: (Pick<Session, "id" | "live"> & Partial<Pick<Session, "controllable">>)[];
   moved: unknown;
   terminalShown: boolean;
   connectionOpen: boolean;
@@ -18,10 +18,10 @@ export type FollowInput = {
   heldPolls: number;
 };
 
-export type FollowDecision =
+export type FollowDecision<View extends string = string> =
   | { action: "stay" }
   | { action: "hold" }
-  | { action: "follow"; sid: string; view: string };
+  | { action: "follow"; sid: string; view: View };
 
 export type SwitchInput = {
   state: string | null;
@@ -117,7 +117,7 @@ function target(sid: string, sessions: Named[], moved: unknown): string | null {
    in the Control form. `connectionOpen`: the terminal connection for `sid` is open.
    `endedByConnection`: the server said over that connection that the session ended. `heldPolls`:
    how many polls in a row have already been held for `sid`. */
-function decide(input: FollowInput): FollowDecision {
+function decide<View extends string>(input: FollowInput<View>): FollowDecision<View> {
   var wanted = find(input.sessions, input.sid);
   var next = target(input.sid, input.sessions, input.moved);
   if (!wanted) {

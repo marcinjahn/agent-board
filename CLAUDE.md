@@ -344,6 +344,11 @@ keeps such a board running and needs no Playwright.
   - `web/src/start-form.ts` has the requests of the start form and the course of a start, and writes
     only `stores/start-form.ts`. An answer that comes late changes nothing in a form opened since.
   - The browser's storage is reached only through `stores/remembered.ts`.
+- `web/src/board-reading.ts` reads the board (`poll()`, `refresh()`) and takes it into the stores
+  (`applyBoard()`, whose order of steps matters). `web/src/selected-session.ts` chooses the session on
+  screen, follows it to another id and holds what becomes of a starting one; `web/src/address.ts`
+  reads and writes the page's hash. None of them touches the page's DOM: what `board.js` has to do
+  for them, they ask of it through `page-script.ts`.
 - `web/index.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
   you meant to change.
 - In `web/src/styles/`, `layout.css` holds the arrangement's rules (`page-layout.ts` the decisions

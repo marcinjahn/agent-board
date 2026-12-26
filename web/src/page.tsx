@@ -84,9 +84,13 @@ export function drawPage(chosen: { arrangement: Arrangement; shown: ShownViews }
   });
 }
 
-/* Has the note say what it now is to say; the caller keeps the place in the lists. */
-export function drawNote(): void {
-  draw({ note: BoardStore.note.value });
+/* What the page says above the lists; "" for nothing. */
+export function setNote(text: string): void {
+  if (BoardStore.note.value === text) return;
+  pageScript().keepPlace(() => {
+    BoardStore.note.value = text;
+    draw({ note: text });
+  });
 }
 
 /* Shows the bar where the parts around the terminal include it, and puts the Control bar into its
