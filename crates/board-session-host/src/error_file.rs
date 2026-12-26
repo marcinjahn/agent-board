@@ -166,13 +166,27 @@ pub fn read(directory: &SocketDirectory, name: &SessionName) -> io::Result<Optio
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// Reads the error file of `name` and deletes it, even when it cannot be understood.
+/// Reads the error file of `name` and deletes it, even when it cannot be understood. Where there is
+/// none to read, nothing is deleted: a report written since then stays for the next call.
 ///
 /// # Errors
 ///
 /// As [`read`], and when the file cannot be removed.
 pub fn take(directory: &SocketDirectory, name: &SessionName) -> io::Result<Option<ErrorReport>> {
+    take_with(directory, name, || {})
+}
+
+/// `after_read` runs between reading and deleting.
+fn take_with(
+    directory: &SocketDirectory,
+    name: &SessionName,
+    after_read: impl FnOnce(),
+) -> io::Result<Option<ErrorReport>> {
     let report = read(directory, name);
+    after_read();
+    if matches!(report, Ok(None)) {
+        return report;
+    }
     remove(directory, name)?;
     report
 }
@@ -396,6 +410,19 @@ mod tests {
 
         assert_eq!(taken.unwrap_err().kind(), io::ErrorKind::InvalidData);
         assert!(!directory.error_path(&name()).exists());
+    }
+
+    #[test]
+    fn a_report_written_after_nothing_was_read_is_left_for_the_next_take() {
+        let runtime = tempfile::tempdir().unwrap();
+        let directory = directory_in(runtime.path());
+        let report = ErrorReport::failed(&name(), "x");
+
+        let taken = take_with(&directory, &name(), || write(&directory, &report).unwrap());
+
+        assert_eq!(taken.unwrap(), None);
+        assert!(directory.error_path(&name()).exists());
+        assert_eq!(take(&directory, &name()).unwrap(), Some(report));
     }
 
     #[test]
