@@ -6,5 +6,4 @@ mod label;
 mod reading;
 mod run;
 
-pub use self::collector::UsageSnapshot;
-pub use self::run::{RunFailure, UsageRunSettings};
+pub use self::run::UsageRunSettings;

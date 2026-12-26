@@ -15,7 +15,7 @@ const STALE_AFTER_INTERVALS: u32 = 3;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Enabled {
+struct UsageAnswer {
     enabled: bool,
     #[serde(flatten)]
     state: State,
@@ -88,7 +88,7 @@ pub(crate) fn build(snapshot: &UsageSnapshot, settings: &UsageSettings, now: Tim
         Some((reading, _)) if reading.accounts.is_empty() => State::NoAccounts,
         Some(_) => State::Ok,
     };
-    let answer = Enabled {
+    let answer = UsageAnswer {
         enabled: true,
         state,
         interval_minutes: settings.refresh.as_secs() / 60,
@@ -129,9 +129,7 @@ fn account_answer(account: &Account, since_reading: Duration, now: Timestamp) ->
         AccountStatus::Unknown => ("unknown", None, None),
     };
     let window = |of: fn(&Usage) -> Option<&Window>| {
-        usage
-            .and_then(of)
-            .map(|window| window_answer(window, now))
+        usage.and_then(of).map(|window| window_answer(window, now))
     };
     AccountAnswer {
         label: account.label.to_string(),

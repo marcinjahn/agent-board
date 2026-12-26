@@ -407,7 +407,8 @@ Example:
 pub const USAGE_REPORT_ABOUT: &str =
     "The usage of your Claude subscriptions, as the board last read it.";
 
-pub const USAGE_REPORT_AFTER_HELP: &str = "Prints the last reading the board holds. It runs nothing, and it never starts
+pub const USAGE_REPORT_AFTER_HELP: &str =
+    "Prints the last reading the board holds. It runs nothing, and it never starts
 the board server.
 Reading the usage must be switched on: set AGENT_BOARD_USAGE=1 for the board
 server.";

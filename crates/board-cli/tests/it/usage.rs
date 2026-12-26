@@ -35,7 +35,11 @@ fn outputs_for(answers: &[Value]) -> Vec<Output> {
         .map(|_| board.sb_with(&["usage"], "", &UTC))
         .collect();
 
-    let asked: Vec<String> = server.requests().into_iter().map(|(path, _)| path).collect();
+    let asked: Vec<String> = server
+        .requests()
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
     assert_eq!(asked, vec!["/api/usage"; answers.len()]);
     outputs
 }
@@ -57,9 +61,7 @@ fn kept(state: &str, reason: Option<&str>, accounts: &Value) -> Value {
 
 #[test]
 fn each_form_of_an_account_has_its_line() {
-    let without_reading = |label: &str, status: &str, reason: &str| {
-        json!({"label": label, "status": status, "reason": reason})
-    };
+    let without_reading = |label: &str, status: &str, reason: &str| json!({"label": label, "status": status, "reason": reason});
     let answer = json!({
         "enabled": true,
         "state": "ok",

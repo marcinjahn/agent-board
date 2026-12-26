@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use crate::push::engine::PushParts;
 use crate::push::message::PushRequest;
 use crate::push::sender::{Failure, Outcome, PushSender};
-pub use crate::usage::{RunFailure, UsageSnapshot};
+pub use crate::usage::collector::UsageSnapshot;
 use crate::{App, Options};
 
 /// What the server knows of the usage of the Claude subscriptions.

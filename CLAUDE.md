@@ -644,7 +644,7 @@ keeps such a board running and needs no Playwright.
 - Tests never reach the real `gh`: a board server reads the pull requests on its boards with it,
   and test boards hold pull request addresses. `Harness` gives the server a `gh` that does not exist
   (`Harness::with_pull_request_refresh` takes a stand-in), and every process of a test that is or
-  may start a server has a stand-in first on its `PATH` (`write_failing_gh` of
+  may start a server has a stand-in first on its `PATH` (`write_failing_programs` of
   `crates/board-cli/tests/it/common/`) or a `PATH` without any `gh`.
 - A public address a test listens on comes from a documentation range (`203.0.113.x`,
   `2001:db8::`).

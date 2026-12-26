@@ -43,7 +43,9 @@ impl KeptUsage {
 
     /// The time by the clock of the readings, so that their ages are told by one clock.
     pub(crate) fn now(&self) -> Timestamp {
-        self.clock.get().map_or_else(Timestamp::now, |clock| clock())
+        self.clock
+            .get()
+            .map_or_else(Timestamp::now, |clock| clock())
     }
 
     fn begin(&self, now: Timestamp) {

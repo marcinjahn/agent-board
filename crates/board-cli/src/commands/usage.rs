@@ -77,7 +77,12 @@ fn report(answer: &Answer, zone: &TimeZone) -> Option<Vec<String>> {
     match answer.state.as_deref()? {
         "no_reading_yet" => Some(vec![NO_READING_YET.to_owned()]),
         "not_available" => Some(vec![format!("the usage is not available: {}", reason?)]),
-        "no_accounts" => Some([NO_ACCOUNTS.to_owned()].into_iter().chain(left_out).collect()),
+        "no_accounts" => Some(
+            [NO_ACCOUNTS.to_owned()]
+                .into_iter()
+                .chain(left_out)
+                .collect(),
+        ),
         state => {
             let note = match state {
                 "ok" => None,
@@ -127,8 +132,14 @@ fn account_line(account: &Account, zone: &TimeZone) -> String {
     };
     [
         Some(label),
-        Some(format!("5 hours: {}", window(account.five_hour.as_ref(), zone))),
-        Some(format!("week: {}", window(account.seven_day.as_ref(), zone))),
+        Some(format!(
+            "5 hours: {}",
+            window(account.five_hour.as_ref(), zone)
+        )),
+        Some(format!(
+            "week: {}",
+            window(account.seven_day.as_ref(), zone)
+        )),
         account.age_seconds.map(|age| format!("{} old", span(age))),
         status,
     ]
