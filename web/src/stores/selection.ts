@@ -1,0 +1,48 @@
+/* The selected session and what of it is shown. */
+
+import { signal } from "@preact/signals";
+
+import type { Item } from "../payloads.ts";
+import type { View } from "../rules/page-layout.ts";
+import type { ShownStartingSession } from "./board.ts";
+
+/* What the page keeps of a starting session from when it is selected until it is left. */
+export type StartingShown = {
+  session: ShownStartingSession;
+  /** Set once it ended. */
+  ended: { exitCode: number | null } | null;
+  /** Null while its terminal may be connected again, else the terminal state that says why not,
+      see terminalState(). */
+  over: { line: string; brief: string } | null;
+  /** The lookup of its name that is on its way, an empty object known by its identity. */
+  asking: object | null;
+};
+
+export const sid = signal<string | null>(null);
+
+export const view = signal<View>("decisions");
+
+export const items = signal<Item[]>([]);
+
+/* What is known of the starting session on screen, see shownStarting(). */
+export const startingShown = signal<StartingShown | null>(null);
+
+/* The terminal held while its session changes sid, and for how many polls. */
+export const held = signal<{ sid: string; polls: number } | null>(null);
+
+/* The earlier sid whose terminal closes without giving the session size up. */
+export const handOver = signal<string | null>(null);
+
+export const query = signal("");
+
+/* The row the keyboard cursor is on, by rowKey(). */
+export const cursor = signal<string | null>(null);
+
+export const doneOpen = signal(false);
+
+export const finishedPrsOpen = signal(false);
+
+export const showEnded = signal(false);
+
+/* The sid whose archiving asks to be confirmed. */
+export const confirmArchive = signal<string | null>(null);

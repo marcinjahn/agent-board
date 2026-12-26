@@ -19,13 +19,13 @@ function read(file) {
   return fs.readFileSync(file, "utf8");
 }
 
-/* Both readers call a view module `view`; the members that views.js requires are read by a
-   computed name, and every shipped module has them. */
+/* Both readers call a view module `view`, unlike the store's signal of that name; the members that
+   views.js requires are read by a computed name, and every shipped module has them. */
 async function members() {
   const found = new Set();
   for (const file of READERS) {
     for (const [, member] of read(file).matchAll(
-      /\bview\.((?:detail\.)?\w+)/g,
+      /(?<!\bSelectionStore\.)\bview\.((?:detail\.)?\w+)/g,
     )) {
       found.add(member);
     }

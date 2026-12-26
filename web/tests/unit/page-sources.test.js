@@ -93,10 +93,13 @@ test("what scrolls a view is named in one function", () => {
 });
 
 test("the command that marks an item done runs the program the board names", () => {
-  assert.match(functionText(PAGE_SCRIPT, "applyBoard"), /S\.command = str\(board\.command\);/);
+  assert.match(
+    functionText(PAGE_SCRIPT, "applyBoard"),
+    /BoardStore\.command\.value = str\(board\.command\);/,
+  );
   assert.match(
     functionText(PAGE_SCRIPT, "agentControlOf"),
-    /ItemRules\.doneCommand\(S\.command, sid, item\.id\)/,
+    /ItemRules\.doneCommand\(BoardStore\.command\.value, sid, item\.id\)/,
   );
 });
 
