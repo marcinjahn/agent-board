@@ -1,8 +1,14 @@
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
-import { openControl, runUntil, terminalShows } from "./control-view";
+import {
+  openControl,
+  resizeWindow,
+  runUntil,
+  terminalRows,
+  terminalShows,
+} from "./control-view";
 import type { Frame, ScriptedTerminal } from "./support/scripted-terminal";
-import { expect, test } from "./support/test";
+import { expect, test, type TestSessions } from "./support/test";
 
 const PROMPT = "\x1b[?2004hReady\r\n❯ ";
 
@@ -16,6 +22,11 @@ const picture = (name: string) => ({
 });
 
 const pasted = (path: string) => `\x1b[200~${path}\x1b[201~`;
+
+const TEXT = "Which cover is better?";
+
+/* Past every settle time of the page. */
+const SETTLED_MS = 1500;
 
 type Answer = { status?: number; json: object };
 
@@ -46,7 +57,7 @@ function sent(terminal: ScriptedTerminal): (Frame | string)[] {
 
 async function addPending(page: Page, names: string[]) {
   /* With text in the box a chosen image waits for Send. */
-  await page.locator("#message-text").fill("Which cover is better?");
+  await page.locator("#message-text").fill(TEXT);
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Add images" }).click();
   await (await chooser).setFiles(names.map(picture));
@@ -178,3 +189,241 @@ test("an image dropped on the terminal goes into the prompt at once, one dropped
   await expect(page.locator(".pending-name")).toHaveText(["waits.png"]);
   expect(terminal.frames("message")).toEqual([]);
 });
+
+/** Lets a long time pass on the page's clock, with the terminal showing that it is still there. */
+async function passTime(page: Page, terminal: ScriptedTerminal, ms: number) {
+  /* Two steps without a sign of life stay under the ten seconds after which the page gives up. */
+  const step = 4000;
+  for (let left = ms; left > 0; left -= step) {
+    await page.clock.runFor(Math.min(left, step));
+    terminal.tell({ type: "alive" });
+  }
+}
+
+/** The status line says `sentence`, and all of it can be read, at once or by scrolling. */
+async function expectStatus(page: Page, sentence: string) {
+  const text = page.locator(".image-status-text");
+  await expect(text).toHaveText(sentence);
+  await expect(text).toBeInViewport({ ratio: 1 });
+  const whole = await text.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+    const scrolls = ["auto", "scroll"].includes(
+      getComputedStyle(element).overflowY,
+    );
+    const hidden =
+      element.scrollHeight - element.clientHeight - element.scrollTop;
+    return (
+      element.scrollHeight <= element.clientHeight || (scrolls && hidden < 1)
+    );
+  });
+  expect(whole, `"${sentence}" can be read to its end`).toBe(true);
+}
+
+/** Sends a message with one image and waits until the image's path is pasted. */
+async function sendOneImage(
+  page: Page,
+  sessions: TestSessions,
+  terminal: ScriptedTerminal,
+) {
+  const given = await takeImages(page, (count) => ({
+    json: { path: `/images/cover-${count}.png` },
+  }));
+  const { sid } = await sessions.add();
+  terminal.screen = PROMPT;
+  await openControl(page, terminal, sid);
+  await addPending(page, ["red.png"]);
+  await page.locator("#message-send").click();
+  await runUntil(page, "the image is put into the prompt", () =>
+    terminal.typed().includes(pasted("/images/cover-1.png")),
+  );
+  return given;
+}
+
+/** Ends the wait for the image's label without the board knowing whether the session took it. */
+async function sendWithoutAnAnswer(
+  page: Page,
+  sessions: TestSessions,
+  terminal: ScriptedTerminal,
+) {
+  const given = await sendOneImage(page, sessions, terminal);
+  await page.locator("#terminal-frame textarea").focus();
+  await page.keyboard.press("x");
+  await expect
+    .poll(() => terminal.typed())
+    .toBe(pasted("/images/cover-1.png") + "x");
+  await passTime(page, terminal, 11_000);
+  await expectStatus(
+    page,
+    "The board could not check whether the session took the image. Your message was not sent; " +
+      "it and your images are kept. Look at the terminal: if it shows [Image #N] for it, " +
+      "remove the image here before you send again.",
+  );
+  return given;
+}
+
+const WARNING =
+  "This image may already be in the session's prompt: look at the terminal for [Image #N]. " +
+  "Nothing was sent. Send again to attach it once more, or send the text alone.";
+
+const TOUCH_SCREENS = [
+  { device: "a phone", viewport: { width: 390, height: 844 } },
+  { device: "a tablet", viewport: { width: 820, height: 1180 } },
+];
+
+for (const { device, viewport } of TOUCH_SCREENS) {
+  test.describe(`on the touch screen of ${device}`, () => {
+    test.use({ viewport, hasTouch: true });
+    /* The sizes are set here, so one project is enough. */
+    test.skip(({ isMobile }) => !isMobile, "runs in the phone project only");
+
+    test("an image and its message are sent through a window that shrinks and grows again", async ({
+      page,
+      sessions,
+      terminal,
+    }) => {
+      await sendOneImage(page, sessions, terminal);
+      await expectStatus(page, "Waiting for the session\u2026");
+
+      terminal.takesSize = false;
+      const asked = terminal.frames("fit").length;
+      await resizeWindow(page, -300);
+      await runUntil(
+        page,
+        "the page asks for the lower window's size",
+        () => terminal.frames("fit").length > asked,
+      );
+      const lower = terminal.frames("fit").at(-1)!;
+      await resizeWindow(page, 300);
+      await page.clock.runFor(SETTLED_MS);
+
+      terminal.takesSize = true;
+      terminal.tell({ type: "size", cols: lower.cols, rows: lower.rows });
+      await runUntil(page, "the terminal has the window's size again", async () => {
+        const { rows } = terminal.frames("fit").at(-1)!;
+        return (
+          (rows as number) > (lower.rows as number) &&
+          (await terminalRows(page)).length === rows
+        );
+      });
+      await page.clock.runFor(SETTLED_MS);
+      await expectStatus(page, "Waiting for the session\u2026");
+      await expect(page.locator("#message-send")).toBeDisabled();
+
+      terminal.send("[Image #1] ");
+      await runUntil(
+        page,
+        "the message is sent",
+        () => terminal.frames("message").length > 0,
+      );
+      await expect
+        .poll(() => sent(terminal))
+        .toEqual([
+          { type: "holdPrompt" },
+          pasted("/images/cover-1.png"),
+          { type: "message", text: TEXT },
+          { type: "releasePrompt" },
+        ]);
+      await expect(page.locator(".pending-image")).toHaveCount(0);
+      await expect(page.locator("#message-text")).toHaveValue("");
+      await expect(page.locator(".image-status-text")).toHaveText("");
+    });
+
+    test("an upload that is not answered is cancelled at its limit, and nothing is lost", async ({
+      page,
+      sessions,
+      terminal,
+    }) => {
+      const held: Route[] = [];
+      await page.route("**/api/sessions/*/images", (route) => {
+        held.push(route);
+      });
+      const cancelled: string[] = [];
+      page.on("requestfailed", (request) => cancelled.push(request.url()));
+      const { sid } = await sessions.add();
+      terminal.screen = PROMPT;
+      await openControl(page, terminal, sid);
+      await addPending(page, ["red.png"]);
+
+      await page.locator("#message-send").click();
+      await runUntil(page, "the image is uploaded", () => held.length === 1);
+      await expectStatus(page, "Uploading image 1 of 1\u2026");
+
+      await passTime(page, terminal, 85_000);
+      await expectStatus(page, "Uploading image 1 of 1\u2026");
+      expect(cancelled).toEqual([]);
+
+      await passTime(page, terminal, 8000);
+      await expectStatus(
+        page,
+        "The image could not be uploaded within 90 seconds. The connection may be too slow. " +
+          "Nothing was sent; your message and images are kept.",
+      );
+      await expect.poll(() => cancelled).toHaveLength(1);
+      expect(cancelled[0]).toContain("/images");
+      await expect(page.locator(".pending-image")).toHaveAttribute(
+        "data-state",
+        "failed",
+      );
+      await expect(page.locator("#message-text")).toHaveValue(TEXT);
+      await expect(page.locator("#message-send")).toBeEnabled();
+
+      await held[0].fulfill({ json: { path: "/images/late.png" } });
+      await page.clock.runFor(SETTLED_MS);
+      expect(terminal.typed()).toBe("");
+      expect(terminal.frames("message")).toEqual([]);
+    });
+
+    test("after an image that could not be checked, Send warns and the text can go alone", async ({
+      page,
+      sessions,
+      terminal,
+    }) => {
+      const given = await sendWithoutAnAnswer(page, sessions, terminal);
+
+      await page.locator("#message-send").click();
+      await expectStatus(page, WARNING);
+      await page.clock.runFor(SETTLED_MS);
+      expect(terminal.frames("message")).toEqual([]);
+      expect(given).toHaveLength(1);
+
+      await page.getByRole("button", { name: "Send the text alone" }).click();
+      await expect
+        .poll(() => terminal.frames("message"))
+        .toEqual([{ type: "message", text: TEXT }]);
+      await expect(page.locator("#message-text")).toHaveValue("");
+      await expect(page.locator(".pending-image .pending-name")).toHaveText([
+        "red.png",
+      ]);
+      await page.clock.runFor(SETTLED_MS);
+      expect(terminal.typed()).toBe(pasted("/images/cover-1.png") + "x");
+      expect(given).toHaveLength(1);
+    });
+
+    test("after an image that could not be checked, a second Send attaches it once more", async ({
+      page,
+      sessions,
+      terminal,
+    }) => {
+      const given = await sendWithoutAnAnswer(page, sessions, terminal);
+
+      await page.locator("#message-send").click();
+      await expectStatus(page, WARNING);
+      await page.locator("#message-send").click();
+      await runUntil(page, "the image is put into the prompt again", () =>
+        terminal.typed().includes(pasted("/images/cover-2.png")),
+      );
+      expect(given).toHaveLength(2);
+
+      terminal.send("[Image #2] ");
+      await runUntil(
+        page,
+        "the message is sent",
+        () => terminal.frames("message").length > 0,
+      );
+      expect(terminal.frames("message")).toEqual([
+        { type: "message", text: TEXT },
+      ]);
+      await expect(page.locator(".pending-image")).toHaveCount(0);
+    });
+  });
+}

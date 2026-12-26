@@ -23,6 +23,19 @@ export async function runUntil(
     .toBe(true);
 }
 
+/** Resizes the window and waits until the page, whose clock stands still, has heard of it. */
+export async function resizeWindow(page: Page, by: number) {
+  const { width, height } = page.viewportSize()!;
+  const heard = page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        window.addEventListener("resize", () => resolve(), { once: true });
+      }),
+  );
+  await page.setViewportSize({ width, height: height + by });
+  await heard;
+}
+
 /**
  * Opens a session's Control view with the page's clock standing still, and moves the clock until
  * the terminal is on screen and has asked for its size. From then on time passes only by

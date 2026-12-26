@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { openControl, runUntil } from "./control-view";
+import { openControl, resizeWindow, runUntil } from "./control-view";
 import { rectangleOf } from "./support/geometry";
 import type { ScriptedTerminal } from "./support/scripted-terminal";
 import { expect, test } from "./support/test";
@@ -14,19 +14,6 @@ function fitsReach(page: Page, terminal: ScriptedTerminal, count: number) {
     `the page asks for a size, ${count} times in all`,
     () => terminal.frames("fit").length >= count,
   );
-}
-
-/** Resizes the window and waits until the page, whose clock stands still, has heard of it. */
-async function resizeWindow(page: Page, by: number) {
-  const { width, height } = page.viewportSize()!;
-  const heard = page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        window.addEventListener("resize", () => resolve(), { once: true });
-      }),
-  );
-  await page.setViewportSize({ width, height: height + by });
-  await heard;
 }
 
 test("the page takes the terminal's size, leaves it to another viewer, and takes it back on use", async ({

@@ -158,8 +158,8 @@ var V_KEY = 86;
 /* For how long the screen can be read without a pasted path's label before the session counts as
    not having taken the image. */
 var LABEL_WAIT_MS = 10000;
-/* The whole wait for a label from the paste, readable or not. With UPLOAD_LIMIT_MS it stays under
-   the 120 seconds for which the server keeps a hold on the prompt that is not renewed. */
+/* The whole wait for a label from the paste, readable or not. This and UPLOAD_LIMIT_MS each stay
+   under the 120 seconds for which the server keeps a hold on the prompt that is not renewed. */
 var LABEL_LIMIT_MS = 60000;
 /* Between two looks for a label while nothing else makes the line look. */
 var LABEL_LOOK_MS = 250;

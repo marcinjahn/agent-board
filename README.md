@@ -787,7 +787,8 @@ Claude Code:
 | An empty `/resume` picker                | Nothing happens.                                                                         |
 
 The board's own writes do not cross: an answer given while the page is putting an image into the
-prompt waits and is typed after that image's message. That wait ends after 120 seconds at the latest.
+prompt waits and is typed after that image's message. The page renews that wait at each step, and it
+ends at the latest 120 seconds after the last one, so a page that went to sleep does not keep it back.
 An image you pasted without sending it stays a draft, and a later answer goes out joined to it.
 Input from a page that fell far behind and connected again, or that was closed, may still be
 overtaken by an answer.
