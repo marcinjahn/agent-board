@@ -121,10 +121,13 @@ fi
 
     /// As [`UserManager::answers`], but only once [`UserManager::release`] was called.
     fn holds(&self, answer: &Value) {
+        self.holds_script(&format!("printf '%s' '{answer}'"));
+    }
+
+    /// As [`UserManager::runs_script`], but `script` waits for [`UserManager::release`].
+    fn holds_script(&self, script: &str) {
         fs::write(self.path("held"), "").expect("the hold");
-        self.runs_script(&format!(
-            "while [ -e held ]; do sleep 0.01; done\nprintf '%s' '{answer}'"
-        ));
+        self.runs_script(&format!("while [ -e held ]; do sleep 0.01; done\n{script}"));
     }
 
     fn release(&self) {
@@ -147,11 +150,9 @@ fi
     fn runs(&self) -> Vec<i32> {
         self.processes("runs")
     }
-}
 
-impl Drop for UserManager {
-    fn drop(&mut self) {
-        self.release();
+    /// Waits, with no need of a runtime, for every stand-in to end, and tells whether all did.
+    fn wait_for_stand_ins(&self) -> bool {
         let is_left = || {
             let processes = [self.clients(), self.runs()].concat();
             processes.into_iter().any(is_running)
@@ -160,8 +161,16 @@ impl Drop for UserManager {
         while is_left() && std::time::Instant::now() < deadline {
             std::thread::sleep(POLL);
         }
+        !is_left()
+    }
+}
+
+impl Drop for UserManager {
+    fn drop(&mut self) {
+        self.release();
+        let have_ended = self.wait_for_stand_ins();
         if !std::thread::panicking() {
-            assert!(!is_left(), "a stand-in is still running");
+            assert!(have_ended, "a stand-in is still running");
         }
     }
 }
@@ -516,6 +525,32 @@ async fn a_stopping_server_leaves_the_run_and_its_client_alone() {
     kill_process(client_id, Signal::TERM).expect("the client ends");
     until(|| !is_running(client), "the client to end").await;
     assert!(is_running(run));
+}
+
+#[test]
+fn a_run_can_write_to_standard_error_once_its_server_is_gone() {
+    let manager = UserManager::new();
+    manager.holds_script("echo late >&2 && : >wrote");
+    // Only the end of its runtime closes what a server holds of a run.
+    let server = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    server.block_on(async {
+        let reader = Reader::start(&manager, ENDLESS);
+        until(|| !manager.runs().is_empty(), "the run").await;
+        reader.stop().await;
+    });
+    drop(server);
+    assert!(is_running(manager.runs()[0]));
+
+    manager.release();
+
+    assert!(manager.wait_for_stand_ins(), "the run did not end");
+    assert!(
+        manager.path("wrote").exists(),
+        "the run did not get past its write to standard error"
+    );
 }
 
 #[tokio::test]

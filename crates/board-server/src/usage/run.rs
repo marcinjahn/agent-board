@@ -117,8 +117,8 @@ pub(super) async fn run(
     else {
         return Outcome::Failed(RunFailure::RunNotStarted);
     };
-    // The run writes to the client's pipes. A task of its own keeps reading them when the wait
-    // below is over, so that the run does not fail at its next write.
+    // The run writes its answer to a pipe of the client's. A task of its own keeps reading it when
+    // the wait below is over, so that the run does not fail at its next write.
     let ended = tokio::spawn(wait_for(client));
     let Ok(ended) = tokio::time::timeout(settings.patience, ended).await else {
         return Outcome::Failed(RunFailure::TookTooLong);
@@ -162,7 +162,9 @@ fn start(settings: &UsageRunSettings, systemd_run: &Path, tool: &Path) -> io::Re
         .args(["list", "--json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        // The run is given this very file and may outlive the server, when a write to a pipe would
+        // fail and could end it in the middle of renewing a login.
+        .stderr(Stdio::null())
         // Ctrl+C in the terminal of a board is not meant for the run.
         .process_group(0)
         .spawn()
@@ -179,15 +181,11 @@ enum Output {
     TooMuch,
 }
 
-/// Waits for the client to end, reading both its outputs to their ends, as a full pipe would hold
+/// Waits for the client to end, reading its standard output to the end, as a full pipe would hold
 /// up the run.
 async fn wait_for(mut client: Child) -> Ended {
-    let (stdout, stderr) = (client.stdout.take(), client.stderr.take());
-    let (output, _, status) = tokio::join!(
-        keep_up_to(MAX_OUTPUT_BYTES, stdout),
-        keep_up_to(0, stderr),
-        client.wait()
-    );
+    let stdout = client.stdout.take();
+    let (output, status) = tokio::join!(keep_up_to(MAX_OUTPUT_BYTES, stdout), client.wait());
     Ended {
         status: status.ok(),
         output,
