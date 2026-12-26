@@ -80,6 +80,28 @@ class FixtureTest(board_support.BoardTestCase):
                 ("deploy", url, state, note),
             )
 
+    def test_each_kind_of_caller_is_shown_by_its_credential(self):
+        self.session("s1")
+        self.item("s1", "merge-pr-1", kind="action", title="Merge #1")
+        self.assertEqual(self.request_deploy(board_support.pull_url())[0], 503)
+
+        self.assertIn(board_support.FIXTURE_DEVICE, self.sb_ok("devices"))
+        record = self.sb_ok("callers").splitlines()
+        [deploy] = [line for line in record if "POST /api/deploy-requests" in line]
+        self.assertIn("device token", deploy)
+        self.assertTrue(any("  session key  " in line for line in record), record)
+        self.assertFalse(any("dead session key" in line for line in record), record)
+        self.assertEqual(self.events("device_paired")[0]["device"], board_support.FIXTURE_DEVICE)
+        self.assertNotIn("device_paired", [event["event"] for event in self.events()])
+        # No assertion here may print the key.
+        self.assertTrue(self.session_key().startswith("abs_"))
+        self.assertFalse(self.session_key() in self.env.values())
+
+    def test_the_stand_in_session_ends_with_the_test(self):
+        # Cleanups run last in, first out, so this one runs after the session's.
+        self.addCleanup(lambda: self.assertIsNotNone(self._session_launcher.poll()))
+        self.session_key()
+
     def test_a_free_port_can_be_bound(self):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", board_support.free_port()))
@@ -167,7 +189,7 @@ fn the_fixture_runs_a_real_board_for_the_tests_that_load_it() {
     );
     assert_eq!(
         run.ports.len(),
-        7,
+        9,
         "every test printed its port: {:?}",
         run.output
     );

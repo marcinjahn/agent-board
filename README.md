@@ -227,9 +227,11 @@ the old state path go on working for now. As before every `install`, end the run
   value stops the server with a configuration error.
 - `AGENT_BOARD_AWAY_AFTER_SECONDS`: after how many seconds without input you count as away, for push
   notifications: a whole number from 1 to 86400, 120 by default.
-- `AGENT_BOARD_PRIVATE_DIR`: the absolute path of the directory with the push key and the
-  subscriptions, `~/.local/state/agent-board` by default. A server with its own `AGENT_BOARD_STATE`
-  needs its own `AGENT_BOARD_PRIVATE_DIR` for push notifications; without it they stay off.
+- `AGENT_BOARD_PRIVATE_DIR`: the absolute path of the private directory, with the push key, the
+  subscriptions and the list of paired devices, `~/.local/state/agent-board` by default. A server
+  with its own `AGENT_BOARD_STATE` needs its own `AGENT_BOARD_PRIVATE_DIR` for push notifications
+  and pairing; without it push notifications stay off, and the routes of paired devices answer 409
+  naming the variable.
 - `AGENT_BOARD_USAGE`: `1`, `true` or `yes` turns reading the [usage of your Claude
   subscriptions](#usage-of-claude-subscriptions) on; `0`, `false`, `no` or no value leaves it off;
   any other value stops the server with a configuration error.
@@ -241,6 +243,29 @@ the old state path go on working for now. As before every `install`, end the run
 
 The server reads its settings when it starts. A new environment file from `install` lists, commented
 out, the three settings of usage and the first two of the three of push notifications.
+
+#### Pairing and callers
+
+A caller of the board can show which kind of caller it is: a session by its session key, which
+`agent-board launch` gives to the session it starts (`CLAUDE_AGENT_BOARD_SESSION_KEY`), a paired
+device by its device token, and you by the owner's channel. That channel is a Unix socket which the
+server opens in the runtime directory, `$XDG_RUNTIME_DIR/agent-board/owner-<port>.channel`. A server
+that finds no runtime directory warns once and runs without it. `cleanup`, the `push` commands and
+the commands below use it; the ones below never start the server:
+
+```sh
+agent-board pair [--name <name>]     # a pairing code for a new device
+agent-board devices                  # the paired devices, and when each was last used
+agent-board devices revoke <name>    # end a device's pairing
+agent-board callers                  # who has called the board, and what would be refused
+```
+
+A pairing code pairs one device, within 10 minutes, and at most 5 can wait at once. The device
+trades it for its device token at `POST /api/pairing-codes/redeem`; the board's page does not do
+this yet. A paired device can also make pairing codes, list the devices and revoke them, over the
+port. `callers` shows what the server has counted since it started, which it keeps in memory only.
+When the server does not take one of these commands over the owner's channel, the command says to
+update the board server or restart it.
 
 ### Opening the board on a phone
 
@@ -1035,9 +1060,9 @@ A session started with `agent-board launch` is linked to its board session, so i
 board while it runs, and the board's session carries `controllable`, `location` and `cwd`. At every
 session start it reports its id, directory and the process id of the nearest `claude` above it to
 the board server, which looks for the session host in the control-socket directory and links the
-session only when that process is the host's program. The report prints nothing, never starts the
-board server and never fails the session, so it does nothing while the server is not running. A
-session event of a launched session that has no link yet (see
+session only when that process is the host's program. The report prints nothing unless the server
+refuses it at the session's start, never starts the board server and never fails the session, so it
+does nothing while the server is not running. A session event of a launched session that has no link yet (see
 [What a launched session reports](#what-a-launched-session-reports)) sends the same report, unless
 it is the session's end or comes from a subagent, and the session's start sends it whatever link the
 session has. `/clear` and resuming give the session a new id in the same session host, and the
@@ -1092,6 +1117,12 @@ once when its session host says so, otherwise after those two polls at the lates
 A follow closes the old terminal connection without `release` and opens the new one, which takes the
 size within the session host's wait, so the program and the terminal at the desk see no change of the
 session size. Every other way of closing a terminal still sends `release`.
+
+The report of a launched session carries its session key, and the server checks the link against it.
+A session resumed in a second terminal while the first still runs keeps its tab with the first, and
+the second says so when it starts. A Claude started outside its terminal's process tree with an
+inherited session key gets no tab link and says so. When the server cannot check a key just then, it
+leaves the tab as it is, and the session says that as well.
 
 A nested run is a `claude` started by a process of a running session, such as a `claude -p` run from
 the session's Bash tool. It never takes the link. On the host the server decides: a report whose
@@ -1222,10 +1253,11 @@ holds) and posts it to the board server. For each command of
 [`AGENT_BOARD_PR_COMMANDS`](#pull-requests-opened-by-another-command) the hook set has two further
 entries. One entry, `PostToolBatch`, runs after every batch of tool calls: no other hook tells that
 you refused a plan or a permission prompt with typed feedback, or a subagent's prompt in any way.
-These hooks print nothing and run in the background but for three that Claude Code waits for: at an
-interrupt, which gives up within a second, and at the session's start and end, for at most 10 seconds
-each. The one at the start sends the registration report before the event, so a session that is
-started again is live and controllable at once; the one at the end ends the session's lifeline, also
+These hooks print nothing, but for the one at the session's start when the server refuses its
+registration (see [Linking to the board](#linking-to-the-board)). They run in the background but for
+three that Claude Code waits for: at an interrupt, which gives up within a second, and at the
+session's start and end, for at most 10 seconds each. The one at the start sends the registration
+report before the event, so a session that is started again is live and controllable at once; the one at the end ends the session's lifeline, also
 while the server is not running. Like the registration report, they never start the board server and
 never fail the session, so what happens while the server is not running is not reported later.
 
@@ -2264,8 +2296,10 @@ disappears from the board. Leftovers of the same age go too: files and directori
 belong to nothing any more (the table below).
 
 **With and without the board server.** When the server is running, the command asks it to list and to
-remove (`POST /api/cleanup`). A server older than the command does not know that request: nothing is
-removed, and the command says to restart the service. When the server is not running, the command
+remove over the owner's channel only (`POST /api/cleanup`, see [Pairing and
+callers](#pairing-and-callers)). A server older than the command does not know that request: nothing
+is removed, and the command says to restart the service. A server that runs without the owner's
+channel refuses it, and nothing is removed either. When the server is not running, the command
 works on the state directory itself and never starts it; while the question is open it holds the state
 directory's lock, so the server cannot start before you answer. Either way it looks at every entry
 again right before removing it. One that came into use since it was listed is kept and reported.
@@ -2297,7 +2331,12 @@ something is written there.
 | Settings and the unit | `~/.config/agent-board/`, `~/.config/systemd/user/`                                 | One file each.                                                                           | No.                                                  |
 | Push key              | `<private>/push-key.json`                                                           | One file, made on first use and never replaced.                                          | No.                                                  |
 | Push subscriptions    | `<private>/push-subscriptions.json`                                                 | At most 8; see [Push notifications](#push-notifications).                                | No.                                                  |
+| Paired devices        | `<private>/paired-devices.json`                                                     | One entry a device, until `devices revoke`.                                              | No.                                                  |
+| Owner's channel       | `<runtime>/owner-<port>.channel`                                                    | One a port; the next start replaces a left one.                                          | No.                                                  |
 | Recordings            | the directory given to `launch --record`                                            | Nothing.                                                                                 | No.                                                  |
+
+The list of paired devices holds a digest of each device token, not the token. Pairing codes and
+terminal tickets are kept in memory only.
 
 `cleanup` also never removes what is not the board's own: Claude Code's files (its settings and
 transcripts, for example) and the files of other tools.
@@ -2452,10 +2491,10 @@ Playwright.
 
 ## Security
 
-The board has no authentication and speaks plain HTTP, with no TLS, pairing or token, though
-[`tailscale serve`](#over-tailscale-serve) can put https in front of it. That is a
-decision, not an omission. Whoever can reach the board can read every session's board (titles, items
-and answers), answer decisions, tick actions as done, archive sessions, and request deployments
+The board has no authentication yet: [pairing a device](#pairing-and-callers) is built, and optional
+until the board requires a credential. It speaks plain HTTP with no TLS, though [`tailscale
+serve`](#over-tailscale-serve) can put https in front of it. Whoever can reach the board can read
+every session's board (titles, items and answers), answer decisions, tick actions as done, archive sessions, and request deployments
 through the deploy hub. An answer or a tick is also typed into a session with the hook set as a
 message (see [Answers from the page](#answers-from-the-page)), which allows no more than the Control
 view already does; they can also close an open decision. Titles from Claude Code (the names you give
@@ -2471,12 +2510,8 @@ asked anything and without any unsaved work being saved. Like every endpoint tha
 only JSON and goes through the `Host` header check, which keep web pages out and nothing else.
 
 `POST /api/cleanup` (see [Cleaning up](#cleaning-up)) lists and removes what the board keeps for dead
-sessions and its leftovers, and nothing else. It answers only a request from this machine itself:
-the caller's address is loopback, the `Host` is `127.0.0.1`, `[::1]` or `localhost` with the port,
-and there is no `Forwarded`, `X-Real-IP`, `X-Forwarded-*` or `Tailscale-*` header. Any other request
-gets 403, so one that a proxy on the machine marks with such a header, as `tailscale serve` does,
-or passes on with a `Host` other than those is refused. This does not keep out a process in a cage,
-which reaches the board on loopback too, nor a proxy that passes raw bytes on.
+sessions and its leftovers, and nothing else. It is answered over the owner's channel only; on the
+port it gets 403.
 
 They can also start sessions: `POST /api/start` opens a terminal window on the desktop of the machine
 the board runs on (see [Starting a session from the page](#starting-a-session-from-the-page)) and
@@ -2578,6 +2613,16 @@ Who can reach it:
 - Once you set `AGENT_BOARD_LISTEN_ADDRESSES`, everyone on the networks those addresses belong to.
   Plain HTTP also means that others on the same network can read the traffic.
 
+The limits of the kinds of caller, as they are now:
+
+- Every program of yours on this PC, sessions included, can use the owner's channel, as the user id
+  cannot tell them apart.
+- A cage started the default way has neither the runtime directory nor the private directory.
+- A cage that you start by hand with `--mount-cwd` from the private directory, or from a directory
+  above it, gets the list of paired devices. That is your choice to make.
+- The owner's `push` commands and `POST /api/shutdown` still answer on the port.
+- A registration without a session key is not checked.
+
 By default the board listens on `127.0.0.1` only; listening on a LAN is off until you configure it.
 Never put secrets, tokens or passwords on the board, and listen only on networks you trust.
 
@@ -2650,8 +2695,12 @@ Every registration report (see [Linking to the board](#linking-to-the-board)) is
 It holds the `session` that reported, the `pid` it reported and, when a session host matched, its
 `name`, `location` and `program_pid`. The `outcome` is `linked` (with `released`: each `session` that
 lost the link and what became of its `board`, `deleted` or `kept`), `nested_run` (the answer was
-"not controllable") or `no_session_host` (with `link_removed`: whether a link was removed). The
+"not controllable"), `no_session_host` (with `link_removed`: whether a link was removed) or
+`refused` (with `reason`: `not_its_terminal`, `linked_elsewhere` or `key_not_checked`). The
 working directory is never recorded.
+
+A pairing and a revocation are recorded as `device_paired` and `device_revoked` events, each with the
+`device`'s name.
 
 Every session started from the page is recorded as a `session_started` event, once the session is up
 (a warning about the window included): the session host's `name`, the `location` (`host` or `cage`),

@@ -177,10 +177,12 @@ state directory or the real unit.
 Never use the real `$XDG_RUNTIME_DIR/agent-board` directory either: the control sockets of the
 user's own sessions live there.
 
-To run a server yourself, give it its own `AGENT_BOARD_STATE`, `AGENT_BOARD_PORT` and
-`AGENT_BOARD_PRIVATE_DIR`, and stop only the processes you started. A server with its own
-`AGENT_BOARD_STATE` and no `AGENT_BOARD_PRIVATE_DIR` has no private directory at all, so its push
-notifications stay off and it never reads the subscriptions of the user's board.
+To run a server yourself, give it its own `AGENT_BOARD_STATE`, `AGENT_BOARD_PORT`,
+`AGENT_BOARD_PRIVATE_DIR` and `AGENT_BOARD_RUNTIME_DIR`, and stop only the processes you started.
+The server opens its owner's channel in the runtime directory, which must exist. A server with its
+own `AGENT_BOARD_STATE` and no `AGENT_BOARD_PRIVATE_DIR` has no private directory at all, so its
+push notifications stay off, no device pairs with it, and it never reads the subscriptions or the
+paired devices of the user's board.
 
 ## Changes under running sessions
 
@@ -191,12 +193,18 @@ built binary's `list`, so its empty-listing line and the way on it prints follow
 ## Cleaning up
 
 What goes when a session is gone is decided in `board_server::cleanup` only, for the `cleanup`
-command, `POST /api/cleanup` and the server's start. Whether a request comes from this machine is
-answered by `Caller` (`crates/board-server/src/caller.rs`) only, and a header only ever refuses.
-That holds for the forwarded addresses too: `handlers/push.rs` reads them only to refuse a
+command, `POST /api/cleanup` and the server's start. `POST /api/cleanup` is answered on the owner's
+channel only. Whether a request comes over the owner's channel, and whether it comes from this
+machine, is answered by `Caller` (`crates/board-server/src/caller.rs`) only, and a header only ever
+refuses. That holds for the forwarded addresses too: `handlers/push.rs` reads them only to refuse a
 subscription of this machine. A new file or directory in the state directory
 gets a decision there: a new directory has its constant in `board_core::state_directory` and a row
 (`OWNED`, `UNOWNED`) or a decision to keep it, and the README's "What the board writes" says so.
+
+A new route needs its row in the table of kinds of caller (`Route::row` in
+`crates/board-server/src/caller_kinds.rs`), which says whom it is for and whether that is enforced.
+The CLI reaches the owner's channel through `ureq`'s `unversioned` interface
+(`crates/board-cli/src/client/owners_channel.rs`), so look at that file when you upgrade `ureq`.
 
 ## Push notifications
 
@@ -204,7 +212,8 @@ The server's push notifications are in `crates/board-server/src/push/`: what is 
 the engine that sends it (`engine.rs`), what a notification says (`notification.rs`), the request and
 its sending (`message.rs`, `sender.rs`), and the key and the subscriptions in the private directory
 (`key.rs`, `subscriptions.rs`, `kept.rs`). Only `push/tls.rs` names the TLS provider. The signal of
-the user's presence is in `board_desktop::presence`.
+the user's presence is in `board_desktop::presence`. The `push` command goes over the owner's
+channel, and what it asks is still answered on the port.
 
 `GET /api/board?visibleTo=<subscription id>` is how a visible page says that its device has in sight
 what the reply shows. `handlers/board.rs` works out the notices of the reply and hands them to
@@ -742,7 +751,10 @@ keeps such a board running and needs no Playwright.
   a temporary directory, and checks
   its directories with the assertions of `crates/board-cli/tests/it/common/temporary.rs`: a cleared
   environment alone would leave the binary free to delete the user's data.
-- `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it.
+- `tests/support.py` serves `deploy-watch`'s tests only; do not add board tests to it. It gives each
+  server a temporary private directory and a runtime directory, and calls the board as each kind of
+  caller: `sb` with the session key of a stand-in session (the real launcher with a stand-in
+  `claude`), `request_deploy` with the device token of a device it pairs over the owner's channel.
 - `web/tests/unit/` holds the Vitest tests, `.test.ts` or `.test.js`, of page logic that lives
   outside `board.js` (`terminal-queue.ts` against xterm.js itself), with their data in
   `web/tests/fixtures/`. `page-build.test.js` reads `web/dist`, so build the page before `npm test`.
