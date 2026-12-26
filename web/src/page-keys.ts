@@ -3,7 +3,7 @@
 
 import { closePhonePanel } from "./components/open-on-phone.tsx";
 import { takeDecisionsKey } from "./cursor.ts";
-import { pageScript } from "./page-script.ts";
+import { openSession } from "./open-session.ts";
 import { closeSessionsPage, closeStartForm, isInStartForm, leaveSessionMenu } from "./page.tsx";
 import { tabbedSessions } from "./sessions.ts";
 import * as AddressStore from "./stores/addresses.ts";
@@ -48,5 +48,5 @@ function stepSession(delta: 1 | -1): void {
   if (ids.length < 2) return;
   const at = SelectionStore.sid.value === null ? -1 : ids.indexOf(SelectionStore.sid.value);
   const next = ids[(at + delta + ids.length) % ids.length];
-  if (next !== undefined) pageScript().openSession(next);
+  if (next !== undefined) openSession(next);
 }

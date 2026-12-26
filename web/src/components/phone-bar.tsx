@@ -6,7 +6,6 @@ import { createRef } from "preact";
 
 import * as Marks from "../marks.ts";
 import { barStands } from "../frame.ts";
-import { pageScript } from "../page-script.ts";
 import type { View } from "../rules/page-layout.ts";
 import type { ShownState } from "../rules/session-state.ts";
 import {

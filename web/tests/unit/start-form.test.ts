@@ -2,7 +2,10 @@ import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
 beforeEach(() => vi.resetModules());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.doUnmock("../../src/open-session.ts");
+});
 
 /* The module with a server that answers a request when the test says so, by its order. */
 async function loaded() {
@@ -26,10 +29,9 @@ async function loaded() {
       }),
   );
   const started: unknown[] = [];
-  const { registerPageScript } = await import("../../src/page-script.ts");
-  registerPageScript({
+  vi.doMock("../../src/open-session.ts", () => ({
     openStartingSession: (session: unknown) => started.push(session),
-  } as unknown as Parameters<typeof registerPageScript>[0]);
+  }));
   return {
     form: await import("../../src/start-form.ts"),
     store: await import("../../src/stores/start-form.ts"),

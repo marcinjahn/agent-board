@@ -1,0 +1,186 @@
+/* The Control view: which session it shows, what stands around its terminal, and what its bar
+   says. */
+
+import { showFrame, terminalFrame } from "./components/terminal-frame.tsx";
+import type { ControlSnapshot } from "./components/control-view.tsx";
+import { focusCursor, rowsInSight } from "./cursor.ts";
+import type { DrawingName } from "./drawings.ts";
+import {
+  dropPendingImages,
+  fitImageStatus,
+  placePendingImages,
+} from "./images.ts";
+import { sizeColumns } from "./layout.ts";
+import {
+  emptyMessageBox,
+  messageLeftBehind,
+  putMessageBack,
+  sizeMessageBox,
+} from "./message-box.ts";
+import {
+  cutStrandedAdjustment,
+  drawControl,
+  drawHandleValues,
+  showSessionMenu,
+} from "./page.tsx";
+import type { ControlParts } from "./rules/page-layout.ts";
+import * as SessionFollow from "./rules/session-follow.ts";
+import { controlLive, controlState } from "./sessions.ts";
+import type { ListedSession } from "./sessions.ts";
+import * as BoardStore from "./stores/board.ts";
+import * as ImageStore from "./stores/images.ts";
+import * as LayoutStore from "./stores/layout.ts";
+import * as SelectionStore from "./stores/selection.ts";
+import * as TerminalStore from "./stores/terminal.ts";
+import type { OpenTerminal } from "./stores/terminal.ts";
+import { closeTerminal, openTerminal } from "./terminal.ts";
+import { rescaleTerminal } from "./terminal-room.ts";
+
+export type ControlMark = { shape: DrawingName; tone: string };
+
+/* The marks of what the Control bar says; `none` is for a session without a connection. */
+export const CONTROL_MARKS = {
+  connected: { shape: "disc", tone: "ok" },
+  connecting: { shape: "dotted", tone: "idle" },
+  reconnecting: { shape: "ring", tone: "warn" },
+  none: { shape: "dash", tone: "idle" },
+} as const satisfies Record<string, ControlMark>;
+
+type ControlState = ReturnType<typeof controlState> | null;
+
+function controlHint(state: ControlState): string {
+  if (state === "unlinked")
+    return "This session has not reported its terminal to the board yet, so it cannot be reached here.";
+  return state === "ended" ? "This session has ended." : "";
+}
+
+/* Side by side a Control view without a terminal keeps its bar, which says why; elsewhere the
+   hint is all there is of it. */
+function showControlHint(state: ControlState): void {
+  const text = controlHint(state);
+  const bar = !!text && LayoutStore.sideBySide.value;
+  drawControl({ hint: bar ? "" : text, live: state === "live" || bar });
+  if (bar) showControlState(text, CONTROL_MARKS.none);
+}
+
+export function showControlState(text: string, mark: ControlMark): void {
+  TerminalStore.stateLine.value = text;
+  drawControl({ state: { text, mark } });
+}
+
+/* The one place the Control view is told which session it shows and in what state. While both
+   stay the same a refresh leaves what is inside untouched. */
+export function showControl(session: ListedSession | null): void {
+  drawControl({ shown: !!session });
+  const sid = session ? session.id : null;
+  const state = session ? controlState(session) : null;
+  showControlHint(state);
+  if (sid === TerminalStore.controlSid.value && state === TerminalStore.controlState.value) return;
+  showSessionMenu(false);
+  /* Read before the old terminal is removed, which takes the focus with it. */
+  const takeOver = SessionFollow.terminalSwitch({
+    state,
+    from: SelectionStore.handOver.value,
+    shown: TerminalStore.controlSid.value,
+    focusInTerminal: terminalFrame().contains(document.activeElement),
+  });
+  SelectionStore.handOver.value = null;
+  const shownBefore = TerminalStore.controlSid.value;
+  const message = TerminalStore.messageLeft.value;
+  TerminalStore.controlSid.value = sid;
+  TerminalStore.controlState.value = state;
+  closeTerminal(takeOver.keepSize);
+  /* The session menu shows this line also with no Control view. */
+  if (!sid) showControlState("", CONTROL_MARKS.none);
+  if (!takeOver.keepMessage) {
+    TerminalStore.messageLeft.value = sid ? null : messageLeftBehind(shownBefore);
+    emptyMessageBox();
+    dropPendingImages();
+    /* Before the terminal opens, which takes its size from the room this leaves. */
+    if (state === "live" && message?.sid === sid) putMessageBack(message);
+  }
+  if (sid && state === "live") TerminalStore.terminal.value = openTerminal(sid);
+  showTerminalKeys();
+  if (takeOver.focus) TerminalStore.terminal.value?.term.focus();
+}
+
+/* The button that adds images is there for a session that takes them. */
+export function showImageButton(session: ListedSession | null): void {
+  const limits = BoardStore.images.value;
+  drawControl({
+    takesImages: !!limits && session?.images === true,
+    accept: limits ? limits.types.join(",") : "",
+  });
+}
+
+/* What the parts that send need to know: whether `open` takes what is sent, and what goes on with
+   the images. */
+export function inputsNow(
+  open: OpenTerminal | null = TerminalStore.terminal.value,
+): ControlSnapshot["inputs"] {
+  return {
+    connected: !!open?.connected,
+    sending: ImageStore.sending.value,
+    preparing: !!ImageStore.intake.value?.isBusy(),
+  };
+}
+
+/* ---------- the parts around the terminal ---------- */
+
+/* Shows and hides what surrounds the terminal as PageLayout.controlParts says, which
+   LayoutStore.parts keeps and by which the header is drawn. It measures nothing. */
+export function applyControlParts(parts: ControlParts): void {
+  const live = controlLive();
+  showFrame(parts.frame && live);
+  drawControl({ messageBox: parts.messageBox && live, keyRow: parts.keyRow });
+}
+
+/* Has everything below the bar follow the room it has, in the next frame. */
+export function rescaleTerminalSoon(): void {
+  requestAnimationFrame(() => {
+    if (LayoutStore.compact.value) sizeMessageBox();
+    else placePendingImages();
+    const open = TerminalStore.terminal.value;
+    if (open) {
+      rescaleTerminal(open);
+      open.size.roomChanged();
+    }
+    /* After the frame has its height, which outside the compact view moves the line. */
+    fitImageStatus();
+    drawHandleValues();
+  });
+}
+
+/* ---------- the views side by side ---------- */
+
+/* Says whether the layout or the widths of the columns changed. */
+export function showSideBySide(on: boolean): boolean {
+  const changed = on !== LayoutStore.sideBySide.value;
+  LayoutStore.sideBySide.value = on;
+  cutStrandedAdjustment();
+  drawControl({ beside: on });
+  if (changed) showTerminalKeys();
+  const resized = sizeColumns();
+  return changed || resized;
+}
+
+/* Side by side, the keyboard goes to the terminal only after the `i` key or a click, and the
+   terminal is not a stop of Tab; the hint in the Control bar says which way the focus goes
+   next. */
+export function showTerminalKeys(): void {
+  const open = TerminalStore.terminal.value;
+  const beside = LayoutStore.sideBySide.value;
+  const input = open?.term.textarea;
+  if (input) {
+    if (beside) input.tabIndex = -1;
+    else input.removeAttribute("tabindex");
+  }
+  const next = TerminalStore.terminalFocused.value ? "leave" : "reach";
+  drawControl({ keys: beside && open ? next : null });
+}
+
+/* The chord that leaves the terminal puts the focus on the Decisions half. */
+export function leaveTerminal(open: OpenTerminal): void {
+  if (rowsInSight().length) focusCursor();
+  else open.term.blur();
+}

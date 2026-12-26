@@ -2,7 +2,6 @@
 
 import { showNeedsYouCount } from "./needs-you.ts";
 import { notifyOfBoard, openNotified } from "./notices.ts";
-import { pageScript } from "./page-script.ts";
 import { setNote } from "./page.tsx";
 import type { BoardReply, UnreadableBoard } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";

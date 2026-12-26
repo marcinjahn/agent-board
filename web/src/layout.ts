@@ -1,20 +1,24 @@
 /* Works out from the page's own measures how the window is arranged and how wide its columns
    are. */
 
+import { showFragment } from "./address.ts";
 import { placeStartForm } from "./components/start-form.tsx";
+import { rescaleTerminalSoon } from "./control-view.ts";
 import { cssValue } from "./css-values.ts";
 import { barStands, writeColumnWidths, writeCompactView } from "./frame.ts";
-import { pageScript } from "./page-script.ts";
 import { keepPlace } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import type { ControlParts, DividerValues, View } from "./rules/page-layout.ts";
+import { rememberView } from "./selected-session.ts";
 import { controlLive, currentSession } from "./sessions.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import type { Adjustment, ColumnHandle, HandleId, HandleRules } from "./stores/layout.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as SelectionStore from "./stores/selection.ts";
+import { sizeTerminalFont } from "./terminal-look.ts";
+import { terminalColumns } from "./terminal-room.ts";
 
 export const finePointer = matchMedia("(pointer: fine)");
 
@@ -22,7 +26,7 @@ export const finePointer = matchMedia("(pointer: fine)");
 
 /* Draws the page again when the arrangement changes. */
 export function updateLayout(): void {
-  const terminal = pageScript().sizeTerminalFont();
+  const terminal = sizeTerminalFont();
   /* What the columns take of the window on a wide desk, where the document does not scroll. */
   const desk = {
     padLeft: 0,
@@ -67,8 +71,16 @@ function goOnInFocusedView(): void {
     : LayoutStore.shown.value.rail || focused?.closest("#app")
       ? "decisions"
       : SelectionStore.view.value;
-  if (!SelectionStore.sid.value || view === SelectionStore.view.value) return;
-  pageScript().goOnIn(view);
+  const sid = SelectionStore.sid.value;
+  if (!sid || view === SelectionStore.view.value) return;
+  goOnIn(sid, view);
+}
+
+/* Goes on in one of the two views of the selected session, without a redraw. */
+function goOnIn(sid: string, view: View): void {
+  rememberView(sid, view);
+  showFragment(sid, view);
+  SelectionStore.view.value = view;
 }
 
 /* The focus stays in what now covers the Control view. */
@@ -103,7 +115,7 @@ export function chooseParts(): ControlParts {
   const changed = compact !== LayoutStore.compact.value;
   LayoutStore.compact.value = compact;
   writeCompactView();
-  if (changed) pageScript().rescaleTerminalSoon();
+  if (changed) rescaleTerminalSoon();
   return parts;
 }
 
@@ -181,7 +193,7 @@ const DIVIDER = columnHandle({
   storedWidth: PageLayout.decisionsWidth,
   keyAction: PageLayout.dividerKey,
   values: (width, halves) =>
-    PageLayout.separatorValues(width, halves, pageScript().terminalColumns()),
+    PageLayout.separatorValues(width, halves, terminalColumns()),
 });
 
 export const HANDLES: Record<HandleId, ColumnHandle> = {
@@ -229,7 +241,7 @@ export function sizeColumns(): boolean {
 
 /* The same outside a redraw, which itself has the terminal follow. */
 export function resizeColumns(): void {
-  if (sizeColumns()) pageScript().rescaleTerminalSoon();
+  if (sizeColumns()) rescaleTerminalSoon();
 }
 
 /* The width that the adjustment going on gives the part before `handle`, or else the stored one. */

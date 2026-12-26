@@ -1,7 +1,7 @@
 /* Raising the browser's notifications of a hidden page and opening what one was about.
    `rules/notification-rules.ts` decides which are due. */
 
-import { pageScript } from "./page-script.ts";
+import { openSession } from "./open-session.ts";
 import { setNote } from "./page.tsx";
 import * as MirroredItems from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
@@ -85,5 +85,5 @@ export function openNotified({ sid, view }: { sid: string; view: View | null }):
   );
   /* A session that cannot be controlled has no Control view to go to. */
   const shown = controlState(session) === "live" ? view : null;
-  pageScript().openSession(session.id, shown ?? undefined);
+  openSession(session.id, shown ?? undefined);
 }

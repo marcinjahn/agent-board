@@ -1,7 +1,7 @@
 /* The two buttons of the view switch, which stands in the bar of a phone or in the header. */
 
 import * as Marks from "../marks.ts";
-import { pageScript } from "../page-script.ts";
+import { openSession } from "../open-session.ts";
 import type { View } from "../rules/page-layout.ts";
 import { ViewCount } from "./marks.tsx";
 
@@ -14,7 +14,7 @@ export function ViewButtons({ sid, current, waiting }: ViewSwitch) {
         <button
           key={view}
           {...Marks.viewButtonAttributes(view, current)}
-          onClick={() => pageScript().openSession(sid, view)}
+          onClick={() => openSession(sid, view)}
         >
           {label}
           {view === "decisions" && <ViewCount count={waiting} />}

@@ -5,6 +5,8 @@ beforeEach(() => vi.resetModules());
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.doUnmock("../../src/page.tsx");
+  vi.doUnmock("../../src/open-session.ts");
+  vi.doUnmock("../../src/cursor.ts");
   vi.doUnmock("../../src/components/open-on-phone.tsx");
 });
 
@@ -33,14 +35,15 @@ async function loaded({ taken = [] as string[] } = {}) {
     closeStartForm: doing("form closed"),
     isInStartForm: (element: Element | null) => element?.inside === "form",
   }));
-  const { registerPageScript } = await import("../../src/page-script.ts");
-  registerPageScript({
+  vi.doMock("../../src/open-session.ts", () => ({
     openSession: (sid: string) => void log.push("open " + sid),
+  }));
+  vi.doMock("../../src/cursor.ts", () => ({
     takeDecisionsKey: ({ key }: KeyboardEvent) => {
       log.push("offered " + key);
       return taken.includes(key);
     },
-  } as unknown as Parameters<typeof registerPageScript>[0]);
+  }));
   const { followKeys } = await import("../../src/page-keys.ts");
   const Address = await import("../../src/stores/addresses.ts");
   const Board = await import("../../src/stores/board.ts");

@@ -1,8 +1,5 @@
-import { Component, createElement } from "preact";
-import type { ComponentChildren, HTMLAttributes } from "preact";
-
-/* The elements whose content and attributes `board.js` writes, each with all that is in it. */
-export const HANDED_OVER = ["control", "control-bar"] as const;
+/* The elements that no component owns. */
+export const HANDED_OVER = [] as const;
 
 /* The attributes, classes and style properties of `.wrap` that only `frame.ts` reads and writes. */
 export const FRAME_ATTRIBUTES = [
@@ -19,20 +16,3 @@ export const FRAME_ATTRIBUTES = [
   "--bar-height",
   "--form-top",
 ] as const;
-
-type Props = Omit<HTMLAttributes<HTMLElement>, "id"> & {
-  as: "div" | "section";
-  id: (typeof HANDED_OVER)[number];
-  children?: ComponentChildren;
-};
-
-/* Renders the element once and never again, so a redraw leaves what `board.js` made of it. */
-export class HandedOver extends Component<Props> {
-  override shouldComponentUpdate(): boolean {
-    return false;
-  }
-
-  override render({ as, children, ...attributes }: Props) {
-    return createElement(as, attributes, children);
-  }
-}

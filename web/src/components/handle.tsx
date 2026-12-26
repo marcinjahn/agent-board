@@ -5,11 +5,11 @@ import { useState } from "preact/hooks";
 
 import { markDragging } from "../frame.ts";
 import { HANDLES, adjustmentOf, readStoredWidth, resizeColumns } from "../layout.ts";
-import { pageScript } from "../page-script.ts";
 import type { DividerValues } from "../rules/page-layout.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import type { Adjustment, ColumnHandle, HandleDrag, HandleId } from "../stores/layout.ts";
 import * as Remembered from "../stores/remembered.ts";
+import { terminalAdjustment } from "../terminal.ts";
 
 const KEYS_END_MS = 250;
 
@@ -84,7 +84,7 @@ function startAdjustment(handle: ColumnHandle): Adjustment | null {
     endTimer: 0,
   };
   LayoutStore.adjustment.value = adjustment;
-  pageScript().terminalAdjustment.started();
+  terminalAdjustment.started();
   return adjustment;
 }
 
@@ -94,7 +94,7 @@ function startAdjustment(handle: ColumnHandle): Adjustment | null {
 function countAsUse(adjustment: Adjustment): void {
   if (adjustment.counted) return;
   adjustment.counted = true;
-  pageScript().terminalAdjustment.used();
+  terminalAdjustment.used();
 }
 
 function adjustWidth(adjustment: Adjustment, wanted: number): void {
@@ -131,8 +131,8 @@ function endAdjustment(cut = false): void {
     readStoredWidth(ended.handle);
   }
   resizeColumns();
-  if (cut) pageScript().terminalAdjustment.cut();
-  else pageScript().terminalAdjustment.ended(widthChanged);
+  if (cut) terminalAdjustment.cut();
+  else terminalAdjustment.ended(widthChanged);
 }
 
 /* Ends the adjustment going on because the terminal goes. */

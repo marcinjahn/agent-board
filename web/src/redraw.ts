@@ -5,10 +5,17 @@ import { dropCopyAdvice } from "./board-changes.ts";
 import type { DecisionsSnapshot } from "./components/decisions-view.tsx";
 import { readPageState } from "./components/page-states.tsx";
 import { readHeader } from "./components/session-header.tsx";
+import {
+  applyControlParts,
+  rescaleTerminalSoon,
+  showControl,
+  showImageButton,
+  showSideBySide,
+} from "./control-view.ts";
 import { isInDecisions, markCursor } from "./cursor.ts";
 import { readLists, withTakenBack } from "./decisions-lists.ts";
+import { showEndControl } from "./end-session.ts";
 import { itemAt, keyOf, refOf, rowOf } from "./item-place.ts";
-import { pageScript } from "./page-script.ts";
 import {
   barHasFocus,
   drawBar,
@@ -24,7 +31,7 @@ import {
 } from "./page.tsx";
 import { keepPlace, noteRedraw, settleAfter } from "./place.ts";
 import * as PageLayout from "./rules/page-layout.ts";
-import type { ControlParts, ShownViews } from "./rules/page-layout.ts";
+import type { ShownViews } from "./rules/page-layout.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import type { HadFocus } from "./rules/session-follow.ts";
 import { controlState, currentSession } from "./sessions.ts";
@@ -35,28 +42,6 @@ import * as LayoutStore from "./stores/layout.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import { askForDetails } from "./view-details.ts";
-
-/* What a redraw does to the Control view, in this order. */
-export type ControlSteps = {
-  /** Shows and hides the parts around the terminal, without measuring. */
-  showParts(parts: ControlParts): void;
-  /** Lays the two views out side by side or not, and says whether that or a width changed. */
-  showSideBySide(on: boolean): boolean;
-  /** Shows the Control view of a session, or none, with its terminal. */
-  show(session: ListedSession | null): void;
-};
-
-let controlSteps: ControlSteps | null = null;
-
-/* Handed over once, before the first redraw, by what draws the Control view. */
-export function followRedraws(steps: ControlSteps): void {
-  controlSteps = steps;
-}
-
-function control(): ControlSteps {
-  if (!controlSteps) throw new Error("a redraw came before the Control view was there");
-  return controlSteps;
-}
 
 /* Draws the page again now. The list of sessions keeps its scroll, which is put back once the page
    is complete, and moves only to show the row of a newly selected session. Without `keep` the rows
@@ -92,11 +77,11 @@ function drawAll(): void {
   /* Only under the bar is the list a page that can be open. */
   if (LayoutStore.arrangement.value !== "phone") LayoutStore.pageOpen.value = false;
   drawPage({ arrangement: LayoutStore.arrangement.value, shown });
-  control().showParts(drawParts());
+  applyControlParts(drawParts());
   const decisions = readDecisions(session, shown);
   DrawingStore.lists.value = decisions.lists;
   drawDecisions(decisions);
-  const layoutChanged = control().showSideBySide(shown.decisions && shown.control);
+  const layoutChanged = showSideBySide(shown.decisions && shown.control);
   if (decisions.lists) {
     markCursor();
     askForDetails();
@@ -104,8 +89,11 @@ function drawAll(): void {
   dropCopyAdvice();
   measureBar();
   placeStartForm();
-  if (layoutChanged) pageScript().rescaleTerminalSoon();
-  control().show(shown.control ? session : null);
+  if (layoutChanged) rescaleTerminalSoon();
+  const controlled = shown.control ? session : null;
+  showControl(controlled);
+  showImageButton(controlled);
+  showEndControl();
   drawBar();
   restoreFocus(focus);
 }

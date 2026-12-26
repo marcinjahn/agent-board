@@ -5,7 +5,7 @@ import { signal } from "@preact/signals";
 import { PendingImages, type ImageIntake } from "../rules/image-attach.ts";
 import type { PendingPlacement } from "../rules/page-layout.ts";
 
-/* Makes images ready for the shown session. The page script sets it once, with its own way to
+/* Makes images ready for the shown session. `image-handover.ts` sets it once, with its own way to
    prepare an image, and it is changed in place. */
 export const intake = signal<ImageIntake<File> | null>(null);
 

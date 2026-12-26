@@ -69,7 +69,7 @@ export function getJson(path: string): Promise<unknown> {
   });
 }
 
-/* Unlike board.js's send(), this keeps the status and the JSON body of a refusal; it rejects only
+/* Keeps the status and the JSON body of a refusal; it rejects only
    when the board cannot be reached. */
 export function sendForReply(path: string, body: unknown, signal?: AbortSignal): Promise<Reply> {
   return postJson(path, body, signal).then(function (response) {

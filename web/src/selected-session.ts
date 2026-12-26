@@ -2,7 +2,6 @@
    goes on under another id, and what becomes of a starting one. */
 
 import { hashTarget, showFragment } from "./address.ts";
-import { pageScript } from "./page-script.ts";
 import { setNote } from "./page.tsx";
 import type { StartingSession, StartingSessionReply } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
@@ -19,6 +18,12 @@ import * as SelectionStore from "./stores/selection.ts";
 import type { StartingShown } from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 import * as TerminalStore from "./stores/terminal.ts";
+import {
+  handOverTerminal,
+  resumeTerminal,
+  showTerminalState,
+  terminalConnection,
+} from "./terminal.ts";
 
 /* ---------- the remembered views ---------- */
 
@@ -158,7 +163,7 @@ export function followSession(fromPoll: boolean): void {
    address follows, and the terminal of `from` closes without giving the session size up. */
 function handOverSession(from: string, to: string, view: View): void {
   if (hashTarget().sid === from) showFragment(to, view);
-  pageScript().handOverTerminal(from, to);
+  handOverTerminal(from, to);
   selectSession(to, view);
 }
 
@@ -224,7 +229,7 @@ export function followStarting(lookup: StartingSessionReply | null): void {
     listed: startingListed(id),
     lookup: lookup && { sid: lookup.sid, running: lookup.running },
     sidLive: !!lookup && BoardStore.sessions.value.some((s) => s.id === lookup.sid && s.live),
-    connection: pageScript().terminalConnection(id),
+    connection: terminalConnection(id),
     ended: shown.ended,
   });
   if (decision.action === "ask") {
@@ -262,7 +267,7 @@ export function followStarting(lookup: StartingSessionReply | null): void {
     });
   } else {
     showStartingOver(null);
-    pageScript().resumeTerminal(id);
+    resumeTerminal(id);
   }
 }
 
@@ -295,7 +300,7 @@ function showStartingOver(over: StartingShown["over"]): void {
   const shown = SelectionStore.startingShown.value;
   if (!shown || shown.over?.line === over?.line) return;
   changeStartingShown({ over });
-  pageScript().showTerminalState(shown.session.id);
+  showTerminalState(shown.session.id);
   requestRedraw();
 }
 

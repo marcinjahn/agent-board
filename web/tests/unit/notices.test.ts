@@ -13,6 +13,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.doUnmock("../../src/page.tsx");
+  vi.doUnmock("../../src/open-session.ts");
 });
 
 type Raised = { title: string; onclick?: () => void; close: () => void };
@@ -49,10 +50,9 @@ async function loaded({ refusing = false } = {}) {
   });
   vi.doMock("../../src/page.tsx", () => ({ setNote: (text: string) => log.push(text) }));
 
-  const { registerPageScript } = await import("../../src/page-script.ts");
-  registerPageScript({
+  vi.doMock("../../src/open-session.ts", () => ({
     openSession: (sid: string, view?: string) => log.push(`open ${sid} ${view}`),
-  } as unknown as Parameters<typeof registerPageScript>[0]);
+  }));
   const Notices = await import("../../src/notices.ts");
   const BoardStore = await import("../../src/stores/board.ts");
   const { lastNotices } = await import("../../src/stores/notifications.ts");

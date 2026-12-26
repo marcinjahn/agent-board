@@ -1,5 +1,4 @@
-/* The drawings of the page, as data for both forms of an icon: the DOM one of `board.js` and the
-   JSX one of the components. */
+/* The drawings of the page, as data. */
 
 /* The data of a stroked path, or that and the class that draws it otherwise. */
 type Part = string | readonly [path: string, className: string];

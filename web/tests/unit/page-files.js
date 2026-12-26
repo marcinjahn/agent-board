@@ -16,6 +16,7 @@ export const ITEM_PLACES = path.join(SOURCES, "item-place.ts");
 export const COMPONENTS = path.join(SOURCES, "components");
 export const SERVER_SCRIPT = path.join(SOURCES, "server.ts");
 export const REMEMBERED_STORE = path.join(SOURCES, "stores", "remembered.ts");
+export const TERMINAL_SCRIPT = path.join(SOURCES, "terminal.ts");
 export const VIEWS_SCRIPT = path.join(SOURCES, "views.ts");
 /* The files of the page that read the members of a view module. */
 export const VIEW_READERS = [

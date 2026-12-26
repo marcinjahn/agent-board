@@ -4,9 +4,10 @@ import type { Place } from "../place.ts";
 import type { Arrangement, DividerValues, ShownViews } from "../rules/page-layout.ts";
 import type { StartRequest } from "../start-form.ts";
 import type { HandleId } from "../stores/layout.ts";
+import { ControlView } from "./control-view.tsx";
+import type { ControlSnapshot } from "./control-view.tsx";
 import { DecisionsView } from "./decisions-view.tsx";
 import type { DecisionsSnapshot } from "./decisions-view.tsx";
-import { HandedOver } from "./handed-over.tsx";
 import { Handle } from "./handle.tsx";
 import { KeyHints } from "./key-hints.tsx";
 import { Note } from "./note.tsx";
@@ -43,6 +44,7 @@ export type PageProps = {
   decisions: DecisionsSnapshot | null;
   rowValues: RowValues;
   place: Place | null;
+  control: ControlSnapshot;
   bar: BarSnapshot;
   barShown: boolean;
   menuOpen: boolean;
@@ -151,6 +153,7 @@ function Workspace({
   decisions,
   rowValues,
   place,
+  control,
   note,
   handleValues,
   onOpenTerminal,
@@ -171,49 +174,8 @@ function Workspace({
         controls="app"
         values={handleValues.divider}
       />
-      <ControlView />
+      <ControlView {...control} />
       <TerminalRail state={snapshot && snapshot.rail} onOpen={onOpenTerminal} />
     </div>
-  );
-}
-
-function ControlView() {
-  return (
-    <HandedOver as="section" class="control" id="control" aria-label="Control view" hidden>
-      <p class="goal" id="control-hint" role="status" hidden></p>
-      <div class="control-live" id="control-live" hidden>
-        <HandedOver as="div" class="control-bar" id="control-bar">
-          <span class="control-said">
-            <span id="control-mark" aria-hidden="true"></span>
-            <span class="control-state" id="control-state" role="status"></span>
-          </span>
-          <span class="control-keys" id="control-keys" hidden></span>
-          <div class="control-actions" id="control-actions"></div>
-          <button
-            type="button"
-            class="btn"
-            id="terminal-close"
-            aria-label="Close the terminal"
-            title="Close the terminal"
-            hidden
-          >
-            Close
-          </button>
-        </HandedOver>
-        <div class="terminal-frame" id="terminal-frame"></div>
-        <div class="control-input">
-          <div class="image-status" id="image-status" role="status"></div>
-          <div
-            class="pending-images"
-            id="pending-images"
-            role="list"
-            aria-label="Pending images"
-            hidden
-          ></div>
-          <div class="message-box" id="message-box"></div>
-          <div class="key-row" id="key-row"></div>
-        </div>
-      </div>
-    </HandedOver>
   );
 }

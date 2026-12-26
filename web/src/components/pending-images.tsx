@@ -1,0 +1,100 @@
+/* The images that wait to go into the prompt, each with its state. */
+
+import { createRef } from "preact";
+import { useLayoutEffect, useState } from "preact/hooks";
+
+import type { DrawingName } from "../drawings.ts";
+import { removePendingImage } from "../images.ts";
+import type { PendingImage, PendingState } from "../rules/image-attach.ts";
+import { keepFocus } from "./keep-focus.ts";
+import { Icon } from "./marks.tsx";
+
+const row = createRef<HTMLDivElement>();
+
+export function pendingRow(): HTMLElement {
+  if (!row.current) throw new Error("the row of pending images is not on the page");
+  return row.current;
+}
+
+const MARKS: Record<PendingState, { icon: DrawingName; class: string }> = {
+  waiting: { icon: "ring", class: "mark" },
+  sending: { icon: "disc", class: "mark ok" },
+  failed: { icon: "cross", class: "mark bad" },
+};
+
+/* Where the row stands: in the room above the message box, or over the terminal. */
+export type PendingRowPlace = { hidden: boolean; over: boolean };
+
+export function PendingImages({
+  images,
+  place,
+  sending,
+}: {
+  images: PendingImage<File>[];
+  place: PendingRowPlace;
+  sending: boolean;
+}) {
+  return (
+    <div
+      class={place.over ? "pending-images over" : "pending-images"}
+      id="pending-images"
+      role="list"
+      aria-label="Pending images"
+      hidden={place.hidden}
+      ref={row}
+    >
+      {images.map((entry, at) => (
+        <PendingImageCard key={entry.id} entry={entry} position={at + 1} fixed={sending} />
+      ))}
+    </div>
+  );
+}
+
+function stateWords(entry: PendingImage<File>): string {
+  if (entry.state === "failed") return "failed: " + entry.reason;
+  return entry.state === "sending" ? "being sent" : "waiting";
+}
+
+function PendingImageCard({
+  entry,
+  position,
+  fixed,
+}: {
+  entry: PendingImage<File>;
+  position: number;
+  fixed: boolean;
+}) {
+  const [source] = useState(() => URL.createObjectURL(entry.image));
+  useLayoutEffect(() => () => URL.revokeObjectURL(source), [source]);
+  const mark = MARKS[entry.state];
+  const name = entry.image.name || "Image " + position;
+  const state = stateWords(entry);
+  const described = `Image ${position}, ${state}`;
+  return (
+    <div class="pending-image" role="listitem" data-id={entry.id} data-state={entry.state}>
+      <img src={source} alt="" />
+      <span class="pending-text">
+        <span class="pending-name" title={name}>
+          {name}
+        </span>
+        <span class="pending-state" aria-hidden="true" title={described}>
+          <span class={mark.class}>
+            <Icon key={mark.icon} name={mark.icon} />
+          </span>
+          <span class="pending-state-words">{state}</span>
+        </span>
+        <span class="visually-hidden">{described}</span>
+      </span>
+      <button
+        type="button"
+        class="btn quiet pending-remove"
+        aria-label={"Remove image " + position}
+        disabled={fixed}
+        onPointerDown={keepFocus}
+        onClick={() => removePendingImage(entry.id)}
+      >
+        <Icon name="close" />
+      </button>
+    </div>
+  );
+}

@@ -1,7 +1,7 @@
 /* The start form's requests: what may be started, what is in a directory, and the start. They write
    the form's store only. */
 
-import { pageScript } from "./page-script.ts";
+import { openStartingSession } from "./open-session.ts";
 import type { DirectoriesReply, Refusal, StartReply, StartedReply } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
 import { getJson, sendForReply } from "./server.ts";
@@ -126,7 +126,7 @@ export async function submitStart(request: StartRequest): Promise<boolean> {
   const body = (reply.body ?? {}) as Partial<StartedReply & Refusal>;
   const name = str(body.name);
   if (reply.ok && name) {
-    pageScript().openStartingSession({
+    openStartingSession({
       name,
       asked: request.directory,
       warning: str(body.warning),

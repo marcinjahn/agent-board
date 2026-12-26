@@ -8,6 +8,10 @@ afterEach(() => {
   vi.doUnmock("../../src/page.tsx");
   vi.doUnmock("../../src/needs-you.ts");
   vi.doUnmock("../../src/notices.ts");
+  vi.doUnmock("../../src/place.ts");
+  vi.doUnmock("../../src/redraw.ts");
+  vi.doUnmock("../../src/terminal.ts");
+  vi.doUnmock("../../src/view-details.ts");
 });
 
 const settled = () => new Promise((resolve) => setTimeout(resolve));
@@ -66,22 +70,23 @@ async function loaded(hash = "") {
       void log.push(`opened ${sid} ${view}`),
   }));
 
-  const { registerPageScript } = await import("../../src/page-script.ts");
   const doing =
     (what: string) =>
     (...given: unknown[]) =>
       void log.push([what, ...given].join(" "));
-  registerPageScript({
+  vi.doMock("../../src/place.ts", () => ({
     keepPlace: (change: () => void) => {
       log.push("place {");
       change();
       log.push("}");
     },
-    requestRedraw: doing("redraw"),
-    handOverTerminal: doing("terminal handed over"),
+  }));
+  vi.doMock("../../src/redraw.ts", () => ({ redraw: () => {}, requestRedraw: doing("redraw") }));
+  vi.doMock("../../src/terminal.ts", () => ({ handOverTerminal: doing("terminal handed over") }));
+  vi.doMock("../../src/view-details.ts", () => ({
     reviewDetails: doing("details reviewed"),
     askForDetails: doing("details asked for"),
-  } as unknown as Parameters<typeof registerPageScript>[0]);
+  }));
 
   const reading = await import("../../src/board-reading.ts");
   const board = await import("../../src/stores/board.ts");

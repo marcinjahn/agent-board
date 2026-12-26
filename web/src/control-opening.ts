@@ -2,7 +2,7 @@
 
 import { closeControlView } from "./layout.ts";
 import { SESSION_GONE } from "./notices.ts";
-import { pageScript } from "./page-script.ts";
+import { openSession } from "./open-session.ts";
 import { setNote } from "./page.tsx";
 import { hasBesideTerminal, sessionOf } from "./sessions.ts";
 import * as LayoutStore from "./stores/layout.ts";
@@ -25,6 +25,6 @@ export function openControlOf(sid: string): void {
     setNote(SESSION_GONE);
     return;
   }
-  pageScript().openSession(sid, "control");
+  openSession(sid, "control");
   focusBesideTerminal();
 }

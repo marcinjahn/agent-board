@@ -1,6 +1,5 @@
-/* The classes and words of the state marks, the counts and the notices, for both forms of each:
-   the DOM one of `board.js` and the JSX one of the components. An attribute that is undefined is
-   left out. */
+/* The classes and words of the state marks, the counts and the notices. An attribute that is
+   undefined is left out. */
 
 import type { DrawingName } from "./drawings.ts";
 import type { View } from "./rules/page-layout.ts";

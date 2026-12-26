@@ -4,7 +4,7 @@ import { Component, createRef } from "preact";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 
-import { pageScript } from "../page-script.ts";
+import { openSession, toggleEnded } from "../open-session.ts";
 import * as PageLayout from "../rules/page-layout.ts";
 import type { Arrangement } from "../rules/page-layout.ts";
 import type { ShownState } from "../rules/session-state.ts";
@@ -167,7 +167,7 @@ class Row extends Component<RowProps> {
         title={tab.title}
         aria-current={tab.current ? "true" : undefined}
         data-waiting={tab.waiting ? "" : undefined}
-        onClick={() => pageScript().openSession(tab.id)}
+        onClick={() => openSession(tab.id)}
       >
         <span class="tab-lead">
           {counted ? (
@@ -211,7 +211,7 @@ function EndedToggle({ ended, shown }: { ended: number; shown: boolean }) {
       id="ended-toggle"
       title="Sessions whose Claude Code has ended"
       aria-expanded={shown ? "true" : "false"}
-      onClick={() => pageScript().toggleEnded()}
+      onClick={toggleEnded}
     >
       <span>{shown ? "Hide ended" : ended + " ended"}</span>
       <Icon name="fold" />

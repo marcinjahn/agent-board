@@ -94,8 +94,10 @@ export function needsYouCount(): number {
   return all.filter(onBoard).reduce((sum, s) => sum + waitingCount(s), 0);
 }
 
+export type EndStage = "ending" | "confirming" | "idle";
+
 /* Where the ending of `session` stands. */
-export function endStage(session: ListedSession): "ending" | "confirming" | "idle" {
+export function endStage(session: ListedSession): EndStage {
   if (EndingStore.endRequests.value[session.id] || session.ending?.state === "ending")
     return "ending";
   return EndingStore.endConfirm.value === session.id ? "confirming" : "idle";

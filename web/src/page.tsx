@@ -1,7 +1,9 @@
-/* The page's frame: its root component in `.wrap`, and what `board.js` may ask of it. */
+/* The page's frame: its root component in `.wrap`, and what other modules may ask of it. */
 
 import { render } from "preact";
 
+import { focusTerminalClose } from "./components/control-bar.tsx";
+import type { ControlSnapshot } from "./components/control-view.tsx";
 import type { DecisionsSnapshot } from "./components/decisions-view.tsx";
 import { foldKeyHints } from "./components/key-hints.tsx";
 import { Page, observeStartBar } from "./components/page.tsx";
@@ -14,10 +16,10 @@ import { focusStartButton, startButtonHasFocus } from "./components/start-button
 import { focusStartForm, isInStartForm, placeStartForm } from "./components/start-form.tsx";
 import { readRail } from "./components/terminal-rail.tsx";
 import { isInControlBar, markMenuOpen, placeControlBar } from "./control-bar.ts";
+import { rescaleTerminalSoon } from "./control-view.ts";
 import type { ListsSnapshot } from "./decisions-lists.ts";
 import { barStands, writeArrangement, writeBarHeight, writeSessionsOpen } from "./frame.ts";
 import { chooseParts, closeControlView, handleValues, leaveControlView } from "./layout.ts";
-import { pageScript } from "./page-script.ts";
 import { keepPlace } from "./place.ts";
 import type { Place } from "./place.ts";
 import { redraw } from "./redraw.ts";
@@ -36,11 +38,33 @@ export { listScroll, revealNewCurrentTab } from "./components/sessions-list.tsx"
 export { isInStartForm, placeStartForm } from "./components/start-form.tsx";
 export { focusRailButton } from "./components/terminal-rail.tsx";
 
+/* Before the first redraw. */
+const NO_CONTROL: ControlSnapshot = {
+  shown: false,
+  hint: "",
+  live: false,
+  state: { text: "", mark: null },
+  keys: null,
+  end: null,
+  beside: false,
+  messageBox: true,
+  keyRow: true,
+  messageDrop: false,
+  inputs: { connected: false, sending: false, preparing: false },
+  takesImages: false,
+  accept: "",
+  status: { sentence: "", underWay: false, offersTextAlone: false },
+  statusScrolls: false,
+  pending: [],
+  pendingRow: { hidden: true, over: false },
+};
+
 let drawn: PageProps = {
   snapshot: null,
   decisions: null,
   rowValues: readRowValues(),
   place: null,
+  control: NO_CONTROL,
   bar: { views: null, menuUsable: false, title: null },
   barShown: false,
   menuOpen: false,
@@ -65,7 +89,7 @@ export function mountPage(): void {
   const aboveTerminal = new ResizeObserver(() => {
     measureBar();
     placeStartForm();
-    pageScript().rescaleTerminalSoon();
+    rescaleTerminalSoon();
   });
   aboveTerminal.observe(PhoneBar.barElement());
   observeStartBar(aboveTerminal);
@@ -108,6 +132,21 @@ export function drawPlace(place: Place): void {
 /* What the rows show of the user's doing: what is copied, folded, typed or was not saved. */
 export function drawRowValues(): void {
   draw({});
+}
+
+/* Changes what the Control view shows, before it returns, and says whether anything of it is new. */
+export function drawControl(change: Partial<ControlSnapshot>): boolean {
+  const control = { ...drawn.control, ...change };
+  const changed = (Object.keys(change) as (keyof ControlSnapshot)[]).some(
+    (key) => JSON.stringify(control[key]) !== JSON.stringify(drawn.control[key]),
+  );
+  if (changed) draw({ control });
+  return changed;
+}
+
+/* What the Control view shows now. */
+export function drawnControl(): ControlSnapshot {
+  return drawn.control;
 }
 
 /* What the page says above the lists; "" for nothing. */
@@ -218,7 +257,7 @@ export function leaveSessionMenu(): void {
 
 function openTerminal(): void {
   closeControlView(false);
-  pageScript().focusTerminalClose();
+  focusTerminalClose();
 }
 
 /* ---------- the start form ---------- */
