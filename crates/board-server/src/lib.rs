@@ -14,6 +14,7 @@ mod github;
 mod handlers;
 mod images;
 mod initiative_readings;
+mod machine;
 mod moves;
 mod name_check;
 mod own_tab;
@@ -60,6 +61,7 @@ pub use crate::github::{
     Checks, GithubSettings, NotRead, PrState, PullRequestReading, read_commit_checks,
     read_pull_request,
 };
+pub use crate::machine::MachineSettings;
 pub use crate::name_check::{NameCheckSettings, NameCheckSources};
 use crate::paired_devices::Clock;
 pub use crate::pull_request_refresh::PullRequestRefreshSettings;
@@ -92,6 +94,7 @@ pub struct App {
     sweep_interval: Duration,
     titles_interval: Duration,
     usage_runs: UsageRunSettings,
+    machine: MachineSettings,
     shutdown: CancellationToken,
 }
 
@@ -176,6 +179,7 @@ impl App {
             sweep_interval: typed_delivery::SWEEP_INTERVAL,
             titles_interval: titles::PASS_INTERVAL,
             usage_runs: UsageRunSettings::default(),
+            machine: MachineSettings::default(),
             shutdown,
         }
     }
@@ -209,6 +213,14 @@ impl App {
     #[must_use]
     pub fn running_usage_with(mut self, settings: UsageRunSettings) -> Self {
         self.usage_runs = settings;
+        self
+    }
+
+    /// The application with the CPU and memory of the machine read as `settings` say, in place
+    /// of every five seconds from the system's files.
+    #[must_use]
+    pub fn reading_machine_with(mut self, settings: MachineSettings) -> Self {
+        self.machine = settings;
         self
     }
 
@@ -246,9 +258,9 @@ impl App {
     /// that Claude Code gives the sessions, keeping the state and checks of open pull requests
     /// and of what the plans of initiatives name, keeping the images directory within its limits,
     /// typing the input that is due into its sessions, sending the push notifications that are due,
-    /// when they are on, reading the usage of the Claude subscriptions, when that is on, and
-    /// checking that the local name is answered with the board's addresses, when the machine has a
-    /// local name. They run on the current Tokio runtime until the shutdown handle is cancelled,
+    /// when they are on, reading the usage of the Claude subscriptions, when that is on, sampling
+    /// the CPU and memory of the machine while they are asked for, and checking that the local
+    /// name is answered with the board's addresses, when the machine has a local name. They run on the current Tokio runtime until the shutdown handle is cancelled,
     /// and the handle returned finishes once all of them have.
     #[must_use]
     pub fn spawn_background(&self) -> Option<JoinHandle<()>> {
@@ -265,6 +277,11 @@ impl App {
         ));
         tasks.spawn(images::keep_bounded(
             Arc::clone(&self.state),
+            self.shutdown.clone(),
+        ));
+        tasks.spawn(machine::sampler::run(
+            Arc::clone(&self.state),
+            self.machine.clone(),
             self.shutdown.clone(),
         ));
         tasks.spawn(typed_delivery::resume(Arc::clone(&self.state)));

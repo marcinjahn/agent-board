@@ -9,6 +9,7 @@ mod images;
 mod initiative;
 mod items;
 mod local_name;
+mod machine;
 mod mirrored_items;
 mod name_check;
 mod page;

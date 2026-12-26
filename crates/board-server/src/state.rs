@@ -28,6 +28,7 @@ use crate::error::{Error, chain};
 use crate::images;
 use crate::images::directory::ImagesDirectory;
 use crate::initiative_readings::InitiativeReadings;
+use crate::machine::sampler::KeptMachine;
 use crate::moves::Moves;
 use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
@@ -81,6 +82,7 @@ pub(crate) struct AppState {
     /// What stays stored while there are no push notifications.
     pub kept_subscriptions: KeptSubscriptions,
     pub usage: KeptUsage,
+    pub machine: KeptMachine,
     pub session_keys: SessionKeys,
     pub callers: CallersRecord,
     /// Shared, as writing its list blocks and so runs on other threads; it has locks of its own.
@@ -131,6 +133,7 @@ impl AppState {
             push: Err(PushUnavailable::Off(PushOff::NotOn)),
             kept_subscriptions: KeptSubscriptions::new(&config.push),
             usage: KeptUsage::default(),
+            machine: KeptMachine::default(),
             session_keys: SessionKeys::default(),
             callers: CallersRecord::default(),
             paired_devices: Arc::new(PairedDevices::nowhere(shutdown.clone())),

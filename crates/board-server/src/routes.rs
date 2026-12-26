@@ -45,6 +45,8 @@ pub(crate) enum Route {
     Addresses,
     /// Reads the last reading of the usage, which the board lock does not guard.
     Usage,
+    /// Reads what is kept of the machine's CPU and memory, which the board lock does not guard.
+    Machine,
     /// Reads the record of who called, which the board lock does not guard.
     Callers,
     /// A session's registration report, which asks the session hosts before it takes the board
@@ -147,6 +149,7 @@ impl Route {
         let locked = match (method.as_str(), segments.as_slice()) {
             ("GET", ["addresses"]) => return Some(Self::Addresses),
             ("GET", ["usage"]) => return Some(Self::Usage),
+            ("GET", ["machine"]) => return Some(Self::Machine),
             ("GET", ["callers"]) => return Some(Self::Callers),
             ("POST", ["sessions", sid, "registration"]) => {
                 return Some(Self::Register(Id::parse(sid)?));
@@ -241,6 +244,7 @@ impl Route {
         match self {
             Self::Addresses => "GET /api/addresses",
             Self::Usage => "GET /api/usage",
+            Self::Machine => "GET /api/machine",
             Self::Callers => "GET /api/callers",
             Self::Register(_) => "POST /api/sessions/<sid>/registration",
             Self::EndSession(_) => "POST /api/sessions/<sid>/ending",
@@ -284,6 +288,7 @@ impl Route {
         match self {
             Self::Addresses => Ok(handlers::addresses::get(&app)),
             Self::Usage => Ok(handlers::usage::get(&app)),
+            Self::Machine => Ok(handlers::machine::get(&app)),
             Self::Callers => Ok(handlers::callers::get(&app)),
             Self::Register(sid) => {
                 handlers::registration::register(app, sid, &input, credential).await
@@ -522,6 +527,7 @@ mod tests {
             Some(Route::Addresses)
         );
         assert_eq!(parse(&Method::GET, "/api/usage"), Some(Route::Usage));
+        assert_eq!(parse(&Method::GET, "/api/machine"), Some(Route::Machine));
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s/registration"),
             Some(Route::Register(id("s")))
@@ -747,6 +753,7 @@ mod tests {
         assert_eq!(parse(&Method::PATCH, "/api/cleanup"), None);
         assert_eq!(parse(&Method::POST, "/api/addresses"), None);
         assert_eq!(parse(&Method::POST, "/api/usage"), None);
+        assert_eq!(parse(&Method::POST, "/api/machine"), None);
         assert_eq!(parse(&Method::GET, "/api/shutdown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/registration"), None);
         for method in [Method::GET, Method::PATCH, Method::PUT, Method::DELETE] {

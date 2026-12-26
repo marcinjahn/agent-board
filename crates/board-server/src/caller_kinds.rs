@@ -179,6 +179,7 @@ impl Route {
     pub const fn row(&self) -> Row {
         match self {
             Self::Addresses
+            | Self::Machine
             | Self::EndSession(_)
             | Self::EndStarting(_)
             | Self::TakeImage(_)
@@ -363,6 +364,7 @@ mod tests {
         let (get, post, patch) = (Method::GET, Method::POST, Method::PATCH);
         let device: &[(&Method, &str)] = &[
             (&get, "/api/addresses"),
+            (&get, "/api/machine"),
             (&post, "/api/sessions/s/ending"),
             (&post, "/api/sessions/s/images"),
             (&get, "/api/sessions/s/initiative"),

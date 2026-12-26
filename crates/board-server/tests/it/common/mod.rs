@@ -19,8 +19,8 @@ use board_core::json::to_file_text;
 use board_core::listen::ListenAddresses;
 use board_server::test_support::{PairingClockByHand, PushStandIn};
 use board_server::{
-    App, GithubSettings, NameCheckSettings, OwnersChannel, PullRequestRefreshSettings,
-    SessionHostTimings, StartTimings, UsageRunSettings,
+    App, GithubSettings, MachineSettings, NameCheckSettings, OwnersChannel,
+    PullRequestRefreshSettings, SessionHostTimings, StartTimings, UsageRunSettings,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -173,6 +173,14 @@ impl Harness {
         harness
     }
 
+    /// A board that reads the CPU and memory as `settings` say. Every other one is given files
+    /// that do not exist.
+    pub fn with_machine_files(settings: MachineSettings) -> Self {
+        let mut harness = Self::new();
+        harness.app = harness.app.reading_machine_with(settings);
+        harness
+    }
+
     /// The same board, looked through for input to type every `interval`.
     pub fn sweeping_every(mut self, interval: Duration) -> Self {
         self.app = self.app.sweeping_every(interval);
@@ -216,9 +224,15 @@ impl Harness {
             systemctl: missing("no-systemctl"),
             ..UsageRunSettings::default()
         };
+        let no_machine_files = MachineSettings {
+            stat_file: dir.path().join("no-stat"),
+            meminfo_file: dir.path().join("no-meminfo"),
+            ..MachineSettings::default()
+        };
         let app = app(config)
             .refreshing_pull_requests(no_gh)
-            .running_usage_with(no_user_manager);
+            .running_usage_with(no_user_manager)
+            .reading_machine_with(no_machine_files);
         Self {
             dir,
             app,
