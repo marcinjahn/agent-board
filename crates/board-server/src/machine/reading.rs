@@ -1,5 +1,6 @@
 //! What the two files of the system say of the CPU and the memory.
 
+use std::fmt::Display;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -72,6 +73,23 @@ pub(super) fn read_file<T>(
 ) -> Result<T, ReadFailure> {
     let text = fs::read_to_string(file).map_err(|error| ReadFailure::Unreadable(error.kind()))?;
     parse(&text).ok_or(ReadFailure::NotUnderstood)
+}
+
+/// Logs that reading `what` began to fail, fails for another reason or works again, and keeps the
+/// failure in `logged`, so that each is logged once.
+pub(super) fn log_change<F: Copy + PartialEq + Display>(
+    logged: &mut Option<F>,
+    failure: Option<F>,
+    what: &dyn Display,
+) {
+    if *logged == failure {
+        return;
+    }
+    match failure {
+        Some(failure) => tracing::warn!("cannot read {what}: {failure}"),
+        None => tracing::info!("{what} can be read again"),
+    }
+    *logged = failure;
 }
 
 /// The counters of the line `cpu` of `/proc/stat`.

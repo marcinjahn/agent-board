@@ -1,15 +1,17 @@
-//! What the board answers of the machine, from what it has kept.
+//! What the board answers of the machine and its sessions, from what it has kept.
 
 use board_core::time::format_millis;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::sampler::{Current, MachineSnapshot};
+use super::sampler::{Current, MachineSnapshot, SessionsSnapshot};
+use super::sessions::{SessionFigures, SessionLine};
 
 #[derive(Serialize)]
 struct MachineAnswer {
     cpu: CpuAnswer,
     memory: MemoryAnswer,
+    sessions: SessionsAnswer,
 }
 
 #[derive(Serialize)]
@@ -42,6 +44,42 @@ struct MemoryAnswer {
 struct MemoryPoint {
     at: String,
     used_bytes: u64,
+}
+
+#[derive(Serialize)]
+struct SessionsAnswer {
+    state: State,
+    list: Vec<SessionAnswer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    other: Option<OtherAnswer>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionAnswer {
+    session_id: String,
+    state: SessionState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cpu_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memory_bytes: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OtherAnswer {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cpu_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memory_bytes: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SessionState {
+    Ok,
+    Measuring,
+    CannotBeRead,
 }
 
 #[derive(Serialize)]
@@ -83,7 +121,34 @@ pub(crate) fn build(snapshot: &MachineSnapshot) -> Value {
                 })
                 .collect(),
         },
+        sessions: sessions(&snapshot.sessions),
     })
+}
+
+fn sessions(snapshot: &SessionsSnapshot) -> SessionsAnswer {
+    let (state, other) = told(snapshot.other);
+    SessionsAnswer {
+        state,
+        list: snapshot.list.iter().map(session).collect(),
+        other: other.map(|other| OtherAnswer {
+            cpu_percent: other.cpu_percent,
+            memory_bytes: other.memory_bytes,
+        }),
+    }
+}
+
+fn session(line: &SessionLine) -> SessionAnswer {
+    let (state, used) = match line.figures {
+        SessionFigures::Ok(used) => (SessionState::Ok, Some(used)),
+        SessionFigures::Measuring => (SessionState::Measuring, None),
+        SessionFigures::CannotBeRead => (SessionState::CannotBeRead, None),
+    };
+    SessionAnswer {
+        session_id: line.sid.clone(),
+        state,
+        cpu_percent: used.map(|used| used.cpu_percent),
+        memory_bytes: used.map(|used| used.memory_bytes),
+    }
 }
 
 /// The state of a meter, with its value if it has one.

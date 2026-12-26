@@ -216,8 +216,9 @@ impl App {
         self
     }
 
-    /// The application with the CPU and memory of the machine read as `settings` say, in place
-    /// of every five seconds from the system's files.
+    /// The application with the CPU and memory of the machine and its sessions read as `settings`
+    /// say, in place of every five seconds from the system's files and without a runtime
+    /// directory.
     #[must_use]
     pub fn reading_machine_with(mut self, settings: MachineSettings) -> Self {
         self.machine = settings;
@@ -259,9 +260,10 @@ impl App {
     /// and of what the plans of initiatives name, keeping the images directory within its limits,
     /// typing the input that is due into its sessions, sending the push notifications that are due,
     /// when they are on, reading the usage of the Claude subscriptions, when that is on, sampling
-    /// the CPU and memory of the machine while they are asked for, and checking that the local
-    /// name is answered with the board's addresses, when the machine has a local name. They run on the current Tokio runtime until the shutdown handle is cancelled,
-    /// and the handle returned finishes once all of them have.
+    /// the CPU and memory of the machine and its sessions while they are asked for, and checking
+    /// that the local name is answered with the board's addresses, when the machine has a local
+    /// name. They run on the current Tokio runtime until the shutdown handle is cancelled, and the
+    /// handle returned finishes once all of them have.
     #[must_use]
     pub fn spawn_background(&self) -> Option<JoinHandle<()>> {
         let mut tasks = JoinSet::new();

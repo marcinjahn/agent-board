@@ -4,17 +4,18 @@ use std::collections::BTreeSet;
 use std::future::IntoFuture;
 use std::io::{self, Write};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use axum::Extension;
-use board_core::config::{Config, ConfigError};
+use board_core::config::{Config, ConfigError, XDG_RUNTIME_DIR_VARIABLE};
 use board_core::settings::OldNameUsed;
 use board_core::store::{Store, StoreError};
 use board_server::cleanup::{
     Criteria, Directories, Entry, Extent, UnreadableDirectory, ask_session_hosts, gather, remove,
     select,
 };
-use board_server::{App, OwnersChannel};
+use board_server::{App, MachineSettings, OwnersChannel};
 use board_session_host::socket_dir::SocketDirectory;
 use tokio::runtime::Builder;
 
@@ -154,6 +155,14 @@ async fn serve(config: Config) -> Result<(), ServeError> {
             App::new(config)
         }
     };
+    // A cage knows this variable alone, so the board's own directory settings have no say in it.
+    let runtime_directory = std::env::var_os(XDG_RUNTIME_DIR_VARIABLE)
+        .map(PathBuf::from)
+        .filter(|directory| directory.is_absolute());
+    let app = app.reading_machine_with(MachineSettings {
+        runtime_directory,
+        ..MachineSettings::default()
+    });
     let background = app.spawn_background();
     for address in extra {
         sockets::serve_extra(&app, address, port, refusal);

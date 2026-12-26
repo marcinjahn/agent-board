@@ -175,8 +175,8 @@ impl Harness {
 
     /// A board that reads the CPU and memory as `settings` say. Every other one is given files
     /// that do not exist.
-    pub fn with_machine_files(settings: MachineSettings) -> Self {
-        let mut harness = Self::new();
+    pub fn with_machine_files(adjust: impl FnOnce(&mut Config), settings: MachineSettings) -> Self {
+        let mut harness = Self::with_config(adjust);
         harness.app = harness.app.reading_machine_with(settings);
         harness
     }
@@ -224,11 +224,7 @@ impl Harness {
             systemctl: missing("no-systemctl"),
             ..UsageRunSettings::default()
         };
-        let no_machine_files = MachineSettings {
-            stat_file: dir.path().join("no-stat"),
-            meminfo_file: dir.path().join("no-meminfo"),
-            ..MachineSettings::default()
-        };
+        let no_machine_files = no_machine_files(dir.path());
         let app = app(config)
             .refreshing_pull_requests(no_gh)
             .running_usage_with(no_user_manager)
@@ -364,6 +360,19 @@ impl Harness {
             .method(method)
             .uri(path)
             .header(header::HOST, host)
+    }
+}
+
+/// Settings that read the CPU and memory of nothing: `directory` has none of their files, and
+/// there is no runtime directory.
+pub fn no_machine_files(directory: &Path) -> MachineSettings {
+    MachineSettings {
+        stat_file: directory.join("no-stat"),
+        meminfo_file: directory.join("no-meminfo"),
+        proc_directory: directory.join("no-proc"),
+        control_groups: directory.join("no-control-groups"),
+        runtime_directory: None,
+        ..MachineSettings::default()
     }
 }
 

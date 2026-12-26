@@ -1,9 +1,9 @@
 //! What the server knows of the CPU and memory, and the loop that samples them while asked.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use board_session_host::socket_dir::SocketDirectory;
 use jiff::Timestamp;
 use tokio::sync::Notify;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -11,7 +11,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::MachineSettings;
 use super::history::History;
-use super::reading::{self, CpuCounters, MemoryUse, ReadFailure, Readings};
+use super::other::{OtherUse, other};
+use super::reading::{self, CpuCounters, MemoryUse, ReadFailure, Readings, log_change};
+use super::sessions::{SessionFigures, SessionLine, Sessions};
 use crate::state::AppState;
 
 /// The value of a meter as of the last sample.
@@ -31,6 +33,15 @@ pub(super) struct Meter<V, P> {
     pub history: History<P>,
 }
 
+impl<V> Current<V> {
+    fn ok(self) -> Option<V> {
+        match self {
+            Self::Ok(value) => Some(value),
+            Self::Measuring | Self::NotAvailable => None,
+        }
+    }
+}
+
 impl<V: Copy, P> Meter<V, P> {
     fn set(&mut self, current: Current<V>, point: fn(V) -> P, at: Timestamp) {
         self.current = current;
@@ -40,12 +51,29 @@ impl<V: Copy, P> Meter<V, P> {
     }
 }
 
+/// The sessions as of the last sample.
+#[derive(Debug, Clone, Default)]
+pub(super) struct SessionsSnapshot {
+    pub list: Vec<SessionLine>,
+    /// What no session of the list accounts for, which is known when the list is.
+    pub other: Current<OtherUse>,
+}
+
+/// What one sample gave.
+#[derive(Debug)]
+pub(super) struct Sample {
+    pub readings: Readings,
+    /// The live sessions, unless the processes could not be read.
+    pub sessions: Result<Vec<SessionLine>, ReadFailure>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MachineSnapshot {
     /// The busy share of the CPU, in percent.
     pub(super) cpu: Meter<f64, f64>,
     /// The memory in use; its history holds the used bytes.
     pub(super) memory: Meter<MemoryUse, u64>,
+    pub(super) sessions: SessionsSnapshot,
 }
 
 #[derive(Default)]
@@ -89,21 +117,31 @@ impl KeptMachine {
         if !is_asked {
             kept.snapshot.cpu.current = Current::Measuring;
             kept.snapshot.memory.current = Current::Measuring;
+            kept.snapshot.sessions = SessionsSnapshot::default();
         }
         !is_asked
     }
 
     /// Keeps what a sample taken `now` gave, telling the CPU use from the `earlier` counters, and
     /// returns the counters to compare the next sample with.
-    fn note(
+    pub(super) fn note(
         &self,
-        readings: Readings,
+        sample: Sample,
         earlier: Option<CpuCounters>,
         now: Timestamp,
     ) -> Option<CpuCounters> {
+        let Sample { readings, sessions } = sample;
         let mut kept = self.lock();
-        log_change(&mut kept.cpu_failure, readings.cpu.err(), "CPU use");
-        log_change(&mut kept.memory_failure, readings.memory.err(), "memory use");
+        log_change(
+            &mut kept.cpu_failure,
+            readings.cpu.err(),
+            &"the CPU use of the machine",
+        );
+        log_change(
+            &mut kept.memory_failure,
+            readings.memory.err(),
+            &"the memory use of the machine",
+        );
 
         let cpu = match readings.cpu {
             Ok(counters) => earlier
@@ -116,6 +154,7 @@ impl KeptMachine {
         kept.snapshot
             .memory
             .set(memory, |memory| memory.used_bytes, now);
+        kept.snapshot.sessions = sessions_beside(cpu, memory, sessions);
         readings.cpu.ok()
     }
 
@@ -125,41 +164,99 @@ impl KeptMachine {
     }
 }
 
-fn log_change(logged: &mut Option<ReadFailure>, failure: Option<ReadFailure>, what: &str) {
-    if *logged == failure {
-        return;
-    }
-    match failure {
-        Some(failure) => tracing::warn!("cannot read the {what} of the machine: {failure}"),
-        None => tracing::info!("the {what} of the machine can be read again"),
-    }
-    *logged = failure;
+/// The sessions of a sample, with what they leave of the machine's figures of the same sample.
+fn sessions_beside(
+    cpu: Current<f64>,
+    memory: Current<MemoryUse>,
+    sessions: Result<Vec<SessionLine>, ReadFailure>,
+) -> SessionsSnapshot {
+    let Ok(list) = sessions else {
+        return SessionsSnapshot {
+            list: Vec::new(),
+            other: Current::NotAvailable,
+        };
+    };
+    let uses: Vec<_> = list
+        .iter()
+        .filter_map(|line| match line.figures {
+            SessionFigures::Ok(used) => Some(used),
+            SessionFigures::Measuring | SessionFigures::CannotBeRead => None,
+        })
+        .collect();
+    let used_bytes = memory.ok().map(|memory| memory.used_bytes);
+    let other = cpu.ok().map_or(Current::Measuring, |percent| {
+        Current::Ok(other(Some(percent), used_bytes, &uses))
+    });
+    SessionsSnapshot { list, other }
 }
 
-/// Samples the machine while it is asked for, until `shutdown`.
+/// Samples the machine and its sessions while they are asked for, until `shutdown`.
 pub(crate) async fn run(
     app: Arc<AppState>,
     settings: MachineSettings,
     shutdown: CancellationToken,
 ) {
-    let read = || read_off_the_runtime(settings.stat_file.clone(), settings.meminfo_file.clone());
-    sample_while_asked(&app.machine, &settings, read, &shutdown).await;
+    run_with(app, Arc::default(), settings, shutdown).await;
 }
 
-async fn read_off_the_runtime(stat_file: PathBuf, meminfo_file: PathBuf) -> Readings {
-    let reading = tokio::task::spawn_blocking(move || reading::read(&stat_file, &meminfo_file));
-    match reading.await {
-        Ok(readings) => readings,
+/// Runs as [`run`] does, with what is known of the `sessions` already.
+pub(super) async fn run_with(
+    app: Arc<AppState>,
+    sessions: Arc<Sessions>,
+    settings: MachineSettings,
+    shutdown: CancellationToken,
+) {
+    let sockets = app
+        .config
+        .control_sockets
+        .clone()
+        .map(SocketDirectory::new);
+    let shared = Arc::new(settings.clone());
+    let read = |earlier| {
+        take_sample(
+            Arc::clone(&app),
+            Arc::clone(&sessions),
+            Arc::clone(&shared),
+            earlier,
+        )
+    };
+    // Beside the sampling, as a session host can take its time to answer.
+    tokio::select! {
+        () = sample_while_asked(&app.machine, &settings, read, &shutdown) => {}
+        () = sessions.confirm_listed(sockets.as_ref(), &settings.proc_directory) => {}
+    }
+}
+
+/// Takes one sample. The CPU use of the sessions is told from the sample that gave the `earlier`
+/// counters.
+pub(super) async fn take_sample(
+    app: Arc<AppState>,
+    sessions: Arc<Sessions>,
+    settings: Arc<MachineSettings>,
+    earlier: Option<CpuCounters>,
+) -> Sample {
+    sessions.list(&app).await;
+    let sampling = tokio::task::spawn_blocking(move || {
+        let readings = reading::read(&settings.stat_file, &settings.meminfo_file);
+        Sample {
+            readings,
+            sessions: sessions.sample(&settings, earlier, readings.cpu.ok()),
+        }
+    });
+    match sampling.await {
+        Ok(sample) => sample,
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
         // The runtime is shutting down.
         Err(_) => std::future::pending().await,
     }
 }
 
-async fn sample_while_asked<R: Future<Output = Readings>>(
+/// Takes a sample with `read` every interval while somebody asks. It is given the CPU counters of
+/// the sample before, or `None` when no value may be told from that one.
+async fn sample_while_asked<R: Future<Output = Sample>>(
     kept: &KeptMachine,
     settings: &MachineSettings,
-    mut read: impl FnMut() -> R,
+    mut read: impl FnMut(Option<CpuCounters>) -> R,
     shutdown: &CancellationToken,
 ) {
     let sampling = async {
@@ -174,8 +271,8 @@ async fn sample_while_asked<R: Future<Output = Readings>>(
                 if kept.pause_unless_asked(settings.asked_for) {
                     break;
                 }
-                let readings = read().await;
-                earlier = kept.note(readings, earlier, (settings.clock)());
+                let sample = read(earlier).await;
+                earlier = kept.note(sample, earlier, (settings.clock)());
             }
         }
     };
@@ -207,6 +304,14 @@ mod tests {
                 used_bytes: 1024,
                 total_bytes: 4096,
             }),
+        }
+    }
+
+    /// A sample without sessions.
+    fn sample(readings: Readings) -> Sample {
+        Sample {
+            readings,
+            sessions: Ok(Vec::new()),
         }
     }
 
@@ -246,12 +351,12 @@ mod tests {
         let reads = RefCell::new(Vec::new());
         let busy = Cell::new(25);
         let sums = Cell::new((0, 0));
-        let read = || {
+        let read = |_| {
             reads.borrow_mut().push(begun.elapsed().as_secs());
             let (busy_sum, idle_sum) = sums.get();
             let next = (busy_sum + busy.get(), idle_sum + 75);
             sums.set(next);
-            std::future::ready(readings(next.0, next.1))
+            std::future::ready(sample(readings(next.0, next.1)))
         };
         tokio::select! {
             () = sample_while_asked(&kept, &settings, read, &shutdown) => {
@@ -341,7 +446,7 @@ mod tests {
         let sampling = sample_while_asked(
             &kept,
             &settings,
-            || std::future::ready(readings(1, 1)),
+            |_| std::future::ready(sample(readings(1, 1))),
             &shutdown,
         );
         let stopping = async {
@@ -355,7 +460,7 @@ mod tests {
     #[test]
     fn each_meter_fails_on_its_own_and_adds_no_point_then() {
         let kept = KeptMachine::default();
-        let first = kept.note(readings(25, 75), None, at(1));
+        let first = kept.note(sample(readings(25, 75)), None, at(1));
         assert_eq!(cpu(&kept), Current::Measuring);
         assert_eq!(cpu_history(&kept), [] as [f64; 0]);
 
@@ -363,7 +468,7 @@ mod tests {
             memory: Err(UNREADABLE),
             ..readings(50, 150)
         };
-        let second = kept.note(without_memory, first, at(2));
+        let second = kept.note(sample(without_memory), first, at(2));
         assert_eq!(cpu(&kept), Current::Ok(25.0));
         let snapshot = kept.lock().snapshot.clone();
         assert_eq!(snapshot.memory.current, Current::NotAvailable);
@@ -373,7 +478,7 @@ mod tests {
             cpu: Err(UNREADABLE),
             ..readings(0, 0)
         };
-        let third = kept.note(without_cpu, second, at(3));
+        let third = kept.note(sample(without_cpu), second, at(3));
         assert_eq!(cpu(&kept), Current::NotAvailable);
         assert_eq!(third, None);
         assert_eq!(cpu_history(&kept), [25.0]);

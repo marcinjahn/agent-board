@@ -1,4 +1,5 @@
-//! `GET /api/machine`: the CPU and memory of the machine, as the server holds them.
+//! `GET /api/machine`: the CPU and memory of the machine and of each running session, as
+//! the server holds them.
 
 use serde_json::Value;
 
