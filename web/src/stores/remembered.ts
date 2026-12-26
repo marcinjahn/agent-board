@@ -12,7 +12,7 @@ export const TURN_NOTIFY_PREF_KEY = "agent-board.turn-notifications";
 export const NOTIFIED_KEY = "agent-board.notified";
 /* The id the host gave this browser when a tap subscribed it to push notifications. */
 export const PUSH_DEVICE_KEY = "agent-board.push-device";
-export const VIEWS_KEY = "agent-board.views";
+const VIEWS_KEY = "agent-board.views";
 export const TERMINAL_KEY = "agent-board.terminal";
 
 /* The user closed the Control view of the side-by-side layout. */
