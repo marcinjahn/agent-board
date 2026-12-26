@@ -302,7 +302,9 @@ impl UsageSettings {
     fn read(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Self, ConfigError> {
         let defaults = Self::defaults();
         let (refresh, adjustment) = read_trimmed(settings, USAGE_REFRESH_MINUTES)
-            .map_or((defaults.refresh, None), |value| parse_usage_refresh(&value));
+            .map_or((defaults.refresh, None), |value| {
+                parse_usage_refresh(&value)
+            });
         Ok(Self {
             enabled: settings.get(USAGE).map_or(Ok(false), parse_switch)?,
             command: read_trimmed(settings, USAGE_COMMAND).unwrap_or(defaults.command),

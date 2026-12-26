@@ -1,4 +1,5 @@
-//! Stand-ins for what no test may touch: the push services and the desktop.
+//! Stand-ins for what no test may touch, the push services and the desktop, and a look at what the
+//! server keeps to itself.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -11,7 +12,14 @@ use jiff::Timestamp;
 use crate::push::engine::PushParts;
 use crate::push::message::PushRequest;
 use crate::push::sender::{Failure, Outcome, PushSender};
+pub use crate::usage::{RunFailure, UsageSnapshot};
 use crate::{App, Options};
+
+/// What the server knows of the usage of the Claude subscriptions.
+#[must_use]
+pub fn usage(app: &App) -> UsageSnapshot {
+    app.state.usage.snapshot()
+}
 
 /// Takes the place of the push services and of the signal of the user's presence. A push is
 /// accepted unless told otherwise, and the user is at this computer until set otherwise.

@@ -41,7 +41,7 @@ board-desktop = { workspace = true, features = ["test-support"] }
 board-server = { path = ".", features = ["test-support"] }
 ece-native.workspace = true
 rqrr.workspace = true
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true

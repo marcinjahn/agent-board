@@ -152,7 +152,10 @@ fn status(row: Object<'_>) -> AccountStatus {
         (Some("api_key"), _) => AccountStatus::ApiKey,
         (
             Some(
-                "ok" | "token_expired" | "foreign_credential" | "keychain_unavailable"
+                "ok"
+                | "token_expired"
+                | "foreign_credential"
+                | "keychain_unavailable"
                 | "unavailable",
             ),
             _,
@@ -264,7 +267,7 @@ mod tests {
                 percent: Some(44.0),
                 resets_at: Some(time("2030-01-03T05:00:00Z")),
             }),
-            age: Some(Duration::from_secs(187_200)),
+            age: Some(Duration::from_hours(52)),
         }
     }
 

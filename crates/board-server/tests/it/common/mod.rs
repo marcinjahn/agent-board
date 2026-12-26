@@ -20,7 +20,7 @@ use board_core::listen::ListenAddresses;
 use board_server::test_support::PushStandIn;
 use board_server::{
     App, GithubSettings, NameCheckSettings, PullRequestRefreshSettings, SessionHostTimings,
-    StartTimings,
+    StartTimings, UsageRunSettings,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -149,6 +149,14 @@ impl Harness {
         harness
     }
 
+    /// A board that reads the usage as `settings` say, if `adjust` switches that on. Every other
+    /// one is given a `systemd-run` and a `systemctl` that do not exist.
+    pub fn with_usage_runs(adjust: impl FnOnce(&mut Config), settings: UsageRunSettings) -> Self {
+        let mut harness = Self::with_config(adjust);
+        harness.app = harness.app.running_usage_with(settings);
+        harness
+    }
+
     /// The same board, looked through for input to type every `interval`.
     pub fn sweeping_every(mut self, interval: Duration) -> Self {
         self.app = self.app.sweeping_every(interval);
@@ -183,9 +191,21 @@ impl Harness {
             },
             ..PullRequestRefreshSettings::default()
         };
+        let missing = |program| {
+            let path = dir.path().join(program);
+            path.to_str().expect("a UTF-8 path").to_owned()
+        };
+        let no_user_manager = UsageRunSettings {
+            systemd_run: missing("no-systemd-run"),
+            systemctl: missing("no-systemctl"),
+            ..UsageRunSettings::default()
+        };
+        let app = app(config)
+            .refreshing_pull_requests(no_gh)
+            .running_usage_with(no_user_manager);
         Self {
             dir,
-            app: app(config).refreshing_pull_requests(no_gh),
+            app,
             port: PORT,
         }
     }

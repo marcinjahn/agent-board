@@ -34,6 +34,7 @@ mod terminal;
 pub mod test_support;
 mod titles;
 mod typed_delivery;
+mod usage;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -61,6 +62,7 @@ pub use crate::session_hosts::SessionHostTimings;
 pub use crate::start::StartTimings;
 use crate::state::AppState;
 pub use crate::typed_delivery::DeliveryTimings;
+pub use crate::usage::UsageRunSettings;
 
 /// What an [`App`] may be given besides its configuration.
 #[derive(Default)]
@@ -81,6 +83,7 @@ pub struct App {
     pull_request_refresh: PullRequestRefreshSettings,
     sweep_interval: Duration,
     titles_interval: Duration,
+    usage_runs: UsageRunSettings,
     shutdown: CancellationToken,
 }
 
@@ -163,6 +166,7 @@ impl App {
             pull_request_refresh: PullRequestRefreshSettings::default(),
             sweep_interval: typed_delivery::SWEEP_INTERVAL,
             titles_interval: titles::PASS_INTERVAL,
+            usage_runs: UsageRunSettings::default(),
             shutdown,
         }
     }
@@ -188,6 +192,14 @@ impl App {
     #[must_use]
     pub const fn reading_titles_every(mut self, interval: Duration) -> Self {
         self.titles_interval = interval;
+        self
+    }
+
+    /// The application with the usage read as `settings` say, in place of with the `systemd-run`
+    /// and `systemctl` found on `PATH`.
+    #[must_use]
+    pub fn running_usage_with(mut self, settings: UsageRunSettings) -> Self {
+        self.usage_runs = settings;
         self
     }
 
@@ -225,9 +237,10 @@ impl App {
     /// that Claude Code gives the sessions, keeping the state and checks of open pull requests
     /// and of what the plans of initiatives name, keeping the images directory within its limits,
     /// typing the input that is due into its sessions, sending the push notifications that are due,
-    /// when they are on, and checking that the local name is answered with the board's addresses,
-    /// when the machine has a local name. They run on the current Tokio runtime until the shutdown
-    /// handle is cancelled, and the handle returned finishes once all of them have.
+    /// when they are on, reading the usage of the Claude subscriptions, when that is on, and
+    /// checking that the local name is answered with the board's addresses, when the machine has a
+    /// local name. They run on the current Tokio runtime until the shutdown handle is cancelled,
+    /// and the handle returned finishes once all of them have.
     #[must_use]
     pub fn spawn_background(&self) -> Option<JoinHandle<()>> {
         let mut tasks = JoinSet::new();
@@ -259,6 +272,13 @@ impl App {
         }
         if let Ok(push) = &self.state.push {
             tasks.spawn(Arc::clone(push).run(Arc::clone(&self.state), self.shutdown.clone()));
+        }
+        if self.state.config.usage.enabled {
+            tasks.spawn(usage::collector::run(
+                Arc::clone(&self.state),
+                self.usage_runs.clone(),
+                self.shutdown.clone(),
+            ));
         }
         Some(tokio::spawn(async move {
             let mut panicked = None;

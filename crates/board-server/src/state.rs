@@ -42,6 +42,7 @@ use crate::start::StartTimings;
 use crate::starting::StartingSessions;
 use crate::titles::Titles;
 use crate::typed_delivery::TypedDeliveries;
+use crate::usage::collector::KeptUsage;
 
 pub(crate) struct AppState {
     pub config: Config,
@@ -76,6 +77,7 @@ pub(crate) struct AppState {
     pub push: Result<Arc<PushEngine>, PushUnavailable>,
     /// What stays stored while there are no push notifications.
     pub kept_subscriptions: KeptSubscriptions,
+    pub usage: KeptUsage,
     events: EventLog,
     boards: Mutex<Boards>,
     endings: Endings,
@@ -121,6 +123,7 @@ impl AppState {
             images: Arc::new(ImagesDirectory::new(&config.state_dir)),
             push: Err(PushUnavailable::Off(PushOff::NotOn)),
             kept_subscriptions: KeptSubscriptions::new(&config.push),
+            usage: KeptUsage::default(),
             shutdown,
             config,
         }
