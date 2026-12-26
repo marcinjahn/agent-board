@@ -3,12 +3,6 @@
 import type { View } from "./rules/page-layout.ts";
 
 export type PageScript = {
-  /** Draws the page again, at once or as soon as nothing holds a redraw back. */
-  requestRedraw(): void;
-  /** Draws the page again now. */
-  redraw(): void;
-  /** Runs a change of heights and keeps what is on screen where it was. */
-  keepPlace(change: () => void): void;
   /** Goes on in one of the two views of the selected session, without a redraw. */
   goOnIn(view: View): void;
   /** Gives the open terminal the font of the window's size, and says what the sides of a
@@ -52,15 +46,6 @@ export type PageScript = {
   /** Has what the page holds of the terminal of session `from` go on under the id `to`: its size
       and focus, and the message that was not sent. */
   handOverTerminal(from: string, to: string): void;
-  /** Asks for the detail that a view on screen lacks. */
-  askForDetails(): void;
-  /** Forgets the details that the board just taken in no longer speaks of. */
-  reviewDetails(): void;
-  /** Has the lists say anew how long ago something was. */
-  writeTimeLabels(): void;
-  /** Offers a key of the page to the Decisions view, and says whether it is done with: the view
-      acted on it or leaves it to the field or command block it was pressed in. */
-  takeDecisionsKey(event: KeyboardEvent): boolean;
 };
 
 let registered: PageScript | null = null;

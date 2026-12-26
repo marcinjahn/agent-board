@@ -5,6 +5,8 @@ import { placeStartForm } from "./components/start-form.tsx";
 import { cssValue } from "./css-values.ts";
 import { barStands, writeColumnWidths, writeCompactView } from "./frame.ts";
 import { pageScript } from "./page-script.ts";
+import { keepPlace } from "./place.ts";
+import { redraw } from "./redraw.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import type { ControlParts, DividerValues, View } from "./rules/page-layout.ts";
 import { controlLive, currentSession } from "./sessions.ts";
@@ -49,7 +51,7 @@ export function updateLayout(): void {
     LayoutStore.arrangement.value = arrangement;
     LayoutStore.fine.value = finePointer.matches;
     DrawingStore.listSid.value = null;
-    pageScript().redraw();
+    redraw();
   } else {
     resizeColumns();
     placeStartForm();
@@ -128,7 +130,7 @@ export function readTerminalClosed(): void {
 export function closeControlView(closed: boolean): void {
   Remembered.terminalClosed.value = closed;
   Remembered.storeValue(Remembered.TERMINAL_KEY, closed ? "closed" : null);
-  pageScript().redraw();
+  redraw();
 }
 
 /* ---------- the handles between the columns ---------- */
@@ -221,7 +223,7 @@ export function sizeColumns(): boolean {
   LayoutStore.sessionsWidth.value = sessions;
   LayoutStore.decisionsWidth.value = decisions;
   /* The lines in the lists wrap differently at another width. */
-  pageScript().keepPlace(() => writeColumnWidths(sessions, decisions));
+  keepPlace(() => writeColumnWidths(sessions, decisions));
   return true;
 }
 

@@ -340,3 +340,95 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
       });
     });
   });
+
+test("what an extra view draws with the tools is on the page", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add();
+  const replies = await BoardReplies.of(page);
+  replies.change((reply) => changeSession(reply, sid, { views: ["reading-list"] }));
+  for (const [id, fields] of Object.entries({
+    lent: {
+      title: "The Lighthouse Keeper's Almanac",
+      bookState: "overdue",
+      url: "https://library.example/almanac",
+      linkLabel: "Library entry",
+      note: "Lent from shelf 7.",
+    },
+    plain: { title: "A Field Guide" },
+    returned: { title: "Returned Already", status: "done" },
+  })) {
+    const reply = await page.request.patch(`/api/sessions/${sid}/items/${id}`, {
+      data: { kind: "book", ...fields },
+    });
+    expect(reply.ok(), `${id}: ${await reply.text()}`).toBe(true);
+  }
+  await page.goto(`/#${sid}`);
+
+  const lent = page.locator("#it-lent .body");
+  await expect(lent.locator(":scope > *")).toHaveCount(4);
+  await expect(lent.locator(":scope > :nth-child(1)")).toHaveClass("row");
+  await expect(lent.locator(".row > .title")).toHaveText(
+    "The Lighthouse Keeper's Almanac",
+  );
+  await expect(lent.locator(".row > .chip")).toHaveText("Overdue");
+  const link = lent.locator(":scope > a:nth-child(2)");
+  await expect(link).toHaveText("Library entry");
+  await expect(link).toHaveAttribute("href", "https://library.example/almanac");
+  await expect(lent.locator(":scope > .why:nth-child(3)")).toHaveText("Lent from shelf 7.");
+  await expect(lent.locator(":scope > button.idc:nth-child(4)")).toHaveCount(1);
+
+  await expect(
+    page.locator("#it-plain .body > *"),
+    "what the view leaves out as null is not there",
+  ).toHaveCount(2);
+
+  const group = page.getByRole("button", { name: "1 returned" });
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#it-returned")).toHaveCount(0);
+  await group.click();
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("#it-returned")).toHaveClass("gone");
+});
+
+test("a view may draw any item of the session, and a field keeps what is typed", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add();
+  const replies = await BoardReplies.of(page);
+  replies.change((reply) => changeSession(reply, sid, { views: ["loans"] }));
+  const write = async (id: string, title: string) => {
+    const reply = await page.request.patch(`/api/sessions/${sid}/items/${id}`, {
+      data: { kind: "loan", title },
+    });
+    expect(reply.ok(), `${id}: ${await reply.text()}`).toBe(true);
+  };
+  for (const id of ["loan-card", "loan-first", "loan-second"]) await write(id, id);
+  await page.goto(`/#${sid}`);
+
+  const rows = page.locator('[data-view="loans"] li');
+  const first = page.locator("#it-loan-first");
+  const second = page.locator("#it-loan-second");
+  await expect(rows).toHaveCount(2);
+  await expect(first.locator(".ord"), "the number of the row's own item").toHaveText("7");
+  await expect(second.locator(".ord"), "the number the module gives").toHaveText("L");
+  await expect(first.locator("button.idc")).toContainText("loan-first");
+
+  await expect(first.locator(".secret")).toBeHidden();
+  await expect(first.locator(".secret")).toHaveAttribute("translate", "no");
+  const days = first.getByLabel("Days");
+  await expect(days).toHaveValue("14");
+  await days.fill("21");
+  await days.blur();
+  await write("loan-fourth", "Another loan");
+  await replies.read();
+  await expect(page.locator('[data-view="loans"] .view-count')).toHaveText("4");
+  await expect(days).toHaveValue("21");
+
+  await page.route(`**/items/loan-second/user`, (route) => route.fulfill({ status: 500 }));
+  await second.getByRole("button", { name: "Send again" }).click();
+  await expect(second.locator(".unsaved")).toHaveText("That change was not saved. Try again.");
+  await expect(first.locator(".unsaved")).toBeHidden();
+});

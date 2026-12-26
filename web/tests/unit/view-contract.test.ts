@@ -344,7 +344,7 @@ const BROKEN: [
   ],
   [
     "draws with a browser global",
-    { draw: (row) => document.createElement(row.label) },
+    { draw: (row) => document.createElement(row.label) as never },
     /document is not defined/,
   ],
   [

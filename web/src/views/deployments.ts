@@ -1,6 +1,8 @@
 /* Deployments: the rows a deploy hub writes for the pull requests and workflow runs it takes through
    a deployment. Each row is an item of kind `deploy`; this is how they fill a custom view. */
 
+import type { VNode } from "preact";
+
 import type { Item } from "../payloads.ts";
 import * as ItemRules from "../rules/item-rules.ts";
 import type { Delivery } from "../rules/item-rules.ts";
@@ -205,7 +207,7 @@ function search(row: Row, terms: string[]): boolean {
   return row.searched !== undefined && ItemRules.found(row.searched, terms);
 }
 
-function draw(row: Row, tools: ViewTools): Element {
+function draw(row: Row, tools: ViewTools): VNode {
   if (row.itemId === undefined)
     return tools.row(
       { foldable: row.foldable, open: row.open },
@@ -234,7 +236,7 @@ function draw(row: Row, tools: ViewTools): Element {
   );
 }
 
-function runList(runs: Run[], tools: ViewTools): Element {
+function runList(runs: Run[], tools: ViewTools): VNode {
   return tools.element(
     "ul",
     { class: "runs", "aria-label": "Workflow runs" },

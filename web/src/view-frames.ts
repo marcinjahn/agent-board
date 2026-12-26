@@ -1,0 +1,31 @@
+/* The custom views of a session as they are framed now. */
+
+import { searchTerms } from "./search.ts";
+import * as BoardStore from "./stores/board.ts";
+import * as Remembered from "./stores/remembered.ts";
+import * as Views from "./views.ts";
+import type { Frame, ViewModule, ViewSession } from "./views.ts";
+
+/* The view modules that the Decisions view of `session` draws, from top to bottom. */
+export function viewsOf(session: ViewSession): ViewModule[] {
+  return Views.compose(session, Views.registered());
+}
+
+export function viewKey(sid: string, view: ViewModule): string {
+  return sid + "/view/" + view.name;
+}
+
+/* The session as a view module reads it. */
+export function withItems(session: ViewSession): ViewSession {
+  return { ...session, items: BoardStore.itemsBy.value[session.id] ?? [] };
+}
+
+/* The view as it is to be drawn now, or null where it is not, see Views.framed(). */
+export function framedView(session: ViewSession, view: ViewModule): Frame | null {
+  return Views.framed(view, {
+    session: withItems(session),
+    detail: BoardStore.details.value[viewKey(session.id, view)]?.detail ?? null,
+    memory: Remembered.folds.value[view.name] ?? [],
+    terms: searchTerms(),
+  });
+}

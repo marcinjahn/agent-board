@@ -2,19 +2,25 @@
 
 import { render } from "preact";
 
+import type { DecisionsSnapshot } from "./components/decisions-view.tsx";
 import { foldKeyHints } from "./components/key-hints.tsx";
 import { Page, observeStartBar } from "./components/page.tsx";
 import type { PageProps } from "./components/page.tsx";
 import * as PhoneBar from "./components/phone-bar.tsx";
+import { readRowValues } from "./components/row-values.ts";
 import * as SessionsList from "./components/sessions-list.tsx";
 import type { MoreBelow } from "./components/sessions-list.tsx";
 import { focusStartButton, startButtonHasFocus } from "./components/start-button.tsx";
 import { focusStartForm, isInStartForm, placeStartForm } from "./components/start-form.tsx";
 import { readRail } from "./components/terminal-rail.tsx";
 import { isInControlBar, markMenuOpen, placeControlBar } from "./control-bar.ts";
+import type { ListsSnapshot } from "./decisions-lists.ts";
 import { barStands, writeArrangement, writeBarHeight, writeSessionsOpen } from "./frame.ts";
 import { chooseParts, closeControlView, handleValues, leaveControlView } from "./layout.ts";
 import { pageScript } from "./page-script.ts";
+import { keepPlace } from "./place.ts";
+import type { Place } from "./place.ts";
+import { redraw } from "./redraw.ts";
 import { hasBesideTerminal } from "./sessions.ts";
 import type { Arrangement, ControlParts, ShownViews } from "./rules/page-layout.ts";
 import * as StartForm from "./start-form.ts";
@@ -25,7 +31,6 @@ import * as StartFormStore from "./stores/start-form.ts";
 
 export { cutAdjustment, cutStrandedAdjustment } from "./components/handle.tsx";
 export { mainScroll } from "./components/page.tsx";
-export { mountPageState, readPageState, unmountPageState } from "./components/page-states.tsx";
 export { barBottom, barHasFocus, barHeight } from "./components/phone-bar.tsx";
 export { listScroll, revealNewCurrentTab } from "./components/sessions-list.tsx";
 export { isInStartForm, placeStartForm } from "./components/start-form.tsx";
@@ -33,6 +38,9 @@ export { focusRailButton } from "./components/terminal-rail.tsx";
 
 let drawn: PageProps = {
   snapshot: null,
+  decisions: null,
+  rowValues: readRowValues(),
+  place: null,
   bar: { views: null, menuUsable: false, title: null },
   barShown: false,
   menuOpen: false,
@@ -82,10 +90,30 @@ export function drawPage(chosen: { arrangement: Arrangement; shown: ShownViews }
   });
 }
 
+/* The header with the custom views and the items, or what stands in their place. */
+export function drawDecisions(decisions: DecisionsSnapshot): void {
+  draw({ decisions });
+}
+
+/* Other `lists` in place of those on screen, with all else as it is. */
+export function drawTakenBackLists(lists: ListsSnapshot): void {
+  if (drawn.decisions) draw({ decisions: { ...drawn.decisions, lists } });
+}
+
+/* Ends a change of heights: once all is drawn, the page is settled by what it showed before. */
+export function drawPlace(place: Place): void {
+  draw({ place });
+}
+
+/* What the rows show of the user's doing: what is copied, folded, typed or was not saved. */
+export function drawRowValues(): void {
+  draw({});
+}
+
 /* What the page says above the lists; "" for nothing. */
 export function setNote(text: string): void {
   if (BoardStore.note.value === text) return;
-  pageScript().keepPlace(() => {
+  keepPlace(() => {
     BoardStore.note.value = text;
     draw({ note: text });
   });
@@ -120,7 +148,7 @@ function drawStartForm(): void {
   draw({ startFormShown: StartFormStore.start.value.form === "shown" });
 }
 
-/* Has the rows say anew how long ago their state began. */
+/* Has all that shows a time say anew how long ago it was. */
 export function drawTimeLabels(): void {
   draw({ timeLabels: drawn.timeLabels + 1 });
 }
@@ -139,7 +167,7 @@ export function drawHandleValues(): void {
 function draw(change: Partial<PageProps>): void {
   const wrap = document.querySelector(".wrap");
   if (!wrap) throw new Error("index.html has no .wrap to mount the page in");
-  drawn = { ...drawn, ...change };
+  drawn = { ...drawn, rowValues: readRowValues(), ...change };
   render(<Page {...drawn} />, wrap);
 }
 
@@ -158,14 +186,14 @@ function toggleSessionsPage(): void {
 function openSessionsPage(): void {
   showSessionMenu(false);
   LayoutStore.pageOpen.value = true;
-  pageScript().redraw();
+  redraw();
   focusSessionList();
 }
 
 export function closeSessionsPage(): void {
   if (!LayoutStore.pageOpen.value) return;
   LayoutStore.pageOpen.value = false;
-  pageScript().redraw();
+  redraw();
   PhoneBar.focusBarTitle({ preventScroll: true });
 }
 

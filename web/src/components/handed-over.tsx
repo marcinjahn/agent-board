@@ -2,15 +2,7 @@ import { Component, createElement } from "preact";
 import type { ComponentChildren, HTMLAttributes } from "preact";
 
 /* The elements whose content and attributes `board.js` writes, each with all that is in it. */
-export const HANDED_OVER = [
-  "app",
-  "control",
-  "control-bar",
-] as const;
-
-/* The elements that `board.js` makes, empty, and removes for a component to render into, by
-   selector. */
-export const MOUNT_POINTS = [".blank"] as const;
+export const HANDED_OVER = ["control", "control-bar"] as const;
 
 /* The attributes, classes and style properties of `.wrap` that only `frame.ts` reads and writes. */
 export const FRAME_ATTRIBUTES = [
@@ -29,7 +21,7 @@ export const FRAME_ATTRIBUTES = [
 ] as const;
 
 type Props = Omit<HTMLAttributes<HTMLElement>, "id"> & {
-  as: "div" | "section" | "main";
+  as: "div" | "section";
   id: (typeof HANDED_OVER)[number];
   children?: ComponentChildren;
 };

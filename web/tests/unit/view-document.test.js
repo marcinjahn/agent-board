@@ -7,19 +7,19 @@ import path from "node:path";
 import { test } from "vitest";
 
 import {
-  PAGE_SCRIPT,
   VIEW_MODULES,
+  VIEW_READERS,
   VIEWS_DOCUMENT,
   VIEWS_SCRIPT,
 } from "./page-files.js";
 
-const READERS = [VIEWS_SCRIPT, PAGE_SCRIPT];
+const READERS = [VIEWS_SCRIPT, ...VIEW_READERS];
 
 function read(file) {
   return fs.readFileSync(file, "utf8");
 }
 
-/* Both readers call a view module `view`, unlike the store's signal of that name; the members that
+/* The readers call a view module `view`, unlike the store's signal of that name; the members that
    views.ts requires are read by a computed name, and every shipped module has them. */
 async function members() {
   const found = new Set();

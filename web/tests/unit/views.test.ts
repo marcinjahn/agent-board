@@ -1,4 +1,5 @@
 import assert from "node:assert";
+import type { VNode } from "preact";
 import { test } from "vitest";
 
 import {
@@ -33,7 +34,7 @@ function malformed<Type>(value: unknown): Type {
 }
 
 /* These views are never drawn. */
-const notDrawn = () => malformed<Element>(null);
+const notDrawn = () => malformed<VNode>(null);
 
 function view(name: string, more: Partial<ViewModule> = {}): ViewModule {
   return {

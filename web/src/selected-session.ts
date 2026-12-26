@@ -7,6 +7,7 @@ import { setNote } from "./page.tsx";
 import type { StartingSession, StartingSessionReply } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
 import type { View } from "./rules/page-layout.ts";
+import { redraw, requestRedraw } from "./redraw.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import * as SessionStarting from "./rules/session-starting.ts";
 import { STARTING, getJson, startingName } from "./server.ts";
@@ -108,7 +109,7 @@ export function addressKnown(): boolean {
 export function showAddressed(): void {
   followSession(false);
   chooseSession();
-  pageScript().redraw();
+  redraw();
   followStarting(null);
 }
 
@@ -232,7 +233,7 @@ export function followStarting(lookup: StartingSessionReply | null): void {
     const made = StartFormStore.startsMade.value[id];
     rememberView(decision.sid, "control");
     handOverSession(id, decision.sid, "control");
-    pageScript().requestRedraw();
+    requestRedraw();
     noteStarted(
       name,
       made ? made.asked : shown.session.directory,
@@ -295,7 +296,7 @@ function showStartingOver(over: StartingShown["over"]): void {
   if (!shown || shown.over?.line === over?.line) return;
   changeStartingShown({ over });
   pageScript().showTerminalState(shown.session.id);
-  pageScript().requestRedraw();
+  requestRedraw();
 }
 
 /* What the user should know about a started session once it has registered. */

@@ -1,6 +1,8 @@
 /* The initiative section: the plan of the initiative a session works on, read by the server from the
    planning files. Its rules are in `initiative-section.ts`; this is how they fill a custom view. */
 
+import type { VNode } from "preact";
+
 import * as InitiativeSection from "../rules/initiative-section.ts";
 import type {
   CurrentLine,
@@ -93,7 +95,7 @@ function currentNote(current: CurrentLine): Note {
   };
 }
 
-function draw(row: Row, tools: ViewTools): Element {
+function draw(row: Row, tools: ViewTools): VNode {
   if (row.kind === "loading")
     return tools.row(
       {},
@@ -122,11 +124,11 @@ function titled(label: string, title: string): string {
   return label + (title ? ": " + title : "");
 }
 
-function title(text: string, tools: ViewTools): Element {
+function title(text: string, tools: ViewTools): VNode {
   return tools.element("span", { class: "title", text: text });
 }
 
-function hint(text: string | null, tools: ViewTools): Element | null {
+function hint(text: string | null, tools: ViewTools): VNode | null {
   return text ? tools.element("span", { class: "hint", text: text }) : null;
 }
 
@@ -135,7 +137,7 @@ function timed(
   text: string,
   time: string | null,
   tools: ViewTools,
-): Element | null {
+): VNode | null {
   return time
     ? tools.element(
         "span",
@@ -172,14 +174,14 @@ function taskFacts(row: TaskRow, tools: ViewTools): Child[] {
   ];
 }
 
-function stepChip(mark: Mark, tools: ViewTools): Element {
+function stepChip(mark: Mark, tools: ViewTools): VNode {
   return tools.chip(STEP_TONE[mark.kind], mark.text, mark.sign);
 }
 
 function reference(
   target: { href: string | null; label: string },
   tools: ViewTools,
-): Element {
+): VNode {
   return tools.element(
     "span",
     { class: "ref" },

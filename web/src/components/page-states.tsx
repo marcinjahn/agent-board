@@ -1,7 +1,4 @@
-/* What the page says in place of a session, in an element that `board.js` puts below the header
-   and removes again. */
-
-import { render } from "preact";
+/* What the page says in place of a session, below the header. */
 
 import { endedSessions } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
@@ -17,20 +14,11 @@ export function readPageState(session: ListedSession | null | undefined): PageSt
   return endedSessions().length ? "all-ended" : "no-sessions";
 }
 
-let mountedIn: HTMLElement | null = null;
-
-export function mountPageState(element: HTMLElement, state: PageState): void {
-  unmountPageState();
-  render(<PageStateText state={state} />, element);
-  mountedIn = element;
+export function PageStateText({ state }: { state: PageState }) {
+  return <div class="blank">{textOf(state)}</div>;
 }
 
-export function unmountPageState(): void {
-  if (mountedIn) render(null, mountedIn);
-  mountedIn = null;
-}
-
-function PageStateText({ state }: { state: PageState }) {
+function textOf(state: PageState) {
   if (state === "loading")
     return (
       <p class="empty loading">

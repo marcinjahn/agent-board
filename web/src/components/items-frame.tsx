@@ -1,0 +1,251 @@
+/* The items of the session in their groups, with the search field and what stands below them. */
+
+import { createRef } from "preact";
+import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useRef } from "preact/hooks";
+
+import { archive, askToArchive, keepSession } from "../board-changes.ts";
+import { markCursor, setQuery } from "../cursor.ts";
+import { isStored } from "../decisions-lists.ts";
+import type { GroupKey, ItemEntry, ItemGroup, ListsSnapshot } from "../decisions-lists.ts";
+import { changeItemsFold } from "../folds.ts";
+import { sessionOf } from "../sessions.ts";
+import * as SelectionStore from "../stores/selection.ts";
+import { DoneRow, MirroredRow, PullRequestRow, QueueRow, WaitingRow } from "./item-rows.tsx";
+import { Icon } from "./marks.tsx";
+import { ViewFrame } from "./view-frame.tsx";
+
+const searchField = createRef<HTMLInputElement>();
+
+export function searchInput(): HTMLInputElement | null {
+  return searchField.current;
+}
+
+export function ItemsFrame({ lists }: { lists: ListsSnapshot }) {
+  const { sid, items, query } = lists;
+  return (
+    <ViewFrame
+      frameKey="items"
+      head={items.head}
+      onFold={changeItemsFold}
+      tools={<Search query={query} />}
+      empty={items.empty}
+    >
+      {items.groups.map((group) => (
+        <Group
+          key={group.key}
+          sid={sid}
+          group={group}
+          hidden={!items.head.open}
+          searching={!!query.trim()}
+        />
+      ))}
+    </ViewFrame>
+  );
+}
+
+function Search({ query }: { query: string }) {
+  return (
+    <div class="view-tools">
+      <div class="search">
+        <input
+          ref={searchField}
+          type="search"
+          class="field"
+          id="q"
+          placeholder="Search items"
+          aria-label="Search items"
+          autocomplete="off"
+          spellcheck={false}
+          value={query}
+          onInput={(event) => setQuery(event.currentTarget.value)}
+        />
+        <kbd aria-hidden="true">/</kbd>
+      </div>
+    </div>
+  );
+}
+
+type GroupProps = { sid: string; group: ItemGroup; hidden: boolean; searching: boolean };
+
+function Group(props: GroupProps) {
+  switch (props.group.key) {
+    case "queue":
+      return <OpenGroup {...props} id="h-queue" label="Needs you" list="queue" />;
+    case "prs":
+      return <OpenGroup {...props} id="h-prs" label="Pull requests, in merge order" list="track" />;
+    case "prs-finished":
+      return (
+        <ClosedGroup
+          {...props}
+          toggleId="finished-prs-toggle"
+          label="Merged and closed"
+          remember={(open) => {
+            SelectionStore.finishedPrsOpen.value = open;
+          }}
+        />
+      );
+    case "waiting":
+      return <OpenGroup {...props} id="h-wait" label="Waiting on others" list="track" />;
+    case "done":
+      return (
+        <ClosedGroup
+          {...props}
+          toggleId="done-toggle"
+          label="Done"
+          remember={(open) => {
+            SelectionStore.doneOpen.value = open;
+          }}
+        />
+      );
+  }
+}
+
+function OpenGroup({
+  id,
+  label,
+  list,
+  ...props
+}: GroupProps & { id: string; label: string; list: "queue" | "track" }) {
+  const rows = <Rows {...props} />;
+  return (
+    <section class="group" aria-labelledby={id} hidden={props.hidden}>
+      <div class="group-head">
+        <h3 id={id}>{label}</h3>
+        <span class="n">{props.group.count}</span>
+      </div>
+      {props.group.key === "waiting" ? (
+        <ul class={"list " + list}>{rows}</ul>
+      ) : (
+        <ol class={"list " + list}>{rows}</ol>
+      )}
+    </section>
+  );
+}
+
+/* A group that is closed until the user opens it, which `remember` keeps. A search opens it without
+   that being remembered. */
+function ClosedGroup({
+  toggleId,
+  label,
+  remember,
+  ...props
+}: GroupProps & { toggleId: string; label: string; remember: (open: boolean) => void }) {
+  const { sid, group } = props;
+  const details = useRef<HTMLDetailsElement>(null);
+  /* The browser opens and closes it as well, so the state of a redraw is written once per redraw
+     and not at every draw: another draw may come before the `toggle` event of a press. */
+  useLayoutEffect(() => {
+    if (details.current) details.current.open = group.open;
+  }, [group]);
+  function toggled(open: boolean): void {
+    if (!SelectionStore.query.value.trim() && SelectionStore.sid.value === sid) remember(open);
+    markCursor();
+  }
+  return (
+    <details
+      ref={details}
+      class="group"
+      hidden={props.hidden}
+      onToggle={(event) => toggled(event.currentTarget.open)}
+    >
+      <summary class="group-head" id={toggleId}>
+        <h3>{label}</h3>
+        <span class="n">{group.count}</span>
+        <Icon name="fold" />
+      </summary>
+      <ul class="list track">
+        <Rows {...props} />
+      </ul>
+    </details>
+  );
+}
+
+function Rows({ sid, group, searching }: GroupProps) {
+  return (
+    <>
+      {group.rows.map((entry) => (
+        <ItemRow key={entry.key} sid={sid} group={group.key} entry={entry} searching={searching} />
+      ))}
+    </>
+  );
+}
+
+function ItemRow({
+  group,
+  entry,
+  ...props
+}: {
+  sid: string;
+  group: GroupKey;
+  entry: ItemEntry;
+  searching: boolean;
+}) {
+  if (!isStored(entry)) return <MirroredRow {...props} entry={entry} />;
+  switch (group) {
+    case "queue":
+      return <QueueRow {...props} entry={entry} />;
+    case "prs":
+    case "prs-finished":
+      return <PullRequestRow {...props} entry={entry} />;
+    case "waiting":
+      return <WaitingRow {...props} entry={entry} />;
+    case "done":
+      return <DoneRow {...props} entry={entry} />;
+  }
+}
+
+/* Its buttons are for the session it was drawn for: while a redraw is held back another one may be
+   selected. */
+export function Foot({ sid, confirming }: { sid: string; confirming: boolean }) {
+  return (
+    <div class="foot">
+      <div class="acts">
+        {confirming ? (
+          <>
+            <FootButton key="keep" id="archive-keep" onPress={keepSession}>
+              Keep
+            </FootButton>
+            <FootButton
+              key="confirm"
+              id="archive-confirm"
+              danger
+              onPress={() => {
+                if (sessionOf(sid)) archive(sid);
+              }}
+            >
+              Archive this session
+            </FootButton>
+          </>
+        ) : (
+          <FootButton key="ask" id="archive" onPress={() => askToArchive(sid)}>
+            Archive session
+          </FootButton>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function FootButton({
+  id,
+  danger,
+  onPress,
+  children,
+}: {
+  id: string;
+  danger?: boolean;
+  onPress: () => void;
+  children: ComponentChildren;
+}) {
+  return (
+    <button
+      class={danger ? "btn quiet danger" : "btn quiet"}
+      type="button"
+      id={id}
+      onClick={onPress}
+    >
+      {children}
+    </button>
+  );
+}

@@ -217,7 +217,9 @@ function namedOfWrap(lookup, nodes, attributes) {
 /**
  * Every place where an element of the page has a second owner, as sentences. A source is
  * `{ file, text }`; `components` are those that render the page, `mount` the one of them that
- * mounts it in `.wrap`. The three lists are those of `components/handed-over.tsx`.
+ * mounts it in `.wrap`. `handedOver` and `frameAttributes` are those of
+ * `components/handed-over.tsx`; `mountPoints` are elements the script makes for a component to
+ * render into.
  */
 export function secondOwners({
   script,

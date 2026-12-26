@@ -7,6 +7,9 @@ import { setNote } from "./page.tsx";
 import type { BoardReply, UnreadableBoard } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
 import type { View } from "./rules/page-layout.ts";
+import { keepPlace } from "./place.ts";
+import { requestRedraw } from "./redraw.ts";
+import { askForDetails, reviewDetails } from "./view-details.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import {
   addressKnown,
@@ -53,7 +56,7 @@ export function poll(): void {
     .then(() => {
       BoardStore.polling.value = false;
       BoardStore.detailsFailed.value = Object.create(null);
-      if (!BoardStore.offline.value) pageScript().askForDetails();
+      if (!BoardStore.offline.value) askForDetails();
       NotificationStore.readSwitchFacts();
     });
 }
@@ -86,7 +89,7 @@ export function refresh(settle?: () => void): Promise<void> {
 function showBoard(text: string, settle?: () => void): void {
   const changed = text !== BoardStore.shownBoard.value || !!SelectionStore.held.value;
   if (!changed && !settle && !BoardStore.offline.value) return;
-  pageScript().keepPlace(() => {
+  keepPlace(() => {
     if (BoardStore.offline.value) {
       BoardStore.offline.value = false;
       setNote("");
@@ -96,7 +99,7 @@ function showBoard(text: string, settle?: () => void): void {
       applyBoard(JSON.parse(text));
     }
     if (settle) settle();
-    if (changed || settle) pageScript().requestRedraw();
+    if (changed || settle) requestRedraw();
   });
 }
 
@@ -153,7 +156,7 @@ function applyBoard(board: Pick<BoardReply, "sessions"> & Partial<BoardReply>): 
   forgetStartsMade();
   chooseSession();
   readItems();
-  pageScript().reviewDetails();
+  reviewDetails();
 }
 
 /* A board the server could not read stays in view as a session of its own, which says so. */

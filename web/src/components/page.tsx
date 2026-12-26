@@ -1,8 +1,11 @@
 import { createRef } from "preact";
 
+import type { Place } from "../place.ts";
 import type { Arrangement, DividerValues, ShownViews } from "../rules/page-layout.ts";
 import type { StartRequest } from "../start-form.ts";
 import type { HandleId } from "../stores/layout.ts";
+import { DecisionsView } from "./decisions-view.tsx";
+import type { DecisionsSnapshot } from "./decisions-view.tsx";
 import { HandedOver } from "./handed-over.tsx";
 import { Handle } from "./handle.tsx";
 import { KeyHints } from "./key-hints.tsx";
@@ -11,6 +14,7 @@ import { NotificationsControl } from "./notifications-control.tsx";
 import { OpenOnPhone } from "./open-on-phone.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
 import type { BarSnapshot } from "./phone-bar.tsx";
+import type { RowValues } from "./row-values.ts";
 import { SessionsList } from "./sessions-list.tsx";
 import type { MoreBelow, SessionsSnapshot } from "./sessions-list.tsx";
 import { StartButton } from "./start-button.tsx";
@@ -36,6 +40,9 @@ export type PageSnapshot = {
 /* `snapshot` is null until the first redraw. The others change between redraws as well. */
 export type PageProps = {
   snapshot: PageSnapshot | null;
+  decisions: DecisionsSnapshot | null;
+  rowValues: RowValues;
+  place: Place | null;
   bar: BarSnapshot;
   barShown: boolean;
   menuOpen: boolean;
@@ -141,6 +148,9 @@ function SessionsFoot({ snapshot }: { snapshot: PageSnapshot | null }) {
 
 function Workspace({
   snapshot,
+  decisions,
+  rowValues,
+  place,
   note,
   handleValues,
   onOpenTerminal,
@@ -152,12 +162,7 @@ function Workspace({
       <div ref={scroller} class="main-scroll" id="main-scroll">
         <StartForm onClose={onCloseStartForm} onSubmit={onStart} />
         <Note text={note} />
-        <HandedOver as="main" id="app">
-          <div class="main-column" id="main-views">
-            <header class="head" id="session"></header>
-          </div>
-          <div class="main-column" id="main-items" hidden></div>
-        </HandedOver>
+        <DecisionsView decisions={decisions} rowValues={rowValues} place={place} />
       </div>
       <Handle
         id="divider"

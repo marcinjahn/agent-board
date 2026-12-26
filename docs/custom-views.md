@@ -153,6 +153,8 @@ no `window`, `document`, `localStorage`, `fetch` or timer. All it draws with is 
 A complete module of a written view, `web/src/views/reviews.ts`:
 
 ```ts
+import type { VNode } from "preact";
+
 import type { Item } from "../payloads.ts";
 import * as Views from "../views.ts";
 import type {
@@ -194,7 +196,7 @@ function model(items: Item[]): ViewModel<Row> {
   };
 }
 
-function draw(row: Row, tools: ViewTools): Element {
+function draw(row: Row, tools: ViewTools): VNode {
   return tools.itemRow(
     row.itemId,
     { number: row.number, gone: row.gone },
@@ -264,7 +266,7 @@ to keep a trial off the board of the session you are in.
 | `name`                          | yes    | Text. The registered name and the file's name. Two modules may not share one.                                                                                                                                  |
 | `summary(session)`              | yes    | What the view knows of the session, or `null` where it cannot be drawn. It is what `model`, `foldScope` and `detail.stamp` are given.                                                                          |
 | `model(summary, detail, folds)` | yes    | What is drawn, see below. `detail` is `null` until it has arrived, and always without `detail`. It is called for a folded view too.                                                                            |
-| `draw(row, tools)`              | yes    | The element of one row of the model. Returns what `tools.row` or `tools.itemRow` gave.                                                                                                                         |
+| `draw(row, tools)`              | yes    | One row of the model. Returns what `tools.row` or `tools.itemRow` gave, a node of Preact.                                                                                                                      |
 | `label`                         | no     | Text added to the header of a session that declared the view. Give it the same words as `label` in `views.rs`.                                                                                                 |
 | `search(row, terms)`            | no     | Whether a row of the model matches all the search words. `ItemRules.found(text, terms)` does this. Without `search` the view is hidden while the user searches. A view in which nothing matches is hidden too. |
 | `folds`                         | no     | The `localStorage` key under which the page remembers what was folded, such as `agent-board.reviews-folds`. Without it the choice lasts until the page is loaded again.                                        |
@@ -299,14 +301,20 @@ lose the focus when the row is drawn anew. Use `tools.link` for links.
 
 ### The tools
 
+What a tool returns is a node of Preact, a description of what to draw. A module hands it on, as a
+child or as the result of `draw`, and never touches it: there is no DOM element behind it yet. What
+an element needs is said when it is made, so `const el = tools.element("span", {}); el.className =
+"x";` becomes `tools.element("span", { class: "x" })`. Beside `class` and `text`, `props` takes
+attributes and `on…` handlers, and leaves out those that are `null` or `false`.
+
 | Tool                                                | What it makes                                                                                                                                                                                                                                                                      |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tools.element(tag, props, ...children)`            | An element. `props` are attributes, with `class` and `text`. A child is an element, a text, an array or `null`.                                                                                                                                                                    |
+| `tools.element(tag, props, ...children)`            | A node for one element. `props` are attributes, with `class` and `text`. A child is such a node, a text, an array or `null`.                                                                                                                                                       |
 | `tools.link(url, text)`                             | A link that opens in a new tab, or the text alone when `url` is no `http` or `https` address.                                                                                                                                                                                      |
 | `tools.chip(tone, text, sign)`                      | A chip. Tones: `""`, `accent`, `ok`, `warn`, `bad`, `merged`. `sign` is a mark for the eye only.                                                                                                                                                                                   |
 | `tools.pullRequestChips(prState, checks, finished)` | The chips of a pull request.                                                                                                                                                                                                                                                       |
 | `tools.time(iso)`                                   | How long ago `iso` was, kept up to date, or `null` when it is no time.                                                                                                                                                                                                             |
-| `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name`, an element or a text, names the row; the page puts it in the button that folds the row when it is `foldable`, else in a plain box. `facts` stand below the name. |
+| `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name`, a node or a text, names the row; the page puts it in the button that folds the row when it is `foldable`, else in a plain box. `facts` stand below the name. |
 | `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `number` is the number or mark in front of the row, the module's choice: `web/src/views/deployments.ts` numbers its unfinished rows by their place and gives a finished one `✓`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
 
 Classes that already have a style inside a view: `title`, `ref`, `hint`, `hint warn`, `hint bad`,
@@ -318,8 +326,8 @@ as wide as the row.
 
 ### The frame's part
 
-The frame is `framed()` in `web/src/views.ts` with the custom views block of `web/src/board.js`.
-Every view gets from it, without a line in the module:
+The frame is `framed()` in `web/src/views.ts` with `web/src/view-frames.ts`, drawn by
+`web/src/components/custom-view.tsx`. Every view gets from it, without a line in the module:
 
 - a part of its own above the items, with a head row (`section`) that folds the whole view and
   shows its title, its count and its notes,

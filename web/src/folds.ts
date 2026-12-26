@@ -1,0 +1,76 @@
+/* What the user folds and unfolds in the Decisions view. */
+
+import { keyOf } from "./item-place.ts";
+import type { ItemRef } from "./item-place.ts";
+import { keepPlace } from "./place.ts";
+import { redraw } from "./redraw.ts";
+import { searching } from "./search.ts";
+import { sessionOf } from "./sessions.ts";
+import * as DrawingStore from "./stores/drawing.ts";
+import { drop, put } from "./stores/keyed.ts";
+import * as Remembered from "./stores/remembered.ts";
+import * as RowStore from "./stores/rows.ts";
+import { framedView } from "./view-frames.ts";
+import * as Views from "./views.ts";
+import type { ViewModule } from "./views.ts";
+
+/* An item, to its title line. It is kept in memory only. */
+export function setFold(of: ItemRef, open: boolean): void {
+  keepPlace(() => {
+    if (open) drop(RowStore.folded, keyOf(of));
+    else put(RowStore.folded, keyOf(of), true);
+  });
+}
+
+/* The frame of the items. It lasts as long as the page, and the place is not kept, as in
+   changeFold(). */
+export function changeItemsFold(open: boolean): void {
+  if (!searching()) RowStore.itemsFolded.value = !open;
+  redraw({ keep: false });
+}
+
+export function openItems(): void {
+  if (DrawingStore.lists.value && RowStore.itemsFolded.value) changeItemsFold(true);
+}
+
+/* A part of a custom view. The pressed row stays and what is below it moves, so the place is not
+   kept. `sid` is the session the row was drawn from, which may no longer be the selected one, and
+   `open` the opposite of what the button showed. A search has every fold open and remembers
+   nothing. */
+export function changeFold(sid: string, view: ViewModule, key: string, open: boolean): void {
+  const session = sessionOf(sid);
+  const frame = session && !searching() ? framedView(session, view) : null;
+  const row = frame?.rows.find((candidate) => candidate.key === key);
+  if (frame && row && "open" in row && row.open !== open) {
+    put(
+      Remembered.folds,
+      view.name,
+      Views.toggled(memoryOf(view), frame.scope, key, !!row.defaultOpen),
+    );
+    storeFolds(view, frame.scope);
+  }
+  redraw({ keep: false });
+}
+
+function memoryOf(view: ViewModule): Views.FoldMemory {
+  return Remembered.folds.value[view.name] ?? [];
+}
+
+export function readStoredFolds(): void {
+  for (const view of Views.registered())
+    if (view.folds)
+      put(Remembered.folds, view.name, Views.readFolds(Remembered.storedValue(view.folds)));
+}
+
+/* Another tab may have stored folds of other scopes since this one read them. */
+function storeFolds(view: ViewModule, scope: string): void {
+  if (!view.folds) return;
+  const stored = Remembered.storedValue(view.folds);
+  if (stored !== null)
+    put(
+      Remembered.folds,
+      view.name,
+      Views.mergedFolds(Views.readFolds(stored), memoryOf(view), scope),
+    );
+  Remembered.storeValue(view.folds, Views.foldsText(memoryOf(view)));
+}

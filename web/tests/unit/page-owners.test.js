@@ -9,7 +9,6 @@ import { describe, test } from "vitest";
 import {
   FRAME_ATTRIBUTES,
   HANDED_OVER,
-  MOUNT_POINTS,
 } from "../../src/components/handed-over.tsx";
 import {
   COMPONENTS,
@@ -35,7 +34,6 @@ test("no element of the page has a second owner", () => {
       mount: path.basename(MOUNT_SCRIPT),
       handedOver: HANDED_OVER,
       frameAttributes: FRAME_ATTRIBUTES,
-      mountPoints: MOUNT_POINTS,
     }),
     [],
   );

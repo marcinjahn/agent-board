@@ -3,6 +3,10 @@
 
 import { signal } from "@preact/signals";
 
+import type { ItemRef } from "../item-place.ts";
+
+export type Unsaved = { text: string; beside: boolean; mark: string };
+
 /* The items with a change on its way to the board. */
 export const writing = signal<Record<string, true>>({});
 
@@ -16,9 +20,13 @@ export const editing = signal<Record<string, true>>({});
 export const copied = signal<{ sid: string; key: string } | null>(null);
 
 /* The advice to copy an answer, see dropCopyAdvice(). */
-export const copyAdvice = signal<{ form: HTMLElement; text: string } | null>(null);
+export const copyAdvice = signal<{ of: ItemRef; text: string } | null>(null);
 
-/* Whether the frame of the items is folded, see foldItems(). */
+/* Why a change of an item was not saved. It stands in the row for as long as the row is drawn as it
+   was then, by its `mark`: `beside` the button pressed or, where there is one, at the answer field. */
+export const unsaved = signal<Record<string, Unsaved>>({});
+
+/* Whether the frame of the items is folded, see changeItemsFold(). */
 export const itemsFolded = signal(false);
 
 /* The items folded to their title line. */

@@ -9,8 +9,10 @@ import { test } from "vitest";
 import {
   BOARD_READING,
   COMPONENTS,
+  ITEM_PLACES,
   PAGE,
   PAGE_SCRIPT,
+  PLACE_KEEPER,
   REMEMBERED_STORE,
   SCRIPTS,
   SERVER_SCRIPT,
@@ -85,7 +87,7 @@ test("the browser's storage is read and written by one pair of functions", () =>
 });
 
 test("what scrolls a view is named in one function", () => {
-  assertOnlyInside(/\bdocument\.scrollingElement\b/g, PAGE_SCRIPT, [
+  assertOnlyInside(/\bdocument\.scrollingElement\b/g, PLACE_KEEPER, [
     "scrollerOf",
   ]);
   assert.deepStrictEqual(
@@ -100,7 +102,7 @@ test("the command that marks an item done runs the program the board names", () 
     /BoardStore\.command\.value = str\(board\.command\);/,
   );
   assert.match(
-    functionText(PAGE_SCRIPT, "agentControlOf"),
+    functionText(ITEM_PLACES, "agentControlOf"),
     /ItemRules\.doneCommand\(BoardStore\.command\.value, sid, item\.id\)/,
   );
 });

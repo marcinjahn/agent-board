@@ -22,7 +22,9 @@ import * as BoardStore from "../stores/board.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import * as TerminalStore from "../stores/terminal.ts";
-import { Count, Icon, ViewCount } from "./marks.tsx";
+import { Count, Icon } from "./marks.tsx";
+import { ViewButtons } from "./view-buttons.tsx";
+import type { ViewSwitch } from "./view-buttons.tsx";
 
 export type BarTitle = {
   name: string;
@@ -37,7 +39,7 @@ export type BarTitle = {
 
 export type BarSnapshot = {
   /** Null where the bar has no view switch. */
-  views: { sid: string; current: View; waiting: number } | null;
+  views: ViewSwitch | null;
   menuUsable: boolean;
   /** Null while the bar does not head the page. */
   title: BarTitle | null;
@@ -184,23 +186,6 @@ function OthersCount({ count }: { count: number }) {
     <span class="count count-mark" role="img" title={said} aria-label={said}>
       {"+" + count}
     </span>
-  );
-}
-
-function ViewButtons({ sid, current, waiting }: NonNullable<BarSnapshot["views"]>) {
-  return (
-    <>
-      {Marks.VIEW_BUTTONS.map(({ view, label }) => (
-        <button
-          key={view}
-          {...Marks.viewButtonAttributes(view, current)}
-          onClick={() => pageScript().openSession(sid, view)}
-        >
-          {label}
-          {view === "decisions" && <ViewCount count={waiting} />}
-        </button>
-      ))}
-    </>
   );
 }
 

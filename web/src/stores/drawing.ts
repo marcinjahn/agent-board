@@ -3,49 +3,25 @@
 
 import { signal } from "@preact/signals";
 
-import type { Item } from "../payloads.ts";
-import type { Step } from "../rules/list-update.ts";
+import type { ListsSnapshot } from "../decisions-lists.ts";
 
-/* A child of a drawn list, as drawnChild() records it. */
-export type DrawnChild = {
-  key: string;
-  mark: string;
-  item: Item | undefined;
-  isRow: boolean | undefined;
-  el: HTMLElement;
-  /** Holds the element's own children, where it has any. */
-  list: Element | null;
-  children: DrawnChild[] | null;
-};
-
-export type DrawnColumn = { el: HTMLElement; list: HTMLElement; children: DrawnChild[] };
-
-export type DrawnLists = { sid: string; columns: DrawnColumn[] };
-
-/* The mark of the header on the page, see updateHeader(); "" for an empty one. */
-export const headerMark = signal("");
-
-/* The lists on the page, see updateLists(); null without any. They are changed in place and known
-   by their identity. */
-export const lists = signal<DrawnLists | null>(null);
+/* The lists on the page; null without any. */
+export const lists = signal<ListsSnapshot | null>(null);
 
 /* The sid the page was last drawn for. */
 export const drawnSid = signal<string | null>(null);
 
-/* The steps of rows taken within keepPlace(), which adds to them in place; null outside of it. */
-export const placeSteps = signal<Step[] | null>(null);
-
-/* What the last correction left, and where. Its `lists` are the drawn ones themselves. */
-export const placeRest = signal<{ distance: number; scroll: number; lists: DrawnLists | null }>({
+/* What the last correction left, where, and in which lists by their `shownAs`. */
+export const placeRest = signal<{ distance: number; scroll: number; shownAs: number }>({
   distance: 0,
   scroll: 0,
-  lists: null,
+  shownAs: 0,
 });
 
-/* Where the lists were when they went off the page, see leavePlace(). */
+/* Where the lists were when they went off the page, see settlePlace(). */
 export const placeLeft = signal<{ sid: string; key: string; offset: number } | null>(null);
 
-/* A redraw was put off, see requestRender(). */
+/* A redraw was put off, see requestRedraw(). */
 export const renderDeferred = signal(false);
 
 /* The mouse is pressed on a control, see SessionFollow.pressed(). */

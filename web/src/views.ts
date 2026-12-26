@@ -6,6 +6,8 @@
    The view contract, what a module of `views/` gives and is given, is defined in
    `docs/custom-views.md`. */
 
+import type { VNode } from "preact";
+
 import type { Session } from "./payloads.ts";
 import type { Delivery } from "./rules/item-rules.ts";
 
@@ -22,7 +24,7 @@ export type ViewModule<
   name: string;
   summary(session: ViewSession): Summary | null;
   model(summary: Summary, detail: Detail | null, folds: Folds): ViewModel<Row>;
-  draw(row: Row, tools: ViewTools): Element;
+  draw(row: Row, tools: ViewTools): VNode;
   label?: string;
   search?(row: Row, terms: string[]): boolean;
   /** Where the browser's storage remembers the folds. */
@@ -76,27 +78,27 @@ export type Folds = { open(key: string, byDefault: boolean): boolean };
 
 export type Tone = "" | "accent" | "ok" | "warn" | "bad" | "merged";
 
-export type Child = Element | string | null | Child[];
+export type Child = VNode | string | null | Child[];
 
 export type ViewTools = {
   element(
     tag: string,
     props: { class?: string; text?: string; [attribute: string]: unknown },
     ...children: Child[]
-  ): Element;
-  link(url: string | null, text: string): Element | string;
-  chip(tone: Tone | undefined, text: string, sign?: string): Element;
+  ): VNode;
+  link(url: string | null, text: string): VNode | string;
+  chip(tone: Tone | undefined, text: string, sign?: string): VNode;
   pullRequestChips(
     prState: string,
     checks: string | null,
     finished: boolean,
   ): Child;
-  time(iso: string): Element | null;
+  time(iso: string): VNode | null;
   row(
     options: { foldable?: boolean; open?: boolean; nested?: boolean },
     name: Child,
     facts?: Child,
-  ): Element;
+  ): VNode;
   itemRow(
     itemId: string,
     options: {
@@ -105,7 +107,7 @@ export type ViewTools = {
       delivery?: Delivery | null;
     },
     body: Child,
-  ): Element;
+  ): VNode;
 };
 
 export type HeadRow = {

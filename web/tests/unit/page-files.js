@@ -11,10 +11,20 @@ export const PAGE = path.join(ROOT, "web", "index.html");
 export const PAGE_SCRIPT = path.join(SOURCES, "board.js");
 export const BOARD_READING = path.join(SOURCES, "board-reading.ts");
 export const MOUNT_SCRIPT = path.join(SOURCES, "page.tsx");
+export const PLACE_KEEPER = path.join(SOURCES, "place.ts");
+export const ITEM_PLACES = path.join(SOURCES, "item-place.ts");
 export const COMPONENTS = path.join(SOURCES, "components");
 export const SERVER_SCRIPT = path.join(SOURCES, "server.ts");
 export const REMEMBERED_STORE = path.join(SOURCES, "stores", "remembered.ts");
 export const VIEWS_SCRIPT = path.join(SOURCES, "views.ts");
+/* The files of the page that read the members of a view module. */
+export const VIEW_READERS = [
+  "components/custom-view.tsx",
+  "decisions-lists.ts",
+  "folds.ts",
+  "view-details.ts",
+  "view-frames.ts",
+].map((file) => path.join(SOURCES, file));
 export const VIEW_MODULES = path.join(SOURCES, "views");
 export const STYLES = path.join(SOURCES, "styles");
 export const SERVICE_WORKER = path.join(PUBLIC, "service-worker.js");
