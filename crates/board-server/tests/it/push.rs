@@ -2,13 +2,12 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use crate::common::{Harness, PORT, Reply, capture_logs, logged};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, StatusCode, header};
@@ -18,7 +17,6 @@ use board_core::config::{Config, PushNotifications, PushOff};
 use board_core::listen::ListenAddresses;
 use board_desktop::presence::Presence;
 use board_server::test_support::PushStandIn;
-use common::{Harness, PORT, Reply, capture_logs, logged};
 use serde_json::{Value, json};
 
 const PROXY_NAME: &str = "mypc.tail1234.ts.net";

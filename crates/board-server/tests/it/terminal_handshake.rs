@@ -3,18 +3,16 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::fs::{self, File};
 use std::os::unix::net::UnixListener;
 
+use crate::common::{Harness, Served};
 use axum::body::Body;
 use axum::http::header::{HOST, ORIGIN};
 use axum::http::{Method, StatusCode};
 use board_core::listen::ListenAddresses;
 use board_core::local_name::LocalName;
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
-use common::{Harness, Served};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::TcpStream;

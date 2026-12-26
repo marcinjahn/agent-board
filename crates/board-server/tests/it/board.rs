@@ -1,8 +1,6 @@
-mod common;
-
+use crate::common::{Harness, capture_logs, logged};
 use axum::http::StatusCode;
 use board_server::StartTimings;
-use common::{Harness, capture_logs, logged};
 use serde_json::json;
 
 fn empty_board() -> serde_json::Value {

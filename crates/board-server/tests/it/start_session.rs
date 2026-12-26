@@ -3,13 +3,12 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::common::{self, Harness};
 use axum::http::StatusCode;
 use board_desktop::placement::Timings;
 use board_desktop::terminal::shell_quote;
@@ -17,7 +16,6 @@ use board_server::StartTimings;
 use board_session_host::Size;
 use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
 use board_session_host::socket_dir::{SessionName, SessionNaming, SocketDirectory};
-use common::Harness;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::UnixListener;

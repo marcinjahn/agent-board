@@ -1,12 +1,10 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
+use crate::common::Harness;
 use axum::body::Body;
 use axum::http::{Method, StatusCode};
 use board_core::listen::ListenAddresses;
 use board_core::local_name::LocalName;
-use common::Harness;
 
 fn named(host_name: &str) -> Harness {
     let local_name = LocalName::from_host_name(host_name);

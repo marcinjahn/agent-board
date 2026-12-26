@@ -2,16 +2,14 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::fs;
 
+use crate::common::{Harness, Reply};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
 use board_session_host::Size;
 use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
 use board_session_host::socket_dir::SocketDirectory;
-use common::{Harness, Reply};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::UnixListener;

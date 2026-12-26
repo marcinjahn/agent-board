@@ -1,13 +1,11 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
+use crate::common::{self, Harness};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
 use board_core::listen::ListenAddresses;
 use board_core::local_name::LocalName;
 use board_server::AddressState;
-use common::Harness;
 
 const LISTENING: [&str; 4] = ["192.168.1.20", "100.101.102.103", "fd00::20", "127.0.0.2"];
 

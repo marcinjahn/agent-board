@@ -1,7 +1,5 @@
-mod common;
-
+use crate::common::Harness;
 use axum::http::StatusCode;
-use common::Harness;
 use serde_json::{Value, json};
 
 /// A board whose view is `EXPECTED_VIEW`, written byte for byte as Python's `json.dumps` writes it.

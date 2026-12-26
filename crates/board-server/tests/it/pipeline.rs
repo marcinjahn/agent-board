@@ -1,11 +1,9 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
+use crate::common::{self, Harness, PORT, capture_logs, logged, repository_file};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
 use board_core::listen::ListenAddresses;
-use common::{Harness, PORT, capture_logs, logged, repository_file};
 use serde_json::json;
 
 /// The lines of the log that mention `text`. The log holds what every test of this process logged.

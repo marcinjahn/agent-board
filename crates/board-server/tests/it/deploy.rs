@@ -1,9 +1,7 @@
-mod common;
-
 use std::fs::{self, File};
 
+use crate::common::Harness;
 use axum::http::StatusCode;
-use common::Harness;
 use serde_json::{Value, json};
 
 const PULL: &str = "https://github.com/acmegroup/shop/pull/42";

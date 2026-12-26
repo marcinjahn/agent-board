@@ -1,16 +1,14 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
+use crate::common::{Harness, PORT, StandInResponder};
 use axum::body::Body;
 use axum::http::{Method, StatusCode};
 use board_core::listen::ListenAddresses;
 use board_core::local_name::LocalName;
 use board_server::{AddressState, NameCheckSettings, NameCheckSources};
-use common::{Harness, PORT, StandInResponder};
 use serde_json::{Value, json};
 
 fn ip(text: &str) -> std::net::IpAddr {

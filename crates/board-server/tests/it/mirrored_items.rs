@@ -2,15 +2,13 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use crate::common::Harness;
 use axum::http::StatusCode;
 use board_core::time::format_millis;
-use common::Harness;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 

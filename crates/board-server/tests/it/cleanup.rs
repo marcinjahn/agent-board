@@ -2,8 +2,6 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::collections::BTreeMap;
 use std::fs::{self, File, Permissions};
 use std::net::SocketAddr;
@@ -11,12 +9,12 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::common::{Harness, Reply, assert_is_temporary, capture_logs, logged};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, StatusCode, header};
 use board_core::listen::ListenAddresses;
 use board_session_host::socket_dir::SocketDirectory;
-use common::{Harness, Reply, assert_is_temporary, capture_logs, logged};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 

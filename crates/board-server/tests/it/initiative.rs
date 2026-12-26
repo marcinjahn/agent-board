@@ -2,18 +2,16 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::fs::{self, File};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use crate::common::{Harness, Reply};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
 use board_server::{GithubSettings, PullRequestRefreshSettings};
-use common::{Harness, Reply};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 

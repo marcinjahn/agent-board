@@ -1,8 +1,6 @@
-mod common;
-
+use crate::common::Harness;
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use common::Harness;
 
 #[tokio::test]
 async fn the_views_script_is_served_as_the_other_page_scripts() {

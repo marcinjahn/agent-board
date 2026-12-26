@@ -3,19 +3,17 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::fs::{self, File};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::common::{Harness, PORT, Reply, Served, capture_logs, logged};
 use axum::http::StatusCode;
 use axum::http::header::{HOST, ORIGIN};
 use board_session_host::Size;
 use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
 use board_session_host::socket_dir::{NameClaim, SessionName, SocketDirectory};
-use common::{Harness, PORT, Reply, Served, capture_logs, logged};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
 use tempfile::TempDir;

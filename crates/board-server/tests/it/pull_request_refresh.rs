@@ -3,16 +3,14 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::common::{Harness, capture_logs, logged};
 use axum::http::StatusCode;
 use board_server::{GithubSettings, PullRequestRefreshSettings};
-use common::{Harness, capture_logs, logged};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::task::JoinHandle;

@@ -1,7 +1,5 @@
-mod common;
-
+use crate::common::Harness;
 use axum::http::StatusCode;
-use common::Harness;
 use serde_json::{Value, json};
 
 fn board_with(items: &Value) -> Value {

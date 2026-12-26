@@ -1,6 +1,5 @@
 //! A board application over a temporary state directory, driven in process.
 
-#![allow(dead_code, reason = "each test binary uses some of the helpers")]
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::collections::BTreeSet;

@@ -1,16 +1,14 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
+use crate::common::{Harness, StandInResponder};
 use axum::http::StatusCode;
 use board_core::config::Config;
 use board_core::listen::ListenAddresses;
 use board_core::local_name::LocalName;
 use board_server::{NameCheckSettings, NameCheckSources};
-use common::{Harness, StandInResponder};
 
 const QUICKLY: Duration = Duration::from_millis(500);
 

@@ -1,7 +1,5 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-mod common;
-
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::os::unix::fs::symlink;
@@ -9,8 +7,8 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use crate::common::{Harness, capture_logs, logged};
 use axum::http::StatusCode;
-use common::{Harness, capture_logs, logged};
 use serde_json::{Value, json};
 
 const PROJECT: &str = "-home-user-project";
