@@ -85,9 +85,10 @@ pub(super) fn log_change<F: Copy + PartialEq + Display>(
     if *logged == failure {
         return;
     }
-    match failure {
-        Some(failure) => tracing::warn!("cannot read {what}: {failure}"),
-        None => tracing::info!("{what} can be read again"),
+    if let Some(failure) = failure {
+        tracing::warn!("cannot read {what}: {failure}");
+    } else {
+        tracing::info!("{what} can be read again");
     }
     *logged = failure;
 }

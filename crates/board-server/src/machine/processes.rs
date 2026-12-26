@@ -245,7 +245,21 @@ mod tests {
     #[test]
     fn a_pid_used_again_is_another_process() {
         let table: ProcessTable = [process(900, 60, 0, 0)].into_iter().collect();
-        assert!(table.find(ProcessKey { pid: 70, started: 900 }).is_some());
-        assert!(table.find(ProcessKey { pid: 70, started: 100 }).is_none());
+        assert!(
+            table
+                .find(ProcessKey {
+                    pid: 70,
+                    started: 900
+                })
+                .is_some()
+        );
+        assert!(
+            table
+                .find(ProcessKey {
+                    pid: 70,
+                    started: 100
+                })
+                .is_none()
+        );
     }
 }

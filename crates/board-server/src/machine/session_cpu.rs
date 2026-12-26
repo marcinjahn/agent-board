@@ -61,7 +61,11 @@ impl SessionCpuSample {
         // What was counted already of the members that have gone, by the pid of the member that
         // can have taken it over.
         let mut counted = HashMap::<u32, u64>::new();
-        for gone in earlier.members.iter().filter(|process| !self.has(process.key)) {
+        for gone in earlier
+            .members
+            .iter()
+            .filter(|process| !self.has(process.key))
+        {
             if let Some(ancestor) = self.nearest_remaining_ancestor(earlier, gone) {
                 let ticks = counted.entry(ancestor.pid).or_default();
                 *ticks = ticks.saturating_add(gone.total());
@@ -214,11 +218,7 @@ mod tests {
         // The child 12 lives on below pid 1, so it is no member any more.
         assert_eq!(
             ticks(&[
-                &[
-                    old(HOST, 1, 0, 0),
-                    old(11, HOST, 10, 0),
-                    old(12, 11, 50, 0),
-                ],
+                &[old(HOST, 1, 0, 0), old(11, HOST, 10, 0), old(12, 11, 50, 0),],
                 &[old(HOST, 1, 5, 12)],
             ]),
             [5]

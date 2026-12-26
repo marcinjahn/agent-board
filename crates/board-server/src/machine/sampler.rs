@@ -206,11 +206,7 @@ pub(super) async fn run_with(
     settings: MachineSettings,
     shutdown: CancellationToken,
 ) {
-    let sockets = app
-        .config
-        .control_sockets
-        .clone()
-        .map(SocketDirectory::new);
+    let sockets = app.config.control_sockets.clone().map(SocketDirectory::new);
     let shared = Arc::new(settings.clone());
     let read = |earlier| {
         take_sample(
@@ -336,14 +332,17 @@ mod tests {
 
     fn cpu_history(kept: &KeptMachine) -> Vec<f64> {
         let snapshot = kept.lock().snapshot.clone();
-        snapshot.cpu.history.points().map(|point| point.value).collect()
+        snapshot
+            .cpu
+            .history
+            .points()
+            .map(|point| point.value)
+            .collect()
     }
 
     /// Runs the sampling beside `watching`, each sample 75 idle and `busy` busy after the one
     /// before, and gives `watching` the seconds at which the files were read.
-    async fn sampling(
-        watching: impl AsyncFnOnce(&KeptMachine, &RefCell<Vec<u64>>, &Cell<u64>),
-    ) {
+    async fn sampling(watching: impl AsyncFnOnce(&KeptMachine, &RefCell<Vec<u64>>, &Cell<u64>)) {
         let begun = Instant::now();
         let kept = KeptMachine::default();
         let settings = settings();

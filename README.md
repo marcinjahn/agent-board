@@ -2310,6 +2310,55 @@ The figures are another program's reading of an endpoint that is not documented.
 rate-limited, the terms of using it are unclear, and suspension or termination of an account is a
 possible consequence.
 
+## CPU and memory of this PC
+
+The board can tell how much of the PC's CPU and memory is in use, and how much of that each running
+session uses. `GET /api/machine` answers it as JSON; the page does not show it yet. There is nothing
+to switch on, and the board starts no program for it.
+
+The first request starts the reading. It is repeated every 5 seconds for as long as somebody asks,
+and stops 30 seconds after the last request, so nothing is read while no page asks. The PC's own
+values of the last 5 minutes are kept, in memory only, and are gone after a restart.
+
+### What the figures mean
+
+- **CPU** is a percentage of all cores together, over the time between two readings: on a PC with 8
+  cores, one fully busy core is 12.5%. The first reading has nothing to compare with, so a value is
+  `measuring` until the second.
+- **Memory** of the PC is what is in use: the total without what is still available to programs.
+  What the system can give back at once, such as its cache of files, is not in it.
+- **A session's CPU and memory** are those of its session host and of everything that runs below it.
+  For a session in a cage, those of its container are added.
+- **A session's memory is smaller than in a system monitor.** A monitor usually counts the program
+  files that a process has mapped, and counts memory that several processes share once for each. The
+  board leaves out the mapped files, which the PC's own figure does not count as in use either, and
+  divides shared memory among the processes that share it. When reading the memory takes long, it is
+  read less often than the CPU, at the least every 30 seconds.
+
+`other`, "Other on this PC", is what is left of the PC's figures without those of the sessions, and
+never below zero. It holds every other program, the system itself and the board. It also holds what
+a session started that no longer runs below its session host, such as a program that detached
+itself, and the whole use of a session whose figures cannot be read.
+
+### When a session has no figures
+
+Each running session has a `state`. With `ok` it has figures, with `measuring` they are still to
+come, and with `cannot_be_read` there are none, for one of these reasons:
+
+- The session has no session host that confirms it, for example because it was not started with
+  `agent-board launch`.
+- It runs in a cage whose container the board does not know. The board learns of the container from
+  a record that agent-cage leaves in `$XDG_RUNTIME_DIR/agent-cage`. That takes an agent-cage that
+  writes the record and a cage started since; a cage started by an older one has no figures until it
+  is started again. A cage without a record is `measuring` for its first minute.
+- The board server has no `XDG_RUNTIME_DIR`, for a session in a cage.
+- Two boards belong to one session host, when its program went on to another session. The one that
+  changed last has the figures.
+
+No process name, command line, path, process id or container id is in the answer or in the log. The
+log says that something cannot be read when that begins or changes, and when it works again; it
+names a session by its session id alone.
+
 ## Cleaning up
 
 `agent-board cleanup` removes what the board keeps for sessions that are gone. It lists what it
@@ -2615,6 +2664,11 @@ address of a pull request or commit that cannot be read, never what `gh` printed
 With [usage of Claude subscriptions](#usage-of-claude-subscriptions) on, any device that can open the
 board, and any program or session on the PC, cages included, can read the aliases, percentages and
 reset times, because the board has no sign-in yet. So do not make an alias something private.
+
+Any device that can open the board, and any program or session on the PC, cages included, can also
+read how much CPU and memory the PC and each running session use (see [CPU and memory of this
+PC](#cpu-and-memory-of-this-pc)), now and over the last 5 minutes for the PC. The figures tell when
+the PC is busy, but not with which programs.
 
 They can see what each launched session is doing: its state, the description of its latest `Bash`
 or `Agent` call or the subject of its latest task, the questions and options of its open question

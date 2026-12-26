@@ -134,7 +134,10 @@ impl Machine {
     fn group(&self, container: &str, ticks: u64) {
         let usec = ticks * 1_000_000 / ticks_per_second();
         let group = group_directory(container);
-        self.write(&format!("{group}/cpu.stat"), &format!("usage_usec {usec}\n"));
+        self.write(
+            &format!("{group}/cpu.stat"),
+            &format!("usage_usec {usec}\n"),
+        );
         self.write(&format!("{group}/memory.current"), "1024000\n");
         self.write(
             &format!("{group}/memory.stat"),
@@ -408,11 +411,17 @@ async fn of_two_sessions_on_one_session_host_the_one_that_changed_last_has_the_u
     machine.board("session-2", 6, Some(link("one", 101)));
     machine.confirm().await;
     machine.sample().await;
-    assert_eq!(states(&machine.next_sample().await), ["ok", "cannot_be_read"]);
+    assert_eq!(
+        states(&machine.next_sample().await),
+        ["ok", "cannot_be_read"]
+    );
 
     // The usage goes over without a new start, as the processes are the same.
     machine.board("session-2", 8, Some(link("one", 101)));
-    assert_eq!(states(&machine.next_sample().await), ["cannot_be_read", "ok"]);
+    assert_eq!(
+        states(&machine.next_sample().await),
+        ["cannot_be_read", "ok"]
+    );
 }
 
 #[tokio::test]
@@ -718,7 +727,11 @@ async fn after_a_pause_a_session_is_measuring_first() {
         // Lets the time of the cores go on after each sample.
         clock: Arc::new(move || {
             let sample = samples.fetch_add(1, Ordering::Relaxed);
-            let text = format!("cpu {} 0 0 {} 0\n", 1000 + sample * 400, 9000 + sample * 600);
+            let text = format!(
+                "cpu {} 0 0 {} 0\n",
+                1000 + sample * 400,
+                9000 + sample * 600
+            );
             fs::write(&stat_file, text).unwrap();
             Timestamp::UNIX_EPOCH
         }),

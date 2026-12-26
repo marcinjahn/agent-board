@@ -308,8 +308,10 @@ fn write_cage(files: &Files) {
     files.stat(1000, 9000);
     files.meminfo(6000);
     files.write("proc/uptime", "9000000.00 1.00\n");
-    for (pid, parent, started) in [(SESSION_HOST, 1, 1_234_000), (PROGRAM, SESSION_HOST, 1_234_567)]
-    {
+    for (pid, parent, started) in [
+        (SESSION_HOST, 1, 1_234_000),
+        (PROGRAM, SESSION_HOST, 1_234_567),
+    ] {
         files.write(
             &format!("proc/{pid}/stat"),
             &format!(
@@ -318,7 +320,10 @@ fn write_cage(files: &Files) {
         );
         files.write(&format!("proc/{pid}/smaps_rollup"), "Pss_Anon: 100 kB\n");
         files.write(&format!("proc/{pid}/cmdline"), "undisclosed-command");
-        files.write(&format!("proc/{pid}/environ"), "UNDISCLOSED=undisclosed-value");
+        files.write(
+            &format!("proc/{pid}/environ"),
+            "UNDISCLOSED=undisclosed-value",
+        );
     }
     let scope = format!("undisclosed-user.slice/libpod-{CONTAINER}.scope");
     files.write(&format!("cgroup/{scope}/cpu.stat"), "usage_usec 5000\n");
@@ -371,7 +376,12 @@ async fn a_session_in_a_cage_has_figures_and_nothing_else_of_it_is_told() {
         },
         write_cage,
     );
-    machine.serve_session_host("undisclosed-host", SessionLocation::Cage, SESSION_HOST, PROGRAM);
+    machine.serve_session_host(
+        "undisclosed-host",
+        SessionLocation::Cage,
+        SESSION_HOST,
+        PROGRAM,
+    );
     let _live = machine.live_session(SID, "undisclosed-host", PROGRAM);
     let files = machine.files();
     let polls = Cell::new(0);

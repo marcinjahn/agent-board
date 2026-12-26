@@ -251,6 +251,36 @@ of the program (`run.rs`), the parser of its output (`reading.rs`), the name an 
   only fail (`tests/it/common/failing_programs.rs`) on its `PATH`; a test that replaces them or that
   `PATH` also names a stand-in as `AGENT_BOARD_USAGE_COMMAND`.
 
+## CPU and memory of the machine
+
+The CPU and memory of the machine and of each running session are read from the system's files, only
+while somebody asks `GET /api/machine`. The code is in `crates/board-server/src/machine/`: the timer
+and what it keeps in memory (`sampler.rs`), the machine's own figures (`reading.rs`), the processes
+(`processes.rs`) and which session each belongs to (`members.rs`), which session host a session has
+(`identities.rs`), a session's CPU (`session_cpu.rs`) and memory (`session_memory.rs`), the
+container of a cage (`container_record.rs`, `control_group.rs`), and the body of the answer
+(`answer.rs`).
+
+- The feature starts no program, also not `podman` to learn of a container.
+- Only the list of the live sessions is taken under the board lock, and none of the system's files
+  is read there. Session hosts are asked beside the sampling loop, never inside a sample.
+- After a pause every value is measured anew: no sample is compared with one from before the pause.
+- A session's CPU is counted for each process, never as the growth of the sum over its processes. A
+  parent takes over the time of a child it waits for, and the time of a child nobody waits for is
+  gone, so the plain sum falls when a process ends, and time already counted would count again. The
+  rule and the cases it must hold are in `session_cpu.rs`.
+- The record of a cage's container is `agent-cage/container-<pid>.json`, with the pid of the
+  session's program, in the server's own `XDG_RUNTIME_DIR` (given in
+  `crates/board-cli/src/serve.rs`), never in `AGENT_BOARD_RUNTIME_DIR`. It is believed only after
+  the checks in `container_record.rs`: owner, mode and kind of the opened directory and file, the
+  pid and start time of the program, and a control group that no link leads to, that belongs to the
+  user and that is named after the container. A refused record counts as none.
+- No process name, command line, path, pid or container id reaches an answer, an error or a log
+  line. A log line names a session by its session id alone.
+- Tests give every place the server reads through `MachineSettings` (`stat_file`, `meminfo_file`,
+  `proc_directory`, `control_groups`, `runtime_directory`) and never read the real runtime
+  directory. `Harness` gives a server files that do not exist unless a test sets them.
+
 ## Checks
 
 CI runs these on every push to `main` and on pull requests, the Rust tests with `--profile ci`

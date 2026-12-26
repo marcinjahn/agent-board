@@ -239,9 +239,9 @@ mod tests {
         }
     }
 
-    fn info(name: &SessionName) -> SessionInfo {
+    fn info(name: SessionName) -> SessionInfo {
         SessionInfo {
-            name: name.to_string(),
+            name: name.into(),
             location: SessionLocation::Host,
             directory: "/work".to_owned(),
             program_pid: PROGRAM.pid,
@@ -256,7 +256,7 @@ mod tests {
     type Reply = Result<SessionInfo, ClientError>;
 
     fn answers(name: SessionName) -> std::future::Ready<Reply> {
-        std::future::ready(Ok(info(&name)))
+        std::future::ready(Ok(info(name)))
     }
 
     fn does_not_answer(name: SessionName) -> std::future::Ready<Reply> {
@@ -316,13 +316,13 @@ mod tests {
             let program_pid = PROGRAM.pid + 1;
             std::future::ready(Ok(SessionInfo {
                 program_pid,
-                ..info(&name)
+                ..info(name)
             }))
         };
         let no_pids = |name: SessionName| {
             std::future::ready(Ok(SessionInfo {
                 session_host_pids: Vec::new(),
-                ..info(&name)
+                ..info(name)
             }))
         };
         let proc = proc();

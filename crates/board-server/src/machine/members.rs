@@ -16,7 +16,8 @@ pub(super) fn members(
     let mut nearest: HashMap<u32, Option<ProcessKey>> = HashMap::with_capacity(table.len());
     let mut members: HashMap<ProcessKey, Vec<Process>> = HashMap::new();
     for process in table.iter() {
-        if let Some(session_host) = nearest_session_host(table, &session_hosts, &mut nearest, process)
+        if let Some(session_host) =
+            nearest_session_host(table, &session_hosts, &mut nearest, process)
         {
             members.entry(session_host).or_default().push(*process);
         }
@@ -134,7 +135,15 @@ mod tests {
 
     #[test]
     fn parents_that_form_a_loop_belong_to_no_session() {
-        let table = table(&[(1, 0), (10, 1), (30, 32), (31, 30), (32, 31), (33, 32), (40, 40)]);
+        let table = table(&[
+            (1, 0),
+            (10, 1),
+            (30, 32),
+            (31, 30),
+            (32, 31),
+            (33, 32),
+            (40, 40),
+        ]);
         let members = members(&table, &[key(10)]);
         assert_eq!(pids(&members, 10), [10]);
         assert_eq!(members.len(), 1);
