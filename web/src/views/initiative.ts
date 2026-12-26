@@ -1,31 +1,58 @@
-// @ts-nocheck
 /* The initiative section: the plan of the initiative a session works on, read by the server from the
    planning files. Its rules are in `initiative-section.ts`; this is how they fill a custom view. */
 
 import * as InitiativeSection from "../rules/initiative-section.ts";
+import type {
+  CurrentLine,
+  Line,
+  Mark,
+  MarkKind,
+  PhaseRow,
+  Plan,
+  PullRequest,
+  TaskRow,
+} from "../rules/initiative-section.ts";
 import * as Views from "../views.ts";
+import type {
+  Child,
+  Folds,
+  Note,
+  Tone,
+  ViewModel,
+  ViewModule,
+  ViewSession,
+  ViewTools,
+} from "../views.ts";
 
-var STEP_TONE = {
+type Summary = { initiative: InitiativeSection.Summary; items: unknown };
+
+type Row = InitiativeSection.Row & { rowMark: string };
+
+var STEP_TONE: Partial<Record<MarkKind, Tone>> = {
   done: "ok",
   running: "accent",
   waiting: "warn",
   warn: "warn",
 };
 
-function summary(session) {
+function summary(session: ViewSession): Summary | null {
   if (!InitiativeSection.isSummary(session.initiative)) return null;
   return { initiative: session.initiative, items: session.items };
 }
 
 /* A plan of another slug is that of a directory the session named before. */
-function planOf(summary, detail) {
+function planOf(summary: Summary, detail: unknown): Plan | null {
   return InitiativeSection.isPlan(detail) &&
     detail.slug === summary.initiative.slug
     ? detail
     : null;
 }
 
-function model(summary, detail, folds) {
+function model(
+  summary: Summary,
+  detail: unknown,
+  folds: Folds,
+): ViewModel<Row> {
   var line = InitiativeSection.lineOf(summary.initiative);
   var plan = planOf(summary, detail);
   return {
@@ -41,7 +68,7 @@ function model(summary, detail, folds) {
   };
 }
 
-function notesOf(line, plan) {
+function notesOf(line: Line, plan: Plan | null): Note[] {
   var problem = line.problem;
   var leftOut = plan && InitiativeSection.leftOutText(plan.leftOut);
   return [
@@ -55,10 +82,10 @@ function notesOf(line, plan) {
         since: problem.readAt,
       },
     leftOut && { text: leftOut, tone: "warn" },
-  ].filter(Boolean);
+  ].filter(Boolean) as Note[];
 }
 
-function currentNote(current) {
+function currentNote(current: CurrentLine): Note {
   return {
     text: current.text + (current.changed ? ", files last changed" : ""),
     tone: current.tone,
@@ -66,7 +93,7 @@ function currentNote(current) {
   };
 }
 
-function draw(row, tools) {
+function draw(row: Row, tools: ViewTools): Element {
   if (row.kind === "loading")
     return tools.row(
       {},
@@ -87,24 +114,28 @@ function draw(row, tools) {
   );
 }
 
-function foldOf(row) {
+function foldOf(row: { foldable: boolean; open: boolean }) {
   return { foldable: row.foldable, open: row.open };
 }
 
-function titled(label, title) {
+function titled(label: string, title: string): string {
   return label + (title ? ": " + title : "");
 }
 
-function title(text, tools) {
+function title(text: string, tools: ViewTools): Element {
   return tools.element("span", { class: "title", text: text });
 }
 
-function hint(text, tools) {
+function hint(text: string | null, tools: ViewTools): Element | null {
   return text ? tools.element("span", { class: "hint", text: text }) : null;
 }
 
 /* A hint that ends in a time. */
-function timed(text, time, tools) {
+function timed(
+  text: string,
+  time: string | null,
+  tools: ViewTools,
+): Element | null {
   return time
     ? tools.element(
         "span",
@@ -114,7 +145,7 @@ function timed(text, time, tools) {
     : null;
 }
 
-function phaseFacts(row, tools) {
+function phaseFacts(row: PhaseRow, tools: ViewTools): Child[] {
   return [
     stepChip(row.mark, tools),
     hint(row.tasks, tools),
@@ -133,7 +164,7 @@ function phaseFacts(row, tools) {
   ];
 }
 
-function taskFacts(row, tools) {
+function taskFacts(row: TaskRow, tools: ViewTools): Child[] {
   var about = [row.type, row.model, row.outcome, row.decision];
   return [
     stepChip(row.mark, tools),
@@ -141,11 +172,14 @@ function taskFacts(row, tools) {
   ];
 }
 
-function stepChip(mark, tools) {
+function stepChip(mark: Mark, tools: ViewTools): Element {
   return tools.chip(STEP_TONE[mark.kind], mark.text, mark.sign);
 }
 
-function reference(target, tools) {
+function reference(
+  target: { href: string | null; label: string },
+  tools: ViewTools,
+): Element {
   return tools.element(
     "span",
     { class: "ref" },
@@ -153,7 +187,7 @@ function reference(target, tools) {
   );
 }
 
-function pullRequest(pr, tools) {
+function pullRequest(pr: PullRequest, tools: ViewTools): Child[] {
   return [
     reference(pr, tools),
     pr.prState
@@ -180,4 +214,4 @@ export default {
   },
   model: model,
   draw: draw,
-};
+} satisfies ViewModule<Summary, unknown, Row>;

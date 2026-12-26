@@ -1,5 +1,5 @@
 declare module "virtual:extra-views" {
-  const modules: unknown[];
+  const modules: import("./views.ts").ViewModule[];
   export default modules;
 }
 

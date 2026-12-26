@@ -1,4 +1,3 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
@@ -17,18 +16,36 @@ import {
   toggled,
   mergedFolds,
 } from "../../src/views.ts";
+import type {
+  EmptyRow,
+  Folds,
+  FoldMemory,
+  Frame,
+  Shown,
+  ViewModule,
+  ViewRow,
+  ViewSession,
+} from "../../src/views.ts";
 
-function view(name, more = {}) {
+/* What a module in plain JavaScript or a stored board may hold, though the types rule it out. */
+function malformed<Type>(value: unknown): Type {
+  return value as Type;
+}
+
+/* These views are never drawn. */
+const notDrawn = () => malformed<Element>(null);
+
+function view(name: string, more: Partial<ViewModule> = {}): ViewModule {
   return {
     name,
     summary: () => null,
-    model: () => ({ rows: [] }),
-    draw: () => null,
+    model: () => malformed({ rows: [] }),
+    draw: notDrawn,
     ...more,
   };
 }
 
-const names = (views) => views.map((module) => module.name);
+const names = (views: ViewModule[]) => views.map((module) => module.name);
 
 test("a registered module is listed, and the list is a copy", () => {
   const module = view("listed");
@@ -50,16 +67,16 @@ test("a second module of one name is refused", () => {
 });
 
 test("a module without a required member is refused, naming the member", () => {
-  for (const member of ["name", "summary", "model", "draw"]) {
-    const module = view(`lacks-${member}`);
+  for (const member of ["name", "summary", "model", "draw"] as const) {
+    const module: Partial<ViewModule> = view(`lacks-${member}`);
     delete module[member];
 
-    assert.throws(() => register(module), new RegExp(`'${member}'`), member);
-    assert.ok(!registered().includes(module), member);
+    assert.throws(() => register(malformed(module)), new RegExp(`'${member}'`), member);
+    assert.ok(!registered().includes(malformed(module)), member);
   }
   assert.throws(() => register(view("")), /'name'/);
   assert.throws(
-    () => register(view("no-function", { draw: "li" })),
+    () => register(view("no-function", { draw: malformed("li") })),
     /function 'draw'/,
   );
 });
@@ -104,7 +121,7 @@ test("a name without a module is ignored", () => {
 
 test("a session without views has no modules", () => {
   for (const session of [null, {}, { views: [] }, { views: "known" }]) {
-    assert.deepStrictEqual(compose(session, [view("known")]), []);
+    assert.deepStrictEqual(compose(malformed(session), [view("known")]), []);
   }
 });
 
@@ -142,7 +159,7 @@ test("only what differs from the default is remembered", () => {
 });
 
 test("the 50 scopes used last are remembered", () => {
-  let memory = [];
+  let memory: FoldMemory = [];
   for (let n = 1; n <= 50; n++) {
     memory = toggled(memory, `s${n}`, "section", false);
   }
@@ -158,11 +175,11 @@ test("the 50 scopes used last are remembered", () => {
 });
 
 test("folds another tab stored for other scopes are kept", () => {
-  const stored = [
+  const stored: FoldMemory = [
     ["theirs", { section: true }],
     ["ours", { old: true }],
   ];
-  const memory = [
+  const memory: FoldMemory = [
     ["theirs", { stale: true }],
     ["ours", { section: true }],
   ];
@@ -176,28 +193,40 @@ test("folds another tab stored for other scopes are kept", () => {
   ]);
 });
 
+/* The frame reads no mark of the rows a module gives it. */
+const unmarked = (rows: object[]) => rows as ViewRow[];
+
+type Words = ViewSession & { words?: string[] };
+
 /* A view that lists the session's words, one row each, below a row that folds them. */
 const listing = view("listing", {
-  summary: (session) => session.words || null,
-  model: (words, detail, unfolded) => {
+  summary: (session: Words) => session.words || null,
+  model: (words: string[], detail: unknown, unfolded: Folds) => {
     const open = unfolded.open("group", false);
     return {
       title: "Words",
       count: words.length,
       empty: "No words",
       rows: words.length
-        ? [{ key: "group", foldable: true, open, defaultOpen: false }].concat(
-            open ? words.map((word) => ({ key: `word/${word}`, word })) : [],
+        ? unmarked([
+            { key: "group", foldable: true, open, defaultOpen: false },
+          ]).concat(
+            unmarked(
+              open ? words.map((word) => ({ key: `word/${word}`, word })) : [],
+            ),
           )
         : [],
     };
   },
-  search: (row, terms) => terms.every((term) => (row.word || "").includes(term)),
+  search: (row: ViewRow & { word?: string }, terms) => terms.every((term) => (row.word || "").includes(term)),
 });
 
-function frameOf(module, more = {}) {
+function frameOf(
+  module: ViewModule,
+  more: Partial<Shown> & { session?: Words } = {},
+): Frame | null {
   return framed(module, {
-    session: { id: "sid", words: ["one", "two"] },
+    session: { id: "sid", words: ["one", "two"] } as Words,
     detail: null,
     memory: [],
     terms: [],
@@ -205,10 +234,10 @@ function frameOf(module, more = {}) {
   });
 }
 
-const rowKeys = (frame) => frame.rows.map((row) => row.key);
+const rowKeys = (frame: Frame | null) => frame!.rows.map((row) => row.key);
 
 test("a view's head is the first row of its frame", () => {
-  const frame = frameOf(listing);
+  const frame = frameOf(listing)!;
 
   assert.deepStrictEqual(rowKeys(frame), ["section", "group"]);
   assert.strictEqual(frame.rows[0].title, "Words");
@@ -233,18 +262,21 @@ test("a view that starts folded shows its head alone until it is opened", () => 
 });
 
 test("folds are remembered under the view's scope, else the session", () => {
-  const scoped = { ...listing, foldScope: (words) => words[0] };
+  const scoped: ViewModule = {
+    ...listing,
+    foldScope: (words: string[]) => words[0],
+  };
   const memory = toggled([], "one", "group", false);
 
-  assert.strictEqual(frameOf(listing).scope, "sid");
-  assert.strictEqual(frameOf(listing, { memory }).rows.length, 2);
-  assert.strictEqual(frameOf(scoped, { memory }).scope, "one");
-  assert.strictEqual(frameOf(scoped, { memory }).rows.length, 4);
+  assert.strictEqual(frameOf(listing)!.scope, "sid");
+  assert.strictEqual(frameOf(listing, { memory })!.rows.length, 2);
+  assert.strictEqual(frameOf(scoped, { memory })!.scope, "one");
+  assert.strictEqual(frameOf(scoped, { memory })!.rows.length, 4);
 });
 
 test("an open view without rows says so, unless a warning says why", () => {
   const session = { id: "sid", words: [] };
-  const warned = {
+  const warned: ViewModule = {
     ...listing,
     model: (...args) => ({
       ...listing.model(...args),
@@ -252,8 +284,9 @@ test("an open view without rows says so, unless a warning says why", () => {
     }),
   };
 
-  assert.strictEqual(frameOf(listing, { session }).rows[1].text, "No words");
-  const frame = frameOf(warned, { session });
+  const empty = frameOf(listing, { session })!.rows[1] as EmptyRow;
+  assert.strictEqual(empty.text, "No words");
+  const frame = frameOf(warned, { session })!;
   assert.strictEqual(frame.rows.length, 1);
   assert.deepStrictEqual(frame.rows[0].notes, [
     { text: "plain", tone: null, since: null },

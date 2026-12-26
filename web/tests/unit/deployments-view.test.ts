@@ -1,11 +1,26 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
+import type { Item } from "../../src/payloads.ts";
+import type { Delivery } from "../../src/rules/item-rules.ts";
 import * as Views from "../../src/views.ts";
+import type { FoldMemory, ViewSession } from "../../src/views.ts";
 import view from "../../src/views/deployments.ts";
 
-function deploy(id, more = {}) {
+type Shown = Partial<ViewSession> & { terms?: string[]; memory?: FoldMemory };
+
+/* Any row below the head. */
+type Row = {
+  key: string;
+  itemId?: string;
+  label?: string;
+  number?: number | string;
+  chip?: [tone: string, text: string];
+  delivery?: Delivery | null;
+  text?: string;
+};
+
+function deploy(id: string, more: Partial<Item> = {}): Item {
   return {
     id,
     kind: "deploy",
@@ -16,7 +31,10 @@ function deploy(id, more = {}) {
   };
 }
 
-function framed(items, { terms = [], memory = [], ...session } = {}) {
+function framed(
+  items: Item[],
+  { terms = [], memory = [], ...session }: Shown = {},
+) {
   return Views.framed(view, {
     session: { id: "hub", items, ...session },
     detail: null,
@@ -25,11 +43,11 @@ function framed(items, { terms = [], memory = [], ...session } = {}) {
   });
 }
 
-function rowsOf(items, shown) {
-  return framed(items, shown).rows.slice(1);
+function rowsOf(items: Item[], shown?: Shown): Row[] {
+  return framed(items, shown)!.rows.slice(1);
 }
 
-const places = (rows) =>
+const places = (rows: Row[]) =>
   rows.map((row) => [row.itemId || row.label, row.number]);
 
 const MIXED = [
@@ -62,11 +80,11 @@ test("unfinished rows stand in order, the finished ones below their row", () => 
 });
 
 test("the head counts the unfinished rows", () => {
-  assert.strictEqual(framed(MIXED).rows[0].count, 3);
+  assert.strictEqual(framed(MIXED)!.rows[0].count, 3);
 });
 
 test("a folded group hides the finished rows", () => {
-  const memory = [["hub", { finished: false }]];
+  const memory: FoldMemory = [["hub", { finished: false }]];
 
   const rows = rowsOf(MIXED, { memory });
 
@@ -74,7 +92,7 @@ test("a folded group hides the finished rows", () => {
 });
 
 test("a search keeps the numbers, finds folded rows and drops the group row", () => {
-  const memory = [["hub", { finished: false }]];
+  const memory: FoldMemory = [["hub", { finished: false }]];
 
   assert.deepStrictEqual(
     places(rowsOf(MIXED, { memory, terms: ["title", "late"] })),
@@ -126,7 +144,7 @@ test("only a requested row says how the request is delivered", () => {
     session,
   );
 
-  assert.strictEqual(requested.delivery.text, "Could not deliver.");
-  assert.strictEqual(requested.delivery.sendAgain, true);
+  assert.strictEqual(requested.delivery!.text, "Could not deliver.");
+  assert.strictEqual(requested.delivery!.sendAgain, true);
   assert.strictEqual(queued.delivery, null);
 });

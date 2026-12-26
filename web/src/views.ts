@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* The page's rules for custom views, the named blocks of a session's Decisions view that only some
    sessions have: which view modules there are, which of them a session draws and what they add to
    its title, the rows of a view in its frame, the mark of a row, and which parts of a view are
@@ -6,6 +5,141 @@
 
    The view contract, what a module of `views/` gives and is given, is defined in
    `docs/custom-views.md`. */
+
+import type { Session } from "./payloads.ts";
+import type { Delivery } from "./rules/item-rules.ts";
+
+/* The polled session with its items. A board or an earlier server may leave out any of it. */
+export type ViewSession = Pick<Session, "id"> & Partial<Session>;
+
+/* Its members are methods, not fields that hold functions: a method may be given a narrower
+   parameter, so a view with a summary and rows of its own is still a `ViewModule`. */
+export type ViewModule<
+  Summary = unknown,
+  Detail = unknown,
+  Row extends ViewRow = ViewRow,
+> = {
+  name: string;
+  summary(session: ViewSession): Summary | null;
+  model(summary: Summary, detail: Detail | null, folds: Folds): ViewModel<Row>;
+  draw(row: Row, tools: ViewTools): Element;
+  label?: string;
+  search?(row: Row, terms: string[]): boolean;
+  /** Where the browser's storage remembers the folds. */
+  folds?: string;
+  foldScope?(summary: Summary): string;
+  itemKind?: string;
+  startsFolded?: boolean;
+  detail?: {
+    url(session: ViewSession): string;
+    stamp(summary: Summary): string;
+  };
+};
+
+export type ViewModel<Row extends ViewRow = ViewRow> = {
+  title: string;
+  count: number | string | null;
+  empty: string;
+  notes?: Note[];
+  rows: Row[];
+};
+
+/* What the frame and the page read of a row, which holds whatever else its `draw` needs. */
+export type ViewRow = {
+  key: string;
+  rowMark: string;
+  itemId?: string;
+  number?: number | string;
+  foldable?: boolean;
+  open?: boolean;
+  defaultOpen?: boolean;
+};
+
+/* A row while it is built, before its mark can be made. */
+export type Unmarked<Row extends ViewRow> = Omit<Row, "rowMark"> & {
+  rowMark?: string;
+};
+
+export type NoteTone = "warn" | "bad";
+
+export type Note =
+  | string
+  | { text: string; tone?: NoteTone | null; since?: string | null };
+
+export type ShownNote = {
+  text: string;
+  tone: NoteTone | null;
+  since: string | null;
+};
+
+export type Folds = { open(key: string, byDefault: boolean): boolean };
+
+export type Tone = "" | "accent" | "ok" | "warn" | "bad" | "merged";
+
+export type Child = Element | string | null | Child[];
+
+export type ViewTools = {
+  element(
+    tag: string,
+    props: { class?: string; text?: string; [attribute: string]: unknown },
+    ...children: Child[]
+  ): Element;
+  link(url: string | null, text: string): Element | string;
+  chip(tone: Tone | undefined, text: string, sign?: string): Element;
+  pullRequestChips(
+    prState: string,
+    checks: string | null,
+    finished: boolean,
+  ): Child;
+  time(iso: string): Element | null;
+  row(
+    options: { foldable?: boolean; open?: boolean; nested?: boolean },
+    name: Child,
+    facts?: Child,
+  ): Element;
+  itemRow(
+    itemId: string,
+    options: {
+      number?: number | string;
+      gone?: boolean;
+      delivery?: Delivery | null;
+    },
+    body: Child,
+  ): Element;
+};
+
+export type HeadRow = {
+  key: string;
+  rowMark: string;
+  foldable: boolean;
+  open: boolean;
+  defaultOpen: boolean;
+  title: string;
+  count: number | string | null;
+  notes: ShownNote[];
+};
+
+export type EmptyRow = { key: string; rowMark: string; text: string };
+
+export type Frame<Row extends ViewRow = ViewRow> = {
+  scope: string;
+  rows: [HeadRow, ...(Row | EmptyRow)[]];
+};
+
+/* The folds chosen against their default, by key. */
+export type ChosenFolds = Record<string, boolean>;
+
+export type FoldMemory = [scope: string, chosen: ChosenFolds][];
+
+export type Shown<Detail = unknown> = {
+  session: ViewSession;
+  detail: Detail | null;
+  memory: FoldMemory;
+  terms: string[];
+};
+
+/* A newer server may name views that this page does not know. */
+type NamesViews = { views?: string[]; declaredViews?: string[] };
 
 var REQUIRED = {
   name: "string",
@@ -17,16 +151,16 @@ var REMEMBERED_SCOPES = 50;
 
 /* The keys of the rows that the frame puts into every view, which no module may use. */
 var FRAME_KEYS = { head: "section", empty: "empty" };
-var ALL_OPEN = {
+var ALL_OPEN: Folds = {
   open: function () {
     return true;
   },
 };
 
-var modules = [];
+var modules: ViewModule[] = [];
 
-function register(view) {
-  Object.keys(REQUIRED).forEach(function (member) {
+function register(view: ViewModule): void {
+  (Object.keys(REQUIRED) as (keyof typeof REQUIRED)[]).forEach(function (member) {
     if (typeof view[member] !== REQUIRED[member] || !view[member])
       throw new Error(
         "a view module needs the " +
@@ -42,11 +176,11 @@ function register(view) {
   modules.push(view);
 }
 
-function registered() {
+function registered(): ViewModule[] {
   return modules.slice();
 }
 
-function named(views, name) {
+function named(views: ViewModule[], name: string): ViewModule | undefined {
   return views.find(function (view) {
     return view.name === name;
   });
@@ -54,62 +188,70 @@ function named(views, name) {
 
 /* The modules among `views` that the session's Decisions view draws, in the order the session
    names them. A name without a module is one of a newer server. */
-function compose(session, views) {
+function compose(
+  session: NamesViews | null | undefined,
+  views: ViewModule[],
+): ViewModule[] {
   var names = session && Array.isArray(session.views) ? session.views : [];
   return names
     .map(function (name) {
       return named(views, name);
     })
-    .filter(Boolean);
+    .filter(Boolean) as ViewModule[];
 }
 
 /* The modules among `views` that the session declared, in the order it names them. */
-function declared(session, views) {
+function declared(session: NamesViews, views: ViewModule[]): ViewModule[] {
   var names = Array.isArray(session.declaredViews) ? session.declaredViews : [];
   return names
     .map(function (name) {
       return named(views, name);
     })
-    .filter(Boolean);
+    .filter(Boolean) as ViewModule[];
 }
 
 /* The words that the views the session declared add to its title. */
-function labels(session, views) {
+function labels(session: NamesViews, views: ViewModule[]): string[] {
   return declared(session, views)
     .map(function (view) {
       return view.label;
     })
-    .filter(Boolean);
+    .filter(Boolean) as string[];
 }
 
 /* The kinds of the items that are rows of a view, which the page's own lists leave out. */
-function itemKinds(views) {
+function itemKinds(views: ViewModule[]): string[] {
   return views
     .map(function (view) {
       return view.itemKind;
     })
-    .filter(Boolean);
+    .filter(Boolean) as string[];
 }
 
 /* A row of a view's model holds exactly what is drawn of it, so the mark is made of all of it but
    the mark itself and `defaultOpen`, which only says what folding the row is remembered as. */
-function rowMark(row) {
-  var drawn = Object.assign({}, row);
+function rowMark(row: object): string {
+  var drawn: Partial<ViewRow> = Object.assign({}, row);
   delete drawn.rowMark;
   delete drawn.defaultOpen;
   return JSON.stringify(drawn);
 }
 
-function marked(row) {
+function marked<Row extends object>(
+  row: Row & { rowMark?: string },
+): Row & { rowMark: string } {
   row.rowMark = rowMark(row);
-  return row;
+  return row as Row & { rowMark: string };
 }
 
 /* A view in its frame: its `rows` from top to bottom, the head first, and the `scope` its folds
    are remembered under. Null where the view is not drawn: it does not know what the session holds,
    or a search finds nothing in it. `shown` has the `session` with its items, the `detail` held (or
    null), the view's `memory` of folds and the `terms` of the search. */
-function framed(view, shown) {
+function framed<Summary, Detail, Row extends ViewRow>(
+  view: ViewModule<Summary, Detail, Row>,
+  shown: Shown<Detail>,
+): Frame<Row> | null {
   var searching = shown.terms.length > 0;
   if (searching && !view.search) return null;
   var summary = view.summary(shown.session);
@@ -122,10 +264,10 @@ function framed(view, shown) {
   var open = unfolded.open(FRAME_KEYS.head, defaultOpen);
   var model = view.model(summary, shown.detail, unfolded);
   var notes = (model.notes || []).map(noteOf);
-  var rows = open ? model.rows : [];
+  var rows: (Row | EmptyRow)[] = open ? model.rows : [];
   if (searching) {
     rows = rows.filter(function (row) {
-      return view.search(row, shown.terms);
+      return view.search!(row as Row, shown.terms);
     });
     if (!rows.length) return null;
   }
@@ -141,22 +283,22 @@ function framed(view, shown) {
     count: model.count,
     notes: notes,
   });
-  return { scope: scope, rows: [head].concat(rows) };
+  return { scope: scope, rows: [head, ...rows] };
 }
 
 /* A note is a text, or a text with a `tone` and the time it holds `since`. */
-function noteOf(note) {
+function noteOf(note: Note): ShownNote {
   return typeof note === "string"
     ? { text: note, tone: null, since: null }
     : { text: note.text, tone: note.tone || null, since: note.since || null };
 }
 
-function hasTone(note) {
+function hasTone(note: ShownNote): boolean {
   return note.tone !== null;
 }
 
 /* What was chosen against the default, else the default. */
-function folds(chosen) {
+function folds(chosen: ChosenFolds): Folds {
   return {
     open: function (key, byDefault) {
       return typeof chosen[key] === "boolean" ? chosen[key] : byDefault;
@@ -164,11 +306,11 @@ function folds(chosen) {
   };
 }
 
-function isRecord(value) {
+function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function isFolds(value) {
+function isFolds(value: unknown): value is ChosenFolds {
   return (
     isRecord(value) &&
     Object.keys(value).every(function (fold) {
@@ -178,30 +320,30 @@ function isFolds(value) {
 }
 
 /* The memory of folds is a list of `[scope, chosen]`, the scope used last at its end. */
-function readFolds(stored) {
-  var value;
+function readFolds(stored: string | null): FoldMemory {
+  var value: unknown;
   try {
-    value = JSON.parse(stored);
+    value = JSON.parse(String(stored));
   } catch (error) {
     return [];
   }
   var known =
     Array.isArray(value) &&
-    value.every(function (entry) {
+    value.every(function (entry: unknown) {
       return (
         Array.isArray(entry) &&
         typeof entry[0] === "string" &&
         isFolds(entry[1])
       );
     });
-  return known ? value.slice(-REMEMBERED_SCOPES) : [];
+  return known ? (value as FoldMemory).slice(-REMEMBERED_SCOPES) : [];
 }
 
-function foldsText(memory) {
+function foldsText(memory: FoldMemory): string {
   return JSON.stringify(memory);
 }
 
-function chosenFolds(memory, scope) {
+function chosenFolds(memory: FoldMemory, scope: string): ChosenFolds {
   var entry = memory.find(function (candidate) {
     return candidate[0] === scope;
   });
@@ -210,7 +352,12 @@ function chosenFolds(memory, scope) {
 
 /* The memory after the user folded or unfolded `fold`: only what differs from the default is
    kept, for the scopes used last. */
-function toggled(memory, scope, fold, defaultOpen) {
+function toggled(
+  memory: FoldMemory,
+  scope: string,
+  fold: string,
+  defaultOpen: boolean,
+): FoldMemory {
   var chosen = Object.assign({}, chosenFolds(memory, scope));
   var open = !folds(chosen).open(fold, defaultOpen);
   if (open === defaultOpen) delete chosen[fold];
@@ -224,7 +371,11 @@ function toggled(memory, scope, fold, defaultOpen) {
 
 /* The memory `stored`, which another tab may have written since, with `scope` as it is in
    `memory`. */
-function mergedFolds(stored, memory, scope) {
+function mergedFolds(
+  stored: FoldMemory,
+  memory: FoldMemory,
+  scope: string,
+): FoldMemory {
   return stored
     .filter(function (entry) {
       return entry[0] !== scope;

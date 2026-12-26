@@ -1,11 +1,58 @@
-// @ts-nocheck
 /* Deployments: the rows a deploy hub writes for the pull requests and workflow runs it takes through
    a deployment. Each row is an item of kind `deploy`; this is how they fill a custom view. */
 
+import type { Item } from "../payloads.ts";
 import * as ItemRules from "../rules/item-rules.ts";
+import type { Delivery } from "../rules/item-rules.ts";
 import * as Views from "../views.ts";
+import type {
+  Folds,
+  Tone,
+  Unmarked,
+  ViewModel,
+  ViewModule,
+  ViewSession,
+  ViewTools,
+} from "../views.ts";
 
-var DEPLOY_STATE = {
+type Fields = Record<string, unknown>;
+
+type Summary = { session: ViewSession; items: Item[] };
+
+type Chip = [tone: Tone, text: string];
+
+type Run = { href: string; label: string; chip: Chip | null; stage: string };
+
+type DeploymentRow = {
+  key: string;
+  rowMark: string;
+  itemId: string;
+  number: number | string;
+  gone: boolean;
+  ref: string;
+  href: string | null;
+  chip: Chip;
+  title: string;
+  runs: Run[];
+  note: string;
+  delivery: Delivery | null;
+  searched?: string;
+};
+
+type FinishedRow = {
+  key: string;
+  rowMark: string;
+  itemId?: undefined;
+  searched?: undefined;
+  label: string;
+  foldable: boolean;
+  open: boolean;
+  defaultOpen: boolean;
+};
+
+type Row = DeploymentRow | FinishedRow;
+
+var DEPLOY_STATE: Record<string, Chip> = {
   requested: ["", "Requested"],
   queued: ["", "Queued"],
   merging: ["accent", "Merging"],
@@ -15,7 +62,7 @@ var DEPLOY_STATE = {
   failed: ["bad", "Failed"],
   cancelled: ["", "Cancelled"],
 };
-var RUN_STATE = {
+var RUN_STATE: Record<string, Chip> = {
   queued: ["", "Queued"],
   running: ["warn", "Running"],
   waiting_approval: ["accent", "Awaiting approval"],
@@ -26,32 +73,32 @@ var RUN_STATE = {
 var FINISHED_KEY = "finished";
 var ITEM_KIND = "deploy";
 
-function isRecord(value) {
+function isRecord(value: unknown): value is Fields {
   return !!value && typeof value === "object";
 }
 
-function str(value) {
+function str(value: unknown): string {
   return value == null || typeof value === "object" ? "" : String(value);
 }
 
-function webAddress(value) {
+function webAddress(value: unknown): string | null {
   return typeof value === "string" && value.indexOf("https://") === 0
     ? value
     : null;
 }
 
 /* The tone and text of a state's chip. A state that is not known is shown as it is written. */
-function chipOf(states, state) {
+function chipOf(states: Record<string, Chip>, state: unknown): Chip | null {
   if (Object.prototype.hasOwnProperty.call(states, str(state)))
     return states[str(state)];
   return str(state) ? ["", str(state)] : null;
 }
 
-function isDeployed(item) {
+function isDeployed(item: Item): boolean {
   return item.deployState === "succeeded" || item.status === "done";
 }
 
-function summary(session) {
+function summary(session: ViewSession): Summary | null {
   if (!Array.isArray(session.items)) return null;
   return {
     session: session,
@@ -63,14 +110,14 @@ function summary(session) {
   };
 }
 
-function runRows(runs) {
+function runRows(runs: unknown): Run[] {
   return (Array.isArray(runs) ? runs : [])
-    .filter(function (run) {
+    .filter(function (run: unknown) {
       return isRecord(run) && webAddress(run.url);
     })
-    .map(function (run) {
+    .map(function (run: Fields) {
       return {
-        href: run.url,
+        href: run.url as string,
         label: str(run.label) || "Workflow run",
         chip: chipOf(RUN_STATE, run.state),
         stage: str(run.stage),
@@ -79,8 +126,12 @@ function runRows(runs) {
 }
 
 /* `number` is what stands before the row: its place among the unfinished ones, or a tick. */
-function itemModel(item, number, session) {
-  var row = {
+function itemModel(
+  item: Item,
+  number: number | string,
+  session: ViewSession,
+): DeploymentRow {
+  var row: Unmarked<DeploymentRow> = {
     key: "item/" + str(item.id),
     itemId: item.id,
     number: number,
@@ -96,11 +147,11 @@ function itemModel(item, number, session) {
   row.rowMark = Views.rowMark(row);
   /* What a search looks through is more than the row draws, so it is no part of the mark. */
   row.searched = ItemRules.searchText(item);
-  return row;
+  return row as DeploymentRow;
 }
 
-function finishedGroup(count, folds) {
-  var row = {
+function finishedGroup(count: number, folds: Folds): FinishedRow {
+  var row: Unmarked<FinishedRow> = {
     key: FINISHED_KEY,
     label: count + " deployed",
     foldable: true,
@@ -108,11 +159,15 @@ function finishedGroup(count, folds) {
     defaultOpen: true,
   };
   row.rowMark = Views.rowMark(row);
-  return row;
+  return row as FinishedRow;
 }
 
-function model(summary, detail, folds) {
-  function rowOf(item, number) {
+function model(
+  summary: Summary,
+  detail: unknown,
+  folds: Folds,
+): ViewModel<Row> {
+  function rowOf(item: Item, number: number | string): DeploymentRow {
     return itemModel(item, number, summary.session);
   }
   var unfinished = summary.items
@@ -123,7 +178,7 @@ function model(summary, detail, folds) {
   var finished = summary.items.filter(isDeployed).sort(function (a, b) {
     return ItemRules.finishedAt(b).localeCompare(ItemRules.finishedAt(a));
   });
-  var rows = unfinished.map(function (item, index) {
+  var rows: Row[] = unfinished.map(function (item, index) {
     return rowOf(item, index + 1);
   });
   if (finished.length) {
@@ -146,11 +201,11 @@ function model(summary, detail, folds) {
 
 /* The row that folds the finished ones has nothing to find, so a search leaves only the rows
    themselves. */
-function search(row, terms) {
+function search(row: Row, terms: string[]): boolean {
   return row.searched !== undefined && ItemRules.found(row.searched, terms);
 }
 
-function draw(row, tools) {
+function draw(row: Row, tools: ViewTools): Element {
   if (row.itemId === undefined)
     return tools.row(
       { foldable: row.foldable, open: row.open },
@@ -179,7 +234,7 @@ function draw(row, tools) {
   );
 }
 
-function runList(runs, tools) {
+function runList(runs: Run[], tools: ViewTools): Element {
   return tools.element(
     "ul",
     { class: "runs", "aria-label": "Workflow runs" },
@@ -206,4 +261,4 @@ export default {
   model: model,
   search: search,
   draw: draw,
-};
+} satisfies ViewModule<Summary, unknown, Row>;

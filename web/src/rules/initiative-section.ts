@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* The page's rules for the initiative section: what its one line says, how the phases of a plan are
    grouped and counted, which sign a phase or a task carries, which pull request item belongs to a
    phase, and the flat list of rows below the line.
@@ -10,11 +9,157 @@
    `GET /api/sessions/<sid>/initiative`. Their texts come from files, so everything returned here is
    plain text, never markup. */
 
+import type {
+  CurrentPhase,
+  InitiativeDetail,
+  InitiativeSummary,
+  LeftOut,
+  Phase as SentPhase,
+  PhaseTask,
+  PlanProblem,
+  Says as SentSays,
+} from "../payloads.ts";
+import type { Folds } from "../views.ts";
 import * as ItemRules from "./item-rules.ts";
+import type { StoredItem } from "./item-rules.ts";
+
+type Fields = Record<string, unknown>;
+
+/* The types of what `isSummary()` and `isPlan()` let through. An earlier server may leave out
+   all but the fields named as `Needed`, and a later one may send marks unknown here. */
+type Checked<Sent, Needed extends keyof Sent, Rest extends keyof Sent = never> =
+  Pick<Sent, Needed> & { [Field in Rest]?: Sent[Field] | null };
+
+export type Says = { text: string; mark: string };
+
+type Told = { says?: Says | null };
+
+export type Problem = Checked<PlanProblem, "reason", "since" | "readAt">;
+
+export type Current = Told &
+  Checked<CurrentPhase, "id" | "done" | "total" | "split", "title" | "changed">;
+
+export type Summary = Checked<
+  InitiativeSummary,
+  "slug" | "stamp" | "total" | "counts" | "currentCount"
+> & { current?: Current | null; problem?: Problem | null };
+
+export type Task = Told &
+  Checked<
+    PhaseTask,
+    "id",
+    "title" | "status" | "type" | "model" | "outcome" | "decision"
+  >;
+
+export type Phase = Told &
+  Checked<
+    SentPhase,
+    "id",
+    | "title"
+    | "status"
+    | "branch"
+    | "prUrl"
+    | "commitUrl"
+    | "problem"
+    | "problemSince"
+    | "readAt"
+    | "changed"
+    | "leftOut"
+  > & { tasks?: Task[] | null };
+
+type Step = Told & Checked<PhaseTask, "id", "title" | "status">;
+
+export type Plan = Checked<InitiativeDetail, "slug" | "stamp", "leftOut"> & {
+  problem?: Problem | null;
+  phases: Phase[];
+};
+
+export type CurrentLine = {
+  text: string;
+  tone: "warn" | null;
+  changed: string | null;
+};
+
+export type Line = {
+  slug: string;
+  phases: string | null;
+  current: CurrentLine | null;
+  more: string | null;
+  problem: {
+    reason: string;
+    since: string | null;
+    readAt: string | null;
+  } | null;
+};
+
+export type Groups = {
+  open: Phase[];
+  completed: Phase[];
+  completedLabel: string;
+};
+
+export type MarkKind = SentSays["mark"];
+
+export type Mark = { kind: MarkKind; sign: string; text: string };
+
+export type PullRequest = {
+  label: string;
+  href: string | null;
+  prState: string | null;
+  checks: string | null;
+  finished: boolean;
+};
+
+export type CommitLink = { label: string; href: string };
+
+export type LoadingRow = { key: string; kind: "loading"; text: string };
+
+export type CompletedRow = {
+  key: string;
+  kind: "completed";
+  foldable: boolean;
+  open: boolean;
+  defaultOpen: boolean;
+  label: string;
+};
+
+export type PhaseRow = {
+  key: string;
+  kind: "phase";
+  foldable: boolean;
+  open: boolean;
+  defaultOpen: boolean;
+  mark: Mark;
+  label: string;
+  title: string;
+  tasks: string | null;
+  pr: PullRequest | null;
+  branch: string | null;
+  commit: CommitLink | null;
+  leftOut: string | null;
+  problem: string | null;
+  problemSince: string | null;
+  readAt: string | null;
+  changed: string | null;
+};
+
+export type TaskRow = {
+  key: string;
+  kind: "task";
+  mark: Mark;
+  id: string;
+  title: string;
+  type: string | null;
+  model: string | null;
+  outcome: string | null;
+  decision: string | null;
+};
+
+export type Row = LoadingRow | CompletedRow | PhaseRow | TaskRow;
 
 var COMPLETED = "completed";
 
-var SIGNS = {
+var SIGNS: Record<MarkKind, string> = {
   done: "✓",
   running: "◐",
   waiting: "‖",
@@ -27,27 +172,27 @@ var PULL_URL =
 var COMMIT_URL =
   /^https:\/\/github\.com\/([^\/?#]+\/[^\/?#]+)\/commit\/([0-9a-f]{40})$/;
 
-function isRecord(value) {
+function isRecord(value: unknown): value is Fields {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function isText(value) {
+function isText(value: unknown): value is string {
   return typeof value === "string";
 }
 
-function isAbsent(value) {
+function isAbsent(value: unknown): value is null | undefined {
   return value === null || value === undefined;
 }
 
-function isOptionalText(value) {
+function isOptionalText(value: unknown): value is string | null | undefined {
   return isAbsent(value) || isText(value);
 }
 
-function isCount(value) {
-  return Number.isInteger(value) && value >= 0;
+function isCount(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 0;
 }
 
-function isProblem(value) {
+function isProblem(value: unknown): value is Problem | null | undefined {
   return (
     isAbsent(value) ||
     (isRecord(value) &&
@@ -57,21 +202,21 @@ function isProblem(value) {
   );
 }
 
-function isSays(value) {
+function isSays(value: unknown): value is Says | null | undefined {
   return (
     isAbsent(value) ||
     (isRecord(value) && isText(value.text) && isText(value.mark))
   );
 }
 
-function isLeftOut(value) {
+function isLeftOut(value: unknown): value is LeftOut | null | undefined {
   return (
     isAbsent(value) ||
     (isRecord(value) && isCount(value.entries) && isCount(value.fields))
   );
 }
 
-function isCurrent(value) {
+function isCurrent(value: unknown): value is Current | null | undefined {
   return (
     isAbsent(value) ||
     (isRecord(value) &&
@@ -86,7 +231,7 @@ function isCurrent(value) {
 }
 
 /* Fields unknown here are let through, so that a newer server's summary still draws. */
-function isSummary(value) {
+function isSummary(value: unknown): value is Summary {
   return (
     isRecord(value) &&
     isText(value.slug) &&
@@ -94,7 +239,7 @@ function isSummary(value) {
     isCount(value.total) &&
     isRecord(value.counts) &&
     Object.keys(value.counts).every(function (status) {
-      return isCount(value.counts[status]);
+      return isCount((value.counts as Fields)[status]);
     }) &&
     isCurrent(value.current) &&
     isCount(value.currentCount) &&
@@ -103,7 +248,7 @@ function isSummary(value) {
 }
 
 /* What a phase and a task have alike. */
-function isStep(value) {
+function isStep(value: unknown): value is Fields & Step {
   return (
     isRecord(value) &&
     isText(value.id) &&
@@ -113,7 +258,7 @@ function isStep(value) {
   );
 }
 
-function isTask(value) {
+function isTask(value: unknown): value is Task {
   return (
     isStep(value) &&
     [value.type, value.model, value.outcome, value.decision].every(
@@ -122,7 +267,7 @@ function isTask(value) {
   );
 }
 
-function isPhase(value) {
+function isPhase(value: unknown): value is Phase {
   return (
     isStep(value) &&
     [
@@ -140,7 +285,7 @@ function isPhase(value) {
   );
 }
 
-function isPlan(value) {
+function isPlan(value: unknown): value is Plan {
   return (
     isRecord(value) &&
     isText(value.slug) &&
@@ -152,23 +297,23 @@ function isPlan(value) {
   );
 }
 
-function counted(number, one, many) {
+function counted(number: number, one: string, many?: string): string {
   return number + " " + (number === 1 ? one : many || one + "s");
 }
 
-function progress(done, total, one) {
+function progress(done: number, total: number, one: string): string {
   return done + " of " + counted(total, one);
 }
 
 /* Null for a phase without tasks: its sentence says why it has none. */
-function taskCountText(phase) {
+function taskCountText(phase: Phase): string | null {
   if (!phase.tasks || !phase.tasks.length) return null;
   var done = phase.tasks.filter(isCompleted).length;
   return progress(done, phase.tasks.length, "task");
 }
 
 /* "2 entries and 1 field could not be read", or null where nothing was left out. */
-function leftOutText(leftOut) {
+function leftOutText(leftOut: LeftOut | null | undefined): string | null {
   if (!leftOut) return null;
   var parts = [
     leftOut.entries ? counted(leftOut.entries, "entry", "entries") : null,
@@ -179,7 +324,7 @@ function leftOutText(leftOut) {
 
 /* The phase in progress as the line names it: `text`, the `tone` of a sentence that warns, and
    when its files last `changed`. */
-function currentOf(current) {
+function currentOf(current: Current): CurrentLine {
   var says = current.says || null;
   var parts = [
     "Phase " + current.id + (current.title ? ": " + current.title : ""),
@@ -195,7 +340,7 @@ function currentOf(current) {
   };
 }
 
-function lineOf(summary) {
+function lineOf(summary: Summary): Line {
   var problem = summary.problem
     ? {
         reason: summary.problem.reason,
@@ -208,7 +353,7 @@ function lineOf(summary) {
     Object.keys(summary.counts).every(function (status) {
       return summary.counts[status] === 0;
     });
-  var line = {
+  var line: Line = {
     slug: summary.slug,
     phases: null,
     current: null,
@@ -228,16 +373,16 @@ function lineOf(summary) {
   return line;
 }
 
-function isCompleted(step) {
+function isCompleted(step: Step): boolean {
   return step.status === "completed";
 }
 
 /* A completed phase that warns is not put away with the finished ones. */
-function isFinished(phase) {
+function isFinished(phase: Phase): boolean {
   return isCompleted(phase) && !(phase.says && phase.says.mark === "warn");
 }
 
-function groups(plan) {
+function groups(plan: Plan): Groups {
   var completed = plan.phases.filter(isFinished);
   return {
     open: plan.phases.filter(function (phase) {
@@ -248,13 +393,13 @@ function groups(plan) {
   };
 }
 
-function mark(kind, words) {
+function mark(kind: MarkKind, words: string): Mark {
   return { kind: kind, sign: SIGNS[kind], text: words };
 }
 
 /* The mark of a phase or a task. Without a sentence, as from an earlier server, its status is
    shown as written. */
-function stepMark(step) {
+function stepMark(step: Step): Mark {
   var says = step.says;
   if (!says)
     return mark(
@@ -262,19 +407,19 @@ function stepMark(step) {
       step.status ? step.status.replace(/_/g, " ") : "no status",
     );
   var known = Object.prototype.hasOwnProperty.call(SIGNS, says.mark);
-  return mark(known ? says.mark : "other", says.text);
+  return mark(known ? (says.mark as MarkKind) : "other", says.text);
 }
 
-function address(url) {
+function address(url: string): string {
   return url.replace(/\/+$/, "");
 }
 
 /* The session's `pr` item with the phase's address, or null. Where several have it, one that was
    not dropped. */
-function prItem(phase, items) {
+function prItem(phase: Phase, items: unknown): StoredItem | null {
   if (!phase.prUrl || !Array.isArray(items)) return null;
   var wanted = address(phase.prUrl);
-  var matching = items.filter(function (item) {
+  var matching: StoredItem[] = items.filter(function (item: unknown) {
     return (
       isRecord(item) &&
       item.kind === "pr" &&
@@ -290,7 +435,7 @@ function prItem(phase, items) {
 
 /* A plan's address may be `http` as well as `https`. `prState` and `checks` are as the item holds
    them, and null without an item. */
-function pullRequest(phase, items) {
+function pullRequest(phase: Phase, items: unknown): PullRequest | null {
   if (!phase.prUrl) return null;
   var item = prItem(phase, items);
   var parts = PULL_URL.exec(phase.prUrl);
@@ -303,21 +448,21 @@ function pullRequest(phase, items) {
   };
 }
 
-function commitLink(url) {
+function commitLink(url: string | null | undefined): CommitLink | null {
   var parts = url ? COMMIT_URL.exec(url) : null;
   return parts
-    ? { label: parts[1] + "@" + parts[2].slice(0, 7), href: url }
+    ? { label: parts[1] + "@" + parts[2].slice(0, 7), href: url as string }
     : null;
 }
 
-function escaped(id) {
+function escaped(id: string): string {
   return id.replace(/%/g, "%25").replace(/\//g, "%2F").replace(/#/g, "%23");
 }
 
 /* Gives the key part of each id in turn. A repeated id gets a number behind a `#`, which no
    escaped id holds. */
-function keyParts() {
-  var seen = new Map();
+function keyParts(): (id: string) => string {
+  var seen = new Map<string, number>();
   return function (id) {
     var times = (seen.get(id) || 0) + 1;
     seen.set(id, times);
@@ -325,7 +470,7 @@ function keyParts() {
   };
 }
 
-function taskRows(phaseKey, tasks) {
+function taskRows(phaseKey: string, tasks: Task[]): TaskRow[] {
   var keyPart = keyParts();
   return tasks.map(function (task) {
     return {
@@ -346,13 +491,13 @@ function taskRows(phaseKey, tasks) {
    has arrived, `folds` says what is unfolded (`folds.open(key, byDefault)`), `items` are the
    session's. A row holds all it shows. A row that can be folded has `foldable`, `open` and
    `defaultOpen`, and its `key` is its fold key. */
-function rows(plan, folds, items) {
+function rows(plan: Plan | null, folds: Folds, items: unknown): Row[] {
   if (!plan)
     return [{ key: "loading", kind: "loading", text: "Loading the plan" }];
 
   var keyPart = keyParts();
   var keys = new Map(
-    plan.phases.map(function (phase) {
+    plan.phases.map(function (phase): [Phase, string] {
       return [phase, "phase/" + keyPart(phase.id)];
     }),
   );
@@ -360,14 +505,14 @@ function rows(plan, folds, items) {
     return phase.status === "in_progress";
   });
 
-  function phaseRows(phase) {
-    var key = keys.get(phase);
+  function phaseRows(phase: Phase): Row[] {
+    var key = keys.get(phase) as string;
     var tasks = phase.tasks || [];
     var foldable = tasks.length > 0;
     var defaultOpen = phase === first;
     var open = foldable && folds.open(key, defaultOpen);
     var pr = pullRequest(phase, items);
-    var row = {
+    var row: PhaseRow = {
       key: key,
       kind: "phase",
       foldable: foldable,
@@ -387,7 +532,7 @@ function rows(plan, folds, items) {
       readAt: phase.readAt || null,
       changed: phase.status === "in_progress" ? phase.changed || null : null,
     };
-    return open ? [row].concat(taskRows(key, tasks)) : [row];
+    return open ? [row, ...taskRows(key, tasks)] : [row];
   }
 
   var grouped = groups(plan);

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* What every view module has to hold to. A module of `views/` is checked against its sample,
    `fixtures/views/<name>.json`: `session` (a polled session with its `items`), `detail` (only for a
    module that fetches one) and `smallest` (a session with as little as the board sends). */
@@ -9,7 +8,21 @@ import path from "node:path";
 import { test } from "vitest";
 
 import * as Views from "../../src/views.ts";
+import type {
+  Folds,
+  ViewModel,
+  ViewModule,
+  ViewRow,
+  ViewSession,
+  ViewTools,
+} from "../../src/views.ts";
 import { VIEW_MODULES } from "./page-files.js";
+
+type Sample = { session: object; smallest: object; detail?: unknown };
+
+type Row = { itemId: string | undefined; mark: string; drawing: string };
+
+type Path = string[];
 
 const SAMPLES = path.join(import.meta.dirname, "..", "fixtures", "views");
 
@@ -34,17 +47,17 @@ const BROWSER_GLOBALS = [
   "setInterval",
 ];
 
-const FOLDS = [
+const FOLDS: [folding: string, folds: Folds][] = [
   ["folds as by default", Views.folds({})],
   ["every fold open", { open: () => true }],
 ];
 
-function withoutBrowser(run) {
+function withoutBrowser<Result>(run: () => Result): Result {
   const held = BROWSER_GLOBALS.map((name) => [
     name,
     Object.getOwnPropertyDescriptor(globalThis, name),
-  ]).filter(([, descriptor]) => descriptor);
-  held.forEach(([name]) => delete globalThis[name]);
+  ]).filter(([, descriptor]) => descriptor) as [string, PropertyDescriptor][];
+  held.forEach(([name]) => delete (globalThis as Record<string, unknown>)[name]);
   try {
     return run();
   } finally {
@@ -56,15 +69,15 @@ function withoutBrowser(run) {
 
 /* Stands in for `tools`: any tool can be called, and gives back a record of the call. */
 const tools = new Proxy(
-  {},
+  {} as ViewTools,
   {
     get:
       (_, tool) =>
-      (...args) => ({ tool, args }),
+      (...args: unknown[]) => ({ tool, args }),
   },
 );
 
-function recorded(drawing) {
+function recorded(drawing: unknown): string {
   return JSON.stringify(drawing, (_, value) => {
     if (typeof value === "function") return "[function]";
     return value === undefined ? "[undefined]" : value;
@@ -73,12 +86,18 @@ function recorded(drawing) {
 
 /* The view of a session as the module has it, or null where it draws none. Each row's recorded
    drawing stands under its key. */
-function viewOf(module, session, detail, folds, where) {
+function viewOf(
+  module: ViewModule,
+  session: object,
+  detail: unknown,
+  folds: Folds,
+  where: string,
+): { rows: Map<string, Row> } | null {
   return withoutBrowser(() => {
-    const summary = module.summary(session);
+    const summary = module.summary(session as ViewSession);
     if (summary === null) return null;
     const model = module.model(summary, detail, folds);
-    const rows = new Map();
+    const rows = new Map<string, Row>();
     for (const row of model.rows) {
       assert.ok(row.key, `${where}: a row has no key`);
       assert.ok(
@@ -105,7 +124,7 @@ function viewOf(module, session, detail, folds, where) {
   });
 }
 
-function* leafPaths(value, at = []) {
+function* leafPaths(value: unknown, at: Path = []): Generator<Path> {
   if (value === null || typeof value !== "object") {
     yield at;
     return;
@@ -115,23 +134,30 @@ function* leafPaths(value, at = []) {
   }
 }
 
-function otherValue(value) {
+function otherValue(value: unknown): unknown {
   if (typeof value === "number") return value + 1;
   if (typeof value === "boolean") return !value;
   return value === null ? "~" : value + "~";
 }
 
-function withLeafChanged(input, at) {
+type Holder = Record<string, unknown>;
+
+function withLeafChanged<Input>(input: Input, at: Path): Input {
   const copy = structuredClone(input);
-  const holder = at.slice(0, -1).reduce((value, name) => value[name], copy);
-  holder[at.at(-1)] = otherValue(holder[at.at(-1)]);
+  const holder = at.slice(0, -1).reduce((value, name) => value[name] as Holder, copy as Holder);
+  holder[at.at(-1)!] = otherValue(holder[at.at(-1)!]);
   return copy;
 }
 
 /* The page leaves the items of a module's `itemKind` out of its own lists, so a row may stand for
    an item of that kind only, or the item would be listed twice. */
-function checkItemRows(name, module, session, rows) {
-  const items = session.items ?? [];
+function checkItemRows(
+  name: string,
+  module: ViewModule,
+  session: object,
+  rows: Map<string, Row>,
+): void {
+  const items = (session as ViewSession).items ?? [];
   for (const [key, { itemId }] of rows) {
     if (itemId === undefined) continue;
     const item = items.find((candidate) => candidate.id === itemId);
@@ -144,7 +170,11 @@ function checkItemRows(name, module, session, rows) {
   }
 }
 
-function checkViewContract(name, module, sample) {
+function checkViewContract(
+  name: string,
+  module: ViewModule,
+  sample: Sample | undefined,
+): void {
   assert.strictEqual(module.name, name, "the module is not named as its file");
   assert.ok(sample, `${name} has no sample`);
   assert.ok(sample.session && sample.smallest, `${name}: incomplete sample`);
@@ -173,7 +203,7 @@ function checkViewContract(name, module, sample) {
         where,
       );
       for (const [key, row] of after ? after.rows : []) {
-        const old = before.rows.get(key);
+        const old: Row | undefined = before.rows.get(key);
         if (!old) continue;
         assert.strictEqual(
           row.mark !== old.mark,
@@ -202,7 +232,15 @@ for (const file of moduleFiles) {
 
 /* A made-up module and its sample, which hold to the contract, and ways to break it. */
 
-function madeUpRows(summary) {
+type Entry = { id: string; label: string; state: string };
+
+type MadeUp = { entries: Entry[] };
+
+type MadeUpSession = ViewSession & MadeUp;
+
+type MadeUpRow = ViewRow & { label: string; state: string };
+
+function madeUpRows(summary: MadeUp): MadeUpRow[] {
   return summary.entries.map((entry) => {
     const row = { key: entry.id, label: entry.label, state: entry.state };
     return { ...row, rowMark: Views.rowMark(row) };
@@ -211,7 +249,7 @@ function madeUpRows(summary) {
 
 const good = {
   name: "made-up",
-  summary: (session) =>
+  summary: (session: MadeUpSession) =>
     Array.isArray(session.entries) ? { entries: session.entries } : null,
   model: (summary) => ({
     title: "Made up",
@@ -220,7 +258,7 @@ const good = {
     rows: madeUpRows(summary),
   }),
   draw: (row, tools) => tools.element("li", { class: row.state }, row.label),
-};
+} satisfies ViewModule<MadeUp, unknown, MadeUpRow>;
 
 const goodSample = {
   session: {
@@ -232,8 +270,10 @@ const goodSample = {
   smallest: { entries: [] },
 };
 
-function modelWith(change) {
-  return (summary) => change(good.model(summary));
+type Model = ViewModel<MadeUpRow>;
+
+function modelWith(change: (model: Model) => Model) {
+  return (summary: MadeUp) => change(good.model(summary));
 }
 
 const rowsOfItems = modelWith((model) => ({
@@ -253,7 +293,12 @@ test("a module that holds to the contract passes", () => {
   checkViewContract("made-up", good, goodSample);
 });
 
-const BROKEN = [
+const BROKEN: [
+  flaw: string,
+  broken: Partial<ViewModule<MadeUp, unknown, MadeUpRow>>,
+  failure: RegExp,
+  sample?: Sample,
+][] = [
   ["is not named as its file", { name: "other" }, /not named as its file/],
   [
     "repeats a key",
@@ -278,7 +323,7 @@ const BROKEN = [
   ],
   [
     "cannot sum up the smallest session",
-    { summary: (session) => ({ entries: session.entries.slice(0, 2) }) },
+    { summary: (session: MadeUpSession) => ({ entries: session.entries.slice(0, 2) }) },
     /reading 'slice'/,
     { ...goodSample, smallest: {} },
   ],
@@ -308,7 +353,7 @@ const BROKEN = [
       model: (summary) => ({
         ...good.model(summary),
         rows: summary.entries.map((entry) => {
-          const row = { key: entry.id, label: entry.label, ...entry };
+          const row = { key: entry.id, label: entry.label, ...(entry as Omit<Entry, "label">) };
           return { ...row, rowMark: Views.rowMark(row) };
         }),
       }),
