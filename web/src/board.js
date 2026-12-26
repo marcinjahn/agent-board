@@ -32,8 +32,10 @@ import {
 } from "./server.ts";
 import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
+import * as DrawingStore from "./stores/drawing.ts";
 import * as EndingStore from "./stores/ending.ts";
 import { drop, put } from "./stores/keyed.ts";
+import * as LayoutStore from "./stores/layout.ts";
 import * as NotificationStore from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as RowStore from "./stores/rows.ts";
@@ -128,55 +130,14 @@ var S = {
   pickerStale: false, // the open file chooser belongs to a session no longer shown
   statusUnderWay: false, // the image status is about work that still goes on
   imageRefusals: [], // sentences the image status shows whenever no such work goes on
-  shownCount: 0,
-  shownNotify: "",
-  fine: false, // whether the last render saw a fine pointer
-  shown: { decisions: true, control: false, rail: false, switcher: false }, // what render() chose to show
-  railShown: "", // what the rail in its place shows of the session's state
-  parts: null, // which parts of the page surround the terminal, set by render()
-  compact: false, // whether the Control view is the compact one
-  barViewsShown: "", // what the bar's view switch shows now
-  barShown: "", // what the marks and counts of the bar's title show now
-  pageOpen: false, // whether the sessions page is open
   stateBrief: null, // what the bar says instead of the terminal's state, if anything
-  menuOpen: false, // whether the bar's session menu is open
-  keyboard: null, // what PageLayout.nextKeyboard() returned last, see updateKeyboard()
-  viewportSeen: null, // the {width, height} updateKeyboard() saw last
-  viewportSettling: null, // the timer pending while those are still changing
-  low: false, // whether the keyboard leaves too little for the bar
-  squeezed: false, // whether the keyboard leaves room only for the part being typed in
-  messageFocused: false, // whether that part is the message box, see updateKeyboard()
   controlSid: null,
   controlState: null,
   terminal: null,
   touch: null, // the finger dragging over the terminal
   terminalButtonHeld: false, // a mouse button pressed on the scaled terminal is still down
   terminalEnded: null, // the sid whose terminal said it ended
-  headerMark: "", // the mark of the header on the page, see updateHeader(); "" for an empty one
-  lists: null, // the lists on the page as {sid, columns}, see updateLists(); null without any
-  drawnSid: null, // the sid the page was last drawn for
-  placeSteps: null, // the steps of rows taken within keepPlace(); null outside of it
-  placeRest: { distance: 0, scroll: 0, lists: null }, // what the last correction left, and where
-  placeLeft: null, // where the lists were when they went off the page, see leavePlace()
   messageLeft: null, // {sid, text, images}: what was not sent when its Control view went off the page
-  endShown: "", // what the End session control shows now
-  endingShown: false, // whether the End session control shows "Ending…"
-  shownTabs: "",
-  listSid: null,
-  /* The record of the session list, as updateChildren() keeps it. */
-  tabsDrawn: [],
-  /* Set once the user folds or unfolds the keyboard shortcuts, which then stay as left. */
-  keyHintsChosen: false,
-  keyHintsTerminal: null, // whether the shortcuts shown name the one into the terminal
-  renderDeferred: false,
-  pressed: false, // the mouse is pressed on a control, see SessionFollow.pressed()
-  needed: null, // the window width the side-by-side layout needs
-  arrangement: "phone", // desk | narrow | phone, see PageLayout.arrangement()
-  sideBySide: false, // both views of the session are shown
-  measures: null, // the page's measures behind `needed`, see PageLayout.sideBySideWidth()
-  sessionsWidth: null, // the sessions list's width on screen, null where there is no list
-  decisionsWidth: null, // the Decisions half's width beside the Control view or its rail, else null
-  adjustment: null, // the change of a handle's width going on, see startAdjustment()
   terminalFocused: false, // the focus is in the terminal
 };
 
@@ -717,14 +678,18 @@ function openSession(sid, view) {
 
 /* Whether the session on screen has its terminal beside the Decisions view, open or closed. */
 function hasBesideTerminal() {
-  return S.shown.decisions && (S.shown.control || S.shown.rail) && controlLive();
+  return (
+    LayoutStore.shown.value.decisions &&
+    (LayoutStore.shown.value.control || LayoutStore.shown.value.rail) &&
+    controlLive()
+  );
 }
 
 /* Gives the keyboard to the terminal beside the Decisions view, which opens if it is closed;
    false when there is none there. */
 function focusBesideTerminal() {
   if (!hasBesideTerminal()) return false;
-  if (S.shown.rail) closeControlView(false);
+  if (LayoutStore.shown.value.rail) closeControlView(false);
   if (!S.terminal) return false;
   S.terminal.term.focus();
   return true;
@@ -926,9 +891,9 @@ function copyText(text) {
 /* Only the control copied last reads "Copied"; null for none. */
 function showCopied(copied) {
   RowStore.copied.value = copied;
-  if (!S.lists) return;
+  if (!DrawingStore.lists.value) return;
   keepPlace(function () {
-    rowsBelow(S.lists.columns, true).forEach(function (row) {
+    rowsBelow(DrawingStore.lists.value.columns, true).forEach(function (row) {
       if (row.item) writeCopyLabels(row.item);
     });
   });
@@ -1026,9 +991,9 @@ function typingInApp() {
 }
 
 function requestRender() {
-  if (document.hidden || typingInApp() || S.pressed) {
-    S.renderDeferred = true;
-    if (!S.pressed) drawTakenBack();
+  if (document.hidden || typingInApp() || DrawingStore.pressed.value) {
+    DrawingStore.renderDeferred.value = true;
+    if (!DrawingStore.pressed.value) drawTakenBack();
     return;
   }
   render();
@@ -1051,8 +1016,9 @@ function queueIn(columns) {
    a row would go on saying that Claude has seen what it asks for again. The row of an action
    has no text field, so nothing typed is lost with it, and its focus goes to the new row. */
 function drawTakenBack() {
-  if (!S.lists || S.lists.sid !== SelectionStore.sid.value) return;
-  var part = queueIn(S.lists.columns);
+  if (!DrawingStore.lists.value || DrawingStore.lists.value.sid !== SelectionStore.sid.value)
+    return;
+  var part = queueIn(DrawingStore.lists.value.columns);
   if (!part) return;
   var stale = part.children.filter(function (row) {
     return ItemRules.tickTakenBack(row.item, itemAt(row.el));
@@ -1083,13 +1049,13 @@ function drawTakenBack() {
    control, before the redraw. */
 function drawDeferredSoon() {
   setTimeout(function () {
-    if (S.renderDeferred) requestRender();
+    if (DrawingStore.renderDeferred.value) requestRender();
   }, 0);
 }
 
 function followPress(e) {
-  var before = S.pressed;
-  S.pressed = SessionFollow.pressed(before, {
+  var before = DrawingStore.pressed.value;
+  DrawingStore.pressed.value = SessionFollow.pressed(before, {
     type: e.type,
     button: e.button,
     buttons: e.buttons,
@@ -1097,7 +1063,7 @@ function followPress(e) {
       e.target instanceof Element &&
       !!e.target.closest("button, a, input, textarea, select, label, summary"),
   });
-  if (before && !S.pressed) drawDeferredSoon();
+  if (before && !DrawingStore.pressed.value) drawDeferredSoon();
 }
 
 function rememberFocus() {
@@ -1143,7 +1109,7 @@ function rowsBelow(parts, all) {
 
 /* The rows of both columns that are on the page to be seen. */
 function shownRows() {
-  return S.lists ? rowsBelow(S.lists.columns, false) : [];
+  return DrawingStore.lists.value ? rowsBelow(DrawingStore.lists.value.columns, false) : [];
 }
 
 /* What scrolls a column of the workspace, as the page now stands: on a wide desk the column
@@ -1178,31 +1144,31 @@ function areaSeen() {
    it applied to rows, if any. Within another call it only runs, and the outer call corrects
    once for everything. */
 function keepPlace(change) {
-  if (S.placeSteps) {
+  if (DrawingStore.placeSteps.value) {
     noteSteps(change());
     return;
   }
-  var lists = S.lists;
+  var lists = DrawingStore.lists.value;
   var scroll = decisionsScroller().scrollTop;
   var area = areaSeen();
   var before = shownRows().map(function (row) {
     var box = row.el.getBoundingClientRect();
     return { key: row.key, top: box.top, bottom: box.bottom };
   });
-  var steps = (S.placeSteps = []);
+  var steps = (DrawingStore.placeSteps.value = []);
   try {
     noteSteps(change());
   } finally {
-    S.placeSteps = null;
+    DrawingStore.placeSteps.value = null;
   }
-  if (lists && S.lists === lists) correctPlace(before, area, scroll, steps);
-  else if (lists && !S.lists) leavePlace(lists.sid, before, area, scroll);
+  if (lists && DrawingStore.lists.value === lists) correctPlace(before, area, scroll, steps);
+  else if (lists && !DrawingStore.lists.value) leavePlace(lists.sid, before, area, scroll);
 }
 
 /* Remembers what was looked at in lists that are off the page now, for returnToPlace(). */
 function leavePlace(sid, before, area, scroll) {
   var key = scroll > 0 ? ListUpdate.lookedAt(before, area, []) : null;
-  S.placeLeft =
+  DrawingStore.placeLeft.value =
     key === null
       ? null
       : {
@@ -1217,8 +1183,8 @@ function leavePlace(sid, before, area, scroll) {
 
 /* Scrolls lists that are on the page again to where they were left; says whether it could. */
 function returnToPlace() {
-  var left = S.placeLeft;
-  S.placeLeft = null;
+  var left = DrawingStore.placeLeft.value;
+  DrawingStore.placeLeft.value = null;
   if (!left || left.sid !== SelectionStore.sid.value) return false;
   var row = shownRows().filter(function (shown) {
     return shown.key === left.key;
@@ -1232,7 +1198,7 @@ function returnToPlace() {
 }
 
 function noteSteps(steps) {
-  if (steps) S.placeSteps.push.apply(S.placeSteps, steps);
+  if (steps) DrawingStore.placeSteps.value.push.apply(DrawingStore.placeSteps.value, steps);
 }
 
 /* `before` are the rows that were shown, `area` the part of the window they were seen in and
@@ -1247,14 +1213,14 @@ function correctPlace(before, area, scroll, steps) {
   });
   var key = ListUpdate.lookedAt(still, area, steps);
   if (key === null) return;
-  var last = S.placeRest;
+  var last = DrawingStore.placeRest.value;
   var correction = ListUpdate.correction({
     before: still.filter(function (row) {
       return row.key === key;
     })[0].top,
     after: elements[key].getBoundingClientRect().top,
     scroll: scroll,
-    rest: last.lists === S.lists && last.scroll === scroll ? last.distance : 0,
+    rest: last.lists === DrawingStore.lists.value && last.scroll === scroll ? last.distance : 0,
   });
   var rest = correction.rest;
   var scroller = decisionsScroller();
@@ -1263,16 +1229,20 @@ function correctPlace(before, area, scroll, steps) {
     scroller.scrollBy({ top: correction.distance, behavior: "instant" });
     rest = ListUpdate.restAfter(correction.distance, scroller.scrollTop - from);
   }
-  S.placeRest = { distance: rest, scroll: scroller.scrollTop, lists: S.lists };
+  DrawingStore.placeRest.value = {
+    distance: rest,
+    scroll: scroller.scrollTop,
+    lists: DrawingStore.lists.value,
+  };
 }
 
 /* The Decisions view starts at its top when another session comes on screen, and lists that are
    shown again after they were not go back to where they were. */
 function startAtTop(listsBefore) {
-  var arrived = S.drawnSid !== SelectionStore.sid.value;
-  var shownAgain = !!S.lists && S.lists !== listsBefore;
-  S.drawnSid = SelectionStore.sid.value;
-  if (arrived) S.placeLeft = null;
+  var arrived = DrawingStore.drawnSid.value !== SelectionStore.sid.value;
+  var shownAgain = !!DrawingStore.lists.value && DrawingStore.lists.value !== listsBefore;
+  DrawingStore.drawnSid.value = SelectionStore.sid.value;
+  if (arrived) DrawingStore.placeLeft.value = null;
   if (arrived || (shownAgain && !returnToPlace()))
     decisionsScroller().scrollTo({ top: 0, behavior: "instant" });
 }
@@ -1287,7 +1257,7 @@ function render() {
 function draw(run) {
   var list = $("tabs");
   var top = list.scrollTop;
-  var lists = S.lists;
+  var lists = DrawingStore.lists.value;
   run(renderPage);
   startAtTop(lists);
   list.scrollTop = top;
@@ -1300,22 +1270,22 @@ function draw(run) {
    that opens takes its size from the room the measures leave it. Gives the steps applied to
    rows. */
 function renderPage() {
-  S.renderDeferred = false;
+  DrawingStore.renderDeferred.value = false;
   var memo = rememberFocus();
-  S.shownTabs = tabStates();
+  DrawingStore.shownTabs.value = tabStates();
   var session = BoardStore.phase.value === "ready" ? currentSession() : null;
   var shown =
     session && !session.unreadable
       ? PageLayout.views({
-          wide: S.arrangement === "desk",
+          wide: LayoutStore.arrangement.value === "desk",
           state: controlState(session),
           view: SelectionStore.view.value,
           starting: session.starting,
           terminalClosed: Remembered.terminalClosed.value,
         })
       : { decisions: true, control: false, rail: false, switcher: false };
-  S.shown = shown;
-  writeAttribute(wrap(), "data-arrangement", S.arrangement);
+  LayoutStore.shown.value = shown;
+  writeAttribute(wrap(), "data-arrangement", LayoutStore.arrangement.value);
   writeAttribute(
     wrap(),
     "data-view",
@@ -1349,14 +1319,14 @@ function renderPage() {
    applied to rows. */
 function updateApp(session, listed) {
   if (!listed) {
-    S.lists = null;
+    DrawingStore.lists.value = null;
     clearColumns();
     append($("main-views"), emptyPage(session));
     return [];
   }
-  if (!S.lists || S.lists.sid !== session.id) {
+  if (!DrawingStore.lists.value || DrawingStore.lists.value.sid !== session.id) {
     clearColumns();
-    S.lists = {
+    DrawingStore.lists.value = {
       sid: session.id,
       columns: [$("main-views"), $("main-items")].map(function (el) {
         return { el: el, list: el, children: [] };
@@ -1614,7 +1584,11 @@ function renderTabs() {
   var wanted = visibleSessions().concat(startingSessions()).map(wantedTab);
   var ended = endedSessions().length;
   if (ended) wanted.push(wantedEndedToggle(ended));
-  S.tabsDrawn = updateChildren($("tab-list"), S.tabsDrawn, wanted).drawn;
+  DrawingStore.tabsDrawn.value = updateChildren(
+    $("tab-list"),
+    DrawingStore.tabsDrawn.value,
+    wanted,
+  ).drawn;
 }
 
 /* ---------- what does not fit of the list at the side ---------- */
@@ -1627,7 +1601,7 @@ function listOverflows() {
    stands beside them. */
 function foldKeyHints() {
   var hints = $("key-hints");
-  if (S.keyHintsChosen) return;
+  if (LayoutStore.keyHintsChosen.value) return;
   if (barStands()) {
     hints.open = false;
     return;
@@ -1689,8 +1663,8 @@ function fitSessionList() {
 function renderKeyHints() {
   $("key-hints").hidden = BoardStore.phase.value !== "ready";
   var terminal = hasBesideTerminal();
-  if (S.keyHintsTerminal === terminal) return;
-  S.keyHintsTerminal = terminal;
+  if (DrawingStore.keyHintsTerminal.value === terminal) return;
+  DrawingStore.keyHintsTerminal.value = terminal;
   $("key-list").replaceChildren();
   append(
     $("key-list"),
@@ -1705,7 +1679,8 @@ function renderKeyHints() {
 
 function revealNewCurrentTab() {
   var list = $("tabs");
-  if (!list.hidden && S.listSid !== SelectionStore.sid.value) revealCurrentTab(list);
+  if (!list.hidden && DrawingStore.listSid.value !== SelectionStore.sid.value)
+    revealCurrentTab(list);
 }
 
 /* Moves the list itself, never the page, and only when the selected session changed: the
@@ -1713,7 +1688,7 @@ function revealNewCurrentTab() {
 function revealCurrentTab(nav) {
   var tab = nav.querySelector('.tab[aria-current="true"]');
   if (!tab) return;
-  S.listSid = SelectionStore.sid.value;
+  DrawingStore.listSid.value = SelectionStore.sid.value;
   var list = nav.getBoundingClientRect();
   var box = tab.getBoundingClientRect();
   var bottom = list.bottom - (parseFloat(getComputedStyle(nav).scrollPaddingBottom) || 0);
@@ -1746,8 +1721,8 @@ function needsYouCount() {
    changes, and the icon link is replaced rather than edited because some browsers only
    notice a newly inserted one. */
 function showNeedsYouCount(count) {
-  if (count === S.shownCount) return;
-  S.shownCount = count;
+  if (count === DrawingStore.shownCount.value) return;
+  DrawingStore.shownCount.value = count;
   document.title = count > 0 ? "(" + count + ") " + PLAIN_TITLE : PLAIN_TITLE;
   var current = document.querySelector('link[rel="icon"]');
   var next = h("link", {
@@ -1829,7 +1804,7 @@ function headerWanted(session, switcher, form) {
       since: !!ago(shown.since),
       now: shown.now,
       /* The Control view shows the message itself. */
-      excerpt: S.shown.decisions ? shown.excerpt : "",
+      excerpt: LayoutStore.shown.value.decisions ? shown.excerpt : "",
     },
     count: count,
     since: shown.since,
@@ -1842,17 +1817,17 @@ function headerWanted(session, switcher, form) {
    already written, only when something they are built from differs. */
 function updateHeader(session) {
   var head = $("session");
-  var form = S.parts.header;
-  var wanted = headerWanted(session, S.shown.switcher && !barStands(), form);
+  var form = LayoutStore.parts.value.header;
+  var wanted = headerWanted(session, LayoutStore.shown.value.switcher && !barStands(), form);
   var mark = wanted.drawn ? JSON.stringify(wanted.drawn) : "";
-  if (mark === S.headerMark) {
+  if (mark === DrawingStore.headerMark.value) {
     writeHeaderValues(head, wanted);
   } else {
     var content = document.createDocumentFragment();
     if (wanted.drawn) append(content, renderHead(wanted.drawn));
     writeHeaderValues(content, wanted);
     head.replaceChildren(content);
-    S.headerMark = mark;
+    DrawingStore.headerMark.value = mark;
   }
   head.classList.toggle("line", form === "line");
   head.hidden = !wanted.drawn;
@@ -1978,7 +1953,7 @@ function controlHint(state) {
    hint is all there is of it. */
 function showControlHint(state) {
   var text = controlHint(state);
-  var bar = !!text && S.sideBySide;
+  var bar = !!text && LayoutStore.sideBySide.value;
   var hint = $("control-hint");
   writeText(hint, bar ? "" : text || "");
   hint.hidden = !text || bar;
@@ -2011,8 +1986,8 @@ function renderRail(session) {
   var state = sessionShown(session);
   var counted = state.shape === "count";
   var key = JSON.stringify([state.shape, state.tone, state.label, state.count]);
-  if (key === S.railShown) return;
-  S.railShown = key;
+  if (key === DrawingStore.railShown.value) return;
+  DrawingStore.railShown.value = key;
   var box = $("rail-state");
   box.replaceChildren();
   append(
@@ -2078,31 +2053,34 @@ function putMessageBack(message) {
 /* ---------- parts around the terminal ---------- */
 
 /* Shows and hides what surrounds the terminal as PageLayout.controlParts says, and keeps the
-   result in S.parts, by which updateHeader() draws the header. It measures nothing; what
+   result in LayoutStore.parts, by which updateHeader() draws the header. It measures nothing; what
    depends on the size of the parts is left to placeByMeasures(). Without a fine pointer the
    Control view of a live session is the compact one; a Control view holding only a hint has
    the parts of the Decisions view. */
 function applyControlParts() {
   var fine = finePointer.matches;
-  var view = S.shown.control && !S.shown.decisions ? "control" : "decisions";
+  var view =
+    LayoutStore.shown.value.control && !LayoutStore.shown.value.decisions
+      ? "control"
+      : "decisions";
   if (!fine && view === "control" && !controlLive()) view = "decisions";
   var compact = !fine && view === "control";
   var session = view === "control" ? currentSession() : null;
-  S.parts = PageLayout.controlParts({
+  LayoutStore.parts.value = PageLayout.controlParts({
     starting: !!session && session.starting === true,
     finePointer: fine,
-    wide: S.arrangement === "desk",
+    wide: LayoutStore.arrangement.value === "desk",
     phone: barStands(),
     view: view,
-    terminal: S.shown.control && controlLive(),
-    keyboardOpen: compact && S.keyboard.open,
-    low: S.low,
-    squeezed: S.squeezed,
-    messageFocused: S.messageFocused,
+    terminal: LayoutStore.shown.value.control && controlLive(),
+    keyboardOpen: compact && LayoutStore.keyboard.value.open,
+    low: LayoutStore.low.value,
+    squeezed: LayoutStore.squeezed.value,
+    messageFocused: LayoutStore.messageFocused.value,
   });
   showCompact(compact);
-  wrap().classList.toggle("squeezed", compact && S.squeezed);
-  var parts = S.parts;
+  wrap().classList.toggle("squeezed", compact && LayoutStore.squeezed.value);
+  var parts = LayoutStore.parts.value;
   $("phone-bar").hidden = !parts.bar;
   if (!parts.bar) showControlMenu(false);
   placeSessionsList();
@@ -2122,18 +2100,18 @@ var startButton = $("start-open");
    one button moves, so its listener and its state go with it. */
 function placeSessionsList() {
   var paged = barStands();
-  if (!paged) S.pageOpen = false;
+  if (!paged) LayoutStore.pageOpen.value = false;
   var list = $("tabs");
-  list.hidden = paged ? !S.pageOpen : !tabsWanted();
+  list.hidden = paged ? !LayoutStore.pageOpen.value : !tabsWanted();
   var home = paged ? list : $("start-bar");
   if (home.lastElementChild !== startButton) home.append(startButton);
   startButton.hidden = BoardStore.phase.value !== "ready";
   $("start-bar").hidden = paged || BoardStore.phase.value !== "ready";
-  wrap().toggleAttribute("data-sessions-open", S.pageOpen);
-  $("sessions-switch").setAttribute("aria-expanded", S.pageOpen ? "true" : "false");
+  wrap().toggleAttribute("data-sessions-open", LayoutStore.pageOpen.value);
+  $("sessions-switch").setAttribute("aria-expanded", LayoutStore.pageOpen.value ? "true" : "false");
   /* Nothing behind the sessions page takes the focus. */
   [".workspace", ".sessions-foot"].forEach(function (part) {
-    document.querySelector(part).inert = S.pageOpen;
+    document.querySelector(part).inert = LayoutStore.pageOpen.value;
   });
 }
 
@@ -2150,7 +2128,7 @@ function placeControlBar() {
 
 function openSessionsPage() {
   showControlMenu(false);
-  S.pageOpen = true;
+  LayoutStore.pageOpen.value = true;
   render();
   var list = $("tab-list");
   (
@@ -2161,8 +2139,8 @@ function openSessionsPage() {
 }
 
 function closeSessionsPage() {
-  if (!S.pageOpen) return;
-  S.pageOpen = false;
+  if (!LayoutStore.pageOpen.value) return;
+  LayoutStore.pageOpen.value = false;
   render();
   $("sessions-switch").focus({ preventScroll: true });
 }
@@ -2184,8 +2162,8 @@ function controlLive() {
 }
 
 function showCompact(on) {
-  if (on === S.compact) return;
-  S.compact = on;
+  if (on === LayoutStore.compact.value) return;
+  LayoutStore.compact.value = on;
   wrap().classList.toggle("compact", on);
   document.documentElement.classList.toggle("compact", on);
   rescaleTerminalSoon();
@@ -2194,11 +2172,11 @@ function showCompact(on) {
 /* The bar's view switch is rebuilt only when what it shows changes, so a refresh never replaces
    a button under a finger. */
 function renderBar(session) {
-  var switcher = barStands() && S.shown.switcher;
+  var switcher = barStands() && LayoutStore.shown.value.switcher;
   var count = switcher ? waitingCount(session) : 0;
   var key = switcher ? JSON.stringify([session.id, SelectionStore.view.value, count]) : "";
-  if (key !== S.barViewsShown) {
-    S.barViewsShown = key;
+  if (key !== DrawingStore.barViewsShown.value) {
+    DrawingStore.barViewsShown.value = key;
     var views = $("bar-views");
     views.replaceChildren();
     if (switcher) {
@@ -2218,7 +2196,7 @@ function renderBar(session) {
 /* What the open Control view's terminal says while it is not connected, in its short form
    where it has one; "" otherwise. */
 function terminalNote(session) {
-  if (!S.terminal || S.shown.decisions || S.controlSid !== session.id) return "";
+  if (!S.terminal || LayoutStore.shown.value.decisions || S.controlSid !== session.id) return "";
   var state = $("control-state").textContent;
   return state === "Connected" ? "" : S.stateBrief || state;
 }
@@ -2252,8 +2230,8 @@ function showBarTitle() {
     count ? [shown.shape === "count", shown.label] : null,
     others,
   ]);
-  if (key === S.barShown) return;
-  S.barShown = key;
+  if (key === DrawingStore.barShown.value) return;
+  DrawingStore.barShown.value = key;
 
   var mark = $("bar-mark");
   mark.className = marked ? markClass(shown) : "";
@@ -2278,7 +2256,7 @@ function showBarTitle() {
 
 /* The session menu holds the Control bar: the terminal's state and the End session control. */
 function showControlMenu(open) {
-  S.menuOpen = open;
+  LayoutStore.menuOpen.value = open;
   $("control-bar").classList.toggle("open", open);
   $("control-menu").setAttribute("aria-expanded", open ? "true" : "false");
 }
@@ -2311,19 +2289,23 @@ function updateLayout() {
   };
   /* The size differs between the window sizes, and the line height follows the zoom. */
   if (S.terminal) sizeTerminalFont(S.terminal.term);
-  S.needed = PageLayout.sideBySideWidth(desk);
+  LayoutStore.needed.value = PageLayout.sideBySideWidth(desk);
   var arrangement = PageLayout.arrangement({
     windowWidth: window.innerWidth,
-    needed: S.needed,
+    needed: LayoutStore.needed.value,
     finePointer: finePointer.matches,
   });
-  S.measures =
+  LayoutStore.measures.value =
     arrangement === "desk" ? desk : Object.assign({}, desk, { scrollbar: scrollbarWidth() });
-  if (arrangement !== S.arrangement || finePointer.matches !== S.fine) {
-    if ((S.sideBySide || S.shown.rail) && arrangement !== "desk") goOnInFocusedView();
-    S.arrangement = arrangement;
-    S.fine = finePointer.matches;
-    S.listSid = null;
+  if (
+    arrangement !== LayoutStore.arrangement.value ||
+    finePointer.matches !== LayoutStore.fine.value
+  ) {
+    if ((LayoutStore.sideBySide.value || LayoutStore.shown.value.rail) && arrangement !== "desk")
+      goOnInFocusedView();
+    LayoutStore.arrangement.value = arrangement;
+    LayoutStore.fine.value = finePointer.matches;
+    DrawingStore.listSid.value = null;
     render();
   } else {
     if (sizeColumns()) rescaleTerminalSoon();
@@ -2337,7 +2319,7 @@ function goOnInFocusedView() {
   var focused = document.activeElement;
   var view = $("control").contains(focused)
     ? "control"
-    : S.shown.rail || $("app").contains(focused)
+    : LayoutStore.shown.value.rail || $("app").contains(focused)
       ? "decisions"
       : SelectionStore.view.value;
   if (!SelectionStore.sid.value || view === SelectionStore.view.value) return;
@@ -2359,9 +2341,10 @@ function scrollbarWidth() {
 
 /* Says whether the layout or the widths of the columns changed. */
 function showSideBySide(on) {
-  var changed = on !== S.sideBySide;
-  S.sideBySide = on;
-  if (S.adjustment && !S.adjustment.handle.stands()) endAdjustment(true);
+  var changed = on !== LayoutStore.sideBySide.value;
+  LayoutStore.sideBySide.value = on;
+  if (LayoutStore.adjustment.value && !LayoutStore.adjustment.value.handle.stands())
+    endAdjustment(true);
   $("terminal-close").hidden = !on;
   if (changed) showTerminalKeys();
   var resized = sizeColumns();
@@ -2374,11 +2357,11 @@ function showSideBySide(on) {
 function showTerminalKeys() {
   var input = S.terminal && S.terminal.term.textarea;
   if (input) {
-    if (S.sideBySide) input.tabIndex = -1;
+    if (LayoutStore.sideBySide.value) input.tabIndex = -1;
     else input.removeAttribute("tabindex");
   }
   var keys = $("control-keys");
-  var named = S.sideBySide && !!S.terminal;
+  var named = LayoutStore.sideBySide.value && !!S.terminal;
   keys.hidden = !named;
   keys.replaceChildren();
   if (named)
@@ -2400,13 +2383,19 @@ function leaveTerminal(t) {
    has beside the terminal, so closing and opening wraps none of its lines anew. Says whether a
    width changed. */
 function sizeColumns() {
-  if (!S.measures) return false;
-  S.measures.sessions = handleWidth(SESSIONS_HANDLE);
-  var sessions = SESSIONS_HANDLE.stands() ? S.measures.sessions : null;
-  var decisions = DIVIDER.stands() || S.shown.rail ? handleWidth(DIVIDER) : null;
-  if (sessions === S.sessionsWidth && decisions === S.decisionsWidth) return false;
-  S.sessionsWidth = sessions;
-  S.decisionsWidth = decisions;
+  if (!LayoutStore.measures.value) return false;
+  LayoutStore.measures.value = Object.assign({}, LayoutStore.measures.value, {
+    sessions: handleWidth(SESSIONS_HANDLE),
+  });
+  var sessions = SESSIONS_HANDLE.stands() ? LayoutStore.measures.value.sessions : null;
+  var decisions = DIVIDER.stands() || LayoutStore.shown.value.rail ? handleWidth(DIVIDER) : null;
+  if (
+    sessions === LayoutStore.sessionsWidth.value &&
+    decisions === LayoutStore.decisionsWidth.value
+  )
+    return false;
+  LayoutStore.sessionsWidth.value = sessions;
+  LayoutStore.decisionsWidth.value = decisions;
   /* The lines in the lists wrap differently at another width. */
   keepPlace(function () {
     writeWidth("--sessions-width", sessions);
@@ -2422,13 +2411,13 @@ var SESSIONS_HANDLE = {
   key: "agent-board.sessions",
   stored: Remembered.storedSessionsWidth,
   stands: function () {
-    return S.arrangement !== "phone";
+    return LayoutStore.arrangement.value !== "phone";
   },
   shownWidth: function () {
-    return S.sessionsWidth;
+    return LayoutStore.sessionsWidth.value;
   },
   limits: function () {
-    return PageLayout.sessionsRoom(S.measures, window.innerWidth);
+    return PageLayout.sessionsRoom(LayoutStore.measures.value, window.innerWidth);
   },
   read: PageLayout.readSessionsWidth,
   text: PageLayout.sessionsText,
@@ -2442,13 +2431,13 @@ var DIVIDER = {
   key: "agent-board.split",
   stored: Remembered.storedSplit,
   stands: function () {
-    return S.sideBySide;
+    return LayoutStore.sideBySide.value;
   },
   shownWidth: function () {
-    return S.decisionsWidth;
+    return LayoutStore.decisionsWidth.value;
   },
   limits: function () {
-    return PageLayout.halves(S.measures, window.innerWidth);
+    return PageLayout.halves(LayoutStore.measures.value, window.innerWidth);
   },
   read: PageLayout.readSplit,
   text: PageLayout.splitText,
@@ -2465,12 +2454,12 @@ var HANDLES = [SESSIONS_HANDLE, DIVIDER];
 /* The width that the adjustment going on gives the part before `handle`, or else the stored one. */
 function handleWidth(handle) {
   return adjusting(handle)
-    ? handle.clamp(S.adjustment.width, handle.limits())
+    ? handle.clamp(LayoutStore.adjustment.value.width, handle.limits())
     : handle.storedWidth(handle.stored.value, handle.limits());
 }
 
 function adjusting(handle) {
-  return !!S.adjustment && S.adjustment.handle === handle;
+  return !!LayoutStore.adjustment.value && LayoutStore.adjustment.value.handle === handle;
 }
 
 /* The style sheet's own width holds while `width` is that or null. */
@@ -2488,7 +2477,7 @@ function readStoredWidth(handle) {
 function startAdjustment(handle) {
   endAdjustment();
   var width = handle.shownWidth();
-  S.adjustment = {
+  LayoutStore.adjustment.value = {
     handle: handle,
     from: width,
     width: width, // what the user's last step asked for
@@ -2507,35 +2496,35 @@ function startAdjustment(handle) {
    first one counts: a later one would undo a loss of the focus in the middle of the adjustment.
    The adjustment has started by then, so the size asked for by this use waits for its end. */
 function countAsUse() {
-  if (S.adjustment.counted) return;
-  S.adjustment.counted = true;
+  if (LayoutStore.adjustment.value.counted) return;
+  LayoutStore.adjustment.value.counted = true;
   if (S.terminal) S.terminal.size.used();
 }
 
 function adjustWidth(width) {
   countAsUse();
-  var handle = S.adjustment.handle;
+  var handle = LayoutStore.adjustment.value.handle;
   var limits = handle.limits();
-  S.adjustment.width = handle.clamp(width, limits);
-  S.adjustment.text = handle.text(S.adjustment.width, limits);
-  S.adjustment.reset = false;
+  LayoutStore.adjustment.value.width = handle.clamp(width, limits);
+  LayoutStore.adjustment.value.text = handle.text(LayoutStore.adjustment.value.width, limits);
+  LayoutStore.adjustment.value.reset = false;
   if (sizeColumns()) rescaleTerminalSoon();
 }
 
 function resetWidth() {
   countAsUse();
-  var handle = S.adjustment.handle;
-  S.adjustment.width = handle.storedWidth(null, handle.limits());
-  S.adjustment.text = null;
-  S.adjustment.reset = true;
+  var handle = LayoutStore.adjustment.value.handle;
+  LayoutStore.adjustment.value.width = handle.storedWidth(null, handle.limits());
+  LayoutStore.adjustment.value.text = null;
+  LayoutStore.adjustment.value.reset = true;
   if (sizeColumns()) rescaleTerminalSoon();
 }
 
 /* `cut` when the adjustment ends because the handle or the terminal goes. */
 function endAdjustment(cut) {
-  var ended = S.adjustment;
+  var ended = LayoutStore.adjustment.value;
   if (!ended) return;
-  S.adjustment = null;
+  LayoutStore.adjustment.value = null;
   clearTimeout(ended.endTimer);
   if (ended.drag) releaseHandle(ended.handle, ended.drag.pointer);
   var widthChanged = ended.width !== ended.from;
@@ -2554,11 +2543,11 @@ function endAdjustment(cut) {
 function startHandleDrag(handle, e) {
   if (!e.isPrimary || e.button !== 0) return;
   startAdjustment(handle);
-  S.adjustment.drag = {
+  LayoutStore.adjustment.value.drag = {
     pointer: e.pointerId,
     startX: e.clientX,
     lastX: e.clientX,
-    startWidth: S.adjustment.width,
+    startWidth: LayoutStore.adjustment.value.width,
   };
   $(handle.id).setPointerCapture(e.pointerId);
   $(handle.id).classList.add("dragging");
@@ -2566,7 +2555,7 @@ function startHandleDrag(handle, e) {
 }
 
 function handleDrag(handle, e) {
-  var drag = adjusting(handle) && S.adjustment.drag;
+  var drag = adjusting(handle) && LayoutStore.adjustment.value.drag;
   return drag && drag.pointer === e.pointerId ? drag : null;
 }
 
@@ -2601,10 +2590,11 @@ function pressHandleKey(handle, e) {
   if (!action) return;
   e.preventDefault();
   e.stopPropagation();
-  if (S.adjustment && S.adjustment.drag) return;
+  if (LayoutStore.adjustment.value && LayoutStore.adjustment.value.drag) return;
   if (!adjusting(handle)) startAdjustment(handle);
-  clearTimeout(S.adjustment.endTimer);
-  if (S.adjustment.keysDown.indexOf(e.code) < 0) S.adjustment.keysDown.push(e.code);
+  clearTimeout(LayoutStore.adjustment.value.endTimer);
+  if (LayoutStore.adjustment.value.keysDown.indexOf(e.code) < 0)
+    LayoutStore.adjustment.value.keysDown.push(e.code);
   if (action.reset) resetWidth();
   else adjustWidth(action.width);
 }
@@ -2612,7 +2602,7 @@ function pressHandleKey(handle, e) {
 /* The key is known by its code: a modifier pressed meanwhile does not keep it held. */
 function releaseHandleKey(handle, e) {
   if (!adjusting(handle)) return;
-  var adjustment = S.adjustment;
+  var adjustment = LayoutStore.adjustment.value;
   var held = adjustment.keysDown.indexOf(e.code);
   if (held < 0) return;
   adjustment.keysDown.splice(held, 1);
@@ -2623,7 +2613,7 @@ function releaseHandleKey(handle, e) {
 
 /* A drag does not depend on the focus. */
 function endHandleKeys(handle) {
-  if (adjusting(handle) && !S.adjustment.drag) endAdjustment();
+  if (adjusting(handle) && !LayoutStore.adjustment.value.drag) endAdjustment();
 }
 
 function listenToHandle(handle) {
@@ -2668,7 +2658,7 @@ function placeStartForm() {
   if (
     !barStands() ||
     StartFormStore.start.value.form !== "shown" ||
-    S.parts.form !== "over"
+    LayoutStore.parts.value.form !== "over"
   )
     return;
   var top = $("phone-bar").getBoundingClientRect().bottom;
@@ -2846,13 +2836,13 @@ function renderEndControl(session) {
   var reason = shown && stage !== "ending" ? endReason(shown) : "";
   var title = shown ? displayedTitle(shown) : "";
   var key = JSON.stringify([sid, stage, title, reason]);
-  if (key === S.endShown) return;
-  S.endShown = key;
+  if (key === DrawingStore.endShown.value) return;
+  DrawingStore.endShown.value = key;
   var actions = $("control-actions");
   var focused = actions.contains(document.activeElement);
   actions.replaceChildren();
   if (shown) append(actions, endControlParts(shown, stage, reason));
-  S.endingShown = stage === "ending";
+  DrawingStore.endingShown.value = stage === "ending";
   enableControlInputs(!!S.terminal && S.terminal.connected);
   var first = actions.querySelector("button");
   if (focused && first) first.focus({ preventScroll: true });
@@ -2896,7 +2886,7 @@ function openTerminal(sid) {
   /* The chord that leaves the terminal reaches xterm.js for every event type of the key; none of
      them may send anything to the program. */
   t.term.attachCustomKeyEventHandler(function (e) {
-    if (S.sideBySide && PageLayout.leavesTerminal(e)) {
+    if (LayoutStore.sideBySide.value && PageLayout.leavesTerminal(e)) {
       if (e.type === "keydown") {
         e.preventDefault();
         leaveTerminal(t);
@@ -3181,8 +3171,8 @@ function showTerminalState(t, state) {
 
 /* The message box keeps its text while not connected; only what sends is disabled. */
 function enableControlInputs(connected) {
-  var sends = connected && !S.endingShown;
-  $("message-text").disabled = S.endingShown;
+  var sends = connected && !DrawingStore.endingShown.value;
+  $("message-text").disabled = DrawingStore.endingShown.value;
   $("message-text").readOnly = S.sending;
   $("message-send").disabled = !sends || S.sending || S.intake.isBusy();
   $("key-row").querySelectorAll("button").forEach(function (button) {
@@ -3196,8 +3186,8 @@ function enableControlInputs(connected) {
 
 /* ---------- message box and key row ---------- */
 
-/* One line, unless S.parts lets it grow: while it has the focus or holds text, or with the
-   focus only. In the compact view it grows only as far as the terminal keeps its fewest rows.
+/* One line, unless LayoutStore.parts lets it grow: while it has the focus or holds text, or with
+   the focus only. In the compact view it grows only as far as the terminal keeps its fewest rows.
    While images go into the prompt it keeps its height, as the row of pending images does, unless
    the viewport changes: a changed room resizes the session, which ends the wait for a label. */
 function sizeMessageBox() {
@@ -3217,15 +3207,15 @@ function sizeMessageBox() {
 
 function fitMessageText() {
   var field = $("message-text");
-  var grows = S.parts.messageGrows;
+  var grows = LayoutStore.parts.value.messageGrows;
   var focused = document.activeElement === field;
   field.style.height = "";
   if (focused || (grows === "focus-or-text" && field.value !== "")) {
     field.style.height = "auto";
     var borders = field.offsetHeight - field.clientHeight;
     var wanted = field.scrollHeight + borders;
-    field.style.height = (S.compact ? compactMessageHeight(wanted) : wanted) + "px";
-    if (S.compact && focused) revealCaret(field);
+    field.style.height = (LayoutStore.compact.value ? compactMessageHeight(wanted) : wanted) + "px";
+    if (LayoutStore.compact.value && focused) revealCaret(field);
   }
 }
 
@@ -3913,7 +3903,7 @@ function pendingPlacement() {
   return PageLayout.pendingRow(S.pendingPlacement, {
     images: S.pending.list().length,
     held: S.pendingHeld,
-    compact: S.compact,
+    compact: LayoutStore.compact.value,
     width: window.innerWidth,
     height: visibleHeight(),
     above:
@@ -4022,7 +4012,7 @@ function terminalRoom() {
   var box = frame.getBoundingClientRect();
   var style = getComputedStyle(frame);
   var place = PageLayout.terminalPlace({
-    compact: S.compact,
+    compact: LayoutStore.compact.value,
     visibleHeight: visibleHeight(),
     scrollY: scrollerOf($("control")).scrollTop,
     view: $("control").getBoundingClientRect(),
@@ -4071,7 +4061,7 @@ function rescaleTerminal(t) {
   );
   var scale = Math.min(room.width / rendered.offsetWidth, height / rendered.offsetHeight, 1);
   t.scale = scale;
-  t.frameRoom = S.compact ? room.height : Infinity;
+  t.frameRoom = LayoutStore.compact.value ? room.height : Infinity;
   placeTerminal(t);
 }
 
@@ -4343,7 +4333,7 @@ function foldItems(open) {
 }
 
 function openItems() {
-  if (S.lists && RowStore.itemsFolded.value) foldItems(true);
+  if (DrawingStore.lists.value && RowStore.itemsFolded.value) foldItems(true);
 }
 
 /* A group of the items with an empty list. The list's rows, the count and whether a collapsed
@@ -4733,7 +4723,7 @@ function askForDetail() {
   if (
     BoardStore.detailRequest.value ||
     !session ||
-    !S.lists ||
+    !DrawingStore.lists.value ||
     document.hidden ||
     SelectionStore.query.value.trim()
   )
@@ -5029,7 +5019,7 @@ function drawnChild(wanted) {
    off. The columns are the same two whether they stand beside or under one another, so that
    changes no list. Gives the steps it applied. */
 function updateLists() {
-  var columns = S.lists.columns;
+  var columns = DrawingStore.lists.value.columns;
   var wanted = wantedParts();
   var steps = columns.reduce(function (steps, column, index) {
     return steps.concat(updateBelow(column, wanted[index].children));
@@ -5132,7 +5122,7 @@ function writeNumber(rowEl, number) {
 
 function writeCopyLabel(button, control) {
   var copied =
-    RowStore.copied.value && RowStore.copied.value.sid === S.lists.sid
+    RowStore.copied.value && RowStore.copied.value.sid === DrawingStore.lists.value.sid
       ? RowStore.copied.value.key
       : null;
   var label = ItemRules.copyLabel(copied, control);
@@ -5908,7 +5898,7 @@ function keepFieldInView() {
   var field = document.activeElement;
   if (!isTextEntry(field) || !matchMedia("(pointer: coarse)").matches) return;
   /* The compact view is the visible viewport already; the start form over it scrolls by itself. */
-  if (S.compact && !$("start-panel").contains(field)) return;
+  if (LayoutStore.compact.value && !$("start-panel").contains(field)) return;
   if (field === $("message-text"))
     $("terminal-frame").scrollIntoView({ block: "start" });
   else field.scrollIntoView({ block: "center" });
@@ -5944,12 +5934,12 @@ function followVisibleViewport() {
    what it was. No event says that they have stopped changing, so the timer's end works out the
    keyboard again. The first measures count as settled. */
 function followViewportSize(width, height) {
-  var seen = S.viewportSeen;
-  S.viewportSeen = { width: width, height: height };
+  var seen = LayoutStore.viewportSeen.value;
+  LayoutStore.viewportSeen.value = { width: width, height: height };
   if (!seen || (seen.width === width && seen.height === height)) return;
-  clearTimeout(S.viewportSettling);
-  S.viewportSettling = setTimeout(function () {
-    S.viewportSettling = null;
+  clearTimeout(LayoutStore.viewportSettling.value);
+  LayoutStore.viewportSettling.value = setTimeout(function () {
+    LayoutStore.viewportSettling.value = null;
     updateKeyboard();
   }, PageLayout.KEYBOARD_SETTLE_MS);
 }
@@ -5963,28 +5953,28 @@ function updateKeyboard() {
   var height = visibleHeight();
   followViewportSize(width, height);
   var field = document.activeElement;
-  var wasOpen = !!S.keyboard && S.keyboard.open;
-  var wasLow = S.low;
-  var wasSqueezed = S.squeezed;
-  var hadMessageFocus = S.messageFocused;
-  S.keyboard = PageLayout.nextKeyboard(S.keyboard, {
+  var wasOpen = !!LayoutStore.keyboard.value && LayoutStore.keyboard.value.open;
+  var wasLow = LayoutStore.low.value;
+  var wasSqueezed = LayoutStore.squeezed.value;
+  var hadMessageFocus = LayoutStore.messageFocused.value;
+  LayoutStore.keyboard.value = PageLayout.nextKeyboard(LayoutStore.keyboard.value, {
     finePointer: finePointer.matches,
     textFocused:
       !!field &&
       (field === $("message-text") || (!!S.terminal && field === S.terminal.term.textarea)),
     width: width,
     visibleHeight: height,
-    settled: S.viewportSettling === null,
+    settled: LayoutStore.viewportSettling.value === null,
   });
-  var room = { keyboardOpen: S.keyboard.open, visibleHeight: height };
-  S.low = PageLayout.lowWithKeyboard(room);
-  S.squeezed = PageLayout.squeezed(room);
-  S.messageFocused = field === $("message-text");
+  var room = { keyboardOpen: LayoutStore.keyboard.value.open, visibleHeight: height };
+  LayoutStore.low.value = PageLayout.lowWithKeyboard(room);
+  LayoutStore.squeezed.value = PageLayout.squeezed(room);
+  LayoutStore.messageFocused.value = field === $("message-text");
   if (
-    S.keyboard.open === wasOpen &&
-    S.low === wasLow &&
-    S.squeezed === wasSqueezed &&
-    !(S.low && S.messageFocused !== hadMessageFocus)
+    LayoutStore.keyboard.value.open === wasOpen &&
+    LayoutStore.low.value === wasLow &&
+    LayoutStore.squeezed.value === wasSqueezed &&
+    !(LayoutStore.low.value && LayoutStore.messageFocused.value !== hadMessageFocus)
   )
     return;
   showControlMenu(false);
@@ -6021,24 +6011,24 @@ followVisibleViewport();
 updateKeyboard();
 
 $("sessions-switch").addEventListener("click", function () {
-  if (S.pageOpen) closeSessionsPage();
+  if (LayoutStore.pageOpen.value) closeSessionsPage();
   else openSessionsPage();
 });
 $("control-menu").addEventListener("click", function () {
-  showControlMenu(!S.menuOpen);
+  showControlMenu(!LayoutStore.menuOpen.value);
 });
 /* A tap anywhere but on the menu or its button closes it. */
 document.addEventListener(
   "pointerdown",
   function (e) {
-    if (!S.menuOpen) return;
+    if (!LayoutStore.menuOpen.value) return;
     if ($("control-bar").contains(e.target) || $("control-menu").contains(e.target)) return;
     showControlMenu(false);
   },
   true,
 );
 document.addEventListener("keydown", function (e) {
-  if (e.key !== "Escape" || !S.menuOpen || e.defaultPrevented) return;
+  if (e.key !== "Escape" || !LayoutStore.menuOpen.value || e.defaultPrevented) return;
   e.preventDefault();
   showControlMenu(false);
   $("control-menu").focus();
@@ -6047,13 +6037,13 @@ document.addEventListener("keydown", function (e) {
 document.addEventListener("keydown", function (e) {
   /* The session menu has taken its Escape already. */
   if (e.key === "Escape" && e.defaultPrevented) return;
-  if (e.key === "Escape" && S.pageOpen) {
+  if (e.key === "Escape" && LayoutStore.pageOpen.value) {
     e.preventDefault();
     closeSessionsPage();
     return;
   }
   /* The page's keys act on what the sessions page covers. */
-  if (S.pageOpen) return;
+  if (LayoutStore.pageOpen.value) return;
   if ($("control").contains(e.target) || $("control-bar").contains(e.target)) return;
   if (e.key === "Escape" && AddressStore.phoneOpen.value) {
     e.preventDefault();
@@ -6184,8 +6174,8 @@ function showNotificationControl() {
   var on = notificationSwitches();
   var line = pushLine();
   var state = reason || JSON.stringify([NotificationStore.notifyAsking.value, on, line]);
-  if (state === S.shownNotify) return;
-  S.shownNotify = state;
+  if (state === DrawingStore.shownNotify.value) return;
+  DrawingStore.shownNotify.value = state;
   var box = $("notify");
   box.replaceChildren();
   box.hidden = false;
@@ -6519,7 +6509,7 @@ window.addEventListener("storage", function (e) {
   HANDLES.forEach(function (handle) {
     if (e.key !== handle.key && e.key !== null) return;
     if (adjusting(handle)) {
-      S.adjustment.storedMeanwhile = true;
+      LayoutStore.adjustment.value.storedMeanwhile = true;
       return;
     }
     readStoredWidth(handle);
@@ -6630,7 +6620,8 @@ setInterval(function () {
     keepPlace(function () {
       document.querySelectorAll("[data-ts]").forEach(writeTimeLabel);
     });
-  if (BoardStore.phase.value === "ready" && tabStates() !== S.shownTabs) requestRender();
+  if (BoardStore.phase.value === "ready" && tabStates() !== DrawingStore.shownTabs.value)
+    requestRender();
   loadAddresses();
 }, 30000);
 
@@ -7007,7 +6998,7 @@ function focusInStartPanel(el) {
 
 /* A wheel over the form that is open over the page never scrolls the page behind it. */
 function keepWheelInStartPanel(e) {
-  if (S.parts.form !== "over" || e.ctrlKey || e.metaKey || !e.deltaY) return;
+  if (LayoutStore.parts.value.form !== "over" || e.ctrlKey || e.metaKey || !e.deltaY) return;
   var panel = e.currentTarget;
   var boxes = [];
   for (var el = e.target; el; el = el === panel ? null : el.parentElement) {
@@ -7023,7 +7014,7 @@ function closeStartPanel() {
 
 /* On the sessions page the button leaves that page for the form. */
 function pressStartButton() {
-  if (!S.pageOpen) {
+  if (!LayoutStore.pageOpen.value) {
     toggleStartPanel();
     return;
   }
@@ -7362,7 +7353,7 @@ function startFailure(text, output) {
    what is typed from under it. */
 function returnStartForm() {
   revealStartForm();
-  if (S.parts.form === "over" && $("control").contains(document.activeElement))
+  if (LayoutStore.parts.value.form === "over" && $("control").contains(document.activeElement))
     document.activeElement.blur();
 }
 
@@ -7524,7 +7515,7 @@ $("terminal-frame").addEventListener("touchcancel", endTerminalTouch);
 });
 function rescaleTerminalSoon() {
   requestAnimationFrame(function () {
-    if (S.compact) sizeMessageBox();
+    if (LayoutStore.compact.value) sizeMessageBox();
     else placePendingImages();
     if (S.terminal) {
       rescaleTerminal(S.terminal);
@@ -7565,7 +7556,7 @@ $("tabs").addEventListener("scroll", showRowsBelow, { passive: true });
 $("tabs-more").addEventListener("click", scrollListOn);
 $("key-hints-summary").append(icon("fold"));
 $("key-hints-summary").addEventListener("click", function () {
-  S.keyHintsChosen = true;
+  LayoutStore.keyHintsChosen.value = true;
 });
 HANDLES.forEach(listenToHandle);
 startButton.prepend(icon("plus"));
