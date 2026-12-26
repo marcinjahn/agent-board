@@ -1,3 +1,5 @@
+import { readAddresses } from "./addresses.ts";
+import { COPIED_MS, copyText } from "./clipboard.ts";
 import "@xterm/xterm/css/xterm.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
@@ -43,6 +45,7 @@ import {
   barBottom,
   barHasFocus,
   barHeight,
+  closePhonePanel,
   closeSessionsPage,
   cutAdjustment,
   cutStrandedAdjustment,
@@ -89,7 +92,6 @@ import {
   postJson,
   request,
   sendForReply,
-  serverAddress,
   sessionPath,
   startingName,
   terminalUrl,
@@ -149,7 +151,6 @@ var Terminal = xterm.Terminal;
 
 var POLL_MS = 2000;
 var PLAIN_TITLE = "agent-board";
-var COPIED_MS = 2000;
 var END_CONFIRM_MS = 5000;
 /* Longer than the board server's grace period and forced stage together. */
 var STARTING_END_MS = 20000;
@@ -760,42 +761,6 @@ function showUnsaved(rowEl, text, at) {
   });
   var checkbox = rowEl.querySelector('input[type="checkbox"]');
   if (checkbox) checkbox.checked = checkbox.defaultChecked;
-}
-
-/* `navigator.clipboard` exists only on secure origins, and the board is also opened over
-   plain HTTP on a local network; selecting text in a hidden field and copying it works
-   there. */
-function copyBySelection(text) {
-  var focused = document.activeElement;
-  var field = h("textarea", {
-    class: "clipboard-buffer",
-    readonly: true,
-    "aria-hidden": "true",
-    tabindex: "-1",
-    text: text,
-  });
-  document.body.append(field);
-  field.select();
-  field.setSelectionRange(0, text.length);
-  var copied = false;
-  try {
-    copied = document.execCommand("copy");
-  } finally {
-    /* Before the field goes, so that the focus event says where the focus comes from. */
-    if (focused && focused.focus) focused.focus({ preventScroll: true });
-    field.remove();
-  }
-  if (!copied) throw new Error("copy command refused");
-}
-
-function copyText(text) {
-  var written =
-    navigator.clipboard && navigator.clipboard.writeText
-      ? navigator.clipboard.writeText(text)
-      : Promise.reject(new Error("no clipboard API"));
-  return written.catch(function () {
-    copyBySelection(text);
-  });
 }
 
 /* Only the control copied last reads "Copied"; null for none. */
@@ -5220,7 +5185,7 @@ setInterval(function () {
     });
   if (BoardStore.phase.value === "ready" && sessionStatesChanged())
     requestRender();
-  loadAddresses();
+  readAddresses();
 }, 30000);
 
 /* Takes the board into the state; drawing it is up to the caller. */
@@ -5307,204 +5272,6 @@ function showBoard(text, settle) {
     if (settle) settle();
     if (changed || settle) requestRender();
   });
-}
-
-/* The footer line naming where the board can be opened from other devices, with the control
-   that opens the phone panel, and the warnings about how widely it listens; all stay hidden
-   while the server listens on loopback only and the public-address refusal is in force. */
-function loadAddresses() {
-  request("api/addresses")
-    .then(function (response) {
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      return response.text();
-    })
-    .then(function (text) {
-      if (text === AddressStore.shownAddresses.value) return;
-      var reply = JSON.parse(text);
-      var others = (Array.isArray(reply.addresses) ? reply.addresses : []).filter(
-        function (entry) {
-          return entry.kind !== "loopback";
-        },
-      );
-      AddressStore.shownAddresses.value = text;
-      updatePhoneLink(others);
-      var reach = $("reach");
-      reach.replaceChildren();
-      reach.hidden = !others.length;
-      if (others.length) {
-        reach.append("Reachable at ");
-        others.forEach(function (entry, i) {
-          if (i) reach.append(" \u00b7 ");
-          reach.append(reachableAt(entry, reply));
-        });
-        if (phoneLinkEntry()) reach.append(" ", phoneButton());
-      }
-      renderPhonePanel();
-      var warnings = [];
-      if (reply.wildcardConfigured === true)
-        warnings.push(
-          "The board listens on every network this machine joins (0.0.0.0 or ::), with no authentication. Listing specific addresses is safer.",
-        );
-      if (reply.publicAddressesAllowed === true)
-        warnings.push(
-          "Public addresses are allowed (AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES): the board may be reachable from the internet, with no authentication.",
-        );
-      var box = $("reach-warnings");
-      box.replaceChildren();
-      warnings.forEach(function (warning) {
-        box.append(noticeBox("warn", warning));
-      });
-      box.hidden = !warnings.length;
-    })
-    .catch(function () {});
-}
-
-function hasQrCode(entry) {
-  return typeof entry.qrCode === "string" && entry.qrCode !== "";
-}
-
-function phoneLinkEntry() {
-  return AddressStore.phoneEntries.value.filter(function (entry) {
-    return entry.phoneLink === true;
-  })[0];
-}
-
-function phoneEntry(address) {
-  return AddressStore.phoneEntries.value.filter(function (entry) {
-    return str(entry.address) === address;
-  })[0];
-}
-
-/* Keeps the chosen link across refreshes while it can still go on a phone; the panel closes
-   when no link is left to offer. */
-function updatePhoneLink(others) {
-  AddressStore.phoneEntries.value = others.filter(hasQrCode);
-  AddressStore.phoneNameEntry.value =
-    others.filter(function (entry) {
-      return typeof entry.nameCheck === "string";
-    })[0] || null;
-  var link = phoneLinkEntry();
-  if (!link) {
-    AddressStore.phoneOpen.value = false;
-    AddressStore.phoneSelected.value = "";
-  } else if (!phoneEntry(AddressStore.phoneSelected.value)) {
-    AddressStore.phoneSelected.value = str(link.address);
-  }
-}
-
-function phoneButton() {
-  return h("button", {
-    type: "button",
-    class: "btn quiet open-on-phone",
-    "aria-expanded": AddressStore.phoneOpen.value ? "true" : "false",
-    "aria-controls": "phone-panel",
-    text: "Open on phone",
-    onclick: togglePhonePanel,
-  });
-}
-
-function togglePhonePanel() {
-  AddressStore.phoneOpen.value = !AddressStore.phoneOpen.value;
-  if (AddressStore.phoneOpen.value)
-    AddressStore.phoneSelected.value = str(phoneLinkEntry().address);
-  renderPhonePanel();
-}
-
-function closePhonePanel() {
-  AddressStore.phoneOpen.value = false;
-  renderPhonePanel();
-  var button = $("reach").querySelector(".open-on-phone");
-  if (button) button.focus();
-}
-
-function selectPhoneEntry(address) {
-  AddressStore.phoneSelected.value = address;
-  renderPhonePanel();
-  $("phone-panel").querySelector("[aria-pressed=\"true\"]").focus();
-}
-
-function renderPhonePanel() {
-  var panel = $("phone-panel");
-  var entry = AddressStore.phoneOpen.value ? phoneEntry(AddressStore.phoneSelected.value) : null;
-  var button = $("reach").querySelector(".open-on-phone");
-  if (button) button.setAttribute("aria-expanded", entry ? "true" : "false");
-  panel.replaceChildren();
-  panel.hidden = !entry;
-  if (!entry) return;
-  var url = str(entry.url);
-  var choices =
-    AddressStore.phoneEntries.value.length > 1
-      ? h(
-          "div",
-          { class: "address-choices", role: "group", "aria-label": "Link to open" },
-          AddressStore.phoneEntries.value.map(function (other) {
-            var address = str(other.address);
-            return h("button", {
-              type: "button",
-              class: "btn quiet",
-              "aria-pressed": address === AddressStore.phoneSelected.value ? "true" : "false",
-              text: address,
-              onclick: function () {
-                selectPhoneEntry(address);
-              },
-            });
-          }),
-        )
-      : null;
-  var link = h(
-    "div",
-    { class: "row" },
-    h("a", { class: "phone-url", href: url, text: url }),
-    h("button", {
-      type: "button",
-      class: "btn quiet",
-      text: "Copy",
-      onclick: function (e) {
-        var copy = e.currentTarget;
-        copyText(url).then(function () {
-          copy.textContent = "Copied";
-          setTimeout(function () {
-            copy.textContent = "Copy";
-          }, COPIED_MS);
-        }, function () {});
-      },
-    }),
-  );
-  append(panel, [
-    h("img", {
-      class: "phone-qr",
-      src: serverAddress(entry.qrCode),
-      alt: "QR code of " + url,
-      width: "200",
-      height: "200",
-    }),
-    h(
-      "div",
-      { class: "phone-link" },
-      h("h2", { text: "Open on phone" }),
-      choices,
-      link,
-      typeof entry.nameCheck === "string"
-        ? h("p", {
-            class: "hint",
-            text: "If this does not open on your phone, use the address instead.",
-          })
-        : null,
-      entry.class === "tailnet"
-        ? h("p", {
-            class: "hint",
-            text: "Tailnet address: reachable wherever that network reaches.",
-          })
-        : null,
-      phoneNameReason(),
-      h("button", {
-        type: "button",
-        class: "btn quiet",
-        text: "Close",
-        onclick: closePhonePanel,
-      }),
-    ),
-  ]);
 }
 
 /* ---------- start session ---------- */
@@ -6010,49 +5777,6 @@ function noteStarted(name, asked, directory, warning) {
   if (notes.length) setNote(notes.join("; "));
 }
 
-/* Why the code shows the address although the board has a local name, once the name check
-   has run and not passed. */
-function phoneNameReason() {
-  var named = AddressStore.phoneNameEntry.value;
-  if (!named) return null;
-  var name = str(named.address);
-  var readme = " See \"Local name and QR code\" in the board's README.";
-  var reason;
-  if (named.nameCheck === "not answered")
-    reason =
-      name +
-      " did not answer on this network, so the code shows the address." +
-      " Is an mDNS responder such as Avahi running on this PC?";
-  else if (named.nameCheck === "other addresses")
-    reason =
-      name +
-      " answers on this network with another address than the board's, so the code shows the" +
-      " address.";
-  else return null;
-  return h("p", { class: "hint warn", text: reason + readme });
-}
-
-function reachableAt(entry, reply) {
-  var address = str(entry.address);
-  var url = str(entry.url);
-  if (
-    entry.class === "public" &&
-    entry.listening === false &&
-    reply.publicAddressesAllowed !== true
-  )
-    return h("span", { text: address + " (not served, public address)" });
-  if (entry.listening === false)
-    return h("span", { title: str(entry.problem) || null }, address + " (not listening yet)");
-  if (address === "0.0.0.0" || address === "::")
-    return address === "::" ? "all IPv6 interfaces" : "all IPv4 interfaces";
-  if (url) {
-    var anchor = h("a", { href: url, text: url.replace(/^http:\/\//, "").replace(/\/$/, "") });
-    if (entry.class !== "tailnet") return anchor;
-    return h("span", null, anchor, " (tailnet address, reachable wherever that network reaches)");
-  }
-  return h("span", { text: address + " (public address, no link)" });
-}
-
 function poll() {
   if (BoardStore.polling.value) return;
   BoardStore.polling.value = true;
@@ -6165,7 +5889,7 @@ updateLayout();
 NotificationStore.readSwitchFacts();
 openPush();
 poll();
-loadAddresses();
+readAddresses();
 setInterval(poll, POLL_MS);
 window.addEventListener("focus", function () {
   if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.focused(true);

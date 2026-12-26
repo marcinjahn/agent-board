@@ -21,6 +21,7 @@ import * as LayoutStore from "./stores/layout.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
 export { cutAdjustment, cutStrandedAdjustment } from "./components/handle.tsx";
+export { closePhonePanel } from "./components/open-on-phone.tsx";
 export { mainScroll } from "./components/page.tsx";
 export { mountPageState, readPageState, unmountPageState } from "./components/page-states.tsx";
 export { barBottom, barHasFocus, barHeight, focusBarTitle } from "./components/phone-bar.tsx";

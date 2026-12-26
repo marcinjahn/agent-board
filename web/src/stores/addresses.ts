@@ -2,13 +2,17 @@
 
 import { signal } from "@preact/signals";
 
-import type { Address } from "../payloads.ts";
+import type { Address, AddressesReply } from "../payloads.ts";
 
-export const shownAddresses = signal("");
+/* One answer of GET api/addresses, with its text to tell whether the next one says the same.
+   `others` are the addresses that are not the loopback one. */
+export type AddressReading = Omit<AddressesReply, "addresses"> & {
+  text: string;
+  others: Address[];
+};
 
-export const phoneEntries = signal<Address[]>([]);
-
-export const phoneNameEntry = signal<Address | null>(null);
+/* Null before the first answer. */
+export const addressReading = signal<AddressReading | null>(null);
 
 export const phoneOpen = signal(false);
 
