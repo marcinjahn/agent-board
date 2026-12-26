@@ -9,6 +9,7 @@ import * as SessionState from "./rules/session-state.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
 import * as SelectionStore from "./stores/selection.ts";
+import * as TerminalStore from "./stores/terminal.ts";
 
 export { displayedTitle, isEnded, onBoard } from "./rules/notification-rules.ts";
 
@@ -120,6 +121,20 @@ export function sessionShown(session: ListedSession): SessionState.ShownState {
     deliveries: deliveries.filter((delivery) => delivery !== null),
     now: Date.now(),
   });
+}
+
+/* What the Control view of `session` can show: its terminal, or why there is none. */
+export function controlState(session: ListedSession): "unlinked" | "ended" | "live" {
+  const terminalEnded = TerminalStore.terminalEnded.value === session.id;
+  if (SelectionStore.held.value?.sid === session.id && !terminalEnded) return "live";
+  if (isEnded(session) || terminalEnded || session.ending?.state === "ended") return "ended";
+  return session.controllable ? "live" : "unlinked";
+}
+
+/* Whether the session on screen has a terminal to show. */
+export function controlLive(): boolean {
+  const session = BoardStore.phase.value === "ready" ? currentSession() : undefined;
+  return !!session && !session.unreadable && controlState(session) === "live";
 }
 
 export function otherSessionsWaiting(): number {

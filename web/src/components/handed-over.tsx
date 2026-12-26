@@ -3,7 +3,6 @@ import type { ComponentChildren, HTMLAttributes } from "preact";
 
 /* The elements whose content and attributes `board.js` writes, each with all that is in it. */
 export const HANDED_OVER = [
-  "phone-bar",
   "key-hints",
   "notify",
   "reach",
@@ -15,21 +14,25 @@ export const HANDED_OVER = [
   "app",
   "control",
   "control-bar",
-  "terminal-rail",
 ] as const;
 
 /* The elements of which `board.js` writes only the attributes, by selector. A component draws what
    is in them and gives them attributes that never change. */
-export const ATTRIBUTES_HANDED_OVER = [".wrap", ".sessions-foot", ".workspace"] as const;
+export const ATTRIBUTES_HANDED_OVER = [".wrap"] as const;
 
 /* The attributes, classes and style properties of `.wrap` that only `frame.ts` reads and writes. */
 export const FRAME_ATTRIBUTES = [
   "data-arrangement",
   "data-view",
   "data-rail",
+  "data-sessions-open",
+  "compact",
+  "squeezed",
+  "short-upright",
   "dragging-handle",
   "--sessions-width",
   "--main-width",
+  "--bar-height",
 ] as const;
 
 type Props = Omit<HTMLAttributes<HTMLElement>, "id"> & {

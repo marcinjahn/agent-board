@@ -1,8 +1,9 @@
 /* What the frame writes on `.wrap`, the element the page is mounted in: how the page is arranged,
-   by which the style sheets lay it out, and the widths of the columns. */
+   by which the style sheets lay it out, and the measures they take from the script. */
 
 import { cssValue } from "./css-values.ts";
 import type { Arrangement, ShownViews } from "./rules/page-layout.ts";
+import * as LayoutStore from "./stores/layout.ts";
 
 function wrap(): HTMLElement {
   const element = document.querySelector<HTMLElement>(".wrap");
@@ -24,6 +25,30 @@ export function drawnAs(arrangement: Arrangement): boolean {
   return wrap().getAttribute("data-arrangement") === arrangement;
 }
 
+/* Whether the bar heads the page and the sessions are a page it opens; otherwise they are a list at
+   the side. */
+export function barStands(): boolean {
+  return drawnAs("phone");
+}
+
+export function writeSessionsOpen(open: boolean): void {
+  wrap().toggleAttribute("data-sessions-open", open);
+}
+
+/* Puts on the page what the layout store says of the compact view and of the room it has. */
+export function writeCompactView(): void {
+  const compact = LayoutStore.compact.value;
+  wrap().classList.toggle("compact", compact);
+  document.documentElement.classList.toggle("compact", compact);
+  wrap().classList.toggle("squeezed", compact && LayoutStore.squeezed.value);
+  wrap().classList.toggle("short-upright", LayoutStore.shortUpright.value);
+}
+
+/* The compact view begins below the bar. */
+export function writeBarHeight(height: number): void {
+  writeProperty("--bar-height", `${height}px`);
+}
+
 /* Null where a column has no width of its own. */
 export function writeColumnWidths(sessions: number | null, decisions: number | null): void {
   writeWidth("--sessions-width", sessions);
@@ -40,8 +65,11 @@ function writeAttribute(name: string, value: string): void {
 
 /* The style sheet's own width holds while `width` is that or null. */
 function writeWidth(name: string, width: number | null): void {
+  if (width === null || width === parseFloat(cssValue(name))) wrap().style.removeProperty(name);
+  else writeProperty(name, `${width}px`);
+}
+
+function writeProperty(name: string, value: string): void {
   const { style } = wrap();
-  const value = `${width}px`;
-  if (width === null || width === parseFloat(cssValue(name))) style.removeProperty(name);
-  else if (style.getPropertyValue(name) !== value) style.setProperty(name, value);
+  if (style.getPropertyValue(name) !== value) style.setProperty(name, value);
 }

@@ -45,15 +45,6 @@ export const placeRest = signal<{ distance: number; scroll: number; lists: Drawn
 /* Where the lists were when they went off the page, see leavePlace(). */
 export const placeLeft = signal<{ sid: string; key: string; offset: number } | null>(null);
 
-/* What the rail in its place shows of the session's state. */
-export const railShown = signal("");
-
-/* What the bar's view switch shows now. */
-export const barViewsShown = signal("");
-
-/* What the marks and counts of the bar's title show now. */
-export const barShown = signal("");
-
 /* Whether the shortcuts shown name the one into the terminal. */
 export const keyHintsTerminal = signal<boolean | null>(null);
 

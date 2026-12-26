@@ -384,19 +384,21 @@ keeps such a board running and needs no Playwright.
   recognition of the Alt+` chord, the status line's greatest height (`statusRoom()`, applied by
   `fitImageStatus()`) and what counts as a short upright screen (`shortUpright()`, the class
   `short-upright` on `.wrap`). The layout's CSS is
-  keyed on two attributes of `.wrap`, which `frame.ts` writes: `data-arrangement` and `data-view`
+  keyed on attributes of `.wrap`, which only `frame.ts` writes, first of all `data-arrangement` and `data-view`
   (`both`, `decisions` or `control`). In `desk` the sessions list, `#main-scroll` and `#control` each
   scroll by themselves and the document does not; in the others the document scrolls. `scrollerOf()`
   is the only code that names what scrolls a view: take `decisionsScroller()` and `areaSeen()`,
   never the window's scroll. `phone` drops the columns' boxes with `display: contents` and orders
   their parts with `order`. Its sessions are a page (`#tabs`) that the title of `#phone-bar` opens,
-  drawn by the component that draws the list at the side (`components/sessions-list.tsx`).
+  drawn by the component that draws the list at the side (`components/sessions-list.tsx`). The bar is
+  `components/phone-bar.tsx`; `page.tsx` opens and closes the page and the session menu.
   `components/page.tsx` renders the start button at the end of that page or at the head of the list,
-  and `placeControlBar()` moves the Control bar (there the session menu) into place, so each exists
+  and `placeControlBar()` of `control-bar.ts` moves the Control bar (there the session menu, whose
+  content is still `board.js`'s) into place, so each exists
   once. In the Control view alone `#app` stays, because it holds the header.
-  In `desk` the user can close the Control view for every session (`closeControlView()`,
-  `readTerminalClosed()`, `closed` or no key at all under `agent-board.terminal`). `data-rail` is
-  then on `.wrap`, `#terminal-rail` stands in the place of `#control`, `data-view` is `decisions`, and
+  In `desk` the user can close the Control view for every session (`closeControlView()` and
+  `readTerminalClosed()` of `layout.ts`, `closed` or no key at all under `agent-board.terminal`). `data-rail` is
+  then on `.wrap`, `#terminal-rail` (`components/terminal-rail.tsx`) stands in the place of `#control`, `data-view` is `decisions`, and
   `#app` puts its two columns side by side by a container query. Closing goes through
   `showControl(null)`, like leaving the view, and `messageLeft` of `stores/terminal.ts` keeps the
   text and the pending images.

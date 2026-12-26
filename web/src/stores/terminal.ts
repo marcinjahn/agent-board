@@ -56,7 +56,10 @@ export const terminalEnded = signal<string | null>(null);
 /* The focus is in the terminal. */
 export const terminalFocused = signal(false);
 
-/* What the bar says instead of the terminal's state, if anything. */
+/* What the Control bar says of the terminal, or why there is none. */
+export const stateLine = signal("");
+
+/* What the phone's bar says instead of the terminal's state, if anything. */
 export const stateBrief = signal<string | null>(null);
 
 /* What was not sent when its Control view went off the page. It is changed in place. */

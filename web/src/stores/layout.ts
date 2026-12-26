@@ -104,6 +104,9 @@ export const low = signal(false);
 /* Whether the keyboard leaves room only for the part being typed in. */
 export const squeezed = signal(false);
 
+/* See PageLayout.shortUpright(). */
+export const shortUpright = signal(false);
+
 /* Whether that part is the message box, see updateKeyboard(). */
 export const messageFocused = signal(false);
 

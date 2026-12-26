@@ -3,6 +3,7 @@
    left out. */
 
 import type { DrawingName } from "./drawings.ts";
+import type { View } from "./rules/page-layout.ts";
 import type { ShownState, Trouble } from "./rules/session-state.ts";
 
 export type SignTone = Trouble["tone"];
@@ -44,6 +45,21 @@ export function countAttributes(
     role: "img" as const,
     title: namesState ? shown.label : "Needs you",
     "aria-label": namesState ? shown.label + ", " + needs : needs,
+  };
+}
+
+/* The buttons of the view switch, in their order. */
+export const VIEW_BUTTONS: readonly { view: View; label: string }[] = [
+  { view: "decisions", label: "Decisions" },
+  { view: "control", label: "Control" },
+];
+
+export function viewButtonAttributes(view: View, current: View) {
+  return {
+    type: "button" as const,
+    class: "btn view",
+    id: "view-" + view,
+    "aria-pressed": view === current ? ("true" as const) : ("false" as const),
   };
 }
 

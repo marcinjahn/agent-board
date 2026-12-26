@@ -4,9 +4,13 @@ import type { Arrangement, DividerValues, ShownViews } from "../rules/page-layou
 import type { HandleId } from "../stores/layout.ts";
 import { HandedOver } from "./handed-over.tsx";
 import { Handle } from "./handle.tsx";
+import { PhoneBar } from "./phone-bar.tsx";
+import type { BarSnapshot } from "./phone-bar.tsx";
 import { SessionsList } from "./sessions-list.tsx";
 import type { MoreBelow, SessionsSnapshot } from "./sessions-list.tsx";
 import { StartButton } from "./start-button.tsx";
+import { TerminalRail } from "./terminal-rail.tsx";
+import type { RailSnapshot } from "./terminal-rail.tsx";
 
 /* What one redraw shows, read from the stores once for all parts. */
 export type PageSnapshot = {
@@ -15,11 +19,18 @@ export type PageSnapshot = {
   /** The board was read. */
   ready: boolean;
   sessions: SessionsSnapshot;
+  /** The sessions page is open. */
+  pageOpen: boolean;
+  /** Null while the Control view is not closed. */
+  rail: RailSnapshot | null;
 };
 
 /* `snapshot` is null until the first redraw. The others change between redraws as well. */
 export type PageProps = {
   snapshot: PageSnapshot | null;
+  bar: BarSnapshot;
+  barShown: boolean;
+  menuOpen: boolean;
   startFormShown: boolean;
   timeLabels: number;
   moreBelow: MoreBelow;
@@ -27,12 +38,22 @@ export type PageProps = {
   handleValues: Partial<Record<HandleId, DividerValues>>;
   onListScroll: () => void;
   onListResize: () => void;
+  onBarTitle: () => void;
+  onMenuButton: () => void;
+  onOpenTerminal: () => void;
 };
 
 export function Page(props: PageProps) {
   return (
     <>
-      <PhoneBar />
+      <PhoneBar
+        {...props.bar}
+        hidden={!props.barShown}
+        pageOpen={!!props.snapshot?.pageOpen}
+        menuOpen={props.menuOpen}
+        onTitle={props.onBarTitle}
+        onMenuButton={props.onMenuButton}
+      />
       <SessionsColumn {...props} />
       <Handle
         id="sessions-handle"
@@ -43,41 +64,6 @@ export function Page(props: PageProps) {
       />
       <Workspace {...props} />
     </>
-  );
-}
-
-function PhoneBar() {
-  return (
-    <HandedOver as="div" class="phone-bar" id="phone-bar" hidden>
-      <button
-        type="button"
-        class="bar-title"
-        id="sessions-switch"
-        aria-expanded="false"
-        aria-controls="tabs"
-        aria-labelledby="bar-name"
-        aria-describedby="bar-state bar-others"
-      >
-        <span class="bar-lead" id="bar-lead"></span>
-        <span class="bar-text">
-          <span class="bar-name" id="bar-name"></span>
-          <span class="bar-state" id="bar-state" hidden>
-            <span id="bar-mark" aria-hidden="true"></span>
-            <span class="bar-label" id="bar-label"></span>
-          </span>
-        </span>
-        <span class="bar-others" id="bar-others"></span>
-      </button>
-      <div class="views" id="bar-views" role="group" aria-label="View"></div>
-      <button
-        type="button"
-        class="btn quiet"
-        id="control-menu"
-        aria-label="Session menu"
-        aria-expanded="false"
-        aria-controls="control-bar"
-      ></button>
-    </HandedOver>
   );
 }
 
@@ -115,14 +101,15 @@ function SessionsColumn({
       >
         {paged && startButton}
       </SessionsList>
-      <SessionsFoot />
+      <SessionsFoot covered={!!snapshot?.pageOpen} />
     </div>
   );
 }
 
-function SessionsFoot() {
+/* Nothing behind the sessions page takes the focus: `covered` says that it is open. */
+function SessionsFoot({ covered }: { covered: boolean }) {
   return (
-    <div class="sessions-foot">
+    <div class="sessions-foot" inert={covered}>
       <HandedOver as="details" class="key-hints" id="key-hints" hidden>
         <summary id="key-hints-summary">Keyboard shortcuts</summary>
         <p class="keys" id="key-list"></p>
@@ -135,9 +122,9 @@ function SessionsFoot() {
   );
 }
 
-function Workspace({ handleValues }: PageProps) {
+function Workspace({ snapshot, handleValues, onOpenTerminal }: PageProps) {
   return (
-    <div class="workspace">
+    <div class="workspace" inert={!!snapshot?.pageOpen}>
       <HandedOver as="div" class="main-scroll" id="main-scroll">
         <HandedOver
           as="section"
@@ -162,7 +149,7 @@ function Workspace({ handleValues }: PageProps) {
         values={handleValues.divider}
       />
       <ControlView />
-      <TerminalRail />
+      <TerminalRail state={snapshot && snapshot.rail} onOpen={onOpenTerminal} />
     </div>
   );
 }
@@ -204,28 +191,6 @@ function ControlView() {
           <div class="key-row" id="key-row"></div>
         </div>
       </div>
-    </HandedOver>
-  );
-}
-
-function TerminalRail() {
-  return (
-    <HandedOver
-      as="section"
-      class="terminal-rail"
-      id="terminal-rail"
-      aria-label="Control view, closed"
-      hidden
-    >
-      <button
-        type="button"
-        class="btn"
-        id="terminal-open"
-        aria-label="Open the terminal"
-        title="Open the terminal"
-      ></button>
-      <span class="rail-state" id="rail-state"></span>
-      <span class="rail-label">Terminal closed</span>
     </HandedOver>
   );
 }

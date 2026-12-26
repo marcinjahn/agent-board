@@ -22,6 +22,8 @@ import * as Views from "./views.ts";
 import { ICON_ATTRIBUTES, pathsOf } from "./drawings.ts";
 import * as Marks from "./marks.ts";
 import {
+  controlLive,
+  controlState,
   currentSession,
   displayedTitle,
   endStage,
@@ -30,7 +32,6 @@ import {
   needsYou,
   needsYouCount,
   onBoard,
-  otherSessionsWaiting,
   sessionOf,
   sessionShown,
   startingListed,
@@ -39,29 +40,40 @@ import {
   waitingCount,
 } from "./sessions.ts";
 import {
+  barBottom,
+  barHasFocus,
+  barHeight,
+  closeSessionsPage,
   cutAdjustment,
   cutStrandedAdjustment,
+  drawBar,
+  drawBarTitle,
   drawHandleValues,
   drawPage,
+  drawParts,
   drawStartButton,
   drawTimeLabels,
-  focusSessionList,
+  focusBarTitle,
+  focusRailButton,
   focusStartButton,
   listOverflows,
   listScroll,
+  measureBar,
   mountPage,
-  observeStartBar,
   revealNewCurrentTab,
   sessionListHasFocus,
   sessionStatesChanged,
   settleSessionList,
+  showSessionMenu,
 } from "./page.tsx";
 import { cssValue } from "./css-values.ts";
-import { drawnAs } from "./frame.ts";
+import { barStands, drawnAs, writeCompactView } from "./frame.ts";
 import {
+  closeControlView,
   finePointer,
   followStoredWidth,
   readStoredWidths,
+  readTerminalClosed,
   sizeColumns,
   updateLayout,
 } from "./layout.ts";
@@ -119,6 +131,9 @@ registerPageScript({
     },
   },
   openSession: openSession,
+  focusTerminalClose: function () {
+    $("terminal-close").focus({ preventScroll: true });
+  },
   toggleEnded: toggleEnded,
   pressStartButton: pressStartButton,
   foldKeyHints: foldKeyHints,
@@ -602,7 +617,7 @@ function openSession(sid, view) {
   showFragment(sid, shown);
   selectSession(sid, shown);
   /* Another session or view leaves the session menu and a pending confirmation behind. */
-  showControlMenu(false);
+  showSessionMenu(false);
   confirmEnd(null);
   render();
   closeSessionsPage();
@@ -625,19 +640,6 @@ function focusBesideTerminal() {
   if (!TerminalStore.terminal.value) return false;
   TerminalStore.terminal.value.term.focus();
   return true;
-}
-
-function readTerminalClosed() {
-  Remembered.terminalClosed.value = PageLayout.readTerminalClosed(
-    Remembered.storedValue(Remembered.TERMINAL_KEY),
-  );
-}
-
-/* Closes or opens the Control view of the side-by-side layout, for every session. */
-function closeControlView(closed) {
-  Remembered.terminalClosed.value = closed;
-  Remembered.storeValue(Remembered.TERMINAL_KEY, closed ? "closed" : null);
-  render();
 }
 
 /* The Control view of the session a mirrored item's row was drawn from. Beside the Decisions
@@ -1000,10 +1002,7 @@ function followPress(e) {
 
 function rememberFocus() {
   var a = document.activeElement;
-  var kept = ["app", "phone-bar"].some(function (id) {
-    return $(id).contains(a);
-  });
-  if (!a || !(kept || sessionListHasFocus())) return null;
+  if (!a || !($("app").contains(a) || barHasFocus() || sessionListHasFocus())) return null;
   var row = a.closest("[data-item]");
   return {
     el: a,
@@ -1063,7 +1062,7 @@ function areaSeen() {
     return { top: box.top, bottom: box.bottom };
   }
   return {
-    top: barStands() ? $("phone-bar").getBoundingClientRect().bottom : 0,
+    top: barStands() ? barBottom() : 0,
     bottom: document.documentElement.clientHeight,
   };
 }
@@ -1226,11 +1225,10 @@ function renderPage() {
   dropCopyAdvice();
   placeByMeasures();
   if (layoutChanged) rescaleTerminalSoon();
-  renderRail(shown.rail ? session : null);
   showControl(shown.control ? session : null);
   renderImageButton(shown.control ? session : null);
   renderEndControl(endControlSession());
-  renderBar(session);
+  drawBar();
   restoreFocus(memo);
   return steps;
 }
@@ -1296,12 +1294,6 @@ function emptyPage(session) {
       " in a terminal. Its queue of things you need to do, decide and merge will appear here.",
     ),
   );
-}
-
-/* Whether the bar heads the page and the sessions are a page it opens; otherwise they are a
-   list at the side. */
-function barStands() {
-  return drawnAs("phone");
 }
 
 /* The DOM forms of the marks, counts and notices; marks.ts says what each carries. */
@@ -1502,8 +1494,7 @@ function renderHead(drawn) {
     ? h(
         "div",
         { class: "views", role: "group", "aria-label": "View" },
-        viewButton(drawn.sid, "decisions", "Decisions", drawn.view),
-        viewButton(drawn.sid, "control", "Control", drawn.view),
+        viewButtons(drawn.sid, drawn.view),
       )
     : null;
   if (drawn.form === "line") return [title, views];
@@ -1535,20 +1526,19 @@ function renderHead(drawn) {
   ];
 }
 
-function viewButton(sid, view, label, current) {
-  return h(
-    "button",
-    {
-      type: "button",
-      class: "btn view",
-      id: "view-" + view,
-      "aria-pressed": view === current ? "true" : "false",
-      onclick: function () {
-        openSession(sid, view);
-      },
-    },
-    label,
-  );
+/* The DOM form of the view switch, for the header. */
+function viewButtons(sid, current) {
+  return Marks.VIEW_BUTTONS.map(function (button) {
+    return h(
+      "button",
+      Object.assign(Marks.viewButtonAttributes(button.view, current), {
+        onclick: function () {
+          openSession(sid, button.view);
+        },
+      }),
+      button.label,
+    );
+  });
 }
 
 /* The needs-you count on a button of the view switch; 0 shows none. */
@@ -1565,24 +1555,6 @@ function writeViewCount(button, count) {
   }
   writeAttribute(badge, "aria-label", said["aria-label"]);
   writeText(badge, count);
-}
-
-/* unlinked | ended | live */
-function controlState(session) {
-  if (
-    SelectionStore.held.value &&
-    SelectionStore.held.value.sid === session.id &&
-    TerminalStore.terminalEnded.value !== session.id
-  )
-    return "live";
-  var ending = session.ending && session.ending.state;
-  if (
-    isEnded(session) ||
-    TerminalStore.terminalEnded.value === session.id ||
-    ending === "ended"
-  )
-    return "ended";
-  return session.controllable ? "live" : "unlinked";
 }
 
 function controlHint(state) {
@@ -1614,30 +1586,13 @@ var CONTROL_MARKS = {
 
 /* The mark is replaced only when it changes. */
 function showControlState(text, mark) {
+  TerminalStore.stateLine.value = text;
   writeText($("control-state"), text);
   var box = $("control-mark");
   var name = Marks.markClass(mark);
   if (box.className === name) return;
   box.className = name;
   box.replaceChildren(icon(mark.shape));
-}
-
-/* What stands in the place of a closed Control view. Its mark is replaced only when it changes. */
-function renderRail(session) {
-  $("terminal-rail").hidden = !session;
-  if (!session) return;
-  var state = sessionShown(session);
-  var counted = state.shape === "count";
-  var key = JSON.stringify([state.shape, state.tone, state.label, state.count]);
-  if (key === DrawingStore.railShown.value) return;
-  DrawingStore.railShown.value = key;
-  var box = $("rail-state");
-  box.replaceChildren();
-  append(
-    box,
-    counted ? tabCount(state, true) : state.shape ? stateMark(state) : null,
-    !counted && state.count > 0 ? tabCount(state, false) : null,
-  );
 }
 
 /* The one place the Control view is told which session it shows and in what state. While
@@ -1648,7 +1603,7 @@ function showControl(session) {
   var state = session ? controlState(session) : null;
   showControlHint(state);
   if (sid === TerminalStore.controlSid.value && state === TerminalStore.controlState.value) return;
-  showControlMenu(false);
+  showSessionMenu(false);
   /* Read before the old terminal is removed, which takes the focus with it. */
   var takeOver = SessionFollow.terminalSwitch({
     state: state,
@@ -1697,39 +1652,11 @@ function putMessageBack(message) {
 
 /* ---------- parts around the terminal ---------- */
 
-/* Shows and hides what surrounds the terminal as PageLayout.controlParts says, and keeps the
-   result in LayoutStore.parts, by which updateHeader() draws the header. It measures nothing; what
-   depends on the size of the parts is left to placeByMeasures(). Without a fine pointer the
-   Control view of a live session is the compact one; a Control view holding only a hint has
-   the parts of the Decisions view. */
+/* Shows and hides what surrounds the terminal as PageLayout.controlParts says, which
+   LayoutStore.parts keeps and by which updateHeader() draws the header. It measures nothing; what
+   depends on the size of the parts is left to placeByMeasures(). */
 function applyControlParts() {
-  var fine = finePointer.matches;
-  var view =
-    LayoutStore.shown.value.control && !LayoutStore.shown.value.decisions
-      ? "control"
-      : "decisions";
-  if (!fine && view === "control" && !controlLive()) view = "decisions";
-  var compact = !fine && view === "control";
-  var session = view === "control" ? currentSession() : null;
-  LayoutStore.parts.value = PageLayout.controlParts({
-    starting: !!session && session.starting === true,
-    finePointer: fine,
-    wide: LayoutStore.arrangement.value === "desk",
-    phone: barStands(),
-    view: view,
-    terminal: LayoutStore.shown.value.control && controlLive(),
-    keyboardOpen: compact && LayoutStore.keyboard.value.open,
-    low: LayoutStore.low.value,
-    squeezed: LayoutStore.squeezed.value,
-    messageFocused: LayoutStore.messageFocused.value,
-  });
-  showCompact(compact);
-  wrap().classList.toggle("squeezed", compact && LayoutStore.squeezed.value);
-  var parts = LayoutStore.parts.value;
-  $("phone-bar").hidden = !parts.bar;
-  if (!parts.bar) showControlMenu(false);
-  placeSessionsPage();
-  placeControlBar();
+  var parts = drawParts();
   $("start-panel").classList.toggle("over", parts.form === "over");
   var live = controlLive();
   $("terminal-frame").hidden = !parts.frame || !live;
@@ -1737,155 +1664,10 @@ function applyControlParts() {
   $("key-row").hidden = !parts.keyRow;
 }
 
-/* Under the bar the list of sessions is a page of its own, shown while it is open. */
-function placeSessionsPage() {
-  var open = LayoutStore.pageOpen.value;
-  wrap().toggleAttribute("data-sessions-open", open);
-  $("sessions-switch").setAttribute("aria-expanded", open ? "true" : "false");
-  /* Nothing behind the sessions page takes the focus. */
-  [".workspace", ".sessions-foot"].forEach(function (part) {
-    document.querySelector(part).inert = open;
-  });
-}
-
-/* The Control bar heads the Control view; under the bar it is the session menu, in either view. */
-function placeControlBar() {
-  var controls = $("control-bar");
-  var bar = $("phone-bar");
-  if (barStands()) {
-    if (controls.parentNode !== bar) bar.append(controls);
-  } else if (controls.parentNode === bar) {
-    $("control-live").insertBefore(controls, $("terminal-frame"));
-  }
-}
-
-function openSessionsPage() {
-  showControlMenu(false);
-  LayoutStore.pageOpen.value = true;
-  render();
-  focusSessionList();
-}
-
-function closeSessionsPage() {
-  if (!LayoutStore.pageOpen.value) return;
-  LayoutStore.pageOpen.value = false;
-  render();
-  $("sessions-switch").focus({ preventScroll: true });
-}
-
 /* Measures the page as it now is, and places by it what depends on the size of other parts. */
 function placeByMeasures() {
   measureBar();
   placeStartForm();
-}
-
-/* The compact view begins below the bar, whose height is 0 while it is hidden. */
-function measureBar() {
-  writeProperty(wrap(), "--bar-height", $("phone-bar").offsetHeight + "px");
-}
-
-function controlLive() {
-  var session = BoardStore.phase.value === "ready" ? currentSession() : null;
-  return !!session && !session.unreadable && controlState(session) === "live";
-}
-
-function showCompact(on) {
-  if (on === LayoutStore.compact.value) return;
-  LayoutStore.compact.value = on;
-  wrap().classList.toggle("compact", on);
-  document.documentElement.classList.toggle("compact", on);
-  rescaleTerminalSoon();
-}
-
-/* The bar's view switch is rebuilt only when what it shows changes, so a refresh never replaces
-   a button under a finger. */
-function renderBar(session) {
-  var switcher = barStands() && LayoutStore.shown.value.switcher;
-  var count = switcher ? waitingCount(session) : 0;
-  var key = switcher ? JSON.stringify([session.id, SelectionStore.view.value, count]) : "";
-  if (key !== DrawingStore.barViewsShown.value) {
-    DrawingStore.barViewsShown.value = key;
-    var views = $("bar-views");
-    views.replaceChildren();
-    if (switcher) {
-      var decisions = viewButton(session.id, "decisions", "Decisions", SelectionStore.view.value);
-      writeViewCount(decisions, count);
-      views.append(
-        decisions,
-        viewButton(session.id, "control", "Control", SelectionStore.view.value),
-      );
-    }
-  }
-  /* The menu of a session that is not live holds nothing. */
-  $("control-menu").disabled = !controlLive();
-  showBarTitle();
-}
-
-/* What the open Control view's terminal says while it is not connected, in its short form
-   where it has one; "" otherwise. */
-function terminalNote(session) {
-  if (
-    !TerminalStore.terminal.value ||
-    LayoutStore.shown.value.decisions ||
-    TerminalStore.controlSid.value !== session.id
-  )
-    return "";
-  var state = $("control-state").textContent;
-  return state === "Connected" ? "" : TerminalStore.stateBrief.value || state;
-}
-
-/* The count of what waits, the session's title over its state, and how many other sessions
-   wait. Elements are replaced only when what they show changes. */
-function showBarTitle() {
-  if (!barStands()) return;
-  var session = BoardStore.phase.value === "ready" ? currentSession() : null;
-  var shown = session && !session.unreadable ? sessionShown(session) : null;
-  var note = session ? terminalNote(session) : "";
-  writeText($("bar-name"), session ? displayedTitle(session) : "Sessions");
-
-  var label = note || (shown ? shown.label : "");
-  $("bar-state").hidden = !label;
-  writeText($("bar-label"), label);
-
-  /* A mark that is the count itself stands in the lead, with the count. */
-  var marked = !note && !!shown && !!shown.shape && shown.shape !== "count";
-  var count = shown ? shown.count : 0;
-  var others = otherSessionsWaiting();
-  var key = JSON.stringify([
-    marked ? Marks.markClass(shown) : "",
-    count,
-    count ? [shown.shape === "count", shown.label] : null,
-    others,
-  ]);
-  if (key === DrawingStore.barShown.value) return;
-  DrawingStore.barShown.value = key;
-
-  var mark = $("bar-mark");
-  mark.className = marked ? Marks.markClass(shown) : "";
-  mark.replaceChildren();
-  if (marked) mark.append(icon(shown.shape));
-  $("bar-lead").replaceChildren();
-  if (count) $("bar-lead").append(tabCount(shown, shown.shape === "count"));
-  $("bar-others").replaceChildren();
-  if (others) {
-    var said = others + (others === 1 ? " other session" : " other sessions") + " waiting for you";
-    $("bar-others").append(
-      h("span", {
-        class: "count count-mark",
-        role: "img",
-        title: said,
-        "aria-label": said,
-        text: "+" + others,
-      }),
-    );
-  }
-}
-
-/* The session menu holds the Control bar: the terminal's state and the End session control. */
-function showControlMenu(open) {
-  LayoutStore.menuOpen.value = open;
-  $("control-bar").classList.toggle("open", open);
-  $("control-menu").setAttribute("aria-expanded", open ? "true" : "false");
 }
 
 /* ---------- the views side by side ---------- */
@@ -1948,8 +1730,7 @@ function placeStartForm() {
     LayoutStore.parts.value.form !== "over"
   )
     return;
-  var top = $("phone-bar").getBoundingClientRect().bottom;
-  writeProperty(wrap(), "--form-top", top + "px");
+  writeProperty(wrap(), "--form-top", barBottom() + "px");
 }
 
 /* ---------- End session control ---------- */
@@ -2461,7 +2242,7 @@ function controlMark(t) {
 function showTerminalState(t, state) {
   showControlState(state.line, controlMark(t));
   TerminalStore.stateBrief.value = state.brief || null;
-  showBarTitle();
+  drawBarTitle();
   enableControlInputs(t.connected);
 }
 
@@ -3017,7 +2798,7 @@ function showImageStatus(sentence, underWay) {
   line.querySelector("button").hidden = !sentence || ImageStore.statusUnderWay.value;
   fitImageStatus();
   /* In the flow, a line that comes or goes changes the terminal's room. */
-  if (appears && wrap().classList.contains("short-upright")) rescaleTerminalSoon();
+  if (appears && LayoutStore.shortUpright.value) rescaleTerminalSoon();
 }
 
 /* Keeps the status line within what is seen above its lower edge. A text that does not fit
@@ -3033,7 +2814,7 @@ function fitImageStatus() {
     room =
       PageLayout.statusRoom({
         viewTop: $("control").getBoundingClientRect().top,
-        covered: $("phone-bar").getBoundingClientRect().bottom,
+        covered: barBottom(),
         bottom: line.getBoundingClientRect().bottom,
       }) + "px";
   }
@@ -3210,7 +2991,7 @@ function pendingPlacement() {
     above:
       frame.getBoundingClientRect().top -
       $("control").getBoundingClientRect().top +
-      $("phone-bar").offsetHeight +
+      barHeight() +
       (frame.offsetHeight - frame.clientHeight) +
       parseFloat(style.paddingTop) +
       parseFloat(style.paddingBottom),
@@ -5227,10 +5008,11 @@ function followVisibleViewport() {
     "--visible-height",
     (viewport ? viewport.height : window.innerHeight) + "px",
   );
-  wrap().classList.toggle(
-    "short-upright",
-    PageLayout.shortUpright({ width: window.innerWidth, height: visibleHeight() }),
-  );
+  LayoutStore.shortUpright.value = PageLayout.shortUpright({
+    width: window.innerWidth,
+    height: visibleHeight(),
+  });
+  writeCompactView();
 }
 
 /* Starts the settle time afresh when the window's width or the visible viewport's height is not
@@ -5281,7 +5063,7 @@ function updateKeyboard() {
     !(LayoutStore.low.value && LayoutStore.messageFocused.value !== hadMessageFocus)
   )
     return;
-  showControlMenu(false);
+  showSessionMenu(false);
   applyControlParts();
   placeByMeasures();
   revealNewCurrentTab();
@@ -5313,30 +5095,6 @@ if (window.visualViewport) {
 }
 followVisibleViewport();
 updateKeyboard();
-
-$("sessions-switch").addEventListener("click", function () {
-  if (LayoutStore.pageOpen.value) closeSessionsPage();
-  else openSessionsPage();
-});
-$("control-menu").addEventListener("click", function () {
-  showControlMenu(!LayoutStore.menuOpen.value);
-});
-/* A tap anywhere but on the menu or its button closes it. */
-document.addEventListener(
-  "pointerdown",
-  function (e) {
-    if (!LayoutStore.menuOpen.value) return;
-    if ($("control-bar").contains(e.target) || $("control-menu").contains(e.target)) return;
-    showControlMenu(false);
-  },
-  true,
-);
-document.addEventListener("keydown", function (e) {
-  if (e.key !== "Escape" || !LayoutStore.menuOpen.value || e.defaultPrevented) return;
-  e.preventDefault();
-  showControlMenu(false);
-  $("control-menu").focus();
-});
 
 document.addEventListener("keydown", function (e) {
   /* The session menu has taken its Escape already. */
@@ -6306,7 +6064,7 @@ function keepWheelInStartPanel(e) {
 
 function closeStartPanel() {
   dismissStartPanel();
-  if (barStands()) $("sessions-switch").focus();
+  if (barStands()) focusBarTitle();
   else focusStartButton();
 }
 
@@ -6835,29 +6593,14 @@ if (document.fonts) {
   document.fonts.ready.then(updateLayout);
   document.fonts.addEventListener("loadingdone", updateLayout);
 }
-/* What sits above the terminal moves it, and its place in the page changes its room. */
-var aboveTerminal = new ResizeObserver(function () {
-  measureBar();
-  placeStartForm();
-  rescaleTerminalSoon();
-});
-aboveTerminal.observe($("phone-bar"));
-observeStartBar(aboveTerminal);
 $("key-hints-summary").append(icon("fold"));
 $("key-hints-summary").addEventListener("click", function () {
   LayoutStore.keyHintsChosen.value = true;
 });
-$("control-menu").append(icon("more"));
-$("sessions-switch").append(icon("fold"));
 $("terminal-close").prepend(icon("terminal-close"));
 $("terminal-close").addEventListener("click", function () {
   closeControlView(true);
-  $("terminal-open").focus({ preventScroll: true });
-});
-$("terminal-open").append(icon("terminal-open"));
-$("terminal-open").addEventListener("click", function () {
-  closeControlView(false);
-  $("terminal-close").focus({ preventScroll: true });
+  focusRailButton();
 });
 $("start-panel").addEventListener("wheel", keepWheelInStartPanel, { passive: false });
 window.addEventListener("resize", rescaleTerminalSoon);

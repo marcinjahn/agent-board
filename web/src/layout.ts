@@ -2,10 +2,11 @@
    are. */
 
 import { cssValue } from "./css-values.ts";
-import { writeColumnWidths } from "./frame.ts";
+import { barStands, writeColumnWidths, writeCompactView } from "./frame.ts";
 import { pageScript } from "./page-script.ts";
 import * as PageLayout from "./rules/page-layout.ts";
-import type { DividerValues, View } from "./rules/page-layout.ts";
+import type { ControlParts, DividerValues, View } from "./rules/page-layout.ts";
+import { controlLive, currentSession } from "./sessions.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import type { Adjustment, ColumnHandle, HandleId, HandleRules } from "./stores/layout.ts";
@@ -67,6 +68,36 @@ function goOnInFocusedView(): void {
   pageScript().goOnIn(view);
 }
 
+/* Works out which parts surround the terminal, as PageLayout.controlParts() says, and whether the
+   Control view is the compact one. It measures nothing. Without a fine pointer the Control view of a
+   live session is the compact one; a Control view holding only a hint has the parts of the Decisions
+   view. */
+export function chooseParts(): ControlParts {
+  const fine = finePointer.matches;
+  const live = controlLive();
+  const { control, decisions } = LayoutStore.shown.value;
+  const view: View = control && !decisions && (fine || live) ? "control" : "decisions";
+  const compact = !fine && view === "control";
+  const parts = PageLayout.controlParts({
+    starting: view === "control" && currentSession()?.starting === true,
+    finePointer: fine,
+    wide: LayoutStore.arrangement.value === "desk",
+    phone: barStands(),
+    view,
+    terminal: control && live,
+    keyboardOpen: compact && !!LayoutStore.keyboard.value?.open,
+    low: LayoutStore.low.value,
+    squeezed: LayoutStore.squeezed.value,
+    messageFocused: LayoutStore.messageFocused.value,
+  });
+  LayoutStore.parts.value = parts;
+  const changed = compact !== LayoutStore.compact.value;
+  LayoutStore.compact.value = compact;
+  writeCompactView();
+  if (changed) pageScript().rescaleTerminalSoon();
+  return parts;
+}
+
 /* The width of a classic scrollbar, 0 where scrollbars overlay the page. */
 function scrollbarWidth(): number {
   const probe = document.createElement("div");
@@ -76,6 +107,21 @@ function scrollbarWidth(): number {
   const width = probe.offsetWidth - probe.clientWidth;
   probe.remove();
   return width;
+}
+
+/* ---------- the closed Control view ---------- */
+
+export function readTerminalClosed(): void {
+  Remembered.terminalClosed.value = PageLayout.readTerminalClosed(
+    Remembered.storedValue(Remembered.TERMINAL_KEY),
+  );
+}
+
+/* Closes or opens the Control view of the side-by-side layout, for every session. */
+export function closeControlView(closed: boolean): void {
+  Remembered.terminalClosed.value = closed;
+  Remembered.storeValue(Remembered.TERMINAL_KEY, closed ? "closed" : null);
+  pageScript().redraw();
 }
 
 /* ---------- the handles between the columns ---------- */

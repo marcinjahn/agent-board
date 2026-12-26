@@ -28,7 +28,10 @@ export type PageScript = {
     /** The handle or the terminal goes. */
     cut(): void;
   };
-  openSession(sid: string): void;
+  /** Without a view the one remembered for the session applies. */
+  openSession(sid: string, view?: View): void;
+  /** Gives the focus to the button that closes the terminal beside the Decisions view. */
+  focusTerminalClose(): void;
   /** Shows or hides the ended sessions in the list. */
   toggleEnded(): void;
   pressStartButton(): void;
