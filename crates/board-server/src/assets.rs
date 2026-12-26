@@ -1,10 +1,7 @@
-//! The page, its stylesheets, its own script, its terminal queue, size, storage-carry-over, layout,
-//! session-follow, session-starting, item-rules, session-state, mirrored-items,
-//! notification-rules, push-rules, list-update, image-attach, views and initiative-section scripts,
-//! the view modules, the service worker, the web app manifest, the userscript, the icons, the
-//! terminal emulator and the symbols font, which the server serves from the repository root.
+//! The files of the page build, `web/dist`, each found by its name: a new one needs no line here.
 
 use std::borrow::Cow;
+use std::path::Path;
 
 use rust_embed::RustEmbed;
 
@@ -12,157 +9,184 @@ use crate::error::Error;
 
 /// Release builds embed the files; debug builds read them from disk on every request.
 #[derive(RustEmbed)]
-// Relative to the manifest of this crate: the repository root.
-#[folder = "../.."]
-#[include = "board.html"]
-#[include = "board.js"]
-#[include = "styles/tokens.css"]
-#[include = "styles/base.css"]
-#[include = "styles/layout.css"]
-#[include = "styles/components.css"]
-#[include = "deploy-hub.user.js"]
-#[include = "terminal-queue.js"]
-#[include = "terminal-size.js"]
-#[include = "storage-carry-over.js"]
-#[include = "page-layout.js"]
-#[include = "session-follow.js"]
-#[include = "session-starting.js"]
-#[include = "item-rules.js"]
-#[include = "session-state.js"]
-#[include = "mirrored-items.js"]
-#[include = "notification-rules.js"]
-#[include = "push-rules.js"]
-#[include = "list-update.js"]
-#[include = "image-attach.js"]
-#[include = "views.js"]
-#[include = "initiative-section.js"]
-#[include = "service-worker.js"]
-#[include = "manifest.webmanifest"]
-#[include = "icons/favicon.svg"]
-#[include = "icons/favicon-badge.svg"]
-#[include = "icons/favicon.ico"]
-#[include = "icons/apple-touch-icon.png"]
-#[include = "vendor/xterm/xterm.js"]
-#[include = "vendor/xterm/xterm.css"]
-#[include = "vendor/nerd-fonts/SymbolsNerdFontMono-Regular.ttf"]
-struct Assets;
+#[folder = "../../web/dist"]
+struct PageBuild;
 
-/// Declares the embedded set of a directory of view modules: the `.js` files that lie directly in
-/// it. A directory without any need not exist.
-macro_rules! view_modules {
-    ($name:ident, $folder:tt) => {
-        #[derive(RustEmbed)]
-        #[folder = $folder]
-        #[include = "*.js"]
-        #[exclude = "*/*"]
-        #[allow_missing = true]
-        struct $name;
-    };
+/// Served at `/` only, never under its name.
+const PAGE: &str = "index.html";
+
+/// Too large to fetch at every load, and without a hash in its name.
+const SYMBOLS_FONT: &str = "symbols.ttf";
+
+/// The directory of the files that have a hash of their content in their names.
+const HASHED: &str = "assets/";
+
+const API: &str = "/api/";
+
+/// How long a browser may keep a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Caching {
+    /// It is fetched again every time.
+    Never,
+    /// It is kept, and the server is asked before each use whether it is still the same.
+    Revalidated,
+    /// Its name never stands for other content.
+    Forever,
 }
 
-view_modules!(ViewModules, "../../views");
-
-pub(crate) const PAGE: &str = "board.html";
-pub(crate) const PAGE_SCRIPT: &str = "board.js";
-pub(crate) const TOKENS_STYLE: &str = "styles/tokens.css";
-pub(crate) const BASE_STYLE: &str = "styles/base.css";
-pub(crate) const LAYOUT_STYLE: &str = "styles/layout.css";
-pub(crate) const COMPONENTS_STYLE: &str = "styles/components.css";
-pub(crate) const USERSCRIPT: &str = "deploy-hub.user.js";
-pub(crate) const TERMINAL_QUEUE: &str = "terminal-queue.js";
-pub(crate) const TERMINAL_SIZE: &str = "terminal-size.js";
-pub(crate) const STORAGE_CARRY_OVER: &str = "storage-carry-over.js";
-pub(crate) const PAGE_LAYOUT: &str = "page-layout.js";
-pub(crate) const SESSION_FOLLOW: &str = "session-follow.js";
-pub(crate) const SESSION_STARTING: &str = "session-starting.js";
-pub(crate) const ITEM_RULES: &str = "item-rules.js";
-pub(crate) const SESSION_STATE: &str = "session-state.js";
-pub(crate) const MIRRORED_ITEMS: &str = "mirrored-items.js";
-pub(crate) const NOTIFICATION_RULES: &str = "notification-rules.js";
-pub(crate) const PUSH_RULES: &str = "push-rules.js";
-pub(crate) const LIST_UPDATE: &str = "list-update.js";
-pub(crate) const IMAGE_ATTACH: &str = "image-attach.js";
-pub(crate) const VIEWS: &str = "views.js";
-pub(crate) const INITIATIVE_SECTION: &str = "initiative-section.js";
-pub(crate) const SERVICE_WORKER: &str = "service-worker.js";
-pub(crate) const MANIFEST: &str = "manifest.webmanifest";
-pub(crate) const FAVICON: &str = "icons/favicon.svg";
-pub(crate) const FAVICON_BADGE: &str = "icons/favicon-badge.svg";
-pub(crate) const FAVICON_ICO: &str = "icons/favicon.ico";
-pub(crate) const APPLE_TOUCH_ICON: &str = "icons/apple-touch-icon.png";
-pub(crate) const TERMINAL_SCRIPT: &str = "vendor/xterm/xterm.js";
-pub(crate) const TERMINAL_STYLE: &str = "vendor/xterm/xterm.css";
-pub(crate) const SYMBOLS_FONT: &str = "vendor/nerd-fonts/SymbolsNerdFontMono-Regular.ttf";
-
-/// An asset's bytes and the SHA-256 of them.
+/// A file of the page build, with the SHA-256 of its bytes.
 pub(crate) struct Asset {
     pub(crate) data: Cow<'static, [u8]>,
     pub(crate) sha256: [u8; 32],
+    pub(crate) content_type: &'static str,
+    pub(crate) caching: Caching,
 }
 
-pub(crate) fn get(name: &'static str) -> Result<Asset, Error> {
-    Assets::get(name)
-        .map(|file| Asset {
-            sha256: file.metadata.sha256_hash(),
-            data: file.data,
-        })
-        .ok_or(Error::MissingAsset(name))
+pub(crate) fn page() -> Result<Asset, Error> {
+    named::<PageBuild>(PAGE).ok_or(Error::MissingAsset(PAGE))
 }
 
-/// The view module of the file name `name`, if there is one.
-pub(crate) fn view_module(name: &str) -> Option<Cow<'static, [u8]>> {
-    module_in::<ViewModules>(name)
+/// The file at the address `path`, if there is one. The page itself is not among them.
+pub(crate) fn file(path: &str) -> Option<Asset> {
+    file_in::<PageBuild>(path)
 }
 
-fn module_in<Modules: RustEmbed>(name: &str) -> Option<Cow<'static, [u8]>> {
+fn file_in<Files: RustEmbed>(path: &str) -> Option<Asset> {
+    if path.starts_with(API) {
+        return None;
+    }
+    let name = path.strip_prefix('/')?;
+    (name != PAGE).then(|| named::<Files>(name)).flatten()
+}
+
+fn named<Files: RustEmbed>(name: &str) -> Option<Asset> {
     // Only a name of the set is looked up: reading from disk, `get` would also follow a path that
     // leads through the directory.
-    Modules::iter()
+    let file = Files::iter()
         .any(|held| held == name)
-        .then(|| Modules::get(name))
-        .flatten()
-        .map(|file| file.data)
+        .then(|| Files::get(name))
+        .flatten()?;
+    Some(Asset {
+        sha256: file.metadata.sha256_hash(),
+        data: file.data,
+        content_type: content_type(name).unwrap_or("application/octet-stream"),
+        caching: caching(name),
+    })
+}
+
+fn content_type(name: &str) -> Option<&'static str> {
+    Some(match Path::new(name).extension()?.to_str()? {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "png" => "image/png",
+        "ttf" => "font/ttf",
+        "webmanifest" => "application/manifest+json",
+        _ => return None,
+    })
+}
+
+fn caching(name: &str) -> Caching {
+    if name.starts_with(HASHED) {
+        Caching::Forever
+    } else if name == SYMBOLS_FONT {
+        Caching::Revalidated
+    } else {
+        Caching::Never
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    view_modules!(MadeUpModules, "tests/fixtures/view-modules");
-    view_modules!(NoModules, "tests/fixtures/no-view-modules");
+    #[derive(RustEmbed)]
+    #[folder = "tests/fixtures/page-build"]
+    struct MadeUpBuild;
 
     #[test]
-    fn a_view_module_is_found_by_its_file_name() {
-        let module = module_in::<MadeUpModules>("sample.js");
-
-        assert!(module.is_some_and(|data| data.starts_with(b"/* A made-up view module")));
-    }
-
-    #[test]
-    fn nothing_but_the_name_of_a_module_is_found() {
-        for name in [
-            "",
-            "unknown.js",
-            "sample",
-            "Sample.js",
-            "notes.txt",
-            "nested/inner.js",
-            "inner.js",
-            "./sample.js",
-            "/sample.js",
-            "nested/../sample.js",
-            "..",
-            "../view-modules/sample.js",
-            "%2e%2e/view-modules/sample.js",
-            "nested%2Finner.js",
-            "..\\view-modules\\sample.js",
+    fn a_file_is_found_by_its_name_alone() {
+        for (path, start, content_type, caching) in [
+            (
+                "/sample.js",
+                "/* A made-up file at the root",
+                "text/javascript; charset=utf-8",
+                Caching::Never,
+            ),
+            (
+                "/assets/sample-1a2B_3c-.css",
+                "/* A made-up file with a hash",
+                "text/css; charset=utf-8",
+                Caching::Forever,
+            ),
+            (
+                "/nested/notes.unknown",
+                "A made-up file of a type",
+                "application/octet-stream",
+                Caching::Never,
+            ),
         ] {
-            assert!(module_in::<MadeUpModules>(name).is_none(), "{name}");
+            let file = file_in::<MadeUpBuild>(path).expect(path);
+
+            assert!(file.data.starts_with(start.as_bytes()), "{path}");
+            assert_eq!(file.content_type, content_type, "{path}");
+            assert_eq!(file.caching, caching, "{path}");
         }
     }
 
     #[test]
-    fn a_directory_that_is_not_there_holds_no_module() {
-        assert!(module_in::<NoModules>("sample.js").is_none());
+    fn nothing_but_the_address_of_a_file_is_found() {
+        for path in [
+            "",
+            "/",
+            "sample.js",
+            "/unknown.js",
+            "/sample",
+            "/Sample.js",
+            "/sample.js/",
+            "/notes.unknown",
+            "/nested",
+            "/nested/",
+            "/./sample.js",
+            "//sample.js",
+            "/nested/../sample.js",
+            "/nested//notes.unknown",
+            "/..",
+            "/../page-build/sample.js",
+            "/../../it/main.rs",
+            "/%2e%2e/page-build/sample.js",
+            "/nested%2Fnotes.unknown",
+            "/nested\\notes.unknown",
+            "/..\\page-build\\sample.js",
+        ] {
+            assert!(file_in::<MadeUpBuild>(path).is_none(), "{path}");
+        }
+        let absolute = concat!(
+            "/",
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/page-build/sample.js"
+        );
+        assert!(file_in::<MadeUpBuild>(absolute).is_none(), "{absolute}");
+    }
+
+    #[test]
+    fn the_page_is_not_found_under_its_name() {
+        assert!(named::<MadeUpBuild>(PAGE).is_some());
+        assert!(file_in::<MadeUpBuild>("/index.html").is_none());
+    }
+
+    #[test]
+    fn a_file_never_stands_in_front_of_the_api() {
+        assert!(named::<MadeUpBuild>("api/board").is_some());
+        assert!(file_in::<MadeUpBuild>("/api/board").is_none());
+    }
+
+    #[test]
+    fn every_file_of_the_page_build_has_a_known_content_type() {
+        for name in PageBuild::iter() {
+            assert!(content_type(&name).is_some(), "{name}");
+        }
     }
 }

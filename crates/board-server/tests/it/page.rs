@@ -1,42 +1,247 @@
-use crate::common::Harness;
-use axum::http::StatusCode;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+use std::path::Path;
+
+use crate::common::{self, Harness, PORT, page_build_file, page_build_names};
+use axum::body::Body;
+use axum::http::{Method, StatusCode, header};
+use serde_json::{Value, json};
+
+const HTML: &str = "text/html; charset=utf-8";
+const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+const NO_STORE: &str = "no-store";
+const NO_CACHE: &str = "no-cache";
+const FOREVER: &str = "public, max-age=31536000, immutable";
+
+fn assert_served(reply: &common::Reply, path: &str, content_type: &str, caching: &str) {
+    assert_eq!(reply.status, StatusCode::OK, "{path}");
+    assert_eq!(reply.headers[header::CONTENT_TYPE], content_type, "{path}");
+    assert_eq!(reply.headers[header::CACHE_CONTROL], caching, "{path}");
+}
+
+/// The names of the page build's files that have a hash in them.
+fn hashed_names() -> Vec<String> {
+    let names: Vec<_> = page_build_names()
+        .into_iter()
+        .filter(|name| name.starts_with("assets/"))
+        .collect();
+    assert!(!names.is_empty(), "the page build has files under assets/");
+    names
+}
+
+/// The addresses in the page's `src` and `href` attributes.
+fn addresses_in(html: &str) -> Vec<&str> {
+    [" src=\"", " href=\""]
+        .into_iter()
+        .flat_map(|attribute| html.split(attribute).skip(1))
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
 
 #[tokio::test]
-async fn the_views_script_is_served_as_the_other_page_scripts() {
+async fn the_addresses_that_never_change_are_served_with_their_types_and_caching() {
     let board = Harness::new();
-
-    let views = board.get("/views.js").await;
-    let other = board.get("/list-update.js").await;
-
-    assert_eq!(views.status, StatusCode::OK);
-    assert!(views.text().contains("root.Views = factory()"));
-    for header in [CONTENT_TYPE, CACHE_CONTROL] {
-        assert_eq!(views.headers.get(&header), other.headers.get(&header));
+    for (path, name, content_type, caching) in [
+        ("/", "index.html", HTML, NO_STORE),
+        ("/favicon.svg", "favicon.svg", "image/svg+xml", NO_STORE),
+        (
+            "/favicon-badge.svg",
+            "favicon-badge.svg",
+            "image/svg+xml",
+            NO_STORE,
+        ),
+        ("/favicon.ico", "favicon.ico", "image/x-icon", NO_STORE),
+        (
+            "/apple-touch-icon.png",
+            "apple-touch-icon.png",
+            "image/png",
+            NO_STORE,
+        ),
+        ("/symbols.ttf", "symbols.ttf", "font/ttf", NO_CACHE),
+        (
+            "/deploy-hub.user.js",
+            "deploy-hub.user.js",
+            JAVASCRIPT,
+            NO_STORE,
+        ),
+        (
+            "/service-worker.js",
+            "service-worker.js",
+            JAVASCRIPT,
+            NO_STORE,
+        ),
+        (
+            "/manifest.webmanifest",
+            "manifest.webmanifest",
+            "application/manifest+json",
+            NO_STORE,
+        ),
+    ] {
+        let reply = board.get(path).await;
+        assert_served(&reply, path, content_type, caching);
+        assert_eq!(reply.body, page_build_file(name), "{path}");
+        assert_eq!(
+            reply.headers.contains_key(header::ETAG),
+            caching == NO_CACHE,
+            "{path}"
+        );
     }
 }
 
 #[tokio::test]
-async fn a_path_below_views_that_names_no_module_is_not_found() {
+async fn every_file_of_the_page_build_is_served_under_its_name() {
     let board = Harness::new();
+    for name in page_build_names() {
+        let path = format!("/{name}");
+        let reply = board.get(&path).await;
+        if name == "index.html" {
+            assert_eq!(reply.status, StatusCode::NOT_FOUND);
+            continue;
+        }
+        let extension = Path::new(&name).extension().and_then(|text| text.to_str());
+        let content_type = match extension.expect("an extension") {
+            "js" => JAVASCRIPT,
+            "css" => "text/css; charset=utf-8",
+            "svg" => "image/svg+xml",
+            "ico" => "image/x-icon",
+            "png" => "image/png",
+            "ttf" => "font/ttf",
+            "webmanifest" => "application/manifest+json",
+            other => panic!("{name}: no content type is expected for {other}"),
+        };
+        let caching = if name.starts_with("assets/") {
+            FOREVER
+        } else if name == "symbols.ttf" {
+            NO_CACHE
+        } else {
+            NO_STORE
+        };
+        assert_served(&reply, &path, content_type, caching);
+        assert_eq!(reply.body, page_build_file(&name), "{path}");
+    }
+}
 
+#[tokio::test]
+async fn a_refused_request_for_a_file_that_is_kept_forever_is_not_cached() {
+    let board = Harness::new();
+    for name in hashed_names() {
+        let path = format!("/{name}");
+
+        let posted = board.post(&path, &json!({})).await;
+        assert_eq!(posted.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(posted.headers[header::CACHE_CONTROL], NO_STORE, "{path}");
+
+        let foreign = Harness::request_to(&format!("evil.example:{PORT}"), Method::GET, &path)
+            .body(Body::empty())
+            .expect("request");
+        let refused = board.send(foreign).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(refused.headers[header::CACHE_CONTROL], NO_STORE, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_path_that_names_no_file_of_the_page_build_is_not_found() {
+    let board = Harness::new();
     for path in [
-        "/views",
-        "/views/",
-        "/views/unknown.js",
-        "/views/../views.js",
-        "/views/../board.html",
-        "/views/%2e%2e/views.js",
-        "/views/..%2Fviews.js",
-        "/views/%2Fviews.js",
-        "/views//views.js",
-        "/views/views.json",
+        "/index.html",
+        "/unknown.js",
+        "/assets",
+        "/assets/",
+        "/assets/unknown-00000000.js",
+        "/assets/../favicon.svg",
+        "/assets/..%2Ffavicon.svg",
+        "/assets/%2e%2e/favicon.svg",
+        "/./favicon.svg",
+        "//favicon.svg",
+        "/%2Ffavicon.svg",
+        "/favicon.svg/",
+        "/Favicon.svg",
+        "/../package.json",
+        "/%2e%2e/package.json",
+        "/..%2Fpackage.json",
+        "/../dist/favicon.svg",
     ] {
-        assert_eq!(
-            board.get(path).await.status,
-            StatusCode::NOT_FOUND,
-            "{path}"
+        let reply = board.get(path).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(reply.error(), format!("nothing at GET {path}"));
+        assert_eq!(reply.headers[header::CACHE_CONTROL], NO_STORE, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_symbols_font_is_revalidated_through_a_content_etag() {
+    let board = Harness::new();
+    let path = "/symbols.ttf";
+    let etag = board.get(path).await.headers[header::ETAG]
+        .to_str()
+        .expect("a readable ETag")
+        .to_owned();
+    let digits = etag.strip_prefix('"').and_then(|tag| tag.strip_suffix('"'));
+    assert!(
+        digits
+            .is_some_and(|digits| digits.len() == 64
+                && digits.bytes().all(|digit| digit.is_ascii_hexdigit())),
+        "{etag}"
+    );
+    let asking_with = |held: &str| {
+        let request = board
+            .request(Method::GET, path)
+            .header(header::IF_NONE_MATCH, held)
+            .body(Body::empty())
+            .expect("request");
+        board.send(request)
+    };
+
+    for held in [
+        etag.clone(),
+        format!("W/{etag}"),
+        format!("\"other\", {etag}"),
+        "*".to_owned(),
+    ] {
+        let reply = asking_with(&held).await;
+        assert_eq!(reply.status, StatusCode::NOT_MODIFIED, "{held}");
+        assert!(reply.body.is_empty(), "{held}");
+        assert_eq!(reply.headers[header::ETAG], etag, "{held}");
+        assert_eq!(reply.headers[header::CACHE_CONTROL], NO_CACHE, "{held}");
+    }
+    for stale in [r#""not-the-content""#, "", "garbage"] {
+        let reply = asking_with(stale).await;
+        assert_served(&reply, path, "font/ttf", NO_CACHE);
+        assert_eq!(reply.body, page_build_file("symbols.ttf"), "{stale}");
+        assert_eq!(reply.headers[header::ETAG], etag, "{stale}");
+    }
+}
+
+#[tokio::test]
+async fn the_web_app_manifest_names_icons_that_are_served_as_it_names_them() {
+    let board = Harness::new();
+    let members = board.get("/manifest.webmanifest").await.json();
+    assert_eq!(members["display"], "standalone");
+    let icons = members["icons"].as_array().expect("a list of icons");
+    assert_ne!(icons.as_slice(), &[] as &[Value]);
+    for icon in icons {
+        let source = icon["src"].as_str().expect("an icon's address");
+        let content_type = icon["type"].as_str().expect("an icon's type");
+        let reply = board.get(&format!("/{source}")).await;
+        assert_served(&reply, source, content_type, NO_STORE);
+    }
+}
+
+#[tokio::test]
+async fn the_page_asks_for_files_that_are_served() {
+    let board = Harness::new();
+    let page = board.get("/").await;
+    let addresses = addresses_in(page.text());
+    for name in hashed_names() {
+        assert!(
+            addresses.contains(&format!("./{name}").as_str()),
+            "the page loads {name}"
         );
+    }
+    for address in addresses {
+        let path = format!("/{}", address.trim_start_matches("./"));
+        assert_eq!(board.get(&path).await.status, StatusCode::OK, "{address}");
     }
 }
 
@@ -56,15 +261,10 @@ async fn the_page_loads_nothing_from_another_site() {
         !html.contains("<style"),
         "the page's styles are its stylesheets"
     );
-    let mut served = vec![("/", html.to_owned())];
-    for path in [
-        "/styles/tokens.css",
-        "/styles/base.css",
-        "/styles/layout.css",
-        "/styles/components.css",
-        "/board.js",
-    ] {
-        let file = board.get(path).await;
+    let mut served = vec![("/".to_owned(), html.to_owned())];
+    for name in hashed_names() {
+        let path = format!("/{name}");
+        let file = board.get(&path).await;
         assert_eq!(file.status, StatusCode::OK, "{path}");
         served.push((path, file.text().to_owned()));
     }

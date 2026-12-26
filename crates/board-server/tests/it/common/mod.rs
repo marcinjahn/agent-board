@@ -468,7 +468,29 @@ impl io::Write for CaptureWriter {
     }
 }
 
-/// A file of the repository the board serves.
-pub fn repository_file(name: &str) -> Vec<u8> {
-    fs::read(format!("{}/../../{name}", env!("CARGO_MANIFEST_DIR"))).expect("repository file")
+fn page_build() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/dist")
+}
+
+/// The names of the files of the page build, relative to it.
+pub fn page_build_names() -> Vec<String> {
+    let root = page_build();
+    let mut names = Vec::new();
+    let mut directories = vec![root.clone()];
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(directory).expect("a directory of the page build") {
+            let path = entry.expect("an entry of the page build").path();
+            if path.is_dir() {
+                directories.push(path);
+            } else {
+                let name = path.strip_prefix(&root).expect("a path in the page build");
+                names.push(name.to_str().expect("a name in UTF-8").to_owned());
+            }
+        }
+    }
+    names
+}
+
+pub fn page_build_file(name: &str) -> Vec<u8> {
+    fs::read(page_build().join(name)).expect("a file of the page build")
 }

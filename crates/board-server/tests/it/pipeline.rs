@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-use crate::common::{self, Harness, PORT, capture_logs, logged, repository_file};
+use crate::common::{self, Harness, PORT, capture_logs, logged};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
 use board_core::listen::ListenAddresses;
@@ -257,206 +257,6 @@ async fn health_answers_its_exact_bytes() {
 }
 
 #[tokio::test]
-async fn the_stylesheets_are_served_uncached_from_the_repository() {
-    let board = Harness::new();
-    for file in [
-        "styles/tokens.css",
-        "styles/base.css",
-        "styles/layout.css",
-        "styles/components.css",
-    ] {
-        let style = board.get(&format!("/{file}")).await;
-        assert_eq!(style.status, StatusCode::OK, "{file}");
-        assert_eq!(
-            style.headers[header::CONTENT_TYPE],
-            "text/css; charset=utf-8",
-            "{file}"
-        );
-        assert_eq!(style.headers[header::CACHE_CONTROL], "no-store", "{file}");
-        assert_eq!(style.body, repository_file(file), "{file}");
-    }
-}
-
-#[tokio::test]
-async fn the_page_its_scripts_and_the_userscript_are_served_from_the_repository() {
-    let board = Harness::new();
-    let page = board.get("/").await;
-    assert_eq!(page.status, StatusCode::OK);
-    assert_eq!(
-        page.headers[header::CONTENT_TYPE],
-        "text/html; charset=utf-8"
-    );
-    assert_eq!(page.body, repository_file("board.html"));
-
-    for file in [
-        "board.js",
-        "terminal-queue.js",
-        "terminal-size.js",
-        "storage-carry-over.js",
-        "page-layout.js",
-        "session-follow.js",
-        "session-starting.js",
-        "item-rules.js",
-        "session-state.js",
-        "mirrored-items.js",
-        "notification-rules.js",
-        "push-rules.js",
-        "list-update.js",
-        "image-attach.js",
-        "initiative-section.js",
-        "deploy-hub.user.js",
-        "service-worker.js",
-    ] {
-        let script = board.get(&format!("/{file}")).await;
-        assert_eq!(script.status, StatusCode::OK, "{file}");
-        assert_eq!(
-            script.headers[header::CONTENT_TYPE],
-            "text/javascript; charset=utf-8",
-            "{file}"
-        );
-        assert_eq!(script.body, repository_file(file), "{file}");
-    }
-}
-
-const VENDORED_FILES: [(&str, &str, &str); 3] = [
-    (
-        "/xterm.js",
-        "text/javascript; charset=utf-8",
-        "vendor/xterm/xterm.js",
-    ),
-    (
-        "/xterm.css",
-        "text/css; charset=utf-8",
-        "vendor/xterm/xterm.css",
-    ),
-    (
-        "/symbols.ttf",
-        "font/ttf",
-        "vendor/nerd-fonts/SymbolsNerdFontMono-Regular.ttf",
-    ),
-];
-
-#[tokio::test]
-async fn the_terminal_emulator_and_its_font_are_served_from_the_repository() {
-    let board = Harness::new();
-    for (path, content_type, file) in VENDORED_FILES {
-        let reply = board.get(path).await;
-        assert_eq!(reply.status, StatusCode::OK, "{path}");
-        assert_eq!(reply.headers[header::CONTENT_TYPE], content_type, "{path}");
-        assert_eq!(reply.body, repository_file(file), "{path}");
-    }
-}
-
-#[tokio::test]
-async fn a_vendored_file_is_revalidated_through_a_content_etag() {
-    let board = Harness::new();
-    let mut etags = Vec::new();
-    for (path, content_type, file) in VENDORED_FILES {
-        let reply = board.get(path).await;
-        assert_eq!(reply.headers[header::CACHE_CONTROL], "no-cache", "{path}");
-        let etag = reply.headers[header::ETAG].to_str().unwrap().to_owned();
-        let digits = etag.strip_prefix('"').and_then(|tag| tag.strip_suffix('"'));
-        assert!(
-            digits.is_some_and(|digits| digits.len() == 64
-                && digits.bytes().all(|digit| digit.is_ascii_hexdigit())),
-            "{path}: {etag}"
-        );
-        assert_eq!(board.get(path).await.headers[header::ETAG], etag, "{path}");
-
-        for held in [
-            etag.clone(),
-            format!("W/{etag}"),
-            format!("\"other\", {etag}"),
-            "*".to_owned(),
-        ] {
-            let request = board
-                .request(Method::GET, path)
-                .header(header::IF_NONE_MATCH, &held)
-                .body(Body::empty())
-                .unwrap();
-            let reply = board.send(request).await;
-            assert_eq!(reply.status, StatusCode::NOT_MODIFIED, "{path}: {held}");
-            assert!(reply.body.is_empty(), "{path}: {held}");
-            assert_eq!(reply.headers[header::ETAG], etag, "{path}: {held}");
-            assert_eq!(
-                reply.headers[header::CACHE_CONTROL],
-                "no-cache",
-                "{path}: {held}"
-            );
-        }
-
-        for stale in [r#""not-the-content""#, "", "garbage"] {
-            let request = board
-                .request(Method::GET, path)
-                .header(header::IF_NONE_MATCH, stale)
-                .body(Body::empty())
-                .unwrap();
-            let reply = board.send(request).await;
-            assert_eq!(reply.status, StatusCode::OK, "{path}: {stale}");
-            assert_eq!(reply.headers[header::CONTENT_TYPE], content_type);
-            assert_eq!(reply.body, repository_file(file), "{path}: {stale}");
-            assert_eq!(reply.headers[header::ETAG], etag, "{path}: {stale}");
-        }
-        etags.push(etag);
-    }
-    etags.sort();
-    etags.dedup();
-    assert_eq!(etags.len(), VENDORED_FILES.len());
-}
-
-#[tokio::test]
-async fn the_icons_are_served_from_the_repository() {
-    let board = Harness::new();
-    for (path, content_type, file) in [
-        ("/favicon.svg", "image/svg+xml", "icons/favicon.svg"),
-        (
-            "/favicon-badge.svg",
-            "image/svg+xml",
-            "icons/favicon-badge.svg",
-        ),
-        ("/favicon.ico", "image/x-icon", "icons/favicon.ico"),
-        (
-            "/apple-touch-icon.png",
-            "image/png",
-            "icons/apple-touch-icon.png",
-        ),
-    ] {
-        let icon = board.get(path).await;
-        assert_eq!(icon.status, StatusCode::OK, "{path}");
-        assert_eq!(icon.headers[header::CONTENT_TYPE], content_type, "{path}");
-        assert_eq!(icon.body, repository_file(file), "{path}");
-    }
-}
-
-#[tokio::test]
-async fn the_web_app_manifest_is_served_with_icons_that_are_served_as_it_names_them() {
-    let board = Harness::new();
-    let manifest = board.get("/manifest.webmanifest").await;
-    assert_eq!(manifest.status, StatusCode::OK);
-    assert_eq!(
-        manifest.headers[header::CONTENT_TYPE],
-        "application/manifest+json"
-    );
-    assert_eq!(manifest.headers[header::CACHE_CONTROL], "no-store");
-    assert_eq!(manifest.body, repository_file("manifest.webmanifest"));
-
-    let members = manifest.json();
-    assert_eq!(members["display"], "standalone");
-    let icons = members["icons"].as_array().expect("a list of icons");
-    assert_ne!(icons.as_slice(), &[] as &[serde_json::Value]);
-    for icon in icons {
-        let source = icon["src"].as_str().expect("an icon's address");
-        let reply = board.get(&format!("/{source}")).await;
-        assert_eq!(reply.status, StatusCode::OK, "{source}");
-        assert_eq!(
-            reply.headers[header::CONTENT_TYPE],
-            icon["type"].as_str().expect("an icon's type"),
-            "{source}"
-        );
-    }
-}
-
-#[tokio::test]
 async fn a_known_path_with_another_method_is_a_404_not_a_405() {
     let board = Harness::new();
     let reply = board.post("/api/board", &json!({})).await;
@@ -513,28 +313,16 @@ async fn other_methods_are_unsupported_whatever_else_is_wrong_with_the_request()
 }
 
 #[tokio::test]
-async fn every_reply_says_not_to_cache_it() {
+async fn a_reply_that_is_no_kept_file_says_not_to_cache_it() {
     let board = Harness::new();
     board.write_board("s", &json!({"version": 1, "session": {}, "items": {}}));
     let fetched = [
         "/health",
         "/",
-        "/board.js",
-        "/terminal-queue.js",
-        "/terminal-size.js",
-        "/page-layout.js",
-        "/session-follow.js",
-        "/session-starting.js",
-        "/storage-carry-over.js",
-        "/item-rules.js",
-        "/session-state.js",
-        "/mirrored-items.js",
-        "/notification-rules.js",
-        "/push-rules.js",
+        "/index.html",
         "/service-worker.js",
-        "/list-update.js",
-        "/image-attach.js",
-        "/initiative-section.js",
+        "/assets/",
+        "/assets/unknown-00000000.js",
     ]
     .map(|path| {
         board

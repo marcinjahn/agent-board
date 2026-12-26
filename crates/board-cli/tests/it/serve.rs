@@ -648,8 +648,11 @@ fn the_icons_are_served_with_their_types_and_only_to_the_board_s_own_host() {
         ("favicon.ico", "image/x-icon"),
         ("apple-touch-icon.png", "image/png"),
     ] {
-        let file = fs::read(format!("{}/../../icons/{path}", env!("CARGO_MANIFEST_DIR")))
-            .expect("the icon file");
+        let file = fs::read(format!(
+            "{}/../../web/dist/{path}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .expect("the icon file");
 
         let (head, body) = server.get_bytes_from(loopback, &own_host, &format!("/{path}"));
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");

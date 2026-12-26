@@ -1,7 +1,8 @@
 //! What every request goes through, in this order and for unknown paths too: the body is read, and
 //! its input is taken from the query of a GET or the JSON of a POST or PATCH; then the `Host`
-//! guard; then the fixed pages; then the route table; then a 404. A request to open a session's
-//! terminal is handed over before all of that, and checks the `Host` itself.
+//! guard; then the fixed routes and the files of the page build; then the route table; then a 404. A
+//! request to open a session's terminal is handed over before all of that, and checks the `Host`
+//! itself.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use board_core::json::to_compact_text;
 use board_core::listen::is_proxy_name;
 use serde_json::{Value, json};
 
-use crate::assets;
+use crate::assets::{self, Asset, Caching};
 use crate::caller::Caller;
 use crate::error::{Error, chain};
 use crate::handlers;
@@ -31,32 +32,31 @@ use crate::terminal;
 pub(crate) const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 const JSON: &str = "application/json";
-const HTML: &str = "text/html; charset=utf-8";
-const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
-const CSS: &str = "text/css; charset=utf-8";
 const SVG: &str = "image/svg+xml";
-const ICO: &str = "image/x-icon";
-const PNG: &str = "image/png";
-const TTF: &str = "font/ttf";
-const WEB_MANIFEST: &str = "application/manifest+json";
 
-/// A reply: its status, the type of its body, the body and, for a file that is revalidated rather
-/// than fetched again, its `ETag`.
+/// A reply: its status, the type of its body and the body. One without a `Cache-Control` of its own
+/// is sent with `no-store`; a file that is revalidated rather than fetched again has an `ETag`.
 struct Reply {
     status: StatusCode,
     content_type: &'static str,
     body: Vec<u8>,
+    cache_control: Option<&'static str>,
     etag: Option<String>,
 }
 
 impl Reply {
-    fn json(status: StatusCode, body: &Value) -> Self {
+    fn new(status: StatusCode, content_type: &'static str, body: Vec<u8>) -> Self {
         Self {
             status,
-            content_type: JSON,
-            body: to_compact_text(body).into_bytes(),
+            content_type,
+            body,
+            cache_control: None,
             etag: None,
         }
+    }
+
+    fn json(status: StatusCode, body: &Value) -> Self {
+        Self::new(status, JSON, to_compact_text(body).into_bytes())
     }
 
     fn error(status: StatusCode, message: &str) -> Self {
@@ -74,9 +74,11 @@ impl IntoResponse for Reply {
             .into_response();
         if let Some(etag) = self.etag.and_then(|etag| HeaderValue::from_str(&etag).ok()) {
             response.headers_mut().insert(ETAG, etag);
+        }
+        if let Some(cache_control) = self.cache_control {
             response
                 .headers_mut()
-                .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+                .insert(CACHE_CONTROL, HeaderValue::from_static(cache_control));
         }
         response
     }
@@ -145,43 +147,6 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
     let path = parts.uri.path();
     if method == Method::GET {
         match path {
-            "/" => return fixed_page(assets::PAGE, HTML),
-            "/styles/tokens.css" => return fixed_page(assets::TOKENS_STYLE, CSS),
-            "/styles/base.css" => return fixed_page(assets::BASE_STYLE, CSS),
-            "/styles/layout.css" => return fixed_page(assets::LAYOUT_STYLE, CSS),
-            "/styles/components.css" => return fixed_page(assets::COMPONENTS_STYLE, CSS),
-            "/board.js" => return fixed_page(assets::PAGE_SCRIPT, JAVASCRIPT),
-            "/deploy-hub.user.js" => return fixed_page(assets::USERSCRIPT, JAVASCRIPT),
-            "/terminal-queue.js" => return fixed_page(assets::TERMINAL_QUEUE, JAVASCRIPT),
-            "/terminal-size.js" => return fixed_page(assets::TERMINAL_SIZE, JAVASCRIPT),
-            "/storage-carry-over.js" => {
-                return fixed_page(assets::STORAGE_CARRY_OVER, JAVASCRIPT);
-            }
-            "/page-layout.js" => return fixed_page(assets::PAGE_LAYOUT, JAVASCRIPT),
-            "/session-follow.js" => return fixed_page(assets::SESSION_FOLLOW, JAVASCRIPT),
-            "/session-starting.js" => return fixed_page(assets::SESSION_STARTING, JAVASCRIPT),
-            "/item-rules.js" => return fixed_page(assets::ITEM_RULES, JAVASCRIPT),
-            "/session-state.js" => return fixed_page(assets::SESSION_STATE, JAVASCRIPT),
-            "/mirrored-items.js" => return fixed_page(assets::MIRRORED_ITEMS, JAVASCRIPT),
-            "/notification-rules.js" => {
-                return fixed_page(assets::NOTIFICATION_RULES, JAVASCRIPT);
-            }
-            "/push-rules.js" => return fixed_page(assets::PUSH_RULES, JAVASCRIPT),
-            "/list-update.js" => return fixed_page(assets::LIST_UPDATE, JAVASCRIPT),
-            "/image-attach.js" => return fixed_page(assets::IMAGE_ATTACH, JAVASCRIPT),
-            "/views.js" => return fixed_page(assets::VIEWS, JAVASCRIPT),
-            "/initiative-section.js" => {
-                return fixed_page(assets::INITIATIVE_SECTION, JAVASCRIPT);
-            }
-            "/service-worker.js" => return fixed_page(assets::SERVICE_WORKER, JAVASCRIPT),
-            "/manifest.webmanifest" => return fixed_page(assets::MANIFEST, WEB_MANIFEST),
-            "/favicon.svg" => return fixed_page(assets::FAVICON, SVG),
-            "/favicon-badge.svg" => return fixed_page(assets::FAVICON_BADGE, SVG),
-            "/favicon.ico" => return fixed_page(assets::FAVICON_ICO, ICO),
-            "/apple-touch-icon.png" => return fixed_page(assets::APPLE_TOUCH_ICON, PNG),
-            "/xterm.js" => return vendored_file(parts, assets::TERMINAL_SCRIPT, JAVASCRIPT),
-            "/xterm.css" => return vendored_file(parts, assets::TERMINAL_STYLE, CSS),
-            "/symbols.ttf" => return vendored_file(parts, assets::SYMBOLS_FONT, TTF),
             "/api/qr" => return qr_code(app, &input),
             "/health" => {
                 return Ok(Reply::json(
@@ -191,9 +156,10 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
                     &json!({"service": "session-board"}),
                 ));
             }
+            "/" => return Ok(page_file(parts, assets::page()?)),
             _ => {
-                if let Some(module) = path.strip_prefix("/views/").and_then(assets::view_module) {
-                    return Ok(page(JAVASCRIPT, module.into_owned()));
+                if let Some(file) = assets::file(path) {
+                    return Ok(page_file(parts, file));
                 }
             }
         }
@@ -223,57 +189,41 @@ pub(crate) fn remote_text(remote: IpAddr) -> String {
 
 fn qr_code(app: &AppState, input: &Fields) -> Result<Reply, Error> {
     let address = input.get("address").and_then(Value::as_str);
-    Ok(Reply {
-        status: StatusCode::OK,
-        content_type: SVG,
-        body: handlers::qr::svg(app, address)?.into_bytes(),
-        etag: None,
-    })
+    let drawing = handlers::qr::svg(app, address)?;
+    Ok(Reply::new(StatusCode::OK, SVG, drawing.into_bytes()))
 }
 
-fn fixed_page(name: &'static str, content_type: &'static str) -> Result<Reply, Error> {
-    Ok(page(content_type, assets::get(name)?.data.into_owned()))
-}
-
-/// A file that is fetched again every time.
-fn page(content_type: &'static str, body: Vec<u8>) -> Reply {
-    Reply {
-        status: StatusCode::OK,
-        content_type,
-        body,
-        etag: None,
+fn page_file(parts: &Parts, file: Asset) -> Reply {
+    match file.caching {
+        Caching::Never => Reply::new(StatusCode::OK, file.content_type, file.data.into_owned()),
+        Caching::Revalidated => revalidated_file(parts, file),
+        Caching::Forever => Reply {
+            cache_control: Some("public, max-age=31536000, immutable"),
+            ..Reply::new(StatusCode::OK, file.content_type, file.data.into_owned())
+        },
     }
 }
 
-/// A vendored file. It is never replaced without a new build, but a device keeps no copy it has not
-/// asked about: the reply carries a strong `ETag` of the file's content and `Cache-Control:
-/// no-cache`, and a request that already holds that content gets an empty 304.
-fn vendored_file(
-    parts: &Parts,
-    name: &'static str,
-    content_type: &'static str,
-) -> Result<Reply, Error> {
-    let asset = assets::get(name)?;
-    let etag = etag_of(&asset.sha256);
+/// A file that a device keeps but asks about before each use: the reply carries a strong `ETag` of
+/// the file's content and `Cache-Control: no-cache`, and a request that already holds that content
+/// gets an empty 304.
+fn revalidated_file(parts: &Parts, file: Asset) -> Reply {
+    let etag = etag_of(&file.sha256);
     let held = parts
         .headers
         .get_all(IF_NONE_MATCH)
         .iter()
         .any(|value| matches_etag(value, &etag));
-    Ok(Reply {
-        status: if held {
-            StatusCode::NOT_MODIFIED
-        } else {
-            StatusCode::OK
-        },
-        content_type,
-        body: if held {
-            Vec::new()
-        } else {
-            asset.data.into_owned()
-        },
+    let (status, body) = if held {
+        (StatusCode::NOT_MODIFIED, Vec::new())
+    } else {
+        (StatusCode::OK, file.data.into_owned())
+    };
+    Reply {
+        cache_control: Some("no-cache"),
         etag: Some(etag),
-    })
+        ..Reply::new(status, file.content_type, body)
+    }
 }
 
 fn etag_of(sha256: &[u8]) -> String {

@@ -183,6 +183,6 @@ mod tests {
             missing.reply().map(|(status, _)| status),
             Some(StatusCode::NOT_FOUND)
         );
-        assert!(Error::MissingAsset("board.html").reply().is_none());
+        assert!(Error::MissingAsset("index.html").reply().is_none());
     }
 }
