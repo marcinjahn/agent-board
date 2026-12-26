@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "vitest";
 
-import { PAGE_SCRIPT, STYLES as STYLE_FILES } from "./page-files.js";
+import { SCRIPTS, STYLES as STYLE_FILES } from "./page-files.js";
 
 const TOKENS = "tokens.css";
 
@@ -22,7 +22,7 @@ const STYLES = fs.readdirSync(STYLE_FILES).map((file) => ({
   text: withoutComments(read(path.join(STYLE_FILES, file))),
 }));
 
-const SCRIPT = read(PAGE_SCRIPT);
+const SCRIPT = SCRIPTS.map(read).join("\n");
 
 /* Every `property: value` of a style sheet. */
 function declarations(text) {

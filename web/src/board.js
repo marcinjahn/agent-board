@@ -17,6 +17,7 @@ import * as NotificationRules from "./rules/notification-rules.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import * as ImageAttach from "./rules/image-attach.ts";
+import { ago } from "./rules/time-ago.ts";
 import * as Views from "./views.ts";
 import { ICON_ATTRIBUTES, pathsOf } from "./drawings.ts";
 import * as Marks from "./marks.ts";
@@ -34,13 +35,24 @@ import {
   sessionShown,
   startingListed,
   startingOver,
-  startingSessions,
   tabbedSessions,
-  tabsWanted,
-  visibleSessions,
   waitingCount,
 } from "./sessions.ts";
-import { drawPage, mountPage } from "./page.tsx";
+import {
+  drawPage,
+  drawStartButton,
+  drawTimeLabels,
+  focusSessionList,
+  focusStartButton,
+  listOverflows,
+  listScroll,
+  mountPage,
+  observeStartBar,
+  revealNewCurrentTab,
+  sessionListHasFocus,
+  sessionStatesChanged,
+  settleSessionList,
+} from "./page.tsx";
 import { registerPageScript } from "./page-script.ts";
 import {
   STARTING,
@@ -70,7 +82,13 @@ import "./registered-views.ts";
 
 /* First, because the code below looks up elements of the frame while it is evaluated. */
 mountPage();
-registerPageScript({ requestRedraw: requestRender });
+registerPageScript({
+  requestRedraw: requestRender,
+  openSession: openSession,
+  toggleEnded: toggleEnded,
+  pressStartButton: pressStartButton,
+  foldKeyHints: foldKeyHints,
+});
 
 var Terminal = xterm.Terminal;
 
@@ -241,17 +259,6 @@ function linkName(item) {
   return str(item.linkLabel) || ItemRules.pullRef(item) || str(site[1]);
 }
 
-function ago(iso) {
-  var t = Date.parse(iso);
-  if (isNaN(t)) return "";
-  var min = Math.max(0, Math.round((Date.now() - t) / 60000));
-  if (min < 1) return "just now";
-  if (min < 60) return min + " min ago";
-  var hrs = Math.round(min / 60);
-  if (hrs < 24) return hrs + " h ago";
-  return Math.round(hrs / 24) + " d ago";
-}
-
 function user(item) {
   return item.user && typeof item.user === "object" ? item.user : {};
 }
@@ -360,15 +367,6 @@ function forgetViewsOfOtherSessions() {
     delete views[sid];
   });
   Remembered.storeViews(views);
-}
-
-/* Which sessions have a row and the state of each, which time alone can change. */
-function tabStates() {
-  return tabbedSessions()
-    .map(function (s) {
-      return s.id + "=" + sessionShown(s).state;
-    })
-    .join(" ");
 }
 
 /* The address wins and its view is remembered; without a session in it, the one on screen
@@ -969,10 +967,10 @@ function followPress(e) {
 
 function rememberFocus() {
   var a = document.activeElement;
-  var kept = ["app", "tabs", "phone-bar"].some(function (id) {
+  var kept = ["app", "phone-bar"].some(function (id) {
     return $(id).contains(a);
   });
-  if (!a || !(kept || a === startButton)) return null;
+  if (!a || !(kept || sessionListHasFocus())) return null;
   var row = a.closest("[data-item]");
   return {
     el: a,
@@ -1156,14 +1154,11 @@ function render() {
 
 /* `run` calls the change it is given, which draws the page. */
 function draw(run) {
-  var list = $("tabs");
-  var top = list.scrollTop;
+  var top = listScroll();
   var lists = DrawingStore.lists.value;
   run(renderPage);
   startAtTop(lists);
-  list.scrollTop = top;
-  fitSessionList();
-  revealNewCurrentTab();
+  settleSessionList(top);
 }
 
 /* Everything the page shows is brought up to date before anything is measured, so no layout ever
@@ -1173,7 +1168,6 @@ function draw(run) {
 function renderPage() {
   DrawingStore.renderDeferred.value = false;
   var memo = rememberFocus();
-  DrawingStore.shownTabs.value = tabStates();
   var session = BoardStore.phase.value === "ready" ? currentSession() : null;
   var shown =
     session && !session.unreadable
@@ -1186,6 +1180,8 @@ function renderPage() {
         })
       : { decisions: true, control: false, rail: false, switcher: false };
   LayoutStore.shown.value = shown;
+  /* Only under the bar is the list a page that can be open. */
+  if (LayoutStore.arrangement.value !== "phone") LayoutStore.pageOpen.value = false;
   drawPage({ arrangement: LayoutStore.arrangement.value, shown: shown });
   writeAttribute(wrap(), "data-arrangement", LayoutStore.arrangement.value);
   writeAttribute(
@@ -1194,8 +1190,6 @@ function renderPage() {
     !shown.control ? "decisions" : shown.decisions ? "both" : "control",
   );
   wrap().toggleAttribute("data-rail", shown.rail);
-  /* The rows of the sessions depend on the arrangement written above. */
-  renderTabs();
   var listed = !!session && !session.unreadable && shown.decisions;
   applyControlParts();
   updateHeader(session);
@@ -1319,142 +1313,12 @@ function noticeBox(tone, text, attributes) {
   );
 }
 
-/* What the tab of a session or of a starting session shows. */
-function tabContent(session) {
-  var shown = sessionShown(session);
-  /* The sessions page says the state in words too; the list at the side has its mark alone. */
-  var worded = barStands() && shown.label !== "";
-  return {
-    title: displayedTitle(session),
-    shape: shown.shape,
-    tone: shown.tone,
-    label: shown.label,
-    worded: worded,
-    since: worded ? shown.since : "",
-    count: shown.count,
-    trouble: shown.trouble,
-    waiting: shown.state === "waiting",
-    current: session.id === SelectionStore.sid.value,
-    starting: !!session.starting,
-    ended: isEnded(session),
-  };
-}
-
-/* The state of a tab in words, with since when where that is known. */
-function stateWords(tab) {
-  return h(
-    "span",
-    { class: "tab-state" },
-    tab.label,
-    ago(tab.since) ? [" · ", timeLabel(tab.since)] : null,
-  );
-}
-
-/* Writes a tab anew into the element it has, which keeps the focus on it. The shape `count` is
-   the count itself and stands where the mark does; any other count stands at the end. */
-function writeTab(el, tab) {
-  var counted = tab.shape === "count";
-  el.className =
-    "tab" + (tab.starting ? " starting" : "") + (tab.ended ? " ended" : "");
-  el.title = tab.title;
-  if (tab.current) el.setAttribute("aria-current", "true");
-  else el.removeAttribute("aria-current");
-  el.toggleAttribute("data-waiting", tab.waiting);
-  el.replaceChildren();
-  append(
-    el,
-    h(
-      "span",
-      { class: "tab-lead" },
-      counted
-        ? tabCount(tab, true, tab.worded)
-        : tab.shape
-          ? stateMark(tab, tab.worded)
-          : null,
-    ),
-    h("span", { class: "tab-title", text: tab.title }),
-    tab.worded ? stateWords(tab) : null,
-    h(
-      "span",
-      { class: "tab-end" },
-      !counted && tab.count > 0 ? tabCount(tab, false) : null,
-      tab.trouble ? troubleSign(tab.trouble) : null,
-    ),
-  );
-}
-
-/* The entry of a session in the list, as updateChildren() takes it. */
-function wantedTab(session) {
-  var id = session.id;
-  var tab = tabContent(session);
-  return {
-    key: "s:" + id,
-    mark: JSON.stringify(tab),
-    build: function () {
-      var el = h("button", {
-        type: "button",
-        id: "tab-" + id,
-        onclick: function () {
-          openSession(id);
-        },
-      });
-      writeTab(el, tab);
-      return el;
-    },
-    rewrite: function (el) {
-      writeTab(el, tab);
-    },
-  };
-}
-
-function writeEndedToggle(el, ended) {
-  el.setAttribute("aria-expanded", SelectionStore.showEnded.value ? "true" : "false");
-  el.replaceChildren(
-    h("span", { text: SelectionStore.showEnded.value ? "Hide ended" : ended + " ended" }),
-    icon("fold"),
-  );
-}
-
-function wantedEndedToggle(ended) {
-  return {
-    key: "ended",
-    mark: JSON.stringify([ended, SelectionStore.showEnded.value]),
-    build: function () {
-      var el = h("button", {
-        class: "tab more",
-        type: "button",
-        id: "ended-toggle",
-        title: "Sessions whose Claude Code has ended",
-        onclick: function () {
-          SelectionStore.showEnded.value = !SelectionStore.showEnded.value;
-          render();
-        },
-      });
-      writeEndedToggle(el, ended);
-      return el;
-    },
-    rewrite: function (el) {
-      writeEndedToggle(el, ended);
-    },
-  };
-}
-
-function renderTabs() {
-  var wanted = visibleSessions().concat(startingSessions()).map(wantedTab);
-  var ended = endedSessions().length;
-  if (ended) wanted.push(wantedEndedToggle(ended));
-  DrawingStore.tabsDrawn.value = updateChildren(
-    $("tab-list"),
-    DrawingStore.tabsDrawn.value,
-    wanted,
-  ).drawn;
+function toggleEnded() {
+  SelectionStore.showEnded.value = !SelectionStore.showEnded.value;
+  render();
 }
 
 /* ---------- what does not fit of the list at the side ---------- */
-
-function listOverflows() {
-  return !barStands() && $("tab-list").offsetHeight > $("tabs").clientHeight;
-}
 
 /* Folded while the list does not fit with them unfolded, and under the bar, where no list
    stands beside them. */
@@ -1467,56 +1331,6 @@ function foldKeyHints() {
   }
   hints.open = true;
   hints.open = !listOverflows();
-}
-
-/* The line at the lower edge of the list. It keeps its room for as long as the list overflows,
-   also with nothing left below, so that showing and clearing it never moves the rows. */
-function showRowsBelow() {
-  var nav = $("tabs");
-  var line = $("tabs-more");
-  line.hidden = !listOverflows();
-  if (line.hidden) {
-    nav.style.removeProperty("--more-reserve");
-    return;
-  }
-  var rows = [].slice.call($("tab-list").querySelectorAll(".tab:not(.more)"));
-  var edge = nav.getBoundingClientRect().bottom - line.offsetHeight;
-  var below = PageLayout.belowEdge(
-    rows.map(function (el) {
-      var box = el.getBoundingClientRect();
-      return { top: box.top, bottom: box.bottom, waiting: el.hasAttribute("data-waiting") };
-    }),
-    edge,
-  );
-  writeAttribute(line, "data-below", String(below.rows));
-  var mark = JSON.stringify(below);
-  if (line.getAttribute("data-mark") !== mark) {
-    line.setAttribute("data-mark", mark);
-    line.replaceChildren();
-    append(
-      line,
-      h("span", { text: below.rows + " more below" }),
-      below.waiting
-        ? h(
-            "span",
-            { class: "tabs-more-waiting" },
-            h("span", { class: "count count-mark", text: below.waiting }),
-            " waiting for you",
-          )
-        : null,
-    );
-  }
-  writeProperty(nav, "--more-reserve", line.offsetHeight + "px");
-}
-
-function scrollListOn() {
-  var nav = $("tabs");
-  nav.scrollTop += nav.clientHeight - $("tabs-more").offsetHeight;
-}
-
-function fitSessionList() {
-  foldKeyHints();
-  showRowsBelow();
 }
 
 function renderKeyHints() {
@@ -1534,25 +1348,6 @@ function renderKeyHints() {
     keyHint(["enter"], "open link"),
     terminal ? keyHint(["i"], "type in the terminal") : null,
   );
-}
-
-function revealNewCurrentTab() {
-  var list = $("tabs");
-  if (!list.hidden && DrawingStore.listSid.value !== SelectionStore.sid.value)
-    revealCurrentTab(list);
-}
-
-/* Moves the list itself, never the page, and only when the selected session changed: the
-   board re-renders on every refresh and must not pull a list the user is scrolling. */
-function revealCurrentTab(nav) {
-  var tab = nav.querySelector('.tab[aria-current="true"]');
-  if (!tab) return;
-  DrawingStore.listSid.value = SelectionStore.sid.value;
-  var list = nav.getBoundingClientRect();
-  var box = tab.getBoundingClientRect();
-  var bottom = list.bottom - (parseFloat(getComputedStyle(nav).scrollPaddingBottom) || 0);
-  if (box.top < list.top) nav.scrollTop += box.top - list.top;
-  else if (box.bottom > bottom) nav.scrollTop += box.bottom - bottom;
 }
 
 /* Those of the selected session. */
@@ -1909,7 +1704,7 @@ function applyControlParts() {
   var parts = LayoutStore.parts.value;
   $("phone-bar").hidden = !parts.bar;
   if (!parts.bar) showControlMenu(false);
-  placeSessionsList();
+  placeSessionsPage();
   placeControlBar();
   $("start-panel").classList.toggle("over", parts.form === "over");
   var live = controlLive();
@@ -1918,26 +1713,14 @@ function applyControlParts() {
   $("key-row").hidden = !parts.keyRow;
 }
 
-/* Held rather than looked up by its id: it moves between the sessions page and its own bar. */
-var startButton = $("start-open");
-
-/* Under the bar the list of sessions is a page of its own, shown while it is open, with the
-   start button at its end; at the side it is always there, with the button at its head. The
-   one button moves, so its listener and its state go with it. */
-function placeSessionsList() {
-  var paged = barStands();
-  if (!paged) LayoutStore.pageOpen.value = false;
-  var list = $("tabs");
-  list.hidden = paged ? !LayoutStore.pageOpen.value : !tabsWanted();
-  var home = paged ? list : $("start-bar");
-  if (home.lastElementChild !== startButton) home.append(startButton);
-  startButton.hidden = BoardStore.phase.value !== "ready";
-  $("start-bar").hidden = paged || BoardStore.phase.value !== "ready";
-  wrap().toggleAttribute("data-sessions-open", LayoutStore.pageOpen.value);
-  $("sessions-switch").setAttribute("aria-expanded", LayoutStore.pageOpen.value ? "true" : "false");
+/* Under the bar the list of sessions is a page of its own, shown while it is open. */
+function placeSessionsPage() {
+  var open = LayoutStore.pageOpen.value;
+  wrap().toggleAttribute("data-sessions-open", open);
+  $("sessions-switch").setAttribute("aria-expanded", open ? "true" : "false");
   /* Nothing behind the sessions page takes the focus. */
   [".workspace", ".sessions-foot"].forEach(function (part) {
-    document.querySelector(part).inert = LayoutStore.pageOpen.value;
+    document.querySelector(part).inert = open;
   });
 }
 
@@ -1956,12 +1739,7 @@ function openSessionsPage() {
   showControlMenu(false);
   LayoutStore.pageOpen.value = true;
   render();
-  var list = $("tab-list");
-  (
-    list.querySelector('.tab[aria-current="true"]') ||
-    list.querySelector(".tab") ||
-    startButton
-  ).focus();
+  focusSessionList();
 }
 
 function closeSessionsPage() {
@@ -6446,9 +6224,10 @@ window.addEventListener("hashchange", function () {
 setInterval(function () {
   if (!document.hidden)
     keepPlace(function () {
-      document.querySelectorAll("[data-ts]").forEach(writeTimeLabel);
+      $("app").querySelectorAll("[data-ts]").forEach(writeTimeLabel);
+      drawTimeLabels();
     });
-  if (BoardStore.phase.value === "ready" && tabStates() !== DrawingStore.shownTabs.value)
+  if (BoardStore.phase.value === "ready" && sessionStatesChanged())
     requestRender();
   loadAddresses();
 }, 30000);
@@ -6754,7 +6533,7 @@ function countStartForm() {
 function setStartForm(form) {
   var shown = form === "shown";
   StartFormStore.start.value = Object.assign({}, StartFormStore.start.value, { form: form });
-  startButton.setAttribute("aria-expanded", shown ? "true" : "false");
+  drawStartButton();
   $("start-panel").hidden = !shown;
 }
 
@@ -6837,7 +6616,8 @@ function keepWheelInStartPanel(e) {
 
 function closeStartPanel() {
   dismissStartPanel();
-  (barStands() ? $("sessions-switch") : startButton).focus();
+  if (barStands()) $("sessions-switch").focus();
+  else focusStartButton();
 }
 
 /* On the sessions page the button leaves that page for the form. */
@@ -7371,24 +7151,13 @@ var aboveTerminal = new ResizeObserver(function () {
   placeStartForm();
   rescaleTerminalSoon();
 });
-[$("phone-bar"), $("start-bar")].forEach(function (el) {
-  aboveTerminal.observe(el);
-});
-/* A frame later, as fitting the list may change the size of what is observed. */
-var listSize = new ResizeObserver(function () {
-  requestAnimationFrame(fitSessionList);
-});
-[$("tabs"), $("tab-list")].forEach(function (el) {
-  listSize.observe(el);
-});
-$("tabs").addEventListener("scroll", showRowsBelow, { passive: true });
-$("tabs-more").addEventListener("click", scrollListOn);
+aboveTerminal.observe($("phone-bar"));
+observeStartBar(aboveTerminal);
 $("key-hints-summary").append(icon("fold"));
 $("key-hints-summary").addEventListener("click", function () {
   LayoutStore.keyHintsChosen.value = true;
 });
 HANDLES.forEach(listenToHandle);
-startButton.prepend(icon("plus"));
 $("control-menu").append(icon("more"));
 $("sessions-switch").append(icon("fold"));
 $("terminal-close").prepend(icon("terminal-close"));
@@ -7401,7 +7170,6 @@ $("terminal-open").addEventListener("click", function () {
   closeControlView(false);
   $("terminal-close").focus({ preventScroll: true });
 });
-startButton.addEventListener("click", pressStartButton);
 $("start-panel").addEventListener("wheel", keepWheelInStartPanel, { passive: false });
 window.addEventListener("resize", rescaleTerminalSoon);
 if (window.visualViewport) window.visualViewport.addEventListener("resize", rescaleTerminalSoon);

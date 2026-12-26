@@ -1,18 +1,35 @@
+import { createRef } from "preact";
+
 import type { Arrangement, ShownViews } from "../rules/page-layout.ts";
 import { HandedOver } from "./handed-over.tsx";
+import { SessionsList } from "./sessions-list.tsx";
+import type { MoreBelow, SessionsSnapshot } from "./sessions-list.tsx";
+import { StartButton } from "./start-button.tsx";
 
 /* What one redraw shows, read from the stores once for all parts. */
 export type PageSnapshot = {
   arrangement: Arrangement;
   shown: ShownViews;
+  /** The board was read. */
+  ready: boolean;
+  sessions: SessionsSnapshot;
 };
 
-/* `snapshot` is null until the first redraw. */
-export function Page(_props: { snapshot: PageSnapshot | null }) {
+/* `snapshot` is null until the first redraw. The others change between redraws as well. */
+export type PageProps = {
+  snapshot: PageSnapshot | null;
+  startFormShown: boolean;
+  timeLabels: number;
+  moreBelow: MoreBelow;
+  onListScroll: () => void;
+  onListResize: () => void;
+};
+
+export function Page(props: PageProps) {
   return (
     <>
       <PhoneBar />
-      <SessionsColumn />
+      <SessionsColumn {...props} />
       <HandedOver
         as="div"
         id="sessions-handle"
@@ -63,25 +80,40 @@ function PhoneBar() {
   );
 }
 
-function SessionsColumn() {
+const startBar = createRef<HTMLDivElement>();
+
+export function observeStartBar(observer: ResizeObserver): void {
+  if (startBar.current) observer.observe(startBar.current);
+}
+
+/* On a phone the list is a page of its own with the start button at its end; elsewhere it stands
+   at the side with the button at its head. */
+function SessionsColumn({
+  snapshot,
+  startFormShown,
+  timeLabels,
+  moreBelow,
+  onListScroll,
+  onListResize,
+}: PageProps) {
+  const paged = snapshot?.arrangement === "phone";
+  const ready = !!snapshot?.ready;
+  const startButton = <StartButton hidden={!ready} expanded={startFormShown} />;
   return (
     <div class="sessions" id="sessions">
-      <HandedOver as="div" class="start-bar" id="start-bar" hidden>
+      <div ref={startBar} class="start-bar" id="start-bar" hidden={paged || !ready}>
         <h2 class="sessions-title">Sessions</h2>
-        <button
-          type="button"
-          class="btn small"
-          id="start-open"
-          aria-expanded="false"
-          aria-controls="start-panel"
-        >
-          New session
-        </button>
-      </HandedOver>
-      <HandedOver as="nav" class="tabs" id="tabs" aria-label="Sessions" hidden>
-        <div class="tab-list" id="tab-list"></div>
-        <button type="button" class="tabs-more" id="tabs-more" hidden></button>
-      </HandedOver>
+        {!paged && startButton}
+      </div>
+      <SessionsList
+        sessions={snapshot && snapshot.sessions}
+        moreBelow={moreBelow}
+        timeLabels={timeLabels}
+        onScroll={onListScroll}
+        onResize={onListResize}
+      >
+        {paged && startButton}
+      </SessionsList>
       <SessionsFoot />
     </div>
   );

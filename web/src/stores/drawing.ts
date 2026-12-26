@@ -1,4 +1,4 @@
-/* What the page script drew last. These values belong to its own drawing, and nothing else reads
+/* What was drawn last. These values belong to the page's own drawing, and nothing else reads
    them. */
 
 import { signal } from "@preact/signals";
@@ -21,11 +21,6 @@ export type DrawnChild = {
 export type DrawnColumn = { el: HTMLElement; list: HTMLElement; children: DrawnChild[] };
 
 export type DrawnLists = { sid: string; columns: DrawnColumn[] };
-
-export const shownTabs = signal("");
-
-/* The record of the session list, as updateChildren() keeps it. It is changed in place. */
-export const tabsDrawn = signal<DrawnChild[]>([]);
 
 /* The mark of the header on the page, see updateHeader(); "" for an empty one. */
 export const headerMark = signal("");
@@ -68,6 +63,7 @@ export const renderDeferred = signal(false);
 /* The mouse is pressed on a control, see SessionFollow.pressed(). */
 export const pressed = signal(false);
 
+/* The session whose row the list was last moved to; null has the list move to the selected one. */
 export const listSid = signal<string | null>(null);
 
 export const shownCount = signal(0);

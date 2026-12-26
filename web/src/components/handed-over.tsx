@@ -4,8 +4,6 @@ import type { ComponentChildren, HTMLAttributes } from "preact";
 /* The elements whose content and attributes `board.js` writes, each with all that is in it. */
 export const HANDED_OVER = [
   "phone-bar",
-  "start-bar",
-  "tabs",
   "key-hints",
   "notify",
   "reach",
@@ -27,7 +25,7 @@ export const HANDED_OVER = [
 export const ATTRIBUTES_HANDED_OVER = [".wrap", ".sessions-foot", ".workspace"] as const;
 
 type Props = Omit<HTMLAttributes<HTMLElement>, "id"> & {
-  as: "div" | "nav" | "details" | "p" | "section" | "main";
+  as: "div" | "details" | "p" | "section" | "main";
   id: (typeof HANDED_OVER)[number];
   children?: ComponentChildren;
 };

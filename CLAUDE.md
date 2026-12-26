@@ -321,7 +321,7 @@ keeps such a board running and needs no Playwright.
   | ------------------ | ------------------------------------------------------------------------------ |
   | `addresses.ts`     | the board's addresses and the panel that brings one to a phone                 |
   | `board.ts`         | what was last read from the server about its sessions, and how the reading goes |
-  | `drawing.ts`       | what `board.js` drew last, which only its own drawing reads                    |
+  | `drawing.ts`       | what was drawn last, which only the page's own drawing reads                   |
   | `ending.ts`        | ending a session: the confirmation, the requests and the last failure          |
   | `images.ts`        | the images given to the shown session that are not in its prompt yet           |
   | `layout.ts`        | the arrangement of the page, the keyboard and the handles between columns      |
@@ -390,9 +390,10 @@ keeps such a board running and needs no Playwright.
   is the only code that names what scrolls a view: take `decisionsScroller()` and `areaSeen()`,
   never the window's scroll. `phone` drops the columns' boxes with `display: contents` and orders
   their parts with `order`. Its sessions are a page (`#tabs`) that the title of `#phone-bar` opens,
-  drawn by the functions that draw the list at the side; `placeSessionsList()` and
-  `placeControlBar()` move the start button and the Control bar (there the session menu) into place,
-  so each exists once. In the Control view alone `#app` stays, because it holds the header.
+  drawn by the component that draws the list at the side (`components/sessions-list.tsx`).
+  `components/page.tsx` renders the start button at the end of that page or at the head of the list,
+  and `placeControlBar()` moves the Control bar (there the session menu) into place, so each exists
+  once. In the Control view alone `#app` stays, because it holds the header.
   In `desk` the user can close the Control view for every session (`closeControlView()`,
   `readTerminalClosed()`, `closed` or no key at all under `agent-board.terminal`). `data-rail` is
   then on `.wrap`, `#terminal-rail` stands in the place of `#control`, `data-view` is `decisions`, and
@@ -459,7 +460,7 @@ keeps such a board running and needs no Playwright.
   while the turn is over. "Finished" is told only by `finishedAt`. `shown()` is all it exports and
   reads no DOM or clock; `sessions.ts`, which holds what the stores say of the sessions, gathers
   its facts in one place (`sessionShown()`), and the page only draws. Time alone can make a session quiet, so the page's 30-second timer redraws when a tab's
-  state changed (`tabStates()`). `derivedNow`
+  state changed (`sessionStatesChanged()`). `derivedNow`
   can hold a tool call's words and `excerpt` is Claude's, so both are inserted as text. No other
   code reads `session.excerpt`.
 - The drawings are in `drawings.ts`, and the classes and words of a state mark, a count and a
@@ -515,9 +516,8 @@ keeps such a board running and needs no Playwright.
   fields. `tick()` says what a click on an action's box asks of the server, and `tickTakenBack()`
   whether its row still shows a tick the session has taken back. A stored item is not taken to
   be well formed. Which `commands` the server accepts is `board_core::commands`.
-- `list-update.ts` holds the rules by which the Decisions view's lists and the list
-  of sessions change
-  while they are on screen: the `steps` that turn one keyed list into another (`steps()`), the `mark`,
+- `list-update.ts` holds the rules by which the Decisions view's lists change while they are on
+  screen: the `steps` that turn one keyed list into another (`steps()`), the `mark`,
   a string of all a row is drawn from (`rowMark()`), the row whose place says how far the page
   shifted (`lookedAt()`) and the `correction`, the one scroll by a difference after an update
   (`correction()`, `restAfter()`).

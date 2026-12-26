@@ -3,6 +3,12 @@
 export type PageScript = {
   /** Draws the page again, at once or as soon as nothing holds a redraw back. */
   requestRedraw(): void;
+  openSession(sid: string): void;
+  /** Shows or hides the ended sessions in the list. */
+  toggleEnded(): void;
+  pressStartButton(): void;
+  /** Folds the keyboard shortcuts where the list of sessions needs their room. */
+  foldKeyHints(): void;
 };
 
 let registered: PageScript | null = null;
