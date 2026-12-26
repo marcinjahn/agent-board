@@ -19,6 +19,7 @@ mod registration;
 mod samples;
 mod session_ending;
 mod session_events;
+mod session_key;
 mod sessions;
 mod shutdown;
 mod start_information;

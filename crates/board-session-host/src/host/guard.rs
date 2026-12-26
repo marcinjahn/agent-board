@@ -16,6 +16,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use board_core::config::SESSION_KEY_VARIABLE;
 use rustix::termios::Termios;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout};
@@ -58,6 +59,8 @@ impl Guard {
         let mut command = Command::new(executable);
         command
             .arg(TERMINAL_GUARD_COMMAND)
+            // A launch from within a session has that session's key, which is not the guard's.
+            .env_remove(SESSION_KEY_VARIABLE)
             .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

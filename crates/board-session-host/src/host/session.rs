@@ -879,6 +879,7 @@ mod tests {
     use crate::host::viewer_queue::ViewerQueue;
     use crate::protocol::{self, Hello, Role};
     use crate::pty::Pty;
+    use crate::secret::SessionKey;
 
     const SIZE: Size = Size { cols: 80, rows: 24 };
     const PATIENCE: Duration = Duration::from_secs(10);
@@ -1004,7 +1005,8 @@ mod tests {
     /// Opens a server connection to the session behind `requests`, past the session information.
     async fn connect(requests: &mpsc::Sender<Request>) -> UnixStream {
         let (mut peer, host) = UnixStream::pair().unwrap();
-        tokio::spawn(connection::serve(host, requests.clone()));
+        let session_key = SessionKey::random().unwrap().digest();
+        tokio::spawn(connection::serve(host, session_key, requests.clone()));
         protocol::open(&mut peer, &Hello::new(Role::Server))
             .await
             .unwrap();

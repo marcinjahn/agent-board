@@ -158,16 +158,18 @@ impl<'a> HookedSession<'a> {
 
     /// Whether the program's own environment leads to the board, by its state or its port.
     pub fn environment_names_the_board(&self) -> bool {
-        let environment =
-            fs::read_to_string(self.dir.path().join("environment")).expect("the environment");
-        let value = |name: &str| {
-            environment
-                .lines()
-                .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
-                .unwrap_or_else(|| panic!("the program has no {name}"))
-        };
-        Path::new(value("AGENT_BOARD_STATE")) == self.world.board.state()
-            || value("AGENT_BOARD_PORT") == self.world.board.port.to_string()
+        Path::new(&self.variable("AGENT_BOARD_STATE")) == self.world.board.state()
+            || self.variable("AGENT_BOARD_PORT") == self.world.board.port.to_string()
+    }
+
+    /// The value the variable `name` has in the program's own environment.
+    pub fn variable(&self, name: &str) -> String {
+        fs::read_to_string(self.dir.path().join("environment"))
+            .expect("the environment")
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+            .unwrap_or_else(|| panic!("the program has no {name}"))
+            .to_owned()
     }
 
     /// Everything typed into the program's terminal so far, byte for byte.

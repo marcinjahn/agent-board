@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::Size;
+use crate::secret::SecretDigest;
 
 /// The protocol versions this build speaks.
 pub const SUPPORTED_VERSIONS: &[u16] = &[1];
@@ -45,6 +46,7 @@ const RELEASE_SIZE: u16 = 19;
 const DELIVER: u16 = 20;
 const CONFIRM_HANDLED: u16 = 21;
 const HANDLED: u16 = 22;
+const SESSION_KEY: u16 = 23;
 
 /// What a peer is to the session host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +61,8 @@ pub enum Role {
     Listing,
     /// Receives the session information, then makes requests of the session host.
     Detach,
+    /// Receives the digest of the session key and nothing else.
+    SessionKey,
     /// A role a later version added.
     #[serde(other)]
     Unknown,
@@ -229,6 +233,10 @@ pub enum Message {
     /// what any connection sends from now on reaches the program after it. Each request gets one
     /// reply, in order.
     Handled,
+    /// The digest of the key that the session host gave its program.
+    SessionKey {
+        digest: SecretDigest,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -254,6 +262,11 @@ struct MessageBody {
 #[derive(Serialize, Deserialize)]
 struct DetachedBody {
     desktop_viewers: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SessionKeyBody {
+    digest: SecretDigest,
 }
 
 /// The payload of a message that carries nothing yet: an object that later versions may add
@@ -487,6 +500,9 @@ fn decode(message_type: u16, payload: Vec<u8>) -> Result<Option<Message>, Protoc
             parse::<EmptyBody>(message_type, &payload)?;
             Message::Handled
         }
+        SESSION_KEY => Message::SessionKey {
+            digest: parse::<SessionKeyBody>(message_type, &payload)?.digest,
+        },
         _ => return Ok(None),
     }))
 }
@@ -551,6 +567,10 @@ fn encode(message: &Message) -> Result<(u16, Vec<u8>), ProtocolError> {
         ),
         Message::ConfirmHandled => (CONFIRM_HANDLED, to_json(CONFIRM_HANDLED, &EmptyBody {})?),
         Message::Handled => (HANDLED, to_json(HANDLED, &EmptyBody {})?),
+        Message::SessionKey { digest } => (
+            SESSION_KEY,
+            to_json(SESSION_KEY, &SessionKeyBody { digest: *digest })?,
+        ),
     })
 }
 
@@ -573,6 +593,7 @@ mod tests {
     use tokio::io::duplex;
 
     use super::*;
+    use crate::secret::SessionKey;
 
     fn frame(message_type: u16, payload: &[u8]) -> Vec<u8> {
         let length = u32::try_from(payload.len() + TYPE_BYTES).unwrap();
@@ -661,6 +682,9 @@ mod tests {
             },
             Message::ConfirmHandled,
             Message::Handled,
+            Message::SessionKey {
+                digest: SessionKey::shown("abs_example").unwrap().digest(),
+            },
         ];
         let (mut writer, mut reader) = duplex(64 * 1024);
 
@@ -741,6 +765,15 @@ mod tests {
             ),
             (Message::ConfirmHandled, frame(21, b"{}")),
             (Message::Handled, frame(22, b"{}")),
+            (
+                Message::SessionKey {
+                    digest: SessionKey::shown("abs_example").unwrap().digest(),
+                },
+                frame(
+                    23,
+                    br#"{"digest":"OSn1tVY44dZUqS8YePZeS3GlUIuJagwkeT0jUxrT3ag"}"#,
+                ),
+            ),
         ];
 
         for (message, expected) in cases {
@@ -760,6 +793,7 @@ mod tests {
             (Role::Server, "server"),
             (Role::Listing, "listing"),
             (Role::Detach, "detach"),
+            (Role::SessionKey, "session-key"),
         ];
 
         for (role, name) in roles {

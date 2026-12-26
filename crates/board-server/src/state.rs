@@ -38,6 +38,7 @@ use crate::push::kept::KeptSubscriptions;
 use crate::refused_names::RefusedNames;
 use crate::routes::Id;
 use crate::session_hosts::SessionHostTimings;
+use crate::session_keys::SessionKeys;
 use crate::start::StartTimings;
 use crate::starting::StartingSessions;
 use crate::titles::Titles;
@@ -78,6 +79,7 @@ pub(crate) struct AppState {
     /// What stays stored while there are no push notifications.
     pub kept_subscriptions: KeptSubscriptions,
     pub usage: KeptUsage,
+    pub session_keys: SessionKeys,
     events: EventLog,
     boards: Mutex<Boards>,
     endings: Endings,
@@ -124,6 +126,7 @@ impl AppState {
             push: Err(PushUnavailable::Off(PushOff::NotOn)),
             kept_subscriptions: KeptSubscriptions::new(&config.push),
             usage: KeptUsage::default(),
+            session_keys: SessionKeys::default(),
             shutdown,
             config,
         }

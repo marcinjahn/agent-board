@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::BOARD_NAME;
+use crate::config::{BOARD_NAME, SESSION_KEY_VARIABLE};
 
 /// What [`BOARD_NAME`] was before.
 pub const OLD_BOARD_NAME: &str = "session-board";
@@ -19,9 +19,15 @@ const PREFIXES: [(&str, &str); 2] = [
     ("CLAUDE_AGENT_BOARD_", "CLAUDE_SESSION_BOARD_"),
 ];
 
-/// The old name of the board's variable `variable`; `None` for a variable that is not the board's.
+/// The board's variables that never had an old name. A secret is handed on under one name only.
+const WITHOUT_OLD_NAME: [&str; 1] = [SESSION_KEY_VARIABLE];
+
+/// The old name of the board's variable `variable`; `None` for a variable that has none.
 #[must_use]
 pub fn old_variable(variable: &str) -> Option<String> {
+    if WITHOUT_OLD_NAME.contains(&variable) {
+        return None;
+    }
     PREFIXES.iter().find_map(|(prefix, old_prefix)| {
         let rest = variable.strip_prefix(prefix)?;
         Some(format!("{old_prefix}{rest}"))
@@ -31,10 +37,13 @@ pub fn old_variable(variable: &str) -> Option<String> {
 /// The name that the board's variable `old`, an old name, has now; `None` for any other variable.
 #[must_use]
 pub fn new_variable(old: &str) -> Option<String> {
-    PREFIXES.iter().find_map(|(prefix, old_prefix)| {
-        let rest = old.strip_prefix(old_prefix)?;
-        Some(format!("{prefix}{rest}"))
-    })
+    PREFIXES
+        .iter()
+        .find_map(|(prefix, old_prefix)| {
+            let rest = old.strip_prefix(old_prefix)?;
+            Some(format!("{prefix}{rest}"))
+        })
+        .filter(|variable| !WITHOUT_OLD_NAME.contains(&variable.as_str()))
 }
 
 /// The file that says that the install below `home` was carried over to the new names.
@@ -99,6 +108,12 @@ mod tests {
             }
             assert_eq!(new_variable(variable), None, "{variable}");
         }
+    }
+
+    #[test]
+    fn the_session_key_has_no_old_name() {
+        assert_eq!(old_variable(SESSION_KEY_VARIABLE), None);
+        assert_eq!(new_variable("CLAUDE_SESSION_BOARD_SESSION_KEY"), None);
     }
 
     #[test]

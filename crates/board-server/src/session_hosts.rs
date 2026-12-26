@@ -54,6 +54,21 @@ pub(crate) async fn session_info(
     }
 }
 
+/// Whether the session host of `name` that runs the program `program_pid` has ended. One that is
+/// there and does not say what it runs counts as running.
+pub(crate) async fn has_ended(directory: &SocketDirectory, name: &str, program_pid: u32) -> bool {
+    // No session host can have a name that is not valid.
+    let Ok(name) = name.parse::<SessionName>() else {
+        return true;
+    };
+    match tokio::time::timeout(ASK_TIMEOUT, session_info(directory, &name)).await {
+        Ok(Ok(info)) => info.program_pid != program_pid,
+        Ok(Err(ClientError::NoSuchSession(_))) => true,
+        Ok(Err(_)) => !directory.is_claimed(&name).unwrap_or(true),
+        Err(_) => false,
+    }
+}
+
 /// The names that have a control socket in `directory`, or `None`, which is logged, when they
 /// cannot be listed. It blocks on the filesystem.
 pub(crate) fn with_socket(directory: &SocketDirectory) -> Option<Vec<SessionName>> {

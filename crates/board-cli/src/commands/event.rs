@@ -2,7 +2,7 @@
 //! server.
 
 use std::ffi::OsStr;
-use std::io;
+use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -10,13 +10,14 @@ use board_core::session_event::{EventResult, HookEvent, SessionEvent, SessionEve
 use board_core::store::Store;
 use board_session_host::socket_dir::SessionName;
 use jiff::Timestamp;
+use serde_json::json;
 
 use crate::client::Client;
 use crate::context::Context;
 use crate::hook_event;
 use crate::hook_input::current_dir;
 use crate::liveness;
-use crate::registration::{REPORT_TIMEOUT, send_registration};
+use crate::registration::{REPORT_TIMEOUT, Report, send_registration};
 
 /// What one post of an event may take.
 const POST_TIMEOUT: Duration = Duration::from_millis(800);
@@ -49,8 +50,9 @@ impl Stamp {
 /// event the report is only sent to a server that has no link for the session, followed by the
 /// event once more. The end of a session also ends its lifeline, whether or not a server runs.
 ///
-/// A hook must not disturb its session: this prints nothing, never starts the board server and
-/// exits successfully whatever goes wrong.
+/// A hook must not disturb its session: this never starts the board server and exits successfully
+/// whatever goes wrong. It prints nothing but the reason when the server refuses the report of a
+/// session's start, in the form that Claude Code shows to the user.
 pub fn run(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp) -> ExitCode {
     report(name, further_command, started);
     ExitCode::SUCCESS
@@ -78,7 +80,13 @@ fn report(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp)
     let register = || {
         let cwd = report.cwd.as_deref()?;
         let timeout = deadline.limit(REPORT_TIMEOUT)?;
-        send_registration(&ctx, &report.sid, host_pid, cwd, timeout)
+        Some(send_registration(
+            &ctx,
+            &report.sid,
+            host_pid,
+            cwd,
+            timeout,
+        ))
     };
     let post = || post(&ctx, &report.sid, event, deadline);
 
@@ -90,7 +98,10 @@ fn report(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp)
     match event.kind() {
         Some(HookEvent::SessionStart) => {
             // The server may know the session already, so the event is worth posting either way.
-            let _ = register();
+            if let Some(Report::Refused(reason)) = register() {
+                // A closed standard output leaves the user without the reason, nothing more.
+                let _ = writeln!(io::stdout().lock(), "{}", shown_to_the_user(&reason));
+            }
             post()?;
         }
         Some(HookEvent::SessionEnd) => {
@@ -99,12 +110,19 @@ fn report(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp)
         }
         _ => {
             if post()? == EventResult::NoLink {
-                register()?;
+                if register()? != Report::Taken {
+                    return None;
+                }
                 post()?;
             }
         }
     }
     Some(())
+}
+
+/// What a hook prints to have Claude Code show `reason` in the session, as one line.
+fn shown_to_the_user(reason: &str) -> String {
+    json!({"systemMessage": format!("agent-board: {reason}")}).to_string()
 }
 
 fn post(ctx: &Context, sid: &str, event: &SessionEvent, deadline: Deadline) -> Option<EventResult> {
@@ -141,5 +159,18 @@ impl Deadline {
         };
         let left = end.saturating_duration_since(Instant::now());
         (!left.is_zero()).then(|| timeout.min(left))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_is_shown_as_one_line_of_json() {
+        assert_eq!(
+            shown_to_the_user("say `launch`,\nor \"quit\""),
+            r#"{"systemMessage":"agent-board: say `launch`,\nor \"quit\""}"#
+        );
     }
 }

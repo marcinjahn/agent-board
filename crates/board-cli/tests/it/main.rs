@@ -47,6 +47,7 @@ mod serve;
 mod server_control;
 mod session_event_edges;
 mod session_events;
+mod session_key;
 mod sessions;
 mod shim;
 mod stand_ins;

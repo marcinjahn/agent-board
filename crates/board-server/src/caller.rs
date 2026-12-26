@@ -3,10 +3,11 @@
 use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::ConnectInfo;
-use axum::http::header::{FORWARDED, HOST};
+use axum::http::header::{AUTHORIZATION, FORWARDED, HOST};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName};
 use board_core::listen::ListenAddresses;
+use board_session_host::secret::{SecretDigest, SessionKey};
 
 /// The sender of a request.
 ///
@@ -57,6 +58,39 @@ impl Caller {
     }
 }
 
+/// What a request shows of itself in its `Authorization` header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Credential {
+    None,
+    /// A session key, by its digest: the key itself goes no further than this.
+    SessionKey(SecretDigest),
+    /// Anything else, which is served as no credential is.
+    NotRecognised,
+}
+
+impl Credential {
+    pub fn of(headers: &HeaderMap) -> Self {
+        let mut values = headers.get_all(AUTHORIZATION).iter();
+        match (values.next(), values.next()) {
+            (None, _) => Self::None,
+            (Some(value), None) => value
+                .to_str()
+                .ok()
+                .and_then(bearer_token)
+                .and_then(SessionKey::shown)
+                .map_or(Self::NotRecognised, |key| Self::SessionKey(key.digest())),
+            (Some(_), Some(_)) => Self::NotRecognised,
+        }
+    }
+}
+
+fn bearer_token(value: &str) -> Option<&str> {
+    let (scheme, token) = value.split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then(|| token.trim_matches(' '))
+}
+
 fn forwarded_for(headers: &HeaderMap) -> Vec<Option<IpAddr>> {
     headers
         .get_all("x-forwarded-for")
@@ -98,6 +132,45 @@ mod tests {
             request = request.header(name, value);
         }
         Caller::of(&request.body(()).unwrap().into_parts().0, PORT)
+    }
+
+    fn credential(values: &[&str]) -> Credential {
+        let mut headers = HeaderMap::new();
+        for value in values {
+            headers.append(AUTHORIZATION, value.parse().unwrap());
+        }
+        Credential::of(&headers)
+    }
+
+    #[test]
+    fn a_session_key_is_shown_as_a_bearer_token_and_kept_as_its_digest() {
+        let digest = SessionKey::shown("abs_example").unwrap().digest();
+
+        for value in [
+            "Bearer abs_example",
+            "bearer abs_example",
+            "BEARER  abs_example",
+        ] {
+            assert_eq!(credential(&[value]), Credential::SessionKey(digest));
+        }
+        assert!(!format!("{:?}", credential(&["Bearer abs_example"])).contains("example"));
+    }
+
+    #[test]
+    fn anything_but_one_session_key_is_not_recognised() {
+        assert_eq!(credential(&[]), Credential::None);
+        for values in [
+            &[""][..],
+            &["Bearer"],
+            &["Bearer "],
+            &["Bearer something"],
+            &["Bearer abd_example"],
+            &["Basic abs_example"],
+            &["abs_example"],
+            &["Bearer abs_example", "Bearer abs_example"],
+        ] {
+            assert_eq!(credential(values), Credential::NotRecognised, "{values:?}");
+        }
     }
 
     #[test]

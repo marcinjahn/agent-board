@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use ureq::http::Request;
+use ureq::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use ureq::{Agent, Error as TransportError, http};
 
 use crate::availability::{self, NoServer};
@@ -184,10 +185,14 @@ impl<'a> Client<'a> {
         body: &str,
         timeout: Duration,
     ) -> Result<Reply, NoAnswer> {
-        let request = Request::builder()
+        let mut request = Request::builder()
             .method(method)
             .uri(format!("http://127.0.0.1:{}{path}", self.ctx.endpoint.port))
-            .header(http::header::CONTENT_TYPE, "application/json")
+            .header(CONTENT_TYPE, "application/json");
+        if let Some(authorization) = &self.ctx.authorization {
+            request = request.header(AUTHORIZATION, authorization);
+        }
+        let request = request
             .body(body.to_owned())
             .map_err(|_| NoAnswer {
                 curl_exit: CURL_RECV_ERROR,
@@ -266,6 +271,7 @@ mod tests {
     use std::thread::{self, JoinHandle};
 
     use board_core::config::Endpoint;
+    use ureq::http::HeaderValue;
 
     use super::*;
     use crate::checkout::Checkout;
@@ -285,6 +291,7 @@ mod tests {
         method: String,
         path: String,
         content_type: Option<String>,
+        authorization: Option<String>,
         body: String,
     }
 
@@ -340,6 +347,7 @@ mod tests {
                 },
                 control: ServerControl::Manual,
                 systemctl: Systemctl::new("/nonexistent/systemctl"),
+                authorization: None,
             }
         }
 
@@ -370,6 +378,7 @@ mod tests {
         let path = words.next().unwrap().to_owned();
         let mut length = 0;
         let mut content_type = None;
+        let mut authorization = None;
         loop {
             line.clear();
             reader.read_line(&mut line).unwrap();
@@ -379,6 +388,7 @@ mod tests {
             match name.to_ascii_lowercase().as_str() {
                 "content-length" => length = value.trim().parse().unwrap(),
                 "content-type" => content_type = Some(value.trim().to_owned()),
+                "authorization" => authorization = Some(value.trim().to_owned()),
                 _ => {}
             }
         }
@@ -391,6 +401,7 @@ mod tests {
                 method,
                 path,
                 content_type,
+                authorization,
                 body: String::from_utf8(body).unwrap(),
             })
             .unwrap();
@@ -462,6 +473,35 @@ mod tests {
         assert_eq!(requests[0].method, "POST");
         assert_eq!(requests[0].path, "/api/sessions/a/registration");
         assert_eq!(requests[0].body, r#"{"x": 1}"#);
+    }
+
+    #[test]
+    fn every_request_carries_the_session_key_when_there_is_one() {
+        for authorization in [None, Some("Bearer abs_example")] {
+            let server = FakeServer::start(HEALTH, Answer::Reply(200, "{}"));
+            let ctx = Context {
+                authorization: authorization.map(HeaderValue::from_static),
+                ..server.context()
+            };
+            let client = Client::new(&ctx);
+
+            client.request("GET", "board", None).unwrap();
+            client
+                .post_without_starting("x", "{}", REQUEST_TIMEOUT)
+                .unwrap();
+            client.get_without_starting("x", REQUEST_TIMEOUT).unwrap();
+
+            let requests = server.requests();
+            assert_eq!(requests.len(), 3);
+            for request in requests {
+                assert!(
+                    request.authorization.as_deref() == authorization,
+                    "{} {}",
+                    request.method,
+                    request.path
+                );
+            }
+        }
     }
 
     #[test]

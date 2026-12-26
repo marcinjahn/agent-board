@@ -4,31 +4,57 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::client::Client;
+use crate::client::{Client, RequestError};
 use crate::context::Context;
 use crate::liveness;
 
 /// A session start waits for its hooks, so a server that does not answer soon is given up on.
 pub(crate) const REPORT_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The status the server answers a report with that it refuses for its session key.
+const REFUSED: u16 = 403;
+
+/// What became of a registration report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Report {
+    Taken,
+    /// The server refused it for its session key, for the reason in this sentence.
+    Refused(String),
+    /// No server took it, for any other reason.
+    NotTaken,
+}
+
 /// Sends the registration report of session `sid`, giving the server `timeout` to answer, and
-/// starts the session's lifeline when the reply says the session is controllable. `None` when the
-/// server did not take the report.
+/// starts the session's lifeline when the reply says the session is controllable.
 pub(crate) fn send_registration(
     ctx: &Context,
     sid: &str,
     host_pid: u32,
     cwd: &str,
     timeout: Duration,
-) -> Option<()> {
+) -> Report {
     let body = json!({"hostPid": host_pid, "cwd": cwd}).to_string();
-    let reply = Client::new(ctx)
-        .post_without_starting(&format!("sessions/{sid}/registration"), &body, timeout)
-        .ok()?;
-    if is_controllable(&reply) {
-        liveness::keep_alive(ctx, sid);
+    let path = format!("sessions/{sid}/registration");
+    match Client::new(ctx).post_without_starting(&path, &body, timeout) {
+        Ok(reply) => {
+            if is_controllable(&reply) {
+                liveness::keep_alive(ctx, sid);
+            }
+            Report::Taken
+        }
+        Err(error) => not_taken(error, ctx.authorization.is_some()),
     }
-    Some(())
+}
+
+/// What a report that failed with `error` came to, which carried a session key or did not.
+fn not_taken(error: RequestError, with_key: bool) -> Report {
+    match error {
+        RequestError::Rejected {
+            status: REFUSED,
+            message,
+        } if with_key => Report::Refused(message),
+        _ => Report::NotTaken,
+    }
 }
 
 /// Whether the server's reply says the session runs under a session host it linked the report to.
@@ -42,6 +68,23 @@ fn is_controllable(reply: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_403_to_a_report_with_a_session_key_is_a_refusal() {
+        let rejected = |status| RequestError::Rejected {
+            status,
+            message: "not yours".to_owned(),
+        };
+
+        assert_eq!(
+            not_taken(rejected(403), true),
+            Report::Refused("not yours".to_owned())
+        );
+        assert_eq!(not_taken(rejected(403), false), Report::NotTaken);
+        for status in [400, 404, 500, 503] {
+            assert_eq!(not_taken(rejected(status), true), Report::NotTaken);
+        }
+    }
 
     #[test]
     fn only_a_reply_that_says_controllable_true_starts_a_lifeline() {

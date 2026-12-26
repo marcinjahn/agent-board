@@ -70,6 +70,14 @@ impl HookCommand {
         self.event_with("")
     }
 
+    /// The command that posts the start of a session, whose standard output tells the user why
+    /// the board refused the session's registration.
+    #[must_use]
+    pub fn start(&self) -> String {
+        let Self { launcher, session } = self;
+        format!("{launcher} event {session} 2>/dev/null || true")
+    }
+
     /// The [`plain`](Self::plain) command for the calls of a further command, which it names so
     /// that the event tells a call of it from one the entry's condition let through by mistake.
     #[must_use]
@@ -91,6 +99,7 @@ impl HookCommand {
     fn running(&self, runs: Runs<'_>) -> String {
         match runs {
             Runs::Event => self.plain(),
+            Runs::StartEvent => self.start(),
             Runs::EventNaming(command) => self.naming(command),
             Runs::StartNote => self.start_note(),
         }
@@ -105,6 +114,7 @@ fn quote_path(path: &Path) -> String {
 #[derive(Debug, Clone, Copy)]
 enum Runs<'a> {
     Event,
+    StartEvent,
     EventNaming(&'a str),
     StartNote,
 }
@@ -198,6 +208,7 @@ const ENTRIES: [Entry<'static>; 18] = [
     // A session's first prompt must not overtake its registration, and what a hook that is not
     // waited for still has to do at the end of a session may be lost with it.
     Entry::of("SessionStart")
+        .running(Runs::StartEvent)
         .waited_for()
         .with_timeout(START_TIMEOUT_SECONDS),
     Entry::of("SessionStart")
@@ -461,16 +472,42 @@ mod tests {
                 }
             }
 
+            let start = command.start();
             let start_note = command.start_note();
             let plain = command.plain();
             assert_eq!(
                 waited_for,
                 [
-                    ("SessionStart", plain.as_str()),
+                    ("SessionStart", start.as_str()),
                     ("SessionStart", start_note.as_str()),
                     ("SessionEnd", plain.as_str()),
                 ]
             );
+        }
+    }
+
+    #[test]
+    fn of_the_events_only_a_sessions_start_keeps_its_output() {
+        for command in [host_command(), cage_command()] {
+            let start = command.start();
+            let start_note = command.start_note();
+            let hooks = HookSet::new(&command, &pr_commands("Bash(create-pr *)"));
+
+            let keeping: Vec<(&str, &str)> = all_hooks(&hooks)
+                .into_iter()
+                .map(|(event, hook)| (event, hook["command"].as_str().unwrap()))
+                .filter(|(_, run)| !run.ends_with(" >/dev/null 2>&1 || true"))
+                .collect();
+
+            assert_eq!(
+                keeping,
+                [
+                    ("SessionStart", start.as_str()),
+                    ("SessionStart", start_note.as_str()),
+                ]
+            );
+            let plain = command.plain();
+            assert_eq!(plain.replace(" >/dev/null 2>&1", " 2>/dev/null"), start);
         }
     }
 
@@ -519,6 +556,7 @@ mod tests {
         let further = r#"/opt/my scripts/it's "a" $HOME; `b`"#;
         for (command, expected) in [
             (command.plain(), format!("1|work-1||{state}")),
+            (command.start(), format!("1|work-1||{state}")),
             (
                 command.naming(further),
                 format!("2|work-1|{further}|{state}"),

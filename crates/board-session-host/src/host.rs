@@ -24,12 +24,14 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use board_core::config::SESSION_KEY_VARIABLE;
 use tokio::sync::mpsc;
 
 use crate::error_file;
 use crate::protocol::SessionLocation;
 use crate::pty::Pty;
 use crate::recording::{Recorder, RecordingError};
+use crate::secret::SessionKey;
 use crate::socket_dir::{SessionName, SessionNaming, SocketDirectory};
 use crate::terminal::{self, RawMode, TerminalLink};
 use guard::Guard;
@@ -149,7 +151,9 @@ async fn run(
         .transpose()?;
     let pty = Pty::open_with_settings(size, &settings).map_err(LaunchError::Start)?;
     let setup = (options.prepare)(&name);
-    let command = pty.program_command(&options.trampoline, &options.program, &setup.args);
+    let session_key = SessionKey::random().map_err(|error| LaunchError::Start(error.into()))?;
+    let mut command = pty.program_command(&options.trampoline, &options.program, &setup.args);
+    command.env(SESSION_KEY_VARIABLE, session_key.expose());
     let master = Arc::new(Master::new(pty.into_master()).map_err(LaunchError::Start)?);
     let signals = Signals::install().map_err(LaunchError::Internal)?;
     let guard = Guard::start(&options.trampoline, stdout)
@@ -167,7 +171,11 @@ async fn run(
 
         let input = master::spawn_input_writer(Arc::clone(&master));
         let (requests, requests_queue) = mpsc::channel(QUEUED_REQUESTS);
-        let accepting = tokio::spawn(connection::accept_connections(listener, requests));
+        let accepting = tokio::spawn(connection::accept_connections(
+            listener,
+            session_key.digest(),
+            requests,
+        ));
         let session = Session::new(Parts {
             identity: Identity {
                 name: name.clone(),

@@ -26,6 +26,10 @@ pub const XDG_RUNTIME_DIR_VARIABLE: &str = "XDG_RUNTIME_DIR";
 pub const PROJECTS_DIR: &str = "AGENT_BOARD_PROJECTS_DIR";
 /// The variable that names the private directory.
 pub const PRIVATE_DIR: &str = "AGENT_BOARD_PRIVATE_DIR";
+/// The variable that gives the program of a session host, and everything it runs, its session key.
+///
+/// Its name starts with `CLAUDE_` because agent-cage passes every such variable into the cage.
+pub const SESSION_KEY_VARIABLE: &str = "CLAUDE_AGENT_BOARD_SESSION_KEY";
 const PUSH_NOTIFICATIONS: &str = "AGENT_BOARD_PUSH_NOTIFICATIONS";
 const AWAY_AFTER_SECONDS: &str = "AGENT_BOARD_AWAY_AFTER_SECONDS";
 const USAGE: &str = "AGENT_BOARD_USAGE";

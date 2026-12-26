@@ -14,6 +14,7 @@ use crate::Size;
 use crate::protocol::{
     self, Hello, Message, Role, SessionInfo, SessionLocation, ViewerInfo, ViewerKind,
 };
+use crate::secret::SecretDigest;
 use crate::socket_dir::{RUNTIME_DIR_VARIABLE, SessionName, SocketDirectory};
 
 pub struct Fixture {
@@ -137,6 +138,13 @@ pub fn session_info(name: &SessionName) -> SessionInfo {
 /// A script for a session host that sends the session information and nothing else.
 pub async fn send_info(mut stream: UnixStream, info: SessionInfo) {
     protocol::write_message(&mut stream, &Message::SessionInfo(info))
+        .await
+        .unwrap();
+}
+
+/// A script for a session host that sends the digest of its session key and nothing else.
+pub async fn send_key_digest(mut stream: UnixStream, digest: SecretDigest) {
+    protocol::write_message(&mut stream, &Message::SessionKey { digest })
         .await
         .unwrap();
 }

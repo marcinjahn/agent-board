@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::http::{HeaderMap, Method};
 use serde_json::Value;
 
-use crate::caller::Caller;
+use crate::caller::{Caller, Credential};
 use crate::error::Error;
 use crate::handlers;
 use crate::state::{AppState, Locked};
@@ -217,7 +217,9 @@ impl Route {
         match self {
             Self::Addresses => Ok(handlers::addresses::get(&app)),
             Self::Usage => Ok(handlers::usage::get(&app)),
-            Self::Register(sid) => handlers::registration::register(app, sid, &input).await,
+            Self::Register(sid) => {
+                handlers::registration::register(app, sid, &input, Credential::of(headers)).await
+            }
             Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
             Self::EndStarting(name) => handlers::ending::end_starting(app, name, remote).await,
             Self::TakeImage(sid) => handlers::images::take(app, sid, input, remote).await,

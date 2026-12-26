@@ -4,6 +4,7 @@ use std::env;
 use std::iter;
 use std::process::{Command, Stdio};
 
+use board_core::config::SESSION_KEY_VARIABLE;
 use board_core::lifeline::is_live;
 use board_core::procfs;
 use board_core::settings::Settings;
@@ -163,6 +164,8 @@ pub fn keep_alive(ctx: &Context, sid: &str) {
         .arg("-f")
         .arg(ctx.checkout.agent_board())
         .args(["lifeline", sid, &pid])
+        // It outlives the hook and asks the server nothing.
+        .env_remove(SESSION_KEY_VARIABLE)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

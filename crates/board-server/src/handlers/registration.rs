@@ -1,20 +1,26 @@
 //! A session's registration report, which links its board to the controllable session it runs in.
 
+use std::io;
 use std::sync::Arc;
 use std::time::Instant;
 
+use axum::http::StatusCode;
 use board_core::board::{Board, Fields, Link};
 use board_core::events::{PendingEvent, PendingEvents};
 use board_core::store::LoadError;
 use board_core::views::{self, VIEWS, ViewKind};
 use board_session_host::protocol::{SessionInfo, SessionLocation};
+use board_session_host::secret::SecretDigest;
+use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
+use crate::caller::Credential;
 use crate::error::Error;
 use crate::handlers::new_board;
 use crate::routes::Id;
 use crate::session_hosts;
+use crate::session_keys::Resolution;
 use crate::state::{AppState, Locked};
 
 /// A registration report: `{hostPid, cwd}`.
@@ -90,6 +96,42 @@ enum Outcome {
     NoSessionHost { link_removed: bool },
 }
 
+/// The outcome of a report that is refused, in the event log.
+const REFUSED: &str = "refused";
+
+/// Why a report with a session key links nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    /// The report does not come from under the session host that made the key.
+    NotItsTerminal,
+    /// The board of the session is linked to another session host, which still runs.
+    LinkedElsewhere,
+}
+
+impl Refusal {
+    /// The word for it in the event log.
+    const fn reason(self) -> &'static str {
+        match self {
+            Self::NotItsTerminal => "not_its_terminal",
+            Self::LinkedElsewhere => "linked_elsewhere",
+        }
+    }
+
+    /// The sentence for the user, who is shown it in the session.
+    const fn message(self) -> &'static str {
+        match self {
+            Self::NotItsTerminal => {
+                "this Claude does not run under the terminal its session key was made for, so its \
+                 tab gets no link to a terminal: start it with `agent-board launch`"
+            }
+            Self::LinkedElsewhere => {
+                "the board's tab of this session belongs to another terminal that still runs: end \
+                 that one, then resume this session again"
+            }
+        }
+    }
+}
+
 /// A session id that lost the link to the one reported, and what became of its board.
 struct Released {
     session: String,
@@ -116,9 +158,27 @@ impl Outcome {
 /// under none. A nested run on the host is answered as not controllable and changes nothing. The
 /// session hosts are asked before the board lock is taken, as they may take a while to answer.
 /// Every report is entered in the event log once it is decided, without the working directory.
-pub(crate) async fn register(app: Arc<AppState>, sid: Id, body: &Fields) -> Result<Value, Error> {
+///
+/// A report with a session key links the session only to the session host that made the key, and
+/// takes no board from another one that still runs. Without a control socket directory no key can
+/// be resolved, so the report is served as one without a key.
+pub(crate) async fn register(
+    app: Arc<AppState>,
+    sid: Id,
+    body: &Fields,
+    credential: Credential,
+) -> Result<Value, Error> {
     let registration = Registration::from_request(body)?;
-    let session_host = session_hosts::find(&app.config, registration.host_pid).await?;
+    let shown = match (credential, app.config.control_sockets.clone()) {
+        (Credential::SessionKey(digest), Some(path)) => Some((SocketDirectory::new(path), digest)),
+        _ => None,
+    };
+    // Asked together, as the session waits for its hook.
+    let (session_host, resolved) = tokio::join!(
+        session_hosts::find(&app.config, registration.host_pid),
+        resolve(&app, shown.as_ref()),
+    );
+    let session_host = session_host?;
     let mut reported = reported_fields(&sid, registration.host_pid, session_host.as_ref());
     if session_host
         .as_ref()
@@ -128,40 +188,175 @@ pub(crate) async fn register(app: Arc<AppState>, sid: Id, body: &Fields) -> Resu
         record_outside_lock(&app, reported).await;
         return Ok(json!({"controllable": false}));
     }
+    match resolved.map(|resolved| Origin::of(resolved, session_host.as_ref())) {
+        None | Some(Origin::ItsTerminal) => {}
+        Some(Origin::Elsewhere) => {
+            return Err(refuse(&app, reported, Refusal::NotItsTerminal).await);
+        }
+        Some(Origin::Unknown) => {
+            return Err(Error::rejected(
+                StatusCode::SERVICE_UNAVAILABLE,
+                CANNOT_RESOLVE,
+            ));
+        }
+    }
     let controllable = session_host.is_some();
-    app.with_lock(move |locked| {
-        let outcome = match session_host {
-            Some(info) => {
-                let released = link(
-                    locked,
-                    &sid,
-                    &Link {
-                        name: info.name,
-                        program_pid: info.program_pid,
-                        location: info.location.to_string(),
-                        cwd: registration.cwd,
-                        takes_deliveries: info.takes_deliveries,
-                    },
-                )?;
-                // Under the board lock, so a poll never sees the old board gone without the move,
-                // or the linked id still moved away.
-                let moves = locked.moves();
-                // A resumed id may take the link without releasing any board.
-                moves.forget(sid.as_str());
-                for from in &released {
-                    moves.record(&from.session, sid.as_str(), Instant::now());
-                }
-                Outcome::Linked { released }
-            }
-            None => Outcome::NoSessionHost {
-                link_removed: unlink(locked, &sid)?,
-            },
-        };
-        locked.record(PendingEvents::from(registration_event(reported, &outcome)));
-        Ok(())
-    })
-    .await?;
+    let link = session_host.map(|info| Link {
+        name: info.name,
+        program_pid: info.program_pid,
+        location: info.location.to_string(),
+        cwd: registration.cwd,
+        takes_deliveries: info.takes_deliveries,
+    });
+    match (link, shown) {
+        (Some(link), Some((directory, _))) => {
+            link_unless_held(&app, &directory, &sid, &link, reported).await?;
+        }
+        (link, _) => {
+            app.with_lock(move |locked| settle(locked, &sid, link.as_ref(), reported))
+                .await?;
+        }
+    }
     Ok(json!({"controllable": controllable}))
+}
+
+/// What a report with a session key is answered when its session host cannot be asked.
+const CANNOT_RESOLVE: &str =
+    "the terminal of this session did not answer, so its tab was left as it is: try again";
+
+/// Where a report with a session key comes from.
+#[derive(Debug, PartialEq, Eq)]
+enum Origin {
+    /// From under the session host that made the key.
+    ItsTerminal,
+    Elsewhere,
+    /// The session host that may have made the key did not answer.
+    Unknown,
+}
+
+impl Origin {
+    /// Where the report comes from whose key resolved to `resolved` and whose process was found
+    /// under `session_host`.
+    fn of(resolved: io::Result<Resolution>, session_host: Option<&SessionInfo>) -> Self {
+        let is_found = |name: &SessionName| {
+            session_host.is_some_and(|session_host| session_host.name == name.as_str())
+        };
+        match resolved {
+            Ok(Resolution::Host(name)) if is_found(&name) => Self::ItsTerminal,
+            Ok(Resolution::Host(_) | Resolution::Dead) => Self::Elsewhere,
+            // The one the process was found under has said that its key is another.
+            Ok(Resolution::Unanswered(names))
+                if session_host.is_some() && !names.iter().any(is_found) =>
+            {
+                Self::Elsewhere
+            }
+            Ok(Resolution::Unanswered(_)) | Err(_) => Self::Unknown,
+        }
+    }
+}
+
+/// Asks the session hosts whose the `shown` key is, if there is one. A failure to ask is logged.
+async fn resolve(
+    app: &AppState,
+    shown: Option<&(SocketDirectory, SecretDigest)>,
+) -> Option<io::Result<Resolution>> {
+    let (directory, digest) = shown?;
+    let resolved = app
+        .session_keys
+        .resolve_afresh(directory, *digest)
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(
+                "cannot ask the session hosts in {}: {error}",
+                directory.path().display()
+            );
+        });
+    Some(resolved)
+}
+
+/// Links the session to `link` unless its board is linked to another session host that still runs.
+/// Whether that one has ended is asked without the board lock, so the link is looked at again under
+/// it, and the session host of a link that is new by then is asked in its turn.
+async fn link_unless_held(
+    app: &Arc<AppState>,
+    directory: &SocketDirectory,
+    sid: &Id,
+    link: &Link,
+    reported: Vec<(&'static str, Value)>,
+) -> Result<(), Error> {
+    let mut ended: Option<Link> = None;
+    loop {
+        let held = {
+            let (sid, link, reported) = (sid.clone(), link.clone(), reported.clone());
+            let ended = ended.clone();
+            app.with_lock(move |locked| {
+                let held = link_to_another(locked, &sid, &link)?;
+                if held.is_some() && held != ended {
+                    return Ok(held);
+                }
+                settle(locked, &sid, Some(&link), reported)?;
+                Ok(None)
+            })
+            .await?
+        };
+        let Some(held) = held else {
+            return Ok(());
+        };
+        if !session_hosts::has_ended(directory, &held.name, held.program_pid).await {
+            return Err(refuse(app, reported, Refusal::LinkedElsewhere).await);
+        }
+        ended = Some(held);
+    }
+}
+
+/// The link of the session's board, if it is to another session host than `link` is.
+fn link_to_another(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Option<Link>, Error> {
+    match locked.load(sid) {
+        Ok(board) => Ok(board.link().filter(|held| !is_same_program(held, link))),
+        Err(LoadError::NoBoard { .. }) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Links the session as `to` says, or unlinks it without one, and enters the report in the event
+/// log.
+fn settle(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    to: Option<&Link>,
+    reported: Vec<(&'static str, Value)>,
+) -> Result<(), Error> {
+    let outcome = match to {
+        Some(to) => {
+            let released = link(locked, sid, to)?;
+            // Under the board lock, so a poll never sees the old board gone without the move,
+            // or the linked id still moved away.
+            let moves = locked.moves();
+            // A resumed id may take the link without releasing any board.
+            moves.forget(sid.as_str());
+            for from in &released {
+                moves.record(&from.session, sid.as_str(), Instant::now());
+            }
+            Outcome::Linked { released }
+        }
+        None => Outcome::NoSessionHost {
+            link_removed: unlink(locked, sid)?,
+        },
+    };
+    locked.record(PendingEvents::from(registration_event(reported, &outcome)));
+    Ok(())
+}
+
+/// Enters the refused report in the event log and gives the answer to it.
+async fn refuse(
+    app: &Arc<AppState>,
+    mut reported: Vec<(&'static str, Value)>,
+    refusal: Refusal,
+) -> Error {
+    reported.push(("outcome", REFUSED.into()));
+    reported.push(("reason", refusal.reason().into()));
+    record_outside_lock(app, reported).await;
+    Error::forbidden(refusal.message())
 }
 
 /// The fields of the entry that are known before the outcome is: who reported and, when there is
@@ -243,7 +438,7 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
         };
         let same_program = other_board
             .link()
-            .is_some_and(|held| held.name == link.name && held.program_pid == link.program_pid);
+            .is_some_and(|held| is_same_program(&held, link));
         if other != sid.as_str() && same_program {
             left_behind.push((other_board.seq(), Carried::of(&other_board)));
             other_board.remove_link();
@@ -267,6 +462,11 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
         locked.save(sid.as_str(), &board)?;
     }
     Ok(released)
+}
+
+/// Whether two links are to the same run of a session host.
+fn is_same_program(one: &Link, other: &Link) -> bool {
+    one.name == other.name && one.program_pid == other.program_pid
 }
 
 /// Releases a session id whose board has just lost the link: a bare board is deleted with its
@@ -324,6 +524,30 @@ mod tests {
             viewers: Vec::new(),
             size_owner: None,
             takes_deliveries: false,
+        }
+    }
+
+    #[test]
+    fn a_session_key_is_of_the_terminal_only_when_its_session_host_runs_the_process() {
+        let api: SessionName = "api".parse().unwrap();
+        let web: SessionName = "web".parse().unwrap();
+        let found = session_host(SessionLocation::Host, 200);
+        let host = |name: &SessionName| Ok(Resolution::Host(name.clone()));
+        let unanswered = |name: &SessionName| Ok(Resolution::Unanswered(vec![name.clone()]));
+
+        for (resolved, session_host, origin) in [
+            (host(&api), Some(&found), Origin::ItsTerminal),
+            (host(&web), Some(&found), Origin::Elsewhere),
+            (host(&api), None, Origin::Elsewhere),
+            (Ok(Resolution::Dead), Some(&found), Origin::Elsewhere),
+            (Ok(Resolution::Dead), None, Origin::Elsewhere),
+            (unanswered(&api), Some(&found), Origin::Unknown),
+            (unanswered(&web), Some(&found), Origin::Elsewhere),
+            (unanswered(&web), None, Origin::Unknown),
+            (Err(io::Error::other("gone")), Some(&found), Origin::Unknown),
+        ] {
+            let case = format!("{resolved:?} {}", session_host.is_some());
+            assert_eq!(Origin::of(resolved, session_host), origin, "{case}");
         }
     }
 

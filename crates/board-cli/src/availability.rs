@@ -192,6 +192,7 @@ mod tests {
                 },
                 control,
                 systemctl: Systemctl::new(self.dir.path().join("systemctl")),
+                authorization: None,
             }
         }
 

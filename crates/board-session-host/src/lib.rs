@@ -12,6 +12,8 @@ pub mod presence;
 pub mod protocol;
 pub mod pty;
 pub mod recording;
+pub mod secret;
+pub mod session_key;
 pub mod snapshot;
 pub mod socket_dir;
 pub mod terminal;

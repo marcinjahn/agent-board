@@ -9,7 +9,7 @@ expression: "pretty(&host_command())"
         "hooks": [
           {
             "type": "command",
-            "command": "'/opt/board/bin/agent-board' event 'work-1' >/dev/null 2>&1 || true",
+            "command": "'/opt/board/bin/agent-board' event 'work-1' 2>/dev/null || true",
             "timeout": 10
           }
         ]

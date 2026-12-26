@@ -14,9 +14,10 @@ use super::viewer_queue::ViewerQueue;
 use super::viewers::ViewerId;
 use crate::Size;
 use crate::protocol::{self, Hello, Message, Role};
+use crate::secret::SecretDigest;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-const REFUSAL_TIMEOUT: Duration = Duration::from_secs(5);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long accepting pauses after a failure, such as running out of descriptors.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
@@ -93,8 +94,12 @@ pub(super) struct Opening {
 }
 
 /// Accepts connections for as long as it runs, serving each one that comes from this user, and
-/// hands what they ask to `requests`.
-pub(super) async fn accept_connections(listener: UnixListener, requests: mpsc::Sender<Request>) {
+/// hands what they ask to `requests`. `session_key` is the digest of the program's session key.
+pub(super) async fn accept_connections(
+    listener: UnixListener,
+    session_key: SecretDigest,
+    requests: mpsc::Sender<Request>,
+) {
     let uid = rustix::process::getuid().as_raw();
     loop {
         match listener.accept().await {
@@ -103,7 +108,7 @@ pub(super) async fn accept_connections(listener: UnixListener, requests: mpsc::S
                     .peer_cred()
                     .is_ok_and(|credentials| credentials.uid() == uid)
                 {
-                    tokio::spawn(serve(stream, requests.clone()));
+                    tokio::spawn(serve(stream, session_key, requests.clone()));
                 }
             }
             Err(_) => tokio::time::sleep(ACCEPT_BACKOFF).await,
@@ -112,7 +117,11 @@ pub(super) async fn accept_connections(listener: UnixListener, requests: mpsc::S
 }
 
 /// Serves one connection until it ends.
-pub(super) async fn serve(mut stream: UnixStream, requests: mpsc::Sender<Request>) {
+pub(super) async fn serve(
+    mut stream: UnixStream,
+    session_key: SecretDigest,
+    requests: mpsc::Sender<Request>,
+) {
     let ours = Hello::new(Role::SessionHost);
     let handshake = timeout(HANDSHAKE_TIMEOUT, protocol::accept(&mut stream, &ours));
     let Ok(Ok(opened)) = handshake.await else {
@@ -123,15 +132,24 @@ pub(super) async fn serve(mut stream: UnixStream, requests: mpsc::Sender<Request
         Role::Server => serve_role(stream, requests, Served::Server).await,
         Role::Listing => serve_role(stream, requests, Served::Listing).await,
         Role::Detach => serve_role(stream, requests, Served::Detach).await,
-        _ => refuse_role(&mut stream).await,
+        Role::SessionKey => {
+            let answer = Message::SessionKey {
+                digest: session_key,
+            };
+            answer_and_close(stream, &answer).await;
+        }
+        Role::SessionHost | Role::Unknown => {
+            let refused = Message::Refused {
+                reason: "unknown role".to_owned(),
+            };
+            answer_and_close(stream, &refused).await;
+        }
     }
 }
 
-async fn refuse_role(stream: &mut UnixStream) {
-    let refused = Message::Refused {
-        reason: "unknown role".to_owned(),
-    };
-    let _ = timeout(REFUSAL_TIMEOUT, protocol::write_message(stream, &refused)).await;
+/// Serves a connection that the session has no part in.
+async fn answer_and_close(mut stream: UnixStream, answer: &Message) {
+    let _ = timeout(ANSWER_TIMEOUT, protocol::write_message(&mut stream, answer)).await;
 }
 
 /// Hands the connection to the session, which writes to it through its queue, and relays what the
@@ -216,22 +234,26 @@ async fn write_queued(mut writer: OwnedWriteHalf, queue: ViewerQueue, drained: A
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::secret::SessionKey;
 
     const SIZE: Size = Size { cols: 80, rows: 24 };
 
     struct Fixture {
         peer: UnixStream,
         requests: mpsc::Receiver<Request>,
+        session_key: SecretDigest,
         serving: JoinHandle<()>,
     }
 
     fn start() -> Fixture {
         let (peer, host) = UnixStream::pair().unwrap();
         let (requests, requests_queue) = mpsc::channel(8);
+        let session_key = SessionKey::random().unwrap().digest();
         Fixture {
             peer,
             requests: requests_queue,
-            serving: tokio::spawn(serve(host, requests)),
+            session_key,
+            serving: tokio::spawn(serve(host, session_key, requests)),
         }
     }
 
@@ -275,6 +297,27 @@ mod tests {
             served.serving.await.unwrap();
             assert!(served.requests.try_recv().is_err(), "{role:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_session_key_role_is_told_the_digest_without_the_session() {
+        let mut served = start();
+
+        protocol::open(&mut served.peer, &Hello::new(Role::SessionKey))
+            .await
+            .unwrap();
+        let answer = protocol::read_message(&mut served.peer).await.unwrap();
+        let closed = protocol::read_message(&mut served.peer).await.unwrap();
+
+        assert_eq!(
+            answer,
+            Some(Message::SessionKey {
+                digest: served.session_key
+            })
+        );
+        assert_eq!(closed, None);
+        served.serving.await.unwrap();
+        assert!(served.requests.try_recv().is_err());
     }
 
     #[tokio::test]
