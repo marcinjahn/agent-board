@@ -834,19 +834,9 @@ impl<'a> LastingSession<'a> {
         is_live(&self.lifeline()).unwrap_or(false)
     }
 
-    /// The lifeline processes of this board's session.
+    /// How many lifeline processes this board's session has.
     fn lifelines(&self) -> usize {
-        let entry = self.board.entry();
-        let checkout = self.board.checkout().to_string_lossy().into_owned();
-        assert!(entry.starts_with(&checkout));
-        fs::read_dir("/proc")
-            .expect("the processes")
-            .filter_map(|process| fs::read(process.ok()?.path().join("cmdline")).ok())
-            .filter(|line| {
-                let line = String::from_utf8_lossy(line);
-                line.contains(&checkout) && line.contains(&format!("\0lifeline\0{SID}\0"))
-            })
-            .count()
+        self.board.lifeline_processes(SID).len()
     }
 }
 
@@ -854,7 +844,9 @@ impl Drop for LastingSession<'_> {
     fn drop(&mut self) {
         let _ = fs::remove_file(self.claude.file("keep"));
         let _ = self.process.wait();
-        // The lifeline follows the stand-in, which is gone, and ends before the board is removed.
+        // The lifeline follows the stand-in, which is gone, and has to end before the board is
+        // removed.
+        self.board.end_lifelines(SID, Duration::from_secs(10));
         wait_until(Duration::from_secs(10), || !self.lifeline_is_held());
     }
 }

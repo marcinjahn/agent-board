@@ -7,6 +7,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use board_core::board::Link;
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
 use super::{Board, DEPLOY_OWNER, POLL};
@@ -57,6 +58,37 @@ impl Board {
         let lifeline = File::create(path).expect("a lifeline");
         lifeline.lock().expect("the lifeline is held");
         self.lifelines.borrow_mut().push(lifeline);
+    }
+
+    /// The lifeline processes of the session that this board's hooks started.
+    pub fn lifeline_processes(&self, sid: &str) -> Vec<Pid> {
+        let checkout = self.checkout().to_string_lossy();
+        assert!(self.entry().starts_with(&*checkout));
+        let arguments = format!("\0lifeline\0{sid}\0");
+        fs::read_dir("/proc")
+            .expect("the processes")
+            .filter_map(|process| {
+                let process = process.ok()?;
+                let pid = process.file_name().to_str()?.parse().ok()?;
+                let line = fs::read(process.path().join("cmdline")).ok()?;
+                let line = String::from_utf8_lossy(&line);
+                (line.contains(&*checkout) && line.contains(&arguments))
+                    .then(|| Pid::from_raw(pid))?
+            })
+            .collect()
+    }
+
+    /// Ends the lifelines of a session whose program ends, which would otherwise notice that only
+    /// at their next look; whether none is left at `timeout`.
+    pub fn end_lifelines(&self, sid: &str, timeout: Duration) -> bool {
+        wait_until(timeout, || {
+            let running = self.lifeline_processes(sid);
+            for &pid in &running {
+                // One that has ended meanwhile is what is waited for.
+                let _ = kill_process(pid, Signal::TERM);
+            }
+            running.is_empty()
+        })
     }
 
     /// A deploy hub that takes requests: its Claude Code runs, and its board is linked to a session

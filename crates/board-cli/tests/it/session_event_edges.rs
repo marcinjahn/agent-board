@@ -12,8 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::common::Board;
-use crate::common::wait_until;
+use crate::common::{Board, Listening, wait_until};
 use crate::pty::{HookedSession, LinkedWorld, Location, by_agent, hook_sample, hooked_world};
 use board_core::lifeline::is_live;
 use board_core::store::Store;
@@ -136,14 +135,7 @@ fn holds_lifeline(world: &LinkedWorld, sid: &str) -> bool {
 
 /// How many lifeline processes of `sid` run for this board.
 fn lifelines(world: &LinkedWorld, sid: &str) -> usize {
-    let checkout = world.board.checkout().to_string_lossy().into_owned();
-    let arguments = format!("\0lifeline\0{sid}\0");
-    fs::read_dir("/proc")
-        .expect("/proc")
-        .filter_map(Result::ok)
-        .filter_map(|entry| fs::read_to_string(entry.path().join("cmdline")).ok())
-        .filter(|line| line.contains(&checkout) && line.contains(&arguments))
-        .count()
+    world.board.lifeline_processes(sid).len()
 }
 
 /// Waits until exactly one process holds the lifeline of `sid`; one started beside it gives up.
@@ -600,9 +592,10 @@ fn a_late_turn_end_leaves_a_question_asked_after_it_open() {
     session.quit();
 }
 
-/// Takes the port of a stopped board and hands every connection to `serve`, on a thread that
-/// lasts as long as the test's process. Gives the count of the connections.
-fn listen_in_place_of(board: &Board, serve: fn(TcpStream)) -> Arc<AtomicUsize> {
+/// Takes the port of a stopped board and hands every connection to `serve`, on a thread of its
+/// own. Gives the listener, which lets go of the port when it is dropped, and the count of the
+/// connections.
+fn listen_in_place_of(board: &Board, serve: fn(TcpStream)) -> (Listening, Arc<AtomicUsize>) {
     board.stop_serving();
     let mut bound = None;
     wait_until(PATIENCE, || {
@@ -615,13 +608,11 @@ fn listen_in_place_of(board: &Board, serve: fn(TcpStream)) -> Arc<AtomicUsize> {
     let listener = bound.expect("the port of the stopped server");
     let connections = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&connections);
-    thread::spawn(move || {
-        for stream in listener.incoming().map_while(Result::ok) {
-            counted.fetch_add(1, Ordering::SeqCst);
-            thread::spawn(move || serve(stream));
-        }
+    let listening = Listening::start(listener, move |stream| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        thread::spawn(move || serve(stream));
     });
-    connections
+    (listening, connections)
 }
 
 /// Answers a request as a server without the route does.
@@ -671,7 +662,7 @@ fn hooks_are_silent_against_a_server_without_the_route_and_a_stopped_one() {
     run_a_turn(&session);
     assert!(!world.board.answers(), "a hook started a server");
 
-    let connections = listen_in_place_of(&world.board, answer_not_found);
+    let (_listening, connections) = listen_in_place_of(&world.board, answer_not_found);
     run_a_turn(&session);
     assert!(connections.load(Ordering::SeqCst) > 0, "no event was sent");
 
@@ -684,7 +675,7 @@ fn an_interrupt_is_over_in_time_against_a_server_that_never_answers() {
     let world = hooked_world();
     let session = HookedSession::launch(&world, "api", Location::Host);
     session.start();
-    let connections = listen_in_place_of(&world.board, never_answer);
+    let (_listening, connections) = listen_in_place_of(&world.board, never_answer);
 
     let fired = Instant::now();
     session.fire(sample("Interrupt--esc-during-bash"));

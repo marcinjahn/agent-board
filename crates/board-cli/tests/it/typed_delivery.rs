@@ -225,7 +225,7 @@ mod a_hand_back {
         assert_eq!(session.next_prompt(), message);
         session.submit(&message);
         assert_delivered(&world, &session.sid, "choice");
-        session.quit();
+        session.quit_and_leave_the_lifeline_to_notice();
     }
 
     #[test]
@@ -403,7 +403,7 @@ fn an_answer_to_an_ended_session_fails() {
     let world = hooked_world();
     let session = launched(&world, Location::Host);
     let sid = session.sid.clone();
-    session.quit();
+    session.quit_and_leave_the_lifeline_to_notice();
 
     answer(&world, &sid, "choice", "A");
 

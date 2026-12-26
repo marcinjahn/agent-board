@@ -275,9 +275,27 @@ impl<'a> HookedSession<'a> {
         self.terminal.wait_for(b"more output");
     }
 
-    /// Ends the program, and returns once the launcher and the session's lifeline have ended.
+    /// Ends the program and the session's lifeline, and returns once both and the launcher have
+    /// ended.
     pub fn quit(mut self) {
         self.tell("quit");
+        // Before the launcher: in a cage the wrapper it runs waits for the lifeline too.
+        assert!(
+            self.world.board.end_lifelines(&self.sid, PATIENCE),
+            "the session still has a lifeline"
+        );
+        self.wait_for_the_end();
+    }
+
+    /// Ends the program, and returns once the launcher has ended and the session's lifeline, which
+    /// notices by itself, at its next look.
+    pub fn quit_and_leave_the_lifeline_to_notice(mut self) {
+        assert!(self.has_lifeline(), "the session has no lifeline");
+        self.tell("quit");
+        self.wait_for_the_end();
+    }
+
+    fn wait_for_the_end(&mut self) {
         assert_eq!(self.launcher.wait().code(), Some(0));
         wait_until(
             || !self.has_lifeline(),
