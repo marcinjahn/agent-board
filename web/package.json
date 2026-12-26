@@ -10,7 +10,8 @@
     "build": "vite build",
     "check": "tsc --noEmit",
     "test": "vitest run",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "licences": "node build/licences.mjs"
   },
   "dependencies": {
     "@preact/signals": "2.12.0",
