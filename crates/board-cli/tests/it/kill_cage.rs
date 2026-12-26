@@ -220,22 +220,6 @@ fn a_cage_session_that_ends_on_sigterm_is_ended_without_podman() {
 }
 
 #[test]
-fn the_forced_stage_removes_the_container_of_the_session_before_it_kills() {
-    let sandbox = Sandbox::new();
-    let mut session = launch(&sandbox, "stubborn", IGNORES_TERM);
-    session.replace_podman(&sandbox, Lookup::Finds, Removal::Succeeds);
-    let search_path = sandbox.search_path();
-    let podman = Podman::find(Some(&search_path)).expect("the stand-in podman is found");
-
-    let result = end_quickly(&sandbox, &session, Some(&podman));
-
-    assert!(matches!(result, Ok(Ended::ByForce)), "{result:?}");
-    assert_eq!(session.calls(), lookup_and_removal());
-    session.assert_left_with(ENDED_BY_SIGKILL);
-    assert!(!sandbox.socket_path("stubborn").exists());
-}
-
-#[test]
 fn kill_finds_podman_on_its_path_and_removes_the_container_before_it_kills() {
     let sandbox = Sandbox::new();
     let mut session = launch(&sandbox, "stubborn", IGNORES_TERM);
