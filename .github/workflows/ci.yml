@@ -20,21 +20,30 @@ env:
 jobs:
   rust:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install
+      # Before the cache step: a job that fails here saves no cache, which would lack the built
+      # dependencies and, under an unchanged key, would never be replaced.
+      - run: cargo fmt --check
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # A failed test run has built everything, and after a change of the lockfile the runs
+          # that follow would otherwise build the new dependencies again.
+          cache-on-failure: true
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest
-      - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo nextest run --locked --workspace --no-fail-fast
+      - run: df -h
+      - run: cargo nextest run --locked --workspace --profile ci
       - run: cargo test --doc --locked
+      - run: df -h
+        if: always()
 
   deny:
     runs-on: ubuntu-latest
