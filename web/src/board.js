@@ -34,6 +34,7 @@ import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as EndingStore from "./stores/ending.ts";
+import * as ImageStore from "./stores/images.ts";
 import { drop, put } from "./stores/keyed.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as NotificationStore from "./stores/notifications.ts";
@@ -41,6 +42,7 @@ import * as Remembered from "./stores/remembered.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
+import * as TerminalStore from "./stores/terminal.ts";
 import "./registered-views.ts";
 
 var Terminal = xterm.Terminal;
@@ -121,25 +123,7 @@ var ENTER = KEYS.find(function (spec) {
 var CTRL_V = { key: "v", code: "KeyV", keyCode: 86, ctrlKey: true };
 var SETTLE_MS = POLL_MS + 1000;
 
-var S = {
-  intake: new ImageAttach.ImageIntake(prepareImage), // the shown session's, too
-  pending: new ImageAttach.PendingImages(), // the shown session's, like the message box's text
-  sending: false, // a Send is putting images into the prompt
-  pendingHeld: false, // the room the row of pending images takes must not change
-  pendingPlacement: null, // what PageLayout.pendingRow() returned last
-  pickerStale: false, // the open file chooser belongs to a session no longer shown
-  statusUnderWay: false, // the image status is about work that still goes on
-  imageRefusals: [], // sentences the image status shows whenever no such work goes on
-  stateBrief: null, // what the bar says instead of the terminal's state, if anything
-  controlSid: null,
-  controlState: null,
-  terminal: null,
-  touch: null, // the finger dragging over the terminal
-  terminalButtonHeld: false, // a mouse button pressed on the scaled terminal is still down
-  terminalEnded: null, // the sid whose terminal said it ended
-  messageLeft: null, // {sid, text, images}: what was not sent when its Control view went off the page
-  terminalFocused: false, // the focus is in the terminal
-};
+ImageStore.intake.value = new ImageAttach.ImageIntake(prepareImage);
 
 function $(id) {
   return document.getElementById(id);
@@ -527,7 +511,10 @@ function followSession(fromPoll) {
   var sid = address.sid || SelectionStore.sid.value;
   if (!sid) return;
   var view = address.sid ? address.view : SelectionStore.view.value;
-  var terminal = S.terminal && S.terminal.sid === sid ? S.terminal : null;
+  var terminal =
+    TerminalStore.terminal.value && TerminalStore.terminal.value.sid === sid
+      ? TerminalStore.terminal.value
+      : null;
   var heldPolls =
     SelectionStore.held.value && SelectionStore.held.value.sid === sid
       ? SelectionStore.held.value.polls
@@ -538,10 +525,12 @@ function followSession(fromPoll) {
     sessions: BoardStore.sessions.value,
     moved: BoardStore.moved.value,
     terminalShown:
-      (!!terminal && S.controlSid === sid && S.controlState === "live") ||
+      (!!terminal &&
+        TerminalStore.controlSid.value === sid &&
+        TerminalStore.controlState.value === "live") ||
       (address.sid === sid && address.view === "control"),
     connectionOpen: !!terminal && terminal.connected,
-    endedByConnection: S.terminalEnded === sid,
+    endedByConnection: TerminalStore.terminalEnded.value === sid,
     heldPolls: heldPolls,
   });
   if (decision.action === "hold") {
@@ -563,8 +552,10 @@ function followSession(fromPoll) {
    address follows, and the terminal of `from` closes without giving the session size up. */
 function handOverSession(from, to, view) {
   if (hashTarget().sid === from) showFragment(to, view);
-  if (S.terminal && S.terminal.sid === from) SelectionStore.handOver.value = from;
-  if (S.messageLeft && S.messageLeft.sid === from) S.messageLeft.sid = to;
+  if (TerminalStore.terminal.value && TerminalStore.terminal.value.sid === from)
+    SelectionStore.handOver.value = from;
+  if (TerminalStore.messageLeft.value && TerminalStore.messageLeft.value.sid === from)
+    TerminalStore.messageLeft.value.sid = to;
   selectSession(to, view);
 }
 
@@ -657,7 +648,7 @@ function showStartingOver(over) {
   var shown = SelectionStore.startingShown.value;
   if ((shown.over && shown.over.line) === (over && over.line)) return;
   changeStartingShown({ over: over });
-  var t = S.terminal;
+  var t = TerminalStore.terminal.value;
   if (t && t.sid === shown.session.id) showTerminalState(t, terminalState(t));
   requestRender();
 }
@@ -690,8 +681,8 @@ function hasBesideTerminal() {
 function focusBesideTerminal() {
   if (!hasBesideTerminal()) return false;
   if (LayoutStore.shown.value.rail) closeControlView(false);
-  if (!S.terminal) return false;
-  S.terminal.term.focus();
+  if (!TerminalStore.terminal.value) return false;
+  TerminalStore.terminal.value.term.focus();
   return true;
 }
 
@@ -1934,11 +1925,16 @@ function controlState(session) {
   if (
     SelectionStore.held.value &&
     SelectionStore.held.value.sid === session.id &&
-    S.terminalEnded !== session.id
+    TerminalStore.terminalEnded.value !== session.id
   )
     return "live";
   var ending = session.ending && session.ending.state;
-  if (isEnded(session) || S.terminalEnded === session.id || ending === "ended") return "ended";
+  if (
+    isEnded(session) ||
+    TerminalStore.terminalEnded.value === session.id ||
+    ending === "ended"
+  )
+    return "ended";
   return session.controllable ? "live" : "unlinked";
 }
 
@@ -2004,46 +2000,48 @@ function showControl(session) {
   var sid = session ? session.id : null;
   var state = session ? controlState(session) : null;
   showControlHint(state);
-  if (sid === S.controlSid && state === S.controlState) return;
+  if (sid === TerminalStore.controlSid.value && state === TerminalStore.controlState.value) return;
   showControlMenu(false);
   /* Read before the old terminal is removed, which takes the focus with it. */
   var takeOver = SessionFollow.terminalSwitch({
     state: state,
     from: SelectionStore.handOver.value,
-    shown: S.controlSid,
+    shown: TerminalStore.controlSid.value,
     focusInTerminal: $("terminal-frame").contains(document.activeElement),
   });
   SelectionStore.handOver.value = null;
-  var shownBefore = S.controlSid;
-  var message = S.messageLeft;
-  S.controlSid = sid;
-  S.controlState = state;
+  var shownBefore = TerminalStore.controlSid.value;
+  var message = TerminalStore.messageLeft.value;
+  TerminalStore.controlSid.value = sid;
+  TerminalStore.controlState.value = state;
   closeTerminal(takeOver.keepSize);
   /* The session menu shows this line also with no Control view. */
   if (!sid) showControlState("", CONTROL_MARKS.none);
   if (!takeOver.keepMessage) {
-    S.messageLeft = sid ? null : messageLeftBehind(shownBefore);
+    TerminalStore.messageLeft.value = sid ? null : messageLeftBehind(shownBefore);
     emptyMessageBox();
     dropPendingImages();
     /* Before the terminal opens, which takes its size from the room this leaves. */
     if (state === "live" && message && message.sid === sid) putMessageBack(message);
   }
-  if (state === "live") S.terminal = openTerminal(sid);
+  if (state === "live") TerminalStore.terminal.value = openTerminal(sid);
   showTerminalKeys();
-  if (S.terminal && takeOver.focus) S.terminal.term.focus();
+  if (TerminalStore.terminal.value && takeOver.focus) TerminalStore.terminal.value.term.focus();
 }
 
 function messageLeftBehind(sid) {
   var text = $("message-text").value;
-  var images = S.pending.list();
-  return text || images.length ? { sid: sid, text: text, images: images } : S.messageLeft;
+  var images = ImageStore.pending.value.list();
+  return text || images.length
+    ? { sid: sid, text: text, images: images }
+    : TerminalStore.messageLeft.value;
 }
 
 function putMessageBack(message) {
   $("message-text").value = message.text;
-  S.pending.putBack(message.images);
+  ImageStore.pending.value.putBack(message.images);
   renderPendingImages();
-  var failed = S.pending.list().filter(function (entry) {
+  var failed = ImageStore.pending.value.list().filter(function (entry) {
     return entry.state === "failed";
   })[0];
   if (failed) showImageStatus(failed.reason);
@@ -2196,9 +2194,14 @@ function renderBar(session) {
 /* What the open Control view's terminal says while it is not connected, in its short form
    where it has one; "" otherwise. */
 function terminalNote(session) {
-  if (!S.terminal || LayoutStore.shown.value.decisions || S.controlSid !== session.id) return "";
+  if (
+    !TerminalStore.terminal.value ||
+    LayoutStore.shown.value.decisions ||
+    TerminalStore.controlSid.value !== session.id
+  )
+    return "";
   var state = $("control-state").textContent;
-  return state === "Connected" ? "" : S.stateBrief || state;
+  return state === "Connected" ? "" : TerminalStore.stateBrief.value || state;
 }
 
 function otherSessionsWaiting() {
@@ -2288,7 +2291,7 @@ function updateLayout() {
     cellWidth: cellWidth(terminalFontSize(), cssValue("--terminal-font")),
   };
   /* The size differs between the window sizes, and the line height follows the zoom. */
-  if (S.terminal) sizeTerminalFont(S.terminal.term);
+  if (TerminalStore.terminal.value) sizeTerminalFont(TerminalStore.terminal.value.term);
   LayoutStore.needed.value = PageLayout.sideBySideWidth(desk);
   var arrangement = PageLayout.arrangement({
     windowWidth: window.innerWidth,
@@ -2355,18 +2358,18 @@ function showSideBySide(on) {
    terminal is not a stop of Tab; the hint in the Control bar says which way the focus goes
    next. */
 function showTerminalKeys() {
-  var input = S.terminal && S.terminal.term.textarea;
+  var input = TerminalStore.terminal.value && TerminalStore.terminal.value.term.textarea;
   if (input) {
     if (LayoutStore.sideBySide.value) input.tabIndex = -1;
     else input.removeAttribute("tabindex");
   }
   var keys = $("control-keys");
-  var named = LayoutStore.sideBySide.value && !!S.terminal;
+  var named = LayoutStore.sideBySide.value && !!TerminalStore.terminal.value;
   keys.hidden = !named;
   keys.replaceChildren();
   if (named)
     keys.append(
-      S.terminalFocused
+      TerminalStore.terminalFocused.value
         ? keyHint(["Alt", "`"], "back to Decisions")
         : keyHint(["i"], "or click to type here"),
     );
@@ -2445,7 +2448,7 @@ var DIVIDER = {
   storedWidth: PageLayout.decisionsWidth,
   keyAction: PageLayout.dividerKey,
   values: function (width, halves) {
-    var size = S.terminal ? fittingSize(S.terminal) : null;
+    var size = TerminalStore.terminal.value ? fittingSize(TerminalStore.terminal.value) : null;
     return PageLayout.separatorValues(width, halves, size ? size.cols : null);
   },
 };
@@ -2489,7 +2492,7 @@ function startAdjustment(handle) {
     keysDown: [], // the codes of the handle's keys that are held, without a drag
     endTimer: 0, // ends the adjustment made with keys, once none has been held for a while
   };
-  if (S.terminal) S.terminal.size.adjustmentStarted();
+  if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.adjustmentStarted();
 }
 
 /* A step of an adjustment, unlike the press that starts a drag, is a use of the page. Only the
@@ -2498,7 +2501,7 @@ function startAdjustment(handle) {
 function countAsUse() {
   if (LayoutStore.adjustment.value.counted) return;
   LayoutStore.adjustment.value.counted = true;
-  if (S.terminal) S.terminal.size.used();
+  if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.used();
 }
 
 function adjustWidth(width) {
@@ -2535,9 +2538,9 @@ function endAdjustment(cut) {
     readStoredWidth(ended.handle);
   }
   if (sizeColumns()) rescaleTerminalSoon();
-  if (!S.terminal) return;
-  if (cut) S.terminal.size.adjustmentCut();
-  else S.terminal.size.adjustmentEnded(widthChanged);
+  if (!TerminalStore.terminal.value) return;
+  if (cut) TerminalStore.terminal.value.size.adjustmentCut();
+  else TerminalStore.terminal.value.size.adjustmentEnded(widthChanged);
 }
 
 function startHandleDrag(handle, e) {
@@ -2684,7 +2687,7 @@ function endReason(session) {
 }
 
 function controlSession() {
-  return S.controlSid ? sessionOf(S.controlSid) : null;
+  return TerminalStore.controlSid.value ? sessionOf(TerminalStore.controlSid.value) : null;
 }
 
 /* The session whose End session control the page offers: under the bar the one on screen,
@@ -2725,7 +2728,7 @@ function endSession(sid) {
         var uncontrollable = refused === "this session is not controllable";
         /* No longer a starting session: the refreshed board shows what became of it. */
         var gone = starting && reply.status === 404;
-        if (ended) S.terminalEnded = sid;
+        if (ended) TerminalStore.terminalEnded.value = sid;
         else if (!reply.ok && !uncontrollable && !gone)
           EndingStore.endError.value = {
             sid: sid,
@@ -2756,7 +2759,7 @@ function awaitStartingEnd(sid) {
   setTimeout(function () {
     if (EndingStore.endRequests.value[sid] !== request) return;
     drop(EndingStore.endRequests, sid);
-    if (S.controlSid === sid)
+    if (TerminalStore.controlSid.value === sid)
       EndingStore.endError.value = {
         sid: sid,
         reason: "Could not end this session: it is still running",
@@ -2843,7 +2846,7 @@ function renderEndControl(session) {
   actions.replaceChildren();
   if (shown) append(actions, endControlParts(shown, stage, reason));
   DrawingStore.endingShown.value = stage === "ending";
-  enableControlInputs(!!S.terminal && S.terminal.connected);
+  enableControlInputs(!!TerminalStore.terminal.value && TerminalStore.terminal.value.connected);
   var first = actions.querySelector("button");
   if (focused && first) first.focus({ preventScroll: true });
   rescaleTerminalSoon();
@@ -2970,9 +2973,9 @@ function openTerminal(sid) {
 
 function closeTerminal(keepSize) {
   endAdjustment(true);
-  var t = S.terminal;
+  var t = TerminalStore.terminal.value;
   if (!t) return;
-  S.terminal = null;
+  TerminalStore.terminal.value = null;
   if (t.pasteKey) t.pasteKey.cancel();
   closeImageLine(t);
   /* The same session host is behind the new sid, and its new connection takes the size within
@@ -2984,7 +2987,7 @@ function closeTerminal(keepSize) {
   clearTimeout(t.retryTimer);
   if (!keepSize) dropTerminalSocket(t);
   t.term.dispose();
-  S.terminalFocused = false;
+  TerminalStore.terminalFocused.value = false;
   $("terminal-frame").replaceChildren();
   $("terminal-frame").style.height = "";
   enableControlInputs(false);
@@ -3045,7 +3048,8 @@ function terminalTheme() {
 }
 
 function paintTerminal() {
-  if (S.terminal) S.terminal.term.options.theme = terminalTheme();
+  if (TerminalStore.terminal.value)
+    TerminalStore.terminal.value.term.options.theme = terminalTheme();
 }
 
 function connectTerminal(t) {
@@ -3094,7 +3098,7 @@ function terminalState(t) {
    page opens none while the board does not list the session, so one that is neither open nor
    about to be opened is lost. */
 function startingConnection(id) {
-  var t = S.terminal;
+  var t = TerminalStore.terminal.value;
   if (!t || t.sid !== id) return "lost";
   if (t.connected) return "open";
   return t.retries < 2 && (t.socket || t.retryTimer) ? "connecting" : "lost";
@@ -3102,7 +3106,7 @@ function startingConnection(id) {
 
 /* Connects the terminal again once the board lists its starting session again. */
 function resumeStartingTerminal(id) {
-  var t = S.terminal;
+  var t = TerminalStore.terminal.value;
   if (t && t.sid === id && !t.socket && !t.retryTimer && startingListed(id)) connectTerminal(t);
 }
 
@@ -3152,19 +3156,19 @@ function watchTerminalSilence(t) {
 
 /* Coming back to the page or to the network retries at once rather than after the delay. */
 function wakeTerminal() {
-  var t = S.terminal;
+  var t = TerminalStore.terminal.value;
   if (t && !t.socket && !document.hidden) connectTerminal(t);
 }
 
 function controlMark(t) {
   if (t.connected) return CONTROL_MARKS.connected;
-  if (S.terminalEnded === t.sid || startingOver(t.sid)) return CONTROL_MARKS.none;
+  if (TerminalStore.terminalEnded.value === t.sid || startingOver(t.sid)) return CONTROL_MARKS.none;
   return t.retries ? CONTROL_MARKS.reconnecting : CONTROL_MARKS.connecting;
 }
 
 function showTerminalState(t, state) {
   showControlState(state.line, controlMark(t));
-  S.stateBrief = state.brief || null;
+  TerminalStore.stateBrief.value = state.brief || null;
   showBarTitle();
   enableControlInputs(t.connected);
 }
@@ -3173,14 +3177,15 @@ function showTerminalState(t, state) {
 function enableControlInputs(connected) {
   var sends = connected && !DrawingStore.endingShown.value;
   $("message-text").disabled = DrawingStore.endingShown.value;
-  $("message-text").readOnly = S.sending;
-  $("message-send").disabled = !sends || S.sending || S.intake.isBusy();
+  $("message-text").readOnly = ImageStore.sending.value;
+  $("message-send").disabled =
+    !sends || ImageStore.sending.value || ImageStore.intake.value.isBusy();
   $("key-row").querySelectorAll("button").forEach(function (button) {
     button.disabled = !sends;
   });
-  $("image-add").disabled = !sends || S.sending;
+  $("image-add").disabled = !sends || ImageStore.sending.value;
   $("pending-images").querySelectorAll("button").forEach(function (button) {
-    button.disabled = S.sending;
+    button.disabled = ImageStore.sending.value;
   });
 }
 
@@ -3191,7 +3196,7 @@ function enableControlInputs(connected) {
    While images go into the prompt it keeps its height, as the row of pending images does, unless
    the viewport changes: a changed room resizes the session, which ends the wait for a label. */
 function sizeMessageBox() {
-  if (S.pendingHeld && placedInThisViewport()) {
+  if (ImageStore.pendingHeld.value && placedInThisViewport()) {
     placePendingImages();
     return;
   }
@@ -3246,7 +3251,7 @@ function revealCaret(field) {
 /* Called while the field's height is auto, which is one line: the room and the message box are
    then measured in one state, and with the inputs at their lowest. */
 function compactMessageHeight(wanted) {
-  var t = S.terminal;
+  var t = TerminalStore.terminal.value;
   var room = t && terminalRoom();
   var rows = room && TerminalSize.leastHeight(room, terminalCell(t));
   if (!rows) return wanted;
@@ -3271,14 +3276,14 @@ function emptyMessageBox() {
 }
 
 function sendMessage() {
-  var t = S.terminal;
+  var t = TerminalStore.terminal.value;
   var field = $("message-text");
-  if (!t || !t.connected || S.sending || S.intake.isBusy()) return;
-  var images = t.line ? S.pending.list() : [];
+  if (!t || !t.connected || ImageStore.sending.value || ImageStore.intake.value.isBusy()) return;
+  var images = t.line ? ImageStore.pending.value.list() : [];
   if (field.value === "" && !images.length) return;
   clearFinishedStatus();
   if (images.length || (t.line && t.line.isBusy())) {
-    S.sending = true;
+    ImageStore.sending.value = true;
     holdPendingImages(true);
     enableControlInputs(true);
     t.line.send(images, field.value);
@@ -3358,7 +3363,8 @@ function buildKeyRow() {
         text: spec.label,
         onpointerdown: keepFocus,
         onclick: function () {
-          if (S.terminal && S.terminal.connected) pressKey(S.terminal, spec);
+          if (TerminalStore.terminal.value && TerminalStore.terminal.value.connected)
+            pressKey(TerminalStore.terminal.value, spec);
         },
       });
     }),
@@ -3384,7 +3390,7 @@ function buildImageControls() {
     multiple: true,
     hidden: true,
     onchange: function () {
-      if (!S.pickerStale) giveImages("button", Array.from(field.files));
+      if (!ImageStore.pickerStale.value) giveImages("button", Array.from(field.files));
       field.value = "";
     },
   });
@@ -3401,7 +3407,7 @@ function buildImageControls() {
         hidden: true,
         onpointerdown: keepFocus,
         onclick: function () {
-          S.pickerStale = false;
+          ImageStore.pickerStale.value = false;
           field.click();
         },
       },
@@ -3447,7 +3453,7 @@ function openImageLine(t) {
         return ImageAttach.readPrompt(t.term.buffer.active);
       },
       upload: function (entry, done) {
-        S.pending.sending(entry.id);
+        ImageStore.pending.value.sending(entry.id);
         renderPendingImages();
         uploadImage(t.sid, entry.image, done);
       },
@@ -3473,17 +3479,17 @@ function openImageLine(t) {
         pressKey(t, ENTER);
       },
       taken: function (entry) {
-        var removed = S.pending.remove(entry.id);
+        var removed = ImageStore.pending.value.remove(entry.id);
         renderPendingImages();
         return removed;
       },
       kept: function (entries, reason) {
-        S.pending.keep(entries, reason);
+        ImageStore.pending.value.keep(entries, reason);
         renderPendingImages();
       },
       status: showImageStatus,
       ended: function (sent) {
-        S.sending = false;
+        ImageStore.sending.value = false;
         enableControlInputs(t.connected);
         /* Read-only since the Send began, so it holds just what was sent. */
         if (sent) $("message-text").value = "";
@@ -3511,10 +3517,10 @@ function openImageLine(t) {
 function closeImageLine(t) {
   if (!t.line) return;
   var dropped = t.line.drop();
-  S.pending.keep(dropped.images, dropped.reason);
+  ImageStore.pending.value.keep(dropped.images, dropped.reason);
   t.line = null;
-  S.sending = false;
-  if (S.statusUnderWay) showImageStatus(null);
+  ImageStore.sending.value = false;
+  if (ImageStore.statusUnderWay.value) showImageStatus(null);
   renderPendingImages();
   holdPendingImages(false);
 }
@@ -3561,7 +3567,7 @@ function stopEvent(e) {
 }
 
 function pasteIntoTerminal(e) {
-  var t = S.terminal;
+  var t = TerminalStore.terminal.value;
   if (!answersImages(t) || !e.clipboardData) return;
   var handed = handedOver(e.clipboardData, false);
   var action = t.pasteKey ? t.pasteKey.pasted(handed.kind) : handed.kind;
@@ -3571,7 +3577,7 @@ function pasteIntoTerminal(e) {
 }
 
 function pasteIntoMessageBox(e) {
-  if (!answersImages(S.terminal) || !e.clipboardData) return;
+  if (!answersImages(TerminalStore.terminal.value) || !e.clipboardData) return;
   var handed = handedOver(e.clipboardData, false);
   if (handed.kind !== "images") return;
   stopEvent(e);
@@ -3583,14 +3589,15 @@ function pasteIntoMessageBox(e) {
 function takeDrops(zone, from) {
   function takes(e) {
     return (
-      answersImages(S.terminal) && Array.from(e.dataTransfer.types).indexOf("Files") >= 0
+      answersImages(TerminalStore.terminal.value) &&
+      Array.from(e.dataTransfer.types).indexOf("Files") >= 0
     );
   }
   zone.addEventListener("dragover", function (e) {
     if (!takes(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
-    zone.classList.toggle("drop-target", !!S.terminal.line);
+    zone.classList.toggle("drop-target", !!TerminalStore.terminal.value.line);
   });
   zone.addEventListener("dragleave", function (e) {
     if (!zone.contains(e.relatedTarget)) zone.classList.remove("drop-target");
@@ -3607,7 +3614,7 @@ function takeDrops(zone, from) {
 /* The one way in for images, whether pasted, dropped or chosen. `from` is as
    ImageAttach.destination() takes it, and is judged now, not when the images are ready. */
 function giveImages(from, files) {
-  var t = S.terminal;
+  var t = TerminalStore.terminal.value;
   clearFinishedStatus();
   if (t && !t.line) {
     refuseImages([ImageAttach.SENTENCES.notRegistered]);
@@ -3618,13 +3625,13 @@ function giveImages(from, files) {
     from: from,
     messageFocused: document.activeElement === field,
     messageText: field.value,
-    pending: S.pending.list().length,
+    pending: ImageStore.pending.value.list().length,
   });
-  S.intake.give(files, function (images, refusals) {
+  ImageStore.intake.value.give(files, function (images, refusals) {
     /* A session followed to its new id has a new terminal and line; as with images already in
        the line, those not yet in the prompt then wait at the message box. */
-    if (destination === "prompt" && t && t === S.terminal) pasteImages(t, images);
-    else if (S.pending.add(images).length)
+    if (destination === "prompt" && t && t === TerminalStore.terminal.value) pasteImages(t, images);
+    else if (ImageStore.pending.value.add(images).length)
       refusals = refusals.concat(ImageAttach.SENTENCES.tooMany);
     renderPendingImages();
     if (refusals.length) refuseImages(refusals);
@@ -3637,7 +3644,7 @@ function pasteImages(t, images) {
   holdPendingImages(true);
   t.line.pasteImages(
     images.map(function (image) {
-      return S.pending.enter(image);
+      return ImageStore.pending.value.enter(image);
     }),
   );
 }
@@ -3696,24 +3703,26 @@ function madeSmaller(file) {
 
 /* A refusal must outlast the sentences about images under way, also those that start after it. */
 function refuseImages(sentences) {
-  S.imageRefusals = Array.from(new Set(S.imageRefusals.concat(sentences)));
-  if (!S.statusUnderWay) showImageStatus(null);
+  ImageStore.imageRefusals.value = Array.from(
+    new Set(ImageStore.imageRefusals.value.concat(sentences)),
+  );
+  if (!ImageStore.statusUnderWay.value) showImageStatus(null);
 }
 
 /* Null clears the status line. A sentence about work still under way cannot be closed. */
 function showImageStatus(sentence, underWay) {
   var line = $("image-status");
   if (!underWay) {
-    sentence = (sentence ? [sentence] : []).concat(S.imageRefusals).join(" · ");
+    sentence = (sentence ? [sentence] : []).concat(ImageStore.imageRefusals.value).join(" · ");
   }
-  S.statusUnderWay = !!sentence && !!underWay;
+  ImageStore.statusUnderWay.value = !!sentence && !!underWay;
   var appears = line.classList.contains("shown") !== !!sentence;
   var text = line.querySelector(".image-status-text");
   line.classList.toggle("shown", !!sentence);
-  line.querySelector(".mark").hidden = !S.statusUnderWay;
+  line.querySelector(".mark").hidden = !ImageStore.statusUnderWay.value;
   text.textContent = sentence || "";
   text.scrollTop = 0;
-  line.querySelector("button").hidden = !sentence || S.statusUnderWay;
+  line.querySelector("button").hidden = !sentence || ImageStore.statusUnderWay.value;
   fitImageStatus();
   /* In the flow, a line that comes or goes changes the terminal's room. */
   if (appears && wrap().classList.contains("short-upright")) rescaleTerminalSoon();
@@ -3744,8 +3753,8 @@ function fitImageStatus() {
 }
 
 function clearFinishedStatus() {
-  if (S.statusUnderWay) return;
-  S.imageRefusals = [];
+  if (ImageStore.statusUnderWay.value) return;
+  ImageStore.imageRefusals.value = [];
   showImageStatus(null);
 }
 
@@ -3753,7 +3762,7 @@ function clearFinishedStatus() {
    replaced. */
 function renderPendingImages() {
   var row = $("pending-images");
-  var entries = S.pending.list();
+  var entries = ImageStore.pending.value.list();
   var had = row.children.length > 0;
   var nodes = new Map();
   Array.from(row.children).forEach(function (node) {
@@ -3772,7 +3781,7 @@ function renderPendingImages() {
     describePendingImage(node, entries[at], at + 1);
     if (row.children[at] !== node) row.insertBefore(node, row.children[at] || null);
   });
-  enableControlInputs(!!S.terminal && S.terminal.connected);
+  enableControlInputs(!!TerminalStore.terminal.value && TerminalStore.terminal.value.connected);
   if (had !== entries.length > 0) rescaleTerminalSoon();
 }
 
@@ -3800,7 +3809,7 @@ function pendingImageNode(entry) {
         class: "btn quiet pending-remove",
         onpointerdown: keepFocus,
         onclick: function () {
-          S.pending.remove(entry.id);
+          ImageStore.pending.value.remove(entry.id);
           renderPendingImages();
         },
       },
@@ -3840,12 +3849,12 @@ function describePendingImage(node, entry, position) {
 }
 
 function dropPendingImages() {
-  S.pickerStale = true;
-  S.intake.drop();
-  S.imageRefusals = [];
-  S.pendingHeld = false;
-  S.pendingPlacement = null;
-  S.pending.clear();
+  ImageStore.pickerStale.value = true;
+  ImageStore.intake.value.drop();
+  ImageStore.imageRefusals.value = [];
+  ImageStore.pendingHeld.value = false;
+  ImageStore.pendingPlacement.value = null;
+  ImageStore.pending.value.clear();
   showImageStatus(null);
   renderPendingImages();
   /* At once, so that a terminal opened next is measured without the row. */
@@ -3855,7 +3864,7 @@ function dropPendingImages() {
 /* While held, the room the row and the message box take stays as it is, even once they are
    empty. */
 function holdPendingImages(held) {
-  S.pendingHeld = held;
+  ImageStore.pendingHeld.value = held;
   if (!held) growMessageBox();
 }
 
@@ -3865,7 +3874,7 @@ function visibleHeight() {
 
 /* Whether the row was last placed in the viewport as it is now. */
 function placedInThisViewport() {
-  var placed = S.pendingPlacement;
+  var placed = ImageStore.pendingPlacement.value;
   return !!placed && placed.width === window.innerWidth && placed.height === visibleHeight();
 }
 
@@ -3880,7 +3889,7 @@ function showPendingRow(placement, sizeInputs) {
   var row = $("pending-images");
   var hidden = placement.place === "none";
   var over = placement.place === "over";
-  S.pendingPlacement = placement;
+  ImageStore.pendingPlacement.value = placement;
   function show() {
     row.hidden = hidden;
     row.classList.toggle("over", over);
@@ -3900,9 +3909,9 @@ function pendingPlacement() {
   var style = getComputedStyle(frame);
   var gap = parseFloat(getComputedStyle(inputs).rowGap) || 0;
   var inFlow = !row.hidden && !row.classList.contains("over");
-  return PageLayout.pendingRow(S.pendingPlacement, {
-    images: S.pending.list().length,
-    held: S.pendingHeld,
+  return PageLayout.pendingRow(ImageStore.pendingPlacement.value, {
+    images: ImageStore.pending.value.list().length,
+    held: ImageStore.pendingHeld.value,
     compact: LayoutStore.compact.value,
     width: window.innerWidth,
     height: visibleHeight(),
@@ -3936,7 +3945,7 @@ function terminalMessage(t, text) {
       startingTerminalEnded(t, frame.exitCode);
       return;
     }
-    S.terminalEnded = t.sid;
+    TerminalStore.terminalEnded.value = t.sid;
     showTerminalState(t, { line: "Ended" });
     render();
   }
@@ -3951,8 +3960,8 @@ function startingTerminalEnded(t, exitCode) {
 }
 
 function forgetTerminalEnd() {
-  var session = sessionOf(S.terminalEnded);
-  if (!session || !session.live) S.terminalEnded = null;
+  var session = sessionOf(TerminalStore.terminalEnded.value);
+  if (!session || !session.live) TerminalStore.terminalEnded.value = null;
 }
 
 /* The session host sends terminal queries only to the responder, yet a query already on its
@@ -4091,7 +4100,7 @@ function placeTerminal(t) {
    would give no click; the touch events therefore stop at the frame. */
 function startTerminalTouch(e) {
   e.stopPropagation();
-  S.touch =
+  TerminalStore.touch.value =
     e.touches.length === 1
       ? { x: e.touches[0].clientX, y: e.touches[0].clientY, pending: 0, travelled: 0 }
       : null;
@@ -4099,10 +4108,10 @@ function startTerminalTouch(e) {
 
 function moveTerminalTouch(e) {
   e.stopPropagation();
-  var t = S.terminal;
-  var drag = S.touch;
+  var t = TerminalStore.terminal.value;
+  var drag = TerminalStore.touch.value;
   if (!t || !drag || e.touches.length !== 1) {
-    S.touch = null;
+    TerminalStore.touch.value = null;
     return;
   }
   var touch = e.touches[0];
@@ -4143,11 +4152,12 @@ function moveTerminalTouch(e) {
    not end in a click either. */
 function endTerminalTouch(e) {
   e.stopPropagation();
-  var drag = S.touch;
-  S.touch = null;
+  var drag = TerminalStore.touch.value;
+  TerminalStore.touch.value = null;
   if (!drag) return;
   if (drag.travelled >= TERMINAL_TAP_SLOP) e.preventDefault();
-  else if (e.type === "touchend" && S.terminal) S.terminal.term.focus();
+  else if (e.type === "touchend" && TerminalStore.terminal.value)
+    TerminalStore.terminal.value.term.focus();
 }
 
 /* Where a point on the scaled terminal lies on the unscaled one. */
@@ -4158,12 +4168,13 @@ function unscaledPoint(t, clientX, clientY) {
 
 function unscalePointerEvent(e) {
   if (!e.isTrusted) return;
-  var held = S.terminalButtonHeld && (e.type === "mousemove" || e.type === "mouseup");
-  if (e.type === "mouseup") S.terminalButtonHeld = false;
-  var t = S.terminal;
+  var held =
+    TerminalStore.terminalButtonHeld.value && (e.type === "mousemove" || e.type === "mouseup");
+  if (e.type === "mouseup") TerminalStore.terminalButtonHeld.value = false;
+  var t = TerminalStore.terminal.value;
   if (!t || t.scale >= 1) return;
   if (!held && !t.term.element.contains(e.target)) return;
-  if (e.type === "mousedown") S.terminalButtonHeld = true;
+  if (e.type === "mousedown") TerminalStore.terminalButtonHeld.value = true;
   e.stopImmediatePropagation();
   var point = unscaledPoint(t, e.clientX, e.clientY);
   var init = {
@@ -5961,7 +5972,8 @@ function updateKeyboard() {
     finePointer: finePointer.matches,
     textFocused:
       !!field &&
-      (field === $("message-text") || (!!S.terminal && field === S.terminal.term.textarea)),
+      (field === $("message-text") ||
+        (!!TerminalStore.terminal.value && field === TerminalStore.terminal.value.term.textarea)),
     width: width,
     visibleHeight: height,
     settled: LayoutStore.viewportSettling.value === null,
@@ -7478,15 +7490,16 @@ buildMessageBox();
 buildKeyRow();
 buildImageControls();
 $("terminal-frame").addEventListener("click", function () {
-  if (S.terminal) S.terminal.term.focus();
+  if (TerminalStore.terminal.value) TerminalStore.terminal.value.term.focus();
 });
 $("terminal-frame").addEventListener("focusin", function () {
-  S.terminalFocused = true;
+  TerminalStore.terminalFocused.value = true;
   showTerminalKeys();
 });
 $("terminal-frame").addEventListener("focusout", function () {
-  S.terminalFocused = false;
-  if (S.terminal && S.terminal.pasteKey) S.terminal.pasteKey.cancel();
+  TerminalStore.terminalFocused.value = false;
+  if (TerminalStore.terminal.value && TerminalStore.terminal.value.pasteKey)
+    TerminalStore.terminal.value.pasteKey.cancel();
   showTerminalKeys();
 });
 /* Ahead of xterm.js, which pastes text and stops the event. */
@@ -7517,9 +7530,9 @@ function rescaleTerminalSoon() {
   requestAnimationFrame(function () {
     if (LayoutStore.compact.value) sizeMessageBox();
     else placePendingImages();
-    if (S.terminal) {
-      rescaleTerminal(S.terminal);
-      S.terminal.size.roomChanged();
+    if (TerminalStore.terminal.value) {
+      rescaleTerminal(TerminalStore.terminal.value);
+      TerminalStore.terminal.value.size.roomChanged();
     }
     /* After the frame has its height, which outside the compact view moves the line. */
     fitImageStatus();
@@ -7580,7 +7593,11 @@ if (document.fonts) document.fonts.ready.then(rescaleTerminalSoon);
 /* A row drawn while the symbols font was still loading can keep the fallback glyph. */
 if (document.fonts) {
   document.fonts.addEventListener("loadingdone", function () {
-    if (S.terminal) S.terminal.term.refresh(0, S.terminal.term.rows - 1);
+    if (TerminalStore.terminal.value)
+      TerminalStore.terminal.value.term.refresh(
+        0,
+        TerminalStore.terminal.value.term.rows - 1,
+      );
   });
 }
 window.addEventListener("online", wakeTerminal);
@@ -7596,26 +7613,26 @@ poll();
 loadAddresses();
 setInterval(poll, POLL_MS);
 window.addEventListener("focus", function () {
-  if (S.terminal) S.terminal.size.focused(true);
+  if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.focused(true);
 });
 window.addEventListener("blur", function () {
-  if (S.terminal) S.terminal.size.focused(false);
+  if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.focused(false);
 });
 window.addEventListener("pagehide", function () {
-  if (S.terminal) S.terminal.size.visible(false);
+  if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.visible(false);
 });
 ["pointerdown", "keydown"].forEach(function (type) {
   $("control-live").addEventListener(
     type,
     function (e) {
       /* A key the page presses itself says nothing about where the user is. */
-      if (S.terminal && e.isTrusted) S.terminal.size.used();
+      if (TerminalStore.terminal.value && e.isTrusted) TerminalStore.terminal.value.size.used();
     },
     { capture: true, passive: true },
   );
 });
 document.addEventListener("visibilitychange", function () {
-  if (S.terminal) S.terminal.size.visible(!document.hidden);
+  if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.visible(!document.hidden);
   wakeTerminal();
   if (document.hidden) return;
   if (BoardStore.phase.value === "ready") requestRender();
