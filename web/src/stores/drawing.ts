@@ -56,8 +56,6 @@ export const listSid = signal<string | null>(null);
 
 export const shownCount = signal(0);
 
-export const shownNotify = signal("");
-
 /* What the End session control shows now. */
 export const endShown = signal("");
 

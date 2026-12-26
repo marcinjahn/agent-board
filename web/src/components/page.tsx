@@ -6,6 +6,7 @@ import { HandedOver } from "./handed-over.tsx";
 import { Handle } from "./handle.tsx";
 import { KeyHints } from "./key-hints.tsx";
 import { Note } from "./note.tsx";
+import { NotificationsControl } from "./notifications-control.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
 import type { BarSnapshot } from "./phone-bar.tsx";
 import { SessionsList } from "./sessions-list.tsx";
@@ -123,7 +124,7 @@ function SessionsFoot({ snapshot }: { snapshot: PageSnapshot | null }) {
   return (
     <div class="sessions-foot" inert={!!snapshot?.pageOpen}>
       <KeyHints hidden={!snapshot?.ready} terminal={!!snapshot?.besideTerminal} />
-      <HandedOver as="div" class="notify" id="notify" hidden />
+      <NotificationsControl />
       <HandedOver as="p" class="reach" id="reach" hidden />
       <HandedOver as="div" class="phone-panel" id="phone-panel" hidden />
       <HandedOver as="div" class="reach-warnings" id="reach-warnings" hidden />

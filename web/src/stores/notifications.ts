@@ -4,6 +4,21 @@ import { signal } from "@preact/signals";
 
 import type { PushReply } from "../payloads.ts";
 import type { Notice } from "../rules/notification-rules.ts";
+import * as PushRules from "../rules/push-rules.ts";
+import type { Switches } from "../rules/push-rules.ts";
+import * as Remembered from "./remembered.ts";
+
+/* Where the browser keeps each switch, by its name in the rules. */
+export const SWITCH_KEYS: Record<keyof Switches, string> = {
+  needsYou: Remembered.NOTIFY_PREF_KEY,
+  turnEnded: Remembered.TURN_NOTIFY_PREF_KEY,
+};
+
+/* `unavailable` says why notifications cannot be used, or is "". `on` is which switches are on. */
+export type SwitchFacts = { unavailable: string; on: Switches };
+
+/* What readSwitchFacts() found last, null before the first time. */
+export const switchFacts = signal<SwitchFacts | null>(null);
 
 /* A tap on a notification switch is being carried out. */
 export const notifyAsking = signal(false);
@@ -19,3 +34,38 @@ export const pushOpening = signal<Promise<void> | null>(null);
 
 /* The notices of the previous poll, null before the first. */
 export const lastNotices = signal<Notice[] | null>(null);
+
+export function permission(): NotificationPermission {
+  return "Notification" in window ? Notification.permission : "default";
+}
+
+function unavailable(): string {
+  return PushRules.unavailable({
+    secure: window.isSecureContext,
+    offered: "Notification" in window,
+    permission: permission(),
+    standalone: (navigator as Navigator & { standalone?: boolean }).standalone,
+  });
+}
+
+/* Which switches are stored as on, whatever the browser's permission is. */
+export function storedSwitches(): Switches {
+  return {
+    needsYou: Remembered.storedValue(SWITCH_KEYS.needsYou) === "on",
+    turnEnded: Remembered.storedValue(SWITCH_KEYS.turnEnded) === "on",
+  };
+}
+
+/* Which switches are on, as the browser says at this moment. */
+export function switchesOn(): Switches {
+  const stored = storedSwitches();
+  const allowed = !unavailable() && permission() === "granted";
+  return { needsYou: allowed && stored.needsYou, turnEnded: allowed && stored.turnEnded };
+}
+
+/* The browser tells of no change of its permission or, in the same tab, of its storage, so this is
+   called wherever one may have changed. */
+export function readSwitchFacts(): void {
+  const facts = { unavailable: unavailable(), on: switchesOn() };
+  if (JSON.stringify(facts) !== JSON.stringify(switchFacts.peek())) switchFacts.value = facts;
+}

@@ -1,0 +1,73 @@
+/* The switches of the notifications and what is said about push notifications. The control draws
+   itself again whenever its store changes. */
+
+import { switchNotifications } from "../push.ts";
+import * as PushRules from "../rules/push-rules.ts";
+import type { Switches } from "../rules/push-rules.ts";
+import * as NotificationStore from "../stores/notifications.ts";
+
+type Switch = {
+  name: keyof Switches;
+  label: string;
+  /** What the button of the line switches. */
+  subject: string;
+};
+
+const SWITCHES: Switch[] = [
+  {
+    name: "needsYou",
+    label: "Browser notifications are ",
+    subject: "browser notifications",
+  },
+  {
+    name: "turnEnded",
+    label: "When a turn ends: ",
+    subject: "notifications when a turn ends",
+  },
+];
+
+export function NotificationsControl() {
+  const facts = NotificationStore.switchFacts.value;
+  return (
+    <div class="notify" id="notify" hidden={!facts}>
+      {facts && (facts.unavailable || <SwitchLines on={facts.on} />)}
+    </div>
+  );
+}
+
+function SwitchLines({ on }: { on: Switches }) {
+  const line = pushLine();
+  return (
+    <>
+      {SWITCHES.map((toggle) => (
+        <SwitchLine key={toggle.name} toggle={toggle} on={on[toggle.name]} />
+      ))}
+      {line !== "" && <div>{line}</div>}
+    </>
+  );
+}
+
+function SwitchLine({ toggle, on }: { toggle: Switch; on: boolean }) {
+  const action = on ? "Turn off" : "Turn on";
+  return (
+    <div>
+      <span>{toggle.label + (on ? "on." : "off.")}</span>
+      <button
+        type="button"
+        class="btn small"
+        disabled={NotificationStore.notifyAsking.value}
+        aria-label={action + " " + toggle.subject}
+        onClick={() => switchNotifications(toggle.name, !on)}
+      >
+        {action}
+      </button>
+    </div>
+  );
+}
+
+function pushLine(): string {
+  const failure = NotificationStore.pushFailure.value;
+  return failure === null
+    ? PushRules.hostLine(NotificationStore.pushHost.value)
+    : PushRules.failureLine(failure);
+}

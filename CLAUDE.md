@@ -338,7 +338,8 @@ keeps such a board running and needs no Playwright.
   - Plain data is replaced: the signal gets a new value. An opaque record (the open terminal, the
     pending images, the drawn lists and the like, as the store's comment says) is changed in place
     by `board.js`, and some are known by their identity.
-  - Nothing subscribes to a signal, so `requestRender()` stays the only way to a redraw.
+  - Only the notifications control (`components/notifications-control.tsx`) subscribes to signals and
+    redraws by itself. For all else `requestRender()` stays the only way to a redraw.
   - The browser's storage is reached only through `stores/remembered.ts`.
 - `web/index.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
   you meant to change.
@@ -483,14 +484,16 @@ keeps such a board running and needs no Playwright.
   one poll leads to (`poll()`), what is left to raise after the settle time (`settle()`), and the title, body,
   tag and view of one (`shown()`). It touches no storage, timer or clock: the record and the times
   come in and a new record goes out. The page keeps the record (`agent-board.notified`) and the two
-  switches (`NOTIFY_SWITCHES`), and forgets the record only when both are off.
+  switches (`SWITCH_KEYS` of `stores/notifications.ts`), and forgets the record only when both are off.
 - `push-rules.ts` holds the rules of the page's subscription to push
   notifications: why notifications cannot be used (`unavailable()`), the lines about push (`hostLine()`,
   `failureLine()`), what an opening of the page and the host's answer to a check lead to (`opening()`,
   `afterCheck()`), when a failure ends the subscription (`givesUp()`), the request bodies and the
   query of `api/board` (`boardQuery()`). It touches no browser API of notifications or push, storage
-  or request: `board.js` gathers the facts and carries out the answers. The browser keeps the id the
-  host gave under `agent-board.push-device`, the only sign that it was ever subscribed.
+  or request: `web/src/push.ts` gathers the facts and carries out the answers. The browser keeps the
+  id the host gave under `agent-board.push-device`, the only sign that it was ever subscribed. The
+  permission and the stored switches are no signals, so `readSwitchFacts()` of
+  `stores/notifications.ts` is called wherever one may have changed.
 - `web/public/service-worker.js` has two jobs: it shows the notification of a push, and on a tap it focuses the
   board and tells it the session, or opens a window. It keeps no cache and has no `fetch` handler. It
   shows something for every push, also for one it cannot read, as a browser may withdraw the

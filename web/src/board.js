@@ -82,6 +82,7 @@ import {
   updateLayout,
 } from "./layout.ts";
 import { registerPageScript } from "./page-script.ts";
+import { followNotifications, openPush } from "./push.ts";
 import {
   STARTING,
   getJson,
@@ -135,6 +136,8 @@ registerPageScript({
     },
   },
   openSession: openSession,
+  readBoard: refresh,
+  openNotified: openNotified,
   focusTerminalClose: function () {
     $("terminal-close").focus({ preventScroll: true });
   },
@@ -152,25 +155,6 @@ var END_CONFIRM_MS = 5000;
 var STARTING_END_MS = 20000;
 var UNSAFE_FOR_CLAUDE =
   /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ue000-\uf8ff]/g;
-var PUSH_WAIT_MS = 30000;
-/* The type of the message service-worker.js sends for a tap on a notification. */
-var NOTIFICATION_TAPPED = "agent-board-notification";
-/* `name` is the switch as NotificationRules.kindsOn() takes it, `subject` what the button of
-   the line switches. */
-var NOTIFY_SWITCHES = [
-  {
-    name: "needsYou",
-    key: Remembered.NOTIFY_PREF_KEY,
-    label: "Browser notifications are ",
-    subject: "browser notifications",
-  },
-  {
-    name: "turnEnded",
-    key: Remembered.TURN_NOTIFY_PREF_KEY,
-    label: "When a turn ends: ",
-    subject: "notifications when a turn ends",
-  },
-];
 var SESSION_GONE = "Not opened: this session is no longer on the board.";
 var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
 var TERMINAL_SILENT_MS = 10000;
@@ -5124,382 +5108,9 @@ document.addEventListener("keydown", function (e) {
 
 /* ---------- browser notifications ---------- */
 
-function notificationPermission() {
-  return "Notification" in window ? Notification.permission : "default";
-}
-
-function notificationsUnavailable() {
-  return PushRules.unavailable({
-    secure: window.isSecureContext,
-    offered: "Notification" in window,
-    permission: notificationPermission(),
-    standalone: navigator.standalone,
-  });
-}
-
-/* Which switches are stored as on, by name, whatever the browser's permission is. */
-function storedSwitches() {
-  var on = {};
-  NOTIFY_SWITCHES.forEach(function (toggle) {
-    on[toggle.name] = Remembered.storedValue(toggle.key) === "on";
-  });
-  return on;
-}
-
-/* Which switches are on, by name. */
-function notificationSwitches() {
-  var allowed = !notificationsUnavailable() && notificationPermission() === "granted";
-  var on = storedSwitches();
-  NOTIFY_SWITCHES.forEach(function (toggle) {
-    on[toggle.name] = allowed && on[toggle.name];
-  });
-  return on;
-}
-
-/* What is said below the switches about push notifications, or "". */
-function pushLine() {
-  return NotificationStore.pushFailure.value === null
-    ? PushRules.hostLine(NotificationStore.pushHost.value)
-    : PushRules.failureLine(NotificationStore.pushFailure.value);
-}
-
-function showNotificationControl() {
-  var reason = notificationsUnavailable();
-  var on = notificationSwitches();
-  var line = pushLine();
-  var state = reason || JSON.stringify([NotificationStore.notifyAsking.value, on, line]);
-  if (state === DrawingStore.shownNotify.value) return;
-  DrawingStore.shownNotify.value = state;
-  var box = $("notify");
-  box.replaceChildren();
-  box.hidden = false;
-  if (reason) {
-    box.append(reason);
-    return;
-  }
-  NOTIFY_SWITCHES.forEach(function (toggle) {
-    box.append(notificationLine(toggle, on[toggle.name]));
-  });
-  if (line) box.append(h("div", { text: line }));
-}
-
-function notificationLine(toggle, on) {
-  var action = on ? "Turn off" : "Turn on";
-  return h(
-    "div",
-    {},
-    h("span", { text: toggle.label + (on ? "on." : "off.") }),
-    h("button", {
-      type: "button",
-      class: "btn small",
-      disabled: NotificationStore.notifyAsking.value,
-      "aria-label": action + " " + toggle.subject,
-      text: action,
-      onclick: function () {
-        switchNotifications(toggle, !on);
-      },
-    }),
-  );
-}
-
-function noSwitchOn() {
-  var on = storedSwitches();
-  return NOTIFY_SWITCHES.every(function (toggle) {
-    return !on[toggle.name];
-  });
-}
-
-/* Only switching on asks the browser; switching off leaves its permission alone. */
-function switchNotifications(toggle, on) {
-  NotificationStore.pushFailure.value = null;
-  if (!on) {
-    Remembered.storeValue(toggle.key, null);
-    if (noSwitchOn()) Remembered.storeValue(Remembered.NOTIFIED_KEY, null);
-    if (Remembered.storedValue(Remembered.PUSH_DEVICE_KEY) === null) showNotificationControl();
-    else carryOutTap(switchPushOff);
-    return;
-  }
-  if (Notification.permission === "granted") {
-    Remembered.storeValue(toggle.key, "on");
-    if (pushPossible()) carryOutTap(subscribeByTap);
-    else showNotificationControl();
-    return;
-  }
-  carryOutTap(function () {
-    return Promise.resolve(Notification.requestPermission()).then(function (result) {
-      if (result !== "granted") return;
-      Remembered.storeValue(toggle.key, "on");
-      showNotificationControl();
-      return pushPossible() ? subscribeByTap() : undefined;
-    });
-  });
-}
-
-/* Keeps the buttons disabled until `work` ends, however it ends. It is started at once: a browser
-   asks for permission only while it handles the tap. */
-function carryOutTap(work) {
-  NotificationStore.notifyAsking.value = true;
-  showNotificationControl();
-  new Promise(function (resolve) {
-    resolve(work());
-  })
-    .catch(function () {})
-    .then(function () {
-      NotificationStore.notifyAsking.value = false;
-      showNotificationControl();
-    });
-}
-
-/* ---------- the subscription to push notifications ---------- */
-
-/* Whether this browser could be subscribed, as far as is known. */
-function pushPossible() {
-  return (
-    pushOffered() &&
-    (!NotificationStore.pushHost.value ||
-      NotificationStore.pushHost.value.maySubscribe === true)
-  );
-}
-
-function pushOffered() {
-  return "serviceWorker" in navigator && "PushManager" in window;
-}
-
-function askPushHost() {
-  return getJson("push").then(function (host) {
-    NotificationStore.pushHost.value = host;
-    showNotificationControl();
-    return host;
-  });
-}
-
-/* Brings the subscription up to date each time the page is opened. Whatever fails is tried again
-   at the next opening. */
-function openPush() {
-  if (NotificationStore.pushOpening.value || NotificationStore.notifyAsking.value) return;
-  NotificationStore.pushOpening.value = askPushHost()
-    .then(updatePush)
-    .catch(function () {})
-    .then(function () {
-      NotificationStore.pushOpening.value = null;
-      showNotificationControl();
-    });
-}
-
-/* A tap waits for the opening under way, so that the two never change the subscription at once. */
-function afterPushOpening(work) {
-  return Promise.resolve(NotificationStore.pushOpening.value).then(work);
-}
-
-function updatePush(host) {
-  if (!pushOffered()) return;
-  var maySubscribe = host.maySubscribe === true;
-  return Promise.resolve(maySubscribe ? registerWorker() : null)
-    .then(heldSubscription)
-    .then(function (subscription) {
-      var step = PushRules.opening({
-        device: Remembered.storedValue(Remembered.PUSH_DEVICE_KEY),
-        on: storedSwitches(),
-        permission: notificationPermission(),
-        maySubscribe: maySubscribe,
-        subscribed: !!subscription,
-        sameKey: maySubscribe && madeWithKeyOf(host, subscription),
-      });
-      if (step === "drop") return dropPush();
-      if (step === "subscribe") return subscribePush(host);
-      if (step === "check") return checkPush(subscription);
-    });
-}
-
-function subscribeByTap() {
-  return afterPushOpening(function () {
-    return NotificationStore.pushHost.value || askPushHost();
-  }).then(function (host) {
-    if (host.maySubscribe === true) return subscribePush(host);
-  });
-}
-
-function switchPushOff() {
-  return afterPushOpening(function () {
-    if (noSwitchOn()) return dropPush();
-    return heldSubscription().then(function (subscription) {
-      if (subscription) return holdPush(subscription, storedSwitches());
-    });
-  });
-}
-
-function registerWorker() {
-  return navigator.serviceWorker.register(serverAddress("service-worker.js"), {
-    updateViaCache: "none",
-  });
-}
-
-/* The subscription this browser has, or null. */
-function heldSubscription() {
-  return navigator.serviceWorker.getRegistration().then(function (registration) {
-    return registration ? registration.pushManager.getSubscription() : null;
-  });
-}
-
-function madeWithKeyOf(host, subscription) {
-  return (
-    !!subscription &&
-    PushRules.sameKey(subscription.options.applicationServerKey, host.publicKey)
-  );
-}
-
-/* `promise`, or a failure after PUSH_WAIT_MS: a browser may never settle the ones it is used for,
-   and the buttons wait for them. */
-function inTime(promise) {
-  return new Promise(function (resolve, reject) {
-    var timer = setTimeout(function () {
-      reject(new Error("the browser did not answer"));
-    }, PUSH_WAIT_MS);
-    promise.then(resolve, reject).then(function () {
-      clearTimeout(timer);
-    });
-  });
-}
-
-/* Subscribes this browser with the key of `host` and has the host hold it. */
-function subscribePush(host) {
-  return registerWorker()
-    .then(function () {
-      return inTime(navigator.serviceWorker.ready);
-    })
-    .then(function (registration) {
-      var manager = registration.pushManager;
-      return manager.getSubscription().then(function (subscription) {
-        if (madeWithKeyOf(host, subscription)) return subscription;
-        return Promise.resolve(subscription && subscription.unsubscribe()).then(function () {
-          return inTime(
-            manager.subscribe({
-              userVisibleOnly: true,
-              applicationServerKey: PushRules.keyBytes(host.publicKey),
-            }),
-          );
-        });
-      });
-    })
-    .then(function (subscription) {
-      return holdPush(subscription, storedSwitches()).then(function (answer) {
-        if (!answer.held) return storePush(subscription);
-      });
-    })
-    .catch(pushFailed);
-}
-
-function checkPush(subscription) {
-  return holdPush(subscription)
-    .then(function (answer) {
-      var on = storedSwitches();
-      var step = PushRules.afterCheck(answer, on);
-      if (step === "store") return storePush(subscription);
-      if (step === "switch") return holdPush(subscription, on);
-    })
-    .catch(pushFailed);
-}
-
-/* Asks whether the host holds the subscription, and with `on` also sets its switches there. */
-function holdPush(subscription, on) {
-  return postPush("/check", PushRules.checkRequest(subscription.endpoint, on)).then(
-    function (answer) {
-      if (answer.held) rememberDevice(answer.id);
-      return answer;
-    },
-  );
-}
-
-function storePush(subscription) {
-  return postPush("", PushRules.storeRequest(subscription, storedSwitches())).then(
-    function (answer) {
-      rememberDevice(answer.id);
-    },
-  );
-}
-
-function rememberDevice(id) {
-  Remembered.storeValue(Remembered.PUSH_DEVICE_KEY, id);
-  NotificationStore.pushFailure.value = null;
-}
-
-/* The host's answer. A failure has the `status` of the refusal, 0 when the host was not reached,
-   and its `sentence`. */
-function postPush(path, body) {
-  return sendForReply("push/subscriptions" + path, body)
-    .catch(function () {
-      return { ok: false, status: 0, body: null };
-    })
-    .then(function (reply) {
-      if (reply.ok && reply.body) return reply.body;
-      var refusal = new Error("HTTP " + reply.status);
-      refusal.status = reply.status;
-      refusal.sentence = str(reply.body && reply.body.error);
-      throw refusal;
-    });
-}
-
-function pushFailed(error) {
-  var device = Remembered.storedValue(Remembered.PUSH_DEVICE_KEY);
-  var status = typeof error.status === "number" ? error.status : null;
-  if (!PushRules.givesUp(device, status)) {
-    // A browser that failed is said so here; a host that is away or failing is not.
-    if (status === null) NotificationStore.pushFailure.value = "";
-    return;
-  }
-  NotificationStore.pushFailure.value = str(error.sentence);
-  return heldSubscription()
-    .then(function (subscription) {
-      if (subscription) return subscription.unsubscribe();
-    })
-    .catch(function () {})
-    .then(forgetDevice);
-}
-
-/* Whatever fails here is passed over: the host removes a subscription that has ended at its next
-   send. The id goes last, so that a page closed halfway drops the subscription at its next
-   opening. */
-function dropPush() {
-  NotificationStore.pushFailure.value = null;
-  return heldSubscription()
-    .then(function (subscription) {
-      if (!subscription) return;
-      var endpoint = subscription.endpoint;
-      return subscription
-        .unsubscribe()
-        .catch(function () {})
-        .then(function () {
-          return postPush("/forget", { endpoint: endpoint });
-        });
-    })
-    .catch(function () {})
-    .then(forgetDevice);
-}
-
-function forgetDevice() {
-  Remembered.storeValue(Remembered.PUSH_DEVICE_KEY, null);
-}
-
-/* A tap on a push notification while the board is open. A page that was suspended may not know the
-   session yet. */
-function followNotificationTap(event) {
-  var message = event.data;
-  if (!message || message.type !== NOTIFICATION_TAPPED || !message.sid) return;
-  refresh()
-    .catch(function () {})
-    .then(function () {
-      openNotified({ sid: message.sid, view: message.view });
-    });
-}
-
-if ("serviceWorker" in navigator)
-  navigator.serviceWorker.addEventListener("message", followNotificationTap);
+followNotifications();
 
 window.addEventListener("storage", function (e) {
-  var switched = NOTIFY_SWITCHES.some(function (toggle) {
-    return e.key === toggle.key;
-  });
-  if (switched || e.key === null) showNotificationControl();
   followStoredWidth(e.key);
   if (e.key === Remembered.TERMINAL_KEY || e.key === null) {
     readTerminalClosed();
@@ -5518,7 +5129,7 @@ function notifyOfBoard(startedAt) {
     previous: NotificationStore.lastNotices.value,
     current: current,
     record: Remembered.readNotified(),
-    kinds: NotificationRules.kindsOn(notificationSwitches()),
+    kinds: NotificationRules.kindsOn(NotificationStore.switchesOn()),
     hidden: document.hidden,
     startedAt: startedAt,
     now: Date.now(),
@@ -5537,7 +5148,7 @@ function settleNotices(waiting) {
     waiting: waiting,
     current: NotificationStore.lastNotices.value,
     record: Remembered.readNotified(),
-    kinds: NotificationRules.kindsOn(notificationSwitches()),
+    kinds: NotificationRules.kindsOn(NotificationStore.switchesOn()),
     hidden: document.hidden,
     now: Date.now(),
   });
@@ -6458,7 +6069,7 @@ function poll() {
       BoardStore.polling.value = false;
       BoardStore.detailsFailed.value = Object.create(null);
       if (!BoardStore.offline.value) askForDetail();
-      showNotificationControl();
+      NotificationStore.readSwitchFacts();
     });
 }
 
@@ -6551,7 +6162,7 @@ readTerminalClosed();
 readStoredFolds();
 render();
 updateLayout();
-showNotificationControl();
+NotificationStore.readSwitchFacts();
 openPush();
 poll();
 loadAddresses();
@@ -6580,7 +6191,7 @@ document.addEventListener("visibilitychange", function () {
   wakeTerminal();
   if (document.hidden) return;
   if (BoardStore.phase.value === "ready") requestRender();
-  showNotificationControl();
+  NotificationStore.readSwitchFacts();
   openPush();
   poll();
 });

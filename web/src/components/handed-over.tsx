@@ -3,7 +3,6 @@ import type { ComponentChildren, HTMLAttributes } from "preact";
 
 /* The elements whose content and attributes `board.js` writes, each with all that is in it. */
 export const HANDED_OVER = [
-  "notify",
   "reach",
   "phone-panel",
   "reach-warnings",

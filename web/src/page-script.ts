@@ -30,6 +30,10 @@ export type PageScript = {
   };
   /** Without a view the one remembered for the session applies. */
   openSession(sid: string, view?: View): void;
+  /** Reads the board from the server and draws it; rejects when that fails. */
+  readBoard(): Promise<void>;
+  /** Opens the session and view that a notification names, or says that the session is gone. */
+  openNotified(notice: { sid: string; view: unknown }): void;
   /** Gives the focus to the button that closes the terminal beside the Decisions view. */
   focusTerminalClose(): void;
   /** Shows or hides the ended sessions in the list. */
