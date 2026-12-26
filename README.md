@@ -1760,10 +1760,11 @@ there is answered with "a session that has not registered yet takes no images".
   stands below the terminal instead. It is never higher than what is seen above it: a longer text
   scrolls inside the line.
 - **Send** (or Ctrl+Enter) puts the pending images into the prompt one after another, about a second
-  apart, then sends the text; with no text it presses Enter. While it runs, "Send", "Add images" and
-  the `×` buttons are off and the message box is read-only. "Send" is also off while an image is being
-  made ready. Typing in the terminal and the key row are never held back, and with no image pending or
-  on its way "Send" works as without images.
+  apart, then sends the text; with no text it presses Enter. While it runs, the status line says
+  "Uploading image 1 of 2…" and then "Waiting for the session…" for each image, "Send", "Add images"
+  and the `×` buttons are off and the message box is read-only. "Send" is also off while an image is
+  being made ready. Typing in the terminal and the key row are never held back, and with no image
+  pending or on its way "Send" works as without images.
 - **Types and size:** PNG, JPEG, GIF and WebP up to 5 MiB go as they are. A larger one, or another
   type the browser can read, is made smaller by the page (longest edge at most 2000 pixels) and
   becomes a JPEG, so an animated GIF loses its animation. What the browser cannot read, such as an
@@ -1772,8 +1773,11 @@ there is answered with "a session that has not registered yet takes no images".
 **The page looks for the prompt first.** Before each image it looks for the session's prompt on its
 own terminal's screen, once before it hands the image to the board and once before it pastes the path.
 Each look lasts up to 10 seconds and goes on as soon as the prompt shows, for example after you close
-a menu. Until the first image is pasted, a lost connection, a resize or a screen sent anew only makes
-the page read on, within the same 10 seconds. It says one of these:
+a menu. A lost connection, a resize or a screen sent anew only makes the page read on, within the same
+10 seconds; once an image is in the prompt, the page also writes nothing more unless the prompt still
+holds what it held ("The image's label showed, then the prompt changed."). A look that stops says one
+of these, or, when images of a "Send" are in the prompt already, "The message was not sent." with how
+many are:
 
 - "Looking for the session's prompt…": a look has taken more than a second. Wait, or close what is
   open in the terminal.
@@ -1791,18 +1795,41 @@ the page read on, within the same 10 seconds. It says one of these:
 
 "Send" after such a stop looks again from the start.
 
-**The page waits for the label.** It pastes the path and waits up to 10 seconds for Claude Code to
-show `[Image #N]`. The next image, or the message, follows half a second after the label. An image
-leaves the message box once its label has shown. If no label comes, the page stops: nothing more is
-sent, the message stays in the box, the images not taken stay as pending images, and a line over the
-terminal's lower edge says so ("The session did not take the image.", or "The message was not sent."
-when some images of a Send were taken already). A refusal by the board stops it the same way, with the
-board's reason. If the prompt changes within that half second, nothing more is sent either ("The
-image's label showed, then the prompt changed."). A label that shows late, before anything else was
-written to the terminal, still counts: "The session took the image after all." The line about a stop
-stays until you close it, or until your next paste, drop, choice of files or "Send". If you leave or
-close the Control view while a label is awaited, that image comes back as failed ("The session did
-not take the image.") and the ones behind it as waiting.
+**The page waits for the label.** It pastes the path and waits for Claude Code to show `[Image #N]`.
+The next image, or the message, follows half a second after the label. An image leaves the message box
+once its label has shown. The status line says "Uploading image 1 of 2…" while the page uploads an
+image of a "Send" ("Uploading image…" for one that goes straight into the prompt), and "Waiting for the
+session…" after that, until the label shows.
+
+A resize (the keyboard of a phone or tablet is one), a screen sent anew or a lost connection does not
+end a "Send". The page reads on when the screen is steady again, and writes only if the prompt still
+holds what it held. It allows:
+
+- 10 seconds in which the screen can be read, for the label;
+- 60 seconds for the whole wait from the paste, whether the screen can be read or not;
+- 90 seconds for the upload of one image, after which the upload is cancelled ("The image could not be
+  uploaded within 90 seconds.").
+
+If the page stops, nothing more is sent, the message stays in the box, the images not taken stay as
+pending images, and a line over the terminal's lower edge says why ("The session did not take the
+image.", or "The message was not sent." when some images of a "Send" were taken already). A refusal by
+the board stops it the same way, with the board's reason. If the prompt changes within the half second
+after a label, nothing more is sent either ("The image's label showed, then the prompt changed."). The
+line about a stop stays until you close it, or until your next paste, drop, choice of files or "Send".
+
+There is a third outcome: "The board could not check whether the session took the image.", when
+something was typed into the terminal during the wait and no label showed, when the screen could not be
+read long enough within the 60 seconds, or when you leave or close the Control view while a label is
+awaited. The text and the images are kept, the awaited image as failed and the ones behind it as
+waiting. The next "Send" then sends nothing and warns that the image may already be in the session's
+prompt: look at the terminal for `[Image #N]`. "Send" once more attaches the image again; "Send the
+text alone", offered when the box holds text, sends just the text and keeps the images pending.
+
+A label that shows late still counts. It finishes the "Send", with its other images and its message, if
+the box holds the same text, the same images are pending and nothing was typed into the terminal since;
+otherwise the page only says "The session took the image after all. It is in the prompt." The page
+looks for it until it next writes into the prompt, and after something was typed into the terminal only
+for 60 seconds.
 
 **The board types into whichever view is open.** The board types messages, answers and images into
 whichever view is open in the session's terminal, and a subagent receives a pasted image as a file
@@ -1826,7 +1853,8 @@ Known limits:
   page sends nothing on, although the image is in the prompt.
 - During the wait, an image attached by another viewer, `[Image #N]` typed, or an earlier prompt
   called back with Up is taken as the page's own.
-- Typing in the terminal between the paste and its label can hide the label from the page.
+- Typing in the terminal between the paste and its label can hide the label from the page, which then
+  cannot tell whether the image was taken.
 - Enter in the terminal before the label shows loses the image.
 - A prompt whose last line is empty takes no image.
 - A prompt taller than the screen, and other colour themes, have not been measured. While the list of
@@ -1835,8 +1863,12 @@ Known limits:
   with another hint in the prompt, the page may not see the label.
 - While the list of agents has the focus, an image is refused if the list holds more than one
   subagent or is cut short. The fullscreen renderer has not been measured.
-- Resizing (the window, the divider, a phone's keyboard) or a lost connection ends the wait for a
-  label, and after the first image is pasted it ends the whole run.
+- The check reads the terminal's screen and gets no word from the session. When the screen could not
+  be read long enough, or something was typed meanwhile, it cannot tell whether the image was taken,
+  and sending it again can attach it twice.
+- A label that shows very late still finishes a "Send" whose text stands unchanged in the box.
+- The resize case is held by changing the window's size in a test browser. It was not tried with a real
+  tablet's keyboard, a real photo from a tablet, or a large photo in a busy session.
 - A path that arrives as plain text is not attached. The model may then read the file without asking
   (auto mode), ask first (manual mode) or be refused (a cage in dont-ask mode).
 - Files dropped anywhere but on the terminal or the message box are the browser's, which may open the

@@ -45,11 +45,12 @@ export function terminalUrl(sid: string): string {
   );
 }
 
-export function postJson(path: string, body: unknown): Promise<Response> {
+export function postJson(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
   return request("api/" + path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   });
 }
 
@@ -70,8 +71,8 @@ export function getJson(path: string): Promise<unknown> {
 
 /* Unlike board.js's send(), this keeps the status and the JSON body of a refusal; it rejects only
    when the board cannot be reached. */
-export function sendForReply(path: string, body: unknown): Promise<Reply> {
-  return postJson(path, body).then(function (response) {
+export function sendForReply(path: string, body: unknown, signal?: AbortSignal): Promise<Reply> {
+  return postJson(path, body, signal).then(function (response) {
     return response.text().then(function (text) {
       let parsed: unknown = null;
       try {

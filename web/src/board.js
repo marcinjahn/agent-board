@@ -1534,8 +1534,9 @@ function openTerminal(sid) {
     if (t.pastingPath || ImageAttach.isReport(text)) sendTerminal(t, data);
     else sendInput(t, data);
   });
+  /* Only mouse reports come this way, which are no input to the prompt. */
   t.term.onBinary(function (text) {
-    sendInput(
+    sendTerminal(
       t,
       Uint8Array.from(text, function (c) {
         return c.charCodeAt(0) & 0xff;
@@ -1784,7 +1785,8 @@ function enableControlInputs(connected) {
 /* One line, unless LayoutStore.parts lets it grow: while it has the focus or holds text, or with
    the focus only. In the compact view it grows only as far as the terminal keeps its fewest rows.
    While images go into the prompt it keeps its height, as the row of pending images does, unless
-   the viewport changes: a changed room resizes the session, which ends the wait for a label. */
+   the viewport changes: a changed room resizes the session, and the line then reads its screen
+   anew. */
 function sizeMessageBox() {
   if (ImageStore.pendingHeld.value && placedInThisViewport()) {
     placePendingImages();
@@ -1865,23 +1867,72 @@ function emptyMessageBox() {
   field.style.height = "";
 }
 
-function sendMessage() {
+/* The shown terminal, if the message box can be sent to it now. */
+function sendableTerminal() {
   var t = TerminalStore.terminal.value;
-  var field = $("message-text");
-  if (!t || !t.connected || ImageStore.sending.value || ImageStore.intake.value.isBusy()) return;
+  var busy = ImageStore.sending.value || ImageStore.intake.value.isBusy();
+  return t && t.connected && !busy ? t : null;
+}
+
+function sendMessage() {
+  var t = sendableTerminal();
+  var text = $("message-text").value;
+  if (!t) return;
   var images = t.line ? ImageStore.pending.value.list() : [];
-  if (field.value === "" && !images.length) return;
+  if (text === "" && !images.length) return;
   clearFinishedStatus();
-  if (images.length || (t.line && t.line.isBusy())) {
-    ImageStore.sending.value = true;
-    holdPendingImages(true);
-    enableControlInputs(true);
-    t.line.send(images, field.value);
+  if (images.length && ImageStore.pending.value.warnBeforeSend()) {
+    showImageStatus(
+      text === ""
+        ? ImageAttach.SENTENCES.mayBeInPromptNoText
+        : ImageAttach.SENTENCES.mayBeInPrompt,
+    );
     return;
   }
-  sendText(t, field.value);
-  field.value = "";
+  deliverMessage(t, images, text);
+}
+
+function sendTextAlone() {
+  var t = sendableTerminal();
+  var text = $("message-text").value;
+  if (!t || text === "") return;
+  clearFinishedStatus();
+  deliverMessage(t, [], text);
+}
+
+/* Sends at once, or through the line behind the images and whatever the line still does. */
+function deliverMessage(t, images, text) {
+  if (images.length || (t.line && t.line.isBusy())) {
+    beginSend();
+    t.line.send(images, text);
+    return;
+  }
+  sendText(t, text);
+  $("message-text").value = "";
   growMessageBox();
+}
+
+function beginSend() {
+  ImageStore.sending.value = true;
+  holdPendingImages(true);
+  enableControlInputs(true);
+}
+
+/* Takes up again the Send of `text` and the images of `entries`, if the page still holds just
+   them. */
+function resumeSend(t, entries, text) {
+  var pending = ImageStore.pending.value.list();
+  var unchanged =
+    sendableTerminal() === t &&
+    $("message-text").value === text &&
+    pending.length === entries.length &&
+    pending.every(function (entry, at) {
+      return entry.id === entries[at].id;
+    });
+  if (!unchanged) return false;
+  clearFinishedStatus();
+  beginSend();
+  return true;
 }
 
 function sendText(t, text) {
@@ -1918,7 +1969,10 @@ function buildMessageBox() {
       rows: "1",
       placeholder: "Message to the session",
       "aria-label": "Message to the session",
-      oninput: growMessageBox,
+      oninput: function (e) {
+        if (e.target.value === "") withdrawTextAlone();
+        growMessageBox();
+      },
       onfocus: growMessageBox,
       onblur: growMessageBox,
       onkeydown: function (e) {
@@ -2009,11 +2063,19 @@ function buildImageControls() {
   $("image-status").append(
     h("span", { class: "mark ok", hidden: true }, icon("disc")),
     h("span", { class: "image-status-text", onpointerdown: keepFocus }),
+    h("button", {
+      type: "button",
+      class: "btn quiet image-status-alone",
+      hidden: true,
+      text: "Send the text alone",
+      onpointerdown: keepFocus,
+      onclick: sendTextAlone,
+    }),
     h(
       "button",
       {
         type: "button",
-        class: "btn quiet",
+        class: "btn quiet image-status-close",
         "aria-label": "Close",
         hidden: true,
         onpointerdown: keepFocus,
@@ -2045,7 +2107,7 @@ function openImageLine(t) {
       upload: function (entry, done) {
         ImageStore.pending.value.sending(entry.id);
         renderPendingImages();
-        uploadImage(t.sid, entry.image, done);
+        return uploadImage(t.sid, entry.image, done);
       },
       paste: function (path) {
         t.pastingPath = true;
@@ -2076,6 +2138,9 @@ function openImageLine(t) {
       kept: function (entries, reason) {
         ImageStore.pending.value.keep(entries, reason);
         renderPendingImages();
+      },
+      resume: function (entries, text) {
+        return resumeSend(t, entries, text);
       },
       status: showImageStatus,
       ended: function (sent) {
@@ -2115,26 +2180,35 @@ function closeImageLine(t) {
   holdPendingImages(false);
 }
 
-/* Calls `done(refusal)` or `done(null, path)`. */
+/* Calls `done(refusal)` or `done(null, path)`, unless the function it returns has been called
+   first, which cancels the upload. */
 function uploadImage(sid, image, done) {
   var reader = new FileReader();
+  var cancelled = new AbortController();
+  function answer(refusal, path) {
+    if (!cancelled.signal.aborted) done(refusal, path);
+  }
   reader.onerror = function () {
-    done(ImageAttach.SENTENCES.unreadable);
+    answer(ImageAttach.SENTENCES.unreadable);
   };
   reader.onload = function () {
     var data = reader.result.slice(reader.result.indexOf(",") + 1);
-    sendForReply(sessionPath(sid) + "/images", { data: data }).then(
+    sendForReply(sessionPath(sid) + "/images", { data: data }, cancelled.signal).then(
       function (reply) {
         var path = reply.ok && str(reply.body && reply.body.path);
-        if (path) done(null, path);
-        else done(str(reply.body && reply.body.error) || "HTTP " + reply.status);
+        if (path) answer(null, path);
+        else answer(str(reply.body && reply.body.error) || "HTTP " + reply.status);
       },
       function () {
-        done("Could not reach the board. Try again.");
+        answer("Could not reach the board. Try again.");
       },
     );
   };
   reader.readAsDataURL(image);
+  return function () {
+    cancelled.abort();
+    reader.abort();
+  };
 }
 
 /* Whether an image given to the terminal `t` gets an answer: it goes into the session, or, from a
@@ -2302,6 +2376,7 @@ function refuseImages(sentences) {
 /* Null clears the status line. A sentence about work still under way cannot be closed. */
 function showImageStatus(sentence, underWay) {
   var line = $("image-status");
+  var offersTextAlone = sentence === ImageAttach.SENTENCES.mayBeInPrompt;
   if (!underWay) {
     sentence = (sentence ? [sentence] : []).concat(ImageStore.imageRefusals.value).join(" · ");
   }
@@ -2312,7 +2387,8 @@ function showImageStatus(sentence, underWay) {
   line.querySelector(".mark").hidden = !ImageStore.statusUnderWay.value;
   text.textContent = sentence || "";
   text.scrollTop = 0;
-  line.querySelector("button").hidden = !sentence || ImageStore.statusUnderWay.value;
+  line.querySelector(".image-status-alone").hidden = !offersTextAlone;
+  line.querySelector(".image-status-close").hidden = !sentence || ImageStore.statusUnderWay.value;
   fitImageStatus();
   /* In the flow, a line that comes or goes changes the terminal's room. */
   if (appears && LayoutStore.shortUpright.value) rescaleTerminalSoon();
@@ -2346,6 +2422,12 @@ function clearFinishedStatus() {
   if (ImageStore.statusUnderWay.value) return;
   ImageStore.imageRefusals.value = [];
   showImageStatus(null);
+}
+
+/* The warning with "Send the text alone" gives way to the one for an empty message box. */
+function withdrawTextAlone() {
+  if ($("image-status").querySelector(".image-status-alone").hidden) return;
+  showImageStatus(ImageAttach.SENTENCES.mayBeInPromptNoText);
 }
 
 /* Updated in place by the entries' ids, so that nothing under a finger or the focus is

@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { afterEach, test, vi } from "vitest";
 
-import { terminalUrl } from "../../src/server.ts";
+import { sendForReply, terminalUrl } from "../../src/server.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -41,4 +41,21 @@ test("the terminal of a starting session is addressed by the session's name", ()
     terminalUrl("starting:new one"),
     "ws://pc.lan:8080/api/start/new%20one/terminal",
   );
+});
+
+test("the signal of a post reaches its request, which rejects once aborted", async () => {
+  const fetched = vi.fn(
+    (_address: string, options: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        options.signal!.addEventListener("abort", () => reject(options.signal!.reason));
+      }),
+  );
+  vi.stubGlobal("fetch", fetched);
+  const controller = new AbortController();
+
+  const reply = sendForReply("sessions/s1/images", { data: "" }, controller.signal);
+  assert.strictEqual(fetched.mock.calls[0]![1].signal, controller.signal);
+  controller.abort();
+
+  await assert.rejects(reply, { name: "AbortError" });
 });

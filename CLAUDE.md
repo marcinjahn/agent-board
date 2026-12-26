@@ -514,8 +514,9 @@ keeps such a board running and needs no Playwright.
     counts the cases of each array.
   - Whatever else the page writes that can change a session's prompt goes through `sendInput` in
     `board.js`, which tells the line, so that a label showing later is not taken for its image's.
-    A change of size ends the wait for a label, so while a line runs the page must not change the
-    terminal's room by itself.
+    Mouse reports change nothing there and go through `sendTerminal`. A change of size makes the
+    line read its screen anew and costs time, so while a line runs the page still does not change
+    the terminal's room by itself.
   - While the line holds the prompt, `board.js` tells the server with `holdPrompt` and
     `releasePrompt` frames over the terminal's WebSocket, so that no typed delivery lands between
     its steps.
