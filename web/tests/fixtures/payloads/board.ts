@@ -1,0 +1,462 @@
+// Written by the samples test of board-server.
+import type { BoardReply } from "../../../src/payloads.ts";
+
+// prettier-ignore
+export default {
+  "command": "/checkout/bin/agent-board",
+  "images": {
+    "maxBytes": 5242880,
+    "types": [
+      "image/png",
+      "image/jpeg",
+      "image/gif",
+      "image/webp"
+    ]
+  },
+  "moved": {
+    "before": "login"
+  },
+  "sessions": [
+    {
+      "controllable": true,
+      "cwd": "/work/audit",
+      "derivedState": {
+        "reason": "interrupted",
+        "since": "2026-03-02T10:00:00.000Z",
+        "state": "your_turn"
+      },
+      "ending": {
+        "state": "ending"
+      },
+      "id": "audit",
+      "images": true,
+      "items": [],
+      "live": true,
+      "location": "host",
+      "needsYou": 0,
+      "updatedAt": "2026-03-02T10:00:00.000Z"
+    },
+    {
+      "controllable": true,
+      "cwd": "/work/checkout",
+      "declaredViews": [
+        "initiative"
+      ],
+      "derivedNow": {
+        "at": "2026-03-02T10:00:00.000Z",
+        "text": "Runs the tests"
+      },
+      "derivedState": {
+        "reason": "prompt",
+        "since": "2026-03-02T10:00:00.000Z",
+        "state": "working",
+        "turnStartedAt": "2026-03-02T10:00:00.000Z"
+      },
+      "displayedTitle": "Checkout page",
+      "id": "checkout",
+      "images": true,
+      "initiative": {
+        "counts": {
+          "completed": 2,
+          "in_progress": 1,
+          "on_hold": 1,
+          "pending": 2
+        },
+        "current": {
+          "changed": "2026-03-02T09:30:00Z",
+          "done": 1,
+          "id": "2",
+          "says": {
+            "mark": "running",
+            "text": "working: Errors"
+          },
+          "split": true,
+          "title": "Login page",
+          "total": 6
+        },
+        "currentCount": 1,
+        "problem": null,
+        "slug": "sign-in",
+        "stamp": "stamp-1",
+        "total": 7
+      },
+      "items": [
+        {
+          "id": "colour",
+          "kind": "decision",
+          "options": [
+            {
+              "detail": "As the logo",
+              "label": "Blue"
+            },
+            {
+              "label": "Green"
+            }
+          ],
+          "order": 1,
+          "recommended": "Blue",
+          "seq": 2,
+          "status": "open",
+          "title": "Which colour has the button?",
+          "unblocks": "The checkout page",
+          "updatedAt": "2026-03-02T10:00:00.000Z",
+          "why": "The design has two."
+        },
+        {
+          "commands": [
+            {
+              "label": "Restart",
+              "text": "systemctl restart shop"
+            }
+          ],
+          "id": "restart",
+          "kind": "action",
+          "linkLabel": "How to",
+          "note": "Takes a minute.",
+          "pending": true,
+          "seq": 3,
+          "status": "open",
+          "title": "Restart the service",
+          "typed": "sending",
+          "updatedAt": "2026-03-02T10:00:00.000Z",
+          "url": "https://docs.example/restart",
+          "user": {
+            "done": true,
+            "note": "It took two.",
+            "seq": 4
+          }
+        },
+        {
+          "id": "size",
+          "kind": "decision",
+          "pending": true,
+          "seq": 3,
+          "status": "open",
+          "title": "Which size?",
+          "typed": "unconfirmed",
+          "user": {
+            "answer": "Large",
+            "by": "agent",
+            "seq": 5
+          }
+        },
+        {
+          "id": "font",
+          "kind": "decision",
+          "pending": true,
+          "seq": 3,
+          "status": "open",
+          "title": "Which font?",
+          "typed": "failed",
+          "user": {
+            "answer": "Serif",
+            "seq": 6
+          }
+        },
+        {
+          "id": "logo",
+          "kind": "decision",
+          "seq": 3,
+          "status": "open",
+          "title": "Which logo?",
+          "typed": "delivered",
+          "user": {
+            "answer": "The new one",
+            "seq": 7
+          }
+        },
+        {
+          "automatic": true,
+          "checks": "passing",
+          "id": "pull-request",
+          "kind": "pr",
+          "prState": "open",
+          "prStateRead": "2026-03-02T10:00:00.000Z",
+          "seq": 8,
+          "status": "open",
+          "title": "Checkout page",
+          "updatedAt": "2026-03-02T10:00:00.000Z",
+          "url": "https://git.example/shop/pull/42"
+        },
+        {
+          "id": "review",
+          "kind": "waiting",
+          "resolvedAt": "2026-03-02T10:00:00.000Z",
+          "seq": 1,
+          "status": "done",
+          "title": "Review of the texts",
+          "updatedAt": "2026-03-02T10:00:00.000Z"
+        }
+      ],
+      "live": true,
+      "location": "host",
+      "mirroredItems": [
+        {
+          "callId": "call-2",
+          "id": "dialog:0",
+          "kind": "question",
+          "openedAt": "2026-03-02T10:00:00.000Z",
+          "questions": [
+            {
+              "options": [
+                {
+                  "description": "As the logo",
+                  "label": "Blue"
+                },
+                {
+                  "label": "Green"
+                }
+              ],
+              "question": "Which colour?"
+            }
+          ]
+        },
+        {
+          "description": "Lists the files",
+          "id": "dialog:1",
+          "kind": "permission",
+          "openedAt": "2026-03-02T10:00:00.000Z",
+          "subagent": true,
+          "tool": "Bash"
+        }
+      ],
+      "needsYou": 1,
+      "updatedAt": "2026-03-02T10:00:00.000Z",
+      "views": [
+        "initiative"
+      ]
+    },
+    {
+      "archived": true,
+      "controllable": false,
+      "declaredViews": [
+        "deployments"
+      ],
+      "finishedAt": "2026-03-02T10:00:00.000Z",
+      "finishedNote": "Both are live.",
+      "id": "deployments",
+      "items": [
+        {
+          "deployState": "deploying",
+          "id": "deploy-shop-41",
+          "kind": "deploy",
+          "number": 41,
+          "repo": "shop",
+          "requestSeq": 5,
+          "requestedAt": "2026-03-02T10:00:00.000Z",
+          "runs": [
+            {
+              "label": "Deploy",
+              "stage": "production",
+              "state": "running",
+              "url": "https://git.example/shop/runs/7"
+            }
+          ],
+          "seq": 5,
+          "status": "open",
+          "title": "Basket",
+          "updatedAt": "2026-03-02T10:00:00.000Z",
+          "url": "https://git.example/shop/pull/41"
+        }
+      ],
+      "live": false,
+      "needsYou": 0,
+      "updatedAt": "2026-03-02T10:00:00.000Z",
+      "views": [
+        "deployments"
+      ]
+    },
+    {
+      "controllable": true,
+      "cwd": "/work/login",
+      "derivedState": {
+        "reason": "finished",
+        "since": "2026-03-02T10:00:00.000Z",
+        "state": "your_turn"
+      },
+      "excerpt": "The login page is ready.",
+      "id": "login",
+      "items": [],
+      "live": true,
+      "location": "cage",
+      "mirroredItems": [
+        {
+          "callId": "call-1",
+          "ended": {
+            "answers": [
+              {
+                "answer": "Blue",
+                "question": "Which colour?"
+              }
+            ],
+            "at": "2026-03-02T10:00:00.000Z",
+            "how": "answered"
+          },
+          "id": "dialog:0",
+          "kind": "question",
+          "openedAt": "2026-03-02T10:00:00.000Z",
+          "questions": [
+            {
+              "options": [
+                {
+                  "description": "As the logo",
+                  "label": "Blue"
+                },
+                {
+                  "label": "Green"
+                }
+              ],
+              "question": "Which colour?"
+            }
+          ]
+        },
+        {
+          "callId": "call-2",
+          "ended": {
+            "at": "2026-03-02T10:00:00.000Z",
+            "how": "approved"
+          },
+          "id": "dialog:1",
+          "kind": "plan",
+          "openedAt": "2026-03-02T10:00:00.000Z"
+        },
+        {
+          "callId": "call-3",
+          "ended": {
+            "at": "2026-03-02T10:00:00.000Z",
+            "how": "dismissed"
+          },
+          "id": "dialog:2",
+          "kind": "question",
+          "openedAt": "2026-03-02T10:00:00.000Z",
+          "questions": [
+            {
+              "options": [
+                {
+                  "description": "As the logo",
+                  "label": "Blue"
+                },
+                {
+                  "label": "Green"
+                }
+              ],
+              "question": "Which colour?"
+            }
+          ]
+        },
+        {
+          "callId": "call-4",
+          "ended": {
+            "at": "2026-03-02T10:00:00.000Z",
+            "how": "rejected"
+          },
+          "id": "dialog:3",
+          "kind": "plan",
+          "openedAt": "2026-03-02T10:00:00.000Z"
+        },
+        {
+          "description": "Removes the build",
+          "ended": {
+            "at": "2026-03-02T10:00:00.000Z",
+            "how": "denied_or_dismissed"
+          },
+          "id": "dialog:4",
+          "kind": "permission",
+          "openedAt": "2026-03-02T10:00:00.000Z",
+          "tool": "Bash"
+        }
+      ],
+      "needsYou": 0,
+      "updatedAt": "2026-03-02T10:00:00.000Z"
+    },
+    {
+      "controllable": true,
+      "cwd": "/work/reports",
+      "derivedState": {
+        "reason": "interrupted",
+        "since": "2026-03-02T10:00:00.000Z",
+        "state": "your_turn"
+      },
+      "ending": {
+        "state": "ended"
+      },
+      "id": "reports",
+      "images": true,
+      "items": [],
+      "live": true,
+      "location": "host",
+      "needsYou": 0,
+      "updatedAt": "2026-03-02T10:00:00.000Z"
+    },
+    {
+      "controllable": true,
+      "cwd": "/work/search",
+      "declaredViews": [
+        "initiative"
+      ],
+      "derivedState": {
+        "reason": "permission",
+        "since": "2026-03-02T10:00:00.000Z",
+        "state": "blocked"
+      },
+      "ending": {
+        "reason": "cannot reach session search: it did not report its own process id",
+        "state": "failed"
+      },
+      "id": "search",
+      "images": true,
+      "initiative": {
+        "counts": {},
+        "current": null,
+        "currentCount": 0,
+        "problem": {
+          "readAt": "2026-03-02T10:00:00.000Z",
+          "reason": "PHASES.json is not valid JSON",
+          "since": "2026-03-02T10:00:00.000Z"
+        },
+        "slug": "empty",
+        "stamp": "stamp-1",
+        "total": 0
+      },
+      "items": [],
+      "live": true,
+      "location": "host",
+      "mirroredItems": [
+        {
+          "ended": {
+            "at": "2026-03-02T10:00:00.000Z",
+            "how": "closed"
+          },
+          "id": "dialog:0",
+          "kind": "permission",
+          "openedAt": "2026-03-02T10:00:00.000Z",
+          "tool": "WebFetch"
+        }
+      ],
+      "needsYou": 0,
+      "updatedAt": "2026-03-02T10:00:00.000Z",
+      "views": [
+        "initiative"
+      ]
+    }
+  ],
+  "starting": [
+    {
+      "directory": "/home/user/harbor-cage",
+      "location": "cage",
+      "name": "harbor-cage"
+    },
+    {
+      "directory": "/home/user/harbor-host",
+      "location": "host",
+      "name": "harbor-host"
+    }
+  ],
+  "unreadable": [
+    {
+      "error": "EOF while parsing an object at line 1 column 1",
+      "id": "unreadable",
+      "live": false
+    }
+  ]
+} satisfies BoardReply;
