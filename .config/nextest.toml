@@ -1,0 +1,13 @@
+[profile.default]
+# All cores but two. The tests mostly wait, so they run well beside each other.
+test-threads = -2
+fail-fast = false
+slow-timeout = { period = "30s", terminate-after = 3 }
+# No retries. A test is listed with `retries`, in an override of its own, only together with the
+# reason it cannot be made deterministic. No test is listed.
+
+[profile.ci]
+# More than the two cores of the CI runner, for the same reason.
+test-threads = 8
+status-level = "pass"
+final-status-level = "slow"
