@@ -1,14 +1,67 @@
-// @ts-nocheck
 /* The rule of which state a session is in and of all that the page shows of it: the state the
    server derives (`derivedState` and `derivedNow` of a session in `GET /api/board`), the work it
    finished (`finishedAt` and `finishedNote`), its start and end, and what went wrong with it. */
 
+import type { Session } from "../payloads.ts";
+import type { Delivery } from "./item-rules.ts";
+
+/* A session before any of its fields is checked: one of the board, one that is starting or one
+   whose board could not be read. */
+type StoredSession = {
+  [Field in keyof Session | "starting" | "unreadable"]?: unknown;
+};
+
+type Fields = Record<string, unknown>;
+
+export type StateName =
+  | "ended"
+  | "ending"
+  | "starting"
+  | "blocked"
+  | "quiet"
+  | "working"
+  | "waiting"
+  | "finished"
+  | "error"
+  | "your_turn"
+  | "none";
+
+type Look = {
+  label: string;
+  headerText?: string;
+  tone: "neutral" | "bad" | "warn" | "ok" | "turn";
+  shape: string;
+};
+
+type ShownDelivery = Pick<Delivery, "trouble" | "tone" | "text">;
+
+export type StateFacts = {
+  ended: boolean;
+  ending: "ending" | "failed" | null;
+  over: boolean;
+  needsYou: number;
+  count: number;
+  deliveries: ShownDelivery[];
+  now: number;
+};
+
+export type Trouble = Pick<Delivery, "text" | "tone">;
+
+export type ShownState = Required<Look> & {
+  state: StateName;
+  count: number;
+  trouble: Trouble | null;
+  since: string;
+  now: string;
+  excerpt: string;
+};
+
 var QUIET_AFTER_MIN = 30;
 
-var DERIVED_STATES = ["working", "blocked", "your_turn"];
+var DERIVED_STATES: unknown[] = ["working", "blocked", "your_turn"];
 
 /* What is shown of each state. `headerText` is there only where it is not the label. */
-var STATES = {
+var STATES: Record<StateName, Look> = {
   ended: {
     label: "Ended",
     headerText: "Session ended",
@@ -40,44 +93,44 @@ var STATES = {
   none: { label: "", headerText: "Idle", tone: "neutral", shape: "" },
 };
 
-function object(value) {
-  return value && typeof value === "object" ? value : {};
+function object(value: unknown): Fields {
+  return value && typeof value === "object" ? (value as Fields) : {};
 }
 
-function text(value) {
+function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
 /* The time in milliseconds, or NaN for a missing or unreadable one, which makes every comparison
    with it false. */
-function time(iso) {
+function time(iso: unknown): number {
   return typeof iso === "string" ? Date.parse(iso) : NaN;
 }
 
 /* The session's derived state, or an empty object when it has none the page knows. */
-function derivedOf(session) {
+function derivedOf(session: StoredSession): Fields {
   var derived = object(session.derivedState);
   return DERIVED_STATES.indexOf(derived.state) === -1 ? {} : derived;
 }
 
 /* The latest time at which something was heard of `session`, NaN when none can be read. */
-function heardAt(session) {
+function heardAt(session: StoredSession): number {
   return [
     session.updatedAt,
     object(session.derivedState).since,
     object(session.derivedNow).at,
-  ].reduce(function (latest, iso) {
+  ].reduce<number>(function (latest, iso) {
     var at = time(iso);
     return isNaN(at) || at < latest ? latest : at;
   }, NaN);
 }
 
-function isQuiet(session, now) {
+function isQuiet(session: StoredSession, now: number): boolean {
   return now - heardAt(session) > QUIET_AFTER_MIN * 60 * 1000;
 }
 
 /* The first state that applies; the derived ones follow in derivedStateOf(). */
-function stateOf(session, facts) {
+function stateOf(session: StoredSession, facts: StateFacts): StateName {
   if (facts.ended) return "ended";
   if (isOver(session, facts)) return "none";
   if (facts.ending === "ending") return "ending";
@@ -85,7 +138,7 @@ function stateOf(session, facts) {
   return derivedStateOf(session, facts);
 }
 
-function derivedStateOf(session, facts) {
+function derivedStateOf(session: StoredSession, facts: StateFacts): StateName {
   var derived = derivedOf(session);
   if (derived.state === "blocked") return "blocked";
   if (derived.state === "working")
@@ -98,11 +151,11 @@ function derivedStateOf(session, facts) {
 }
 
 /* Whether it is a starting session whose terminal may not be connected again. */
-function isOver(session, facts) {
+function isOver(session: StoredSession, facts: StateFacts): boolean {
   return session.starting === true && !!facts.over;
 }
 
-function troubledDelivery(deliveries) {
+function troubledDelivery(deliveries: ShownDelivery[]): ShownDelivery | null {
   var troubled = (deliveries || []).filter(function (delivery) {
     return delivery.trouble;
   });
@@ -114,7 +167,7 @@ function troubledDelivery(deliveries) {
 
 /* What went wrong with the session, the first that applies, or null. After the end the items
    themselves say what became of an answer. */
-function troubleOf(session, facts) {
+function troubleOf(session: StoredSession, facts: StateFacts): Trouble | null {
   if (!facts.ended && isOver(session, facts)) return null;
   if (text(session.unreadable))
     return { text: "This board could not be read", tone: "bad" };
@@ -126,14 +179,14 @@ function troubleOf(session, facts) {
   return null;
 }
 
-function nowLine(session, facts) {
+function nowLine(session: StoredSession, facts: StateFacts): string {
   if (!facts.ended && derivedOf(session).state === "working")
     return text(object(session.derivedNow).text);
   return text(session.finishedAt) ? text(session.finishedNote) : "";
 }
 
 /* Taken from the derived state, so a session being ended keeps it. */
-function excerptOf(session, facts) {
+function excerptOf(session: StoredSession, facts: StateFacts): string {
   var over =
     ["waiting", "finished", "your_turn"].indexOf(
       derivedStateOf(session, facts),
@@ -141,7 +194,7 @@ function excerptOf(session, facts) {
   return over && !facts.ended ? text(session.excerpt) : "";
 }
 
-function sinceOf(session, state) {
+function sinceOf(session: StoredSession, state: StateName): string {
   return ["ended", "ending", "starting", "none"].indexOf(state) === -1
     ? text(derivedOf(session).since)
     : "";
@@ -162,8 +215,8 @@ function sinceOf(session, state) {
    session's last message, several lines, or empty.
    `now` may come from the session's tool calls and `excerpt` is Claude's words, so both are
    inserted as text, never as HTML. */
-function shown(session, facts) {
-  var known = object(session);
+function shown(session: unknown, facts: StateFacts): ShownState {
+  var known: StoredSession = object(session);
   var state = stateOf(known, facts);
   var look = STATES[state];
   return {

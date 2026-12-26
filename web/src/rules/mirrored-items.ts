@@ -1,14 +1,35 @@
-// @ts-nocheck
 /* The page's rules on mirrored items (`mirroredItems` of a session in `GET /api/board`), the items
    the server shows for the dialogs open in a session's terminal: which of them are open or just
    ended, what a row and a notification say of one, and what the search looks through. No field is
    taken to be well formed. Every text comes from the session, so it is inserted as text, never as
    HTML. */
 
-var KINDS = ["question", "plan", "permission"];
+import type { MirroredItem } from "../payloads.ts";
+
+/* A mirrored item before any of its fields is checked. */
+type StoredItem = { [Field in keyof MirroredItem]?: unknown };
+
+/* One that has an id and a kind the page knows. */
+export type ListedItem = StoredItem & Pick<MirroredItem, "id" | "kind">;
+
+type Fields = Record<string, unknown>;
+
+export type Question = {
+  question: string;
+  options: { label: string; description: string }[];
+};
+
+export type Lines = {
+  title: string;
+  questions: Question[];
+  subagent: string;
+  ending: string[];
+};
+
+var KINDS: unknown[] = ["question", "plan", "permission"];
 
 /* What an ending says, beside an answered one. A `how` that is not listed reads as closed. */
-var ENDINGS = {
+var ENDINGS: Record<string, string> = {
   approved: "Approved",
   dismissed: "Dismissed",
   rejected: "Rejected",
@@ -16,53 +37,53 @@ var ENDINGS = {
 };
 var CLOSED = "Closed in the terminal";
 
-function record(value) {
-  return value && typeof value === "object" ? value : {};
+function record(value: unknown): Fields {
+  return value && typeof value === "object" ? (value as Fields) : {};
 }
 
-function list(value) {
+function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function text(value) {
+function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function oneLine(value) {
+function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-function isItem(item) {
+function isItem(item: unknown): item is ListedItem {
   return (
     text(record(item).id) !== "" && KINDS.indexOf(record(item).kind) !== -1
   );
 }
 
-function isOpen(item) {
+function isOpen(item: StoredItem): boolean {
   return item.ended == null;
 }
 
 /* The items the list shows, open and just ended, in the payload's order. `ended`: the page takes
    the session for ended, so none of its dialogs can still be open. */
-function listed(session, ended) {
-  return list(record(session).mirroredItems).filter(function (item) {
+function listed(session: unknown, ended: boolean): ListedItem[] {
+  return list(record(session).mirroredItems).filter(function (item): item is ListedItem {
     return isItem(item) && !(ended && isOpen(item));
   });
 }
 
 /* The items that need the user. */
-function open(session, ended) {
+function open(session: unknown, ended: boolean): ListedItem[] {
   return listed(session, ended).filter(isOpen);
 }
 
-function option(value) {
+function option(value: unknown): Question["options"][number] {
   return {
     label: text(record(value).label),
     description: text(record(value).description),
   };
 }
 
-function questions(item) {
+function questions(item: StoredItem): Question[] {
   if (item.kind !== "question") return [];
   return list(item.questions)
     .map(function (value) {
@@ -80,7 +101,7 @@ function questions(item) {
     });
 }
 
-function title(item, asked) {
+function title(item: StoredItem, asked: Question[]): string {
   if (item.kind === "question")
     return asked.length ? "" : "A question waits in the terminal";
   if (item.kind === "plan") return "A plan waits for approval";
@@ -89,7 +110,7 @@ function title(item, asked) {
   return description ? wants + ": " + description : wants;
 }
 
-function answered(ending, asked) {
+function answered(ending: Fields, asked: Question[]): string[] {
   var answers = list(ending.answers)
     .map(function (value) {
       return {
@@ -112,7 +133,7 @@ function answered(ending, asked) {
   );
 }
 
-function endingLines(item, asked) {
+function endingLines(item: StoredItem, asked: Question[]): string[] {
   if (isOpen(item)) return [];
   var ending = record(item.ended);
   var how = text(ending.how);
@@ -128,8 +149,8 @@ function endingLines(item, asked) {
    questions say what waits; `questions` are `{question, options: [{label, description}]}`;
    `subagent` is the line that says who asked, empty for the session itself; `ending` are the
    lines that say how it ended, none while it is open. */
-function lines(item) {
-  var it = record(item);
+function lines(item: unknown): Lines {
+  var it: StoredItem = record(item);
   var asked = questions(it);
   return {
     title: title(it, asked),
@@ -140,12 +161,12 @@ function lines(item) {
 }
 
 /* One line that says what waits: of a question dialog, its first question. */
-function summary(item) {
+function summary(item: unknown): string {
   var shown = lines(item);
   return oneLine(shown.title || shown.questions[0].question);
 }
 
-function searchText(item) {
+function searchText(item: unknown): string {
   var shown = lines(item);
   var parts = [shown.title, shown.subagent];
   shown.questions.forEach(function (entry) {

@@ -1,8 +1,13 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
 import * as ItemRules from "../../src/rules/item-rules.ts";
+import type {
+  BlockControl,
+  ControlLabel,
+  CopyControl,
+  StoredItem,
+} from "../../src/rules/item-rules.ts";
 
 const {
   commandBlocks,
@@ -35,14 +40,19 @@ const SENTENCE =
   "This task is an item on agent-board. Once you have done it and checked that it worked, mark it done there, with one line on what you did:";
 const DONE = "sb done s a '<what you did>'";
 
-const copied = ({ key, label, text }) => ({ key, label, text });
+const copied = ({ key, label, text }: BlockControl) => ({ key, label, text });
 
 const BLOCKS = [
   { label: "On the host", text: "cd ~/x\n\tjj new  " },
   { text: "systemctl status" },
 ];
 
-function action(overrides) {
+/* What a stored board or a browser may hold, though the types rule it out. */
+function malformed<Type>(value: unknown): Type {
+  return value as Type;
+}
+
+function action(overrides?: StoredItem): StoredItem {
   return {
     id: "a",
     kind: "action",
@@ -52,7 +62,7 @@ function action(overrides) {
   };
 }
 
-function pr(id, overrides) {
+function pr(id: string, overrides?: StoredItem): StoredItem {
   return { id, kind: "pr", status: "open", prState: "open", ...overrides };
 }
 
@@ -60,7 +70,7 @@ function all() {
   return true;
 }
 
-function ids(entries) {
+function ids(entries: { item: StoredItem; n: number | string }[]) {
   return entries.map((entry) => [entry.item.id, entry.n]);
 }
 
@@ -219,7 +229,7 @@ test("a copy control reads Copied only while it is the one copied last", () => {
       { text: "Copy for agent", name: null },
       { text: "Copied", name: null },
     ],
-  ]) {
+  ] satisfies [CopyControl, ControlLabel, ControlLabel][]) {
     assert.deepStrictEqual(copyLabel(null, control), idle);
     assert.deepStrictEqual(copyLabel("other", control), idle);
     assert.deepStrictEqual(copyLabel(control.key, control), done);
@@ -395,9 +405,9 @@ test("nothing a stored board can hold makes a rule throw", () => {
   }
   byOrder(item, {});
   finishedAt(item);
-  pullRequests([null, item, item, 3], all);
+  pullRequests(malformed<StoredItem[]>([null, item, item, 3]), all);
   pullRequests([pr("a", { resolvedAt: hostile, prState: "merged" })], all);
-  pullRequests(null, all);
+  pullRequests(malformed<StoredItem[]>(null), all);
 });
 
 test("every status and prState falls in one part with its mark", () => {
@@ -522,7 +532,7 @@ test("the list helpers order, date and number items", () => {
 const LIVE = { live: true };
 const ENDED = { live: false };
 
-function answered(overrides) {
+function answered(overrides?: StoredItem): StoredItem {
   return {
     id: "d",
     kind: "decision",
@@ -533,11 +543,11 @@ function answered(overrides) {
   };
 }
 
-function ticked(overrides) {
+function ticked(overrides?: StoredItem): StoredItem {
   return answered({ kind: "action", user: { done: true }, ...overrides });
 }
 
-function said(typed, tone, text) {
+function said(typed: string | null, tone: string, text: string) {
   return {
     typed,
     tone,
@@ -560,7 +570,7 @@ const SEND_ON_RESUME =
   "The session has ended. Once it is resumed, send this again.";
 
 /* The typed state of pending input and what an ended session says of it. */
-const ENDED_STATES = [
+const ENDED_STATES: [string | undefined, string][] = [
   ["sending", SEEN_ON_RESUME],
   ["delivered", SEEN_ON_RESUME],
   ["failed", SEND_ON_RESUME],
@@ -588,7 +598,7 @@ test("in an ended session pending input says when Claude gets it and is not sent
     [answerDelivery, answered],
     [answerDelivery, ticked],
     [requestDelivery, requested],
-  ]) {
+  ] satisfies [typeof answerDelivery, typeof answered][]) {
     for (const [typed, text] of ENDED_STATES) {
       assert.deepStrictEqual(delivery(item({ typed }), ENDED), {
         ...said(typed || null, "warn", text),
@@ -601,11 +611,11 @@ test("in an ended session pending input says when Claude gets it and is not sent
 test("a failed answer is offered to be sent again once its session is resumed", () => {
   const item = answered({ typed: "failed" });
   const ended = answerDelivery(item, ENDED);
-  assert.strictEqual(ended.text, SEND_ON_RESUME);
-  assert.strictEqual(ended.sendAgain, false);
+  assert.strictEqual(ended!.text, SEND_ON_RESUME);
+  assert.strictEqual(ended!.sendAgain, false);
   const resumed = answerDelivery(item, LIVE);
-  assert.strictEqual(resumed.text, "Could not deliver.");
-  assert.strictEqual(resumed.sendAgain, true);
+  assert.strictEqual(resumed!.text, "Could not deliver.");
+  assert.strictEqual(resumed!.sendAgain, true);
 });
 
 test("an answer that is not pending was seen, also in an ended session", () => {
@@ -674,7 +684,7 @@ test("an item opened again asks anew once the answer it was closed with is gone"
   for (const item of [answered, ticked]) {
     const closed = { status: "done", pending: undefined, typed: "delivered" };
     assert.strictEqual(
-      answerDelivery(item(closed), LIVE).text,
+      answerDelivery(item(closed), LIVE)!.text,
       "Delivered.",
     );
     const reopened = item({ user: undefined, pending: undefined, note: "no" });
@@ -689,12 +699,12 @@ const CONFIRMED = ticked({ pending: false, typed: "delivered" });
 const REOPENED = ticked({ user: undefined, pending: undefined });
 
 /* The board's part in a click on an action's box: takes the page's requests and keeps the tick. */
-function boardWith(item) {
-  const requests = [];
+function boardWith(item: StoredItem) {
+  const requests: { done: boolean }[] = [];
   return {
     item: () => item,
     requests,
-    click(checked) {
+    click(checked: boolean) {
       const patch = tick(item, checked);
       requests.push(patch);
       item = { ...item, user: patch, pending: true };
@@ -704,7 +714,7 @@ function boardWith(item) {
 
 test("an action opened again is shown without its tick and without a word on it", () => {
   assert.strictEqual(
-    answerDelivery(CONFIRMED, LIVE).text,
+    answerDelivery(CONFIRMED, LIVE)!.text,
     "Claude has seen it.",
   );
   assert.strictEqual(handedBack(REOPENED), false);
@@ -764,7 +774,7 @@ test("an answered decision is closed only while its answer did not arrive", () =
     ["failed", true],
     ["unconfirmed", true],
     [undefined, false],
-  ]) {
+  ] satisfies [string | undefined, boolean][]) {
     const item = answered({ typed });
     const shown = answerDelivery(item, LIVE);
     assert.strictEqual(offersClose(item, shown), offered, typed);
@@ -776,7 +786,7 @@ test("an answered decision is closed only while its answer did not arrive", () =
   }
 });
 
-function requested(overrides) {
+function requested(overrides?: StoredItem): StoredItem {
   return {
     id: "r",
     kind: "deploy",

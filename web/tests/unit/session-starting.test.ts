@@ -1,10 +1,10 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
 import { decide } from "../../src/rules/session-starting.ts";
+import type { StartingInput } from "../../src/rules/session-starting.ts";
 
-function input(overrides) {
+function input(overrides: Partial<StartingInput>): StartingInput {
   return {
     listed: false,
     lookup: { sid: null, running: true },
@@ -54,7 +54,7 @@ test("ended wins over a lookup that names a live session", () => {
 });
 
 test("a listed name stays, whatever the connection", () => {
-  for (const connection of ["open", "connecting", "lost"]) {
+  for (const connection of ["open", "connecting", "lost"] as const) {
     assert.deepStrictEqual(
       decide(input({ listed: true, lookup: null, connection })),
       { action: "stay" },
@@ -114,7 +114,7 @@ test("a session is followed after its host is gone, once its sid is live", () =>
 
 test("a sid that is not live yet stays, running or not", () => {
   for (const running of [true, false]) {
-    for (const connection of ["open", "connecting", "lost"]) {
+    for (const connection of ["open", "connecting", "lost"] as const) {
       assert.deepStrictEqual(
         decide(
           input({
@@ -131,7 +131,7 @@ test("a sid that is not live yet stays, running or not", () => {
 });
 
 test("a session host that is gone without a link has ended, with no status", () => {
-  for (const connection of ["open", "connecting", "lost"]) {
+  for (const connection of ["open", "connecting", "lost"] as const) {
     assert.deepStrictEqual(
       decide(
         input({ lookup: { sid: null, running: false }, connection }),
@@ -149,7 +149,7 @@ test("a lost connection to a running session without a link or a listing is forg
 });
 
 test("a connection that is open or connecting stays", () => {
-  for (const connection of ["open", "connecting"]) {
+  for (const connection of ["open", "connecting"] as const) {
     assert.deepStrictEqual(
       decide(input({ connection })),
       { action: "stay" },

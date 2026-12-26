@@ -1,4 +1,3 @@
-// @ts-nocheck
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
@@ -6,6 +5,14 @@ import { test } from "vitest";
 
 import * as MirroredItems from "../../src/rules/mirrored-items.ts";
 import * as NotificationRules from "../../src/rules/notification-rules.ts";
+import type { Session } from "../../src/payloads.ts";
+import type {
+  Notice,
+  NoticeRecord,
+  NoticeSession,
+  ShownNotice,
+} from "../../src/rules/notification-rules.ts";
+import type { Switches } from "../../src/rules/push-rules.ts";
 
 /* Sessions as the board's payload has them, with their notices. The server's tests read them too. */
 const CASES = path.join(import.meta.dirname, "..", "fixtures", "notices");
@@ -21,15 +28,30 @@ const TURN_ENDED = { turnEnded: true };
 const T1 = "2026-03-01T10:00:00.000Z";
 const T2 = "2026-03-01T10:05:00.000Z";
 
-function session(overrides) {
+type Browser = {
+  switches: Partial<Switches>;
+  record: NoticeRecord;
+  now: number;
+};
+
+/* The browser's storage may hold a record with other values than times. */
+function malformedRecord(record: unknown): NoticeRecord {
+  return record as NoticeRecord;
+}
+
+function session(overrides?: Partial<NoticeSession>): NoticeSession {
   return { id: "s1", title: "One", items: [], mirrored: [], ...overrides };
 }
 
-function item(id, title) {
+function item(id: string, title?: string) {
   return { id, title: title === undefined ? "Item " + id : title };
 }
 
-function blocked(since, mirrored, overrides) {
+function blocked(
+  since: string,
+  mirrored: unknown[],
+  overrides?: Partial<NoticeSession>,
+) {
   return session({
     derivedState: { state: "blocked", reason: "permission", since },
     mirrored: MirroredItems.open({ mirroredItems: mirrored }, false).map(
@@ -39,39 +61,48 @@ function blocked(since, mirrored, overrides) {
   });
 }
 
-function turn(reason, since, overrides) {
+function turn(
+  reason: string,
+  since: string,
+  overrides?: Partial<NoticeSession>,
+) {
   return session({
     derivedState: { state: "your_turn", reason, since },
     ...overrides,
   });
 }
 
-function working(overrides) {
+function working(overrides?: Partial<NoticeSession>) {
   return session({
     derivedState: { state: "working", reason: "tool", since: T1 },
     ...overrides,
   });
 }
 
-function prompt(id, description) {
+function prompt(id: string, description: string) {
   return { id, kind: "permission", tool: "Bash", description };
 }
 
 /* What the tabs of one browser share. */
-function browser(switches, record) {
+function browser(switches: Partial<Switches>, record?: NoticeRecord): Browser {
   return { switches, record: record || {}, now: START };
 }
 
 /* A tab as the page drives the rules: it keeps its previous notices and the waiting ones. */
 class Tab {
-  constructor(shared, hidden) {
+  shared: Browser;
+  hidden: boolean;
+  previous: Notice[] | null;
+  waiting: Notice[];
+
+  constructor(shared: Browser, hidden: boolean) {
     this.shared = shared;
     this.hidden = hidden;
     this.previous = null;
     this.waiting = [];
   }
 
-  write(record) {
+  write(record: NoticeRecord | null) {
     if (record) this.shared.record = JSON.parse(JSON.stringify(record));
   }
 
@@ -79,7 +110,7 @@ class Tab {
     return NotificationRules.kindsOn(this.shared.switches);
   }
 
-  poll(...sessions) {
+  poll(...sessions: NoticeSession[]) {
     const current = NotificationRules.notices(sessions);
     const step = NotificationRules.poll({
       previous: this.previous,
@@ -101,7 +132,7 @@ class Tab {
     this.shared.now += SETTLE_MS - POLL_MS;
     const step = NotificationRules.settle({
       waiting: this.waiting,
-      current: this.previous,
+      current: this.previous!,
       record: this.shared.record,
       kinds: this.kinds(),
       hidden: this.hidden,
@@ -113,7 +144,7 @@ class Tab {
   }
 
   /* Polls the same board twice, the second time standing for the poll within the settle time. */
-  see(...sessions) {
+  see(...sessions: NoticeSession[]) {
     this.poll(...sessions);
     const waiting = this.waiting;
     this.poll(...sessions);
@@ -123,11 +154,11 @@ class Tab {
   }
 }
 
-function hiddenTab(switches, record) {
+function hiddenTab(switches: Partial<Switches>, record?: NoticeRecord) {
   return new Tab(browser(switches, record), true);
 }
 
-function bodies(raised) {
+function bodies(raised: ShownNotice[]) {
   return raised.map((one) => one.body);
 }
 
@@ -250,7 +281,7 @@ for (const [name, before, after] of [
   ["an item", session(), session({ items: [item("a")] })],
   ["a block", working(), blocked(T2, [prompt("dialog:1-1", "List files")])],
   ["an ended turn", working(), turn("finished", T2)],
-]) {
+] satisfies [string, NoticeSession, NoticeSession][]) {
   test(`${name} notifies once across two hidden tabs`, () => {
     const shared = browser(BOTH);
     const tabs = [new Tab(shared, true), new Tab(shared, true)];
@@ -302,13 +333,17 @@ test("a board drops only the entries recorded before it was fetched", () => {
   const step = NotificationRules.poll({
     previous: null,
     current: [],
-    record: { "s1/old": START - 1, "s1/new": START, "s1/odd": "x" },
+    record: malformedRecord({
+      "s1/old": START - 1,
+      "s1/new": START,
+      "s1/odd": "x",
+    }),
     kinds: NotificationRules.kindsOn(NEEDS_YOU),
     hidden: true,
     startedAt: START,
     now: START + FETCH_MS,
   });
-  assert.deepStrictEqual(Object.keys(step.record), ["s1/new"]);
+  assert.deepStrictEqual(Object.keys(step.record!), ["s1/new"]);
 });
 
 test("the record handed in is not changed", () => {
@@ -444,7 +479,7 @@ for (const [reason, expected] of [
   ["interrupted", []],
   ["started", []],
   ["toString", []],
-]) {
+] satisfies [string, string[]][]) {
   test(`a turn that is over by "${reason}" gives ${expected.length} notices`, () => {
     const tab = hiddenTab(TURN_ENDED);
     tab.see(working());
@@ -477,7 +512,7 @@ test("each switch turns on its own kinds only", () => {
     [NEEDS_YOU, ["Item a", "Blocked in the terminal"]],
     [TURN_ENDED, ["Its turn ended"]],
     [BOTH, ["Item a", "Blocked in the terminal", "Its turn ended"]],
-  ]) {
+  ] satisfies [Partial<Switches>, string[]][]) {
     const tab = hiddenTab(switches);
     tab.see(...before);
     assert.deepStrictEqual(bodies(tab.see(...after)), expected);
@@ -578,7 +613,11 @@ test("the sessions of a board's payload give the notices of every case", () => {
   const files = fs.readdirSync(CASES);
   assert.ok(files.length > 0);
   for (const file of files) {
-    const { name, sessions, notices } = JSON.parse(
+    const {
+      name,
+      sessions,
+      notices,
+    }: { name: string; sessions: Session[]; notices: unknown } = JSON.parse(
       fs.readFileSync(path.join(CASES, file), "utf8"),
     );
     const made = NotificationRules.notices(

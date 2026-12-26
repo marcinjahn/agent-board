@@ -1,8 +1,12 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
 import * as SessionState from "../../src/rules/session-state.ts";
+import type {
+  StateFacts,
+  StateName,
+  Trouble,
+} from "../../src/rules/session-state.ts";
 
 const { shown } = SessionState;
 
@@ -20,20 +24,27 @@ const FINISHED = {
 const ERROR = { derived: { reason: "error" } };
 const OLD = { updatedAt: LONG_AGO, derived: { since: LONG_AGO } };
 
-const BAD_DELIVERY = { trouble: true, tone: "bad", text: "Could not deliver." };
-const WARN_DELIVERY = {
+type Fields = Record<string, unknown>;
+
+type Deliveries = StateFacts["deliveries"];
+
+const BAD_DELIVERY: Deliveries[number] = { trouble: true, tone: "bad", text: "Could not deliver." };
+const WARN_DELIVERY: Deliveries[number] = {
   trouble: true,
   tone: "warn",
   text: "Sent, not confirmed.",
 };
-const GOOD_DELIVERY = { trouble: false, tone: "", text: "Delivered." };
+const GOOD_DELIVERY: Deliveries[number] = { trouble: false, tone: "", text: "Delivered." };
 
-const UNREADABLE_SIGN = { text: "This board could not be read", tone: "bad" };
-const BAD_SIGN = { text: "Could not deliver.", tone: "bad" };
-const WARN_SIGN = { text: "Sent, not confirmed.", tone: "warn" };
-const FAILED_SIGN = { text: "Could not be ended", tone: "bad" };
+const UNREADABLE_SIGN: Trouble = { text: "This board could not be read", tone: "bad" };
+const BAD_SIGN: Trouble = { text: "Could not deliver.", tone: "bad" };
+const WARN_SIGN: Trouble = { text: "Sent, not confirmed.", tone: "warn" };
+const FAILED_SIGN: Trouble = { text: "Could not be ended", tone: "bad" };
 
-function session(state, overrides) {
+function session(
+  state: string,
+  overrides?: Fields & { derived?: Fields },
+): Fields {
   const { derived, ...own } = overrides || {};
   return {
     id: "s",
@@ -43,7 +54,7 @@ function session(state, overrides) {
   };
 }
 
-function facts(overrides) {
+function facts(overrides?: Partial<StateFacts>): StateFacts {
   return {
     ended: false,
     ending: null,
@@ -56,18 +67,18 @@ function facts(overrides) {
   };
 }
 
-function show(value, overrides) {
+function show(value: unknown, overrides?: Partial<StateFacts>) {
   return shown(value, facts(overrides));
 }
 
-function stateOf(value, overrides) {
+function stateOf(value: unknown, overrides?: Partial<StateFacts>) {
   return show(value, overrides).state;
 }
 
 const STARTING = { id: "s", starting: true };
 
 /* One session and its facts for each state. */
-const EXAMPLES = {
+const EXAMPLES: Record<StateName, [Fields, Partial<StateFacts>]> = {
   ended: [session("your_turn"), { ended: true }],
   ending: [session("your_turn"), { ending: "ending" }],
   starting: [STARTING, {}],
@@ -84,7 +95,7 @@ const EXAMPLES = {
 test("each state has its label, header text, tone and shape", () => {
   const stopped = "Your turn: the last turn stopped on an error";
   const quiet = "Working, no word for 30 min";
-  const cases = [
+  const cases: [StateName, string, string, string, string][] = [
     ["ended", "Ended", "Session ended", "neutral", "dash"],
     ["ending", "Ending", "Ending", "neutral", "minus"],
     ["starting", "Starting", "Starting", "neutral", "dotted"],
@@ -158,7 +169,7 @@ test("a starting session comes before its derived state", () => {
 });
 
 test("a starting session that is over is in no state and has no trouble", () => {
-  for (const ending of [null, "ending", "failed"]) {
+  for (const ending of [null, "ending", "failed"] as const) {
     const result = show(STARTING, {
       over: true,
       ending,
@@ -174,7 +185,7 @@ test("over says nothing of a session that is not starting", () => {
 });
 
 test("of the derived states the earlier one wins", () => {
-  const cases = [
+  const cases: [string, Fields, Partial<StateFacts>, StateName][] = [
     ["blocked with old times", session("blocked", OLD), {}, "blocked"],
     ["blocked, items", session("blocked"), { needsYou: 1 }, "blocked"],
     ["blocked, finished", session("blocked", FINISHED), {}, "blocked"],
@@ -218,10 +229,10 @@ test("finished goes when the server clears it", () => {
 });
 
 test("a working session is quiet once nothing was heard for more than 30 minutes", () => {
-  const at = (ms) => new Date(ms).toISOString();
+  const at = (ms: number) => new Date(ms).toISOString();
   const limit = at(NOW - 30 * MINUTE);
   const past = at(NOW - 30 * MINUTE - 1);
-  const cases = [
+  const cases: [string, unknown, unknown, unknown, StateName][] = [
     ["all at the limit", limit, limit, limit, "working"],
     ["all past the limit", past, past, past, "quiet"],
     ["written within it", limit, past, past, "working"],
@@ -255,8 +266,8 @@ test("the count is given beside every state and does not change it", () => {
 });
 
 test("each trouble has its text and tone, and the first that applies is shown", () => {
-  const failed = { ending: "failed" };
-  const cases = [
+  const failed: Partial<StateFacts> = { ending: "failed" };
+  const cases: [string, boolean, Partial<StateFacts>, Trouble | null][] = [
     ["nothing", false, {}, null],
     ["unreadable", true, {}, UNREADABLE_SIGN],
     ["bad", false, { deliveries: [BAD_DELIVERY] }, BAD_SIGN],
@@ -311,7 +322,7 @@ test("each trouble has its text and tone, and the first that applies is shown", 
 });
 
 test("of an ended session only an unreadable board is a trouble", () => {
-  const all = {
+  const all: Partial<StateFacts> = {
     ended: true,
     ending: "failed",
     deliveries: [BAD_DELIVERY, WARN_DELIVERY],
@@ -338,8 +349,15 @@ test("each state has its time, now line and excerpt", () => {
     excerpt: EXCERPT,
   };
   const done = { ...told, ...FINISHED };
-  const ending = { ending: "ending" };
-  const cases = [
+  const ending: Partial<StateFacts> = { ending: "ending" };
+  const cases: [
+    StateName,
+    Fields,
+    Partial<StateFacts>,
+    string,
+    string,
+    string,
+  ][] = [
     ["ended", session("your_turn", done), { ended: true }, "", OUTCOME, ""],
     ["ended", session("working", done), { ended: true }, "", OUTCOME, ""],
     ["ended", session("working", told), { ended: true }, "", "", ""],
@@ -428,7 +446,7 @@ test("a malformed session is in none, or ended", () => {
 });
 
 test("a malformed field reads as absent", () => {
-  const fields = [
+  const fields: [string, string][] = [
     ["updatedAt", "working"],
     ["derivedNow", "working"],
     ["finishedAt", "your_turn"],

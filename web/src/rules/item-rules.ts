@@ -1,38 +1,73 @@
-// @ts-nocheck
 /* The page's rules on items: which command blocks and answer options an item shows, what its copy
    controls copy and are called, what a search looks through, how the pull requests divide into those
    still to merge and those finished, and what became of the answer the user gave on an item or of the
    deployment requested of it. An item is whatever a stored board holds, so no field is taken to be
    well formed. */
 
-function isRecord(value) {
+import type { Item } from "../payloads.ts";
+
+/* An item before any of its fields is checked. */
+export type StoredItem = { [Field in keyof Item]?: unknown };
+
+type Fields = Record<string, unknown>;
+
+export type Numbered<One> = { item: One; n: number };
+
+export type PullRequests<One> = {
+  toMerge: Numbered<One>[];
+  finished: { item: One; n: string }[];
+};
+
+export type CommandBlock = { label: string; text: string };
+
+export type AnswerOption = { label: string; detail: string };
+
+export type ControlLabel = { text: string; name: string | null };
+
+export type CopyControl = { key: string; text: string; idle: ControlLabel };
+
+export type BlockControl = CopyControl & { label: string };
+
+type TypedState = NonNullable<Item["typed"]>;
+
+type Said = { tone: "" | "warn" | "bad"; text: string; sendAgain?: boolean };
+
+export type Delivery = Required<Said> & {
+  typed: TypedState | null;
+  trouble: boolean;
+};
+
+function isRecord(value: unknown): value is Fields {
   return !!value && typeof value === "object";
 }
 
-function record(value) {
+function record(value: unknown): Fields {
   return isRecord(value) ? value : {};
 }
 
 /* An object is no text: converting one can even throw, when the stored JSON names its own
    `toString`. */
-function str(value) {
+function str(value: unknown): string {
   return value == null || typeof value === "object" ? "" : String(value);
 }
 
-function orderOf(item) {
+function orderOf(item: StoredItem): number {
   return Number(str(item.order)) || 0;
 }
 
-function byOrder(a, b) {
+function byOrder(a: StoredItem, b: StoredItem): number {
   return orderOf(a) - orderOf(b) || str(a.id).localeCompare(str(b.id));
 }
 
-function finishedAt(item) {
+function finishedAt(item: StoredItem): string {
   return str(item.resolvedAt) || str(item.updatedAt);
 }
 
 /* Numbers each entry by its place in the full list, so searching never renumbers. */
-function numbered(items, matches) {
+function numbered<One>(
+  items: One[],
+  matches: (item: One) => boolean,
+): Numbered<One>[] {
   return items
     .map(function (item, index) {
       return { item: item, n: index + 1 };
@@ -42,32 +77,35 @@ function numbered(items, matches) {
     });
 }
 
-function isClosed(item) {
+function isClosed(item: StoredItem): boolean {
   return item.status === "done" || item.status === "dropped";
 }
 
-function isFinishedPr(item) {
-  var it = record(item);
+function isFinishedPr(item: unknown): boolean {
+  var it: StoredItem = record(item);
   return (
     it.kind === "pr" &&
     (isClosed(it) || it.prState === "merged" || it.prState === "closed")
   );
 }
 
-function finishedMark(item) {
+function finishedMark(item: StoredItem): string {
   if (item.prState === "merged") return "✓";
   if (item.prState === "closed") return "×";
   return item.status === "done" ? "✓" : "×";
 }
 
-function latestFirst(a, b) {
+function latestFirst(a: StoredItem, b: StoredItem): number {
   return (
     finishedAt(b).localeCompare(finishedAt(a)) ||
     str(a.id).localeCompare(str(b.id))
   );
 }
 
-function pullRequests(items, matches) {
+function pullRequests<One extends StoredItem>(
+  items: One[],
+  matches: (item: One) => boolean,
+): PullRequests<One> {
   var all = (Array.isArray(items) ? items : []).filter(function (item) {
     return isRecord(item) && item.kind === "pr";
   });
@@ -87,11 +125,11 @@ function pullRequests(items, matches) {
   return { toMerge: numbered(toMerge, matches), finished: finished };
 }
 
-function commandBlocks(item) {
+function commandBlocks(item: unknown): CommandBlock[] {
   var commands = record(item).commands;
   if (!Array.isArray(commands)) return [];
   return commands
-    .filter(function (block) {
+    .filter(function (block: unknown): block is { label?: unknown; text: string } {
       return (
         isRecord(block) && typeof block.text === "string" && block.text !== ""
       );
@@ -104,15 +142,15 @@ function commandBlocks(item) {
     });
 }
 
-function shownBlocks(item) {
-  var it = record(item);
+function shownBlocks(item: unknown): CommandBlock[] {
+  var it: StoredItem = record(item);
   return isClosed(it) || isFinishedPr(it) ? [] : commandBlocks(it);
 }
 
-function options(item) {
+function options(item: unknown): AnswerOption[] {
   var list = record(item).options;
   if (!Array.isArray(list)) return [];
-  return list.map(function (option) {
+  return list.map(function (option: unknown) {
     return {
       label: str(record(option).label),
       detail: freeText(record(option).detail),
@@ -121,7 +159,11 @@ function options(item) {
 }
 
 /* Whether the item still has this `option` at this place, as the user was shown it. */
-function hasOption(item, index, option) {
+function hasOption(
+  item: unknown,
+  index: number,
+  option: AnswerOption,
+): boolean {
   var now = options(item)[index];
   return !!now && now.label === option.label && now.detail === option.detail;
 }
@@ -129,7 +171,7 @@ function hasOption(item, index, option) {
 /* A copy control is its button id (`key`), what it copies (`text`), and what its button reads
    and is named while it is not the one copied last (`idle`; a null name leaves the button to be
    named by its text). */
-function idControl(item) {
+function idControl(item: unknown): CopyControl {
   var id = str(record(item).id);
   return {
     key: "id-" + id,
@@ -141,7 +183,7 @@ function idControl(item) {
   };
 }
 
-function blockControls(item) {
+function blockControls(item: unknown): BlockControl[] {
   var id = str(record(item).id);
   return shownBlocks(item).map(function (block, index) {
     return {
@@ -156,8 +198,8 @@ function blockControls(item) {
   });
 }
 
-function answerControl(item) {
-  var it = record(item);
+function answerControl(item: unknown): CopyControl {
+  var it: StoredItem = record(item);
   return {
     key: "cpa-" + str(it.id),
     text: str(record(it.user).answer),
@@ -166,20 +208,23 @@ function answerControl(item) {
 }
 
 /* `text` as one word of a shell command, quoted only when it holds more than a path needs. */
-function shellWord(text) {
+function shellWord(text: string): string {
   return /^[A-Za-z0-9\/._\-~+]+$/.test(text) ? text : "'" + text.replace(/'/g, "'\\''") + "'";
 }
 
 /* The command that marks an item done, run with the board's program `command`. */
-function doneCommand(command, sid, itemId) {
+function doneCommand(command: string, sid: string, itemId: string): string {
   return shellWord(command) + " done --session " + sid + " " + itemId + " '<what you did>'";
 }
 
 /* The item as a prompt for any agent, whether or not it knows this board: the last lines tell it
    how to hand the item back once it has done the task. `link` is the item's URL if it is safe to
    open, else null. */
-function agentControl(item, context) {
-  var it = record(item);
+function agentControl(
+  item: unknown,
+  context: { link: string | null; doneCommand: string },
+): CopyControl {
+  var it: StoredItem = record(item);
   var lines = [str(it.title)];
   if (it.why) lines.push("", str(it.why));
   if (it.unblocks) lines.push("Unblocks: " + str(it.unblocks));
@@ -202,11 +247,11 @@ function agentControl(item, context) {
   };
 }
 
-function isCopied(copied, control) {
+function isCopied(copied: string | null, control: CopyControl): boolean {
   return copied === control.key;
 }
 
-function copyLabel(copied, control) {
+function copyLabel(copied: string | null, control: CopyControl): ControlLabel {
   if (!isCopied(copied, control)) return control.idle;
   return { text: "Copied", name: control.idle.name && "Copied" };
 }
@@ -215,8 +260,8 @@ var PULL_URL = /^https:\/\/github\.com\/([^\/]+\/[^\/]+)\/pull\/(\d+)/;
 
 /* What names the pull request of an item: its repo and number, read from its address where the
    item does not name them, else empty. */
-function pullRef(item) {
-  var it = record(item);
+function pullRef(item: unknown): string {
+  var it: StoredItem = record(item);
   var fromUrl = PULL_URL.exec(str(it.url)) || [];
   var repo = str(it.repo) || str(fromUrl[1]);
   var number = str(it.number || fromUrl[2]);
@@ -224,8 +269,8 @@ function pullRef(item) {
 }
 
 /* All that a search looks through in an item, in lower case. */
-function searchText(item) {
-  var it = record(item);
+function searchText(item: unknown): string {
+  var it: StoredItem = record(item);
   var parts = [
     it.title,
     it.why,
@@ -239,43 +284,43 @@ function searchText(item) {
   commandBlocks(it).forEach(function (block) {
     parts.push(block.label, block.text);
   });
-  (Array.isArray(it.runs) ? it.runs : []).forEach(function (run) {
+  (Array.isArray(it.runs) ? it.runs : []).forEach(function (run: unknown) {
     parts.push(record(run).label, record(run).stage);
   });
   return parts.map(str).join(" ").toLowerCase();
 }
 
 /* Whether every one of the `terms` of a search is in `text`; both are in lower case. */
-function found(text, terms) {
+function found(text: string, terms: string[]): boolean {
   return terms.every(function (term) {
     return text.indexOf(term) >= 0;
   });
 }
 
-function freeText(value) {
+function freeText(value: unknown): string {
   return str(value).trim();
 }
 
 /* What the server says of a typed delivery, in an item's `typed`. A value that is not here reads
    as none. */
-var TYPED = {
+var TYPED: Record<TypedState, Said> = {
   sending: { tone: "", text: "Sending." },
   delivered: { tone: "", text: "Delivered." },
   failed: { tone: "bad", text: "Could not deliver.", sendAgain: true },
   unconfirmed: { tone: "warn", text: "Sent, not confirmed.", sendAgain: true },
 };
 
-function typedState(item) {
+function typedState(item: StoredItem): TypedState | null {
   return Object.prototype.hasOwnProperty.call(TYPED, str(item.typed))
-    ? str(item.typed)
+    ? (str(item.typed) as TypedState)
     : null;
 }
 
-function takesAnswer(item) {
+function takesAnswer(item: StoredItem): boolean {
   return item.kind === "action" || item.kind === "decision";
 }
 
-function handedBack(item) {
+function handedBack(item: StoredItem): boolean {
   var user = record(item.user);
   return item.kind === "decision" ? !!str(user.answer) : !!user.done;
 }
@@ -283,15 +328,15 @@ function handedBack(item) {
 /* What a click that left an action's box `checked` asks of the server. The box can still show a
    tick the session has taken back by opening the item again, so of an `item` without a tick every
    click is a tick. */
-function tick(item, checked) {
+function tick(item: unknown, checked: boolean): { done: boolean } {
   return { done: checked || !handedBack(record(item)) };
 }
 
 /* Whether the session has taken back the tick that the row of an action still shows: `drawn` is
    the item the row was built from, `item` the one the board has now. */
-function tickTakenBack(drawn, item) {
-  var was = record(drawn);
-  var now = record(item);
+function tickTakenBack(drawn: unknown, item: unknown): boolean {
+  var was: StoredItem = record(drawn);
+  var now: StoredItem = record(item);
   return (
     was.kind === "action" &&
     handedBack(was) &&
@@ -305,7 +350,11 @@ function tickTakenBack(drawn, item) {
    there its message is not offered to be sent again; the item offers that once the session is
    live. A resume does not by itself type a message that failed or was not confirmed, so the text
    says to send that one again. */
-function waiting(item, session, typed) {
+function waiting(
+  item: StoredItem,
+  session: Fields,
+  typed: TypedState | null,
+): Said {
   if (!item.pending) return { tone: "", text: "Claude has seen it." };
   var said = TYPED[typed || "sending"];
   if (!session.live)
@@ -322,8 +371,8 @@ function waiting(item, session, typed) {
    `typed` is the state of its typed delivery or null, `tone` and `text` are what is said,
    `trouble` whether that warns, and `sendAgain` whether the user may have it sent once more.
    Of a closed item only that its typed delivery arrived is said. */
-function answerDelivery(item, session) {
-  var it = record(item);
+function answerDelivery(item: unknown, session: unknown): Delivery | null {
+  var it: StoredItem = record(item);
   if (!takesAnswer(it)) return null;
   var typed = typedState(it);
   if (isClosed(it) ? typed !== "delivered" : !handedBack(it)) return null;
@@ -332,17 +381,18 @@ function answerDelivery(item, session) {
 
 /* What became of the request to deploy the item, in the shape of answerDelivery(), or null when
    the item is not one that waits for its hub to act on a request. */
-function requestDelivery(item, session) {
-  var it = record(item);
+function requestDelivery(item: unknown, session: unknown): Delivery | null {
+  var it: StoredItem = record(item);
   if (it.kind !== "deploy" || it.deployState !== "requested" || isClosed(it))
     return null;
   return deliveryOf(it, session);
 }
 
-function deliveryOf(item, session) {
+/* A closed item is given only with a typed state. */
+function deliveryOf(item: StoredItem, session: unknown): Delivery {
   var typed = typedState(item);
   var said = isClosed(item)
-    ? TYPED[typed]
+    ? TYPED[typed as TypedState]
     : waiting(item, record(session), typed);
   return {
     typed: typed,
@@ -355,8 +405,8 @@ function deliveryOf(item, session) {
 
 /* Whether the user may close the decision without answering it. `shown` is the answerDelivery()
    the row shows, or null while it shows the answer controls. */
-function offersClose(item, shown) {
-  var it = record(item);
+function offersClose(item: unknown, shown: Delivery | null): boolean {
+  var it: StoredItem = record(item);
   return (
     it.kind === "decision" &&
     !isClosed(it) &&

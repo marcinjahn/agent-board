@@ -1,10 +1,38 @@
-// @ts-nocheck
 /* The rules of the page's subscription to push notifications. The page gathers the facts from the
    browser and the host and carries out what these functions answer.
 
    `on` is the two switches as stored, `{needsYou, turnEnded}`, whatever the browser's permission
    is. `device` is the id the host gave when this browser was subscribed by a tap, the only sign
    that it ever was. */
+
+import type { PushCheckReply, PushReply } from "../payloads.ts";
+
+export type Switches = { needsYou: boolean; turnEnded: boolean };
+
+export type BrowserFacts = {
+  secure: boolean;
+  offered: boolean;
+  permission: NotificationPermission | undefined;
+  standalone: boolean | undefined;
+};
+
+export type OpeningFacts = {
+  device: string | null;
+  on: Switches;
+  permission: NotificationPermission | undefined;
+  maySubscribe: boolean;
+  subscribed: boolean;
+  sameKey: boolean;
+};
+
+type BrowserSubscription = {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+};
+
+export type StoreRequest = BrowserSubscription & Switches;
+
+export type CheckRequest = { endpoint: string } & Partial<Switches>;
 
 var NOT_SECURE =
   "Browser notifications are unavailable here: this address is not a secure origin. They work at the board's https address, and at its loopback address on the computer that runs it.";
@@ -18,7 +46,7 @@ var DENIED =
 /* Why notifications cannot be used, or "". `standalone` is a boolean only in Apple's browsers,
    and false there in a tab, which offers no notifications until the page is on the Home
    Screen. */
-function unavailable(facts) {
+function unavailable(facts: BrowserFacts): string {
   if (!facts.secure) return NOT_SECURE;
   if (!facts.offered)
     return facts.standalone === false ? NOT_ON_HOME_SCREEN : NOT_OFFERED;
@@ -26,7 +54,7 @@ function unavailable(facts) {
 }
 
 /* `host` is the answer of `GET api/push`, null for none. */
-function hostLine(host) {
+function hostLine(host: PushReply | null): string {
   if (!host || host.on !== false) return "";
   return (
     "Push notifications are off on the board's computer (AGENT_BOARD_PUSH_NOTIFICATIONS): " +
@@ -35,14 +63,14 @@ function hostLine(host) {
   );
 }
 
-function failureLine(reason) {
+function failureLine(reason: string | null | undefined): string {
   var why = (reason || "the browser could not subscribe").replace(/\.+$/, "");
   return (
     "This device is notified only while the board is open here: " + why + "."
   );
 }
 
-function keyBytes(publicKey) {
+function keyBytes(publicKey: string): Uint8Array<ArrayBuffer> {
   var binary = atob(publicKey.replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from(binary, function (character) {
     return character.charCodeAt(0);
@@ -50,7 +78,7 @@ function keyBytes(publicKey) {
 }
 
 /* Whether a subscription whose `applicationServerKey` is `buffer` was made with `publicKey`. */
-function sameKey(buffer, publicKey) {
+function sameKey(buffer: ArrayBuffer | null, publicKey: string): boolean {
   if (!buffer) return false;
   var held = new Uint8Array(buffer);
   var wanted = keyBytes(publicKey);
@@ -64,7 +92,9 @@ function sameKey(buffer, publicKey) {
 
 /* What an opening of the page does: "nothing", "drop", "subscribe" or "check". `subscribed` says
    whether the browser has a subscription, `sameKey` whether it was made with the host's key. */
-function opening(facts) {
+function opening(
+  facts: OpeningFacts,
+): "nothing" | "drop" | "subscribe" | "check" {
   if (!facts.device) return "nothing";
   if (!facts.on.needsYou && !facts.on.turnEnded) return "drop";
   if (facts.permission !== "granted" || !facts.maySubscribe) return "nothing";
@@ -74,7 +104,10 @@ function opening(facts) {
 /* What follows the host's answer to a check: "store", "switch" or "keep". Storing renews the
    record and makes what waits count as known, so only a host that no longer holds the device is
    sent the subscription again. */
-function afterCheck(answer, on) {
+function afterCheck(
+  answer: PushCheckReply,
+  on: Switches,
+): "store" | "switch" | "keep" {
   if (!answer.held) return "store";
   return answer.needsYou !== on.needsYou || answer.turnEnded !== on.turnEnded
     ? "switch"
@@ -85,20 +118,27 @@ function afterCheck(answer, on) {
    answer, 0 when it was not reached, null when the browser failed. A device subscribed already
    outlasts a failure of the browser and a host that is away or failing, as the next opening tries
    again. */
-function givesUp(device, status) {
+function givesUp(device: string | null, status: number | null): boolean {
   if (!device) return true;
-  return status >= 400 && status < 500;
+  return status !== null && status >= 400 && status < 500;
 }
 
-function withSwitches(body, on) {
+function withSwitches<Body extends object>(
+  body: Body & Partial<Switches>,
+  on: Switches,
+): Body & Switches {
   body.needsYou = on.needsYou;
   body.turnEnded = on.turnEnded;
-  return body;
+  return body as Body & Switches;
 }
 
 /* The body of `POST api/push/subscriptions`, from the browser's subscription. */
-function storeRequest(subscription, on) {
-  var json = subscription.toJSON();
+function storeRequest(
+  subscription: Pick<PushSubscription, "toJSON">,
+  on: Switches,
+): StoreRequest {
+  /* The type of the browser's API leaves open what every subscription has. */
+  var json = subscription.toJSON() as BrowserSubscription;
   return withSwitches(
     {
       endpoint: json.endpoint,
@@ -109,13 +149,13 @@ function storeRequest(subscription, on) {
 }
 
 /* The body of `POST api/push/subscriptions/check`; with `on` it also changes the switches. */
-function checkRequest(endpoint, on) {
+function checkRequest(endpoint: string, on?: Switches): CheckRequest {
   var body = { endpoint: endpoint };
   return on ? withSwitches(body, on) : body;
 }
 
 /* What follows `api/board`, so that the host knows this device has the board in sight. */
-function boardQuery(device, visible) {
+function boardQuery(device: string | null, visible: boolean): string {
   return device && visible ? "?visibleTo=" + encodeURIComponent(device) : "";
 }
 

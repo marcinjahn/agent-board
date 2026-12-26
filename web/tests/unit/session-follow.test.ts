@@ -1,8 +1,15 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
 import * as SessionFollow from "../../src/rules/session-follow.ts";
+import type {
+  FocusTarget,
+  FollowInput,
+  HadFocus,
+  PlaceInput,
+  PressEvent,
+  SwitchInput,
+} from "../../src/rules/session-follow.ts";
 
 const {
   MAX_STEPS,
@@ -19,11 +26,13 @@ const LIVE = { live: true, controllable: true };
 const ENDING = { live: false, controllable: true };
 const KEPT = { live: false, controllable: false };
 
-function session(id, state) {
+type State = { live: boolean; controllable: boolean; archived?: boolean };
+
+function session(id: string, state: State) {
   return { id, ...state };
 }
 
-function input(overrides) {
+function input(overrides: Partial<FollowInput>): FollowInput {
   return {
     sid: "A",
     view: "control",
@@ -69,7 +78,7 @@ for (const [name, moved] of [
   ["null", null],
   ["empty", {}],
   ["a string", "A"],
-]) {
+] satisfies [string, unknown][]) {
   test(`moved that is ${name} stays`, () => {
     assert.deepStrictEqual(
       decide(input({ sessions: [session("B", LIVE)], moved })),
@@ -128,8 +137,8 @@ test("a circle A to B to A is followed to B and terminates", () => {
 });
 
 test("a chain longer than MAX_STEPS stops after MAX_STEPS steps", () => {
-  const ids = [];
-  const moved = {};
+  const ids: string[] = [];
+  const moved: Record<string, string> = {};
   for (let i = 0; i <= MAX_STEPS + 3; i++) ids.push(`S${i}`);
   for (let i = 0; i < ids.length - 1; i++) moved[ids[i]] = ids[i + 1];
   const sessions = ids.map((id) => session(id, LIVE));
@@ -254,7 +263,7 @@ test("only own properties of moved are read", () => {
   });
 });
 
-function switched(overrides) {
+function switched(overrides: Partial<SwitchInput>) {
   return terminalSwitch({
     state: "live",
     from: "A",
@@ -296,7 +305,7 @@ for (const [name, overrides] of [
   ["a followed session that has ended", { state: "ended" }],
   ["a Control view without a terminal", { state: "unlinked" }],
   ["a follow from a session that was not on screen", { shown: "C" }],
-]) {
+] satisfies [string, Partial<SwitchInput>][]) {
   test(`${name} takes over neither size, focus nor message`, () => {
     assert.deepStrictEqual(switched(overrides), {
       keepSize: false,
@@ -306,8 +315,14 @@ for (const [name, overrides] of [
   });
 }
 
+type Items = { id: string; title?: string }[];
+
 /* Where the answer goes that was typed in the row of item "first", drawn from session A. */
-function placed(overrides) {
+function placed(
+  overrides: Partial<PlaceInput<Items[number]>> & {
+    moved?: Record<string, string>;
+  },
+) {
   return itemPlace({
     sid: "A",
     itemId: "first",
@@ -330,7 +345,7 @@ test("a row's answer is for the item of the session the row was drawn from", () 
 test("a row's answer is for the item of its session when that is archived or has ended", () => {
   for (const state of [{ ...LIVE, archived: true }, ENDING, KEPT]) {
     const sessions = [session("A", state), session("B", LIVE)];
-    assert.strictEqual(placed({ sessions }).item.title, "of A");
+    assert.strictEqual(placed({ sessions }).item!.title, "of A");
   }
 });
 
@@ -345,7 +360,8 @@ test("a row's answer goes nowhere when its session is gone, whatever items other
 });
 
 test("a row's answer goes nowhere when its session no longer has the item", () => {
-  for (const itemsBy of [{ A: [], B: [{ id: "first" }] }, {}]) {
+  const boards: Record<string, Items>[] = [{ A: [], B: [{ id: "first" }] }, {}];
+  for (const itemsBy of boards) {
     assert.deepStrictEqual(placed({ itemsBy }), {
       item: null,
       missing: "item",
@@ -369,14 +385,17 @@ test("items of the same id in two sessions have different keys", () => {
 
 /* Which element gets the focus back that was on the checkbox of item "first" of session A, on a page
    that now holds `elements`. */
-function focused(elements, overrides) {
+function focused(
+  elements: Record<string, FocusTarget>,
+  overrides?: Partial<HadFocus>,
+) {
   return focusAfter(
     { id: "chk-first", row: "it-first", item: itemKey("A", "first"), ...overrides },
     (id) => elements[id] || null,
   );
 }
 
-function rowElements(sid, disabled) {
+function rowElements(sid: string, disabled: boolean) {
   const item = itemKey(sid, "first");
   return {
     "chk-first": { item, disabled },
@@ -432,7 +451,7 @@ test("the focus goes nowhere when what had it is gone", () => {
 
 const PRESS = { type: "mousedown", button: 0, buttons: 1, onControl: true };
 
-function pressedAfter(...events) {
+function pressedAfter(...events: PressEvent[]) {
   return events.reduce(SessionFollow.pressed, false);
 }
 

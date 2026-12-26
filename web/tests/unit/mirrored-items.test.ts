@@ -1,4 +1,3 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
@@ -7,7 +6,9 @@ import { answerDelivery, offersClose } from "../../src/rules/item-rules.ts";
 
 const { open, listed, lines, summary, searchText } = MirroredItems;
 
-function item(kind, overrides) {
+type Fields = Record<string, unknown>;
+
+function item(kind: unknown, overrides?: Fields | null): Fields {
   return {
     id: "dialog:1000-1",
     kind,
@@ -16,7 +17,7 @@ function item(kind, overrides) {
   };
 }
 
-function ended(kind, how, overrides) {
+function ended(kind: string, how: unknown, overrides?: Fields): Fields {
   const { answers, ...own } = overrides || {};
   return item(kind, {
     ended: { how, at: "2026-03-01T10:00:06.000Z", answers },
@@ -231,7 +232,7 @@ test("an answered question without answers was answered in the terminal", () => 
 });
 
 test("every other ending says how the item ended", () => {
-  const cases = [
+  const cases: [string, unknown, string][] = [
     ["plan", "approved", "Approved"],
     ["question", "dismissed", "Dismissed"],
     ["plan", "rejected", "Rejected"],

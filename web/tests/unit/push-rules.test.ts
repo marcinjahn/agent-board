@@ -1,8 +1,8 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
 import * as PushRules from "../../src/rules/push-rules.ts";
+import type { BrowserFacts, OpeningFacts } from "../../src/rules/push-rules.ts";
 
 const BOTH = { needsYou: true, turnEnded: true };
 const NEITHER = { needsYou: false, turnEnded: false };
@@ -13,14 +13,14 @@ const TURN_ENDED = { needsYou: false, turnEnded: true };
 const KEY_BYTES = [0xfb, 0xef, 0xff, 0x00, 0x41];
 const KEY = Buffer.from(KEY_BYTES).toString("base64url");
 
-const USABLE = {
+const USABLE: BrowserFacts = {
   secure: true,
   offered: true,
   permission: "granted",
   standalone: undefined,
 };
 
-function unavailable(facts) {
+function unavailable(facts: Partial<BrowserFacts>) {
   return PushRules.unavailable({ ...USABLE, ...facts });
 }
 
@@ -123,7 +123,7 @@ test("a public key is turned into its bytes", () => {
 });
 
 test("a subscription's key is compared byte by byte", () => {
-  const buffer = (bytes) => new Uint8Array(bytes).buffer;
+  const buffer = (bytes: number[]) => new Uint8Array(bytes).buffer;
   assert.strictEqual(PushRules.sameKey(buffer(KEY_BYTES), KEY), true);
   assert.strictEqual(
     PushRules.sameKey(buffer([...KEY_BYTES.slice(0, -1), 0x42]), KEY),
@@ -136,7 +136,7 @@ test("a subscription's key is compared byte by byte", () => {
   assert.strictEqual(PushRules.sameKey(null, KEY), false);
 });
 
-const HELD = {
+const HELD: OpeningFacts = {
   device: "d1",
   on: BOTH,
   permission: "granted",
@@ -145,7 +145,7 @@ const HELD = {
   sameKey: true,
 };
 
-function opening(facts) {
+function opening(facts: Partial<OpeningFacts>) {
   return PushRules.opening({ ...HELD, ...facts });
 }
 
@@ -165,7 +165,7 @@ test("an opening drops the subscription when both switches are off", () => {
 });
 
 test("an opening does nothing without permission or leave to subscribe", () => {
-  for (const permission of ["default", "denied"])
+  for (const permission of ["default", "denied"] as const)
     assert.strictEqual(opening({ permission, subscribed: false }), "nothing");
   assert.strictEqual(
     opening({ maySubscribe: false, subscribed: false }),
@@ -191,13 +191,13 @@ test("a device the host no longer holds is stored", () => {
 });
 
 test("a held device with another switch is switched", () => {
-  const answer = { held: true, id: "d1", ...BOTH };
+  const answer = { held: true as const, id: "d1", ...BOTH };
   assert.strictEqual(PushRules.afterCheck(answer, NEEDS_YOU), "switch");
   assert.strictEqual(PushRules.afterCheck(answer, TURN_ENDED), "switch");
 });
 
 test("a held device with the same switches is kept", () => {
-  const answer = { held: true, id: "d1", ...NEEDS_YOU };
+  const answer = { held: true as const, id: "d1", ...NEEDS_YOU };
   assert.strictEqual(PushRules.afterCheck(answer, NEEDS_YOU), "keep");
 });
 

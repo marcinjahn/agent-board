@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* The rules of which browser notifications are due, from a session as `GET /api/board` has it on,
    and of what needs the user in one. The page keeps the browser's side: the stored switches and
    record, the timer and the notifications themselves. The server makes the same notices from the
@@ -12,27 +11,84 @@
 
 import * as ItemRules from "./item-rules.ts";
 import * as MirroredItems from "./mirrored-items.ts";
+import type { Item, Session } from "../payloads.ts";
+import type { StoredItem } from "./item-rules.ts";
+import type { Switches } from "./push-rules.ts";
 
-var ITEMS = "items";
-var BLOCKED = "blocked";
-var TURN = "turn";
+export type NoticeKind = "items" | "blocked" | "turn";
+
+type Entry = { key: string; id: string; text: string };
+
+export type Notice = {
+  sid: string;
+  title: string;
+  kind: NoticeKind;
+  keys: string[];
+  entries: Entry[];
+};
+
+export type NoticeSession = {
+  id: string;
+  title: string;
+  ended?: boolean;
+  items: { id: string; title: string }[];
+  derivedState?: unknown;
+  mirrored: { id: string; text: string }[];
+};
+
+type DerivedState = { state?: unknown; since?: unknown; reason?: unknown };
+
+export type NoticeRecord = Record<string, number>;
+
+type KeySet = Record<string, true>;
+
+export type PollInput = {
+  previous: Notice[] | null;
+  current: Notice[];
+  record: NoticeRecord;
+  kinds: NoticeKind[];
+  hidden: boolean;
+  startedAt: number;
+  now: number;
+};
+
+export type SettleInput = {
+  waiting: Notice[];
+  current: Notice[];
+  record: NoticeRecord;
+  kinds: NoticeKind[];
+  hidden: boolean;
+  now: number;
+};
+
+export type ShownNotice = {
+  title: string;
+  body: string;
+  tag: string;
+  sid: string;
+  view: "control" | null;
+};
+
+var ITEMS: NoticeKind = "items";
+var BLOCKED: NoticeKind = "blocked";
+var TURN: NoticeKind = "turn";
 
 var BLOCKED_TEXT = "Blocked in the terminal";
-var TURN_TEXTS = {
+var TURN_TEXTS: Record<string, string> = {
   finished: "Its turn ended",
   error: "Its turn stopped on an error",
 };
 
-function has(object, key) {
+function has(object: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(object, key);
 }
 
-function text(value) {
+function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
 /* A field of the payload as the page writes it. */
-function str(value) {
+function str(value: unknown): string {
   return typeof value === "string"
     ? value
     : value == null
@@ -40,39 +96,39 @@ function str(value) {
       : String(value);
 }
 
-function isEnded(session) {
+function isEnded(session: Pick<Session, "live">): boolean {
   return !session.live;
 }
 
-function onBoard(session) {
+function onBoard(session: Pick<Session, "live" | "archived">): boolean {
   return !session.archived && !isEnded(session);
 }
 
-function displayedTitle(session) {
+function displayedTitle(session: Pick<Session, "displayedTitle">): string {
   return str(session.displayedTitle) || "Untitled session";
 }
 
-function isOpen(item) {
+function isOpen(item: StoredItem): boolean {
   return item.status !== "done" && item.status !== "dropped";
 }
 
-function isOpenActionOrDecision(item) {
+function isOpenActionOrDecision(item: StoredItem): boolean {
   return (item.kind === "action" || item.kind === "decision") && isOpen(item);
 }
 
-function openActionsAndDecisions(items) {
+function openActionsAndDecisions<One extends StoredItem>(items: One[]): One[] {
   return items.filter(isOpenActionOrDecision).sort(ItemRules.byOrder);
 }
 
 /* What needs the user: open actions and decisions not yet handed back. */
-function needsYou(items) {
+function needsYou<One extends StoredItem>(items: One[]): One[] {
   return openActionsAndDecisions(items).filter(function (item) {
     return !ItemRules.handedBack(item);
   });
 }
 
 /* A session of the payload, with its stored `items`, as notices() takes it. */
-function noticeInput(session, items) {
+function noticeInput(session: Session, items: Item[] | undefined): NoticeSession {
   var ended = !onBoard(session);
   return {
     id: session.id,
@@ -88,11 +144,16 @@ function noticeInput(session, items) {
   };
 }
 
-function keyOf(entry) {
+function keyOf(entry: Entry): string {
   return entry.key;
 }
 
-function notice(session, kind, entries, otherKeys) {
+function notice(
+  session: NoticeSession,
+  kind: NoticeKind,
+  entries: Entry[],
+  otherKeys: string[],
+): Notice {
   return {
     sid: session.id,
     title: session.title,
@@ -102,7 +163,7 @@ function notice(session, kind, entries, otherKeys) {
   };
 }
 
-function itemsNotice(session) {
+function itemsNotice(session: NoticeSession): Notice | null {
   var entries = session.items.map(function (item) {
     return {
       key: session.id + "/" + item.id,
@@ -115,7 +176,10 @@ function itemsNotice(session) {
 
 /* The key of the block itself is known together with those of its mirrored items, so a block whose
    items the server forgot in a restart is not new. */
-function blockedNotice(session, derived) {
+function blockedNotice(
+  session: NoticeSession,
+  derived: DerivedState,
+): Notice | null {
   var since = text(derived.since);
   if (derived.state !== "blocked" || !since) return null;
   var key = session.id + "/blocked/" + since;
@@ -136,7 +200,10 @@ function blockedNotice(session, derived) {
   return notice(session, BLOCKED, entries, [key]);
 }
 
-function turnNotice(session, derived) {
+function turnNotice(
+  session: NoticeSession,
+  derived: DerivedState,
+): Notice | null {
   var since = text(derived.since);
   var reason = text(derived.reason);
   if (derived.state !== "your_turn" || !has(TURN_TEXTS, reason) || !since)
@@ -153,36 +220,36 @@ function turnNotice(session, derived) {
    `{id, title, ended, items, derivedState, mirrored}`: `items` are the stored items that need the
    user, `{id, title}`; `derivedState` is the payload's, if any; `mirrored` are the open mirrored
    items, oldest first, `{id, text}` with the one line that says what waits. */
-function notices(sessions) {
-  var all = [];
+function notices(sessions: NoticeSession[]): Notice[] {
+  var all: (Notice | null)[] = [];
   sessions.forEach(function (session) {
     if (session.ended) return;
-    var derived = session.derivedState || {};
+    var derived: DerivedState = session.derivedState || {};
     all.push(
       itemsNotice(session),
       blockedNotice(session, derived),
       turnNotice(session, derived),
     );
   });
-  return all.filter(Boolean);
+  return all.filter(Boolean) as Notice[];
 }
 
 /* The kinds that are on. `switches`: `needsYou` for items and blocks, `turnEnded` for ended
    turns. */
-function kindsOn(switches) {
+function kindsOn(switches: Partial<Switches>): NoticeKind[] {
   return (switches.needsYou ? [ITEMS, BLOCKED] : []).concat(
     switches.turnEnded ? [TURN] : [],
   );
 }
 
-function ofKinds(all, kinds) {
+function ofKinds(all: Notice[], kinds: NoticeKind[]): Notice[] {
   return all.filter(function (one) {
     return kinds.indexOf(one.kind) !== -1;
   });
 }
 
-function keySet(all) {
-  var keys = Object.create(null);
+function keySet(all: Notice[]): KeySet {
+  var keys: KeySet = Object.create(null);
   all.forEach(function (one) {
     one.keys.forEach(function (key) {
       keys[key] = true;
@@ -191,8 +258,8 @@ function keySet(all) {
   return keys;
 }
 
-function entryKeySet(all) {
-  var keys = Object.create(null);
+function entryKeySet(all: Notice[]): KeySet {
+  var keys: KeySet = Object.create(null);
   all.forEach(function (one) {
     one.entries.forEach(function (entry) {
       keys[entry.key] = true;
@@ -201,12 +268,15 @@ function entryKeySet(all) {
   return keys;
 }
 
-function copyOf(record) {
+function copyOf(record: NoticeRecord): NoticeRecord {
   return Object.assign(Object.create(null), record);
 }
 
 /* The notices with only the entries `isDue` picks, without those that have none left. */
-function withEntries(all, isDue) {
+function withEntries(
+  all: Notice[],
+  isDue: (entry: Entry) => boolean,
+): Notice[] {
   return all
     .map(function (one) {
       return Object.assign({}, one, { entries: one.entries.filter(isDue) });
@@ -222,7 +292,10 @@ function withEntries(all, isDue) {
    each of every kind whether on or not, so that switching a kind on notifies of nothing old; the
    kinds that are on; whether the page is hidden; when the fetch of this board began and the time
    now, in milliseconds. */
-function poll(input) {
+function poll(input: PollInput): {
+  record: NoticeRecord | null;
+  settle: Notice[];
+} {
   if (!input.kinds.length) return { record: null, settle: [] };
   var record = copyOf(input.record);
   var current = keySet(input.current);
@@ -254,7 +327,10 @@ function poll(input) {
    another window has recorded something new, so only what still holds and nobody has recorded by
    then is raised. `input` is `{waiting, current, record, kinds, hidden, now}`, `current` being
    the notices of the latest poll. */
-function settle(input) {
+function settle(input: SettleInput): {
+  record: NoticeRecord | null;
+  raise: Notice[];
+} {
   if (!input.kinds.length || !input.hidden)
     return { record: null, raise: [] };
   var record = copyOf(input.record);
@@ -276,7 +352,7 @@ function settle(input) {
   return { record: record, raise: due };
 }
 
-function body(one) {
+function body(one: Notice): string {
   if (one.kind === ITEMS && one.entries.length > 1)
     return one.entries.length + " items need you";
   return one.entries[one.entries.length - 1].text;
@@ -285,7 +361,7 @@ function body(one) {
 /* What the browser is given for a notice to raise: `{title, body, tag, sid, view}`. The tag lets a
    second tab that raises the same notification replace the first one. `view` is the view a click
    opens, null for the one remembered for the session. */
-function shown(one) {
+function shown(one: Notice): ShownNotice {
   var ids = one.entries
     .map(function (entry) {
       return String(entry.id);
