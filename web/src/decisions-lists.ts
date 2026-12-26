@@ -11,7 +11,7 @@ import * as MirroredItems from "./rules/mirrored-items.ts";
 import type { ListedItem } from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
-import { found, matches, searching } from "./search.ts";
+import { found, matches } from "./search.ts";
 import { controlState, isEnded } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
