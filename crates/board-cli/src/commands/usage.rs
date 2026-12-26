@@ -3,13 +3,12 @@
 
 use std::process::ExitCode;
 
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
 
 use crate::client::Client;
 use crate::commands::Failure;
-use crate::commands::running_server::{self, printable};
+use crate::commands::running_server::{self, counted, local_time, printable, span};
 use crate::context::Context;
 
 const OFF: &str = "reading the usage is off: set AGENT_BOARD_USAGE=1 for the board server to \
@@ -165,17 +164,6 @@ fn window(window: Option<&Window>, zone: &TimeZone) -> String {
     }
 }
 
-fn local_time(time: &str, zone: &TimeZone) -> String {
-    time.parse::<Timestamp>().map_or_else(
-        |_| printable(time),
-        |time| {
-            time.to_zoned_datetime(zone.clone())
-                .strftime("%Y-%m-%d %H:%M")
-                .to_string()
-        },
-    )
-}
-
 fn reason_in_words(reason: &str) -> String {
     match reason {
         "tool_not_found" => "cswap was not found",
@@ -195,19 +183,4 @@ fn reason_in_words(reason: &str) -> String {
 
 fn left_out_line(left_out: u64) -> Option<String> {
     (left_out > 0).then(|| format!("not shown: {}", counted(left_out, "more account")))
-}
-
-/// A length of time in its largest whole unit.
-fn span(seconds: u64) -> String {
-    match seconds {
-        0..60 => counted(seconds, "second"),
-        60..3600 => counted(seconds / 60, "minute"),
-        3600..86400 => counted(seconds / 3600, "hour"),
-        _ => counted(seconds / 86400, "day"),
-    }
-}
-
-fn counted(count: u64, unit: &str) -> String {
-    let plural = if count == 1 { "" } else { "s" };
-    format!("{count} {unit}{plural}")
 }

@@ -1,12 +1,11 @@
 //! The table of the kinds of caller: which of them each thing the board serves is for.
 //!
-//! The table says more than is enforced. A row is enforced only if it has a sentence that refuses
-//! the others; every other row states whom the thing is for, and is served to anyone who can reach
-//! the board.
+//! The table says more than is enforced. Each row says whether it is; one that is not only states
+//! whom the thing is for, and is served to anyone who can reach the board.
 
-use crate::caller::Caller;
+use crate::caller::{Caller, Credential};
 use crate::error::Error;
-use crate::routes::{LockedRoute, PushRoute, Route};
+use crate::routes::{DeviceRoute, LockedRoute, PushRoute, Route};
 
 /// A kind of caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,12 +20,26 @@ pub(crate) enum CallerKind {
 }
 
 impl CallerKind {
-    /// Whether `caller` shows itself as this kind. Neither keys nor tokens are looked at here, as
-    /// no enforced row is for a session or a device.
-    const fn is_shown_by(self, caller: &Caller) -> bool {
+    /// The kind that a request shows itself to be of, by its credential before its channel; `None`
+    /// for one that shows nothing. Whether a session key is of a live session is not looked at. A
+    /// device token was checked before.
+    const fn shown_by(caller: &Caller, credential: Credential) -> Option<Self> {
+        match credential {
+            Credential::SessionKey(_) => Some(Self::Session),
+            Credential::DeviceToken(_) => Some(Self::Device),
+            Credential::NotRecognised | Credential::None if caller.is_on_owners_channel() => {
+                Some(Self::Owner)
+            }
+            Credential::NotRecognised | Credential::None => None,
+        }
+    }
+
+    /// The answer to this kind of caller at a thing that is not for it.
+    const fn refusal(self) -> &'static str {
         match self {
-            Self::Owner => caller.is_on_owners_channel(),
-            Self::Session | Self::Device => false,
+            Self::Session => "this is not for a session",
+            Self::Device => "this is not for a paired device",
+            Self::Owner => "this is for a paired device only",
         }
     }
 }
@@ -45,12 +58,22 @@ pub(crate) enum Access {
     NoHeader(&'static [CallerKind]),
 }
 
+/// Who is let through to a thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Enforcement {
+    /// Everyone. The row only states whom the thing is for.
+    None,
+    /// Whoever is on the owner's channel, whatever credential they show. Others get this answer.
+    OwnersChannel(&'static str),
+    /// The kinds of the row, by what the request shows.
+    Kinds,
+}
+
 /// What the table says of one thing the board serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Row {
     access: Access,
-    /// The answer to a caller of another kind, for a row that is enforced.
-    refusal: Option<&'static str>,
+    enforcement: Enforcement,
 }
 
 impl Row {
@@ -66,32 +89,46 @@ impl Row {
     const fn stated(access: Access) -> Self {
         Self {
             access,
-            refusal: None,
+            enforcement: Enforcement::None,
         }
     }
 
-    const fn enforced(self, refusal: &'static str) -> Self {
+    const fn on_owners_channel_alone(refusal: &'static str) -> Self {
         Self {
-            access: self.access,
-            refusal: Some(refusal),
+            enforcement: Enforcement::OwnersChannel(refusal),
+            ..Self::OWNER
         }
     }
 
-    /// Lets `caller` through, unless the row is enforced and is for other kinds.
-    pub fn admit(self, caller: &Caller) -> Result<(), Error> {
-        let Some(refusal) = self.refusal else {
-            return Ok(());
+    const fn enforced(self) -> Self {
+        Self {
+            enforcement: Enforcement::Kinds,
+            ..self
+        }
+    }
+
+    /// Lets the request of `caller` with `credential` through, unless the row is enforced and is
+    /// for others.
+    pub fn admit(self, caller: &Caller, credential: Credential) -> Result<(), Error> {
+        match self.enforcement {
+            Enforcement::None => Ok(()),
+            Enforcement::OwnersChannel(_) if caller.is_on_owners_channel() => Ok(()),
+            Enforcement::OwnersChannel(refusal) => Err(Error::forbidden(refusal)),
+            Enforcement::Kinds => self.admit_kind(CallerKind::shown_by(caller, credential)),
+        }
+    }
+
+    fn admit_kind(self, shown: Option<CallerKind>) -> Result<(), Error> {
+        let kinds = match self.access {
+            Access::Open => return Ok(()),
+            Access::Header(kinds) | Access::Ticket(kinds) | Access::NoHeader(kinds) => kinds,
         };
-        let admitted = match self.access {
-            Access::Open => true,
-            Access::Header(kinds) | Access::Ticket(kinds) | Access::NoHeader(kinds) => {
-                kinds.iter().any(|kind| kind.is_shown_by(caller))
-            }
-        };
-        if admitted {
-            Ok(())
-        } else {
-            Err(Error::forbidden(refusal))
+        match shown {
+            Some(kind) if kinds.contains(&kind) => Ok(()),
+            Some(kind) => Err(Error::forbidden(kind.refusal())),
+            None => Err(Error::unauthorized(
+                "this needs the device token of a paired device",
+            )),
         }
     }
 }
@@ -111,11 +148,12 @@ impl Route {
             | Self::RequestDeploy => Row::DEVICE,
             Self::Register(_) | Self::NameInitiative(_) => Row::SESSION,
             Self::Usage => Row::DEVICE_OR_OWNER,
-            Self::Cleanup => Row::OWNER.enforced(
+            Self::Cleanup => Row::on_owners_channel_alone(
                 "cleanup is not answered on the port; run `agent-board cleanup` on the board's \
                  computer",
             ),
             Self::Push(route) => route.row(),
+            Self::Devices(route) => route.row(),
             Self::Locked(route) => route.row(),
         }
     }
@@ -126,6 +164,17 @@ impl PushRoute {
         match self {
             Self::State | Self::Subscribe | Self::Check | Self::Forget => Row::DEVICE,
             Self::Host | Self::Remove | Self::Test => Row::OWNER,
+        }
+    }
+}
+
+impl DeviceRoute {
+    const fn row(self) -> Row {
+        match self {
+            Self::MakeCode | Self::List | Self::Revoke => Row::DEVICE_OR_OWNER.enforced(),
+            // The pairing code in the request is the credential.
+            Self::Redeem => Row::OPEN,
+            Self::MakeTicket => Row::DEVICE.enforced(),
         }
     }
 }
@@ -211,6 +260,7 @@ mod tests {
 
     use axum::extract::ConnectInfo;
     use axum::http::{Method, Request, StatusCode};
+    use board_session_host::secret::{DeviceToken, SessionKey};
 
     use super::*;
     use crate::assets;
@@ -221,6 +271,15 @@ mod tests {
 
     fn row_of(method: &Method, path: &str) -> Row {
         Route::parse(method, path).expect(path).row()
+    }
+
+    fn credentials() -> [Credential; 4] {
+        [
+            Credential::None,
+            Credential::NotRecognised,
+            Credential::SessionKey(SessionKey::shown("abs_example").unwrap().digest()),
+            Credential::DeviceToken(DeviceToken::shown("abd_example").unwrap().digest()),
+        ]
     }
 
     fn caller(on_owners_channel: bool) -> Caller {
@@ -287,6 +346,16 @@ mod tests {
             (Row::SESSION_OR_DEVICE, session_or_device),
             (Row::OWNER, owner),
             (Row::DEVICE_OR_OWNER, &[(&get, "/api/usage")]),
+            (
+                Row::DEVICE_OR_OWNER.enforced(),
+                &[
+                    (&post, "/api/pairing-codes"),
+                    (&get, "/api/devices"),
+                    (&post, "/api/devices/revoke"),
+                ],
+            ),
+            (Row::DEVICE.enforced(), &[(&post, "/api/terminal-tickets")]),
+            (Row::OPEN, &[(&post, "/api/pairing-codes/redeem")]),
         ] {
             for (method, path) in routes {
                 assert_eq!(row_of(method, path), row, "{method} {path}");
@@ -294,7 +363,7 @@ mod tests {
         }
         let cleanup = row_of(&post, "/api/cleanup");
         assert_eq!(cleanup.access, Row::OWNER.access);
-        assert!(cleanup.refusal.is_some());
+        assert!(matches!(cleanup.enforcement, Enforcement::OwnersChannel(_)));
     }
 
     #[test]
@@ -326,28 +395,55 @@ mod tests {
     #[test]
     fn a_row_that_is_not_enforced_lets_every_caller_through() {
         for row in [Row::OPEN, Row::SESSION, Row::DEVICE, Row::OWNER] {
-            for on_owners_channel in [false, true] {
-                assert!(row.admit(&caller(on_owners_channel)).is_ok(), "{row:?}");
+            for credential in credentials() {
+                for on_owners_channel in [false, true] {
+                    let caller = caller(on_owners_channel);
+                    assert!(row.admit(&caller, credential).is_ok(), "{row:?}");
+                }
             }
         }
     }
 
     #[test]
-    fn an_enforced_row_for_the_owner_is_for_the_owners_channel_alone() {
-        let row = Row::OWNER.enforced("not here");
+    fn a_row_for_the_owners_channel_alone_goes_by_the_channel_and_no_credential() {
+        let row = Row::on_owners_channel_alone("not here");
 
-        assert!(row.admit(&caller(true)).is_ok());
-        let error = row.admit(&caller(false)).unwrap_err();
-        assert_eq!(
-            error.reply(),
-            Some((StatusCode::FORBIDDEN, "not here".to_owned()))
-        );
-        assert!(
-            Row::DEVICE
-                .enforced("not here")
-                .admit(&caller(true))
-                .is_err()
-        );
-        assert!(Row::OPEN.enforced("").admit(&caller(false)).is_ok());
+        for credential in credentials() {
+            assert!(row.admit(&caller(true), credential).is_ok());
+            let error = row.admit(&caller(false), credential).unwrap_err();
+            assert_eq!(
+                error.reply(),
+                Some((StatusCode::FORBIDDEN, "not here".to_owned()))
+            );
+        }
+    }
+
+    #[test]
+    fn an_enforced_row_goes_by_the_credential_and_then_by_the_channel() {
+        let (unauthorized, forbidden) = (StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN);
+        let [none, not_recognised, session, device] = credentials();
+        let device_or_owner = Row::DEVICE_OR_OWNER.enforced();
+        let device_only = Row::DEVICE.enforced();
+        for (row, on_owners_channel, credential, refusal) in [
+            (device_or_owner, false, none, Some(unauthorized)),
+            (device_or_owner, false, not_recognised, Some(unauthorized)),
+            (device_or_owner, false, session, Some(forbidden)),
+            (device_or_owner, false, device, None),
+            (device_or_owner, true, none, None),
+            (device_or_owner, true, session, Some(forbidden)),
+            (device_or_owner, true, device, None),
+            (device_only, false, none, Some(unauthorized)),
+            (device_only, false, device, None),
+            (device_only, true, none, Some(forbidden)),
+            (device_only, true, session, Some(forbidden)),
+            (Row::OPEN.enforced(), false, none, None),
+        ] {
+            let admitted = row.admit(&caller(on_owners_channel), credential);
+            let status = admitted
+                .err()
+                .and_then(|error| error.reply())
+                .map(|(status, _)| status);
+            assert_eq!(status, refusal, "{row:?} {on_owners_channel} {credential:?}");
+        }
     }
 }

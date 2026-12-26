@@ -70,17 +70,19 @@ pub(crate) struct Target {
 }
 
 /// Relays `socket` to the session host `host` was opened to, whose handshake is done, until
-/// either ends or the server shuts down. Every connection and task it opens is closed and ended
-/// by the time it returns.
+/// either ends or `closing` is cancelled, which the server's shutdown does too. Every connection and
+/// task it opens is closed and ended by the time it returns.
 pub(crate) async fn relay(
     app: Arc<AppState>,
     socket: WebSocket,
     target: Target,
     host: Connection,
     remote: Option<IpAddr>,
+    closing: CancellationToken,
 ) {
     let connection = app.next_page_connection();
-    Relay::new(app, target, remote, connection, Settings::default())
+    let settings = Settings::default();
+    Relay::new(app, target, remote, connection, settings, closing)
         .run(socket, host)
         .await;
 }
@@ -112,7 +114,7 @@ impl Default for Settings {
 }
 
 struct Relay {
-    shutdown: CancellationToken,
+    closing: CancellationToken,
     target: Arc<Target>,
     queue: PageQueue,
     /// Outlives the connections to the session host, so that a page that holds the prompt still
@@ -129,10 +131,11 @@ impl Relay {
         remote: Option<IpAddr>,
         connection: u64,
         settings: Settings,
+        closing: CancellationToken,
     ) -> Self {
         let target = Arc::new(target);
         Self {
-            shutdown: app.shutdown.clone(),
+            closing,
             prompt: Arc::new(app.prompt_turns.page(&target.name)),
             events: TerminalEvents::new(
                 app,
@@ -159,7 +162,7 @@ impl Relay {
         let mut writer = tokio::spawn(write_page(
             sink,
             self.queue.clone(),
-            self.shutdown.clone(),
+            self.closing.clone(),
             self.settings,
         ));
         let mut host = Host::joining(join_or_look_again(
@@ -186,7 +189,7 @@ impl Relay {
             was_reading = reading;
             tokio::select! {
                 biased;
-                () = self.shutdown.cancelled() => break,
+                () = self.closing.cancelled() => break,
                 _ = &mut writer => {
                     writer_ended = true;
                     break;
@@ -231,9 +234,9 @@ impl Relay {
 
         host.close(self.settings.host_close_timeout).await;
         if !writer_ended {
-            // On shutdown the writer closes the WebSocket as going away by itself, within its
-            // close timeout; otherwise the page is gone or does not answer.
-            if !self.shutdown.is_cancelled() {
+            // When it has to close, the writer closes the WebSocket as going away by itself, within
+            // its close timeout; otherwise the page is gone or does not answer.
+            if !self.closing.is_cancelled() {
                 writer.abort();
             }
             let _ = writer.await;
@@ -781,12 +784,12 @@ fn page_request(frame: ws::Message) -> Option<PageRequest> {
 }
 
 /// Writes the page's queue and the keepalives to the WebSocket until the queue is closed and
-/// drained, the server shuts down or the page cannot be written to, then closes the WebSocket
+/// drained, `closing` is cancelled or the page cannot be written to, then closes the WebSocket
 /// with the code that says which.
 async fn write_page<P>(
     mut sink: SplitSink<P, ws::Message>,
     queue: PageQueue,
-    shutdown: CancellationToken,
+    closing: CancellationToken,
     settings: Settings,
 ) where
     P: Sink<ws::Message, Error = axum::Error> + Send + Unpin,
@@ -799,7 +802,7 @@ async fn write_page<P>(
     let code = 'writing: loop {
         let messages = tokio::select! {
             biased;
-            () = shutdown.cancelled() => break close_code::AWAY,
+            () = closing.cancelled() => break close_code::AWAY,
             // Before the queue, which output that keeps arriving faster than the page takes it
             // never leaves empty.
             _ = keepalive.tick() => [
@@ -814,7 +817,7 @@ async fn write_page<P>(
         for message in messages.into_iter().flatten() {
             tokio::select! {
                 biased;
-                () = shutdown.cancelled() => break 'writing close_code::AWAY,
+                () = closing.cancelled() => break 'writing close_code::AWAY,
                 sent = sink.send(message) => if sent.is_err() {
                     return;
                 },
@@ -1710,7 +1713,8 @@ mod tests {
         page: StandInPage,
         host: Connection,
     ) -> JoinHandle<()> {
-        tokio::spawn(Relay::new(app, target, None, 1, settings).run(page, host))
+        let closing = app.shutdown.clone();
+        tokio::spawn(Relay::new(app, target, None, 1, settings, closing).run(page, host))
     }
 
     #[tokio::test]

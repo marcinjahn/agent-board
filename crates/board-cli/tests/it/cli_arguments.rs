@@ -25,6 +25,10 @@ Push notifications:
   push list | status | test [<id>] | remove <id>
       the devices subscribed to them; see 'agent-board push --help'
 
+Paired devices:
+  pair [--name <name>]    devices [revoke <name>]
+      see 'agent-board pair --help' and 'agent-board devices --help'
+
 Usage of the Claude subscriptions:
   usage
       the last reading the board holds; see 'agent-board usage --help'

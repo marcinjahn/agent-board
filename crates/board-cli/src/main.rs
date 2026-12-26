@@ -8,7 +8,9 @@ use std::process::ExitCode;
 use board_cli::cage;
 use board_cli::commands::cleanup;
 use board_cli::commands::current_session::ENVIRONMENT_ID;
+use board_cli::commands::devices;
 use board_cli::commands::event::Stamp;
+use board_cli::commands::pair;
 use board_cli::commands::push;
 use board_cli::commands::usage;
 use board_cli::commands::{self, ClientCommand, Command, Failure, Parsed, session_host};
@@ -73,6 +75,8 @@ fn main() -> ExitCode {
             yes,
         })),
         Command::Push { verb } => finish(push::run(verb)),
+        Command::Pair { name } => finish(pair::run(name.as_deref())),
+        Command::Devices { verb } => finish(devices::run(verb)),
         Command::Usage => finish(usage::run()),
         Command::PtyTrampoline {
             slave,

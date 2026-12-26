@@ -1,0 +1,16 @@
+---
+source: crates/board-cli/tests/it/help.rs
+expression: "help_of(&[\"devices\", \"revoke\", \"--help\"], false)"
+---
+End the pairing of a device
+
+Usage: agent-board devices revoke <NAME>
+
+Arguments:
+  <NAME>  The device's name, as `agent-board devices` prints it
+
+Options:
+  -h, --help  Print this help
+
+The device is refused from then on, and the terminals it opened are closed. To
+use the board as a paired device again it needs a new pairing code.

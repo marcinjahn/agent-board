@@ -1,0 +1,13 @@
+---
+source: crates/board-cli/tests/it/help.rs
+expression: "help_of(&[\"pair\", \"--help\"], false)"
+---
+Make a pairing code, which pairs one new device with the board.
+
+Usage: agent-board pair [--name <NAME>]
+
+  --name <NAME>  what to call the device; without it the device can name itself
+
+Prints the code and how long it is good for. It works once, and a code made
+before stays good. Give it only to the device you want to pair.
+This command never starts the board server.

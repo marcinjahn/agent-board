@@ -15,6 +15,7 @@ mod images;
 mod initiative_readings;
 mod moves;
 mod name_check;
+mod paired_devices;
 mod pipeline;
 mod plan_answers;
 mod plan_facts;
@@ -59,6 +60,7 @@ pub use crate::github::{
 };
 pub use crate::name_check::{NameCheckSettings, NameCheckSources};
 pub use crate::pull_request_refresh::PullRequestRefreshSettings;
+use crate::paired_devices::Clock;
 use crate::push::engine::PushParts;
 pub use crate::push::subscriptions::MAX_SUBSCRIPTIONS as MAX_PUSH_SUBSCRIPTIONS;
 pub use crate::session_hosts::SessionHostTimings;
@@ -75,6 +77,7 @@ struct Options {
     start_timings: StartTimings,
     session_host_timings: SessionHostTimings,
     push: PushParts,
+    pairing_clock: Clock,
 }
 
 /// The board server minus its socket: the service that answers every request, and the handle
@@ -153,7 +156,8 @@ impl App {
             AppState::new(config, shutdown.clone(), options.name_check)
                 .starting_with(options.launcher, options.start_timings)
                 .waiting_for_session_hosts(options.session_host_timings)
-                .pushing_with(options.push),
+                .pushing_with(options.push)
+                .pairing_by(options.pairing_clock),
         );
         let router = Router::new()
             .fallback(pipeline::handle)

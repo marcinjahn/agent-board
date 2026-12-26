@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use board_core::config::{Config, PushNotifications, PushSettings, StartSettings, UsageSettings};
 use board_core::json::to_file_text;
 use board_core::listen::ListenAddresses;
-use board_server::test_support::PushStandIn;
+use board_server::test_support::{PairingClockByHand, PushStandIn};
 use board_server::{
     App, GithubSettings, NameCheckSettings, OwnersChannel, PullRequestRefreshSettings,
     SessionHostTimings, StartTimings, UsageRunSettings,
@@ -138,6 +138,22 @@ impl Harness {
                 adjust(config);
             },
             |config| stand_in.app(config),
+        )
+    }
+
+    /// A board whose pairing codes and terminal tickets expire by `clock`.
+    ///
+    /// As with [`Harness::with_start`], the configuration must have no local name.
+    pub fn with_pairing_clock(clock: &PairingClockByHand) -> Self {
+        Self::build(
+            |_| {},
+            |config| {
+                assert!(
+                    config.listen.local_name().is_none(),
+                    "a board with a clock of its own must not run the name check"
+                );
+                clock.app(config)
+            },
         )
     }
 

@@ -7,7 +7,7 @@ use axum::http::header::{AUTHORIZATION, FORWARDED, HOST};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName};
 use board_core::listen::ListenAddresses;
-use board_session_host::secret::{SecretDigest, SessionKey};
+use board_session_host::secret::{DeviceToken, SecretDigest, SessionKey};
 
 /// The mark of a request that came over the owner's channel, as an extension of the request.
 ///
@@ -78,6 +78,8 @@ pub(crate) enum Credential {
     None,
     /// A session key, by its digest: the key itself goes no further than this.
     SessionKey(SecretDigest),
+    /// A device token, by its digest as well.
+    DeviceToken(SecretDigest),
     /// Anything else, which is served as no credential is.
     NotRecognised,
 }
@@ -91,9 +93,18 @@ impl Credential {
                 .to_str()
                 .ok()
                 .and_then(bearer_token)
-                .and_then(SessionKey::shown)
-                .map_or(Self::NotRecognised, |key| Self::SessionKey(key.digest())),
+                .map_or(Self::NotRecognised, Self::of_token),
             (Some(_), Some(_)) => Self::NotRecognised,
+        }
+    }
+
+    fn of_token(token: &str) -> Self {
+        if let Some(key) = SessionKey::shown(token) {
+            Self::SessionKey(key.digest())
+        } else if let Some(token) = DeviceToken::shown(token) {
+            Self::DeviceToken(token.digest())
+        } else {
+            Self::NotRecognised
         }
     }
 }
@@ -171,17 +182,29 @@ mod tests {
     }
 
     #[test]
-    fn anything_but_one_session_key_is_not_recognised() {
+    fn the_device_token_of_a_paired_device_is_kept_as_its_digest() {
+        let digest = DeviceToken::shown("abd_example").unwrap().digest();
+
+        let credential = credential(&["Bearer abd_example"]);
+
+        assert_eq!(credential, Credential::DeviceToken(digest));
+        assert!(!format!("{credential:?}").contains("example"));
+    }
+
+    #[test]
+    fn anything_but_one_session_key_or_device_token_is_not_recognised() {
         assert_eq!(credential(&[]), Credential::None);
         for values in [
             &[""][..],
             &["Bearer"],
             &["Bearer "],
             &["Bearer something"],
-            &["Bearer abd_example"],
+            &["Bearer abt_example"],
             &["Basic abs_example"],
+            &["Basic abd_example"],
             &["abs_example"],
             &["Bearer abs_example", "Bearer abs_example"],
+            &["Bearer abd_example", "Bearer abd_example"],
         ] {
             assert_eq!(credential(values), Credential::NotRecognised, "{values:?}");
         }

@@ -25,6 +25,10 @@ Push notifications:
   push list | status | test [<id>] | remove <id>
       the devices subscribed to them; see 'agent-board push --help'
 
+Paired devices:
+  pair [--name <name>]    devices [revoke <name>]
+      see 'agent-board pair --help' and 'agent-board devices --help'
+
 Usage of the Claude subscriptions:
   usage
       the last reading the board holds; see 'agent-board usage --help'
@@ -427,6 +431,34 @@ pub const PUSH_AFTER_HELP: &str =
 status shows no key, no push address past its host and no address of the board,
 so its output can be shared as it is.
 These commands never start the board server.";
+
+pub const PAIR_ABOUT: &str = "Make a pairing code, which pairs one new device with the board.";
+
+pub const PAIR_USAGE: &str = "agent-board pair [--name <NAME>]";
+
+pub const PAIR_AFTER_HELP: &str =
+    "  --name <NAME>  what to call the device; without it the device can name itself
+
+Prints the code and how long it is good for. It works once, and a code made
+before stays good. Give it only to the device you want to pair.
+This command never starts the board server.";
+
+pub const DEVICES_ABOUT: &str = "The devices paired with the board.";
+
+pub const DEVICES_USAGE: &str = "agent-board devices [revoke <NAME>]";
+
+pub const DEVICES_AFTER_HELP: &str =
+    "Without a verb it lists each device with the day it was paired and its last use,
+which is noted about once an hour.
+
+  revoke <NAME>  end the pairing of a device
+
+'agent-board pair' makes the code that pairs a new device.
+These commands never start the board server.";
+
+pub const DEVICES_REVOKE_AFTER_HELP: &str =
+    "The device is refused from then on, and the terminals it opened are closed. To
+use the board as a paired device again it needs a new pairing code.";
 
 pub const PUSH_LIST_AFTER_HELP: &str =
     "The address holds this computer's name: leave it out of what you share.";

@@ -11,6 +11,7 @@ use board_core::typed_delivery::{CloseError, SendAgainError};
 use tokio::task::JoinError;
 
 use crate::cleanup::UnreadableDirectory;
+use crate::paired_devices::PairingError;
 use crate::push::key::PushKeyError;
 use crate::push::subscriptions::SubscriptionStoreError;
 use crate::start::StartFailure;
@@ -57,6 +58,8 @@ pub(crate) enum Error {
     PushSubscriptions(#[from] SubscriptionStoreError),
     #[error(transparent)]
     PushKey(#[from] PushKeyError),
+    #[error(transparent)]
+    Pairing(#[from] PairingError),
 }
 
 impl Error {
@@ -69,6 +72,10 @@ impl Error {
 
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::rejected(StatusCode::BAD_REQUEST, message)
+    }
+
+    pub fn unauthorized(message: impl Into<String>) -> Self {
+        Self::rejected(StatusCode::UNAUTHORIZED, message)
     }
 
     pub fn not_found(message: impl Into<String>) -> Self {
@@ -110,6 +117,7 @@ impl Error {
             Self::Load(LoadError::Unreadable(_)) => {
                 Some((StatusCode::INTERNAL_SERVER_ERROR, self.to_string()))
             }
+            Self::Pairing(error) => error.status().map(|status| (status, self.to_string())),
             Self::Deploy(DeployError::Refused(refusal)) => Some((
                 StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
                 refusal.to_string(),

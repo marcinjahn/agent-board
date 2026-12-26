@@ -77,6 +77,8 @@ pub(crate) enum Route {
     RequestDeploy,
     /// Push notifications, which the board lock does not guard.
     Push(PushRoute),
+    /// The paired devices, which the board lock does not guard.
+    Devices(DeviceRoute),
     Locked(LockedRoute),
 }
 
@@ -96,6 +98,19 @@ pub(crate) enum PushRoute {
     Remove,
     /// A test notification, for this machine only.
     Test,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeviceRoute {
+    /// A new pairing code.
+    MakeCode,
+    /// A pairing code given for a device token.
+    Redeem,
+    List,
+    /// The end of the device of a name.
+    Revoke,
+    /// A new terminal ticket for the device that asks.
+    MakeTicket,
 }
 
 /// A route that runs under the board-write lock.
@@ -167,6 +182,15 @@ impl Route {
                 return Some(Self::Push(PushRoute::Remove));
             }
             ("POST", ["push", "test"]) => return Some(Self::Push(PushRoute::Test)),
+            ("POST", ["pairing-codes"]) => return Some(Self::Devices(DeviceRoute::MakeCode)),
+            ("POST", ["pairing-codes", "redeem"]) => {
+                return Some(Self::Devices(DeviceRoute::Redeem));
+            }
+            ("GET", ["devices"]) => return Some(Self::Devices(DeviceRoute::List)),
+            ("POST", ["devices", "revoke"]) => return Some(Self::Devices(DeviceRoute::Revoke)),
+            ("POST", ["terminal-tickets"]) => {
+                return Some(Self::Devices(DeviceRoute::MakeTicket));
+            }
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
             ("PATCH", ["sessions", sid, "items", item]) => {
                 LockedRoute::PatchItem(Id::parse(sid)?, Id::parse(item)?)
@@ -204,21 +228,22 @@ impl Route {
         Some(Self::Locked(locked))
     }
 
-    /// Serves the request. Its work on files runs on threads meant for blocking, off the async
-    /// workers.
+    /// Serves the request, which showed `credential`. Its work on files runs on threads meant for
+    /// blocking, off the async workers.
     pub async fn serve(
         self,
         app: Arc<AppState>,
         input: Fields,
         headers: &HeaderMap,
         caller: Caller,
+        credential: Credential,
     ) -> Result<Value, Error> {
         let remote = caller.address();
         match self {
             Self::Addresses => Ok(handlers::addresses::get(&app)),
             Self::Usage => Ok(handlers::usage::get(&app)),
             Self::Register(sid) => {
-                handlers::registration::register(app, sid, &input, Credential::of(headers)).await
+                handlers::registration::register(app, sid, &input, credential).await
             }
             Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
             Self::EndStarting(name) => handlers::ending::end_starting(app, name, remote).await,
@@ -235,6 +260,7 @@ impl Route {
             Self::Cleanup => handlers::cleanup::post(app, input).await,
             Self::RequestDeploy => handlers::deploy::request(app, input).await,
             Self::Push(route) => route.serve(app, input, headers, caller).await,
+            Self::Devices(route) => route.serve(app, input, credential).await,
             Self::Locked(route) => {
                 let handed_to = route.may_make_due().cloned();
                 let reply = app
@@ -265,6 +291,23 @@ impl PushRoute {
             Self::Host => handlers::push::host(app, caller).await,
             Self::Remove => handlers::push::remove(app, input, caller).await,
             Self::Test => handlers::push::test(app, input, caller).await,
+        }
+    }
+}
+
+impl DeviceRoute {
+    async fn serve(
+        self,
+        app: Arc<AppState>,
+        input: Fields,
+        credential: Credential,
+    ) -> Result<Value, Error> {
+        match self {
+            Self::MakeCode => handlers::devices::make_code(&app, input, credential),
+            Self::Redeem => handlers::devices::redeem(app, input).await,
+            Self::List => handlers::devices::list(&app),
+            Self::Revoke => handlers::devices::revoke(app, input).await,
+            Self::MakeTicket => handlers::devices::make_ticket(&app, input, credential),
         }
     }
 }
@@ -441,6 +484,32 @@ mod tests {
             assert_eq!(parse(&method, path), Some(Route::Push(route)), "{path}");
             assert_eq!(parse(&other, path), None, "{other} {path}");
             assert_eq!(parse(&method, &format!("{path}/")), None, "{path}/");
+        }
+    }
+
+    #[test]
+    fn the_paired_devices_have_a_route_for_each_operation() {
+        let (get, post) = (Method::GET, Method::POST);
+        for (method, other, path, route) in [
+            (&post, &get, "/api/pairing-codes", DeviceRoute::MakeCode),
+            (
+                &post,
+                &get,
+                "/api/pairing-codes/redeem",
+                DeviceRoute::Redeem,
+            ),
+            (&get, &post, "/api/devices", DeviceRoute::List),
+            (&post, &get, "/api/devices/revoke", DeviceRoute::Revoke),
+            (
+                &post,
+                &get,
+                "/api/terminal-tickets",
+                DeviceRoute::MakeTicket,
+            ),
+        ] {
+            assert_eq!(parse(method, path), Some(Route::Devices(route)), "{path}");
+            assert_eq!(parse(other, path), None, "{other} {path}");
+            assert_eq!(parse(method, &format!("{path}/")), None, "{path}/");
         }
     }
 

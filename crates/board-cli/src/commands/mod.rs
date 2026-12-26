@@ -8,6 +8,7 @@
 pub mod cleanup;
 pub mod current_session;
 pub mod deployment;
+pub mod devices;
 pub mod done;
 pub mod event;
 pub mod finished;
@@ -15,6 +16,7 @@ mod help;
 pub mod initiative;
 pub mod item;
 pub mod lifeline;
+pub mod pair;
 pub mod push;
 mod running_server;
 pub mod serve;
@@ -36,7 +38,7 @@ use current_session::{SessionOption, ignored_argument};
 use help::USAGE;
 
 /// The commands that have a `--help` and usage errors of their own.
-const COMMANDS_WITH_HELP: [&str; 14] = [
+const COMMANDS_WITH_HELP: [&str; 16] = [
     "launch",
     "list",
     "attach",
@@ -50,6 +52,8 @@ const COMMANDS_WITH_HELP: [&str; 14] = [
     "initiative",
     "deployment",
     "push",
+    "pair",
+    "devices",
     "usage",
 ];
 
@@ -247,6 +251,30 @@ pub enum Command {
     Push {
         #[command(subcommand)]
         verb: push::Verb,
+    },
+    #[command(
+        about = help::PAIR_ABOUT,
+        override_usage = help::PAIR_USAGE,
+        help_template = help::BOARD_TEMPLATE,
+        after_help = help::PAIR_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Pair {
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+    },
+    #[command(
+        about = help::DEVICES_ABOUT,
+        override_usage = help::DEVICES_USAGE,
+        help_template = help::BOARD_TEMPLATE,
+        after_help = help::DEVICES_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Devices {
+        #[command(subcommand)]
+        verb: Option<devices::Verb>,
     },
     #[command(
         about = help::USAGE_REPORT_ABOUT,
@@ -694,6 +722,10 @@ show, done, finished, initiative and deployment below.
 Push notifications:
   push list | status | test [<id>] | remove <id>
       the devices subscribed to them; see 'agent-board push --help'
+
+Paired devices:
+  pair [--name <name>]    devices [revoke <name>]
+      see 'agent-board pair --help' and 'agent-board devices --help'
 
 Usage of the Claude subscriptions:
   usage

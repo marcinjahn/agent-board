@@ -1,14 +1,16 @@
-//! Stand-ins for what no test may touch, the push services and the desktop, and a look at what the
-//! server keeps to itself.
+//! Stand-ins for what no test may touch, the push services and the desktop, or wait for, the time,
+//! and a look at what the server keeps to itself.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use board_core::config::Config;
 use board_desktop::presence::test_support::PresenceByHand;
 use board_desktop::presence::{Presence, PresenceMonitor};
 use jiff::Timestamp;
 
+use crate::paired_devices::Clock;
 use crate::push::engine::PushParts;
 use crate::push::message::PushRequest;
 use crate::push::sender::{Failure, Outcome, PushSender};
@@ -97,5 +99,43 @@ impl PushStandIn {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+}
+
+/// Takes the place of the clocks by which pairing codes and terminal tickets expire and paired
+/// devices are used. It runs on as they do, ahead of them by what a test advanced it.
+#[derive(Clone, Default)]
+pub struct PairingClockByHand {
+    ahead: Arc<Mutex<Duration>>,
+}
+
+impl PairingClockByHand {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// As [`App::new`], with this clock.
+    #[must_use]
+    pub fn app(&self, config: Config) -> App {
+        let (monotonic, wall) = (self.clone(), self.clone());
+        App::build(
+            config,
+            Options {
+                pairing_clock: Clock {
+                    monotonic: Arc::new(move || Instant::now() + monotonic.ahead()),
+                    wall: Arc::new(move || Timestamp::now() + wall.ahead()),
+                },
+                ..Options::default()
+            },
+        )
+    }
+
+    pub fn advance(&self, time: Duration) {
+        *self.ahead.lock().unwrap_or_else(PoisonError::into_inner) += time;
+    }
+
+    fn ahead(&self) -> Duration {
+        *self.ahead.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

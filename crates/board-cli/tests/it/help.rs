@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-const COMMANDS_WITH_HELP: [&str; 14] = [
+const COMMANDS_WITH_HELP: [&str; 16] = [
     "launch",
     "list",
     "attach",
@@ -21,6 +21,8 @@ const COMMANDS_WITH_HELP: [&str; 14] = [
     "initiative",
     "deployment",
     "push",
+    "pair",
+    "devices",
     "usage",
 ];
 const VERBS: [&str; 6] = ["hub", "add", "state", "run", "note", "list"];
@@ -155,6 +157,21 @@ fn the_help_of_each_push_verb_is_what_was_decided() {
 }
 
 #[test]
+fn the_help_of_pair_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["pair", "--help"], false));
+}
+
+#[test]
+fn the_help_of_devices_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["devices", "--help"], false));
+}
+
+#[test]
+fn the_help_of_revoking_a_paired_device_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["devices", "revoke", "--help"], false));
+}
+
+#[test]
 fn the_help_of_usage_is_what_was_decided() {
     insta::assert_snapshot!(help_of(&["usage", "--help"], false));
 }
@@ -182,6 +199,9 @@ fn the_short_flag_is_the_same_help() {
         &["deployment", "add"],
         &["push"],
         &["push", "remove"],
+        &["pair"],
+        &["devices"],
+        &["devices", "revoke"],
         &["usage"],
         &[],
     ] {
@@ -212,6 +232,9 @@ fn help_needs_no_terminal_no_server_and_works_inside_a_cage() {
         &["deployment", "state", "--help"],
         &["push", "--help"],
         &["push", "status", "--help"],
+        &["pair", "--help"],
+        &["devices", "--help"],
+        &["devices", "revoke", "--help"],
         &["usage", "--help"],
     ] {
         let outside = help_of(args, false);
@@ -254,6 +277,7 @@ fn no_line_of_any_help_is_longer_than_80_columns() {
             .iter()
             .map(|verb| help_of(&["push", verb, "--help"], false)),
     );
+    texts.push(help_of(&["devices", "revoke", "--help"], false));
     for text in texts {
         for line in text.lines() {
             assert!(line.chars().count() <= 80, "{line}");

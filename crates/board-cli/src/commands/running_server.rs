@@ -4,6 +4,8 @@
 use std::env;
 use std::time::Duration;
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
 
 use crate::client::{Client, RequestError};
@@ -12,6 +14,8 @@ use crate::commands::Failure;
 pub(super) const TIMEOUT: Duration = Duration::from_secs(10);
 
 const OLDER_SERVER: &str = "the board server is older than this command: update the board";
+const NO_OWNERS_CHANNEL: &str = "the board server does not take this command over the owner's \
+                                 channel: update the board server or restart it";
 const NOT_RUNNING: &str = "the board server is not running, and this command does not start it";
 
 /// The answer of the server to `GET /api/<path>`.
@@ -30,6 +34,16 @@ pub(super) fn failure(client: &Client, error: &RequestError) -> Failure {
         Failure::new(NOT_RUNNING)
     } else {
         Failure::new(shareable(&error.to_string()))
+    }
+}
+
+/// Why a request that only the owner's channel answers failed. A server without the channel is asked
+/// over the port, where such a request lacks a credential.
+pub(super) fn owners_failure(client: &Client, error: &RequestError) -> Failure {
+    if error.is_unknown_route() || matches!(error, RequestError::Rejected { status: 401, .. }) {
+        Failure::new(NO_OWNERS_CHANNEL)
+    } else {
+        failure(client, error)
     }
 }
 
@@ -55,4 +69,31 @@ pub(super) fn shareable(text: &str) -> String {
         _ => text.to_owned(),
     };
     printable(&text)
+}
+
+/// `time` in the time zone `zone`, to the minute.
+pub(super) fn local_time(time: &str, zone: &TimeZone) -> String {
+    time.parse::<Timestamp>().map_or_else(
+        |_| printable(time),
+        |time| {
+            time.to_zoned_datetime(zone.clone())
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string()
+        },
+    )
+}
+
+/// A length of time in its largest whole unit.
+pub(super) fn span(seconds: u64) -> String {
+    match seconds {
+        0..60 => counted(seconds, "second"),
+        60..3600 => counted(seconds / 60, "minute"),
+        3600..86400 => counted(seconds / 3600, "hour"),
+        _ => counted(seconds / 86400, "day"),
+    }
+}
+
+pub(super) fn counted(count: u64, unit: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural}")
 }

@@ -1,8 +1,8 @@
 //! What every request goes through, in this order and for unknown paths too: the body is read, and
 //! its input is taken from the query of a GET or the JSON of a POST or PATCH; then the `Host`
-//! guard; then the fixed routes and the files of the page build; then the route table; then a 404. A
-//! request to open a session's terminal is handed over before all of that, and checks the `Host`
-//! itself.
+//! guard; then a device token, if one was sent; then the fixed routes and the files of the page
+//! build; then the route table; then a 404. A request to open a session's terminal is handed over
+//! before all of that, and makes the checks itself.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use board_core::listen::is_proxy_name;
 use serde_json::{Value, json};
 
 use crate::assets::{self, Asset, Caching};
-use crate::caller::Caller;
+use crate::caller::{Caller, Credential};
 use crate::caller_kinds::Fixed;
 use crate::error::{Error, chain};
 use crate::handlers;
@@ -145,16 +145,26 @@ async fn respond(app: &Arc<AppState>, parts: &Parts, body: Body) -> Result<Reply
     };
     check_host(&parts.headers, app)?;
 
+    let route = Route::parse(method, parts.uri.path());
+    let credential = Credential::of(&parts.headers);
+    // Without a private directory no device token is right, but the routes of the devices say more
+    // about it: that the board lacks the directory.
+    let explains_itself =
+        matches!(route, Some(Route::Devices(_))) && !app.paired_devices.has_private_directory();
+    if !explains_itself {
+        check_device_token(credential, app)?;
+    }
+
     let caller = Caller::of(parts, app.config.port);
     if method == Method::GET
-        && let Some(reply) = fixed(app, parts, &input, &caller)?
+        && let Some(reply) = fixed(app, parts, &input, &caller, credential)?
     {
         return Ok(reply);
     }
-    let route = Route::parse(method, parts.uri.path()).ok_or_else(|| unknown_path(parts))?;
-    route.row().admit(&caller)?;
+    let route = route.ok_or_else(|| unknown_path(parts))?;
+    route.row().admit(&caller, credential)?;
     let value = route
-        .serve(Arc::clone(app), input, &parts.headers, caller)
+        .serve(Arc::clone(app), input, &parts.headers, caller, credential)
         .await?;
     Ok(Reply::json(StatusCode::OK, &value))
 }
@@ -165,10 +175,11 @@ fn fixed(
     parts: &Parts,
     input: &Fields,
     caller: &Caller,
+    credential: Credential,
 ) -> Result<Option<Reply>, Error> {
     let path = parts.uri.path();
     let fixed = Fixed::at(path);
-    fixed.row().admit(caller)?;
+    fixed.row().admit(caller, credential)?;
     let reply = match fixed {
         Fixed::QrCode => qr_code(app, input)?,
         Fixed::Health => Reply::json(
@@ -292,6 +303,15 @@ fn json_input(headers: &HeaderMap, raw: &Bytes) -> Result<Fields, Error> {
         Ok(Value::Object(fields)) => Ok(fields),
         Ok(_) => Err(Error::bad_request("the body must be a JSON object")),
         Err(_) => Err(Error::bad_request("the body is not valid JSON")),
+    }
+}
+
+/// A device token that was sent must be that of a paired device, whatever the request is for, so
+/// that a device learns at once that it was revoked. Nothing else a request can show is looked at.
+pub(crate) fn check_device_token(credential: Credential, app: &AppState) -> Result<(), Error> {
+    match credential {
+        Credential::DeviceToken(token) => Ok(app.paired_devices.check_token(&token)?),
+        Credential::SessionKey(_) | Credential::NotRecognised | Credential::None => Ok(()),
     }
 }
 

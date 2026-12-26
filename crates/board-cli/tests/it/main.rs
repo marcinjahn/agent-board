@@ -35,6 +35,7 @@ mod linking;
 mod liveness;
 mod mirrored_items;
 mod owners_channel;
+mod paired_devices;
 mod protocol_board_writes;
 mod protocol_compat;
 mod protocol_deploy_requests;

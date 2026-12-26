@@ -28,6 +28,29 @@ impl Purpose for Session {
 /// new one, which only the program and what it runs are given.
 pub type SessionKey = Secret<Session>;
 
+/// The [`Purpose`] of a [`DeviceToken`].
+#[derive(Debug)]
+pub enum Device {}
+
+impl Purpose for Device {
+    const PREFIX: &'static str = "abd_";
+}
+
+/// The secret by which a paired device is known. It is made when the device is paired.
+pub type DeviceToken = Secret<Device>;
+
+/// The [`Purpose`] of a [`TerminalTicket`].
+#[derive(Debug)]
+pub enum TerminalOpening {}
+
+impl Purpose for TerminalOpening {
+    const PREFIX: &'static str = "abt_";
+}
+
+/// The secret with which a paired device opens one terminal once: a browser gives a page no other
+/// place than the address to put a secret when it opens a WebSocket.
+pub type TerminalTicket = Secret<TerminalOpening>;
+
 /// A secret as it is written: the prefix of its purpose, and random bytes in base64url without
 /// padding. No formatting shows it.
 pub struct Secret<P> {
@@ -184,5 +207,42 @@ mod session_key_tests {
 
         assert_eq!(format!("{key:?}"), "Secret(abs_..)");
         assert_eq!(format!("{digest:?}"), "SecretDigest(..)");
+    }
+}
+
+#[cfg(test)]
+mod paired_device_tests {
+    use super::*;
+
+    #[test]
+    fn a_device_token_and_a_terminal_ticket_are_32_random_bytes_behind_their_prefix() {
+        let token = DeviceToken::random().unwrap();
+        let ticket = TerminalTicket::random().unwrap();
+
+        for (text, prefix) in [(token.expose(), "abd_"), (ticket.expose(), "abt_")] {
+            let bytes = text
+                .strip_prefix(prefix)
+                .and_then(|encoded| URL_SAFE_NO_PAD.decode(encoded).ok());
+            assert_eq!(bytes.map(|bytes| bytes.len()), Some(32), "{prefix}");
+        }
+    }
+
+    #[test]
+    fn no_secret_is_read_as_one_for_another_purpose() {
+        assert!(DeviceToken::shown("abd_example").is_some());
+        assert!(DeviceToken::shown("abs_example").is_none());
+        assert!(DeviceToken::shown("abt_example").is_none());
+        assert!(TerminalTicket::shown("abt_example").is_some());
+        assert!(TerminalTicket::shown("abd_example").is_none());
+        assert!(SessionKey::shown("abd_example").is_none());
+    }
+
+    #[test]
+    fn no_debug_form_shows_a_device_token_or_a_terminal_ticket() {
+        let token = DeviceToken::shown("abd_example").unwrap();
+        let ticket = TerminalTicket::shown("abt_example").unwrap();
+
+        assert_eq!(format!("{token:?}"), "Secret(abd_..)");
+        assert_eq!(format!("{ticket:?}"), "Secret(abt_..)");
     }
 }

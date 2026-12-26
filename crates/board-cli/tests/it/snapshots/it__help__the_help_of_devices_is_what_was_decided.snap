@@ -1,0 +1,15 @@
+---
+source: crates/board-cli/tests/it/help.rs
+expression: "help_of(&[\"devices\", \"--help\"], false)"
+---
+The devices paired with the board.
+
+Usage: agent-board devices [revoke <NAME>]
+
+Without a verb it lists each device with the day it was paired and its last use,
+which is noted about once an hour.
+
+  revoke <NAME>  end the pairing of a device
+
+'agent-board pair' makes the code that pairs a new device.
+These commands never start the board server.

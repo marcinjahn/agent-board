@@ -30,6 +30,7 @@ use crate::initiative_readings::InitiativeReadings;
 use crate::moves::Moves;
 use crate::name_check::NameCheckSettings;
 use crate::name_check::schedule::NameCheck;
+use crate::paired_devices::{Clock, PairedDevices};
 use crate::plan_answers::PlanAnswers;
 use crate::plan_facts::PlanFacts;
 use crate::prompt_turns::PromptTurns;
@@ -80,6 +81,8 @@ pub(crate) struct AppState {
     pub kept_subscriptions: KeptSubscriptions,
     pub usage: KeptUsage,
     pub session_keys: SessionKeys,
+    /// Shared, as writing its list blocks and so runs on other threads; it has locks of its own.
+    pub paired_devices: Arc<PairedDevices>,
     events: EventLog,
     boards: Mutex<Boards>,
     endings: Endings,
@@ -127,6 +130,7 @@ impl AppState {
             kept_subscriptions: KeptSubscriptions::new(&config.push),
             usage: KeptUsage::default(),
             session_keys: SessionKeys::default(),
+            paired_devices: Arc::new(PairedDevices::nowhere(shutdown.clone())),
             shutdown,
             config,
         }
@@ -151,6 +155,18 @@ impl AppState {
     #[must_use]
     pub fn pushing_with(mut self, parts: PushParts) -> Self {
         self.push = PushEngine::open(&self.config, parts);
+        self
+    }
+
+    /// Reads the paired devices from the private directory, if the configuration has one, and goes
+    /// by `clock` for them.
+    #[must_use]
+    pub fn pairing_by(mut self, clock: Clock) -> Self {
+        self.paired_devices = Arc::new(PairedDevices::open(
+            self.config.push.private_directory.as_deref(),
+            clock,
+            self.shutdown.clone(),
+        ));
         self
     }
 
