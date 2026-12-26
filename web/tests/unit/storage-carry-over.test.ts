@@ -1,19 +1,18 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
 import { NAMES, carryOver } from "../../src/rules/storage-carry-over.ts";
 
-function storage(entries) {
-  const values = new Map(Object.entries(entries));
+function storage(entries: Record<string, string>) {
+  const values = new Map<string, string>(Object.entries(entries));
   return {
     values,
-    read: (key) => (values.has(key) ? values.get(key) : null),
-    write: (key, value) => values.set(key, value),
+    read: (key: string) => (values.has(key) ? values.get(key)! : null),
+    write: (key: string, value: string) => values.set(key, value),
   };
 }
 
-function contents({ values }) {
+function contents({ values }: { values: Map<string, string> }) {
   return Object.fromEntries(values);
 }
 

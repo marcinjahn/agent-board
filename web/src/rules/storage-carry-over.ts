@@ -1,7 +1,9 @@
-// @ts-nocheck
 /* The values the browser remembers for the page were stored under the program's earlier name. They
    are copied to the keys of the present one, once in each browser, and the old keys are left as
    they are, so that an earlier page served again still finds its values. */
+
+type Read = (key: string) => string | null;
+type Write = (key: string, text: string) => unknown;
 
 var OLD_PREFIX = "session-board.";
 var NEW_PREFIX = "agent-board.";
@@ -27,7 +29,7 @@ var NAMES = [
 /* `read(key)` gives the stored text or null, `write(key, text)` stores it. A value already
    stored under a new key is newer than the old one and stays. A key the storage refuses is
    skipped. */
-function carryOver(read, write) {
+function carryOver(read: Read, write: Write): void {
   if (attempt(read, DONE_KEY)) return;
   NAMES.forEach(function (name) {
     if (attempt(read, NEW_PREFIX + name) !== null) return;
@@ -37,13 +39,19 @@ function carryOver(read, write) {
   attempt(write, DONE_KEY, "yes");
 }
 
-function attempt(access, key, value) {
+function attempt<Rest extends string[], Answer>(
+  access: (key: string, ...rest: Rest) => Answer,
+  key: string,
+  ...rest: Rest
+): Answer | null {
   try {
-    return access(key, value);
+    return access(key, ...rest);
   } catch (e) {
     return null;
   }
 }
+
+export type { Read, Write };
 
 export {
   NAMES,

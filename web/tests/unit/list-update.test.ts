@@ -1,4 +1,3 @@
-// @ts-nocheck
 import assert from "node:assert";
 import { test } from "vitest";
 
@@ -9,9 +8,10 @@ import {
   correction,
   restAfter,
 } from "../../src/rules/list-update.ts";
+import type { PlacedRow, Row, RowSource, Step } from "../../src/rules/list-update.ts";
 
 /* "a b:2" is the row `a` with the mark "1" and the row `b` with the mark "2". */
-function list(text) {
+function list(text: string): Row[] {
   return text
     .split(" ")
     .filter(Boolean)
@@ -23,15 +23,15 @@ function list(text) {
 
 /* Applies the steps as a page would to its elements: a row is an object that stays the same one
    unless a step replaces it. */
-function apply(before, wanted, todo) {
-  const rows = before.map((row) => ({ ...row }));
+function apply(before: Row[], wanted: Row[], todo: Step[]) {
+  const rows: { key: string; mark: string | undefined }[] = before.map((row) => ({ ...row }));
   const marks = new Map(wanted.map((row) => [row.key, row.mark]));
-  const place = (key) => {
+  const place = (key: string) => {
     const at = rows.findIndex((row) => row.key === key);
     assert.ok(at >= 0, `no row ${key}`);
     return at;
   };
-  const putBefore = (row, key) => {
+  const putBefore = (row: (typeof rows)[number], key: string | null) => {
     rows.splice(key === null ? rows.length : place(key), 0, row);
   };
   for (const step of todo) {
@@ -50,14 +50,14 @@ function apply(before, wanted, todo) {
   return rows;
 }
 
-function keysOf(todo, type) {
+function keysOf(todo: Step[], type: Step["type"]) {
   return todo
     .filter((step) => step.type === type)
     .map((step) => step.key)
     .sort();
 }
 
-function check(before, wanted) {
+function check(before: Row[], wanted: Row[]) {
   const todo = steps(before, wanted);
   assert.deepStrictEqual(apply(before, wanted, todo), wanted);
   return todo;
@@ -117,9 +117,9 @@ test("keys named like properties of every object are keys like any other", () =>
 });
 
 /* mulberry32 */
-function generator(seed) {
+function generator(seed: number) {
   let state = seed;
-  return (below) => {
+  return (below: number) => {
     state = (state + 0x6d2b79f5) | 0;
     let value = Math.imul(state ^ (state >>> 15), 1 | state);
     value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
@@ -127,7 +127,7 @@ function generator(seed) {
   };
 }
 
-function randomList(random) {
+function randomList(random: (below: number) => number): Row[] {
   const keys = "abcdefghij".split("");
   const length = random(keys.length + 1);
   return Array.from({ length }, () => ({
@@ -137,7 +137,7 @@ function randomList(random) {
 }
 
 /* Tries every subsequence. */
-function longestIncreasingLength(values) {
+function longestIncreasingLength(values: number[]) {
   let longest = 0;
   for (let chosen = 0; chosen < 1 << values.length; chosen++) {
     const picked = values.filter((_, index) => chosen & (1 << index));
@@ -163,7 +163,7 @@ test("generated pairs of lists", () => {
     assert.deepStrictEqual(
       keysOf(todo, "replace"),
       kept
-        .filter((row) => old.get(row.key).mark !== row.mark)
+        .filter((row) => old.get(row.key)!.mark !== row.mark)
         .map((row) => row.key)
         .sort(),
       about,
@@ -181,13 +181,13 @@ test("generated pairs of lists", () => {
     assert.ok(
       keysOf(todo, "move").length <=
         kept.length -
-          longestIncreasingLength(kept.map((row) => old.get(row.key).place)),
+          longestIncreasingLength(kept.map((row) => old.get(row.key)!.place)),
       about,
     );
   }
 });
 
-function item(overrides) {
+function item(overrides?: object) {
   return {
     id: "a",
     kind: "action",
@@ -199,7 +199,7 @@ function item(overrides) {
   };
 }
 
-function mark(overrides, row) {
+function mark(overrides?: object, row?: Partial<RowSource>) {
   return rowMark({ item: item(overrides), delivery: null, ...row });
 }
 
@@ -285,7 +285,7 @@ test("an item that is not well formed has a mark", () => {
 const AREA = { top: 50, bottom: 450 };
 
 /* Rows of 100 px from `top` down, one for each key. */
-function placed(keys, top) {
+function placed(keys: string, top: number): PlacedRow[] {
   return keys.split(" ").map((key, index) => ({
     key,
     top: top + index * 100,
@@ -293,7 +293,7 @@ function placed(keys, top) {
   }));
 }
 
-function lookedAtAfter(rows, before, wanted) {
+function lookedAtAfter(rows: PlacedRow[], before: string, wanted: string) {
   return lookedAt(rows, AREA, steps(list(before), list(wanted)));
 }
 
@@ -314,7 +314,7 @@ test("a kept row is looked at also when only its lower part is on screen", () =>
 });
 
 test("a replaced row is looked at when its top is on screen", () => {
-  const change = ["a b c", "a:2 b c"];
+  const change = ["a b c", "a:2 b c"] as const;
   assert.strictEqual(lookedAtAfter(placed("a b c", 60), ...change), "a");
   assert.strictEqual(lookedAtAfter(placed("a b c", 50), ...change), "a");
 });
@@ -348,11 +348,11 @@ test("a view that comes or goes above the items leaves the item on screen in its
   for (const [wanted, height] of [
     ["v1 new v2", 100],
     ["v2", -100],
-  ]) {
+  ] as const) {
     const applied = [...steps(views, list(wanted)), ...steps(list("i1 i2"), list("i1 i2"))];
     const key = lookedAt(before, AREA, applied);
     assert.strictEqual(key, "i1", wanted);
-    const { top } = before.find((row) => row.key === key);
+    const { top } = before.find((row) => row.key === key)!;
     assert.strictEqual(
       correction({ before: top, after: top + height, scroll: 500, rest: 0 }).distance,
       height,
@@ -420,10 +420,20 @@ test("what rounding leaves of a correction is carried, a pixel or more is not", 
 
 /* A page that keeps its scroll position in whole pixels and within its ends, with one row looked
    at. `anchored` stands for a browser that makes up for a change by itself. */
-function simulatedPage({ rowAt, scroll, end, anchored }) {
+function simulatedPage({
+  rowAt,
+  scroll,
+  end,
+  anchored,
+}: {
+  rowAt: number;
+  scroll: number;
+  end: number;
+  anchored?: boolean;
+}) {
   let rest = 0;
   const top = () => rowAt - scroll;
-  const scrollBy = (distance) => {
+  const scrollBy = (distance: number) => {
     const from = scroll;
     scroll = Math.min(end, Math.max(0, Math.round(scroll + distance)));
     return scroll - from;
@@ -432,7 +442,7 @@ function simulatedPage({ rowAt, scroll, end, anchored }) {
     top,
     scroll: () => scroll,
     /* The content above the row grows by `height`. */
-    update(height) {
+    update(height: number) {
       const before = top();
       const start = scroll;
       rowAt += height;
@@ -446,7 +456,7 @@ function simulatedPage({ rowAt, scroll, end, anchored }) {
 }
 
 test("many updates with fractional heights leave the row within a pixel of its start", () => {
-  const rounds = [
+  const rounds: ((round: number) => number)[] = [
     () => 0.3,
     () => -0.3,
     () => 117.3,
@@ -485,7 +495,7 @@ test("what the page's end or top cut off is not paid back by the next update", (
 
 test("a mirrored row is inserted, replaced and removed beside stored ones by its key", () => {
   const item = { id: "dialog:1000-1", kind: "plan", openable: true };
-  const mirrored = (over) => ({
+  const mirrored = (over?: object) => ({
     key: "sid/" + item.id,
     mark: rowMark({ item: { ...item, ...over }, delivery: null }),
   });

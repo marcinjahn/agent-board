@@ -1,4 +1,3 @@
-// @ts-nocheck
 /* The page's layout logic: the arrangement of the page, the window width at which the sessions list,
    a session's Decisions view and its Control view are shown next to each other (the side-by-side
    layout), the width of the sessions list, the split between the two views and what the keys and
@@ -6,6 +5,158 @@
    terminal, what a low screen or an open on-screen keyboard leaves of them, how high the terminal's
    frame, the message box and the status line are, where the wheel goes over the start form, and
    which key chord leaves the terminal. */
+
+/* The page's own measures, in CSS pixels; what each one is stands at the functions that take
+   them. */
+type Measures = {
+  padLeft: number;
+  padRight: number;
+  scrollbar: number;
+  handle: number;
+  gap: number;
+  frameSides: number;
+  cellWidth: number;
+  sessions: number;
+  column: number;
+};
+
+type EdgeMeasure = "padLeft" | "padRight" | "scrollbar" | "handle";
+type SideBySideMeasure = EdgeMeasure | "gap" | "frameSides" | "cellWidth";
+
+/* Measures as they were read from the page, of which any may be missing. */
+type ReadMeasures = Partial<Measures> | null | undefined;
+
+/* How narrow and how wide a divider makes the part before it. */
+type Limits = { min: number; max: number };
+
+/* The limits of the sessions list, and its width without a stored one. */
+type SessionsRoom = Limits & { standard: number };
+
+/* The limits of the Decisions half, its width without a split, and the width of both halves. */
+type Halves = Limits & { span: number; standard: number };
+
+type DividerKey = {
+  key: string;
+  shiftKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  metaKey?: boolean;
+};
+
+type DividerAction = { width: number } | { reset: true };
+
+type DividerValues = { now: number; min: number; max: number; text: string };
+
+type Arrangement = "desk" | "narrow" | "phone";
+
+type WindowInput = { finePointer: boolean; windowWidth: number; needed: number | null };
+
+type View = "decisions" | "control";
+
+/* `state` is the session's, which the views do not depend on. */
+type ViewsInput = {
+  wide: boolean;
+  view?: View;
+  state?: string;
+  starting?: boolean;
+  terminalClosed?: boolean;
+};
+
+type ShownViews = { decisions: boolean; control: boolean; rail: boolean; switcher: boolean };
+
+type KeyboardHeights = {
+  finePointer: boolean;
+  textFocused: boolean;
+  visibleHeight: number;
+  tallestHeight: number;
+};
+
+/* Heights of the visible viewport by window width. */
+type Heights = Record<number, number>;
+
+type Keyboard = {
+  open: boolean;
+  settledOpen: boolean;
+  width: number | null;
+  tallest: Heights;
+  lowest: Heights;
+};
+
+type KeyboardInput = {
+  finePointer: boolean;
+  textFocused: boolean;
+  width: number;
+  visibleHeight: number;
+  settled: boolean;
+};
+
+type KeyboardRoom = { keyboardOpen: boolean; visibleHeight: number };
+
+type PartsInput = {
+  finePointer: boolean;
+  wide: boolean;
+  phone: boolean;
+  view: View;
+  terminal: boolean;
+  keyboardOpen: boolean;
+  starting?: boolean;
+  low?: boolean;
+  squeezed?: boolean;
+  messageFocused?: boolean;
+};
+
+type ControlParts = {
+  header: "full" | "line" | "none";
+  bar: boolean;
+  frame: boolean;
+  keyRow: boolean;
+  messageBox: boolean;
+  messageGrows: "focus" | "focus-or-text";
+  form: "over" | "block";
+};
+
+type PlaceInput = {
+  compact: boolean;
+  visibleHeight: number;
+  scrollY: number;
+  view: { top: number; height: number };
+  frame: { top: number; bottom: number };
+  inputsHeight: number;
+  contentBottom: number;
+  bottomGap: number;
+};
+
+type TerminalPlace = {
+  viewportTop: number;
+  viewportHeight: number;
+  frameTop: number;
+  below: number;
+};
+
+type PendingInput = {
+  images: number;
+  held: boolean;
+  compact: boolean;
+  width: number;
+  height: number;
+  above: number;
+  inputs: number;
+  row: number;
+};
+
+type PendingPlacement = { place: "none" | "room" | "over"; width: number; height: number };
+
+type ScrollBox = { scrollTop: number; clientHeight: number; scrollHeight: number };
+
+type ChordKey = {
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  code: string;
+};
+
+type ListedRow = { top: number; bottom: number; waiting: boolean };
 
 /* The smallest terminal the side-by-side layout gives room to. */
 var SIDE_BY_SIDE_COLUMNS = 80;
@@ -60,22 +211,26 @@ var SCROLL_END_SLACK = 1;
 
 /* What surrounds the sessions list and the main view at any width, and what the side-by-side
    layout needs besides. */
-var EDGE_MEASURES = ["padLeft", "padRight", "scrollbar", "handle"];
-var SIDE_BY_SIDE_MEASURES = EDGE_MEASURES.concat([
+var EDGE_MEASURES: EdgeMeasure[] = ["padLeft", "padRight", "scrollbar", "handle"];
+var SIDE_BY_SIDE_MEASURES: SideBySideMeasure[] = [
+  ...EDGE_MEASURES,
   "gap",
   "frameSides",
   "cellWidth",
-]);
+];
 
-function finite(value) {
+function finite(value: unknown): value is number {
   return typeof value === "number" && isFinite(value);
 }
 
-function measure(value) {
+function measure(value: unknown): value is number {
   return finite(value) && value >= 0;
 }
 
-function hasMeasures(measures, names) {
+function hasMeasures<Name extends keyof Measures>(
+  measures: ReadMeasures,
+  names: Name[],
+): measures is Pick<Measures, Name> {
   return (
     !!measures &&
     names.every(function (name) {
@@ -84,13 +239,13 @@ function hasMeasures(measures, names) {
   );
 }
 
-function clampWidth(width, limits) {
+function clampWidth(width: number, limits: Limits): number {
   return Math.min(Math.max(Math.round(width), limits.min), limits.max);
 }
 
 /* The width of the smallest terminal frame the side-by-side layout gives room to. `frameSides` is
    what its borders and paddings take at the left and the right together. */
-function terminalMinWidth(measures) {
+function terminalMinWidth(measures: Pick<Measures, "frameSides" | "cellWidth">): number {
   return (
     measures.frameSides +
     Math.round(SIDE_BY_SIDE_COLUMNS * measures.cellWidth)
@@ -103,7 +258,7 @@ function terminalMinWidth(measures) {
    the split. `cellWidth` is the unrounded width of one terminal cell, and the terminal draws
    Math.round(cols * cellWidth) pixels. `scrollbar` is the width a scrollbar of the document takes.
    Side by side the document does not scroll, so the caller gives 0. */
-function sideBySideWidth(measures) {
+function sideBySideWidth(measures: ReadMeasures): number | null {
   if (!hasMeasures(measures, SIDE_BY_SIDE_MEASURES)) return null;
   if (!(measures.cellWidth > 0)) return null;
   return (
@@ -119,13 +274,13 @@ function sideBySideWidth(measures) {
 }
 
 /* The sessions list's width that a stored text holds, or null. */
-function readSessionsWidth(text) {
+function readSessionsWidth(text: string | null): number | null {
   if (typeof text !== "string" || !WHOLE_NUMBER.test(text)) return null;
   var width = Number(text);
   return Number.isSafeInteger(width) ? width : null;
 }
 
-function sessionsText(width) {
+function sessionsText(width: number): string {
   return String(Math.round(width));
 }
 
@@ -134,14 +289,15 @@ function sessionsText(width) {
    view and the terminal in a window wide enough for both, one view of DECISIONS_MIN_WIDTH
    otherwise. `measures` is what sideBySideWidth() takes; without the measures of the terminal the
    window counts as not wide enough. */
-function sessionsRoom(measures, windowWidth) {
+function sessionsRoom(measures: ReadMeasures, windowWidth: number): SessionsRoom | null {
   if (!hasMeasures(measures, EDGE_MEASURES) || !finite(windowWidth)) {
     return null;
   }
   var needed = sideBySideWidth(measures);
   var beside = DECISIONS_MIN_WIDTH;
   if (needed !== null && windowWidth >= needed) {
-    beside += measures.gap + terminalMinWidth(measures);
+    var terminal = measures as Pick<Measures, SideBySideMeasure>;
+    beside += terminal.gap + terminalMinWidth(terminal);
   }
   var left =
     windowWidth -
@@ -163,17 +319,17 @@ function sessionsRoom(measures, windowWidth) {
 
 /* The sessions list's width for `stored`, which may be null. As with the split, the limits hold the
    width only and what is stored stays. */
-function sessionsWidth(stored, room) {
+function sessionsWidth(stored: number | null, room: SessionsRoom): number {
   return stored === null ? room.standard : clampWidth(stored, room);
 }
 
 /* What a key pressed on the sessions list's divider does, as resizeKey() says it. */
-function sessionsKey(event, width, room) {
+function sessionsKey(event: DividerKey, width: number, room: Limits): DividerAction | null {
   return resizeKey(event, width, room);
 }
 
 /* What the sessions list's divider tells assistive technology, in CSS pixels. */
-function sessionsValues(width, room) {
+function sessionsValues(width: number, room: Limits): DividerValues {
   return {
     now: width,
     min: room.min,
@@ -187,10 +343,11 @@ function sessionsValues(width, room) {
    `column`, the Decisions half's default width. `span` is the width of the two halves together,
    `min` and `max` are the limits of the Decisions half, and `standard` is its width without a
    split. */
-function halves(measures, windowWidth) {
+function halves(measures: ReadMeasures, windowWidth: number): Halves | null {
   if (
     sideBySideWidth(measures) === null ||
-    !hasMeasures(measures, ["sessions", "column"]) ||
+    /* sideBySideWidth() has checked the other measures. */
+    !hasMeasures<keyof Measures>(measures, ["sessions", "column"]) ||
     !finite(windowWidth)
   ) {
     return null;
@@ -216,7 +373,7 @@ function halves(measures, windowWidth) {
 }
 
 /* The split, the Decisions half's share of `span`, that a stored text holds, or null. */
-function readSplit(text) {
+function readSplit(text: string | null): number | null {
   if (typeof text !== "string" || !PLAIN_DECIMAL.test(text)) return null;
   var split = Number(text);
   return split > 0 && split < 1 ? split : null;
@@ -224,17 +381,17 @@ function readSplit(text) {
 
 /* The text to store for a Decisions half `width` pixels wide. Four digits give every whole width
    back exactly in any window narrower than 10000 pixels. */
-function splitText(width, halves) {
+function splitText(width: number, halves: Halves): string {
   return (width / halves.span).toFixed(4);
 }
 
-function clampDecisions(width, halves) {
+function clampDecisions(width: number, halves: Halves): number {
   return clampWidth(width, halves);
 }
 
 /* The Decisions half's width under `split`, which may be null. The limits hold the width only: the
    split itself stays, and gives its own width again in a window with room for it. */
-function decisionsWidth(split, halves) {
+function decisionsWidth(split: number | null, halves: Halves): number {
   if (split === null) return halves.standard;
   return clampDecisions(split * halves.span, halves);
 }
@@ -242,7 +399,7 @@ function decisionsWidth(split, halves) {
 /* What a key pressed on a divider does to the part before it, `width` pixels wide: `{ width: w }`,
    `{ reset: true }` for going back to the default width, or null when the key is not the
    divider's. */
-function resizeKey(event, width, limits) {
+function resizeKey(event: DividerKey, width: number, limits: Limits): DividerAction | null {
   if (event.ctrlKey || event.altKey || event.metaKey) return null;
   var step = event.shiftKey ? DIVIDER_LARGE_STEP : DIVIDER_STEP;
   switch (event.key) {
@@ -263,14 +420,14 @@ function resizeKey(event, width, limits) {
 
 /* What a key pressed on the divider between the halves does to a Decisions half `width` pixels
    wide, as resizeKey() says it. */
-function dividerKey(event, width, halves) {
+function dividerKey(event: DividerKey, width: number, halves: Halves): DividerAction | null {
   return resizeKey(event, width, halves);
 }
 
 /* What the divider tells assistive technology: its value and limits as whole percentages of `span`,
    and a text that also names the terminal's `columns` unless they are null. */
-function separatorValues(width, halves, columns) {
-  function percent(pixels) {
+function separatorValues(width: number, halves: Halves, columns: number | null): DividerValues {
+  function percent(pixels: number) {
     return Math.round((pixels / halves.span) * 100);
   }
   var now = percent(width);
@@ -285,7 +442,7 @@ function separatorValues(width, halves, columns) {
 }
 
 /* `needed` is sideBySideWidth(), or null when it could not be worked out. */
-function wide(input) {
+function wide(input: WindowInput): boolean {
   return (
     input.finePointer === true &&
     typeof input.needed === "number" &&
@@ -295,7 +452,7 @@ function wide(input) {
 
 /* How the page is arranged: "desk", the sessions list and both views side by side; "narrow", the
    list at the side and one view at a time; "phone", one thing at a time. */
-function arrangement(input) {
+function arrangement(input: WindowInput): Arrangement {
   if (wide(input)) return "desk";
   return input.finePointer === true && input.windowWidth > PHONE_MAX_WIDTH
     ? "narrow"
@@ -304,7 +461,7 @@ function arrangement(input) {
 
 /* Whether a stored text says that the user has closed the Control view of the side-by-side
    layout. */
-function readTerminalClosed(text) {
+function readTerminalClosed(text: string | null): boolean {
   return text === "closed";
 }
 
@@ -313,7 +470,7 @@ function readTerminalClosed(text) {
    with `terminalClosed`, the `rail` that opens it again; one view at a time, `terminalClosed` has
    no effect. A starting session (`starting`) has only the Control view, with no switcher, at every
    width and whatever is closed. */
-function views(input) {
+function views(input: ViewsInput): ShownViews {
   if (input.starting) {
     return { decisions: false, control: true, rail: false, switcher: false };
   }
@@ -338,7 +495,7 @@ function views(input) {
 /* Whether the on-screen keyboard is open: only without a fine pointer, while a text field has the
    focus, and when the visible viewport is more than KEYBOARD_MIN_HEIGHT below `tallestHeight`, the
    tallest it has been at the current window width. */
-function keyboardOpen(input) {
+function keyboardOpen(input: KeyboardHeights): boolean {
   return (
     input.finePointer !== true &&
     input.textFocused === true &&
@@ -348,21 +505,21 @@ function keyboardOpen(input) {
   );
 }
 
-function withHeight(heights, width, height) {
-  var changed = Object.assign({}, heights);
+function withHeight(heights: Heights, width: number, height: number): Heights {
+  var changed: Heights = Object.assign({}, heights);
   changed[width] = height;
   return changed;
 }
 
-function withoutHeight(heights, width) {
-  var changed = Object.assign({}, heights);
+function withoutHeight(heights: Heights, width: number): Heights {
+  var changed: Heights = Object.assign({}, heights);
   delete changed[width];
   return changed;
 }
 
 /* Whether the visible viewport is as low as with the keyboard open, going by the heights `state`
    has for the window width. */
-function openByHeights(state, input) {
+function openByHeights(state: Keyboard, input: KeyboardInput): boolean {
   var tallest = state.tallest[input.width];
   if (finite(tallest)) {
     return keyboardOpen({
@@ -391,8 +548,8 @@ function openByHeights(state, input) {
    While a phone turns, the width and the height arrive separately and in either order, so a passing
    height may belong to the other orientation: heights are recorded only when settled, and until
    then a new width keeps the last settled answer. */
-function nextKeyboard(previous, input) {
-  var before = previous || {
+function nextKeyboard(previous: Keyboard | null, input: KeyboardInput): Keyboard {
+  var before: Keyboard = previous || {
     open: false,
     settledOpen: false,
     width: null,
@@ -404,7 +561,7 @@ function nextKeyboard(previous, input) {
   return settledKeyboard(before, input, focused);
 }
 
-function movingKeyboard(before, input, focused) {
+function movingKeyboard(before: Keyboard, input: KeyboardInput, focused: boolean): Keyboard {
   var open = false;
   if (focused) {
     open =
@@ -421,7 +578,7 @@ function movingKeyboard(before, input, focused) {
   };
 }
 
-function settledKeyboard(before, input, focused) {
+function settledKeyboard(before: Keyboard, input: KeyboardInput, focused: boolean): Keyboard {
   var width = input.width;
   var height = input.visibleHeight;
   var tallestKnown = finite(before.tallest[width]);
@@ -461,7 +618,7 @@ function settledKeyboard(before, input, focused) {
 }
 
 /* Whether the on-screen keyboard leaves so little that only the part being typed in fits. */
-function squeezed(input) {
+function squeezed(input: KeyboardRoom): boolean {
   return (
     input.keyboardOpen === true &&
     finite(input.visibleHeight) &&
@@ -471,7 +628,7 @@ function squeezed(input) {
 
 /* Whether the on-screen keyboard leaves too little for the bar beside the inputs and the
    terminal. */
-function lowWithKeyboard(input) {
+function lowWithKeyboard(input: KeyboardRoom): boolean {
   return (
     input.keyboardOpen === true &&
     finite(input.visibleHeight) &&
@@ -481,7 +638,7 @@ function lowWithKeyboard(input) {
 
 /* Whether there is so little height and width that what lies over the terminal elsewhere stands
    in the flow, and the pending images are narrow. */
-function shortUpright(input) {
+function shortUpright(input: { width: number; height: number }): boolean {
   return input.height < SHORT_UPRIGHT_HEIGHT && input.width < SHORT_UPRIGHT_WIDTH;
 }
 
@@ -489,7 +646,7 @@ function shortUpright(input) {
    edge, so that a longer text scrolls inside the line and none starts out of sight. `viewTop` is
    the view's top edge, `covered` the lower edge of what lies over the top of the page (0 with
    nothing there), and `bottom` the line's lower edge, all as getBoundingClientRect() counts. */
-function statusRoom(input) {
+function statusRoom(input: { viewTop: number; covered: number; bottom: number }): number {
   var top = Math.max(input.viewTop, input.covered, 0);
   return Math.max(0, Math.floor(input.bottom - top));
 }
@@ -510,7 +667,7 @@ function statusRoom(input) {
    "block", a part of the page, otherwise.
    A starting session (`starting`) has the parts of the Control view at that width and pointer,
    without the message box. */
-function controlParts(input) {
+function controlParts(input: PartsInput): ControlParts {
   if (input.starting) {
     var parts = controlParts(
       Object.assign({}, input, {
@@ -571,7 +728,7 @@ function controlParts(input) {
    twice. All that stands under the frame there is the inputs.
    Otherwise it is the frame's place in what holds the Control view, however far that is
    scrolled. */
-function terminalPlace(input) {
+function terminalPlace(input: PlaceInput): TerminalPlace {
   if (input.compact) {
     return {
       viewportTop: input.view.top,
@@ -593,7 +750,10 @@ function terminalPlace(input) {
    terminal and `cursorBottom` the lower edge of the cursor's row, from the terminal's top. `shift`
    is how far the terminal is moved up in a frame lower than itself, so that the cursor's row is
    the last one shown, but never past either end of the terminal. */
-function terminalFrame(input) {
+function terminalFrame(input: { room: number; drawn: number; cursorBottom: number }): {
+  height: number;
+  shift: number;
+} {
   var height = Math.min(Math.ceil(input.drawn), input.room);
   var hidden = Math.max(0, input.drawn - height);
   return {
@@ -607,7 +767,13 @@ function terminalFrame(input) {
    room and `taken` the height of the message box row. Both must be measured in the same state:
    what one gains the other loses, so their sum, and with it the result, does not depend on the
    height the field had when they were measured. */
-function messageBoxHeight(input) {
+function messageBoxHeight(input: {
+  wanted: number;
+  line: number;
+  taken: number;
+  room: number;
+  rows: number;
+}): number {
   var most = input.room + input.taken - input.rows;
   return Math.max(input.line, Math.min(input.wanted, most));
 }
@@ -620,12 +786,12 @@ function messageBoxHeight(input) {
    of what stands above the inputs (a terminal without any rows included), of the inputs without
    the row, and of the row with its gap. While `held`, the room the row takes changes only with the
    viewport: a row that took some stays, though empty, and one that took none goes over. */
-function pendingRow(previous, input) {
+function pendingRow(previous: PendingPlacement | null, input: PendingInput): PendingPlacement {
   var holding = input.held && !!previous;
-  var keeps = holding && previous.place === "room";
+  var keeps = holding && previous!.place === "room";
   var sameViewport =
-    holding && previous.width === input.width && previous.height === input.height;
-  var place;
+    holding && previous!.width === input.width && previous!.height === input.height;
+  var place: PendingPlacement["place"];
   if (!input.images && !keeps) place = "none";
   else if (sameViewport) place = keeps ? "room" : "over";
   else if (input.compact && input.above + input.inputs + input.row > input.height) place = "over";
@@ -635,7 +801,7 @@ function pendingRow(previous, input) {
 
 /* Whether one of the scrollable boxes, each with its scrollTop, clientHeight and scrollHeight, can
    still scroll the way `deltaY` points. */
-function scrollsWithin(boxes, deltaY) {
+function scrollsWithin(boxes: ScrollBox[], deltaY: number): boolean {
   if (!deltaY) return false;
   return boxes.some(function (box) {
     var remaining =
@@ -648,7 +814,7 @@ function scrollsWithin(boxes, deltaY) {
 
 /* The chord that moves the focus out of the terminal. It reads the physical key, so the keyboard
    layout does not matter. */
-function leavesTerminal(event) {
+function leavesTerminal(event: ChordKey): boolean {
   return (
     !!event.altKey &&
     !event.ctrlKey &&
@@ -660,7 +826,7 @@ function leavesTerminal(event) {
 
 /* The rows of a list that are out of sight below `edge`, the lower edge of what is seen of it,
    and how many of those wait for the user. A row counts once more than half of it is below. */
-function belowEdge(rows, edge) {
+function belowEdge(rows: ListedRow[], edge: number): { rows: number; waiting: number } {
   var below = rows.filter(function (row) {
     return (row.top + row.bottom) / 2 > edge;
   });
@@ -671,6 +837,35 @@ function belowEdge(rows, edge) {
     }).length,
   };
 }
+
+export type {
+  Measures,
+  ReadMeasures,
+  Limits,
+  SessionsRoom,
+  Halves,
+  DividerKey,
+  DividerAction,
+  DividerValues,
+  Arrangement,
+  WindowInput,
+  View,
+  ViewsInput,
+  ShownViews,
+  KeyboardHeights,
+  Keyboard,
+  KeyboardInput,
+  KeyboardRoom,
+  PartsInput,
+  ControlParts,
+  PlaceInput,
+  TerminalPlace,
+  PendingInput,
+  PendingPlacement,
+  ScrollBox,
+  ChordKey,
+  ListedRow,
+};
 
 export {
   SIDE_BY_SIDE_COLUMNS,
