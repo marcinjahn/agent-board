@@ -228,9 +228,17 @@ the old state path go on working for now. As before every `install`, end the run
 - `AGENT_BOARD_PRIVATE_DIR`: the absolute path of the directory with the push key and the
   subscriptions, `~/.local/state/agent-board` by default. A server with its own `AGENT_BOARD_STATE`
   needs its own `AGENT_BOARD_PRIVATE_DIR` for push notifications; without it they stay off.
+- `AGENT_BOARD_USAGE`: `1`, `true` or `yes` turns reading the [usage of your Claude
+  subscriptions](#usage-of-claude-subscriptions) on; `0`, `false`, `no` or no value leaves it off;
+  any other value stops the server with a configuration error.
+- `AGENT_BOARD_USAGE_COMMAND`: the program that reports the usage, `cswap` by default: an absolute
+  path, or a name looked up on the server's `PATH`.
+- `AGENT_BOARD_USAGE_REFRESH_MINUTES`: the minutes from one reading to the next, a whole number, 5
+  by default and at least 4. A wrong value does not stop the server: a number under 4 is taken as 4,
+  anything that is not a whole number as 5, and with usage on the log says so.
 
-The server reads its settings when it starts. A new environment file from `install` lists the first
-two of these three, commented out.
+The server reads its settings when it starts. A new environment file from `install` lists, commented
+out, the three settings of usage and the first two of the three of push notifications.
 
 ### Opening the board on a phone
 
@@ -2129,6 +2137,92 @@ or `DISPLAY` there means a desktop session is reachable.
 up on that environment's `PATH`; `systemctl` and `systemd-run` are found on the board server's own.
 Every start is also recorded in the event log (see [Security](#security)).
 
+## Usage of Claude subscriptions
+
+The board can read how much of the 5-hour and weekly limits of your Claude subscriptions is used, as
+another program, `cswap`, reports it. It is off by default, and while it is off the board starts no
+process for it.
+
+To switch it on, find the absolute path of `cswap` with `command -v cswap`, add these lines to the
+environment file (see [The board service](#the-board-service)), with that path, and run `systemctl
+--user restart agent-board.service`:
+
+```sh
+AGENT_BOARD_USAGE=1
+AGENT_BOARD_USAGE_COMMAND=/absolute/path/to/cswap
+```
+
+`~` is not expanded there. To switch it off, remove the `AGENT_BOARD_USAGE` line, or set it to `0`,
+and restart the board.
+
+### What runs
+
+With usage on, the board runs `cswap list --json` when it starts and then once every interval,
+whether or not anyone looks. Nothing else causes a run: no page load, request or command. `cswap` can
+refresh a login while it answers, so **switching usage on makes that occasional refresh of a login
+automatic.** The board runs no other `cswap` command, never switches accounts and itself opens no
+file of `cswap`'s or Claude's.
+
+A refresh that is cut short can lose the login. Each run is therefore a transient user unit of its
+own, `agent-board-usage`, outside the board's unit: the board never ends a run, and restarting the
+board does not stop it. While one is alive, another board of the same user cannot start one beside it
+and tries again at its next interval. The unit has a time limit: after 15 minutes `cswap` is
+interrupted, and killed if it is still there 4 minutes later.
+
+What remains:
+
+- A logout without lingering, a shutdown or a power loss during a refresh can still lose a login.
+- A run writes its output to the board. If the board is gone, after a restart for example, a
+  program that writes in the middle of a run and does not handle the broken pipe could end there.
+  Whether `cswap` does has not been tried.
+
+### The interval
+
+The interval is 5 minutes unless `AGENT_BOARD_USAGE_REFRESH_MINUTES` sets another, at least 4, since
+`cswap` answers from its own cache for 180 seconds. In `cswap` each account also has its own time of
+the next poll, roughly 3 to 10 minutes away, so not every run brings something new. With more
+accounts choose a longer interval, as it is not known whether they share a request budget. After a
+failed run the interval doubles, again after each further one, up to an hour (or the set interval, if
+that is longer); the next successful run restores it.
+
+### What the board tells
+
+For each account: a label, how much of the 5-hour and of the weekly limit is used, when each resets,
+how old those figures are and a status. At most 8 accounts are listed, in the order of `cswap`'s
+slots, and the rest are only counted.
+
+The label is the account's alias in `cswap`. It is "Account N", with the number of the slot, when
+there is no alias, or the alias is longer than 24 characters, holds anything but letters, digits,
+spaces, `-`, `_` and `.`, reads like "Account 2", or repeats the account's e-mail or organisation
+name.
+
+An account that must sign in again, one without credentials and an API key have no figures, and the
+board says which of these it is. Nor are there figures for an account for which `cswap` gave no usage
+or a status the board does not know. Where there is no current usage but an earlier one, that one is
+shown as not current. A limit whose reset time has passed since the reading has no percentage. When
+nothing newer has been read for three intervals, the whole reading is stale, and the board says why.
+
+`agent-board usage` prints what the running board holds, with times in local time. It runs nothing
+and never starts the board; `GET /api/usage` answers the same as JSON. With made-up accounts:
+
+```
+$ agent-board usage
+the board read the usage 2 minutes ago; it reads every 5 minutes
+example-one  5 hours: 42%, resets 2030-01-01 15:00  week: 17%, resets 2030-01-05 09:00  2 minutes old
+example-two  5 hours: ended, nothing newer known  week: 61%, resets 2030-01-03 09:00  6 hours old  not current
+Account 3  sign in again in cswap
+```
+
+The reading is kept in memory only: after a restart there is nothing until the first run ends. No
+file and no log line of the board holds a label, a figure, the path of the program or what it
+printed; the log says why reading failed when that begins or changes, and when it works again.
+
+### What is not certain
+
+The figures are another program's reading of an endpoint that is not documented. It may change or be
+rate-limited, the terms of using it are unclear, and suspension or termination of an account is a
+possible consequence.
+
 ## Cleaning up
 
 `agent-board cleanup` removes what the board keeps for sessions that are gone. It lists what it
@@ -2426,6 +2520,10 @@ from the `prUrl` of the planning files that sessions name, and which commits fro
 checks of any pull request your login can see, in private repositories too, and can likewise have
 the checks of a commit named in a planning file read with that login. The server's log names the
 address of a pull request or commit that cannot be read, never what `gh` printed.
+
+With [usage of Claude subscriptions](#usage-of-claude-subscriptions) on, any device that can open the
+board, and any program or session on the PC, cages included, can read the aliases, percentages and
+reset times, because the board has no sign-in yet. So do not make an alias something private.
 
 They can see what each launched session is doing: its state, the description of its latest `Bash`
 or `Agent` call or the subject of its latest task, the questions and options of its open question

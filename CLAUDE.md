@@ -217,6 +217,31 @@ request. Tests of the server use `board_server::test_support::PushStandIn` in pl
 services and the presence signal. The binary has the real sender, so a test that starts it never
 makes it send while it holds a subscription.
 
+## Usage
+
+The usage of the user's Claude subscriptions is read from `cswap list --json`, only while
+`AGENT_BOARD_USAGE` is on (`board_core::config::UsageSettings`). The server's part is in
+`crates/board-server/src/usage/`: the timer and the reading kept in memory (`collector.rs`), one run
+of the program (`run.rs`), the parser of its output (`reading.rs`), the name an account is shown by
+(`label.rs`) and the body of `GET /api/usage` (`answer.rs`). The `usage` command
+(`crates/board-cli/src/commands/usage.rs`) only asks the server.
+
+- Only the timer starts a run, never a page load, a request or a command.
+- The board never ends a run, on shutdown or when it stops waiting: a run may be refreshing a login,
+  and one cut short can lose it. Only the unit's own time limit ends it.
+- A run is a transient user unit with the fixed name `agent-board-usage`, outside the board's unit,
+  so that it outlives a restart and no two boards of a user have one at once. Keep the name.
+- `reading.rs` is the only place that sees the program's output. Only the label, the status, the
+  figures, their times and ages, and the number of rows left out leave it; e-mail and organisation
+  name are read to check the alias and then dropped. Rows are never formatted or logged, and no log
+  line or failure reason holds a path or anything a program printed.
+- Tests never reach the real `cswap`, `systemd-run` or `systemctl`. `Harness` keeps usage off and
+  gives the server a `systemd-run` and a `systemctl` that do not exist; a test that switches it on
+  passes stand-ins for all three through `Harness::with_usage_runs`, as
+  `crates/board-server/tests/it/usage.rs` does. `Board` puts a `systemd-run` and a `systemctl` that
+  only fail (`tests/it/common/failing_programs.rs`) on its `PATH`; a test that replaces them or that
+  `PATH` also names a stand-in as `AGENT_BOARD_USAGE_COMMAND`.
+
 ## Checks
 
 CI runs these on every push to `main` and on pull requests, the Rust tests with `--profile ci`
