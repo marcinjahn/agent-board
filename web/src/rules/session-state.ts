@@ -2,6 +2,7 @@
    server derives (`derivedState` and `derivedNow` of a session in `GET /api/board`), the work it
    finished (`finishedAt` and `finishedNote`), its start and end, and what went wrong with it. */
 
+import type { DrawingName } from "../drawings.ts";
 import type { Session } from "../payloads.ts";
 import type { Delivery } from "./item-rules.ts";
 
@@ -30,7 +31,8 @@ type Look = {
   label: string;
   headerText?: string;
   tone: "neutral" | "bad" | "warn" | "ok" | "turn";
-  shape: string;
+  /** The mark, or empty for none. */
+  shape: DrawingName | "";
 };
 
 type ShownDelivery = Pick<Delivery, "trouble" | "tone" | "text">;
@@ -45,7 +47,7 @@ export type StateFacts = {
   now: number;
 };
 
-export type Trouble = Pick<Delivery, "text" | "tone">;
+export type Trouble = { text: string; tone: Exclude<Delivery["tone"], ""> };
 
 export type ShownState = Required<Look> & {
   state: StateName;
@@ -155,10 +157,12 @@ function isOver(session: StoredSession, facts: StateFacts): boolean {
   return session.starting === true && !!facts.over;
 }
 
-function troubledDelivery(deliveries: ShownDelivery[]): ShownDelivery | null {
-  var troubled = (deliveries || []).filter(function (delivery) {
-    return delivery.trouble;
-  });
+function isTroubled(delivery: ShownDelivery): delivery is ShownDelivery & Trouble {
+  return delivery.trouble && delivery.tone !== "";
+}
+
+function troubledDelivery(deliveries: ShownDelivery[]): Trouble | null {
+  var troubled = (deliveries || []).filter(isTroubled);
   var bad = troubled.filter(function (delivery) {
     return delivery.tone === "bad";
   });

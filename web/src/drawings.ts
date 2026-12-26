@@ -1,0 +1,71 @@
+/* The drawings of the page, as data for both forms of an icon: the DOM one of `board.js` and the
+   JSX one of the components. */
+
+/* The data of a stroked path, or that and the class that draws it otherwise. */
+type Part = string | readonly [path: string, className: string];
+
+/* On a 16 by 16 grid. */
+const DRAWINGS = {
+  /* The marks of the states, by the shape SessionState.shown() names. */
+  dash: ["M3.5 8h9"],
+  minus: ["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z", "M5.5 8h5"],
+  dotted: [["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z", "dotted"]],
+  diamond: [["M8 1.5L14.5 8 8 14.5 1.5 8z", "solid"]],
+  half: [
+    "M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z",
+    ["M8 2.5a5.5 5.5 0 0 0 0 11z", "solid"],
+  ],
+  disc: [["M3 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0z", "solid"]],
+  count: ["M2.5 2.5h11v11h-11z"],
+  check: ["M2.5 8.5l3.5 3.5 7.5-8"],
+  cross: ["M3.5 3.5l9 9M12.5 3.5l-9 9"],
+  chevron: ["M5 2.5L11 8l-6 5.5"],
+  /* The trouble signs, by their tone. */
+  "trouble-bad": [
+    ["M8 1.5l7 12.5H1z", "solid"],
+    ["M8 6.5v3", "knockout"],
+    ["M8 11.6v.8", "knockout"],
+  ],
+  "trouble-warn": [
+    "M8 2.5l6 10.5H2z",
+    "M8 6.5v2.5",
+    ["M7.1 11.2a.9.9 0 1 0 1.8 0a.9.9 0 1 0-1.8 0z", "solid"],
+  ],
+  /* The icons of controls. */
+  plus: ["M8 3v10M3 8h10"],
+  fold: ["M6 4l4 4-4 4"],
+  copy: ["M5.5 5.5h8v8h-8z", "M3.5 10.5h-1v-8h8v1"],
+  close: ["M4 4l8 8M12 4l-8 8"],
+  folder: ["M2 4h4l1.5 1.5H14V12.5H2z"],
+  "terminal-open": ["M1.5 2.5h13v11h-13z", "M9.5 2.5v11M7 6L4.5 8 7 10"],
+  "terminal-close": ["M1.5 2.5h13v11h-13z", ["M9 2.5h5.5v11H9z", "solid"]],
+  ring: ["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z"],
+  image: [
+    "M2 3h12v10H2z",
+    "M4.5 6.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0z",
+    "M2.5 11.5l3.5-3 2.5 2 2-1.5 3 2.5",
+  ],
+  more: [
+    ["M1.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
+    ["M6.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
+    ["M11.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
+  ],
+} satisfies Record<string, readonly Part[]>;
+
+export type DrawingName = keyof typeof DRAWINGS;
+
+/* What the `svg` of an icon carries: it is for the eye alone, so what holds it says what it
+   means. */
+export const ICON_ATTRIBUTES = {
+  class: "icon",
+  viewBox: "0 0 16 16",
+  "aria-hidden": "true",
+  focusable: "false",
+} as const;
+
+export function pathsOf(name: DrawingName): { d: string; className?: string }[] {
+  const parts: readonly Part[] = DRAWINGS[name];
+  return parts.map((part) =>
+    typeof part === "string" ? { d: part } : { d: part[0], className: part[1] },
+  );
+}

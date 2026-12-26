@@ -12,13 +12,34 @@ import * as PageLayout from "./rules/page-layout.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import * as SessionStarting from "./rules/session-starting.ts";
 import * as ItemRules from "./rules/item-rules.ts";
-import * as SessionState from "./rules/session-state.ts";
 import * as MirroredItems from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import * as ImageAttach from "./rules/image-attach.ts";
 import * as Views from "./views.ts";
+import { ICON_ATTRIBUTES, pathsOf } from "./drawings.ts";
+import * as Marks from "./marks.ts";
+import {
+  currentSession,
+  displayedTitle,
+  endStage,
+  endedSessions,
+  isEnded,
+  needsYou,
+  needsYouCount,
+  onBoard,
+  otherSessionsWaiting,
+  sessionOf,
+  sessionShown,
+  startingListed,
+  startingOver,
+  startingSessions,
+  tabbedSessions,
+  tabsWanted,
+  visibleSessions,
+  waitingCount,
+} from "./sessions.ts";
 import { drawPage, mountPage } from "./page.tsx";
 import { registerPageScript } from "./page-script.ts";
 import {
@@ -166,69 +187,18 @@ function str(v) {
   return NotificationRules.str(v);
 }
 
-/* Every drawing of the page, on a 16 by 16 grid. A part is the data of a stroked path, or that
-   and the class that draws it otherwise. */
-var ICONS = {
-  /* The marks of the states, by the shape SessionState.shown() names. */
-  dash: ["M3.5 8h9"],
-  minus: ["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z", "M5.5 8h5"],
-  dotted: [["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z", "dotted"]],
-  diamond: [["M8 1.5L14.5 8 8 14.5 1.5 8z", "solid"]],
-  half: [
-    "M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z",
-    ["M8 2.5a5.5 5.5 0 0 0 0 11z", "solid"],
-  ],
-  disc: [["M3 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0z", "solid"]],
-  count: ["M2.5 2.5h11v11h-11z"],
-  check: ["M2.5 8.5l3.5 3.5 7.5-8"],
-  cross: ["M3.5 3.5l9 9M12.5 3.5l-9 9"],
-  chevron: ["M5 2.5L11 8l-6 5.5"],
-  /* The trouble signs, by their tone. */
-  "trouble-bad": [
-    ["M8 1.5l7 12.5H1z", "solid"],
-    ["M8 6.5v3", "knockout"],
-    ["M8 11.6v.8", "knockout"],
-  ],
-  "trouble-warn": [
-    "M8 2.5l6 10.5H2z",
-    "M8 6.5v2.5",
-    ["M7.1 11.2a.9.9 0 1 0 1.8 0a.9.9 0 1 0-1.8 0z", "solid"],
-  ],
-  /* The icons of controls. */
-  plus: ["M8 3v10M3 8h10"],
-  fold: ["M6 4l4 4-4 4"],
-  copy: ["M5.5 5.5h8v8h-8z", "M3.5 10.5h-1v-8h8v1"],
-  close: ["M4 4l8 8M12 4l-8 8"],
-  folder: ["M2 4h4l1.5 1.5H14V12.5H2z"],
-  "terminal-open": ["M1.5 2.5h13v11h-13z", "M9.5 2.5v11M7 6L4.5 8 7 10"],
-  "terminal-close": ["M1.5 2.5h13v11h-13z", ["M9 2.5h5.5v11H9z", "solid"]],
-  ring: ["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z"],
-  image: [
-    "M2 3h12v10H2z",
-    "M4.5 6.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0z",
-    "M2.5 11.5l3.5-3 2.5 2 2-1.5 3 2.5",
-  ],
-  more: [
-    ["M1.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
-    ["M6.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
-    ["M11.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
-  ],
-};
-
 var SVG = "http://www.w3.org/2000/svg";
 
-/* The drawing of `name`, for the eye alone: what holds it says what it means. */
+/* The DOM form of an icon. */
 function icon(name) {
   var svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("class", "icon");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("focusable", "false");
-  ICONS[name].forEach(function (part) {
-    var drawn = [].concat(part);
+  Object.entries(ICON_ATTRIBUTES).forEach(function (attribute) {
+    svg.setAttribute(attribute[0], attribute[1]);
+  });
+  pathsOf(name).forEach(function (part) {
     var path = document.createElementNS(SVG, "path");
-    path.setAttribute("d", drawn[0]);
-    if (drawn[1]) path.setAttribute("class", drawn[1]);
+    path.setAttribute("d", part.d);
+    if (part.className) path.setAttribute("class", part.className);
     svg.append(path);
   });
   return svg;
@@ -364,32 +334,6 @@ function changeStartingShown(change) {
   );
 }
 
-function startingListed(id) {
-  return BoardStore.starting.value.some(function (s) {
-    return s.id === id;
-  });
-}
-
-/* The starting sessions of the board, and the one on screen after it left the board. */
-function startingSessions() {
-  var shown = SelectionStore.startingShown.value;
-  return !shown || startingListed(shown.session.id)
-    ? BoardStore.starting.value
-    : BoardStore.starting.value.concat(shown.session);
-}
-
-function startingOver(id) {
-  var shown = SelectionStore.startingShown.value;
-  return shown && shown.session.id === id ? shown.over : null;
-}
-
-/* The session or the starting session with this id. */
-function sessionOf(id) {
-  return BoardStore.sessions.value.concat(startingSessions()).filter(function (s) {
-    return s.id === id;
-  })[0];
-}
-
 function rememberedView(sid) {
   if (startingName(sid) !== null) return "control";
   return Remembered.rememberedViews()[sid] === "control" ? "control" : "decisions";
@@ -418,42 +362,6 @@ function forgetViewsOfOtherSessions() {
   Remembered.storeViews(views);
 }
 
-/* The list holds the sessions whose Claude Code is running now, whatever state they last
-   reported. */
-function isEnded(session) {
-  return NotificationRules.isEnded(session);
-}
-
-function onBoard(session) {
-  return NotificationRules.onBoard(session);
-}
-
-function displayedTitle(session) {
-  return NotificationRules.displayedTitle(session);
-}
-
-/* Sessions that left the list when they ended and can be brought back; archived ones stay gone. */
-function endedSessions() {
-  return BoardStore.sessions.value.filter(function (s) {
-    return s.id !== SelectionStore.sid.value && !s.archived && isEnded(s);
-  });
-}
-
-function visibleSessions() {
-  return BoardStore.sessions.value.filter(function (s) {
-    return (
-      s.id === SelectionStore.sid.value ||
-      onBoard(s) ||
-      (SelectionStore.showEnded.value && !s.archived)
-    );
-  });
-}
-
-/* Every session with a row, in the order of the rows. */
-function tabbedSessions() {
-  return visibleSessions().concat(startingSessions());
-}
-
 /* Which sessions have a row and the state of each, which time alone can change. */
 function tabStates() {
   return tabbedSessions()
@@ -461,10 +369,6 @@ function tabStates() {
       return s.id + "=" + sessionShown(s).state;
     })
     .join(" ");
-}
-
-function currentSession() {
-  return sessionOf(SelectionStore.sid.value);
 }
 
 /* The address wins and its view is remembered; without a session in it, the one on screen
@@ -1382,67 +1286,24 @@ function barStands() {
   return wrap().getAttribute("data-arrangement") === "phone";
 }
 
-/* The list at the side is there also for one session. */
-function tabsWanted() {
-  return (
-    visibleSessions().length > 0 || startingSessions().length > 0 || endedSessions().length > 0
-  );
-}
-
-function markClass(shown) {
-  return "mark mark-" + shown.shape + " " + shown.tone;
-}
-
-/* The mark of a state, as SessionState.shown() gives it. `worded` says that words beside it say
-   the state, so a screen reader is not to hear the mark as well. */
+/* The DOM forms of the marks, counts and notices; marks.ts says what each carries. */
 function stateMark(shown, worded) {
-  return h(
-    "i",
-    {
-      class: markClass(shown),
-      role: worded ? null : "img",
-      title: shown.label,
-      "aria-label": worded ? null : shown.label,
-      "aria-hidden": worded ? "true" : null,
-    },
-    icon(shown.shape),
-  );
+  return h("i", Marks.markAttributes(shown, worded), icon(shown.shape));
 }
 
-/* The count of a tab; `isMark` says that it stands for the state too, and `worded` that words
-   beside it say that state, which leaves it the number alone to name. */
 function tabCount(shown, isMark, worded) {
-  var needs = shown.count + " need you";
-  var namesState = isMark && !worded;
-  return h("span", {
-    class: isMark ? "count count-mark" : "count",
-    role: "img",
-    title: namesState ? shown.label : "Needs you",
-    "aria-label": namesState ? shown.label + ", " + needs : needs,
-    text: shown.count,
-  });
+  return h(
+    "span",
+    Object.assign(Marks.countAttributes(shown, isMark, worded), { text: shown.count }),
+  );
 }
 
 function troubleSign(trouble) {
-  return h(
-    "i",
-    {
-      class: "trouble " + trouble.tone,
-      role: "img",
-      title: trouble.text,
-      "aria-label": trouble.text,
-    },
-    icon("trouble-" + trouble.tone),
-  );
+  return h("i", Marks.troubleAttributes(trouble), icon(Marks.troubleDrawing(trouble.tone)));
 }
 
-/* The trouble sign of `tone` beside words that say the trouble, so for the eye alone. */
 function signBeside(tone) {
-  return h(
-    "span",
-    { class: "trouble " + tone, "aria-hidden": "true" },
-    icon("trouble-" + tone),
-  );
+  return h("span", Marks.signAttributes(tone), icon(Marks.troubleDrawing(tone)));
 }
 
 function noticeContent(tone, text) {
@@ -1453,7 +1314,7 @@ function noticeContent(tone, text) {
 function noticeBox(tone, text, attributes) {
   return h(
     "p",
-    Object.assign({ class: tone === "bad" ? "note bad" : "note" }, attributes),
+    Object.assign({ class: Marks.noticeClass(tone) }, attributes),
     noticeContent(tone, text),
   );
 }
@@ -1699,22 +1560,6 @@ function openActionsAndDecisions() {
   return NotificationRules.openActionsAndDecisions(SelectionStore.items.value);
 }
 
-function needsYou(session) {
-  return NotificationRules.needsYou(BoardStore.itemsBy.value[session.id] || []);
-}
-
-/* How much of `session` waits for the user, as the counts show it: the stored items of
-   needsYou(), which alone are handed back and delivered, and the open mirrored items. */
-function waitingCount(session) {
-  return needsYou(session).length + MirroredItems.open(session, isEnded(session)).length;
-}
-
-function needsYouCount() {
-  return BoardStore.sessions.value.filter(onBoard).reduce(function (sum, s) {
-    return sum + waitingCount(s);
-  }, 0);
-}
-
 /* Title and favicon follow the needs-you count. They are written only when the count
    changes, and the icon link is replaced rather than edited because some browsers only
    notice a newly inserted one. */
@@ -1729,31 +1574,6 @@ function showNeedsYouCount(count) {
     href: count > 0 ? "favicon-badge.svg" : "favicon.svg",
   });
   current.replaceWith(next);
-}
-
-/* What the page shows of the state of `session`, from SessionState.shown(). Its `ending` fact
-   is only what the board or a request under way says: a failure that the page alone knows of
-   stands at the End session control and is forgotten with it. */
-function sessionShown(session) {
-  var ended = isEnded(session);
-  var ending = session.ending && session.ending.state;
-  /* An end the board reports while the session is still listed as live is not over yet. */
-  var underWay = endStage(session) === "ending" || (ending === "ended" && !ended);
-  var deliveries = (BoardStore.itemsBy.value[session.id] || []).reduce(function (all, item) {
-    return all.concat(
-      ItemRules.answerDelivery(item, session),
-      ItemRules.requestDelivery(item, session),
-    );
-  }, []);
-  return SessionState.shown(session, {
-    ended: ended,
-    ending: underWay ? "ending" : ending === "failed" ? "failed" : null,
-    over: !!startingOver(session.id),
-    needsYou: needsYou(session).length,
-    count: waitingCount(session),
-    deliveries: deliveries.filter(Boolean),
-    now: Date.now(),
-  });
 }
 
 /* What the header is to show of `session`. `drawn` is all that its elements are built from, and
@@ -1919,11 +1739,12 @@ function writeViewCount(button, count) {
     if (badge) badge.remove();
     return;
   }
+  var said = Marks.viewCountAttributes(count);
   if (!badge) {
-    badge = h("span", { class: "count", title: "Needs you" });
+    badge = h("span", { class: said.class, title: said.title });
     button.append(badge);
   }
-  writeAttribute(badge, "aria-label", count + " need you");
+  writeAttribute(badge, "aria-label", said["aria-label"]);
   writeText(badge, count);
 }
 
@@ -1976,7 +1797,7 @@ var CONTROL_MARKS = {
 function showControlState(text, mark) {
   writeText($("control-state"), text);
   var box = $("control-mark");
-  var name = markClass(mark);
+  var name = Marks.markClass(mark);
   if (box.className === name) return;
   box.className = name;
   box.replaceChildren(icon(mark.shape));
@@ -2211,12 +2032,6 @@ function terminalNote(session) {
   return state === "Connected" ? "" : TerminalStore.stateBrief.value || state;
 }
 
-function otherSessionsWaiting() {
-  return tabbedSessions().filter(function (s) {
-    return s.id !== SelectionStore.sid.value && sessionShown(s).state === "waiting";
-  }).length;
-}
-
 /* The count of what waits, the session's title over its state, and how many other sessions
    wait. Elements are replaced only when what they show changes. */
 function showBarTitle() {
@@ -2235,7 +2050,7 @@ function showBarTitle() {
   var count = shown ? shown.count : 0;
   var others = otherSessionsWaiting();
   var key = JSON.stringify([
-    marked ? markClass(shown) : "",
+    marked ? Marks.markClass(shown) : "",
     count,
     count ? [shown.shape === "count", shown.label] : null,
     others,
@@ -2244,7 +2059,7 @@ function showBarTitle() {
   DrawingStore.barShown.value = key;
 
   var mark = $("bar-mark");
-  mark.className = marked ? markClass(shown) : "";
+  mark.className = marked ? Marks.markClass(shown) : "";
   mark.replaceChildren();
   if (marked) mark.append(icon(shown.shape));
   $("bar-lead").replaceChildren();
@@ -2678,12 +2493,6 @@ function placeStartForm() {
 /* ---------- End session control ---------- */
 
 /* idle | confirming | ending, as far as the page and the board's `ending` say */
-function endStage(session) {
-  var ending = session.ending && session.ending.state;
-  if (EndingStore.endRequests.value[session.id] || ending === "ending") return "ending";
-  return EndingStore.endConfirm.value === session.id ? "confirming" : "idle";
-}
-
 function endReason(session) {
   if (EndingStore.endError.value && EndingStore.endError.value.sid === session.id)
     return EndingStore.endError.value.reason;

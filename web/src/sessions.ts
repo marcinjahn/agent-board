@@ -1,0 +1,129 @@
+/* What the stores say of the sessions: which there are, which have a row, what each shows and how
+   much of it waits for the user. */
+
+import type { Item, Session } from "./payloads.ts";
+import * as ItemRules from "./rules/item-rules.ts";
+import * as MirroredItems from "./rules/mirrored-items.ts";
+import { isEnded, needsYou as needingUser, onBoard } from "./rules/notification-rules.ts";
+import * as SessionState from "./rules/session-state.ts";
+import * as BoardStore from "./stores/board.ts";
+import * as EndingStore from "./stores/ending.ts";
+import * as SelectionStore from "./stores/selection.ts";
+
+export { displayedTitle, isEnded, onBoard } from "./rules/notification-rules.ts";
+
+/* A session of the board, a starting one or one whose board could not be read. */
+export type ListedSession = Pick<Session, "id" | "live"> &
+  Partial<Session> & { starting?: true; unreadable?: string };
+
+export function startingListed(id: string): boolean {
+  return BoardStore.starting.value.some((s) => s.id === id);
+}
+
+/* The starting sessions of the board, and the one on screen after it left the board. */
+export function startingSessions(): ListedSession[] {
+  const shown = SelectionStore.startingShown.value;
+  return !shown || startingListed(shown.session.id)
+    ? BoardStore.starting.value
+    : [...BoardStore.starting.value, shown.session];
+}
+
+/* Why the terminal of this starting session may not be connected again, or null. */
+export function startingOver(id: string) {
+  const shown = SelectionStore.startingShown.value;
+  return shown && shown.session.id === id ? shown.over : null;
+}
+
+/* The session or the starting session with this id. */
+export function sessionOf(id: string | null): ListedSession | undefined {
+  const all: ListedSession[] = BoardStore.sessions.value;
+  return all.concat(startingSessions()).find((s) => s.id === id);
+}
+
+export function currentSession(): ListedSession | undefined {
+  return sessionOf(SelectionStore.sid.value);
+}
+
+/* Sessions that left the list when they ended and can be brought back; archived ones stay gone. */
+export function endedSessions(): ListedSession[] {
+  const all: ListedSession[] = BoardStore.sessions.value;
+  return all.filter((s) => s.id !== SelectionStore.sid.value && !s.archived && isEnded(s));
+}
+
+export function visibleSessions(): ListedSession[] {
+  const all: ListedSession[] = BoardStore.sessions.value;
+  return all.filter(
+    (s) =>
+      s.id === SelectionStore.sid.value ||
+      onBoard(s) ||
+      (SelectionStore.showEnded.value && !s.archived),
+  );
+}
+
+/* Every session with a row, in the order of the rows. */
+export function tabbedSessions(): ListedSession[] {
+  return visibleSessions().concat(startingSessions());
+}
+
+/* The list at the side is there also for one session. */
+export function tabsWanted(): boolean {
+  return (
+    visibleSessions().length > 0 || startingSessions().length > 0 || endedSessions().length > 0
+  );
+}
+
+function itemsOf(session: ListedSession): Item[] {
+  return BoardStore.itemsBy.value[session.id] || [];
+}
+
+/* The stored items that need the user. */
+export function needsYou(session: ListedSession): Item[] {
+  return needingUser(itemsOf(session));
+}
+
+/* How much of `session` waits for the user, as the counts show it: the stored items of
+   needsYou(), which alone are handed back and delivered, and the open mirrored items. */
+export function waitingCount(session: ListedSession): number {
+  return needsYou(session).length + MirroredItems.open(session, isEnded(session)).length;
+}
+
+export function needsYouCount(): number {
+  const all: ListedSession[] = BoardStore.sessions.value;
+  return all.filter(onBoard).reduce((sum, s) => sum + waitingCount(s), 0);
+}
+
+/* Where the ending of `session` stands. */
+export function endStage(session: ListedSession): "ending" | "confirming" | "idle" {
+  if (EndingStore.endRequests.value[session.id] || session.ending?.state === "ending")
+    return "ending";
+  return EndingStore.endConfirm.value === session.id ? "confirming" : "idle";
+}
+
+/* What the page shows of the state of `session`, from SessionState.shown(). Its `ending` fact
+   is only what the board or a request under way says: a failure that the page alone knows of
+   stands at the End session control and is forgotten with it. */
+export function sessionShown(session: ListedSession): SessionState.ShownState {
+  const ended = isEnded(session);
+  const ending = session.ending?.state;
+  /* An end the board reports while the session is still listed as live is not over yet. */
+  const underWay = endStage(session) === "ending" || (ending === "ended" && !ended);
+  const deliveries = itemsOf(session).flatMap((item) => [
+    ItemRules.answerDelivery(item, session),
+    ItemRules.requestDelivery(item, session),
+  ]);
+  return SessionState.shown(session, {
+    ended: ended,
+    ending: underWay ? "ending" : ending === "failed" ? "failed" : null,
+    over: !!startingOver(session.id),
+    needsYou: needsYou(session).length,
+    count: waitingCount(session),
+    deliveries: deliveries.filter((delivery) => delivery !== null),
+    now: Date.now(),
+  });
+}
+
+export function otherSessionsWaiting(): number {
+  return tabbedSessions().filter(
+    (s) => s.id !== SelectionStore.sid.value && sessionShown(s).state === "waiting",
+  ).length;
+}

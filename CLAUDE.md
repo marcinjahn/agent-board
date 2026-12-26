@@ -454,14 +454,16 @@ keeps such a board running and needs no Playwright.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
 - `session-state.ts` holds the one rule for the state of a session and for
   what its row, the header and the phone's bar show of it: the first state that applies, its texts,
-  tone and shape (a drawing of `ICONS` in `board.js`), the count, the one trouble sign, since when, the "now" line
+  tone and shape (a drawing of `drawings.ts`), the count, the one trouble sign, since when, the "now" line
   (`derivedNow` while Claude works, else the `finishedNote` of finished work) and the `excerpt`
   while the turn is over. "Finished" is told only by `finishedAt`. `shown()` is all it exports and
-  reads no DOM or clock; `board.js` gathers its facts in one place (`sessionShown()`) and only
-  draws. Time alone can make a session quiet, so the page's 30-second timer redraws when a tab's
+  reads no DOM or clock; `sessions.ts`, which holds what the stores say of the sessions, gathers
+  its facts in one place (`sessionShown()`), and the page only draws. Time alone can make a session quiet, so the page's 30-second timer redraws when a tab's
   state changed (`tabStates()`). `derivedNow`
   can hold a tool call's words and `excerpt` is Claude's, so both are inserted as text. No other
   code reads `session.excerpt`.
+- The drawings are in `drawings.ts`, and the classes and words of a state mark, a count and a
+  notice in `marks.ts`. Each has a JSX form in `components/marks.tsx` and a DOM form in `board.js`.
 - `mirrored-items.ts` holds the page's rules on the `mirroredItems` of a
   session: which are open or just ended (`open()`, `listed()`), what a row shows of one (`lines()`),
   its one line for a notification (`summary()`) and what the search looks through (`searchText()`).
