@@ -107,6 +107,14 @@ async fn serve(config: Config) -> Result<(), ServeError> {
         );
     }
 
+    if let Some(adjustment) = config.usage.adjustment.filter(|_| config.usage.enabled) {
+        tracing::warn!(
+            "AGENT_BOARD_USAGE_REFRESH_MINUTES: reading usage every {} minutes, as {}",
+            config.usage.refresh.as_secs() / 60,
+            adjustment.reason()
+        );
+    }
+
     let store = Store::new(&config.state_dir);
     store.remove_unfinished_writes()?;
     remove_old_sessions(&config).await?;

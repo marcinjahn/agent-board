@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use board_core::board::Link;
-use board_core::config::{Config, PushSettings, StartSettings};
+use board_core::config::{Config, PushSettings, StartSettings, UsageSettings};
 use board_core::listen::ListenAddresses;
 use board_session_host::Size;
 use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
@@ -72,6 +72,7 @@ impl Fixture {
             search_path: None,
             start: StartSettings::defaults(None),
             push: PushSettings::defaults(Some(state.path().join("private"))),
+            usage: UsageSettings::defaults(),
         };
         let app = Arc::new(AppState::new(
             config,

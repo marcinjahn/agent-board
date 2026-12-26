@@ -467,7 +467,7 @@ impl UnreadableLog {
 mod tests {
     use std::collections::BTreeSet;
 
-    use board_core::config::{PushSettings, StartSettings};
+    use board_core::config::{PushSettings, StartSettings, UsageSettings};
     use board_core::listen::ListenAddresses;
     use board_core::transcript::TranscriptTitles;
     use serde_json::json;
@@ -487,6 +487,7 @@ mod tests {
             search_path: None,
             start: StartSettings::defaults(None),
             push: PushSettings::defaults(Some(state.path().join("private"))),
+            usage: UsageSettings::defaults(),
         };
         AppState::new(
             config,

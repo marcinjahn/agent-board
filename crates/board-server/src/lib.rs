@@ -282,7 +282,7 @@ impl App {
 mod tests {
     use std::collections::BTreeSet;
 
-    use board_core::config::{PushSettings, StartSettings};
+    use board_core::config::{PushSettings, StartSettings, UsageSettings};
     use board_core::listen::ListenAddresses;
     use board_session_host::end::EndTimings;
 
@@ -299,6 +299,7 @@ mod tests {
             search_path: None,
             start: StartSettings::defaults(None),
             push: PushSettings::defaults(None),
+            usage: UsageSettings::defaults(),
         })
     }
 

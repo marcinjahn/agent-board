@@ -50,6 +50,13 @@ const DEFAULT_ENV_FILE: &str = "\
 #AGENT_BOARD_PUSH_NOTIFICATIONS=1
 # How many seconds without input count as away.
 #AGENT_BOARD_AWAY_AFTER_SECONDS=120
+# Reading the usage of your Claude subscriptions, as `cswap list --json` reports it. 1 turns it on;
+# it is off by default.
+#AGENT_BOARD_USAGE=1
+# The program that reports it. An absolute path is recommended; a name is looked up on PATH.
+#AGENT_BOARD_USAGE_COMMAND=cswap
+# Minutes between two readings. At least 4 are used: cswap answers from its own cache for 3 minutes.
+#AGENT_BOARD_USAGE_REFRESH_MINUTES=5
 ";
 
 /// Writes the board service's unit, and creates its environment file when there is none.
@@ -333,6 +340,17 @@ WantedBy=default.target
                 .all(|line| line.is_empty() || line.starts_with('#')),
             "every setting is commented out"
         );
+    }
+
+    #[test]
+    fn the_default_environment_file_lists_the_usage_settings() {
+        for line in [
+            "#AGENT_BOARD_USAGE=1",
+            "#AGENT_BOARD_USAGE_COMMAND=cswap",
+            "#AGENT_BOARD_USAGE_REFRESH_MINUTES=5",
+        ] {
+            assert!(DEFAULT_ENV_FILE.lines().any(|set| set == line), "{line}");
+        }
     }
 
     #[test]

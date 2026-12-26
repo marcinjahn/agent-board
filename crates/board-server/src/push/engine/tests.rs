@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 use board_core::board::Board;
-use board_core::config::{PushSettings, StartSettings};
+use board_core::config::{PushSettings, StartSettings, UsageSettings};
 use board_core::store::BOARD_VERSION;
 use board_core::transcript::TranscriptTitles;
 use board_desktop::presence::test_support::PresenceByHand;
@@ -91,6 +91,7 @@ fn config(root: &TempDir, notifications: PushNotifications) -> Config {
             notifications,
             ..PushSettings::defaults(Some(private(root)))
         },
+        usage: UsageSettings::defaults(),
         state_dir,
     }
 }

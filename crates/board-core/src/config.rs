@@ -28,6 +28,9 @@ pub const PROJECTS_DIR: &str = "AGENT_BOARD_PROJECTS_DIR";
 pub const PRIVATE_DIR: &str = "AGENT_BOARD_PRIVATE_DIR";
 const PUSH_NOTIFICATIONS: &str = "AGENT_BOARD_PUSH_NOTIFICATIONS";
 const AWAY_AFTER_SECONDS: &str = "AGENT_BOARD_AWAY_AFTER_SECONDS";
+const USAGE: &str = "AGENT_BOARD_USAGE";
+const USAGE_COMMAND: &str = "AGENT_BOARD_USAGE_COMMAND";
+const USAGE_REFRESH_MINUTES: &str = "AGENT_BOARD_USAGE_REFRESH_MINUTES";
 /// The variable that holds the directories programs are looked up in.
 const SEARCH_PATH: &str = "PATH";
 const DEPLOY_OWNERS: &str = "AGENT_BOARD_DEPLOY_OWNERS";
@@ -45,6 +48,10 @@ const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
 const DEFAULT_TERMINAL: &str = "alacritty -e";
 const DEFAULT_AWAY_AFTER: Duration = Duration::from_mins(2);
 const LONGEST_AWAY_AFTER: Duration = Duration::from_hours(24);
+const DEFAULT_USAGE_COMMAND: &str = "cswap";
+const DEFAULT_USAGE_REFRESH_MINUTES: u32 = 5;
+/// `cswap` answers from its own cache for 3 minutes, so reading more often brings nothing new.
+const LEAST_USAGE_REFRESH_MINUTES: u32 = 4;
 /// The directories under the home directory where a cage runs a session without mounting its
 /// directory; the cage's own list.
 const DEFAULT_CAGE_WORK_ROOTS: [&str; 4] = ["code", "code-private", "triage-issues", "tmp"];
@@ -156,6 +163,8 @@ pub struct Config {
     pub start: StartSettings,
     /// Push notifications and the private directory.
     pub push: PushSettings,
+    /// Reading the usage of the Claude subscriptions.
+    pub usage: UsageSettings,
 }
 
 /// Why push notifications are off.
@@ -247,6 +256,62 @@ impl PushSettings {
     }
 }
 
+/// Why the usage is not read as often as the setting says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshAdjustment {
+    RaisedToLeast,
+    NotWholeMinutes,
+}
+
+impl RefreshAdjustment {
+    /// The reason as it is shown.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::RaisedToLeast => "4 minutes is the least",
+            Self::NotWholeMinutes => "the setting is not a whole number of minutes",
+        }
+    }
+}
+
+/// The settings for reading the usage of the Claude subscriptions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageSettings {
+    pub enabled: bool,
+    /// The program that reports the usage: a name to look up on the server's `PATH`, or an
+    /// absolute path. It may not exist.
+    pub command: String,
+    /// The time from one reading to the next.
+    pub refresh: Duration,
+    /// Why `refresh` differs from what was set, if it does.
+    pub adjustment: Option<RefreshAdjustment>,
+}
+
+impl UsageSettings {
+    /// The settings when nothing is set.
+    #[must_use]
+    pub fn defaults() -> Self {
+        Self {
+            enabled: false,
+            command: DEFAULT_USAGE_COMMAND.to_owned(),
+            refresh: minutes(DEFAULT_USAGE_REFRESH_MINUTES),
+            adjustment: None,
+        }
+    }
+
+    fn read(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Self, ConfigError> {
+        let defaults = Self::defaults();
+        let (refresh, adjustment) = read_trimmed(settings, USAGE_REFRESH_MINUTES)
+            .map_or((defaults.refresh, None), |value| parse_usage_refresh(&value));
+        Ok(Self {
+            enabled: settings.get(USAGE).map_or(Ok(false), parse_switch)?,
+            command: read_trimmed(settings, USAGE_COMMAND).unwrap_or(defaults.command),
+            refresh,
+            adjustment,
+        })
+    }
+}
+
 /// How a window manager integration places the window of a session started from the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowManager {
@@ -307,20 +372,14 @@ impl StartSettings {
         settings: &Settings<impl Fn(&str) -> Option<String>>,
         home: Option<&Path>,
     ) -> Result<Self, ConfigError> {
-        let trimmed = |name| {
-            settings
-                .value(name)
-                .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
-        };
         let defaults = Self::defaults(home);
         Ok(Self {
-            terminal: trimmed(TERMINAL).unwrap_or(defaults.terminal),
+            terminal: read_trimmed(settings, TERMINAL).unwrap_or(defaults.terminal),
             window_manager: settings
                 .get(WINDOW_MANAGER)
                 .map(parse_window_manager)
                 .transpose()?,
-            session_output: trimmed(SESSION_OUTPUT),
+            session_output: read_trimmed(settings, SESSION_OUTPUT),
             cage_work_roots: settings
                 .get(CAGE_WORK_ROOTS)
                 .filter(|roots| !roots.value.trim().is_empty())
@@ -409,6 +468,7 @@ impl Config {
             control_sockets: read_control_socket_directory(settings, home),
             start: StartSettings::read(settings, home)?,
             push: PushSettings::read(settings, home)?,
+            usage: UsageSettings::read(settings)?,
         })
     }
 }
@@ -456,6 +516,18 @@ fn read_port(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<u16
         })
 }
 
+/// The value of the setting `variable` without surrounding whitespace; `None` when nothing is
+/// left of it.
+fn read_trimmed(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+    variable: &'static str,
+) -> Option<String> {
+    settings
+        .value(variable)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
 /// Reads an on/off variable: `1`, `true` and `yes` switch it on, `0`, `false`, `no` and an empty
 /// value keep it off, in any case and with surrounding whitespace.
 fn parse_switch(Setting { variable, value }: Setting<String>) -> Result<bool, ConfigError> {
@@ -484,6 +556,26 @@ fn parse_away_after(Setting { variable, value }: Setting<String>) -> Result<Dura
         .map(Duration::from_secs)
         .filter(|away| !away.is_zero() && *away <= LONGEST_AWAY_AFTER)
         .ok_or(ConfigError::InvalidAwayAfter { variable, value })
+}
+
+fn minutes(count: u32) -> Duration {
+    Duration::from_mins(u64::from(count))
+}
+
+/// The interval that a set number of minutes stands for. A value that cannot be used does not
+/// stop the board: it is replaced, and the adjustment says so.
+fn parse_usage_refresh(value: &str) -> (Duration, Option<RefreshAdjustment>) {
+    match value.parse::<u32>() {
+        Ok(count) if count < LEAST_USAGE_REFRESH_MINUTES => (
+            minutes(LEAST_USAGE_REFRESH_MINUTES),
+            Some(RefreshAdjustment::RaisedToLeast),
+        ),
+        Ok(count) => (minutes(count), None),
+        Err(_) => (
+            minutes(DEFAULT_USAGE_REFRESH_MINUTES),
+            Some(RefreshAdjustment::NotWholeMinutes),
+        ),
+    }
 }
 
 fn parse_private_directory(
@@ -627,6 +719,7 @@ mod tests {
                 push: PushSettings::defaults(Some(PathBuf::from(
                     "/home/tester/.local/state/agent-board"
                 ))),
+                usage: UsageSettings::defaults(),
             }
         );
     }
@@ -723,6 +816,9 @@ mod tests {
             (PUSH_NOTIFICATIONS, ""),
             (AWAY_AFTER_SECONDS, ""),
             (PRIVATE_DIR, ""),
+            (USAGE, ""),
+            (USAGE_COMMAND, ""),
+            (USAGE_REFRESH_MINUTES, ""),
         ])
         .expect("empty values fall back to the defaults");
         assert_eq!(config, load(&[]).expect("defaults are valid"));
@@ -1350,6 +1446,74 @@ mod tests {
         assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
     }
 
+    fn usage(variables: &[(&str, &str)]) -> UsageSettings {
+        load(variables).expect("valid").usage
+    }
+
+    #[test]
+    fn reading_usage_is_switched_as_the_other_switches_are() {
+        assert!(!usage(&[]).enabled);
+        for word in ["1", "true", "yes", " YES "] {
+            assert!(usage(&[(USAGE, word)]).enabled, "{word:?}");
+        }
+        for word in ["", "  ", "0", "false", "no", "No"] {
+            assert!(!usage(&[(USAGE, word)]).enabled, "{word:?}");
+        }
+        let error = load(&[(USAGE, "on")]).expect_err("not a switch");
+        assert!(
+            matches!(
+                &error,
+                ConfigError::InvalidSwitch { variable, .. } if variable == USAGE
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_usage_command_is_cswap_unless_one_is_named() {
+        assert_eq!(usage(&[]).command, "cswap");
+        for empty in ["", "  "] {
+            assert_eq!(
+                usage(&[(USAGE_COMMAND, empty)]).command,
+                "cswap",
+                "{empty:?}"
+            );
+        }
+        assert_eq!(
+            usage(&[(USAGE_COMMAND, " /opt/tools/usage ")]).command,
+            "/opt/tools/usage"
+        );
+    }
+
+    #[test]
+    fn usage_is_read_every_5_minutes_unless_at_least_4_are_set() {
+        for (text, minutes, adjustment) in [
+            ("", 5, None),
+            ("  ", 5, None),
+            ("4", 4, None),
+            (" 60 ", 60, None),
+            ("3", 4, Some(RefreshAdjustment::RaisedToLeast)),
+            ("0", 4, Some(RefreshAdjustment::RaisedToLeast)),
+            ("abc", 5, Some(RefreshAdjustment::NotWholeMinutes)),
+            ("4.5", 5, Some(RefreshAdjustment::NotWholeMinutes)),
+            ("-1", 5, Some(RefreshAdjustment::NotWholeMinutes)),
+            ("4294967296", 5, Some(RefreshAdjustment::NotWholeMinutes)),
+        ] {
+            let settings = usage(&[(USAGE_REFRESH_MINUTES, text)]);
+            assert_eq!(settings.refresh, Duration::from_mins(minutes), "{text:?}");
+            assert_eq!(settings.adjustment, adjustment, "{text:?}");
+        }
+        assert_eq!(usage(&[]).refresh, Duration::from_mins(5));
+        assert_eq!(
+            RefreshAdjustment::RaisedToLeast.reason(),
+            "4 minutes is the least"
+        );
+        assert_eq!(
+            RefreshAdjustment::NotWholeMinutes.reason(),
+            "the setting is not a whole number of minutes"
+        );
+    }
+
     fn home_with_an_old_install() -> tempfile::TempDir {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(home.path().join(".claude/session-board")).unwrap();
@@ -1447,6 +1611,7 @@ mod tests {
                     home: Some(home.path().to_owned()),
                 },
                 push: PushSettings::defaults(None),
+                usage: UsageSettings::defaults(),
             }
         );
     }
