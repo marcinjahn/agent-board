@@ -3,11 +3,13 @@
 //! was shown, in order.
 //!
 //! The client reads the socket only while a test waits for something, so frames it was not asked
-//! for stay in the connection's buffers until then.
+//! for stay in the connection's buffers until then. A view told to discard is the exception.
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read as _};
-use std::net::{Ipv4Addr, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, TcpStream};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,12 +18,15 @@ use tungstenite::client::IntoClientRequest;
 use tungstenite::error::ProtocolError;
 use tungstenite::http::HeaderValue;
 use tungstenite::http::header::{HOST, ORIGIN};
+use tungstenite::protocol::Role;
 use tungstenite::{Error, HandshakeError, Message, WebSocket};
 
 use super::{PATIENCE, contains};
 
 /// How much of a long byte string a failure message shows: its end.
 const SHOWN_BYTES: usize = 256;
+/// How often a view that discards shows the server that its page lives.
+const SIGN_OF_LIFE_EVERY: Duration = Duration::from_secs(2);
 
 /// One frame the server sent to the page.
 #[derive(Debug, Clone, PartialEq)]
@@ -93,6 +98,20 @@ pub struct ControlView {
     close_code: Option<u16>,
     closed: bool,
     reading: bool,
+    /// Held while a frame is written, so that the frames of two threads do not mix.
+    writing: Arc<Mutex<()>>,
+    discarding: Option<Discarding>,
+}
+
+/// The connection of a view that discards. Dropping it ends the connection, and with it the
+/// threads that read it and show the page's life.
+struct Discarding(TcpStream);
+
+impl Drop for Discarding {
+    fn drop(&mut self) {
+        // It fails only for a connection that has already ended.
+        let _ = self.0.shutdown(Shutdown::Both);
+    }
 }
 
 /// What reading one more frame came to.
@@ -166,6 +185,8 @@ impl ControlView {
                 close_code: None,
                 closed: false,
                 reading: true,
+                writing: Arc::default(),
+                discarding: None,
             }),
             Err(HandshakeError::Failure(Error::Http(reply))) => Err(Refused {
                 status: reply.status().as_u16(),
@@ -273,7 +294,7 @@ impl ControlView {
     /// that has not noticed yet that the server closed it does; says whether it did.
     pub fn send_message_if_open(&mut self, text: &str) -> bool {
         let message = json!({"type": "message", "text": text}).to_string();
-        self.socket.send(Message::Text(message.into())).is_ok()
+        self.write(Message::Text(message.into())).is_ok()
     }
 
     /// Asks for the session size to be `cols` by `rows`.
@@ -304,9 +325,12 @@ impl ControlView {
     /// Closes the WebSocket in an orderly way, as a page that is closed does, and waits for the
     /// server to answer. Dropping the client instead ends the connection abruptly.
     pub fn close(&mut self) {
-        self.socket
-            .close(None)
-            .unwrap_or_else(|error| panic!("the page cannot close: {error}"));
+        {
+            let _writing = lock(&self.writing);
+            self.socket
+                .close(None)
+                .unwrap_or_else(|error| panic!("the page cannot close: {error}"));
+        }
         self.wait_for_close();
     }
 
@@ -322,14 +346,21 @@ impl ControlView {
 
     /// Takes everything the server sends from now on off the connection and drops it, whatever the
     /// test does meanwhile, as a page does that keeps up with a program that never stops printing.
-    /// The view can only send from then on.
+    /// The server goes on seeing a live page until the view is dropped. The view can only send
+    /// from then on.
     pub fn discard_from_now_on(&mut self) {
         self.reading = false;
-        let mut stream = self.socket.get_ref().try_clone().expect("a second handle");
+        let mut incoming = self.second_handle();
+        let mut pongs = WebSocket::from_raw_socket(self.second_handle(), Role::Client, None);
+        let writing = Arc::clone(&self.writing);
+        self.discarding = Some(Discarding(self.second_handle()));
+        // Nothing is sent over it: the reading thread drops its end when the connection has ended.
+        let (open, ended) = mpsc::channel::<()>();
         thread::spawn(move || {
+            let _open = open;
             let mut buffer = vec![0; 64 * 1024];
             loop {
-                match stream.read(&mut buffer) {
+                match incoming.read(&mut buffer) {
                     Ok(0) => return,
                     Ok(_) => {}
                     Err(error) if error.kind() == ErrorKind::Interrupted || is_timeout(&error) => {}
@@ -337,6 +368,20 @@ impl ControlView {
                 }
             }
         });
+        // The frames the server pings with are dropped unread, so the Pongs are unsolicited ones.
+        // A thread of their own: the reading must go on while another frame is being written.
+        thread::spawn(move || {
+            while ended.recv_timeout(SIGN_OF_LIFE_EVERY) == Err(RecvTimeoutError::Timeout) {
+                let _writing = lock(&writing);
+                if pongs.send(Message::Pong(Vec::new().into())).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn second_handle(&self) -> TcpStream {
+        self.socket.get_ref().try_clone().expect("a second handle")
     }
 
     fn send_json(&mut self, value: &Value) {
@@ -344,9 +389,13 @@ impl ControlView {
     }
 
     fn send(&mut self, message: Message) {
-        self.socket
-            .send(message)
+        self.write(message)
             .unwrap_or_else(|error| panic!("the page cannot send: {error}"));
+    }
+
+    fn write(&mut self, message: Message) -> Result<(), Error> {
+        let _writing = lock(&self.writing);
+        self.socket.send(message)
     }
 
     /// Reads frames for up to `timeout` until one is kept; control frames are handled by the
@@ -411,6 +460,10 @@ impl ControlView {
             }
         }
     }
+}
+
+fn lock(writing: &Mutex<()>) -> MutexGuard<'_, ()> {
+    writing.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn header_value(text: &str) -> HeaderValue {

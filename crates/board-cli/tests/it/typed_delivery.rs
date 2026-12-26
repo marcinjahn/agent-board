@@ -564,6 +564,8 @@ mod the_prompt_a_page_holds {
     #[test]
     fn takes_an_answer_only_after_all_the_page_sent_however_much_is_unread() {
         const FRAMES: usize = 400;
+        /// How long typing them may take on a machine that is busy with other work.
+        const BACKLOG_PATIENCE: Duration = Duration::from_secs(40);
         let world = hooked_world();
         let session = launched(&world, Location::Host);
         let mut page = page_with_draft(&world, &session, PATH_PASTE);
@@ -580,7 +582,7 @@ mod the_prompt_a_page_holds {
         page.send_message("Look at this picture.");
         page.send_release_prompt();
 
-        session.expect_typed(&backlog.concat());
+        session.expect_typed_within(&backlog.concat(), BACKLOG_PATIENCE);
         assert_eq!(session.next_prompt(), "Look at this picture.");
         assert_eq!(session.next_prompt(), answer);
         session.assert_nothing_more_typed();

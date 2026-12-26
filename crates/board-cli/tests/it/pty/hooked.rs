@@ -7,6 +7,7 @@ use std::fs::{self, OpenOptions, Permissions};
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use board_core::lifeline::is_live;
 use board_core::store::Store;
@@ -18,11 +19,18 @@ use super::{
     LaunchedArguments, LinkedWorld, Location, PATIENCE, Running, Terminal, report_dir, shell_quote,
     wait_for_line, wait_until,
 };
-use crate::common::Output;
+use crate::common::{self, Output};
 
 /// What stands around a prompt that is typed with bracketed paste on: a paste, then Enter.
 const PASTE_START: &str = "\u{1b}[200~";
 const PASTE_END_AND_ENTER: &str = "\u{1b}[201~\r";
+
+/// How much longer than it may take a test looks for input that is not there, to tell late input
+/// from lost input.
+const LATE_INPUT_WAIT: Duration = Duration::from_secs(15);
+/// How much of a long text a failure message shows before and from the place it is about.
+const SHOWN_BEFORE: usize = 40;
+const SHOWN_FROM: usize = 120;
 
 /// The shell function both stand-ins run their hooks with: the commands of one order in turn,
 /// each through `sh -c` with its own hook input. A hook has to end successfully and without a
@@ -204,17 +212,40 @@ impl<'a> HookedSession<'a> {
 
     /// Waits until `expected` follows what was taken before, byte for byte, and takes it.
     pub fn expect_typed(&self, expected: &str) {
+        self.expect_typed_within(expected, PATIENCE);
+    }
+
+    /// Like [`expect_typed`](Self::expect_typed), for input that may take longer than
+    /// [`PATIENCE`]. A failure says whether the input was late or is missing.
+    pub fn expect_typed_within(&self, expected: &str, patience: Duration) {
         let taken = self.taken.get();
-        wait_until(
-            || self.typed().len() >= taken + expected.len(),
-            PATIENCE,
-            "the input to be typed",
-        );
+        let all_came = || self.typed().len() >= taken + expected.len();
+        let started = Instant::now();
+        let in_time = common::wait_until(patience, all_came);
+        if !in_time {
+            common::wait_until(LATE_INPUT_WAIT, all_came);
+        }
+        let waited = started.elapsed();
         let typed = self.typed();
         let typed = &typed[taken..];
+        let differs_at = expected
+            .bytes()
+            .zip(typed.bytes())
+            .take_while(|(expected, typed)| expected == typed)
+            .count();
         assert!(
-            typed.starts_with(expected),
-            "{expected:?} was not typed next: {typed:?}"
+            differs_at == expected.len(),
+            "the input is missing: {} of {} bytes came in {waited:?}, and the typed text first \
+             differs at byte {differs_at}: expected {}, typed {}",
+            typed.len(),
+            expected.len(),
+            excerpt(expected, differs_at),
+            excerpt(typed, differs_at),
+        );
+        assert!(
+            in_time,
+            "the input was late: it was typed after {waited:?}, not within {patience:?}: {}",
+            excerpt(expected, 0),
         );
         self.taken.set(taken + expected.len());
     }
@@ -535,4 +566,16 @@ fn stand_ins(world: &LinkedWorld, dir: &Path) {
              {{ AGENT_CAGE=1 AGENT_CAGE_HOST_PID=$$ setsid -f claude \"$@\" 3>&1 >&4 | cat; }} 4>&1\n"
         ),
     );
+}
+
+/// The part of `text` around the byte `at`, for a failure message.
+fn excerpt(text: &str, at: usize) -> String {
+    let from = at.saturating_sub(SHOWN_BEFORE);
+    let to = text.len().min(at + SHOWN_FROM);
+    format!(
+        "{}\"{}\"{}",
+        if from > 0 { "..." } else { "" },
+        text.as_bytes()[from..to].escape_ascii(),
+        if to < text.len() { "..." } else { "" },
+    )
 }
