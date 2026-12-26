@@ -134,28 +134,27 @@ test("each handle between the columns is a named separator that Tab reaches and 
   )
     .map(read)
     .join("\n");
-  const handle = (id) => {
-    const [tag] = components.match(
-      new RegExp(`<\\w+\\s[^>]*\\bid="${id}"[^>]*>`),
-    );
+  const attributesOf = (pattern) => {
+    const [tag] = components.match(pattern);
     return Object.fromEntries(
-      [...tag.matchAll(/\s([a-z-]+)=(?:"([^"]*)"|\{(\d+)\})/g)].map(
-        ([, name, text, number]) => [name, text ?? number],
+      [...tag.matchAll(/\s([a-z-]+)=(?:"([^"]*)"|\{(\w+)\})/g)].map(
+        ([, name, text, expression]) => [name, text ?? expression],
       ),
     );
   };
+  const separator = attributesOf(/<div\s[^>]*\brole="separator"[^>]*/);
+  assert.strictEqual(separator.id, "id");
+  assert.strictEqual(separator.tabindex, "0");
+  assert.strictEqual(separator["aria-orientation"], "vertical");
+  assert.strictEqual(separator["aria-label"], "label");
+  assert.strictEqual(separator["aria-controls"], "controls");
   const names = {
     "sessions-handle": "Width of the sessions list",
     divider: "Width of the Decisions half",
   };
   for (const [id, name] of Object.entries(names)) {
-    const attributes = handle(id);
-    assert.strictEqual(attributes.role, "separator");
-    assert.strictEqual(attributes.tabindex, "0");
-    assert.strictEqual(attributes["aria-orientation"], "vertical");
-    assert.strictEqual(attributes["aria-label"], name);
-    assert.ok(
-      components.includes(` id="${attributes["aria-controls"]}"`),
-    );
+    const handle = attributesOf(new RegExp(`<Handle\\s[^>]*\\bid="${id}"[^>]*>`));
+    assert.strictEqual(handle.label, name);
+    assert.ok(components.includes(` id="${handle.controls}"`));
   }
 });

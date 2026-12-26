@@ -9,12 +9,10 @@ export const HANDED_OVER = [
   "reach",
   "phone-panel",
   "reach-warnings",
-  "sessions-handle",
   "main-scroll",
   "start-panel",
   "note",
   "app",
-  "divider",
   "control",
   "control-bar",
   "terminal-rail",
@@ -23,6 +21,16 @@ export const HANDED_OVER = [
 /* The elements of which `board.js` writes only the attributes, by selector. A component draws what
    is in them and gives them attributes that never change. */
 export const ATTRIBUTES_HANDED_OVER = [".wrap", ".sessions-foot", ".workspace"] as const;
+
+/* The attributes, classes and style properties of `.wrap` that only `frame.ts` reads and writes. */
+export const FRAME_ATTRIBUTES = [
+  "data-arrangement",
+  "data-view",
+  "data-rail",
+  "dragging-handle",
+  "--sessions-width",
+  "--main-width",
+] as const;
 
 type Props = Omit<HTMLAttributes<HTMLElement>, "id"> & {
   as: "div" | "details" | "p" | "section" | "main";

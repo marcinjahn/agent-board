@@ -39,6 +39,9 @@ import {
   waitingCount,
 } from "./sessions.ts";
 import {
+  cutAdjustment,
+  cutStrandedAdjustment,
+  drawHandleValues,
   drawPage,
   drawStartButton,
   drawTimeLabels,
@@ -53,6 +56,15 @@ import {
   sessionStatesChanged,
   settleSessionList,
 } from "./page.tsx";
+import { cssValue } from "./css-values.ts";
+import { drawnAs } from "./frame.ts";
+import {
+  finePointer,
+  followStoredWidth,
+  readStoredWidths,
+  sizeColumns,
+  updateLayout,
+} from "./layout.ts";
 import { registerPageScript } from "./page-script.ts";
 import {
   STARTING,
@@ -84,6 +96,28 @@ import "./registered-views.ts";
 mountPage();
 registerPageScript({
   requestRedraw: requestRender,
+  redraw: render,
+  keepPlace: keepPlace,
+  goOnIn: goOnIn,
+  placeStartForm: placeStartForm,
+  sizeTerminalFont: sizeOpenTerminalFont,
+  terminalColumns: terminalColumns,
+  rescaleTerminalSoon: rescaleTerminalSoon,
+  terminalAdjustment: {
+    started: function () {
+      if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.adjustmentStarted();
+    },
+    used: function () {
+      if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.used();
+    },
+    ended: function (widthChanged) {
+      if (TerminalStore.terminal.value)
+        TerminalStore.terminal.value.size.adjustmentEnded(widthChanged);
+    },
+    cut: function () {
+      if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.adjustmentCut();
+    },
+  },
   openSession: openSession,
   toggleEnded: toggleEnded,
   pressStartButton: pressStartButton,
@@ -120,7 +154,6 @@ var NOTIFY_SWITCHES = [
   },
 ];
 var SESSION_GONE = "Not opened: this session is no longer on the board.";
-var HANDLE_KEYS_END_MS = 250;
 var TERMINAL_RETRY_S = [1, 2, 4, 8, 10];
 var TERMINAL_SILENT_MS = 10000;
 var TERMINAL_MIN_ROWS = 5;
@@ -1014,9 +1047,7 @@ function shownRows() {
 /* What scrolls a column of the workspace, as the page now stands: on a wide desk the column
    itself, the document otherwise. */
 function scrollerOf(column) {
-  return wrap().getAttribute("data-arrangement") === "desk"
-    ? column
-    : document.scrollingElement;
+  return drawnAs("desk") ? column : document.scrollingElement;
 }
 
 function decisionsScroller() {
@@ -1183,13 +1214,6 @@ function renderPage() {
   /* Only under the bar is the list a page that can be open. */
   if (LayoutStore.arrangement.value !== "phone") LayoutStore.pageOpen.value = false;
   drawPage({ arrangement: LayoutStore.arrangement.value, shown: shown });
-  writeAttribute(wrap(), "data-arrangement", LayoutStore.arrangement.value);
-  writeAttribute(
-    wrap(),
-    "data-view",
-    !shown.control ? "decisions" : shown.decisions ? "both" : "control",
-  );
-  wrap().toggleAttribute("data-rail", shown.rail);
   var listed = !!session && !session.unreadable && shown.decisions;
   applyControlParts();
   updateHeader(session);
@@ -1277,7 +1301,7 @@ function emptyPage(session) {
 /* Whether the bar heads the page and the sessions are a page it opens; otherwise they are a
    list at the side. */
 function barStands() {
-  return wrap().getAttribute("data-arrangement") === "phone";
+  return drawnAs("phone");
 }
 
 /* The DOM forms of the marks, counts and notices; marks.ts says what each carries. */
@@ -1864,90 +1888,23 @@ function showControlMenu(open) {
   $("control-menu").setAttribute("aria-expanded", open ? "true" : "false");
 }
 
-/* ---------- arrangement and widths ---------- */
-
-var finePointer = matchMedia("(pointer: fine)");
+/* ---------- the views side by side ---------- */
 
 function wrap() {
   return document.querySelector(".wrap");
 }
 
-/* Works out from the page's own measures how the window is arranged, and renders the page again
-   when that changes. */
-function updateLayout() {
-  var frame = getComputedStyle($("terminal-frame"));
-  /* What the columns take of the window on a wide desk, where the document does not scroll. */
-  var desk = {
-    padLeft: 0,
-    padRight: 0,
-    scrollbar: 0,
-    handle: parseFloat(cssValue("--handle")),
-    gap: parseFloat(cssValue("--handle")),
-    column: parseFloat(cssValue("--main-width")),
-    frameSides:
-      parseFloat(frame.borderLeftWidth) +
-      parseFloat(frame.borderRightWidth) +
-      2 * parseFloat(cssValue("--term-inset")),
-    cellWidth: cellWidth(terminalFontSize(), cssValue("--terminal-font")),
-  };
-  /* The size differs between the window sizes, and the line height follows the zoom. */
-  if (TerminalStore.terminal.value) sizeTerminalFont(TerminalStore.terminal.value.term);
-  LayoutStore.needed.value = PageLayout.sideBySideWidth(desk);
-  var arrangement = PageLayout.arrangement({
-    windowWidth: window.innerWidth,
-    needed: LayoutStore.needed.value,
-    finePointer: finePointer.matches,
-  });
-  LayoutStore.measures.value =
-    arrangement === "desk" ? desk : Object.assign({}, desk, { scrollbar: scrollbarWidth() });
-  if (
-    arrangement !== LayoutStore.arrangement.value ||
-    finePointer.matches !== LayoutStore.fine.value
-  ) {
-    if ((LayoutStore.sideBySide.value || LayoutStore.shown.value.rail) && arrangement !== "desk")
-      goOnInFocusedView();
-    LayoutStore.arrangement.value = arrangement;
-    LayoutStore.fine.value = finePointer.matches;
-    DrawingStore.listSid.value = null;
-    render();
-  } else {
-    if (sizeColumns()) rescaleTerminalSoon();
-    placeStartForm();
-  }
-}
-
-/* Where only one of the two views stays on screen, it is the one that has the focus, or the only
-   one that was open. */
-function goOnInFocusedView() {
-  var focused = document.activeElement;
-  var view = $("control").contains(focused)
-    ? "control"
-    : LayoutStore.shown.value.rail || $("app").contains(focused)
-      ? "decisions"
-      : SelectionStore.view.value;
-  if (!SelectionStore.sid.value || view === SelectionStore.view.value) return;
+function goOnIn(view) {
   rememberView(SelectionStore.sid.value, view);
   showFragment(SelectionStore.sid.value, view);
   SelectionStore.view.value = view;
-}
-
-/* The width of a classic scrollbar, 0 where scrollbars overlay the page. */
-function scrollbarWidth() {
-  var probe = h("div", {
-    style: "position: absolute; top: -100px; width: 100px; height: 50px; overflow: scroll",
-  });
-  document.body.append(probe);
-  var width = probe.offsetWidth - probe.clientWidth;
-  probe.remove();
-  return width;
 }
 
 /* Says whether the layout or the widths of the columns changed. */
 function showSideBySide(on) {
   var changed = on !== LayoutStore.sideBySide.value;
   LayoutStore.sideBySide.value = on;
-  if (LayoutStore.adjustment.value && !LayoutStore.adjustment.value.handle.stands())
-    endAdjustment(true);
+  cutStrandedAdjustment();
   $("terminal-close").hidden = !on;
   if (changed) showTerminalKeys();
   var resized = sizeColumns();
@@ -1979,279 +1936,6 @@ function showTerminalKeys() {
 function leaveTerminal(t) {
   if (rows().length) focusCursor();
   else t.term.blur();
-}
-
-/* Gives the sessions list and the Decisions half their widths. The list comes first: the halves
-   share what it leaves. Beside the rail the first column of the Decisions view keeps the width it
-   has beside the terminal, so closing and opening wraps none of its lines anew. Says whether a
-   width changed. */
-function sizeColumns() {
-  if (!LayoutStore.measures.value) return false;
-  LayoutStore.measures.value = Object.assign({}, LayoutStore.measures.value, {
-    sessions: handleWidth(SESSIONS_HANDLE),
-  });
-  var sessions = SESSIONS_HANDLE.stands() ? LayoutStore.measures.value.sessions : null;
-  var decisions = DIVIDER.stands() || LayoutStore.shown.value.rail ? handleWidth(DIVIDER) : null;
-  if (
-    sessions === LayoutStore.sessionsWidth.value &&
-    decisions === LayoutStore.decisionsWidth.value
-  )
-    return false;
-  LayoutStore.sessionsWidth.value = sessions;
-  LayoutStore.decisionsWidth.value = decisions;
-  /* The lines in the lists wrap differently at another width. */
-  keepPlace(function () {
-    writeWidth("--sessions-width", sessions);
-    writeWidth("--main-width", decisions);
-  });
-  return true;
-}
-
-/* The two handles between the columns, each with the width of the part before it: what it is
-   stored as, its limits, and what the handle's keys do and its values are. */
-var SESSIONS_HANDLE = {
-  id: "sessions-handle",
-  key: "agent-board.sessions",
-  stored: Remembered.storedSessionsWidth,
-  stands: function () {
-    return LayoutStore.arrangement.value !== "phone";
-  },
-  shownWidth: function () {
-    return LayoutStore.sessionsWidth.value;
-  },
-  limits: function () {
-    return PageLayout.sessionsRoom(LayoutStore.measures.value, window.innerWidth);
-  },
-  read: PageLayout.readSessionsWidth,
-  text: PageLayout.sessionsText,
-  clamp: PageLayout.sessionsWidth,
-  storedWidth: PageLayout.sessionsWidth,
-  keyAction: PageLayout.sessionsKey,
-  values: PageLayout.sessionsValues,
-};
-var DIVIDER = {
-  id: "divider",
-  key: "agent-board.split",
-  stored: Remembered.storedSplit,
-  stands: function () {
-    return LayoutStore.sideBySide.value;
-  },
-  shownWidth: function () {
-    return LayoutStore.decisionsWidth.value;
-  },
-  limits: function () {
-    return PageLayout.halves(LayoutStore.measures.value, window.innerWidth);
-  },
-  read: PageLayout.readSplit,
-  text: PageLayout.splitText,
-  clamp: PageLayout.clampDecisions,
-  storedWidth: PageLayout.decisionsWidth,
-  keyAction: PageLayout.dividerKey,
-  values: function (width, halves) {
-    var size = TerminalStore.terminal.value ? fittingSize(TerminalStore.terminal.value) : null;
-    return PageLayout.separatorValues(width, halves, size ? size.cols : null);
-  },
-};
-var HANDLES = [SESSIONS_HANDLE, DIVIDER];
-
-/* The width that the adjustment going on gives the part before `handle`, or else the stored one. */
-function handleWidth(handle) {
-  return adjusting(handle)
-    ? handle.clamp(LayoutStore.adjustment.value.width, handle.limits())
-    : handle.storedWidth(handle.stored.value, handle.limits());
-}
-
-function adjusting(handle) {
-  return !!LayoutStore.adjustment.value && LayoutStore.adjustment.value.handle === handle;
-}
-
-/* The style sheet's own width holds while `width` is that or null. */
-function writeWidth(name, width) {
-  if (width === null || width === parseFloat(cssValue(name))) wrap().style.removeProperty(name);
-  else writeProperty(wrap(), name, width + "px");
-}
-
-function readStoredWidth(handle) {
-  handle.stored.value = handle.read(Remembered.storedValue(handle.key));
-}
-
-/* An adjustment is one change of a handle's width by the user, from its first step to its end.
-   The width is stored and the session resized only at the end. */
-function startAdjustment(handle) {
-  endAdjustment();
-  var width = handle.shownWidth();
-  LayoutStore.adjustment.value = {
-    handle: handle,
-    from: width,
-    width: width, // what the user's last step asked for
-    text: null, // that width as it is stored, worked out in the window it was chosen in
-    reset: false, // the last step went back to nothing stored
-    storedMeanwhile: false, // another page stored a width
-    counted: false, // a step has counted as using the page
-    drag: null, // the pointer that moves the handle: its id, and where and how wide it began
-    keysDown: [], // the codes of the handle's keys that are held, without a drag
-    endTimer: 0, // ends the adjustment made with keys, once none has been held for a while
-  };
-  if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.adjustmentStarted();
-}
-
-/* A step of an adjustment, unlike the press that starts a drag, is a use of the page. Only the
-   first one counts: a later one would undo a loss of the focus in the middle of the adjustment.
-   The adjustment has started by then, so the size asked for by this use waits for its end. */
-function countAsUse() {
-  if (LayoutStore.adjustment.value.counted) return;
-  LayoutStore.adjustment.value.counted = true;
-  if (TerminalStore.terminal.value) TerminalStore.terminal.value.size.used();
-}
-
-function adjustWidth(width) {
-  countAsUse();
-  var handle = LayoutStore.adjustment.value.handle;
-  var limits = handle.limits();
-  LayoutStore.adjustment.value.width = handle.clamp(width, limits);
-  LayoutStore.adjustment.value.text = handle.text(LayoutStore.adjustment.value.width, limits);
-  LayoutStore.adjustment.value.reset = false;
-  if (sizeColumns()) rescaleTerminalSoon();
-}
-
-function resetWidth() {
-  countAsUse();
-  var handle = LayoutStore.adjustment.value.handle;
-  LayoutStore.adjustment.value.width = handle.storedWidth(null, handle.limits());
-  LayoutStore.adjustment.value.text = null;
-  LayoutStore.adjustment.value.reset = true;
-  if (sizeColumns()) rescaleTerminalSoon();
-}
-
-/* `cut` when the adjustment ends because the handle or the terminal goes. */
-function endAdjustment(cut) {
-  var ended = LayoutStore.adjustment.value;
-  if (!ended) return;
-  LayoutStore.adjustment.value = null;
-  clearTimeout(ended.endTimer);
-  if (ended.drag) releaseHandle(ended.handle, ended.drag.pointer);
-  var widthChanged = ended.width !== ended.from;
-  if (widthChanged || ended.reset) {
-    ended.handle.stored.value = ended.handle.read(ended.text);
-    Remembered.storeValue(ended.handle.key, ended.text);
-  } else if (ended.storedMeanwhile) {
-    readStoredWidth(ended.handle);
-  }
-  if (sizeColumns()) rescaleTerminalSoon();
-  if (!TerminalStore.terminal.value) return;
-  if (cut) TerminalStore.terminal.value.size.adjustmentCut();
-  else TerminalStore.terminal.value.size.adjustmentEnded(widthChanged);
-}
-
-function startHandleDrag(handle, e) {
-  if (!e.isPrimary || e.button !== 0) return;
-  startAdjustment(handle);
-  LayoutStore.adjustment.value.drag = {
-    pointer: e.pointerId,
-    startX: e.clientX,
-    lastX: e.clientX,
-    startWidth: LayoutStore.adjustment.value.width,
-  };
-  $(handle.id).setPointerCapture(e.pointerId);
-  $(handle.id).classList.add("dragging");
-  wrap().classList.add("dragging-handle");
-}
-
-function handleDrag(handle, e) {
-  var drag = adjusting(handle) && LayoutStore.adjustment.value.drag;
-  return drag && drag.pointer === e.pointerId ? drag : null;
-}
-
-function moveHandle(handle, e) {
-  var drag = handleDrag(handle, e);
-  if (!drag || e.clientX === drag.lastX) return;
-  drag.lastX = e.clientX;
-  adjustWidth(drag.startWidth + e.clientX - drag.startX);
-}
-
-function endHandleDrag(handle, e) {
-  if (handleDrag(handle, e)) endAdjustment();
-}
-
-function releaseHandle(handle, pointer) {
-  var el = $(handle.id);
-  el.classList.remove("dragging");
-  wrap().classList.remove("dragging-handle");
-  if (el.hasPointerCapture(pointer)) el.releasePointerCapture(pointer);
-}
-
-function resetHandle(handle) {
-  startAdjustment(handle);
-  resetWidth();
-  endAdjustment();
-}
-
-/* A run of key presses on a handle, held keys included, is one adjustment. A key of the handle
-   is stopped, so that the arrows do not also step between sessions. */
-function pressHandleKey(handle, e) {
-  var action = handle.keyAction(e, handle.shownWidth(), handle.limits());
-  if (!action) return;
-  e.preventDefault();
-  e.stopPropagation();
-  if (LayoutStore.adjustment.value && LayoutStore.adjustment.value.drag) return;
-  if (!adjusting(handle)) startAdjustment(handle);
-  clearTimeout(LayoutStore.adjustment.value.endTimer);
-  if (LayoutStore.adjustment.value.keysDown.indexOf(e.code) < 0)
-    LayoutStore.adjustment.value.keysDown.push(e.code);
-  if (action.reset) resetWidth();
-  else adjustWidth(action.width);
-}
-
-/* The key is known by its code: a modifier pressed meanwhile does not keep it held. */
-function releaseHandleKey(handle, e) {
-  if (!adjusting(handle)) return;
-  var adjustment = LayoutStore.adjustment.value;
-  var held = adjustment.keysDown.indexOf(e.code);
-  if (held < 0) return;
-  adjustment.keysDown.splice(held, 1);
-  if (!adjustment.keysDown.length) {
-    adjustment.endTimer = setTimeout(endAdjustment, HANDLE_KEYS_END_MS);
-  }
-}
-
-/* A drag does not depend on the focus. */
-function endHandleKeys(handle) {
-  if (adjusting(handle) && !LayoutStore.adjustment.value.drag) endAdjustment();
-}
-
-function listenToHandle(handle) {
-  var el = $(handle.id);
-  function listen(type, act) {
-    el.addEventListener(type, function (e) {
-      act(handle, e);
-    });
-  }
-  listen("pointerdown", startHandleDrag);
-  listen("pointermove", moveHandle);
-  ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (type) {
-    listen(type, endHandleDrag);
-  });
-  listen("dblclick", resetHandle);
-  listen("keydown", pressHandleKey);
-  listen("keyup", releaseHandleKey);
-  listen("blur", endHandleKeys);
-  /* Keeps the focus where it is and selects no text. Cancelling pointerdown would not do: the
-     browser would then send no mousedown at all. */
-  el.addEventListener("mousedown", function (e) {
-    e.preventDefault();
-  });
-}
-
-/* Tells assistive technology the values and limits of the handles on screen. */
-function describeHandles() {
-  HANDLES.forEach(function (handle) {
-    var width = handle.shownWidth();
-    if (width === null) return;
-    var values = handle.values(width, handle.limits());
-    Object.keys(values).forEach(function (name) {
-      writeAttribute($(handle.id), "aria-value" + name, String(values[name]));
-    });
-  });
 }
 
 /* Holds the start form that is open over the page below the bar. Beside a list at the side it
@@ -2566,7 +2250,7 @@ function openTerminal(sid) {
 }
 
 function closeTerminal(keepSize) {
-  endAdjustment(true);
+  cutAdjustment();
   var t = TerminalStore.terminal.value;
   if (!t) return;
   TerminalStore.terminal.value = null;
@@ -2597,10 +2281,6 @@ function cellWidth(fontSize, fontFamily) {
   return characters.measureText("W").width;
 }
 
-function cssValue(name) {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-}
-
 function terminalFontSize() {
   return parseFloat(cssValue("--term-size"));
 }
@@ -2622,6 +2302,24 @@ function sizeTerminalFont(term) {
   var size = terminalFontSize();
   term.options.fontSize = size;
   term.options.lineHeight = terminalLineHeight(size, term.options.fontFamily);
+}
+
+/* The size differs between the window sizes, and the line height follows the zoom. */
+function sizeOpenTerminalFont() {
+  var frame = getComputedStyle($("terminal-frame"));
+  if (TerminalStore.terminal.value) sizeTerminalFont(TerminalStore.terminal.value.term);
+  return {
+    frameSides:
+      parseFloat(frame.borderLeftWidth) +
+      parseFloat(frame.borderRightWidth) +
+      2 * parseFloat(cssValue("--term-inset")),
+    cellWidth: cellWidth(terminalFontSize(), cssValue("--terminal-font")),
+  };
+}
+
+function terminalColumns() {
+  var size = TerminalStore.terminal.value ? fittingSize(TerminalStore.terminal.value) : null;
+  return size ? size.cols : null;
 }
 
 function terminalTheme() {
@@ -6112,15 +5810,7 @@ window.addEventListener("storage", function (e) {
     return e.key === toggle.key;
   });
   if (switched || e.key === null) showNotificationControl();
-  HANDLES.forEach(function (handle) {
-    if (e.key !== handle.key && e.key !== null) return;
-    if (adjusting(handle)) {
-      LayoutStore.adjustment.value.storedMeanwhile = true;
-      return;
-    }
-    readStoredWidth(handle);
-    if (sizeColumns()) rescaleTerminalSoon();
-  });
+  followStoredWidth(e.key);
   if (e.key === Remembered.TERMINAL_KEY || e.key === null) {
     readTerminalClosed();
     requestRender();
@@ -7132,7 +6822,7 @@ function rescaleTerminalSoon() {
     }
     /* After the frame has its height, which outside the compact view moves the line. */
     fitImageStatus();
-    describeHandles();
+    drawHandleValues();
   });
 }
 window.addEventListener("resize", updateLayout);
@@ -7157,7 +6847,6 @@ $("key-hints-summary").append(icon("fold"));
 $("key-hints-summary").addEventListener("click", function () {
   LayoutStore.keyHintsChosen.value = true;
 });
-HANDLES.forEach(listenToHandle);
 $("control-menu").append(icon("more"));
 $("sessions-switch").append(icon("fold"));
 $("terminal-close").prepend(icon("terminal-close"));
@@ -7186,7 +6875,7 @@ if (document.fonts) {
 }
 window.addEventListener("online", wakeTerminal);
 
-HANDLES.forEach(readStoredWidth);
+readStoredWidths();
 readTerminalClosed();
 readStoredFolds();
 render();

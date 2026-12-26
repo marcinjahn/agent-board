@@ -1,7 +1,9 @@
 import { createRef } from "preact";
 
-import type { Arrangement, ShownViews } from "../rules/page-layout.ts";
+import type { Arrangement, DividerValues, ShownViews } from "../rules/page-layout.ts";
+import type { HandleId } from "../stores/layout.ts";
 import { HandedOver } from "./handed-over.tsx";
+import { Handle } from "./handle.tsx";
 import { SessionsList } from "./sessions-list.tsx";
 import type { MoreBelow, SessionsSnapshot } from "./sessions-list.tsx";
 import { StartButton } from "./start-button.tsx";
@@ -21,6 +23,8 @@ export type PageProps = {
   startFormShown: boolean;
   timeLabels: number;
   moreBelow: MoreBelow;
+  /** Of each handle that was on screen, the values it had last. */
+  handleValues: Partial<Record<HandleId, DividerValues>>;
   onListScroll: () => void;
   onListResize: () => void;
 };
@@ -30,17 +34,14 @@ export function Page(props: PageProps) {
     <>
       <PhoneBar />
       <SessionsColumn {...props} />
-      <HandedOver
-        as="div"
+      <Handle
         id="sessions-handle"
         class="sessions-handle"
-        role="separator"
-        tabindex={0}
-        aria-orientation="vertical"
-        aria-label="Width of the sessions list"
-        aria-controls="sessions"
+        label="Width of the sessions list"
+        controls="sessions"
+        values={props.handleValues["sessions-handle"]}
       />
-      <Workspace />
+      <Workspace {...props} />
     </>
   );
 }
@@ -134,7 +135,7 @@ function SessionsFoot() {
   );
 }
 
-function Workspace() {
+function Workspace({ handleValues }: PageProps) {
   return (
     <div class="workspace">
       <HandedOver as="div" class="main-scroll" id="main-scroll">
@@ -153,15 +154,12 @@ function Workspace() {
           <div class="main-column" id="main-items" hidden></div>
         </HandedOver>
       </HandedOver>
-      <HandedOver
-        as="div"
+      <Handle
         id="divider"
         class="divider"
-        role="separator"
-        tabindex={0}
-        aria-orientation="vertical"
-        aria-label="Width of the Decisions half"
-        aria-controls="app"
+        label="Width of the Decisions half"
+        controls="app"
+        values={handleValues.divider}
       />
       <ControlView />
       <TerminalRail />

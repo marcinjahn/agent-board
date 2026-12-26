@@ -8,24 +8,27 @@ import type {
   DividerAction,
   DividerKey,
   DividerValues,
-  Halves,
   Keyboard,
-  Limits,
   Measures,
-  SessionsRoom,
   ShownViews,
 } from "../rules/page-layout.ts";
 
-/* A handle between the columns, `Room` being the limits of the part before it. */
-type Handle<Room extends Limits> = {
-  id: string;
+export type HandleId = "sessions-handle" | "divider";
+
+type HandleState = {
   /** Under which the browser stores the width. */
   key: string;
   stored: Signal<number | null>;
   stands: () => boolean;
+  /** Null while the part before the handle has no width of its own. */
   shownWidth: () => number | null;
-  limits: () => Room | null;
   read: (text: string | null) => number | null;
+};
+
+/* What differs between the handles, `Room` being the limits of the part before one. */
+export type HandleRules<Room> = HandleState & {
+  /** Null while the page is not measured. */
+  room: () => Room | null;
   text: (width: number, room: Room) => string;
   clamp: (width: number, room: Room) => number;
   storedWidth: (stored: number | null, room: Room) => number;
@@ -33,10 +36,24 @@ type Handle<Room extends Limits> = {
   values: (width: number, room: Room) => DividerValues;
 };
 
-export type ColumnHandle = Handle<SessionsRoom> | Handle<Halves>;
+/* A handle between the columns. What depends on the room it has is null while there is none. */
+export type ColumnHandle = HandleState & {
+  text: (width: number) => string | null;
+  clamp: (width: number) => number | null;
+  storedWidth: (stored: number | null) => number | null;
+  keyAction: (event: DividerKey, width: number) => DividerAction | null;
+  values: (width: number) => DividerValues | null;
+};
 
 /* The pointer that moves a handle, and where and how wide it began. */
-export type HandleDrag = { pointer: number; startX: number; lastX: number; startWidth: number };
+export type HandleDrag = {
+  pointer: number;
+  startX: number;
+  lastX: number;
+  startWidth: number;
+  /** Lets go of the pointer and of the looks of a drag. */
+  release: () => void;
+};
 
 export type Adjustment = {
   handle: ColumnHandle;

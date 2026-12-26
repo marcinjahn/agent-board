@@ -384,7 +384,7 @@ keeps such a board running and needs no Playwright.
   recognition of the Alt+` chord, the status line's greatest height (`statusRoom()`, applied by
   `fitImageStatus()`) and what counts as a short upright screen (`shortUpright()`, the class
   `short-upright` on `.wrap`). The layout's CSS is
-  keyed on two attributes of `.wrap`, which `renderPage()` writes: `data-arrangement` and `data-view`
+  keyed on two attributes of `.wrap`, which `frame.ts` writes: `data-arrangement` and `data-view`
   (`both`, `decisions` or `control`). In `desk` the sessions list, `#main-scroll` and `#control` each
   scroll by themselves and the document does not; in the others the document scrolls. `scrollerOf()`
   is the only code that names what scrolls a view: take `decisionsScroller()` and `areaSeen()`,
@@ -408,8 +408,9 @@ keeps such a board running and needs no Playwright.
   limits, Enter resets; a double click resets as well). The page keeps the split in `localStorage`
   under `agent-board.split`. The sessions list has a handle of its own, with the same keys
   (`sessionsRoom()`, `sessionsWidth()`, `sessionsKey()`), in `desk` and `narrow`; its width is kept in
-  whole px under `agent-board.sessions`. `SESSIONS_HANDLE` and `DIVIDER` in `board.js` hold what
-  differs between the two, and the pointer, key and adjustment code serves both. `--main-width`, `--sessions-width` and `--handle` in
+  whole px under `agent-board.sessions`. `SESSIONS_HANDLE` and `DIVIDER` in `layout.ts` hold what
+  differs between the two, and the pointer, key and adjustment code of `components/handle.tsx` serves
+  both. `--main-width`, `--sessions-width` and `--handle` in
   `tokens.css` are the default widths of the columns, and the threshold (`sideBySideWidth()`)
   depends neither on them nor on the split, apart from the handles; the terminal frame's side margins
   (`--term-inset`) are part of it. `sizeColumns()` sets

@@ -8,6 +8,7 @@ import { describe, test } from "vitest";
 
 import {
   ATTRIBUTES_HANDED_OVER,
+  FRAME_ATTRIBUTES,
   HANDED_OVER,
 } from "../../src/components/handed-over.tsx";
 import {
@@ -34,6 +35,7 @@ test("no element of the page has a second owner", () => {
       mount: path.basename(MOUNT_SCRIPT),
       handedOver: HANDED_OVER,
       attributesHandedOver: ATTRIBUTES_HANDED_OVER,
+      frameAttributes: FRAME_ATTRIBUTES,
     }),
     [],
   );
@@ -65,6 +67,7 @@ describe("a second owner is found", () => {
           <HandedOver as="div" class="lent" id="lent" hidden>
             <span id="within">Text</span>{" "}
           </HandedOver>
+          <Handle id="handle" class="handle" />
           <div class="foot"><b class="total">{count}</b></div>
         </>
       );
@@ -93,6 +96,7 @@ describe("a second owner is found", () => {
       mount: "mount.tsx",
       handedOver,
       attributesHandedOver,
+      frameAttributes: ["data-view", "dragging", "--width"],
     });
   }
 
@@ -125,6 +129,7 @@ describe("a second owner is found", () => {
       `$("lent").parentNode.querySelector("#owned");`,
       "#owned",
     ],
+    ["by an id given to a component", `$("handle").focus();`, "#handle"],
     ["by its class", `document.querySelector(".title").remove();`, ".title"],
     [
       "by its tag",
@@ -187,6 +192,37 @@ describe("a second owner is found", () => {
     const faults = faultsOf({ script });
     assert.strictEqual(faults.length, 1);
     assert.match(faults[0], expected);
+  });
+
+  test.each([
+    ["sets an attribute", `wrap().setAttribute("data-view", "both");`, "data-view"],
+    ["reads an attribute", `if (wrap().getAttribute("data-view")) go();`, "data-view"],
+    ["writes by a function", `write(wrap(), "data-view", "both");`, "data-view"],
+    ["writes the data set", `wrap().dataset.view = "both";`, "data-view"],
+    ["toggles a class", `wrap().classList.toggle("dragging", on);`, "dragging"],
+    ["removes a property", `wrap().style.removeProperty("--width");`, "--width"],
+    [
+      "asks by the selector",
+      `document.querySelector(".wrap").style.setProperty("--width", "1px");`,
+      "--width",
+    ],
+  ])("when the script %s of the mount point that the frame owns", (_, script, name) => {
+    assert.deepStrictEqual(faultsOf({ script }), [
+      `script.js reaches ${name} of .wrap, which the frame owns`,
+    ]);
+  });
+
+  test("when the script keeps the mount point in a variable", () => {
+    assert.deepStrictEqual(faultsOf({ script: `var el = wrap(); write(el);` }), [
+      "script.js keeps .wrap in a variable, which hides what it does there",
+    ]);
+  });
+
+  test("but none for an attribute of the same name on another element", () => {
+    assert.deepStrictEqual(
+      faultsOf({ script: `h("p", { "data-view": "own" }); wrap().inert = true;` }),
+      [],
+    );
   });
 
   test("when an element is taken off the list and the script still writes it", () => {

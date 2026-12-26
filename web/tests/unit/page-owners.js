@@ -217,12 +217,33 @@ function lookupsIn(nodes) {
   return lookups;
 }
 
+/* What of `.wrap` the statement around `lookup` names of `attributes`, as a text or in `dataset`. */
+function namedOfWrap(lookup, nodes, attributes) {
+  const ancestors = ancestorsOf(lookup);
+  const statement = ancestors.find(({ type }) =>
+    /(Statement|Declaration)$/.test(type),
+  );
+  const names = nodes
+    .filter((node) => ancestorsOf(node).includes(statement))
+    .map((node) =>
+      isText(node)
+        ? node.value
+        : node.type === "MemberExpression" &&
+            node.object.property?.name === "dataset"
+          ? `data-${node.property.name?.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
+          : null,
+    );
+  return attributes.filter((attribute) =>
+    names.some((name) => name?.split(/\s+/).includes(attribute)),
+  );
+}
+
 /* ---------- the check ---------- */
 
 /**
  * Every place where an element of the page has a second owner, as sentences. A source is
  * `{ file, text }`; `components` are those that render the page, `mount` the one of them that
- * mounts it in `.wrap`. The two lists are those of `components/handed-over.tsx`.
+ * mounts it in `.wrap`. The three lists are those of `components/handed-over.tsx`.
  */
 export function secondOwners({
   script,
@@ -230,6 +251,7 @@ export function secondOwners({
   mount,
   handedOver,
   attributesHandedOver,
+  frameAttributes,
 }) {
   const faults = [];
   const sources = components.map((source) => ({
@@ -258,7 +280,11 @@ export function secondOwners({
   };
   const elements = [
     wrap,
-    ...rendered.filter((element) => !element.component || element.lends),
+    /* A component that is given an id renders the element of that id. */
+    ...rendered.filter(
+      (element) =>
+        !element.component || element.lends || element.ids.length > 0,
+    ),
   ];
   const lendsAttributes = (element) =>
     element.classes.some((name) => attributesHandedOver.includes(`.${name}`));
@@ -346,7 +372,17 @@ export function secondOwners({
         `${script.file} looks up an element that its source does not tell`,
       );
     for (const selector of selectors ?? [])
-      for (const element of owned(selector))
+      for (const element of owned(selector)) {
+        if (element === wrap) {
+          for (const name of namedOfWrap(node, nodes, frameAttributes))
+            faults.push(
+              `${script.file} reaches ${name} of ${selector}, which the frame owns`,
+            );
+          if (node.parent.type === "VariableDeclarator")
+            faults.push(
+              `${script.file} keeps ${selector} in a variable, which hides what it does there`,
+            );
+        }
         if (!lendsAttributes(element))
           faults.push(
             `${script.file} reaches ${selector}, which a component owns`,
@@ -359,6 +395,7 @@ export function secondOwners({
           faults.push(
             `${script.file} reaches the content of ${selector}, which a component owns`,
           );
+      }
   }
   /* An id given in a record reaches the lookup by way of a variable; one given to h() makes a
      second element of that id. */
