@@ -152,6 +152,12 @@ fn each_state_has_its_words() {
                 .to_owned(),
         ),
         (
+            kept("stale", Some("no_recent_run"), &json!([])),
+            "the board read the usage 16 minutes ago; it reads every 5 minutes; \
+             stale: no run of cswap since then; the computer may have slept\n"
+                .to_owned(),
+        ),
+        (
             kept("paused", None, &json!([])),
             "the board read the usage 16 minutes ago; it reads every 5 minutes; paused\n"
                 .to_owned(),

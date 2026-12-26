@@ -24,6 +24,9 @@ pub struct UsageSnapshot {
     pub last: Option<(Reading, Timestamp)>,
     /// Why the last run that failed since that reading did.
     pub failure: Option<RunFailure>,
+    /// Whether a run is alive: one this server waits for, or the one for whose sake its last start
+    /// was refused.
+    pub run_under_way: bool,
 }
 
 type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
@@ -52,9 +55,14 @@ impl KeptUsage {
         self.lock().started_at = Some(now);
     }
 
+    fn begin_run(&self) {
+        self.lock().run_under_way = true;
+    }
+
     /// Keeps what came of a run that ended `now`, and logs when failures start, change or end.
     fn note(&self, outcome: Outcome, now: Timestamp) {
         let mut kept = self.lock();
+        kept.run_under_way = matches!(outcome, Outcome::UnderWay);
         match outcome {
             Outcome::Read(reading) => {
                 kept.last = Some((reading, now));
@@ -105,6 +113,7 @@ async fn collect<R: Future<Output = Outcome>>(
     kept.begin(clock());
     loop {
         let started = Instant::now();
+        kept.begin_run();
         let outcome = start_run().await;
         interval = interval_after(&outcome, interval, setting);
         kept.note(outcome, clock());
@@ -256,7 +265,45 @@ mod tests {
                 started_at: Some(at(1)),
                 last: Some((reading_with(2), at(6))),
                 failure: None,
+                run_under_way: false,
             }
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_is_under_way_while_it_is_awaited_and_after_a_refused_start() {
+        let begun = Instant::now();
+        let kept = KeptUsage::default();
+        let runs = RefCell::new(VecDeque::from([read(), MISSING, Outcome::UnderWay, read()]));
+        let collecting = collect(&kept, &|| at(0), FIVE_MINUTES, || {
+            let outcome = runs.borrow_mut().pop_front();
+            async move {
+                tokio::time::sleep(MINUTE).await;
+                match outcome {
+                    Some(outcome) => outcome,
+                    None => std::future::pending().await,
+                }
+            }
+        });
+        // Each run takes a minute; they start at the minutes 0, 5, 15 and 25.
+        let watching = async {
+            for (second, under_way, what) in [
+                (30, true, "the first run is awaited"),
+                (120, false, "it gave a reading"),
+                (330, true, "the second run is awaited"),
+                (420, false, "it failed"),
+                (930, true, "the third run is awaited"),
+                (1020, true, "it was refused"),
+                (1530, true, "the fourth run is awaited"),
+                (1620, false, "it gave a reading"),
+            ] {
+                tokio::time::sleep_until(begun + Duration::from_secs(second)).await;
+                assert_eq!(kept.snapshot().run_under_way, under_way, "{what}");
+            }
+        };
+        tokio::select! {
+            () = collecting => {}
+            () = watching => {}
+        }
     }
 }

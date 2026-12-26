@@ -187,6 +187,7 @@ fn reason_in_words(reason: &str) -> String {
         "tool_error" => "cswap reported an error",
         "unsupported_version" => "the board does not know this version of cswap",
         "run_under_way" => "a run of cswap is still under way",
+        "no_recent_run" => "no run of cswap since then; the computer may have slept",
         other => return printable(other),
     }
     .to_owned()

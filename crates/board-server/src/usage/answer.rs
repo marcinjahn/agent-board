@@ -83,7 +83,14 @@ pub(crate) fn build(snapshot: &UsageSnapshot, settings: &UsageSettings, now: Tim
     let state = match last {
         None => failure.map_or(State::NoReadingYet, State::NotAvailable),
         Some((_, age)) if age >= settings.refresh.saturating_mul(STALE_AFTER_INTERVALS) => {
-            State::Stale(failure.unwrap_or_else(|| "run_under_way".to_owned()))
+            State::Stale(failure.unwrap_or_else(|| {
+                let reason = if snapshot.run_under_way {
+                    "run_under_way"
+                } else {
+                    "no_recent_run"
+                };
+                reason.to_owned()
+            }))
         }
         Some((reading, _)) if reading.accounts.is_empty() => State::NoAccounts,
         Some(_) => State::Ok,
@@ -188,12 +195,20 @@ mod tests {
             started_at: Some(taken_at()),
             last: Some((reading_of(rows), taken_at())),
             failure: None,
+            run_under_way: false,
         }
     }
 
     fn failed(snapshot: UsageSnapshot) -> UsageSnapshot {
         UsageSnapshot {
             failure: Some(RunFailure::Reading(ReadingFailure::ToolError)),
+            ..snapshot
+        }
+    }
+
+    fn awaiting_a_run(snapshot: UsageSnapshot) -> UsageSnapshot {
+        UsageSnapshot {
+            run_under_way: true,
             ..snapshot
         }
     }
@@ -280,8 +295,10 @@ mod tests {
         let current = kept(&json!([healthy(1)]));
 
         for (snapshot, reason) in [
-            (current.clone(), "run_under_way"),
-            (failed(current), "tool_error"),
+            (current.clone(), "no_recent_run"),
+            (awaiting_a_run(current.clone()), "run_under_way"),
+            (failed(current.clone()), "tool_error"),
+            (awaiting_a_run(failed(current)), "tool_error"),
         ] {
             let before = answer_at(&snapshot, 899);
             assert_eq!(before["state"], "ok", "{reason}");

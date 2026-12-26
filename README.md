@@ -2201,6 +2201,7 @@ board says which of these it is. Nor are there figures for an account for which 
 or a status the board does not know. Where there is no current usage but an earlier one, that one is
 shown as not current. A limit whose reset time has passed since the reading has no percentage. When
 nothing newer has been read for three intervals, the whole reading is stale, and the board says why.
+After the computer slept, a reading can be stale until the next run.
 
 `agent-board usage` prints what the running board holds, with times in local time. It runs nothing
 and never starts the board; `GET /api/usage` answers the same as JSON. With made-up accounts:

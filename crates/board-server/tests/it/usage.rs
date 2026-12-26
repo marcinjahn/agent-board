@@ -444,8 +444,30 @@ async fn a_request_tells_ages_by_the_clock_of_the_readings() {
     clock.move_to("2030-01-01T05:00:00Z");
     let answer = reader.board.get("/api/usage").await.json();
     assert_eq!(answer["state"], "stale");
-    assert_eq!(answer["reason"], "run_under_way");
+    assert_eq!(answer["reason"], "no_recent_run");
     assert_eq!(answer["accounts"][0]["fiveHour"], json!({"ended": true}));
+}
+
+#[tokio::test]
+async fn a_reading_is_stale_for_a_run_under_way_while_one_is_waited_for() {
+    let manager = UserManager::new();
+    let clock = Clock::new();
+    let reading_clock = clock.clone();
+    let settings = UsageRunSettings {
+        clock: Arc::new(move || reading_clock.time()),
+        ..manager.settings()
+    };
+    let reader = Reader::start_with(manager.tool(), SHORT, settings);
+    reader.until_label("example-one").await;
+    manager.holds(&accounts("example-two"));
+    let earlier_runs = manager.runs().len();
+    until(|| manager.runs().len() > earlier_runs, "a held run").await;
+
+    clock.move_to("2030-01-01T04:10:00Z");
+    let answer = reader.board.get("/api/usage").await.json();
+
+    assert_eq!(answer["state"], "stale");
+    assert_eq!(answer["reason"], "run_under_way");
 }
 
 #[tokio::test]
