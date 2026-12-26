@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "vitest";
 
 import {
+  COMPONENTS,
   PAGE,
   PAGE_SCRIPT,
   REMEMBERED_STORE,
@@ -128,13 +129,19 @@ test("every address of an asset in index.html but the script's source is relativ
 });
 
 test("each handle between the columns is a named separator that Tab reaches and that names the column it sizes", () => {
+  const components = SCRIPTS.filter(
+    (file) => path.dirname(file) === COMPONENTS,
+  )
+    .map(read)
+    .join("\n");
   const handle = (id) => {
-    const [tag] = HTML.match(new RegExp(`<div\\s[^>]*\\bid="${id}"[^>]*>`));
+    const [tag] = components.match(
+      new RegExp(`<\\w+\\s[^>]*\\bid="${id}"[^>]*>`),
+    );
     return Object.fromEntries(
-      [...tag.matchAll(/\s([a-z-]+)="([^"]*)"/g)].map(([, name, value]) => [
-        name,
-        value,
-      ]),
+      [...tag.matchAll(/\s([a-z-]+)=(?:"([^"]*)"|\{(\d+)\})/g)].map(
+        ([, name, text, number]) => [name, text ?? number],
+      ),
     );
   };
   const names = {
@@ -147,6 +154,8 @@ test("each handle between the columns is a named separator that Tab reaches and 
     assert.strictEqual(attributes.tabindex, "0");
     assert.strictEqual(attributes["aria-orientation"], "vertical");
     assert.strictEqual(attributes["aria-label"], name);
-    assert.ok(HTML.includes(` id="${attributes["aria-controls"]}"`));
+    assert.ok(
+      components.includes(` id="${attributes["aria-controls"]}"`),
+    );
   }
 });

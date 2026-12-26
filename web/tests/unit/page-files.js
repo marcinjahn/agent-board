@@ -9,6 +9,8 @@ const PUBLIC = path.join(ROOT, "web", "public");
 
 export const PAGE = path.join(ROOT, "web", "index.html");
 export const PAGE_SCRIPT = path.join(SOURCES, "board.js");
+export const MOUNT_SCRIPT = path.join(SOURCES, "page.tsx");
+export const COMPONENTS = path.join(SOURCES, "components");
 export const SERVER_SCRIPT = path.join(SOURCES, "server.ts");
 export const REMEMBERED_STORE = path.join(SOURCES, "stores", "remembered.ts");
 export const VIEWS_SCRIPT = path.join(SOURCES, "views.ts");
@@ -24,7 +26,7 @@ export const SCRIPTS = [
     PAGE_SCRIPT,
     ...fs
       .readdirSync(SOURCES, { recursive: true })
-      .filter((file) => /\.[jt]s$/.test(file) && !file.endsWith(".d.ts"))
+      .filter((file) => /\.[jt]sx?$/.test(file) && !file.endsWith(".d.ts"))
       .map((file) => path.join(SOURCES, file)),
   ]),
 ];

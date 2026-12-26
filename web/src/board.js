@@ -19,6 +19,8 @@ import * as PushRules from "./rules/push-rules.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import * as ImageAttach from "./rules/image-attach.ts";
 import * as Views from "./views.ts";
+import { drawPage, mountPage } from "./page.tsx";
+import { registerPageScript } from "./page-script.ts";
 import {
   STARTING,
   getJson,
@@ -44,6 +46,10 @@ import * as SelectionStore from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 import "./registered-views.ts";
+
+/* First, because the code below looks up elements of the frame while it is evaluated. */
+mountPage();
+registerPageScript({ requestRedraw: requestRender });
 
 var Terminal = xterm.Terminal;
 
@@ -1276,6 +1282,7 @@ function renderPage() {
         })
       : { decisions: true, control: false, rail: false, switcher: false };
   LayoutStore.shown.value = shown;
+  drawPage({ arrangement: LayoutStore.arrangement.value, shown: shown });
   writeAttribute(wrap(), "data-arrangement", LayoutStore.arrangement.value);
   writeAttribute(
     wrap(),
