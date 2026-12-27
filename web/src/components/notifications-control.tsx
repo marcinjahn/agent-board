@@ -26,6 +26,11 @@ const SWITCHES: Switch[] = [
     label: "When a turn ends: ",
     subject: "notifications when a turn ends",
   },
+  {
+    name: "reports",
+    label: "Reports to read: ",
+    subject: "notifications of reports to read",
+  },
 ];
 
 export function NotificationsControl() {

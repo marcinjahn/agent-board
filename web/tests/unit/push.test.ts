@@ -25,11 +25,14 @@ type Answer = { status: number; body: unknown };
 async function loadedWith({
   stored = {},
   answer = () => ({ status: 200, body: { id: "made-up-id" } }),
+  checked = { held: false },
   hostReady,
   subscribe,
 }: {
   stored?: Record<string, string>;
   answer?: (path: string) => Answer;
+  /* What the host answers to a check. */
+  checked?: object;
   hostReady?: Promise<void>;
   subscribe?: () => Promise<never>;
 }) {
@@ -80,7 +83,7 @@ async function loadedWith({
     }
     posted.push(path);
     const { status, body } = path.endsWith("/check")
-      ? { status: 200, body: { held: false } }
+      ? { status: 200, body: checked }
       : answer(path);
     return Response.json(body, { status });
   });
@@ -106,7 +109,11 @@ test("a host that refuses the subscription ends it, and its reason is kept", asy
   assert.strictEqual(Store.pushFailure.value, "not from here");
   assert.strictEqual(holds(), false);
   assert.strictEqual(values.get(DEVICE), undefined);
-  assert.deepStrictEqual(Store.switchFacts.value?.on, { needsYou: true, turnEnded: false });
+  assert.deepStrictEqual(Store.switchFacts.value?.on, {
+    needsYou: true,
+    turnEnded: false,
+    reports: true,
+  });
 });
 
 test("a push service that never answers frees the switches after its time", async () => {
@@ -152,5 +159,38 @@ test("the record of notified things goes only with the last switch", async () =>
   Push.switchNotifications("needsYou", false);
   assert.strictEqual(values.get(NOTIFIED), "{}");
   Push.switchNotifications("turnEnded", false);
+  assert.strictEqual(values.get(NOTIFIED), "{}");
+  Push.switchNotifications("reports", false);
   assert.strictEqual(values.get(NOTIFIED), undefined);
+});
+
+test("the switch for reports is on until it is switched off, and only that is stored", async () => {
+  const { values, Push, Store } = await loadedWith({});
+  const stored = () => values.get("agent-board.report-notifications");
+
+  assert.strictEqual(Store.storedSwitches().reports, true);
+  Push.switchNotifications("reports", false);
+  assert.strictEqual(stored(), "off");
+  assert.strictEqual(Store.storedSwitches().reports, false);
+  Push.switchNotifications("reports", true);
+  await vi.waitFor(() => assert.strictEqual(Store.notifyAsking.value, false));
+  assert.strictEqual(stored(), undefined);
+  assert.strictEqual(Store.storedSwitches().reports, true);
+});
+
+test("a server without a switch for reports is asked once for what it holds", async () => {
+  const { posted, Push, Store } = await loadedWith({
+    stored: { [DEVICE]: "made-up-id", [NEEDS_YOU]: "on" },
+    checked: { held: true, id: "made-up-id", needsYou: true, turnEnded: false },
+  });
+  /* A first opening subscribes this browser; the second finds the subscription and checks it. */
+  Push.openPush();
+  await vi.waitFor(() => assert.strictEqual(Store.pushOpening.value, null));
+  posted.length = 0;
+
+  Push.openPush();
+  await vi.waitFor(() => assert.strictEqual(Store.pushOpening.value, null));
+
+  assert.deepStrictEqual(posted, ["/subscriptions/check"]);
+  assert.strictEqual(Store.storedSwitches().reports, true);
 });

@@ -53,16 +53,14 @@ function tappedNotice(message: unknown): TappedNotice | null {
 /* ---------- a tap on a switch ---------- */
 
 function noSwitchOn(): boolean {
-  const on = NotificationStore.storedSwitches();
-  return !on.needsYou && !on.turnEnded;
+  return PushRules.noneOn(NotificationStore.storedSwitches());
 }
 
 /* Only switching on asks the browser; switching off leaves its permission alone. */
 export function switchNotifications(name: keyof Switches, on: boolean): void {
-  const key = NotificationStore.SWITCH_KEYS[name];
   NotificationStore.pushFailure.value = null;
   if (!on) {
-    Remembered.storeValue(key, null);
+    NotificationStore.storeSwitch(name, false);
     if (noSwitchOn()) Remembered.storeValue(Remembered.NOTIFIED_KEY, null);
     if (Remembered.storedValue(Remembered.PUSH_DEVICE_KEY) === null)
       NotificationStore.readSwitchFacts();
@@ -70,7 +68,7 @@ export function switchNotifications(name: keyof Switches, on: boolean): void {
     return;
   }
   if (Notification.permission === "granted") {
-    Remembered.storeValue(key, "on");
+    NotificationStore.storeSwitch(name, true);
     if (pushPossible()) carryOutTap(subscribeByTap);
     else NotificationStore.readSwitchFacts();
     return;
@@ -78,7 +76,7 @@ export function switchNotifications(name: keyof Switches, on: boolean): void {
   carryOutTap(() =>
     Promise.resolve(Notification.requestPermission()).then((result) => {
       if (result !== "granted") return;
-      Remembered.storeValue(key, "on");
+      NotificationStore.storeSwitch(name, true);
       NotificationStore.readSwitchFacts();
       return pushPossible() ? subscribeByTap() : undefined;
     }),

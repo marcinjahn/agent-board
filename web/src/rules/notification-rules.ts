@@ -1,7 +1,7 @@
 /* The rules of which browser notifications are due, from a session as `GET /api/board` has it on,
-   and of what needs the user in one. The page keeps the browser's side: the stored switches and
-   record, the timer and the notifications themselves. The server makes the same notices from the
-   same payload (`crates/board-core/src/notices.rs`); the cases in `web/tests/fixtures/notices/`
+   and of what needs the user in one and what they have to read there. The page keeps the
+   browser's side: the stored switches and record, the timer and the notifications themselves. The
+   server makes the same notices from the same payload (`crates/board-core/src/notices.rs`); the cases in `web/tests/fixtures/notices/`
    hold both to them.
 
    A notice is what one session may notify of in one kind: `{sid, title, kind, keys, entries}`.
@@ -16,12 +16,14 @@ import type { Item, Session } from "../payloads.ts";
 import type { StoredItem } from "./item-rules.ts";
 import type { Switches } from "./push-rules.ts";
 
-export type NoticeKind = "items" | "blocked" | "turn";
+export type NoticeKind = "items" | "reports" | "blocked" | "turn";
 
 /* What tells how long an item waits. */
 type WaitingFacts = Pick<StoredItem, "createdAt" | "seq">;
 
 type Entry = { key: string; id: string; text: string } & WaitingFacts;
+
+type NoticeItem = { id: string; title: string } & WaitingFacts;
 
 export type Notice = {
   sid: string;
@@ -35,7 +37,8 @@ export type NoticeSession = {
   id: string;
   title: string;
   ended?: boolean;
-  items: ({ id: string; title: string } & WaitingFacts)[];
+  items: NoticeItem[];
+  reports: NoticeItem[];
   derivedState?: unknown;
   mirrored: { id: string; text: string }[];
 };
@@ -75,6 +78,7 @@ export type ShownNotice = {
 };
 
 var ITEMS: NoticeKind = "items";
+var REPORTS: NoticeKind = "reports";
 var BLOCKED: NoticeKind = "blocked";
 var TURN: NoticeKind = "turn";
 
@@ -125,11 +129,35 @@ function openActionsAndDecisions<One extends StoredItem>(items: One[]): One[] {
   return items.filter(isOpenActionOrDecision).sort(ItemRules.byOrderThenWaitingTime);
 }
 
+function isUnreadReport(item: StoredItem): boolean {
+  return item.kind === "report" && isOpen(item);
+}
+
+function isNotHandedBack(item: StoredItem): boolean {
+  return !ItemRules.handedBack(item);
+}
+
 /* What needs the user: open actions and decisions not yet handed back. */
 function needsYou<One extends StoredItem>(items: One[]): One[] {
-  return openActionsAndDecisions(items).filter(function (item) {
-    return !ItemRules.handedBack(item);
-  });
+  return openActionsAndDecisions(items).filter(isNotHandedBack);
+}
+
+/* The unread reports the user has not replied to. Nothing waits for them, so they are no part of
+   needsYou(). */
+function reportsToRead<One extends StoredItem>(items: One[]): One[] {
+  return items
+    .filter(isUnreadReport)
+    .filter(isNotHandedBack)
+    .sort(ItemRules.byOrderThenWaitingTime);
+}
+
+function noticeItem(item: Item): NoticeItem {
+  return {
+    id: item.id,
+    title: str(item.title),
+    createdAt: item.createdAt,
+    seq: item.seq,
+  };
 }
 
 /* A session of the payload, with its stored `items`, as notices() takes it. */
@@ -142,14 +170,8 @@ function noticeInput(
     id: session.id,
     title: displayedTitle(session),
     ended: ended,
-    items: needsYou(items || []).map(function (item) {
-      return {
-        id: item.id,
-        title: str(item.title),
-        createdAt: item.createdAt,
-        seq: item.seq,
-      };
-    }),
+    items: needsYou(items || []).map(noticeItem),
+    reports: reportsToRead(items || []).map(noticeItem),
     derivedState: session.derivedState,
     mirrored: MirroredItems.open(session, ended).map(function (item) {
       return { id: item.id, text: MirroredItems.summary(item) };
@@ -176,8 +198,12 @@ function notice(
   };
 }
 
-function itemsNotice(session: NoticeSession): Notice | null {
-  var entries = session.items.map(function (item) {
+function itemNotice(
+  session: NoticeSession,
+  kind: NoticeKind,
+  items: NoticeItem[],
+): Notice | null {
+  var entries = items.map(function (item) {
     return {
       key: session.id + "/" + item.id,
       id: item.id,
@@ -186,7 +212,7 @@ function itemsNotice(session: NoticeSession): Notice | null {
       seq: item.seq,
     };
   });
-  return entries.length ? notice(session, ITEMS, entries, []) : null;
+  return entries.length ? notice(session, kind, entries, []) : null;
 }
 
 /* The key of the block itself is known together with those of its mirrored items, so a block whose
@@ -232,16 +258,18 @@ function turnNotice(
 }
 
 /* The notices of a board, in the order of its sessions. A session is what input() makes of one:
-   `{id, title, ended, items, derivedState, mirrored}`: `items` are the stored items that need the
-   user, `{id, title, createdAt, seq}`; `derivedState` is the payload's, if any; `mirrored` are the
-   open mirrored items, oldest first, `{id, text}` with the one line that says what waits. */
+   `{id, title, ended, items, reports, derivedState, mirrored}`: `items` are the stored items that
+   need the user and `reports` those the user has to read, `{id, title, createdAt, seq}` each;
+   `derivedState` is the payload's, if any; `mirrored` are the open mirrored items, oldest first,
+   `{id, text}` with the one line that says what waits. */
 function notices(sessions: NoticeSession[]): Notice[] {
   var all: (Notice | null)[] = [];
   sessions.forEach(function (session) {
     if (session.ended) return;
     var derived: DerivedState = session.derivedState || {};
     all.push(
-      itemsNotice(session),
+      itemNotice(session, ITEMS, session.items),
+      itemNotice(session, REPORTS, session.reports),
       blockedNotice(session, derived),
       turnNotice(session, derived),
     );
@@ -250,10 +278,11 @@ function notices(sessions: NoticeSession[]): Notice[] {
 }
 
 /* The kinds that are on. `switches`: `needsYou` for items and blocks, `turnEnded` for ended
-   turns. */
+   turns, `reports` for reports. */
 function kindsOn(switches: Partial<Switches>): NoticeKind[] {
   return (switches.needsYou ? [ITEMS, BLOCKED] : []).concat(
     switches.turnEnded ? [TURN] : [],
+    switches.reports ? [REPORTS] : [],
   );
 }
 
@@ -358,8 +387,9 @@ function settle(input: SettleInput): {
     },
   );
   due.forEach(function (one) {
-    /* Of the items only those notified of: another tab may be about to notify of the others. */
-    var keys = one.kind === ITEMS ? one.entries.map(keyOf) : one.keys;
+    /* Of items and reports only those notified of: another tab may be about to notify of the
+       others. */
+    var keys = isOfItems(one) ? one.entries.map(keyOf) : one.keys;
     keys.forEach(function (key) {
       record[key] = input.now;
     });
@@ -367,15 +397,23 @@ function settle(input: SettleInput): {
   return { record: record, raise: due };
 }
 
+/* Whether every entry of the notice is a stored item of the session. */
+function isOfItems(one: Notice): boolean {
+  return one.kind === ITEMS || one.kind === REPORTS;
+}
+
 function body(one: Notice): string {
-  if (one.kind === ITEMS && one.entries.length > 1)
-    return one.entries.length + " items need you";
+  if (isOfItems(one) && one.entries.length > 1)
+    return (
+      one.entries.length +
+      (one.kind === ITEMS ? " items need you" : " reports to read")
+    );
   return one.entries[one.entries.length - 1].text;
 }
 
 /* The item a notice is about: of several, the one that has waited longest. */
 function longestWaiting(one: Notice): string | null {
-  if (one.kind !== ITEMS) return null;
+  if (!isOfItems(one)) return null;
   return one.entries.slice().sort(ItemRules.byWaitingTime)[0].id;
 }
 
@@ -412,6 +450,7 @@ export {
   isOpen,
   openActionsAndDecisions,
   needsYou,
+  reportsToRead,
   noticeInput as input,
   notices,
   kindsOn,

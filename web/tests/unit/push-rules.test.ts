@@ -4,10 +4,11 @@ import { test } from "vitest";
 import * as PushRules from "../../src/rules/push-rules.ts";
 import type { BrowserFacts, OpeningFacts } from "../../src/rules/push-rules.ts";
 
-const BOTH = { needsYou: true, turnEnded: true };
-const NEITHER = { needsYou: false, turnEnded: false };
-const NEEDS_YOU = { needsYou: true, turnEnded: false };
-const TURN_ENDED = { needsYou: false, turnEnded: true };
+const BOTH = { needsYou: true, turnEnded: true, reports: false };
+const NEITHER = { needsYou: false, turnEnded: false, reports: false };
+const NEEDS_YOU = { needsYou: true, turnEnded: false, reports: false };
+const TURN_ENDED = { needsYou: false, turnEnded: true, reports: false };
+const REPORTS = { needsYou: false, turnEnded: false, reports: true };
 
 /* Bytes whose base64url form has both `-` and `_` and takes no padding. */
 const KEY_BYTES = [0xfb, 0xef, 0xff, 0x00, 0x41];
@@ -156,7 +157,7 @@ test("an opening never subscribes a browser for the first time", () => {
   }
 });
 
-test("an opening drops the subscription when both switches are off", () => {
+test("an opening drops the subscription when every switch is off", () => {
   assert.strictEqual(opening({ on: NEITHER }), "drop");
   assert.strictEqual(
     opening({ on: NEITHER, permission: "denied", maySubscribe: false }),
@@ -182,7 +183,7 @@ test("an opening subscribes again without a subscription of the host's key", () 
 });
 
 test("an opening checks a subscription of the host's key", () => {
-  for (const on of [BOTH, NEEDS_YOU, TURN_ENDED])
+  for (const on of [BOTH, NEEDS_YOU, TURN_ENDED, REPORTS])
     assert.strictEqual(opening({ on }), "check");
 });
 
@@ -194,6 +195,24 @@ test("a held device with another switch is switched", () => {
   const answer = { held: true as const, id: "d1", ...BOTH };
   assert.strictEqual(PushRules.afterCheck(answer, NEEDS_YOU), "switch");
   assert.strictEqual(PushRules.afterCheck(answer, TURN_ENDED), "switch");
+  assert.strictEqual(
+    PushRules.afterCheck(answer, { ...BOTH, reports: true }),
+    "switch",
+  );
+});
+
+test("a server that sends no switch for reports is not asked to change it", () => {
+  const answer = {
+    held: true as const,
+    id: "d1",
+    needsYou: true,
+    turnEnded: false,
+  };
+  for (const reports of [true, false])
+    assert.strictEqual(
+      PushRules.afterCheck(answer, { ...NEEDS_YOU, reports }),
+      "keep",
+    );
 });
 
 test("a held device with the same switches is kept", () => {
@@ -214,7 +233,7 @@ test("only a device already subscribed outlasts a failing browser or host", () =
   }
 });
 
-test("a store request has the subscription and both switches", () => {
+test("a store request has the subscription and every switch", () => {
   const subscription = {
     toJSON: () => ({
       endpoint: "https://board.check.test/push/1",
@@ -227,6 +246,7 @@ test("a store request has the subscription and both switches", () => {
     keys: { p256dh: "public", auth: "secret" },
     needsYou: true,
     turnEnded: false,
+    reports: false,
   });
 });
 
@@ -237,6 +257,7 @@ test("a check request names the switches only when given them", () => {
     endpoint,
     needsYou: false,
     turnEnded: true,
+    reports: false,
   });
 });
 

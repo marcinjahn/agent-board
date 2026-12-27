@@ -1,6 +1,7 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
+import type { Item } from "../../src/payloads.ts";
 import { itemKey } from "../../src/rules/session-follow.ts";
 
 const NOTIFIED = "agent-board.notified";
@@ -69,18 +70,22 @@ async function loaded({ refusing = false } = {}) {
   const BoardStore = await import("../../src/stores/board.ts");
   const { lastNotices } = await import("../../src/stores/notifications.ts");
 
-  /* Takes in a board whose session `a` has these open decisions. */
-  function read(...titles: string[]) {
-    const items = titles.map((title) => ({ id: title, kind: "decision", status: "open", title }));
+  /* Takes in a board whose session `a` has these items. */
+  function readItems(items: Item[]) {
     BoardStore.sessions.value = [{ id: "a", needsYou: 0, live: true, controllable: true, items }];
     BoardStore.itemsBy.value = { a: items };
     Notices.notifyOfBoard(Date.now());
+  }
+  /* Takes in a board whose session `a` has these open decisions. */
+  function read(...titles: string[]) {
+    readItems(titles.map((title) => ({ id: title, kind: "decision", status: "open", title })));
   }
   return {
     raised,
     log,
     values,
     read,
+    readItems,
     Notices,
     BoardStore,
     TapStore,
@@ -174,4 +179,24 @@ test("a session gone from the board is not spoken of where the address named it"
   Notices.expectTap(notice, true);
   Notices.landTap(notice);
   assert.deepStrictEqual(log, []);
+});
+
+function report(status: "open" | "done"): Item {
+  return { id: "news", kind: "report", status, title: "News", body: "All is well." };
+}
+
+test("a tap on an unread report goes to its row and marks it", async () => {
+  const { landings, readItems, Notices, TapStore } = await loaded();
+  readItems([report("open")]);
+  Notices.openNotified({ sid: "a", view: null, item: "news" });
+  assert.deepStrictEqual(landings, [{ sid: "a", key: itemKey("a", "news") }]);
+  assert.deepStrictEqual(TapStore.pointedAt.value, { key: itemKey("a", "news") });
+});
+
+test("a tap on a report that was read meanwhile lands at its session", async () => {
+  const { landings, readItems, Notices, TapStore } = await loaded();
+  readItems([report("done")]);
+  Notices.openNotified({ sid: "a", view: null, item: "news" });
+  assert.deepStrictEqual(landings, [{ sid: "a", key: null }]);
+  assert.strictEqual(TapStore.pointedAt.value, null);
 });

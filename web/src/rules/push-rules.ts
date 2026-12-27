@@ -1,13 +1,17 @@
 /* The rules of the page's subscription to push notifications. The page gathers the facts from the
    browser and the host and carries out what these functions answer.
 
-   `on` is the two switches as stored, `{needsYou, turnEnded}`, whatever the browser's permission
-   is. `device` is the id the host gave when this browser was subscribed by a tap, the only sign
-   that it ever was. */
+   `on` is the switches as stored, `{needsYou, turnEnded, reports}`, whatever the browser's
+   permission is. `device` is the id the host gave when this browser was subscribed by a tap, the
+   only sign that it ever was. */
 
 import type { PushCheckReply, PushReply } from "../payloads.ts";
 
-export type Switches = { needsYou: boolean; turnEnded: boolean };
+export type Switches = {
+  needsYou: boolean;
+  turnEnded: boolean;
+  reports: boolean;
+};
 
 export type BrowserFacts = {
   secure: boolean;
@@ -90,13 +94,17 @@ function sameKey(buffer: ArrayBuffer | null, publicKey: string): boolean {
   );
 }
 
+function noneOn(on: Switches): boolean {
+  return !on.needsYou && !on.turnEnded && !on.reports;
+}
+
 /* What an opening of the page does: "nothing", "drop", "subscribe" or "check". `subscribed` says
    whether the browser has a subscription, `sameKey` whether it was made with the host's key. */
 function opening(
   facts: OpeningFacts,
 ): "nothing" | "drop" | "subscribe" | "check" {
   if (!facts.device) return "nothing";
-  if (!facts.on.needsYou && !facts.on.turnEnded) return "drop";
+  if (noneOn(facts.on)) return "drop";
   if (facts.permission !== "granted" || !facts.maySubscribe) return "nothing";
   return facts.subscribed && facts.sameKey ? "check" : "subscribe";
 }
@@ -109,9 +117,12 @@ function afterCheck(
   on: Switches,
 ): "store" | "switch" | "keep" {
   if (!answer.held) return "store";
-  return answer.needsYou !== on.needsYou || answer.turnEnded !== on.turnEnded
-    ? "switch"
-    : "keep";
+  /* A server that sends no `reports` cannot hold that switch, so asking it to would not end. */
+  var differs =
+    answer.needsYou !== on.needsYou ||
+    answer.turnEnded !== on.turnEnded ||
+    (answer.reports !== undefined && answer.reports !== on.reports);
+  return differs ? "switch" : "keep";
 }
 
 /* Whether a failed subscribing ends the subscription. `status` is the HTTP status of the host's
@@ -129,6 +140,7 @@ function withSwitches<Body extends object>(
 ): Body & Switches {
   body.needsYou = on.needsYou;
   body.turnEnded = on.turnEnded;
+  body.reports = on.reports;
   return body as Body & Switches;
 }
 
@@ -163,6 +175,7 @@ export {
   unavailable,
   hostLine,
   failureLine,
+  noneOn,
   keyBytes,
   sameKey,
   opening,

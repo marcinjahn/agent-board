@@ -4,7 +4,12 @@
 import type { Item, Session } from "./payloads.ts";
 import * as ItemRules from "./rules/item-rules.ts";
 import * as MirroredItems from "./rules/mirrored-items.ts";
-import { isEnded, needsYou as needingUser, onBoard } from "./rules/notification-rules.ts";
+import {
+  isEnded,
+  needsYou as needingUser,
+  onBoard,
+  reportsToRead as toRead,
+} from "./rules/notification-rules.ts";
 import * as SessionState from "./rules/session-state.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
@@ -81,6 +86,11 @@ function itemsOf(session: ListedSession): Item[] {
 /* The stored items that need the user. */
 export function needsYou(session: ListedSession): Item[] {
   return needingUser(itemsOf(session));
+}
+
+/* The stored reports the user has neither read nor replied to. */
+export function reportsToRead(session: ListedSession): Item[] {
+  return toRead(itemsOf(session));
 }
 
 /* How much of `session` waits for the user, as the counts show it: the stored items of

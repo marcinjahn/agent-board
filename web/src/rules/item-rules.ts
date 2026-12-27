@@ -343,7 +343,9 @@ function takesAnswer(item: StoredItem): boolean {
 
 function handedBack(item: StoredItem): boolean {
   var user = record(item.user);
-  return item.kind === "decision" ? !!str(user.answer) : !!user.done;
+  return item.kind === "decision" || item.kind === "report"
+    ? !!str(user.answer)
+    : !!user.done;
 }
 
 /* What a click that left an action's box `checked` asks of the server. The box can still show a

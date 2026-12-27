@@ -24,6 +24,7 @@ const START = 1_000_000;
 const BOTH = { needsYou: true, turnEnded: true };
 const NEEDS_YOU = { needsYou: true };
 const TURN_ENDED = { turnEnded: true };
+const REPORTS = { reports: true };
 
 const T1 = "2026-03-01T10:00:00.000Z";
 const T2 = "2026-03-01T10:05:00.000Z";
@@ -40,7 +41,14 @@ function malformedRecord(record: unknown): NoticeRecord {
 }
 
 function session(overrides?: Partial<NoticeSession>): NoticeSession {
-  return { id: "s1", title: "One", items: [], mirrored: [], ...overrides };
+  return {
+    id: "s1",
+    title: "One",
+    items: [],
+    reports: [],
+    mirrored: [],
+    ...overrides,
+  };
 }
 
 function item(id: string, title?: string) {
@@ -505,10 +513,36 @@ test("an ended turn opens the session in the view remembered for it", () => {
   ]);
 });
 
+test("a report never needs the user", () => {
+  const report = { id: "r", kind: "report", status: "open", title: "Read me" };
+  assert.deepStrictEqual(NotificationRules.needsYou([report]), []);
+});
+
+test("several reports of a session give one notification with their number", () => {
+  const tab = hiddenTab(REPORTS);
+  tab.see(session());
+  const [one, ...rest] = tab.see(
+    session({ reports: [item("b"), item("a")] }),
+  );
+  assert.deepStrictEqual(rest, []);
+  assert.strictEqual(one.body, "2 reports to read");
+  assert.strictEqual(one.tag, "agent-board s1 reports a,b");
+});
+
+test("only the reports notified of are recorded", () => {
+  const tab = hiddenTab(REPORTS);
+  tab.see(session({ reports: [item("a")] }));
+  assert.deepStrictEqual(
+    bodies(tab.see(session({ reports: [item("a"), item("b")] }))),
+    ["Item b"],
+  );
+  assert.deepStrictEqual(Object.keys(tab.shared.record), ["s1/b"]);
+});
+
 test("each switch turns on its own kinds only", () => {
   const before = [working(), working({ id: "s2" })];
   const after = [
-    blocked(T2, [], { items: [item("a")] }),
+    blocked(T2, [], { items: [item("a")], reports: [item("r")] }),
     turn("finished", T2, { id: "s2" }),
   ];
   for (const [switches, expected] of [
@@ -516,6 +550,7 @@ test("each switch turns on its own kinds only", () => {
     [NEEDS_YOU, ["Item a", "Blocked in the terminal"]],
     [TURN_ENDED, ["Its turn ended"]],
     [BOTH, ["Item a", "Blocked in the terminal", "Its turn ended"]],
+    [REPORTS, ["Item r"]],
   ] satisfies [Partial<Switches>, string[]][]) {
     const tab = hiddenTab(switches);
     tab.see(...before);

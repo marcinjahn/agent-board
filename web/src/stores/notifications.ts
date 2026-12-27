@@ -12,7 +12,11 @@ import * as Remembered from "./remembered.ts";
 export const SWITCH_KEYS: Record<keyof Switches, string> = {
   needsYou: Remembered.NOTIFY_PREF_KEY,
   turnEnded: Remembered.TURN_NOTIFY_PREF_KEY,
+  reports: Remembered.REPORT_NOTIFY_PREF_KEY,
 };
+
+/* What each switch is while nothing is stored for it. */
+const DEFAULTS: Switches = { needsYou: false, turnEnded: false, reports: true };
 
 /* `unavailable` says why notifications cannot be used, or is "". `on` is which switches are on. */
 export type SwitchFacts = { unavailable: string; on: Switches };
@@ -48,11 +52,23 @@ function unavailable(): string {
   });
 }
 
+function storedSwitch(name: keyof Switches): boolean {
+  const value = Remembered.storedValue(SWITCH_KEYS[name]);
+  return value === null ? DEFAULTS[name] : value === "on";
+}
+
+/* Only what differs from the switch's default is stored. */
+export function storeSwitch(name: keyof Switches, on: boolean): void {
+  const value = on === DEFAULTS[name] ? null : on ? "on" : "off";
+  Remembered.storeValue(SWITCH_KEYS[name], value);
+}
+
 /* Which switches are stored as on, whatever the browser's permission is. */
 export function storedSwitches(): Switches {
   return {
-    needsYou: Remembered.storedValue(SWITCH_KEYS.needsYou) === "on",
-    turnEnded: Remembered.storedValue(SWITCH_KEYS.turnEnded) === "on",
+    needsYou: storedSwitch("needsYou"),
+    turnEnded: storedSwitch("turnEnded"),
+    reports: storedSwitch("reports"),
   };
 }
 
@@ -60,7 +76,11 @@ export function storedSwitches(): Switches {
 export function switchesOn(): Switches {
   const stored = storedSwitches();
   const allowed = !unavailable() && permission() === "granted";
-  return { needsYou: allowed && stored.needsYou, turnEnded: allowed && stored.turnEnded };
+  return {
+    needsYou: allowed && stored.needsYou,
+    turnEnded: allowed && stored.turnEnded,
+    reports: allowed && stored.reports,
+  };
 }
 
 /* The browser tells of no change of its permission or, in the same tab, of its storage, so this is

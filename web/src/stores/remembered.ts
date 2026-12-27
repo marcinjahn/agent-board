@@ -9,6 +9,7 @@ import type { FoldMemory } from "../views.ts";
 
 export const NOTIFY_PREF_KEY = "agent-board.browser-notifications";
 export const TURN_NOTIFY_PREF_KEY = "agent-board.turn-notifications";
+export const REPORT_NOTIFY_PREF_KEY = "agent-board.report-notifications";
 export const NOTIFIED_KEY = "agent-board.notified";
 /* The id the host gave this browser when a tap subscribed it to push notifications. */
 export const PUSH_DEVICE_KEY = "agent-board.push-device";

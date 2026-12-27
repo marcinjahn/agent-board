@@ -20,7 +20,8 @@ type Input = {
   sessions: { id: string }[];
   /** The new ids of sessions that go on under another. */
   moved: unknown;
-  /** The ids of the items of a session that wait for the user and are on its page. */
+  /** The ids of the items of a session that wait for the user or are reports to read, and are on
+      its page. */
   waiting: (sid: string) => string[];
   hasControl: (sid: string) => boolean;
 };

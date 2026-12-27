@@ -72,6 +72,10 @@ export type Item = {
   kind?: unknown;
   status?: unknown;
   title?: unknown;
+  /** What a report says, which the board's payload has only while the report is open. */
+  body?: unknown;
+  /** How a report is marked: "warning" or nothing. */
+  tone?: unknown;
   why?: unknown;
   unblocks?: unknown;
   url?: unknown;
@@ -284,7 +288,8 @@ export type PushSubscriptionReply = { id: string };
 /** `POST /api/push/subscriptions/check`. */
 export type PushCheckReply =
   | { held: false }
-  | { held: true; id: string; needsYou: boolean; turnEnded: boolean };
+  /* A server from before reports sends no `reports`. */
+  | { held: true; id: string; needsYou: boolean; turnEnded: boolean; reports?: boolean };
 
 /** Any answer that is not a success. */
 export type Refusal = {

@@ -12,7 +12,14 @@ import { landingOf } from "./rules/tapped-notice.ts";
 import type { TappedNotice } from "./rules/tapped-notice.ts";
 import { found, matches } from "./search.ts";
 import { POLL_MS } from "./server.ts";
-import { controlState, isEnded, needsYou, sessionOf, startingSessions } from "./sessions.ts";
+import {
+  controlState,
+  isEnded,
+  needsYou,
+  reportsToRead,
+  sessionOf,
+  startingSessions,
+} from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import { drop } from "./stores/keyed.ts";
@@ -109,7 +116,7 @@ export function landTap(notice: TappedNotice): void {
     readerMoved: tap.readerMoved,
     sessions: [...BoardStore.sessions.value, ...startingSessions()],
     moved: BoardStore.moved.value,
-    waiting: waitingOnPage,
+    waiting: noticedOnPage,
     hasControl: (sid) => {
       const session = sessionOf(sid);
       return !!session && controlState(session) === "live";
@@ -120,7 +127,7 @@ export function landTap(notice: TappedNotice): void {
     return;
   }
   const { sid, view, jump } = landing;
-  unfoldWaiting(sid);
+  unfoldNoticed(sid);
   if (jump) {
     const key = jump.item === null ? null : SessionFollow.itemKey(sid, jump.item);
     TapStore.landing.value = { sid, key };
@@ -137,21 +144,22 @@ function openMirrored(session: ListedSession) {
   return MirroredItems.open(session, isEnded(session));
 }
 
-/* What waits for the user in the session and is not hidden by the search. */
-function waitingOnPage(sid: string): string[] {
+/* What waits for the user in the session or is theirs to read, and is not hidden by the search. */
+function noticedOnPage(sid: string): string[] {
   const session = sessionOf(sid);
   if (!session) return [];
   return [
     ...needsYou(session).filter(matches),
+    ...reportsToRead(session).filter(matches),
     ...openMirrored(session).filter((item) => found(MirroredItems.searchText(item))),
   ].map(({ id }) => id);
 }
 
-function unfoldWaiting(sid: string): void {
+function unfoldNoticed(sid: string): void {
   RowStore.itemsFolded.value = false;
   const session = sessionOf(sid);
   if (!session) return;
-  [...needsYou(session), ...openMirrored(session)].forEach(({ id }) =>
+  [...needsYou(session), ...reportsToRead(session), ...openMirrored(session)].forEach(({ id }) =>
     drop(RowStore.folded, SessionFollow.itemKey(sid, id)),
   );
 }
