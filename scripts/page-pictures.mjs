@@ -184,6 +184,7 @@ const PHASES = [
     ],
   },
   {
+    id: 45,
     title: "Shelf labels",
     status: "in_progress",
     startedAt: ago({ days: 2 }),
@@ -195,6 +196,7 @@ const PHASES = [
     ],
   },
   {
+    id: 126,
     title: "Returns desk",
     status: "in_progress",
     tasks: [
@@ -219,6 +221,7 @@ const PHASES = [
     tasks: [task(1, "Write the report", "completed")],
   },
   {
+    id: 74,
     title: "Public search",
     status: "pending",
     blockedBy: [4],

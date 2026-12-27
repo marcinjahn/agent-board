@@ -159,7 +159,7 @@ export type PhaseRow = Times & {
   open: boolean;
   defaultOpen: boolean;
   mark: Mark;
-  label: string;
+  id: string;
   title: string;
   tasks: string | null;
   pr: PullRequest | null;
@@ -663,7 +663,7 @@ function rows(plan: Plan | null, folds: Folds, items: unknown): Row[] {
       open: open,
       defaultOpen: defaultOpen,
       mark: stepMark(phase),
-      label: "Phase " + phase.id,
+      id: phase.id,
       title: phase.title || "",
       tasks: taskCountText(phase),
       pr: pr,

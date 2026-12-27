@@ -1,9 +1,10 @@
 @layer tokens, base, layout, components;
 
 /* Custom properties only. Light is the default; data-theme on <html> wins over the system setting.
-   Everything is square but a count that stands alone. --radius is the one source of every corner
-   of boxes, fields, buttons, cards and images; raised, it rounds only the outer corners of a
-   group, while rows and joined buttons stay square. --radius-round gives the count its round ends.
+   Everything is square but a count that stands alone and the number of a phase or task. --radius
+   is the one source of every corner of boxes, fields, buttons, cards and images; raised, it rounds
+   only the outer corners of a group, while rows and joined buttons stay square. --radius-round
+   gives those two their round ends.
 
    The page is built of layers, told apart by tone and shadow instead of lines. From the back:
    --page, the ground everything lies on; --bg-sunken, a well pressed into a surface; --bg, a

@@ -527,7 +527,8 @@ How it uses the contract:
 - No row is an item: there is no `search`, so a search hides the view, and there is no `label`.
 - Its rows are built with `tools.row`: phases fold their tasks and their description, completed
   phases fold into one row, and tasks are `nested`. A task with a description folds it and is closed
-  by default; one without does not fold.
+  by default; one without does not fold. The name of a phase or a task is its number in a box and
+  then its title; assistive technology also gets the word "Phase" or "Task" before the number.
 
 ## The `deployments` view
 

@@ -1504,6 +1504,39 @@
     gap: var(--space-1);
   }
 
+  /* A phase's or a task's number and title, on the line that what folds ends. */
+  .fold > .step-name {
+    flex: 1;
+  }
+
+  /* The number has room for three figures, so that titles begin in one column; a longer one widens
+     its box, and breaks only past half the row. */
+  .step-number {
+    position: relative;
+    display: inline-block;
+    box-sizing: border-box;
+    min-width: calc(3ch + var(--space-3));
+    max-width: 50%;
+    margin-inline-end: var(--space-1);
+    padding: 0 6px;
+    border-radius: var(--radius-round);
+    background: var(--tint-neutral);
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+    text-align: center;
+  }
+
+  /* The neutral tone is all but the ground of a nested row, which is darkened instead. */
+  .nested .step-number {
+    background: var(--well);
+  }
+
+  /* Keeps the space after the word, so that a copied row reads with it. */
+  .step-number > .visually-hidden {
+    white-space: pre;
+  }
+
   .fold {
     display: flex;
     align-items: baseline;

@@ -122,7 +122,7 @@ async function readPlan(page: Page, sessions: TestSessions, project: string) {
   const read = page
     .locator('[data-view="initiative"]')
     .getByRole("listitem")
-    .filter({ hasText: "Phase 20:" });
+    .filter({ has: page.locator(".step-number", { hasText: /^Phase 20$/ }) });
   const open = async () => {
     await page.goto(`/#${sid}`);
     await page.locator('[data-view="initiative"] .view-fold').click();

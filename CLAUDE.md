@@ -508,9 +508,10 @@ keeps such a board running and needs no Playwright.
   rules.
 - `tokens.css` follows the system's scheme, and `data-theme` on `<html>` wins over it; a
   `color-scheme` meta before the stylesheet in `index.html` names both. Every corner is square
-  (`--radius: 0`) but the round ends of a count that stands alone (`--radius-round`). `--needs`, the
-  amber, fills only what waits for the user. Text keeps a contrast of at least 4.92:1 in light and
-  4.63:1 in dark against what it stands on; no test holds it.
+  (`--radius: 0`) but the round ends of a count that stands alone and of the number of a phase or
+  task (`--radius-round`). `--needs`, the amber, fills only what waits for the user. Text keeps a
+  contrast of at least 4.92:1 in light and 4.63:1 in dark against what it stands on; no test holds
+  it.
 - `npm run build` in `web/` makes `web/dist`: `index.html`, the files of `web/public/` at its root,
   and one script and one stylesheet with a content hash in their names under `assets/`. The server
   serves every file of it under its name, `/` being `index.html`, so a new file needs no line there.

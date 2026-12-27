@@ -14,18 +14,24 @@ const minutesAgo = (minutes: number) =>
 
 const section = (page: Page) => page.locator('[data-view="initiative"]');
 
-/** The row whose name starts with `name`, such as "Phase 3:". */
+/** The row of the phase or task `name`, such as "Phase 3". */
 const rowOf = (page: Page, name: string) =>
   section(page)
     .getByRole("listitem")
-    .filter({ has: page.locator(".title", { hasText: new RegExp(`^${name}`) }) });
+    .filter({ has: page.locator(".step-number", { hasText: new RegExp(`^${name}$`) }) });
+
+/** The row that folds the completed phases, such as "2 completed phases". */
+const completedRow = (page: Page, name: string) =>
+  section(page)
+    .getByRole("listitem")
+    .filter({ has: page.locator(".title", { hasText: new RegExp(`^${name}$`) }) });
 
 const foldOf = (row: Locator) => row.locator("button.fold");
 
 async function openSection(page: Page, sid: string): Promise<void> {
   await page.goto(`/#${sid}`);
   await section(page).locator(".view-fold").click();
-  await expect(rowOf(page, "Phase \\d+:").first()).toBeVisible();
+  await expect(rowOf(page, "Phase \\d+").first()).toBeVisible();
 }
 
 async function expectNoSidewaysScrolling(page: Page): Promise<void> {
@@ -40,12 +46,12 @@ async function expectFullWidth(row: Locator, text: string): Promise<void> {
   const paragraph = row.getByRole("paragraph");
   await expect(paragraph).toHaveText(text);
   const facts = row.locator(".row");
-  const [described, room, title] = [
+  const [described, room, number] = [
     await rectangleOf(paragraph),
     await rectangleOf(facts),
-    await rectangleOf(row.locator(".title")),
+    await rectangleOf(row.locator(".step-number")),
   ];
-  expect(described.left).toBeCloseTo(title.left, 0);
+  expect(described.left).toBeCloseTo(number.left, 0);
   expect(described.width).toBeCloseTo(room.width, 0);
   for (const fact of await facts.locator(":scope > :not(p)").all())
     expect(described.top).toBeGreaterThanOrEqual((await rectangleOf(fact)).bottom - 1);
@@ -81,6 +87,7 @@ test("rows say when a step started, or when it finished and how long it ran", as
           ],
         },
         {
+          id: 128,
           title: "Member records",
           status: "completed",
           startedAt: minutesAgo(3 * 1440 + 200.4),
@@ -91,18 +98,31 @@ test("rows say when a step started, or when it finished and how long it ran", as
   });
   await page.clock.install();
   await openSection(page, sid);
-  await foldOf(rowOf(page, "1 completed phase")).click();
+  await foldOf(completedRow(page, "1 completed phase")).click();
 
-  const running = rowOf(page, "Task 2:");
-  await expect(rowOf(page, "Phase 1:")).toContainText("started 5 h ago");
-  await expect(rowOf(page, "Task 1:")).toContainText(
+  const running = rowOf(page, "Task 2");
+  await expect(rowOf(page, "Phase 1")).toContainText("started 5 h ago");
+  await expect(rowOf(page, "Task 1")).toContainText(
     "finished 4 h ago, ran 1 h 20 min",
   );
   await expect(running).toContainText("started 12 min ago");
-  await expect(rowOf(page, "Task 3:")).not.toContainText(/started \d|finished/);
-  await expect(rowOf(page, "Phase 2:")).toContainText(
+  await expect(rowOf(page, "Task 3")).not.toContainText(/started \d|finished/);
+  await expect(rowOf(page, "Phase 128")).toContainText(
     "finished 3 d ago, ran 3 h 10 min",
   );
+  const titleStart = async (name: string) =>
+    (await rectangleOf(rowOf(page, name).locator(".title"))).left;
+  expect(await titleStart("Phase 128")).toBeCloseTo(await titleStart("Phase 1"), 0);
+  const seen = await section(page)
+    .getByRole("listitem")
+    .evaluateAll((items) =>
+      items.map((item) => {
+        const shown = item.cloneNode(true) as Element;
+        for (const hidden of shown.querySelectorAll(".visually-hidden")) hidden.remove();
+        return shown.textContent!.trim();
+      }),
+    );
+  expect(seen.filter((text) => /^(Phase|Task) /.test(text))).toEqual([]);
   await expectNoSidewaysScrolling(page);
 
   const element = await running.elementHandle();
@@ -139,17 +159,27 @@ test("a description is in the page only while its row is open, and stays open ov
     },
   });
   await openSection(page, sid);
-  const phase = rowOf(page, "Phase 1:");
-  const task = rowOf(page, "Task 1:");
+  const phase = rowOf(page, "Phase 1");
+  const task = rowOf(page, "Task 1");
   const described = section(page).getByText(/due date|named card-index/);
   await expect(described).toHaveCount(0);
+
+  await expect(foldOf(phase)).toHaveAccessibleName("Phase 1 Card index");
+  const copied = await phase.locator(".step-name").evaluate((name) => {
+    getSelection()!.selectAllChildren(name);
+    const text = getSelection()!.toString();
+    getSelection()!.removeAllRanges();
+    return text;
+  });
+  expect(copied).toBe("Phase 1 Card index");
 
   await foldOf(phase).click();
   await expectFullWidth(phase, ofPhase.trim());
   await expect(phase.locator("b")).toHaveCount(0);
   await expect(described).toHaveCount(1);
-  await expect(foldOf(rowOf(page, "Task 2:"))).toHaveCount(0);
+  await expect(foldOf(rowOf(page, "Task 2"))).toHaveCount(0);
 
+  await expect(foldOf(task)).toHaveAccessibleName("Task 1 Scan");
   await foldOf(task).click();
   await expectFullWidth(task, ofTask);
   await expectNoSidewaysScrolling(page);
@@ -203,7 +233,9 @@ async function rowsBelow(page: Page, row: Locator) {
     const element = (await locator.elementHandle())!;
     const box = await element.evaluate((item: Element) => {
       const { top, bottom } = item.getBoundingClientRect();
-      return { top, bottom, name: item.querySelector(".title")!.textContent };
+      /* The row of the completed phases has a title alone. */
+      const name = item.querySelector(".step-name, .title")!.textContent;
+      return { top, bottom, name };
     });
     if (box.top >= bottom - 1 && box.bottom <= height)
       rows.push({ element, name: box.name, top: box.top });
@@ -217,8 +249,8 @@ const CHANGES = [
     read: 24,
     to: { status: "in_progress", startedAt: minutesAgo(12.2) },
     async arrived(page: Page) {
-      const names = section(page).locator(".title");
-      await expect(names.nth(14)).toHaveText("Phase 24: Shelf 24");
+      const names = section(page).locator(".step-name");
+      await expect(names.nth(14)).toHaveText("Phase 24 Shelf 24");
     },
   },
   {
@@ -230,8 +262,8 @@ const CHANGES = [
       completedAt: minutesAgo(12.2),
     },
     async arrived(page: Page) {
-      await expect(rowOf(page, "2 completed phases")).toHaveCount(1);
-      await expect(rowOf(page, "Phase 10:")).toHaveCount(0);
+      await expect(completedRow(page, "2 completed phases")).toHaveCount(1);
+      await expect(rowOf(page, "Phase 10")).toHaveCount(0);
     },
   },
 ];
@@ -250,7 +282,7 @@ for (const anchoring of [true, false]) {
       await openSection(page, sid);
       if (!anchoring)
         await page.addStyleTag({ content: "* { overflow-anchor: none }" });
-      const row = rowOf(page, `Phase ${read}:`);
+      const row = rowOf(page, `Phase ${read}`);
       await foldOf(row).click();
       await expect(row.getByRole("paragraph")).toBeVisible();
       /* Just under the edge, so that it is the first row in sight. */
@@ -283,9 +315,9 @@ for (const anchoring of [true, false]) {
     await openSection(page, sid);
     if (!anchoring)
       await page.addStyleTag({ content: "* { overflow-anchor: none }" });
-    const row = rowOf(page, "Phase 24:");
+    const row = rowOf(page, "Phase 24");
     await scrollRowTo(listsScroller(page, project.name), row, 300);
-    const above = rowOf(page, "Phase 23:");
+    const above = rowOf(page, "Phase 23");
     const places = async () => [
       (await rectangleOf(above)).top,
       (await rectangleOf(row)).top,

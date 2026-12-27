@@ -954,15 +954,15 @@ and `Phase 45: The Initiative Section, 5 of 12 tasks, waits for CI: running`. Fu
 progress are counted, and a problem with the files is named.
 
 Unfolded, it lists the phases that are not completed, in the order they will be done in, then the
-completed ones, folded into one row, the latest first. A phase shows
-its title, what it is doing, its task count, and its pull request or else its branch and a link to
-its commit. The pull request shows the state and checks of the session's `pr` item with the same
+completed ones, folded into one row, the latest first. A phase and a task show their number, in a
+small box, and their title. A phase also shows what it is doing, its task count, and its pull
+request or else its branch and a link to its commit. The pull request shows the state and checks of the session's `pr` item with the same
 address. A row also says how much of the phase's files could not be read, since when a file has been
 unreadable and of when the reading shown in its place is, and, for a phase in progress, when its
 files last changed. A phase unfolds to its tasks, each with what it is doing, its type unless it is
 `implementation`, its model and its review result; the first phase in progress is unfolded at first.
 The browser remembers what you folded and unfolded, for the 50 initiatives used last. The rows are
-not items: they have no numbers, the keyboard cursor passes them and the section is left out while
+not items: they have no item numbers, the keyboard cursor passes them and the section is left out while
 you search.
 
 The order of the phases that are not completed: first the completed ones whose row warns, which stay

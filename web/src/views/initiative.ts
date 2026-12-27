@@ -109,12 +109,12 @@ function draw(row: Row, tools: ViewTools): VNode {
   if (row.kind === "phase")
     return tools.row(
       foldOf(row),
-      title(titled(row.label, row.title), tools),
+      stepName("Phase", row, tools),
       phaseFacts(row, tools),
     );
   return tools.row(
     { ...foldOf(row), nested: true },
-    title(titled("Task " + row.id, row.title), tools),
+    stepName("Task", row, tools),
     taskFacts(row, tools),
   );
 }
@@ -123,8 +123,35 @@ function foldOf(row: { foldable: boolean; open: boolean }) {
   return { foldable: row.foldable, open: row.open };
 }
 
-function titled(label: string, title: string): string {
-  return label + (title ? ": " + title : "");
+/* The name of a phase's or a task's row, as running text: a title that wraps goes on below the
+   number, so the box takes room of the first line alone. */
+function stepName(
+  word: "Phase" | "Task",
+  row: { id: string; title: string },
+  tools: ViewTools,
+): VNode {
+  return tools.element(
+    "span",
+    { class: "step-name" },
+    stepNumber(word, row.id, tools),
+    " ",
+    title(row.title, tools),
+  );
+}
+
+/* The number in its box. The word is for assistive technology alone, to which the number by itself
+   would not say what it counts. */
+function stepNumber(
+  word: "Phase" | "Task",
+  id: string,
+  tools: ViewTools,
+): VNode {
+  return tools.element(
+    "span",
+    { class: "step-number" },
+    tools.element("span", { class: "visually-hidden", text: word + " " }),
+    id,
+  );
 }
 
 function title(text: string, tools: ViewTools): VNode {

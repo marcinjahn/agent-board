@@ -36,7 +36,7 @@ const {
 
 /* A row of any kind. */
 type AnyRow = { key: string; kind: Row["kind"] } & Partial<
-  Omit<PhaseRow & Omit<TaskRow, "kind">, "key" | "kind"> & { text: string }
+  Omit<PhaseRow & Omit<TaskRow, "kind">, "key" | "kind"> & { text: string; label: string }
 >;
 
 const rows = (
@@ -876,7 +876,9 @@ test("the task an item names changes no row", () => {
 });
 
 test("a plan of one phase, and one that has not arrived or is empty", () => {
-  assert.deepStrictEqual(keys(rows(plan(phase("1")), {}, [])), ["phase/1"]);
+  const single = rows(plan(phase("1")), {}, []);
+  assert.deepStrictEqual(keys(single), ["phase/1"]);
+  assert.strictEqual(single[0].id, "1");
   assert.deepStrictEqual(rows(null, {}, []), [
     { key: "loading", kind: "loading", text: "Loading the plan" },
   ]);
