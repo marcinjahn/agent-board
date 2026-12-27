@@ -4,11 +4,11 @@
 import type { ComponentChildren } from "preact";
 
 import { barStands } from "../frame.ts";
-import { needsWords } from "../marks.ts";
+import { NEEDS_YOU, needsWords } from "../marks.ts";
 import type { ShownViews } from "../rules/page-layout.ts";
 import * as NotificationRules from "../rules/notification-rules.ts";
 import type { ShownState } from "../rules/session-state.ts";
-import { ago } from "../rules/time-ago.ts";
+import { ago, WIDEST_AGO } from "../rules/time-ago.ts";
 import { displayedTitle, isEnded, sessionShown, waitingCount } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
 import * as LayoutStore from "../stores/layout.ts";
@@ -166,7 +166,15 @@ function Full({ views, title, labels, state, updatedAt }: Titled & SessionFacts 
 }
 
 function StateLine({ children }: { children: ComponentChildren }) {
-  return <div class="state-line">{children}</div>;
+  return (
+    <div
+      class="state-line"
+      data-band-words={NEEDS_YOU}
+      data-widest-times={WIDEST_AGO.join("\n")}
+    >
+      {children}
+    </div>
+  );
 }
 
 function UpdatedLabel({ at, stale }: { at: string; stale: boolean }) {

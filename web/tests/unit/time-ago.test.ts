@@ -1,12 +1,13 @@
 import assert from "node:assert";
 import { test } from "vitest";
 
-import { ago, duration } from "../../src/rules/time-ago.ts";
+import { ago, duration, WIDEST_AGO } from "../../src/rules/time-ago.ts";
 
 const START = "2026-01-01T10:00:00Z";
 const SECOND = 1;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 const after = (seconds: number) =>
   new Date(Date.parse(START) + seconds * 1000).toISOString();
@@ -40,4 +41,17 @@ test("there is no duration without two usable times in their order", () => {
 
 test("a time in the future was just now", () => {
   assert.strictEqual(ago(new Date(Date.now() + HOUR * 1000).toISOString()), "just now");
+});
+
+test("each wording of a time up to 999 days has one of the widest in its form", () => {
+  const every = (unit: number, count: number) =>
+    Array.from({ length: count }, (_, index) => index * unit);
+  const ages = [...every(MINUTE, 60), ...every(HOUR, 24), ...every(DAY, 1000)];
+  for (const age of ages) {
+    const text = ago(new Date(Date.now() - age * 1000).toISOString());
+    const covered = WIDEST_AGO.some((widest) =>
+      new RegExp("^" + widest.replace(/0+/, (zeros) => `\\d{1,${zeros.length}}`) + "$").test(text),
+    );
+    assert.ok(covered, text);
+  }
 });

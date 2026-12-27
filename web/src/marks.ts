@@ -26,6 +26,8 @@ export function markAttributes(
   };
 }
 
+export const NEEDS_YOU = "Needs you";
+
 function needsYouWords(count: number): string {
   return count + " need you";
 }
@@ -37,14 +39,14 @@ export function countAttributes(count: number, state?: string) {
   return {
     class: "count count-mark",
     role: "img" as const,
-    title: state ?? "Needs you",
+    title: state ?? NEEDS_YOU,
     "aria-label": state === undefined ? needs : state + ", " + needs,
   };
 }
 
 /* What stands beside the count of what needs the user: the state itself where it is that. */
 export function needsWords(shown: Pick<ShownState, "state" | "label">): string {
-  return shown.state === "waiting" ? shown.label : "Needs you";
+  return shown.state === "waiting" ? shown.label : NEEDS_YOU;
 }
 
 /* The buttons of the view switch, in their order. */
@@ -64,7 +66,7 @@ export function viewButtonAttributes(view: View, current: View) {
 
 /* The count on a button of the view switch. */
 export function viewCountAttributes(count: number) {
-  return { class: "count", title: "Needs you", "aria-label": needsYouWords(count) };
+  return { class: "count", title: NEEDS_YOU, "aria-label": needsYouWords(count) };
 }
 
 export function troubleDrawing(tone: SignTone): DrawingName {

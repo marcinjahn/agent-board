@@ -10,6 +10,9 @@ export function ago(iso: string): string {
   return Math.round(hours / 24) + " d ago";
 }
 
+/* The widest wording of each form `ago()` has, where all figures are equally wide. */
+export const WIDEST_AGO = ["just now", "00 min ago", "00 h ago", "000 d ago"];
+
 type Time = string | null | undefined;
 
 /* `time` as a number to compare, or null where there is none or it cannot be parsed. */

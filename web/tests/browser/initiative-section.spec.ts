@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { listsScroller, poll, scrollRowTo } from "./decisions-view";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
+import { useWideFont } from "./support/wide-font";
 import type { Session } from "../../../scripts/lib/throwaway-board.mjs";
 
 type Plan = NonNullable<Session["initiative"]>;
@@ -39,6 +40,13 @@ async function expectNoSidewaysScrolling(page: Page): Promise<void> {
     const { width, visibleWidth } = await scrollOf(page.locator(scroller));
     expect(width, `the width of ${scroller}`).toBeLessThanOrEqual(visibleWidth);
   }
+}
+
+/** The titles of phases with numbers of one and of three figures begin at one x. */
+async function expectTitlesInOneColumn(page: Page): Promise<void> {
+  const titleStart = async (name: string) =>
+    (await rectangleOf(rowOf(page, name).locator(".title"))).left;
+  expect(await titleStart("Phase 128")).toBeCloseTo(await titleStart("Phase 1"), 0);
 }
 
 /** Under everything that is written in the row, as wide as the row is. */
@@ -110,9 +118,7 @@ test("rows say when a step started, or when it finished and how long it ran", as
   await expect(rowOf(page, "Phase 128")).toContainText(
     "finished 3 d ago, ran 3 h 10 min",
   );
-  const titleStart = async (name: string) =>
-    (await rectangleOf(rowOf(page, name).locator(".title"))).left;
-  expect(await titleStart("Phase 128")).toBeCloseTo(await titleStart("Phase 1"), 0);
+  await expectTitlesInOneColumn(page);
   const seen = await section(page)
     .getByRole("listitem")
     .evaluateAll((items) =>
@@ -132,6 +138,9 @@ test("rows say when a step started, or when it finished and how long it ran", as
   expect(await running.evaluate((now, before) => now === before, element)).toBe(
     true,
   );
+
+  await useWideFont(page);
+  await expectTitlesInOneColumn(page);
 });
 
 test("a description is in the page only while its row is open, and stays open over a reload", async ({

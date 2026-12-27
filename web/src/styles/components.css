@@ -383,10 +383,31 @@
      the gap before it, and it is kept whether something needs the user or not. So the state's
      words break at the same place with a count as without, and the head has one height. */
   .state-line:has(> :is(.state, .needs-band)) {
-    --band-room: calc(3.5 * var(--space-4) + 5.4 * var(--text-small));
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) var(--band-room);
+    grid-template-columns: auto minmax(0, 1fr) max-content;
     gap: var(--space-1) 0;
+  }
+
+  /* What keeps a place is an unseen copy of the widest text that can stand there, so the place is
+     wide enough in any font. A copy has no height. */
+  .state-line:has(> .state)::before,
+  .state-line:has(> .state)::after {
+    height: 0;
+    margin-inline-start: var(--space-2);
+    overflow: clip;
+    visibility: hidden;
+    font-size: var(--text-small);
+    font-variant-numeric: tabular-nums;
+    white-space: pre;
+  }
+
+  /* The band as one text: the weight is the count's, the heavier of the two, and the padding is
+     that of the count and of the words together. */
+  .state-line:has(> .state)::before {
+    content: "0000" attr(data-band-words);
+    grid-area: 1 / 3;
+    padding-inline: calc(var(--space-2) + 2px);
+    font-weight: 700;
   }
 
   .state-line > .state {
@@ -402,6 +423,7 @@
   .state-line > .since {
     grid-area: 2 / 2 / 3 / -1;
     line-height: var(--leading-small);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
@@ -451,18 +473,27 @@
     grid-area: 1 / 3;
     justify-self: end;
     margin-inline-start: var(--space-2);
+    white-space: nowrap;
   }
 
-  /* From the width at which "Claude is working", a trouble sign, the time and the band stand side
-     by side, the state is one line. The time and the band have a room of their own, so what is left
-     for the state's words is the same at any minute and with any count; a longer state breaks
-     inside its own fill. */
+  /* From about the width at which "Claude is working", a trouble sign, the time and the band stand
+     side by side, the state is one line. The time and the band have a place of their own, so what
+     is left for the state's words is the same at any minute and with any count; a longer state, or
+     one in a wider font, breaks inside its own fill. */
   @container head (min-width: 386px) {
     .state-line:has(> .state) {
-      --since-room: calc(var(--space-2) + 5.3 * var(--text-small));
       grid-template-columns:
-        minmax(0, max-content) auto var(--since-room)
-        minmax(0, 1fr) var(--band-room);
+        minmax(0, max-content) auto max-content
+        minmax(0, 1fr) max-content;
+    }
+
+    .state-line:has(> .state)::before {
+      grid-area: 1 / 5;
+    }
+
+    .state-line:has(> .state)::after {
+      content: attr(data-widest-times);
+      grid-area: 1 / 3;
     }
 
     .state-line:has(> .needs-band:first-child) {
@@ -491,7 +522,7 @@
 
   .now-line {
     display: grid;
-    grid-template-columns: var(--space-12) minmax(0, 1fr);
+    grid-template-columns: minmax(var(--space-12), max-content) minmax(0, 1fr);
     align-items: baseline;
     column-gap: var(--space-2);
   }
