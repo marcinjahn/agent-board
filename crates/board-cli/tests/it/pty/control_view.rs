@@ -325,13 +325,18 @@ impl ControlView {
     /// Closes the WebSocket in an orderly way, as a page that is closed does, and waits for the
     /// server to answer. Dropping the client instead ends the connection abruptly.
     pub fn close(&mut self) {
-        {
-            let _writing = lock(&self.writing);
-            self.socket
-                .close(None)
-                .unwrap_or_else(|error| panic!("the page cannot close: {error}"));
-        }
+        self.send_close();
         self.wait_for_close();
+    }
+
+    /// Sends the close frame of a page that is closed, and waits for nothing. A view that
+    /// [discards](Self::discard_from_now_on) goes on taking what the server sends until the server
+    /// has closed the connection.
+    pub fn send_close(&mut self) {
+        let _writing = lock(&self.writing);
+        self.socket
+            .close(None)
+            .unwrap_or_else(|error| panic!("the page cannot close: {error}"));
     }
 
     /// Stops reading the socket, as a page that hangs does: what the server sends piles up in the

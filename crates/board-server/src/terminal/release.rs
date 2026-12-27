@@ -98,6 +98,7 @@ mod tests {
         assert!(!release.answered());
         assert!(release.answered());
     }
+
     #[test]
     fn the_reply_to_a_progress_mark_does_not_count_for_a_release() {
         let mut release = PendingRelease::default();

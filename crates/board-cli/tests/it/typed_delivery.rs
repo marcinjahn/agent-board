@@ -590,6 +590,53 @@ mod the_prompt_a_page_holds {
     }
 
     #[test]
+    fn takes_an_answer_only_after_all_a_page_sent_that_closed_at_once() {
+        const FRAMES: usize = 460;
+        const LARGE_EVERY: usize = 8;
+        const LARGE_BYTES: usize = 4096;
+        /// How long the session host still reads nothing after the page went, so that by then only a
+        /// part of the input is written to it.
+        const HOST_PAUSE: Duration = Duration::from_millis(1500);
+        /// Longer than the server waits for the session host, so that a failure tells how much
+        /// input was lost.
+        const BACKLOG_PATIENCE: Duration = Duration::from_secs(65);
+        let world = hooked_world();
+        let session = launched(&world, Location::Host);
+        let mut page = page_with_draft(&world, &session, PATH_PASTE);
+        page.discard_from_now_on();
+        session.print_without_pause();
+        let answer = answer(&world, &session.sid, "choice", "A");
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+        let backlog: Vec<String> = (0..FRAMES)
+            .map(|frame| {
+                let small = format!("{frame} ");
+                if frame % LARGE_EVERY == 0 {
+                    small.repeat(LARGE_BYTES / small.len())
+                } else {
+                    small
+                }
+            })
+            .collect();
+
+        session.while_silent(|| {
+            for input in &backlog {
+                page.send_input(input.as_bytes());
+            }
+            page.send_message("Look at this picture.");
+            page.send_close();
+            thread::sleep(HOST_PAUSE);
+        });
+
+        session.expect_typed_within(&backlog.concat(), BACKLOG_PATIENCE);
+        assert_eq!(session.next_prompt(), "Look at this picture.");
+        assert_eq!(session.next_prompt(), answer);
+        thread::sleep(QUIET);
+        session.assert_nothing_more_typed();
+        session.quit();
+    }
+
+    #[test]
     fn takes_an_answer_once_the_page_is_gone() {
         let world = hooked_world();
         let session = launched(&world, Location::Host);

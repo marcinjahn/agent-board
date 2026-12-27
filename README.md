@@ -790,8 +790,25 @@ The board's own writes do not cross: an answer given while the page is putting a
 prompt waits and is typed after that image's message. The page renews that wait at each step, and it
 ends at the latest 120 seconds after the last one, so a page that went to sleep does not keep it back.
 An image you pasted without sending it stays a draft, and a later answer goes out joined to it.
-Input from a page that fell far behind and connected again, or that was closed, may still be
-overtaken by an answer.
+
+**What you typed outlives its page.** When a page is closed or its connection dies, the board still
+types all the input it had received from it, and an answer that waits for the page is typed only
+after that. It gives up after 30 seconds, or earlier once the session has taken nothing for 10
+seconds; what is left then is dropped, and the server's log says how much, never what. Stopping the
+board server, or revoking the page's device, cuts the wait to 1 second. A backlog too large for
+these limits and a stop of the server can therefore still lose input of that page, and an answer is
+then typed without it.
+
+A page that comes back types after the old one, so what you type there can take as long to show. So
+can what you type in any page opened on that session since, and any page that puts an image into the
+prompt meanwhile waits too. A connection that dies without saying so is noticed after up to 6
+seconds, and what a page that came back sends before that can be typed first.
+
+A page that falls so far behind the session's output that the board shows it the session anew keeps
+its input as well: it is typed once the old connection is done, within the same limits. Until then,
+and until the session is joined again, the page's picture can stand still. Input typed while a page
+connects for the first time, or while the board has lost the session and looks for it, is still
+dropped.
 
 ### Pull requests that list themselves
 
@@ -1556,7 +1573,9 @@ seconds, unless a page takes the size again within them; a reconnecting page doe
 update does not resize the session twice. A connection that dies without saying so, such as a phone
 that lost its network or a laptop that went to sleep, is noticed too: the board server pings the page
 every 2 seconds and ends a connection it has heard nothing from for 6 seconds, so the desktop
-terminal has the size back about 10 seconds after the connection died. The page does not have to do
+terminal has the size back about 10 seconds after the connection died. While input of the page is still
+being typed (see [Answers from the page](#answers-from-the-page)), the 5 seconds begin only after it,
+so the size can come back up to 30 seconds later than that. The page does not have to do
 anything for this, and a page that is only slow is kept as long as it answers. With no desktop terminal attached, the size stays as it
 is when the page leaves. Typing a key in a desktop terminal takes the size back, as does clicking
 into its window while the program has focus reporting on.

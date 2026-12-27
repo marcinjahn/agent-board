@@ -119,6 +119,29 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   ordered (`prompt_turns.rs`): an answer given while the page puts an image into the prompt is typed
   after that image's message. For that, `terminal/release.rs` lets a page's release count only once
   the session host has answered `ConfirmHandled` with `Handled`.
+- Input the relay accepted is still typed after its page went, and the page's hold on the prompt
+  lasts until then. The relay (`terminal/relay.rs`) writes what waits, closes only its writing half
+  and reads on until the session host closes the connection. Never close both halves at once: a
+  session host that cannot write to a viewer removes it and drops the input it has not handled yet.
+- That wait ends at `FINISH_LIMIT` at the latest, and after `STALL_LIMIT` (10 s) without progress. A
+  stop of the server or a revocation cuts it to `HOST_CLOSE_TIMEOUT` (1 s), so every wait there has
+  to watch `closing`. Progress shows in the writes and in the replies to progress marks, a
+  `ConfirmHandled` after every `MARK_INTERVAL` inputs and messages; `release.rs` tells their replies
+  from those to a release. A session host that does not confirm shows none after the last write.
+- The time a session host takes follows the number of inputs more than their size, so the relay
+  stops reading a page above `OUTBOX_LIMIT_COUNT` (512) waiting inputs and messages as well as above
+  `OUTBOX_LIMIT_BYTES` (1 MiB).
+- `finishing.rs` knows which page connections are finishing. A newer connection to the same session
+  host writes nothing until the older ones are done, for `FINISH_LIMIT` at most, and takes its turn
+  at the prompt only after that wait, because the older one may need it. That wait is no stall;
+  waiting for the prompt behind a delivery is one. Input a returning page sends before the old one
+  is noticed as gone (`PAGE_SILENCE_LIMIT`, 6 s) can be typed first.
+- A page that falls behind has its session joined again. The old connection is left in the same way,
+  and what was not written to it goes to the new one after it. Where the old one does not finish,
+  what waits is dropped, since nothing may overtake what the session host may still handle. Input
+  during the first join, or after a lost connection, is dropped as well.
+- What is given up is logged with counts only, never with typed text. A stop of the server logs
+  nothing.
 - Tests type only into stand-ins they started.
 
 ## Initiatives
@@ -773,7 +796,11 @@ keeps such a board running and needs no Playwright.
   server). The 5-second wait before a gone page's size is handed over is real time in those tests.
 - The relay's loop (keepalive pings, the silence limit, and not counting silence while the session
   host does not read) is tested in `crates/board-server/src/terminal/relay.rs` with a stand-in page,
-  and short timings handed to the loop; there is no setting for the timings. The frozen-page tests in
+  and short timings handed to the loop; there is no setting for the timings. So are the wait for the
+  session host after a page went or fell behind, its limits, and the wait for an older connection. The
+  whole way, with a real session host, is
+  `takes_an_answer_only_after_all_a_page_sent_that_closed_at_once` in
+  `crates/board-cli/tests/it/typed_delivery.rs`. The frozen-page tests in
   `crates/board-cli/tests/it/control_view.rs` use the real 6-second limit and the real 5-second wait.
 - Tests keep images in a temporary state directory, never under the real `~/.claude`, and never
   read or write the clipboard.
