@@ -10,7 +10,6 @@ type Row = { key: string; mark: string };
 type RowSource = {
   item: unknown;
   delivery?: unknown;
-  writing?: boolean;
   editing?: boolean;
   ended?: boolean;
 };
@@ -46,9 +45,6 @@ var UNDRAWN = [
 ];
 var UNDRAWN_OF_USER = ["seq"];
 
-/* Not JSON, so no item's mark can equal it. */
-var WRITING = "writing";
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -80,11 +76,8 @@ function sortedFields(name: string, value: unknown): unknown {
   return sorted;
 }
 
-/* `delivery` is what the row shows of the user's answer, its buttons included. While the row's item
-   is being written the mark stays the same whatever the item holds, so the row is replaced only
-   when the writing starts and when it ends. */
+/* `delivery` is what the row shows of the user's answer, its buttons included. */
 function rowMark(row: RowSource): string {
-  if (row.writing) return WRITING;
   return JSON.stringify(
     [drawn(row.item), row.delivery, !!row.editing, !!row.ended],
     sortedFields,

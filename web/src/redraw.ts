@@ -5,6 +5,7 @@ import { dropCopyAdvice } from "./board-changes.ts";
 import type { DecisionsSnapshot } from "./components/decisions-view.tsx";
 import { readPageState } from "./components/page-states.tsx";
 import { readHeader } from "./components/session-header.tsx";
+import { rowElement } from "./components/tracked-row.ts";
 import {
   applyControlParts,
   rescaleTerminalSoon,
@@ -13,16 +14,18 @@ import {
   showSideBySide,
 } from "./control-view.ts";
 import { isInDecisions, markCursor } from "./cursor.ts";
-import { readLists, withTakenBack } from "./decisions-lists.ts";
+import { readLists, withItemAnew, withTakenBack } from "./decisions-lists.ts";
 import { showEndControl } from "./end-session.ts";
-import { itemAt, keyOf, refOf, rowOf } from "./item-place.ts";
+import { keyOf, refOf, rowKeyOf, rowOf } from "./item-place.ts";
+import type { ItemRef } from "./item-place.ts";
 import {
   barHasFocus,
+  changeDecisions,
   drawBar,
+  drawBarTitle,
   drawDecisions,
   drawPage,
   drawParts,
-  drawTakenBackLists,
   listScroll,
   measureBar,
   placeStartForm,
@@ -35,7 +38,7 @@ import * as PageLayout from "./rules/page-layout.ts";
 import type { ShownViews } from "./rules/page-layout.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import type { HadFocus } from "./rules/session-follow.ts";
-import { controlState, currentSession } from "./sessions.ts";
+import { controlState, currentSession, itemsShown } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
@@ -138,6 +141,34 @@ function typingInDecisions(): boolean {
   );
 }
 
+/* Draws at once what the user has just done to an item, or what became of it. Where something holds
+   the redraw back, only the item's own row and what counts it are drawn, and the rest waits. A field
+   of the same row is no hold: what was typed there stays in the drafts. */
+export function redrawItem(of: ItemRef): void {
+  const elsewhere = !rowElement(rowKeyOf(of))?.contains(document.activeElement);
+  if (!DrawingStore.pressed.value && !(typingInDecisions() && elsewhere)) {
+    redraw();
+    return;
+  }
+  DrawingStore.renderDeferred.value = true;
+  const lists = DrawingStore.lists.value;
+  const session = currentSession();
+  if (!lists || !session || lists.sid !== session.id || of.sid !== session.id) return;
+  const top = listScroll();
+  const shown = LayoutStore.shown.value;
+  keepPlace(() => {
+    const focus = rememberFocus();
+    const anew = withItemAnew(lists, session, of);
+    DrawingStore.lists.value = anew;
+    changeDecisions({ header: readHeader(session, shown), lists: anew });
+    drawPage({ arrangement: LayoutStore.arrangement.value, shown });
+    drawBarTitle();
+    markCursor();
+    restoreFocus(focus);
+  });
+  settleSessionList(top);
+}
+
 /* While the redraw waits, draws anew only the rows whose tick the session has taken back: such a row
    would go on saying that Claude has seen what it asks for again. The row of an action has no text
    field, so nothing typed is lost with it. */
@@ -145,12 +176,14 @@ function drawTakenBack(): void {
   const drawn = DrawingStore.lists.value;
   const session = currentSession();
   if (!drawn || !session || drawn.sid !== session.id) return;
-  const lists = withTakenBack(drawn, session, (id) => itemAt({ sid: drawn.sid, id }));
+  const items = itemsShown(session.id);
+  const itemNow = (id: string) => items.find((item) => item.id === id) ?? null;
+  const lists = withTakenBack(drawn, session, itemNow);
   if (!lists) return;
   keepPlace(() => {
     const focus = rememberFocus();
     DrawingStore.lists.value = lists;
-    drawTakenBackLists(lists);
+    changeDecisions({ lists });
     restoreFocus(focus);
   });
 }

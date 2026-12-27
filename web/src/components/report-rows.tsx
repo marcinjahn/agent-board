@@ -62,7 +62,7 @@ export function UnreadReportRow({ sid, entry, searching }: RowOf<StoredEntry>) {
 }
 
 function ReportControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
-  const { item, writing, editing } = entry;
+  const { item, editing } = entry;
   const refusal = useRefusal(entry, editing);
   return (
     <>
@@ -70,25 +70,17 @@ function ReportControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
         <AnswerForm
           of={of}
           words={{ hint: "Type your reply", name: "Your reply", submit: "Send reply" }}
-          busy={writing}
           refusal={refusal.form}
         />
       )}
       <div class="row">
-        <button
-          class="btn"
-          type="button"
-          id={"got-" + of.id}
-          disabled={writing}
-          onClick={() => closeDecision(of)}
-        >
+        <button class="btn" type="button" id={"got-" + of.id} onClick={() => closeDecision(of)}>
           Got it
         </button>
         <button
           class="btn quiet"
           type="button"
           id={"rep-" + of.id}
-          disabled={writing}
           onClick={() => (editing ? leaveReply(of) : openReply(of))}
         >
           {editing ? "Cancel" : "Reply…"}

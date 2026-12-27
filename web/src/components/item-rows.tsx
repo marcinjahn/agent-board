@@ -120,7 +120,7 @@ export function QueueRow(props: RowOf<StoredEntry>) {
 }
 
 function ActionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
-  const { item, delivery, writing } = entry;
+  const { item, delivery } = entry;
   const of = { sid, id: item.id };
   const given = givenBy(item);
   const byAgent = given.by === "agent";
@@ -139,7 +139,6 @@ function ActionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
                 type="checkbox"
                 id={"chk-" + item.id}
                 checked={!!given.done}
-                disabled={writing}
                 onChange={(event) =>
                   save(of, ItemRules.tick(itemAt(of), event.currentTarget.checked))
                 }
@@ -164,7 +163,7 @@ function ActionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
               delivery={delivery}
               given={byAgent ? "Marked done by an agent." : "Marked done."}
             />
-            {delivery.sendAgain && <SendAgainButton of={of} busy={writing} />}
+            {delivery.sendAgain && <SendAgainButton of={of} />}
             <RefusalLine beside text={refusal.beside} />
           </div>
           <IdButton of={of} item={item} />
@@ -210,7 +209,7 @@ function DecisionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
 
 /* What the user answered to a decision or replied to a report, until the item leaves. */
 export function GivenAnswer({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
-  const { item, delivery, writing, close } = entry;
+  const { item, delivery, close } = entry;
   const refusal = useRefusal(entry);
   if (!delivery) return null;
   return (
@@ -223,8 +222,8 @@ export function GivenAnswer({ of, entry }: { of: ItemRef; entry: StoredEntry }) 
         <DeliveryHint delivery={delivery} given="Saved." />
         <AnswerButton of={of} item={item} />
         <ChangeAnswerButton of={of} />
-        {delivery.sendAgain && <SendAgainButton of={of} busy={writing} />}
-        {close && <CloseButton of={of} busy={writing} item={item} />}
+        {delivery.sendAgain && <SendAgainButton of={of} />}
+        {close && <CloseButton of={of} item={item} />}
         <IdButton of={of} item={item} />
         <RefusalLine beside text={refusal.beside} />
       </div>
@@ -233,7 +232,7 @@ export function GivenAnswer({ of, entry }: { of: ItemRef; entry: StoredEntry }) 
 }
 
 function AnswerControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
-  const { item, writing, close } = entry;
+  const { item, close } = entry;
   const options = ItemRules.options(item);
   const refusal = useRefusal(entry, true);
   return (
@@ -247,7 +246,6 @@ function AnswerControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
               index={index}
               option={option}
               recommended={!!option.label && option.label === str(item.recommended)}
-              busy={writing}
             />
           ))}
         </div>
@@ -259,12 +257,11 @@ function AnswerControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
           name: "Your answer",
           submit: "Save answer",
         }}
-        busy={writing}
         refusal={refusal.form}
       />
       {close ? (
         <div class="row">
-          <CloseButton of={of} busy={writing} item={item} />
+          <CloseButton of={of} item={item} />
           <IdButton of={of} item={item} />
           <RefusalLine beside text={refusal.beside} />
         </div>
@@ -280,13 +277,11 @@ function OptionButton({
   index,
   option,
   recommended,
-  busy,
 }: {
   of: ItemRef;
   index: number;
   option: AnswerOption;
   recommended: boolean;
-  busy: boolean;
 }) {
   function choose(): void {
     const { item, missing } = placeOf(of);
@@ -299,7 +294,6 @@ function OptionButton({
       type="button"
       id={"opt-" + of.id + "-" + index}
       data-choice=""
-      disabled={busy}
       onClick={choose}
     >
       <span class="lab">{option.label}</span>
@@ -314,13 +308,11 @@ function OptionButton({
 export function AnswerForm({
   of,
   words,
-  busy,
   refusal,
 }: {
   of: ItemRef;
   /** `hint` stands in the empty field. */
   words: { hint: string; name: string; submit: string };
-  busy: boolean;
   refusal: string | null;
 }) {
   const { drafts } = useRowValues();
@@ -339,10 +331,9 @@ export function AnswerForm({
         placeholder={words.hint}
         aria-label={words.name}
         defaultValue={str(drafts[keyOf(of)])}
-        disabled={busy}
         onInput={(event) => put(RowStore.drafts, keyOf(of), event.currentTarget.value)}
       />
-      <button class="btn primary" type="submit" id={"sub-" + of.id} disabled={busy}>
+      <button class="btn primary" type="submit" id={"sub-" + of.id}>
         {words.submit}
       </button>
       <RefusalLine text={refusal} />

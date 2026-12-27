@@ -2,7 +2,8 @@
    redraw: the open items, the notice of its start, the reports to the user, the custom views, then
    what is finished. */
 
-import { agentControlOf } from "./item-place.ts";
+import { agentControlOf, keyOf, rowKeyOf } from "./item-place.ts";
+import type { ItemRef } from "./item-place.ts";
 import type { Item } from "./payloads.ts";
 import * as ItemRules from "./rules/item-rules.ts";
 import type { CopyControl, Delivery } from "./rules/item-rules.ts";
@@ -15,9 +16,8 @@ import { searchField } from "./rules/search-field.ts";
 import type { SearchField } from "./rules/search-field.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import { found, matches } from "./search.ts";
-import { controlState, isEnded, reportsToRead } from "./sessions.ts";
+import { controlState, isEnded, itemsShown, reportsToRead } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
-import * as BoardStore from "./stores/board.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import { canBeSearched, framedView, viewKey, viewsOf } from "./view-frames.ts";
@@ -29,8 +29,6 @@ export type StoredEntry = {
   mark: string;
   number: number | string;
   item: Item;
-  /** A change of the item is on its way to the board. */
-  writing: boolean;
   /** What is said of the user's answer; null where the row has the answer controls or nothing to
       say. */
   delivery: Delivery | null;
@@ -68,9 +66,8 @@ export type ViewEntry = {
   key: string;
   mark: string;
   row: ViewRow;
-  /** The item that the row is of, if any, and whether a change of it is on its way. */
+  /** The item that the row is of, if any. */
   item: Item | null;
-  writing: boolean;
 };
 
 export type FrameHead = {
@@ -93,9 +90,8 @@ export type CustomView = {
   /** The sentence where there is nothing to show. */
   empty: string | null;
   rows: ViewEntry[];
-  /** The items of the session, any of which a row may draw, and the changes on their way. */
+  /** The items of the session, any of which a row may draw. */
   items: Item[];
-  writing: Record<string, true>;
 };
 
 export type ItemsFrame = {
@@ -139,21 +135,13 @@ export function readLists(session: ListedSession, before: ListsSnapshot | null):
   return {
     sid: session.id,
     shownAs: same ? same.shownAs : ++timesShown,
-    ...readItems(session, same ? drawnGroups(same) : []),
+    ...readItems(session),
     windowNotice: readWindowNotice(session),
-    views: viewsOf(session).flatMap((view) => {
-      const key = viewKey(session.id, view);
-      const drawn = same?.views.find((other) => other.key === key);
-      return readView(session, view, key, drawn?.rows ?? []) ?? [];
-    }),
+    views: viewsOf(session).flatMap((view) => readView(session, view) ?? []),
     search: readSearch(session),
     query: SelectionStore.query.value,
     confirmArchive: SelectionStore.confirmArchive.value === session.id,
   };
-}
-
-function drawnGroups({ items, reports, finished }: ListsSnapshot): ItemGroup[] {
-  return [...items.groups, ...(reports ? [reports.group] : []), ...finished];
 }
 
 /* The sections in outline, as they stand from top to bottom. */
@@ -193,27 +181,13 @@ function readWindowNotice({ id, windowNotice }: ListedSession): WindowNotice | n
   return { key: "window-notice/" + id, mark: text, text };
 }
 
-/* A row whose change is on its way stays as it is, whatever becomes of its item meanwhile. */
-function heldWhileWriting<Entry extends { key: string; mark: string }>(
-  entry: Entry,
-  writing: boolean,
-  drawn: Entry[],
-): Entry | undefined {
-  return writing
-    ? drawn.find((other) => other.key === entry.key && other.mark === entry.mark)
-    : undefined;
-}
-
 /* ---------- custom views ---------- */
 
-function readView(
-  session: ListedSession,
-  view: ViewModule,
-  key: string,
-  drawn: ViewEntry[],
-): CustomView | null {
+function readView(session: ListedSession, view: ViewModule): CustomView | null {
   const frame = framedView(session, view);
   if (!frame) return null;
+  const key = viewKey(session.id, view);
+  const items = itemsShown(session.id);
   const [head, ...rows] = frame.rows;
   const empty = rows.find((row) => row.key === Views.FRAME_KEYS.empty);
   return {
@@ -222,9 +196,8 @@ function readView(
     head: headOf(head),
     headKey: head.key,
     empty: empty && "text" in empty && typeof empty.text === "string" ? empty.text : null,
-    rows: empty ? [] : rows.map((row) => readViewRow(session.id, key, row, drawn)),
-    items: BoardStore.itemsBy.value[session.id] ?? [],
-    writing: RowStore.writing.value,
+    rows: empty ? [] : rows.map((row) => readViewRow(session.id, key, row, items)),
+    items,
   };
 }
 
@@ -234,38 +207,23 @@ function headOf({ rowMark, title, kind, count, progress, notes, open }: HeadRow)
 
 /* The mark of an item's row is also of the item, because the page adds controls of its own to what
    the module draws. */
-function readViewRow(
-  sid: string,
-  frameKey: string,
-  row: ViewRow,
-  drawn: ViewEntry[],
-): ViewEntry {
+function readViewRow(sid: string, frameKey: string, row: ViewRow, items: Item[]): ViewEntry {
   const { itemId } = row;
   if (itemId === undefined)
-    return { key: frameKey + "/" + row.key, mark: row.rowMark, row, item: null, writing: false };
-  const key = SessionFollow.itemKey(sid, itemId);
-  const item = (BoardStore.itemsBy.value[sid] ?? []).find(({ id }) => id === itemId) ?? null;
-  const writing = !!RowStore.writing.value[key];
-  const entry = {
-    key,
-    mark: writing
-      ? ListUpdate.rowMark({ item, writing })
-      : JSON.stringify([row.rowMark, ListUpdate.rowMark({ item })]),
+    return { key: frameKey + "/" + row.key, mark: row.rowMark, row, item: null };
+  const item = items.find(({ id }) => id === itemId) ?? null;
+  return {
+    key: SessionFollow.itemKey(sid, itemId),
+    mark: JSON.stringify([row.rowMark, ListUpdate.rowMark({ item })]),
     row,
     item,
-    writing,
   };
-  const held = heldWhileWriting(entry, writing, drawn);
-  return held ? { ...held, row: { ...held.row, number: row.number } } : entry;
 }
 
 /* ---------- the items ---------- */
 
-/* The items in their groups. `drawn` are the groups on screen. */
-function readItems(
-  session: ListedSession,
-  drawn: ItemGroup[],
-): Pick<ListsSnapshot, "items" | "reports" | "finished"> {
+/* The items in their groups. */
+function readItems(session: ListedSession): Pick<ListsSnapshot, "items" | "reports" | "finished"> {
   const items = SelectionStore.items.value;
   const numbered = ItemRules.numbered(NotificationRules.openActionsAndDecisions(items), matches);
   const mirrored = readMirrored(session);
@@ -296,12 +254,11 @@ function readItems(
     count = entries.length,
   ): void {
     if (!before.length && !entries.length) return;
-    const rows = drawn.find((group) => group.key === key)?.rows ?? [];
     to.push({
       key,
       count,
       open: opened === undefined || opened || !!typed,
-      rows: [...before, ...entries.map(({ item, n }) => readEntry(session, item, n, rows))],
+      rows: [...before, ...entries.map(({ item, n }) => readEntry(session, item, n))],
     });
   }
 
@@ -406,31 +363,22 @@ function readMirrored(session: ListedSession): { entry: MirroredEntry; waits: bo
     });
 }
 
-function readEntry(
-  session: ListedSession,
-  item: Item,
-  number: number | string,
-  drawn: ItemEntry[],
-): StoredEntry {
+function readEntry(session: ListedSession, item: Item, number: number | string): StoredEntry {
   const key = SessionFollow.itemKey(session.id, item.id);
-  const writing = !!RowStore.writing.value[key];
   const editing = !!RowStore.editing.value[key];
   const delivery =
     editing && NotificationRules.isOpen(item) ? null : ItemRules.answerDelivery(item, session);
   const close = ItemRules.offersClose(item, delivery);
-  const entry = {
+  return {
     key,
-    mark: ListUpdate.rowMark({ item, delivery: { delivery, close }, writing, editing }),
+    mark: ListUpdate.rowMark({ item, delivery: { delivery, close }, editing }),
     number,
     item,
-    writing,
     delivery,
     editing,
     close,
     agent: agentControlOf(session.id, item),
   };
-  const held = heldWhileWriting(entry, writing, drawn.filter(isStored));
-  return held ? { ...held, number } : entry;
 }
 
 export function isStored(entry: ItemEntry): entry is StoredEntry {
@@ -439,8 +387,95 @@ export function isStored(entry: ItemEntry): entry is StoredEntry {
 
 /* ---------- while the redraw waits ---------- */
 
+const OPEN_GROUPS: GroupKey[] = ["queue", "prs", "waiting"];
+const FINISHED_GROUPS: GroupKey[] = ["prs-finished", "done"];
+
+/* `lists` with the rows of the item anew, in the groups they now belong to, and with all that counts
+   them. Every other row stays as it is on screen. */
+export function withItemAnew(
+  lists: ListsSnapshot,
+  session: ListedSession,
+  of: ItemRef,
+): ListsSnapshot {
+  const wanted = readLists(session, lists);
+  const key = keyOf(of);
+  const groups = groupsAnew(lists.items.groups, wanted.items.groups, OPEN_GROUPS, key);
+  const [reports] = groupsAnew(
+    lists.reports ? [lists.reports.group] : [],
+    wanted.reports ? [wanted.reports.group] : [],
+    [REPORTS],
+    key,
+  );
+  const reportsHead = (wanted.reports ?? lists.reports)?.head;
+  return {
+    ...lists,
+    items: {
+      head: wanted.items.head,
+      empty: groups.some((group) => group.key === "queue") ? null : wanted.items.empty,
+      groups,
+    },
+    reports: reports && reportsHead ? { head: reportsHead, group: reports } : null,
+    views: lists.views.map((view) =>
+      viewAnew(view, wanted.views.find((other) => other.key === view.key), of),
+    ),
+    finished: groupsAnew(lists.finished, wanted.finished, FINISHED_GROUPS, key),
+  };
+}
+
+function groupsAnew(
+  drawn: ItemGroup[],
+  wanted: ItemGroup[],
+  order: GroupKey[],
+  key: string,
+): ItemGroup[] {
+  return order.flatMap((name) => {
+    const next = wanted.find((group) => group.key === name);
+    const group = next ?? drawn.find((other) => other.key === name);
+    if (!group) return [];
+    const before = drawn.find((other) => other.key === name)?.rows ?? [];
+    const rows = rowsAnew(before, next?.rows ?? [], key);
+    return rows.length ? [{ ...group, count: next?.count ?? rows.length, rows }] : [];
+  });
+}
+
+/* The row `key` goes behind the nearest row above it that is on screen too. */
+function rowsAnew(drawn: ItemEntry[], wanted: ItemEntry[], key: string): ItemEntry[] {
+  const rows = drawn
+    .filter((row) => row.key !== key)
+    .map((row) => {
+      const next = wanted.find((other) => other.key === row.key);
+      return next && isStored(row) && isStored(next) ? { ...row, number: next.number } : row;
+    });
+  const at = wanted.findIndex((row) => row.key === key);
+  if (at < 0) return rows;
+  const above = new Set(wanted.slice(0, at).map((row) => row.key));
+  const place = rows.findLastIndex((row) => above.has(row.key)) + 1;
+  return [...rows.slice(0, place), wanted[at], ...rows.slice(place)];
+}
+
+/* The rows that are of no item may count those that are, or draw the item under a key of their
+   own. */
+function viewAnew(drawn: CustomView, wanted: CustomView | undefined, of: ItemRef): CustomView {
+  const key = keyOf(of);
+  const shownHere = drawn.rows.some((row) => row.key === key || row.key === rowKeyOf(of));
+  if (!wanted || !shownHere) return drawn;
+  const rows = drawn.rows.flatMap((row) => {
+    const next = wanted.rows.find((other) => other.key === row.key);
+    if (row.key === key) return next ?? [];
+    return row.item ? row : (next ?? row);
+  });
+  const item = wanted.items.find((other) => other.id === of.id);
+  return {
+    ...drawn,
+    head: wanted.head,
+    empty: rows.length ? null : wanted.empty,
+    rows,
+    items: drawn.items.map((other) => (item && other.id === of.id ? item : other)),
+  };
+}
+
 /* `lists` with only those rows of "Needs you" anew whose tick the session has taken back; null
-   without one. `itemNow` gives the item as the board has it now. */
+   without one. `itemNow` gives the item as it is to be shown now. */
 export function withTakenBack(
   lists: ListsSnapshot,
   session: ListedSession,

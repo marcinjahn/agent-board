@@ -6,7 +6,7 @@ import { useRef } from "preact/hooks";
 
 import type { CustomView, ViewEntry } from "../decisions-lists.ts";
 import { changeFold } from "../folds.ts";
-import { keyOf, rowId } from "../item-place.ts";
+import { rowId } from "../item-place.ts";
 import type { Item } from "../payloads.ts";
 import { ago } from "../rules/time-ago.ts";
 import type { Child, ViewTools } from "../views.ts";
@@ -109,10 +109,7 @@ function viewTools(place: RowPlace): ViewTools {
       const own = entry.item?.id === itemId;
       const item = own ? entry.item : shown.items.find((other) => other.id === itemId);
       if (!item) throw new Error("the session has no item " + itemId);
-      const busy = own ? entry.writing : !!shown.writing[keyOf({ sid, id: itemId })];
-      return (
-        <ViewItemRow sid={sid} entry={entry} item={item} busy={busy} options={options} body={body} />
-      );
+      return <ViewItemRow sid={sid} entry={entry} item={item} options={options} body={body} />;
     },
   };
 }
@@ -220,14 +217,12 @@ function ViewItemRow({
   sid,
   entry,
   item,
-  busy,
   options,
   body,
 }: {
   sid: string;
   entry: ViewEntry;
   item: Item;
-  busy: boolean;
   options: Parameters<ViewTools["itemRow"]>[1];
   body: Child;
 }): VNode {
@@ -244,7 +239,7 @@ function ViewItemRow({
           {delivery && (
             <div class="row">
               <DeliveryHint delivery={delivery} />
-              {delivery.sendAgain && <SendAgainButton of={of} busy={busy} />}
+              {delivery.sendAgain && <SendAgainButton of={of} />}
               <RefusalLine beside text={refusal.beside} />
             </div>
           )}

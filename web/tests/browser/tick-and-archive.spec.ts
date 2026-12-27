@@ -1,4 +1,11 @@
-import { listsScroller, poll, rowOf, shelves } from "./decisions-view";
+import {
+  boardRead,
+  holdSaves,
+  listsScroller,
+  poll,
+  rowOf,
+  shelves,
+} from "./decisions-view";
 import { scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
@@ -18,6 +25,12 @@ test("an action is ticked, and a tick the session takes back goes also while an 
   const row = rowOf(page, "shelf-codes");
   const tick = row.getByRole("checkbox");
   await expect(tick).not.toBeChecked();
+  const count = page.locator("#session .needs-band .count");
+  const listed = page.locator(`[id="tab-${sid}"] .needs-band .count`);
+  await expect(count).toHaveText("2");
+  await expect(listed).toHaveText("2");
+  await expect(page).toHaveTitle("(2) agent-board");
+  const letSave = await holdSaves(page);
   const posted = page.waitForRequest(
     (request) => request.method() === "POST" && /\/user$/.test(request.url()),
   );
@@ -25,12 +38,34 @@ test("an action is ticked, and a tick the session takes back goes also while an 
   await tick.click();
 
   expect((await posted).postDataJSON()).toEqual({ done: true });
-  await expect(tick).toBeChecked();
-  await expect(row).toContainText("Marked done. Sending.");
+  const expectTicked = async () => {
+    await expect(tick).toBeChecked();
+    await expect(row).toContainText("Marked done. Sending.");
+    await expect(count).toHaveText("1");
+    await expect(listed).toHaveText("1");
+    await expect(page).toHaveTitle("(1) agent-board");
+  };
+  await expectTicked();
 
-  const answer = rowOf(page, "loan-period").getByRole("textbox", {
-    name: "Your answer",
-  });
+  /* The changed title shows that a board without the tick is drawn. */
+  const question = rowOf(page, "loan-period");
+  await board.cli(
+    "item",
+    "--session",
+    sid,
+    "loan-period",
+    JSON.stringify({ title: "How long may a loan be?" }),
+  );
+  await poll(page);
+  await expect(question).toContainText("How long may a loan be?");
+  await expectTicked();
+
+  const reread = boardRead(page);
+  await letSave();
+  await reread;
+  await expectTicked();
+
+  const answer = question.getByRole("textbox", { name: "Your answer" });
   await answer.fill("Three weeks");
   /* Opening an action again takes its tick back only once the action was closed. */
   for (const change of [

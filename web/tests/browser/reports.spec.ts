@@ -1,6 +1,12 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { listsScroller, poll, rowOf, scrollRowTo } from "./decisions-view";
+import {
+  holdSaves,
+  listsScroller,
+  poll,
+  rowOf,
+  scrollRowTo,
+} from "./decisions-view";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
@@ -320,13 +326,19 @@ test("reports to read count with what waits, and a read one is a finished item w
       await expectBarState(page, count, "Claude is working");
   };
   await expectNumbers(3, 2);
+  const unread = forYou(page).locator(".view-title > .number");
+  await expect(unread).toHaveText("2");
 
+  const letSave = await holdSaves(page);
   const posted = page.waitForRequest(
     (request) => request.method() === "POST" && /\/user$/.test(request.url()),
   );
   const row = rowOf(page, "overdue-run");
   await row.getByRole("button", { name: "Got it" }).click();
   expect((await posted).postDataJSON()).toEqual({ close: true });
+  await expectNumbers(2, 1);
+  await expect(unread).toHaveText("1");
+  await letSave();
   await expectNumbers(2, 1);
 
   await rowOf(page, "shelf-move")

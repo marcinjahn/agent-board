@@ -1,6 +1,7 @@
 /* The custom views of a session as they are framed now. */
 
 import { searchTerms } from "./search.ts";
+import { itemsShown } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as Views from "./views.ts";
@@ -17,7 +18,7 @@ export function viewKey(sid: string, view: ViewModule): string {
 
 /* The session as a view module reads it. */
 export function withItems(session: ViewSession): ViewSession {
-  return { ...session, items: BoardStore.itemsBy.value[session.id] ?? [] };
+  return { ...session, items: itemsShown(session.id) };
 }
 
 /* The view as it is to be drawn now, or null where it is not, see Views.framed(). */

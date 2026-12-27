@@ -10,10 +10,13 @@ import {
   onBoard,
   reportsToRead as toRead,
 } from "./rules/notification-rules.ts";
+import { changed } from "./rules/pending-change.ts";
+import * as SessionFollow from "./rules/session-follow.ts";
 import * as SessionState from "./rules/session-state.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
 import * as LayoutStore from "./stores/layout.ts";
+import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 
@@ -79,18 +82,27 @@ export function tabsWanted(): boolean {
   );
 }
 
-function itemsOf(session: ListedSession): Item[] {
-  return BoardStore.itemsBy.value[session.id] || [];
+/* The stored items of the session as the page shows them: those of the board, each as a pending
+   change of the user's leaves it. */
+export function itemsShown(sid: string): Item[] {
+  const items = BoardStore.itemsBy.value[sid] || [];
+  const pending = RowStore.pending.value;
+  const changeOf = ({ id }: Item) => pending[SessionFollow.itemKey(sid, id)];
+  if (!items.some(changeOf)) return items;
+  return items.map((item) => {
+    const change = changeOf(item);
+    return change ? changed(item, change) : item;
+  });
 }
 
 /* The stored items that need the user. */
 export function needsYou(session: ListedSession): Item[] {
-  return needingUser(itemsOf(session));
+  return needingUser(itemsShown(session.id));
 }
 
 /* The stored reports the user has neither read nor replied to. */
 export function reportsToRead(session: ListedSession): Item[] {
-  return toRead(itemsOf(session));
+  return toRead(itemsShown(session.id));
 }
 
 /* How much of `session` waits for the user, as the counts show it: the stored items of
@@ -125,7 +137,7 @@ export function sessionShown(session: ListedSession): SessionState.ShownState {
   const ending = session.ending?.state;
   /* An end the board reports while the session is still listed as live is not over yet. */
   const underWay = endStage(session) === "ending" || (ending === "ended" && !ended);
-  const deliveries = itemsOf(session).flatMap((item) => [
+  const deliveries = itemsShown(session.id).flatMap((item) => [
     ItemRules.answerDelivery(item, session),
     ItemRules.requestDelivery(item, session),
   ]);

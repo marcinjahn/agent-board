@@ -4,12 +4,13 @@
 import { signal } from "@preact/signals";
 
 import type { ItemRef } from "../item-place.ts";
+import type { PendingChange } from "../rules/pending-change.ts";
 import type { ReadReport } from "../rules/read-reports.ts";
 
 export type Unsaved = { text: string; beside: boolean; mark: string };
 
-/* The items with a change on its way to the board. */
-export const writing = signal<Record<string, true>>({});
+/* The changes of items that the board on the page does not have yet, see itemsShown(). */
+export const pending = signal<Record<string, PendingChange>>({});
 
 /* The answers typed and not yet saved. */
 export const drafts = signal<Record<string, string>>({});

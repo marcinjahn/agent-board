@@ -10,7 +10,7 @@ import { redraw, requestRedraw } from "./redraw.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import * as SessionStarting from "./rules/session-starting.ts";
 import { STARTING, getJson, startingName } from "./server.ts";
-import { currentSession, onBoard, sessionOf, startingListed } from "./sessions.ts";
+import { currentSession, itemsShown, onBoard, sessionOf, startingListed } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import type { ShownStartingSession } from "./stores/board.ts";
 import * as Remembered from "./stores/remembered.ts";
@@ -94,10 +94,10 @@ export function selectSession(sid: string | null, view: View): void {
   SelectionStore.confirmArchive.value = null;
 }
 
-/* Takes the items of the selected session from the board. */
+/* Takes the items of the selected session as they are to be shown. */
 export function readItems(): void {
   const sid = SelectionStore.sid.value;
-  SelectionStore.items.value = (sid !== null && BoardStore.itemsBy.value[sid]) || [];
+  SelectionStore.items.value = sid === null ? [] : itemsShown(sid);
 }
 
 /* Whether the board on the page has what the address names, if it names anything. */

@@ -249,19 +249,6 @@ test("the order of an object's fields does not change the mark", () => {
   );
 });
 
-test("while an item is written only the start and the end change its mark", () => {
-  const writing = mark({}, { writing: true });
-  assert.notStrictEqual(writing, mark());
-  assert.strictEqual(
-    mark(
-      { title: "Other", status: "done", user: null },
-      { writing: true, editing: true, ended: true, delivery: ["bad", "No."] },
-    ),
-    writing,
-  );
-  assert.notStrictEqual(mark({ user: { done: true, seq: 2 } }), writing);
-});
-
 test("an item that is not well formed has a mark", () => {
   for (const stored of [
     {},

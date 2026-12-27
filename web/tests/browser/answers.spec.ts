@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { poll, rowOf } from "./decisions-view";
+import { boardRead, holdSaves, poll, rowOf } from "./decisions-view";
 import { expect, test } from "./support/test";
 
 const LOAN_PERIOD = {
@@ -43,6 +43,7 @@ test("a chosen option is saved, and its row says how far its delivery got", { ta
   const again = row.getByRole("button", { name: /send again/i });
   delivery("sending");
 
+  const letSave = await holdSaves(page);
   const posted = page.waitForRequest(
     (request) => request.method() === "POST" && /\/user$/.test(request.url()),
   );
@@ -52,6 +53,8 @@ test("a chosen option is saved, and its row says how far its delivery got", { ta
   await expect(row).toContainText("Your answer: Four weeks");
   await expect(row).toContainText("Saved. Sending.");
   await expect(again).toHaveCount(0);
+  await expect(page).toHaveTitle("agent-board");
+  await letSave();
   const stored = await board.request(`api/sessions/${sid}`);
   expect(JSON.stringify(stored)).toContain('"answer":"Four weeks"');
 
@@ -87,11 +90,15 @@ test("an answer in the user's own words is saved, and is decided once the sessio
   await page.goto(`/#${sid}`);
   const row = rowOf(page, "loan-period");
 
-  await row.getByRole("textbox", { name: "Your answer" }).fill("Five weeks");
+  const answer = row.getByRole("textbox", { name: "Your answer" });
+  const letSave = await holdSaves(page);
+  await answer.fill("Five weeks");
   await row.getByRole("button", { name: "Save answer" }).click();
 
   await expect(row).toContainText("Your answer: Five weeks");
   await expect(row).toContainText("Saved. Sending.");
+  await expect(answer).toHaveCount(0);
+  await letSave();
   await board.cli(
     "item",
     "--session",
@@ -134,20 +141,31 @@ test("a typed answer stays through polls until it is saved", { tag: "@any-size" 
   );
   await expect(answer).toHaveValue("Five weeks, six in summer");
 
-  await page.route(/\/user$/, (route) =>
-    route.fulfill({ status: 500, json: { error: "out of order" } }),
-  );
+  let refuse!: () => void;
+  const refused = new Promise<void>((resolve) => (refuse = resolve));
+  await page.route(/\/user$/, async (route) => {
+    await refused;
+    await route.fulfill({ status: 500, json: { error: "out of order" } });
+  });
   await row.getByRole("button", { name: "Save answer" }).click();
+  await expect(row).toContainText("Your answer: Five weeks, six in summer");
+  await expect(answer).toHaveCount(0);
+
+  refuse();
   await expect(page.locator("#note")).toHaveText(
     "That change was not saved. Try again.",
   );
   await expect(row.locator(".unsaved").first()).toBeVisible();
+  await expect(row).toContainText("That change was not saved. Try again.");
   await expect(answer).toHaveValue("Five weeks, six in summer");
 
   await page.unroute(/\/user$/);
+  /* The page asks for the board once the answer is saved, and only then lets go of the draft. */
+  const reread = boardRead(page);
   await row.getByRole("button", { name: "Save answer" }).click();
   await expect(row).toContainText("Your answer: Five weeks, six in summer");
   await expect(answer).toHaveCount(0);
+  await reread;
 
   await row.getByRole("button", { name: "Change" }).click();
   await expect(answer, "the draft went with its answer").toHaveValue("");

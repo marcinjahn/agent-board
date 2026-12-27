@@ -4,15 +4,18 @@
 import { refresh } from "./board-reading.ts";
 import { outlineOf } from "./decisions-lists.ts";
 import { rowElement } from "./components/tracked-row.ts";
-import { keyOf, placeOf, rowKeyOf } from "./item-place.ts";
+import { itemAt, keyOf, placeOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
+import { showNeedsYouCount } from "./needs-you.ts";
 import { drawRowValues, setNote } from "./page.tsx";
 import { keepPlace } from "./place.ts";
-import { redraw, requestRedraw } from "./redraw.ts";
+import { redraw, redrawItem, requestRedraw } from "./redraw.ts";
 import { rowsOf } from "./rules/list-outline.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
-import { chooseSession } from "./selected-session.ts";
+import type { Patch } from "./rules/pending-change.ts";
+import { chooseSession, readItems } from "./selected-session.ts";
 import { postJson } from "./server.ts";
+import { needsYouCount } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import { drop, put } from "./stores/keyed.ts";
@@ -20,12 +23,6 @@ import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
 
 const NOT_SAVED = "That change was not saved. Try again.";
-
-type Patch =
-  | { done: boolean }
-  | { answer: string }
-  | { close: true }
-  | { sendAgain: true };
 
 /* `sentence` is what the server says of it, "" for nothing. */
 class Refused extends Error {
@@ -37,17 +34,35 @@ class Refused extends Error {
   }
 }
 
-/* `settle` is run once the board that has the change is read. */
-async function send(path: string, body: unknown, settle?: () => void): Promise<void> {
+/* What the server answers to a write that it took is left unused on purpose. Drawing it would be a
+   second way to end a pending change, beside the read of a board: a board read before the write
+   could still arrive after it and turn the row back, and a tick that the session took back in the
+   meantime would be hidden by it. The number of the read covers all of that, and nobody waits for
+   that read, because the row is drawn already. */
+async function send(path: string, body: unknown): Promise<void> {
   const response = await postJson(path, body);
-  if (response.ok) return refresh(settle);
+  if (response.ok) return;
   const said: unknown = await response.json().catch(() => null);
   const error = said && typeof said === "object" && "error" in said ? said.error : null;
   throw new Refused(response.status, NotificationRules.str(error));
 }
 
-/* Writes what the user asks of a row's item. `saved`, if given, is run once it is written. */
-export function save(of: ItemRef, patch: Patch, saved?: () => void): void {
+/* Reads the board that has a change just written. When that fails the change is saved all the same,
+   and the next poll brings its board. */
+function readWritten(settle?: () => void): Promise<void> {
+  return refresh(settle).catch(() => {});
+}
+
+/* Draws the item's row and every number that follows from it. Offline the title counts nothing. */
+function drawItem(of: ItemRef): void {
+  readItems();
+  redrawItem(of);
+  if (!BoardStore.offline.value) showNeedsYouCount(needsYouCount());
+}
+
+/* Draws what the user asks of a row's item, then writes it. The change is pending until a board that
+   has it is drawn, and is taken back when it is refused. */
+export function save(of: ItemRef, patch: Patch): void {
   /* Where the row says why it was not: beside the button pressed, or at the answer field. */
   const beside = "close" in patch || "sendAgain" in patch;
   const { item, missing } = placeOf(of);
@@ -56,47 +71,66 @@ export function save(of: ItemRef, patch: Patch, saved?: () => void): void {
     return;
   }
   const key = keyOf(of);
-  if (RowStore.writing.value[key]) return;
-  put(RowStore.writing, key, true);
-  /* An item that is answered is shown open. */
-  drop(RowStore.folded, key);
-  requestRedraw();
-  send("sessions/" + of.sid + "/items/" + item.id + "/user", patch, () => {
-    drop(RowStore.writing, key);
+  if (RowStore.pending.value[key]) {
+    /* The browser has ticked the box already; this puts it back. */
+    drawRowValues();
+    return;
+  }
+  const endsEditing = "answer" in patch || "close" in patch;
+  const wasEditing = !!RowStore.editing.value[key];
+  const hadFocus = !!answerForm(of)?.contains(document.activeElement);
+  const draft = RowStore.drafts.value[key];
+  const change = { patch, at: new Date().toISOString() };
+  keepPlace(() => {
+    put(RowStore.pending, key, { ...change, answeredAt: null });
+    /* An item that is answered is shown open. */
+    drop(RowStore.folded, key);
+    if (endsEditing) drop(RowStore.editing, key);
+    drawItem(of);
+  });
+
+  function written(): void {
+    put(RowStore.pending, key, { ...change, answeredAt: BoardStore.reads.value });
     setNote("");
-    if (saved) saved();
-  }).catch((error: unknown) => {
+    /* The user may have opened the form again meanwhile, and goes on from the draft there. */
+    const formOpen = !!RowStore.editing.value[key];
+    if ("answer" in patch && !formOpen && RowStore.drafts.value[key] === draft) {
+      drop(RowStore.drafts, key);
+      drawRowValues();
+    }
+    void readWritten();
+  }
+
+  function refused(error: unknown): void {
     keepPlace(() => {
-      drop(RowStore.writing, key);
-      requestRedraw();
+      drop(RowStore.pending, key);
+      if (endsEditing && wasEditing) put(RowStore.editing, key, true);
+      if (itemAt(of)) drawItem(of);
+      else {
+        /* The item left the board: what is typed in its row is not taken away at once. */
+        readItems();
+        requestRedraw();
+      }
+      if (hadFocus && document.activeElement === rowElement(key))
+        answerForm(of)?.querySelector("input")?.focus({ preventScroll: true });
       const refusal = error instanceof Refused ? error : null;
       if (refusal?.status === 404) showGone(of, "session or item", beside);
-      else
-        showUnsaved(
-          of,
-          (refusal?.status === 409 && refusal.sentence) || NOT_SAVED,
-          beside,
-        );
+      else showUnsaved(of, (refusal?.status === 409 && refusal.sentence) || NOT_SAVED, beside);
     });
-  });
+  }
+
+  send("sessions/" + of.sid + "/items/" + item.id + "/user", patch).then(written, refused);
 }
 
-/* Until the answer is saved the draft is kept and the focus stays in the form, which holds the
-   redraw back, so a refused answer is still there to be sent again or copied. */
+/* The draft is kept until the answer is saved, so a refused one is there to be sent again or
+   copied. */
 export function saveAnswer(of: ItemRef, answer: string): void {
-  const key = keyOf(of);
-  const draft = RowStore.drafts.value[key];
-  save(of, { answer }, () => {
-    drop(RowStore.editing, key);
-    if (RowStore.drafts.value[key] === draft) drop(RowStore.drafts, key);
-    const row = rowElement(key);
-    if (row?.contains(document.activeElement)) row.focus({ preventScroll: true });
-  });
+  save(of, { answer });
 }
 
 /* Closes a decision without an answer, or a report as read. */
 export function closeDecision(of: ItemRef): void {
-  save(of, { close: true }, () => drop(RowStore.editing, keyOf(of)));
+  save(of, { close: true });
 }
 
 export function changeAnswer(of: ItemRef): void {
@@ -120,9 +154,7 @@ export function leaveReply(of: ItemRef): void {
 function showGone(of: ItemRef, what: string, beside: boolean): void {
   const form = answerForm(of);
   const typing =
-    !!form &&
-    form.contains(document.activeElement) &&
-    !!form.querySelector("input")?.value.trim();
+    !!form && form.contains(document.activeElement) && !!form.querySelector("input")?.value.trim();
   const text =
     "Not saved: this " +
     what +
@@ -167,16 +199,19 @@ function showUnsaved(of: ItemRef, text: string, beside: boolean): void {
 export function dismissWindowNotice(sid: string): void {
   put(RowStore.noticesDismissed, sid, true);
   redraw();
-  send("sessions/" + sid + "/window-notice", { dismissed: true }, () => {
-    drop(RowStore.noticesDismissed, sid);
-    setNote("");
-  }).catch(() => {
-    keepPlace(() => {
-      drop(RowStore.noticesDismissed, sid);
-      setNote(NOT_SAVED);
-      requestRedraw();
-    });
-  });
+  send("sessions/" + sid + "/window-notice", { dismissed: true }).then(
+    () => {
+      setNote("");
+      void readWritten(() => drop(RowStore.noticesDismissed, sid));
+    },
+    () => {
+      keepPlace(() => {
+        drop(RowStore.noticesDismissed, sid);
+        setNote(NOT_SAVED);
+        requestRedraw();
+      });
+    },
+  );
 }
 
 /* ---------- archiving ---------- */
@@ -192,11 +227,13 @@ export function keepSession(): void {
 }
 
 export function archive(sid: string): void {
-  send("sessions/" + sid + "/archived", { archived: true })
-    .then(() => {
+  send("sessions/" + sid + "/archived", { archived: true }).then(
+    async () => {
+      await readWritten();
       SelectionStore.sid.value = null;
       chooseSession();
       requestRedraw();
-    })
-    .catch(() => setNote("Could not archive this session. Try again."));
+    },
+    () => setNote("Could not archive this session. Try again."),
+  );
 }

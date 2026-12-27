@@ -17,7 +17,6 @@ import { focusStartForm, isInStartForm, placeStartForm } from "./components/star
 import { readRail } from "./components/terminal-rail.tsx";
 import { isInControlBar, markMenuOpen, placeControlBar } from "./control-bar.ts";
 import { rescaleTerminalSoon } from "./control-view.ts";
-import type { ListsSnapshot } from "./decisions-lists.ts";
 import { barStands, writeArrangement, writeBarHeight, writeSessionsOpen } from "./frame.ts";
 import { chooseParts, closeControlView, handleValues, leaveControlView } from "./layout.ts";
 import { keepPlace } from "./place.ts";
@@ -119,9 +118,11 @@ export function drawDecisions(decisions: DecisionsSnapshot): void {
   draw({ decisions });
 }
 
-/* Other `lists` in place of those on screen, with all else as it is. */
-export function drawTakenBackLists(lists: ListsSnapshot): void {
-  if (drawn.decisions) draw({ decisions: { ...drawn.decisions, lists } });
+/* Another header or other lists in place of those on screen, with all else as it is. */
+export function changeDecisions(
+  change: Partial<Pick<DecisionsSnapshot, "header" | "lists">>,
+): void {
+  if (drawn.decisions) draw({ decisions: { ...drawn.decisions, ...change } });
 }
 
 /* Ends a change of heights: once all is drawn, the page is settled by what it showed before. */

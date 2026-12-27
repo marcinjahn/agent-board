@@ -453,7 +453,7 @@ keeps such a board running and needs no Playwright.
   | `layout.ts`        | the arrangement of the page, the keyboard and the handles between columns      |
   | `notifications.ts` | the notification switches and the subscription to push notifications           |
   | `remembered.ts`    | what the browser remembers from one visit to the next, and its storage         |
-  | `rows.ts`          | what the user has begun, copied or folded in the rows                          |
+  | `rows.ts`          | what the user has begun, changed, copied or folded in the rows                 |
   | `selection.ts`     | the selected session and what of it is shown                                   |
   | `start-form.ts`    | the form that starts a session, and the starts this page made                  |
   | `tap.ts`           | a tap on a notification: awaited, where it lands and the row it points at      |
@@ -788,18 +788,24 @@ keeps such a board running and needs no Playwright.
   items", and "Archive session".
 - A new kind of row needs a stable key (the `sid` and the item's id, `itemKey()` of
   `session-follow.ts`) and a mark of all it shows (`rowMark()` takes every field of the item except
-  those `list-update.ts` names as drawing nothing): a row whose change is on its way stays as it was
-  drawn while its mark stays. Its handlers ask `itemAt()` or `placeOf()` when they are used, and
-  never act on the item the row was built from, nor on the `sid` or `items` of
+  those `list-update.ts` names as drawing nothing). Its handlers ask `itemAt()` or `placeOf()` when
+  they are used, and never act on the item the row was built from, nor on the `sid` or `items` of
   `stores/selection.ts`: while the user types, or presses a control with the mouse
   (`SessionFollow.pressed()`), the redraw waits in `requestRedraw()`, and another session may be
-  selected by then. While the user types, `drawTakenBack()` alone still replaces rows, by key: those
-  whose tick the session has taken back. Drafts, editing and writing are kept by `itemKey()`, and a
-  draft goes only once its answer is saved.
+  selected by then. While it waits, `redrawItem()` still draws the row just pressed and what counts
+  it, and `drawTakenBack()` the rows whose tick the session has taken back. Drafts, editing and
+  pending changes are kept by `itemKey()`, and a draft goes only once its answer is saved.
   A mirrored item's row is keyed and marked the same way, but it is no item: `itemAt()` finds none
   and it has none of an item's controls and no delivery status: `answerDelivery()` and
   `offersClose()` give none for its kinds. Its button opens the Control view of the session the row
   was drawn from (`openControlOf()`), and says so when that session is no longer on the board.
+- A pending change is what the user did to an item that the board does not show yet. `save()` of
+  `board-changes.ts` draws it before it is sent. `rules/pending-change.ts` says how the item looks
+  with it, and `itemsShown()` of `sessions.ts` is the one place that applies it: whatever draws or
+  counts items reads them there. `notices.ts` and `placeOf()` read the board's own. It ends when a
+  board is drawn whose read started after the write was answered (`endedBy()`), or when the write
+  fails, which takes it back and says why. A read that fails after a write ends nothing and is not
+  reported as a change that was not saved. A second change to the same row is ignored until then.
 - The browser's scroll anchoring stays on: nothing sets `overflow-anchor`, and an update sets no
   margin, padding, width, height or position on the lists' containers. `keepPlace()` of `place.ts`
   runs a change and then corrects what anchoring left, in the one layout effect of

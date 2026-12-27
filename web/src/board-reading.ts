@@ -9,6 +9,7 @@ import type { BoardReply, UnreadableBoard } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
 import { keepPlace } from "./place.ts";
 import { requestRedraw } from "./redraw.ts";
+import { endedBy } from "./rules/pending-change.ts";
 import { askForDetails, reviewDetails } from "./view-details.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import type { TappedNotice } from "./rules/tapped-notice.ts";
@@ -31,6 +32,7 @@ import * as EndingStore from "./stores/ending.ts";
 import { drop, put } from "./stores/keyed.ts";
 import * as NotificationStore from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
+import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 import * as TapStore from "./stores/tap.ts";
@@ -93,8 +95,12 @@ export function refresh(settle?: () => void): Promise<void> {
 
 function showBoard(text: string, settle?: () => void): void {
   const changed = text !== BoardStore.shownBoard.value || !!SelectionStore.held.value;
-  if (!changed && !settle && !BoardStore.offline.value) return;
+  const ended = Object.entries(RowStore.pending.value).filter(([, change]) =>
+    endedBy(change, BoardStore.shownRead.value),
+  );
+  if (!changed && !settle && !ended.length && !BoardStore.offline.value) return;
   keepPlace(() => {
+    for (const [key] of ended) drop(RowStore.pending, key);
     if (BoardStore.offline.value) {
       BoardStore.offline.value = false;
       setNote("");
@@ -102,9 +108,9 @@ function showBoard(text: string, settle?: () => void): void {
     if (changed) {
       BoardStore.shownBoard.value = text;
       applyBoard(JSON.parse(text));
-    }
+    } else if (ended.length) readItems();
     if (settle) settle();
-    if (changed || settle) requestRedraw();
+    if (changed || settle || ended.length) requestRedraw();
   });
 }
 
@@ -179,6 +185,7 @@ function applyBoard(board: Pick<BoardReply, "sessions"> & Partial<BoardReply>): 
   forgetTerminalEnd();
   forgetStartingEnds();
   forgetStartsMade();
+  forgetDismissals();
   chooseSession();
   readItems();
   reviewDetails();
@@ -203,6 +210,13 @@ function forgetTerminalEnd(): void {
 function forgetStartingEnds(): void {
   Object.keys(EndingStore.endRequests.value).forEach((sid) => {
     if (startingName(sid) !== null && !startingListed(sid)) drop(EndingStore.endRequests, sid);
+  });
+}
+
+/* A dismissal has done its work once the board no longer has the notice. */
+function forgetDismissals(): void {
+  Object.keys(RowStore.noticesDismissed.value).forEach((sid) => {
+    if (!sessionOf(sid)?.windowNotice) drop(RowStore.noticesDismissed, sid);
   });
 }
 

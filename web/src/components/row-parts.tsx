@@ -362,15 +362,12 @@ export function CommandBlocks({ of, item }: { of: ItemRef; item: Item }) {
 
 /* ---------- what is asked of the board ---------- */
 
-type ChangeButton = { of: ItemRef; busy: boolean };
-
-export function SendAgainButton({ of, busy }: ChangeButton) {
+export function SendAgainButton({ of }: { of: ItemRef }) {
   return (
     <button
       class="btn quiet"
       type="button"
       id={"rsnd-" + of.id}
-      disabled={busy}
       onClick={() => save(of, { sendAgain: true })}
     >
       Send again
@@ -378,13 +375,12 @@ export function SendAgainButton({ of, busy }: ChangeButton) {
   );
 }
 
-export function CloseButton({ of, busy, item }: ChangeButton & { item: Item }) {
+export function CloseButton({ of, item }: { of: ItemRef; item: Item }) {
   return (
     <button
       class="btn quiet"
       type="button"
       id={"cls-" + of.id}
-      disabled={busy}
       aria-label={ItemRules.closeName(item)}
       onClick={() => closeDecision(of)}
     >

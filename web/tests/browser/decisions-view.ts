@@ -1,4 +1,9 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  type Locator,
+  type Page,
+  type Response,
+} from "@playwright/test";
 
 import { scrollOf } from "./support/geometry";
 import type { Session } from "../../../scripts/lib/throwaway-board.mjs";
@@ -9,6 +14,36 @@ const POLL_MS = 2000;
 /** Lets the page's next poll come due. The page's clock has to be installed. */
 export async function poll(page: Page): Promise<void> {
   await page.clock.runFor(POLL_MS);
+}
+
+/** The page's next read of the board. */
+export function boardRead(page: Page): Promise<Response> {
+  return page.waitForResponse(/\/api\/board(\?|$)/);
+}
+
+/**
+ * Keeps every request to `path` from the server until the returned function is called, which each
+ * test has to do before it ends. Later requests pass.
+ */
+export async function hold(page: Page, path: RegExp): Promise<() => void> {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(path, async (route) => {
+    await released;
+    await route.continue();
+  });
+  return release;
+}
+
+/** Holds what the user changes of an item. The returned function lets it be saved. */
+export async function holdSaves(page: Page): Promise<() => Promise<void>> {
+  const path = /\/items\/[^/]+\/user$/;
+  const release = await hold(page, path);
+  return async () => {
+    const saved = page.waitForResponse(path);
+    release();
+    await saved;
+  };
 }
 
 export function rowOf(page: Page, item: string): Locator {
