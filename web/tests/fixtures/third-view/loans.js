@@ -2,6 +2,8 @@
    which builds a field by its attributes, and which has a row that is no item. */
 
 import * as Views from "../../../src/views.ts";
+/* Counts renders in the page build that has these views. */
+import "../render-count.js";
 
 function loanRow(fields) {
   const row = { number: 1, ...fields };
@@ -23,8 +25,17 @@ function draw(row, tools) {
       delivery: { text: "Not delivered.", tone: "warn", sendAgain: true },
     },
     [
-      tools.element("input", { class: "days", "aria-label": "Days", value: "14" }),
-      tools.element("span", { class: "secret", hidden: "", translate: "no", text: "Hidden" }),
+      tools.element("input", {
+        class: "days",
+        "aria-label": "Days",
+        value: "14",
+      }),
+      tools.element("span", {
+        class: "secret",
+        hidden: "",
+        translate: "no",
+        text: "Hidden",
+      }),
     ],
   );
 }
@@ -38,7 +49,12 @@ export default {
     count: loans.length,
     empty: "No loans",
     rows: [
-      loanRow({ key: "item/card", itemId: "loan-card", number: 7, shows: "loan-first" }),
+      loanRow({
+        key: "item/card",
+        itemId: "loan-card",
+        number: 7,
+        shows: "loan-first",
+      }),
       loanRow({ key: "summary", shows: "loan-second" }),
       loanRow({ key: "due", title: "Due this week" }),
     ],

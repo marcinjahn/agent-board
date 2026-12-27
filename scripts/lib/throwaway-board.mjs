@@ -71,6 +71,20 @@ export class ThrowawayRun {
   }
 }
 
+/**
+ * Ends `run`, and then the program, at a signal that would end the program.
+ *
+ * @param {ThrowawayRun} run
+ */
+export function endAtSignals(run) {
+  for (const [signal, status] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ])
+    process.on(signal, () => run.end().finally(() => process.exit(status)));
+}
+
 /* ---------- processes and files ---------- */
 
 function exited(child) {
@@ -430,8 +444,7 @@ class ThrowawayBoard {
         throw new Error(`the ${event} event of ${sid} was ${result}`);
     };
     await send("UserPromptSubmit", turn.minutes + 1);
-    if (turn.state === "stopped")
-      await send("Stop", turn.minutes);
+    if (turn.state === "stopped") await send("Stop", turn.minutes);
     else
       await send("PreToolUse", turn.minutes, {
         tool: "Bash",

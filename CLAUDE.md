@@ -414,6 +414,12 @@ throwaway board of made-up sessions. It runs a built board (`target/debug/agent-
 and `npx playwright install --only-shell chromium` there). `--help` lists the options; `--serve` only
 keeps such a board running and needs no Playwright.
 
+`node scripts/press-speed.mjs`, not part of CI either and with the same needs, measures how soon the
+page shows a press: on a phone's size with a slowed processor and a delayed network, from the click
+to after the next paint. It prints every time, the medians, their limits and the machine's load, and
+fails when a median is over its limit. Run it after a change to how the page draws, on a computer
+that does little else.
+
 ## Lints
 
 - `unsafe_code` is forbidden, and clippy `pedantic` is on, which `-D warnings` turns into errors.
@@ -518,8 +524,13 @@ keeps such a board running and needs no Playwright.
   `stores/rows.ts` (`ownValues()` of `components/row-values.ts`), whether the user searches, and
   `timeLabels` where it shows a time, which counts up every 30 seconds and when the page comes into
   sight again. A field of an item that `rowMark()` leaves out and a row shows all the same is compared
-  in `sameItemRow()`.
+  in `sameItemRow()`. A case of `web/tests/browser/third-view.spec.ts` counts the renders, which
+  `web/tests/fixtures/render-count.js` adds to that build: a tick, the board that confirms it, a
+  section's fold and a read that finds nothing new render no more than they change.
 
+- A press is drawn at once. A new control gets its pressed look and `touch-action: manipulation` from
+  the base rules of `styles/base.css` for its element, and `main.ts` has the touch listener without
+  which iOS shows no `:active`.
 - What the page shows in place of a session is in `components/page-states.tsx`. A further state is
   added there alone: to `PageState`, its case in `readPageState()` and its text in `PageStateText`.
 - `web/src/board-reading.ts` reads the board (`poll()`, `refresh()`) and takes it into the stores
@@ -998,7 +1009,7 @@ keeps such a board running and needs no Playwright.
 
 - `web/tests/browser/` is the browser suite (`npm run test:browser`, Chromium only), which CI runs:
   the built page on a throwaway board of made-up sessions (`scripts/lib/throwaway-board.mjs`, which
-  the picture script uses too), with a scripted stand-in for the terminal's WebSocket. For several
+  the scripts of `scripts/` use too), with a scripted stand-in for the terminal's WebSocket. For several
   pages on one session, `openPage` opens each and `support/shared-session.ts` stands in for the
   session, with the arbiter and the session host of the size model behind it. The suite has no
   sleeps, retries or picture comparison, and is kept under 2 minutes with four workers. It runs

@@ -4,13 +4,14 @@
 // board and the browser write goes into a temporary directory that is removed at the end.
 
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { openBrowser, routeTerminals } from "./lib/browser.mjs";
 import {
   DEPLOY_OWNER,
+  endAtSignals,
   startBoard,
   ThrowawayRun,
   writeFile,
@@ -20,7 +21,6 @@ const REPOSITORY = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
-const WEB = path.join(REPOSITORY, "web");
 
 const USAGE = `usage: node scripts/page-pictures.mjs --out <directory> [options]
        node scripts/page-pictures.mjs --serve [--scene <name>] [--binary <path>]
@@ -602,7 +602,10 @@ const SCENES = [
     hash: "loans",
     ready: "#session h1",
     answers: START_ANSWERS,
-    steps: [{ click: "#sessions-switch", ifShown: true }, { click: "#start-open" }],
+    steps: [
+      { click: "#sessions-switch", ifShown: true },
+      { click: "#start-open" },
+    ],
     window: true,
   },
   {
@@ -740,21 +743,7 @@ async function takePicture(browser, job) {
             body: job.page,
           }),
       );
-    await tab.routeWebSocket(/\/api\/(sessions|start)\/[^/]+\/terminal$/, (socket) => {
-      const size = (cols, rows) =>
-        socket.send(JSON.stringify({ type: "size", cols, rows }));
-      socket.send(JSON.stringify({ type: "reset" }));
-      size(80, 24);
-      socket.send(JSON.stringify({ type: "responder", responder: true }));
-      // Terminal output goes in binary frames.
-      socket.send(Buffer.from(TERMINAL.output, "utf8"));
-      // The session takes the size the page has room for.
-      socket.onMessage((message) => {
-        if (typeof message !== "string") return;
-        const { type, cols, rows } = JSON.parse(message);
-        if (type === "fit") size(cols, rows);
-      });
-    });
+    await routeTerminals(tab, TERMINAL.output);
     const { added, answers = {}, silent = [] } = job.scene;
     if (added)
       await tab.route(isAt("api/board"), async (route) => {
@@ -902,55 +891,6 @@ async function takePicture(browser, job) {
   }
 }
 
-function loadPlaywright() {
-  try {
-    return createRequire(path.join(WEB, "package.json"))("@playwright/test");
-  } catch (error) {
-    if (error.code !== "MODULE_NOT_FOUND") throw error;
-    throw new Error(
-      `The Playwright package is not installed: run "npm ci --ignore-scripts" in ${WEB}.`,
-    );
-  }
-}
-
-/* A browser with a home of its own, which ends with `run`. */
-async function openBrowser(run) {
-  const { chromium } = loadPlaywright();
-  const home = path.join(run.directory, "browser", "home");
-  const temporary = path.join(run.directory, "browser", "tmp");
-  for (const directory of [home, temporary])
-    fs.mkdirSync(directory, { recursive: true });
-  // Playwright keeps the browser's profile there, and an interrupted run ends before it is removed.
-  process.env.TMPDIR = temporary;
-  const browser = await chromium
-    .launch({
-      // Without these, the browser does not lay out and draw the same page the same way every time.
-      args: [
-        "--disable-font-subpixel-positioning",
-        "--disable-partial-raster",
-        "--num-raster-threads=1",
-      ],
-      env: {
-        PATH: "/usr/bin:/bin",
-        LANG: "C.UTF-8",
-        HOME: home,
-        TMPDIR: temporary,
-      },
-      // The handlers of `main` close it, and Playwright's own would end the program before them.
-      handleSIGINT: false,
-      handleSIGTERM: false,
-      handleSIGHUP: false,
-    })
-    .catch((error) => {
-      if (!error.message.includes("Executable doesn't exist")) throw error;
-      throw new Error(
-        `Playwright's browser is not installed: run "npx playwright install --only-shell chromium" in ${WEB}.`,
-      );
-    });
-  run.onEnd(() => browser.close());
-  return browser;
-}
-
 /* ---------- the run ---------- */
 
 function parseOptions() {
@@ -1007,12 +947,7 @@ function parseOptions() {
 
 async function serve(run, options, now) {
   const scene = options.scene ? options.scenes[0] : SCENES[0];
-  const address = await startMadeUpBoard(
-    run,
-    options.binary,
-    scene.board,
-    now,
-  );
+  const address = await startMadeUpBoard(run, options.binary, scene.board, now);
   console.log(`${address}#${scene.hash}`);
   console.log("Press Ctrl+C to stop.");
   // The signal handlers end the program; the timer keeps it running until then.
@@ -1022,7 +957,14 @@ async function serve(run, options, now) {
 async function takePictures(run, options, now) {
   const out = path.resolve(options.out);
   fs.mkdirSync(out, { recursive: true });
-  const browser = await openBrowser(run);
+  // Without these, the browser does not lay out and draw the same page the same way every time.
+  const browser = await openBrowser(run, {
+    args: [
+      "--disable-font-subpixel-positioning",
+      "--disable-partial-raster",
+      "--num-raster-threads=1",
+    ],
+  });
   const boards = new Map();
   let failed = 0;
   for (const scene of options.scenes) {
@@ -1069,12 +1011,7 @@ async function main() {
   fs.accessSync(options.binary, fs.constants.X_OK);
 
   const run = new ThrowawayRun("page-pictures");
-  for (const [signal, status] of [
-    ["SIGINT", 130],
-    ["SIGTERM", 143],
-    ["SIGHUP", 129],
-  ])
-    process.on(signal, () => run.end().finally(() => process.exit(status)));
+  endAtSignals(run);
   // Times on the page are relative, so with the browser's clock stopped here every run shows the
   // same ones.
   const now = Date.now();

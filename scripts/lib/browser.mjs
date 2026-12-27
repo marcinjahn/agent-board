@@ -1,0 +1,86 @@
+// What a script needs to look at the page in a browser: the Playwright package and the browser of the
+// page's own tests in `web/`, and a stand-in for the terminals of made-up sessions.
+
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const WEB = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "web",
+);
+
+function loadPlaywright() {
+  try {
+    return createRequire(path.join(WEB, "package.json"))("@playwright/test");
+  } catch (error) {
+    if (error.code !== "MODULE_NOT_FOUND") throw error;
+    throw new Error(
+      `The Playwright package is not installed: run "npm ci --ignore-scripts" in ${WEB}.`,
+    );
+  }
+}
+
+/**
+ * A browser with a home of its own, which ends with `run`. The caller handles the signals that end
+ * the program.
+ *
+ * @param {import("./throwaway-board.mjs").ThrowawayRun} run
+ * @param {{args?: string[]}} [options] what the browser is started with
+ */
+export async function openBrowser(run, { args = [] } = {}) {
+  const { chromium } = loadPlaywright();
+  const home = path.join(run.directory, "browser", "home");
+  const temporary = path.join(run.directory, "browser", "tmp");
+  for (const directory of [home, temporary])
+    fs.mkdirSync(directory, { recursive: true });
+  // Playwright keeps the browser's profile there, and an interrupted run ends before it is removed.
+  process.env.TMPDIR = temporary;
+  const browser = await chromium
+    .launch({
+      args,
+      env: {
+        PATH: "/usr/bin:/bin",
+        LANG: "C.UTF-8",
+        HOME: home,
+        TMPDIR: temporary,
+      },
+      // Playwright's own handlers would end the program before the caller's have closed it.
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+    })
+    .catch((error) => {
+      if (!error.message.includes("Executable doesn't exist")) throw error;
+      throw new Error(
+        `Playwright's browser is not installed: run "npx playwright install --only-shell chromium" in ${WEB}.`,
+      );
+    });
+  run.onEnd(() => browser.close());
+  return browser;
+}
+
+/** Answers every terminal the page of `tab` opens with a session that has written `output`. */
+export async function routeTerminals(tab, output) {
+  await tab.routeWebSocket(
+    /\/api\/(sessions|start)\/[^/]+\/terminal$/,
+    (socket) => {
+      const size = (cols, rows) =>
+        socket.send(JSON.stringify({ type: "size", cols, rows }));
+      socket.send(JSON.stringify({ type: "reset" }));
+      size(80, 24);
+      socket.send(JSON.stringify({ type: "responder", responder: true }));
+      // Terminal output goes in binary frames.
+      socket.send(Buffer.from(output, "utf8"));
+      // The session takes the size the page has room for.
+      socket.onMessage((message) => {
+        if (typeof message !== "string") return;
+        const { type, cols, rows } = JSON.parse(message);
+        if (type === "fit") size(cols, rows);
+      });
+    },
+  );
+}

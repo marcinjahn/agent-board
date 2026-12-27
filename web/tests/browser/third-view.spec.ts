@@ -177,7 +177,9 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
 
       await test.step("the frame, the label and the empty sentence", async () => {
         await expect(view.locator(".view-name")).toHaveText("Reading list");
-        await expect(view.locator(".view-subject")).toHaveText("Summer reading");
+        await expect(view.locator(".view-subject")).toHaveText(
+          "Summer reading",
+        );
         await expect(count).toHaveText("0");
         await expect(head).toHaveAttribute("aria-expanded", "true");
         await expect(view.locator(".view-empty")).toHaveText(
@@ -204,8 +206,7 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
             bookState: number % 5 === 0 ? "overdue" : "reading",
             linkLabel: "Library entry",
             url: `https://library.example.org/books/${"x".repeat(80)}${number}`,
-            note:
-              number === 3 ? "y".repeat(160) : `Lent from shelf ${number}.`,
+            note: number === 3 ? "y".repeat(160) : `Lent from shelf ${number}.`,
           });
         for (const number of [21, 22])
           await write(book(number), {
@@ -225,9 +226,7 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
         await expect(view.locator(".view-empty")).toHaveCount(0);
         await expect(rowOf(7).locator(".ord")).toHaveText("7");
         await expect(rowOf(5).locator(".chip")).toHaveText("Overdue");
-        await expect(rowOf(7).locator(".why")).toHaveText(
-          "Lent from shelf 7.",
-        );
+        await expect(rowOf(7).locator(".why")).toHaveText("Lent from shelf 7.");
         await expect(rowOf(7).locator("a")).toHaveAttribute("target", "_blank");
         await expect(rowOf(7).locator("button.idc")).toHaveCount(1);
         await expect(
@@ -340,146 +339,296 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
     });
   });
 
-test("what an extra view draws with the tools is on the page", { tag: "@any-size" }, async ({
-  page,
-  sessions,
-}) => {
-  const { sid } = await sessions.add();
-  const replies = await BoardReplies.of(page);
-  replies.change((reply) => changeSession(reply, sid, { views: ["reading-list"] }));
-  for (const [id, fields] of Object.entries({
-    lent: {
-      title: "The Lighthouse Keeper's Almanac",
-      bookState: "overdue",
-      url: "https://library.example/almanac",
-      linkLabel: "Library entry",
-      note: "Lent from shelf 7.",
-    },
-    plain: { title: "A Field Guide" },
-    returned: { title: "Returned Already", status: "done" },
-  })) {
-    const reply = await page.request.patch(`/api/sessions/${sid}/items/${id}`, {
-      data: { kind: "book", ...fields },
+/* What tests/fixtures/render-count.js counted since the last call. */
+function rendersSince(page: Page) {
+  return page.evaluate(() => {
+    const { renders } = window as unknown as {
+      renders: { root: number; rows: { group: string; id: string }[] };
+    };
+    const counted = { root: renders.root, rows: renders.rows };
+    renders.root = 0;
+    renders.rows = [];
+    return counted;
+  });
+}
+
+test(
+  "a press and a poll render no more of the page than they change",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const { sid } = await sessions.add();
+    const at = "2026-03-04T08:00:00Z";
+    const crate = (id: string, order: number, fields: object) => ({
+      id,
+      kind: "action",
+      status: "open",
+      title: `Shelve crate ${order}`,
+      order,
+      createdAt: at,
+      updatedAt: at,
+      ...fields,
     });
-    expect(reply.ok(), `${id}: ${await reply.text()}`).toBe(true);
-  }
-  await page.goto(`/#${sid}`);
+    const items = [
+      ...Array.from({ length: 22 }, (_, index) =>
+        crate(`open-${index + 1}`, index + 1, {}),
+      ),
+      ...Array.from({ length: 8 }, (_, index) =>
+        crate(`shelved-${index + 1}`, index + 23, {
+          status: "done",
+          resolvedAt: at,
+        }),
+      ),
+    ];
+    const replies = await BoardReplies.of(page);
+    replies.change((reply) => changeSession(reply, sid, { items }));
 
-  const view = page.locator('[data-view="reading-list"]');
-  await expect(view.locator(".view-name")).toHaveText("Reading list");
-  await expect(view.locator(".view-subject")).toHaveText("Summer reading");
-  await expect(view.locator(".view-title > .number")).toHaveText("2");
+    /* Time stands still, so that the page polls only where a step reads the board. */
+    const start = new Date("2026-03-04T10:00:00Z");
+    await page.clock.install({ time: start });
+    await page.clock.pauseAt(new Date(start.getTime() + 1000));
+    await page.goto(`/#${sid}`);
+    const rows = page.locator("#app li[data-item]");
+    const ticked = page.locator("#it-open-3");
 
-  const lent = page.locator("#it-lent .body");
-  await expect(lent.locator(":scope > *")).toHaveCount(4);
-  await expect(lent.locator(":scope > :nth-child(1)")).toHaveClass("row");
-  await expect(lent.locator(".row > .title")).toHaveText(
-    "The Lighthouse Keeper's Almanac",
-  );
-  await expect(lent.locator(".row > .chip")).toHaveText("Overdue");
-  const link = lent.locator(":scope > a:nth-child(2)");
-  await expect(link).toHaveText("Library entry");
-  await expect(link).toHaveAttribute("href", "https://library.example/almanac");
-  await expect(lent.locator(":scope > .why:nth-child(3)")).toHaveText("Lent from shelf 7.");
-  await expect(lent.locator(":scope > button.idc:nth-child(4)")).toHaveCount(1);
-
-  await expect(
-    page.locator("#it-plain .body > *"),
-    "what the view leaves out as null is not there",
-  ).toHaveCount(2);
-
-  const group = page.getByRole("button", { name: "Returned 1" });
-  await expect(group).toHaveAttribute("aria-expanded", "false");
-  await expect(group, "a group is no card").toHaveCSS("box-shadow", "none");
-  await expect(page.locator("#it-returned")).toHaveCount(0);
-  await group.click();
-  await expect(group).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator("#it-returned")).toHaveClass("gone");
-});
-
-test("a view may draw any item of the session, and a field keeps what is typed", { tag: "@any-size" }, async ({
-  page,
-  sessions,
-}) => {
-  const { sid } = await sessions.add();
-  const replies = await BoardReplies.of(page);
-  replies.change((reply) => changeSession(reply, sid, { views: ["loans"] }));
-  const write = async (id: string, title: string) => {
-    const reply = await page.request.patch(`/api/sessions/${sid}/items/${id}`, {
-      data: { kind: "loan", title },
+    await test.step("the counter counts", async () => {
+      await expect(rows).toHaveCount(30);
+      const { root, rows: rendered } = await rendersSince(page);
+      expect(root).toBeGreaterThan(0);
+      expect(new Set(rendered.map(({ id }) => id)).size).toBe(30);
+      /* What the first draw leaves for a frame or a timer is done with. */
+      await replies.read();
+      await replies.read();
+      await rendersSince(page);
     });
-    expect(reply.ok(), `${id}: ${await reply.text()}`).toBe(true);
-  };
-  for (const id of ["loan-card", "loan-first", "loan-second"]) await write(id, id);
-  await page.goto(`/#${sid}`);
 
-  const rows = page.locator('[data-view="loans"] li');
-  const first = page.locator("#it-loan-first");
-  const second = page.locator("#it-loan-second");
-  await expect(rows).toHaveCount(3);
-  const loans = page.locator('[data-view="loans"]');
-  await expect(loans.locator(".view-name"), "a view without a kind").toHaveText("Loans");
-  await expect(loans.locator(".view-summary")).toHaveCount(0);
-  await expect(loans.locator(".view-title > .number")).toHaveText("3");
-  const plain = rows.filter({ hasText: "Due this week" });
-  await expect(plain.locator(".title")).toHaveText("Due this week");
-  await expect(plain.getByRole("button")).toHaveCount(0);
-  await expect(plain, "a row is a card").not.toHaveCSS("box-shadow", "none");
-  await expect(loans.locator(".group-head")).toHaveCount(0);
-  await expect(first.locator(".ord"), "the number of the row's own item").toHaveText("7");
-  await expect(second.locator(".ord"), "the number the module gives").toHaveText("L");
-  await expect(first.locator("button.idc")).toContainText("loan-first");
-
-  await expect(first.locator(".secret")).toBeHidden();
-  await expect(first.locator(".secret")).toHaveAttribute("translate", "no");
-  const days = first.getByLabel("Days");
-  await expect(days).toHaveValue("14");
-  await days.fill("21");
-  await days.blur();
-  await write("loan-fourth", "Another loan");
-  await replies.read();
-  await expect(loans.locator(".view-title > .number")).toHaveText("4");
-  await expect(days).toHaveValue("21");
-
-  await page.route(`**/items/loan-second/user`, (route) => route.fulfill({ status: 500 }));
-  await second.getByRole("button", { name: "Send again" }).click();
-  await expect(second.locator(".unsaved")).toHaveText("That change was not saved. Try again.");
-  await expect(first.locator(".unsaved")).toBeHidden();
-});
-
-test("a row that is no item keeps its button, and the focus on it, when its mark changes", { tag: "@any-size" }, async ({
-  page,
-  sessions,
-}) => {
-  const { sid } = await sessions.add();
-  const replies = await BoardReplies.of(page);
-  replies.change((reply) => changeSession(reply, sid, { views: ["reading-list"] }));
-  const returnBook = async (id: string) => {
-    const reply = await page.request.patch(`/api/sessions/${sid}/items/${id}`, {
-      data: { kind: "book", title: id, status: "done" },
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    /* The server has no such item, so the answer is made up. */
+    await page.route("**/items/open-3/user", async (route) => {
+      await answered;
+      await route.fulfill({ json: {} });
     });
-    expect(reply.ok(), `${id}: ${await reply.text()}`).toBe(true);
-  };
-  await returnBook("first");
-  await page.goto(`/#${sid}`);
 
-  const group = page.locator('[data-view="reading-list"] li:not([data-item]) button.group-head');
-  await expect(group).toHaveAccessibleName("Returned 1");
-  await group.focus();
-  const button = await group.elementHandle();
-  const isStillFocused = () =>
-    button!.evaluate((element) => element.isConnected && element === document.activeElement);
+    await test.step("a tick", async () => {
+      await page.locator("#chk-open-3").click();
+      await expect(ticked).toHaveClass(/\bhanded\b/);
+      expect(await rendersSince(page)).toEqual({
+        root: 1,
+        rows: [{ group: "queue", id: "open-3" }],
+      });
+    });
 
-  await returnBook("second");
-  await replies.read();
-  await expect(group).toHaveAccessibleName("Returned 2");
-  expect(await isStillFocused(), "after the label has changed").toBe(true);
+    await test.step("the board that confirms it", async () => {
+      const saved = items.map((item) =>
+        item.id === "open-3" ? { ...item, user: { done: true, at } } : item,
+      );
+      replies.change((reply) => changeSession(reply, sid, { items: saved }));
+      answer();
+      await expect(ticked).toContainText("Claude has seen it.");
+      const { root, rows: rendered } = await rendersSince(page);
+      expect(root).toBeLessThanOrEqual(1);
+      expect(rendered.filter(({ id }) => id !== "open-3")).toEqual([]);
+    });
 
-  await page.keyboard.press("Enter");
-  await expect(group).toHaveAttribute("aria-expanded", "true");
-  expect(await isStillFocused(), "after unfolding").toBe(true);
+    await test.step("a section's fold", async () => {
+      await page.locator("#done-toggle").click();
+      await expect(page.locator("#it-shelved-1")).toBeVisible();
+      const { root, rows: rendered } = await rendersSince(page);
+      expect(root).toBe(1);
+      expect(rendered.filter(({ group }) => group !== "done")).toEqual([]);
+    });
 
-  await page.keyboard.press("Enter");
-  await expect(group).toHaveAttribute("aria-expanded", "false");
-  expect(await isStillFocused(), "after folding").toBe(true);
-});
+    await test.step("a poll that finds nothing new", async () => {
+      /* The page asks again only once it has taken the answer before, so the first is drawn by now
+       if it is drawn at all. */
+      await replies.read();
+      await replies.read();
+      expect(await rendersSince(page)).toEqual({ root: 0, rows: [] });
+    });
+  },
+);
+
+test(
+  "what an extra view draws with the tools is on the page",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const { sid } = await sessions.add();
+    const replies = await BoardReplies.of(page);
+    replies.change((reply) =>
+      changeSession(reply, sid, { views: ["reading-list"] }),
+    );
+    for (const [id, fields] of Object.entries({
+      lent: {
+        title: "The Lighthouse Keeper's Almanac",
+        bookState: "overdue",
+        url: "https://library.example/almanac",
+        linkLabel: "Library entry",
+        note: "Lent from shelf 7.",
+      },
+      plain: { title: "A Field Guide" },
+      returned: { title: "Returned Already", status: "done" },
+    })) {
+      const reply = await page.request.patch(
+        `/api/sessions/${sid}/items/${id}`,
+        {
+          data: { kind: "book", ...fields },
+        },
+      );
+      expect(reply.ok(), `${id}: ${await reply.text()}`).toBe(true);
+    }
+    await page.goto(`/#${sid}`);
+
+    const view = page.locator('[data-view="reading-list"]');
+    await expect(view.locator(".view-name")).toHaveText("Reading list");
+    await expect(view.locator(".view-subject")).toHaveText("Summer reading");
+    await expect(view.locator(".view-title > .number")).toHaveText("2");
+
+    const lent = page.locator("#it-lent .body");
+    await expect(lent.locator(":scope > *")).toHaveCount(4);
+    await expect(lent.locator(":scope > :nth-child(1)")).toHaveClass("row");
+    await expect(lent.locator(".row > .title")).toHaveText(
+      "The Lighthouse Keeper's Almanac",
+    );
+    await expect(lent.locator(".row > .chip")).toHaveText("Overdue");
+    const link = lent.locator(":scope > a:nth-child(2)");
+    await expect(link).toHaveText("Library entry");
+    await expect(link).toHaveAttribute(
+      "href",
+      "https://library.example/almanac",
+    );
+    await expect(lent.locator(":scope > .why:nth-child(3)")).toHaveText(
+      "Lent from shelf 7.",
+    );
+    await expect(lent.locator(":scope > button.idc:nth-child(4)")).toHaveCount(
+      1,
+    );
+
+    await expect(
+      page.locator("#it-plain .body > *"),
+      "what the view leaves out as null is not there",
+    ).toHaveCount(2);
+
+    const group = page.getByRole("button", { name: "Returned 1" });
+    await expect(group).toHaveAttribute("aria-expanded", "false");
+    await expect(group, "a group is no card").toHaveCSS("box-shadow", "none");
+    await expect(page.locator("#it-returned")).toHaveCount(0);
+    await group.click();
+    await expect(group).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#it-returned")).toHaveClass("gone");
+  },
+);
+
+test(
+  "a view may draw any item of the session, and a field keeps what is typed",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const { sid } = await sessions.add();
+    const replies = await BoardReplies.of(page);
+    replies.change((reply) => changeSession(reply, sid, { views: ["loans"] }));
+    const write = async (id: string, title: string) => {
+      const reply = await page.request.patch(
+        `/api/sessions/${sid}/items/${id}`,
+        {
+          data: { kind: "loan", title },
+        },
+      );
+      expect(reply.ok(), `${id}: ${await reply.text()}`).toBe(true);
+    };
+    for (const id of ["loan-card", "loan-first", "loan-second"])
+      await write(id, id);
+    await page.goto(`/#${sid}`);
+
+    const rows = page.locator('[data-view="loans"] li');
+    const first = page.locator("#it-loan-first");
+    const second = page.locator("#it-loan-second");
+    await expect(rows).toHaveCount(3);
+    const loans = page.locator('[data-view="loans"]');
+    await expect(
+      loans.locator(".view-name"),
+      "a view without a kind",
+    ).toHaveText("Loans");
+    await expect(loans.locator(".view-summary")).toHaveCount(0);
+    await expect(loans.locator(".view-title > .number")).toHaveText("3");
+    const plain = rows.filter({ hasText: "Due this week" });
+    await expect(plain.locator(".title")).toHaveText("Due this week");
+    await expect(plain.getByRole("button")).toHaveCount(0);
+    await expect(plain, "a row is a card").not.toHaveCSS("box-shadow", "none");
+    await expect(loans.locator(".group-head")).toHaveCount(0);
+    await expect(
+      first.locator(".ord"),
+      "the number of the row's own item",
+    ).toHaveText("7");
+    await expect(
+      second.locator(".ord"),
+      "the number the module gives",
+    ).toHaveText("L");
+    await expect(first.locator("button.idc")).toContainText("loan-first");
+
+    await expect(first.locator(".secret")).toBeHidden();
+    await expect(first.locator(".secret")).toHaveAttribute("translate", "no");
+    const days = first.getByLabel("Days");
+    await expect(days).toHaveValue("14");
+    await days.fill("21");
+    await days.blur();
+    await write("loan-fourth", "Another loan");
+    await replies.read();
+    await expect(loans.locator(".view-title > .number")).toHaveText("4");
+    await expect(days).toHaveValue("21");
+
+    await page.route(`**/items/loan-second/user`, (route) =>
+      route.fulfill({ status: 500 }),
+    );
+    await second.getByRole("button", { name: "Send again" }).click();
+    await expect(second.locator(".unsaved")).toHaveText(
+      "That change was not saved. Try again.",
+    );
+    await expect(first.locator(".unsaved")).toBeHidden();
+  },
+);
+
+test(
+  "a row that is no item keeps its button, and the focus on it, when its mark changes",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const { sid } = await sessions.add();
+    const replies = await BoardReplies.of(page);
+    replies.change((reply) =>
+      changeSession(reply, sid, { views: ["reading-list"] }),
+    );
+    const returnBook = async (id: string) => {
+      const reply = await page.request.patch(
+        `/api/sessions/${sid}/items/${id}`,
+        {
+          data: { kind: "book", title: id, status: "done" },
+        },
+      );
+      expect(reply.ok(), `${id}: ${await reply.text()}`).toBe(true);
+    };
+    await returnBook("first");
+    await page.goto(`/#${sid}`);
+
+    const group = page.locator(
+      '[data-view="reading-list"] li:not([data-item]) button.group-head',
+    );
+    await expect(group).toHaveAccessibleName("Returned 1");
+    await group.focus();
+    const button = await group.elementHandle();
+    const isStillFocused = () =>
+      button!.evaluate(
+        (element) => element.isConnected && element === document.activeElement,
+      );
+
+    await returnBook("second");
+    await replies.read();
+    await expect(group).toHaveAccessibleName("Returned 2");
+    expect(await isStillFocused(), "after the label has changed").toBe(true);
+
+    await page.keyboard.press("Enter");
+    await expect(group).toHaveAttribute("aria-expanded", "true");
+    expect(await isStillFocused(), "after unfolding").toBe(true);
+
+    await page.keyboard.press("Enter");
+    await expect(group).toHaveAttribute("aria-expanded", "false");
+    expect(await isStillFocused(), "after folding").toBe(true);
+  },
+);
