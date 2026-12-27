@@ -1985,7 +1985,10 @@ many are:
   taller, then send again. Nothing was sent; your message and images are kept." Claude Code shows no
   prompt in a terminal of five rows, which is all a small phone may have left with its keyboard open
   and an image waiting. On a touch screen a "Send" with images therefore closes the keyboard by
-  itself and goes on when the prompt shows; you see this line only if the terminal stays too low.
+  itself and goes on when the prompt shows; you see this line only if the terminal stays too low. A
+  touch device whose main pointer is a mouse or trackpad does not count as a touch screen here: the
+  keyboard stays open and this line can show. Close the keyboard or make the terminal taller, then
+  press "Send" again; your text and images are kept.
 - "the session's program takes no paste at the moment": the program has bracketed paste off. The page
   says so at once; send again when the session is back at its prompt.
 
@@ -2041,8 +2044,9 @@ holds the same text, the same images are pending and nothing was typed into the 
 otherwise the page only says "The session took the image after all. It is in the prompt." When the
 minute is over, the page no longer looks, and the status line, if it still says what it said at the
 stop of a "Send", says "Image still not confirmed: look for [Image #N] in the terminal. The board
-stopped watching for it, so nothing goes out by itself any more." (or the same of the next image,
-after "The message was not sent."). The page also stops looking when it next writes into the prompt.
+stopped watching for it, so nothing goes out by itself any more. Your message was not sent; it and
+your images are kept." (or the same of the next image, after "The message was not sent."). The page
+also stops looking when it next writes into the prompt.
 
 **The board types into whichever view is open.** The board types messages, answers and images into
 whichever view is open in the session's terminal, and a subagent receives a pasted image as a file

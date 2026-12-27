@@ -11,7 +11,6 @@ import * as TerminalStore from "./stores/terminal.ts";
 import type { OpenTerminal } from "./stores/terminal.ts";
 import { cellWidth } from "./terminal-look.ts";
 
-const MIN_ROWS = 5;
 const BOTTOM_GAP = 8;
 
 /* The room PageLayout.terminalPlace() leaves the terminal. */
@@ -82,7 +81,10 @@ export function rescaleTerminal(open: OpenTerminal): void {
   const rendered = open.term.element;
   const room = terminalRoom();
   if (!room || !rendered || !rendered.offsetWidth || !rendered.offsetHeight) return;
-  const height = Math.max(room.height, (MIN_ROWS * rendered.offsetHeight) / open.term.rows);
+  const height = Math.max(
+    room.height,
+    (TerminalSize.MIN_ROWS * rendered.offsetHeight) / open.term.rows,
+  );
   open.scale = Math.min(
     room.width / rendered.offsetWidth,
     height / rendered.offsetHeight,

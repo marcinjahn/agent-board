@@ -590,6 +590,7 @@ class Follower {
 
 export {
   MIN_COLUMNS,
+  MIN_ROWS,
   room,
   fit,
   leastHeight,
