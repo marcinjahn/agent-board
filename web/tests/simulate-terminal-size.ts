@@ -73,13 +73,20 @@ function simulatePages(key: string, seeds: number): string[] {
 function simulateSession(name: string, rules: Rules, key: string, seeds: number): string[] {
   const settled = new Tally();
   const whole = new Tally();
+  const outcome = new Tally();
   for (let seed = 1; seed <= seeds; seed++) {
     const { setup, script } = scenario(key, seed);
     const result = runSession(rules, setup, script);
     settled.add(result.settled, seed);
     whole.add(result.whole, seed);
+    outcome.add(result.outcome, seed);
   }
-  return [`${name} ${key}: unsettled ${settled.total}, wrong ${whole.total}`, ...whole.lines()];
+  return [
+    `${name} ${key}: unsettled ${settled.total}, wrong ${whole.total}, ` +
+      `without outcome ${outcome.total}`,
+    ...whole.lines(),
+    ...outcome.lines(),
+  ];
 }
 
 function simulate(seeds: number): void {

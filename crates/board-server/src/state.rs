@@ -45,6 +45,7 @@ use crate::session_hosts::SessionHostTimings;
 use crate::session_keys::SessionKeys;
 use crate::start::StartTimings;
 use crate::starting::StartingSessions;
+use crate::terminal::SizeArbiters;
 use crate::titles::Titles;
 use crate::typed_delivery::TypedDeliveries;
 use crate::usage::collector::KeptUsage;
@@ -70,6 +71,7 @@ pub(crate) struct AppState {
     pub page_relays: TaskTracker,
     pub prompt_turns: PromptTurns,
     pub finishing_connections: FinishingConnections,
+    pub size_arbiters: SizeArbiters,
     pub typed_deliveries: TypedDeliveries,
     /// The starts that succeeded, from which the starting sessions are worked out.
     pub starting: StartingSessions,
@@ -128,6 +130,7 @@ impl AppState {
             page_relays: TaskTracker::new(),
             prompt_turns: PromptTurns::default(),
             finishing_connections: FinishingConnections::default(),
+            size_arbiters: SizeArbiters::default(),
             typed_deliveries: TypedDeliveries::default(),
             starting: StartingSessions::default(),
             automatic_pr_listed: Notify::new(),

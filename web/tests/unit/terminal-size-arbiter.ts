@@ -311,10 +311,16 @@ type InFlight = {
   confirmation: number;
   /* Whether the session host was seen to do it. */
   seen: boolean;
+  /* Whether it was so already when it was sent, by frames that say nothing for sure because the
+     outcome of the request before is unknown. */
+  soBefore: boolean;
   /* Whether everything was sent again since, perhaps from before the session host did it. */
   resent: boolean;
   /* Whether it is confirmed while what it did is still to be sent again. */
   confirmed: boolean;
+  /* Whether the limit passed before the session host was known to confirm: the next request need
+     not wait for this one, whose outcome still counts. */
+  overdue: boolean;
 };
 
 /* The arbiter's part for one page connection. */
@@ -329,10 +335,15 @@ class RelayArbiter implements RelayRule {
   private wish: Wish | null = null;
   private inFlight: InFlight | null = null;
   private asks = 0;
-  private confirmed = 0;
+  /* Whether the session host is sure to answer ConfirmHandled: only a shell's always did, whatever
+     another says about itself, so of those it counts what this connection has shown. */
   private confirms = false;
+  /* Whether this connection was asked for a confirmation yet. */
+  private probed = false;
   private answered = 0;
   private late = false;
+  /* Whether it is known what the session host did about the last thing it was asked for. */
+  private done = false;
   /* Whether the latest request may have been granted by frames that are still to be sent again. */
   private unsure = false;
   private limit: unknown = null;
@@ -345,6 +356,8 @@ class RelayArbiter implements RelayRule {
 
   asked(message: Parameters<RelayRule["asked"]>[0]): boolean {
     if (message.type !== "want") return false;
+    /* A later request does not put off the answer that an earlier one waits for. */
+    if (!this.wish || this.answered === this.wish.seq) this.startLimit();
     const active = message.want !== "release";
     const takes = message.want === "take";
     this.wish = {
@@ -354,7 +367,6 @@ class RelayArbiter implements RelayRule {
       room: message.size,
       seq: message.seq,
     };
-    this.startLimit();
     this.pump();
     return true;
   }
@@ -362,7 +374,7 @@ class RelayArbiter implements RelayRule {
   received(frame: Parameters<RelayRule["received"]>[0]): void {
     switch (frame.type) {
       case "info":
-        this.confirms ||= frame.confirms;
+        this.confirms = frame.shell;
         this.catchingUp = true;
         return;
       case "resync":
@@ -388,11 +400,11 @@ class RelayArbiter implements RelayRule {
         break;
       case "handled":
         this.confirms = true;
-        this.confirmed += 1;
-        if (this.inFlight && this.inFlight.confirmation <= this.confirmed) {
-          const { seen, resent } = this.inFlight;
-          if (seen || resent) {
-            this.unsure = !seen;
+        if (this.inFlight && this.inFlight.confirmation <= frame.number) {
+          const { seen, resent, soBefore } = this.inFlight;
+          if (seen || resent || soBefore) {
+            this.unsure = !seen && resent;
+            this.done = !this.unsure;
             this.inFlight = null;
           } else this.inFlight.confirmed = true;
         }
@@ -403,7 +415,10 @@ class RelayArbiter implements RelayRule {
     if (this.catchingUp) return;
     if (this.inFlight && this.isDone(this.inFlight)) {
       this.inFlight.seen = true;
-      if (!this.confirms || this.inFlight.confirmed) this.inFlight = null;
+      if (!this.confirms || this.inFlight.confirmed) {
+        this.done = true;
+        this.inFlight = null;
+      }
     }
     this.pump();
   }
@@ -412,12 +427,12 @@ class RelayArbiter implements RelayRule {
     /* Even one that was granted is void: the owner went with the connection. */
     if (this.wish?.taking) this.wish.take = true;
     this.inFlight = null;
-    /* Their confirmations would be counted as those of requests on the next connection. */
+    this.done = false;
     this.port.withdraw();
     /* The page asks again once it is caught up. */
     this.late = true;
-    this.asks = 0;
-    this.confirmed = 0;
+    this.confirms = false;
+    this.probed = false;
     this.catchingUp = true;
     this.responder = false;
     this.gaining = false;
@@ -426,8 +441,12 @@ class RelayArbiter implements RelayRule {
   }
 
   pageGone(): void {
+    const gives = this.wish !== null && !this.wish.active;
+    const takes = this.inFlight ? this.inFlight.take !== null : this.responder;
     this.wish = null;
     this.stopLimit();
+    /* The outcome of the request before it is of no interest any more. */
+    if (gives && takes) this.port.request({ type: "release" });
   }
 
   closed(): void {
@@ -450,22 +469,28 @@ class RelayArbiter implements RelayRule {
 
   private caughtUp(): void {
     this.catchingUp = false;
-    if (this.inFlight?.confirmed) this.inFlight = null;
-    else if (this.inFlight) this.inFlight.resent = true;
+    if (this.inFlight?.confirmed) {
+      this.done = true;
+      this.inFlight = null;
+    } else if (this.inFlight) this.inFlight.resent = true;
     this.tell();
   }
 
   /* One request at a time, and only for what is not so already. */
   private pump(): void {
     const { wish } = this;
-    if (!wish || this.catchingUp || this.inFlight) return;
+    if (!wish || this.catchingUp || this.isWaiting()) return;
     if (wish.active) {
       if (wish.take || (this.responder && !sameSize(this.size, wish.room))) {
         wish.take = false;
         return this.request(wish.room);
       }
     } else if (this.responder) return this.request(null);
-    if (this.answered === wish.seq) return;
+    if (this.answered === wish.seq) {
+      /* The answer at the limit is followed by one with the outcome. */
+      if (this.late && this.done) this.answer(wish.seq, false);
+      return;
+    }
     this.stopLimit();
     this.answer(wish.seq, this.unsure);
   }
@@ -478,19 +503,45 @@ class RelayArbiter implements RelayRule {
   }
 
   private request(take: Size | null): void {
-    this.asks += 1;
+    /* Answered before anything the request does is read. */
+    if (!this.confirms && !this.probed) {
+      this.port.request({ type: "confirm", number: this.nextNumber() });
+    }
+    this.probed = true;
+    const number = this.nextNumber();
     this.inFlight = {
       take,
-      confirmation: this.asks,
+      confirmation: number,
       seen: false,
+      soBefore: false,
       resent: false,
       confirmed: false,
+      overdue: false,
     };
+    /* What the previous request left unknown says nothing about this one. */
+    const isSo = this.isDone(this.inFlight);
+    this.inFlight.seen = isSo && !this.unsure;
+    this.inFlight.soBefore = isSo && this.unsure;
     this.unsure = false;
-    this.inFlight.seen = this.isDone(this.inFlight);
-    this.port.request(take ? { type: "take", size: take } : { type: "release" });
-    this.port.request({ type: "confirm" });
+    this.done = false;
+    this.port.request(take ? { type: "take", size: take, number } : { type: "release", number });
+    this.port.request({ type: "confirm", number });
     if (this.limit === null && !this.confirms) this.startLimit();
+  }
+
+  private nextNumber(): number {
+    this.asks += 1;
+    return this.asks;
+  }
+
+  private isWaiting(): boolean {
+    return !!this.inFlight && (this.confirms || !this.inFlight.overdue);
+  }
+
+  /* Whether what was asked for is so while nothing may ever come that says it was done: there is
+     nothing to read when it was so before. */
+  private isSoUnconfirmed(): boolean {
+    return !this.confirms && !this.catchingUp && !!this.inFlight && this.isDone(this.inFlight);
   }
 
   private isDone({ take }: InFlight): boolean {
@@ -505,12 +556,17 @@ class RelayArbiter implements RelayRule {
     this.stopLimit();
     this.limit = this.port.setTimeout(() => {
       this.limit = null;
-      if (this.wish && this.answered !== this.wish.seq) {
-        this.answer(this.wish.seq, true);
+      const isKnown = this.isSoUnconfirmed();
+      if (isKnown) {
+        this.done = true;
+        this.inFlight = null;
       }
-      /* A session host that neither says that it confirms nor ever did may never do it. */
+      if (this.wish && this.answered !== this.wish.seq) {
+        this.answer(this.wish.seq, !isKnown || !this.isGranted(this.wish));
+      }
+      /* It may never be confirmed. */
       if (this.confirms) return;
-      this.inFlight = null;
+      if (this.inFlight) this.inFlight.overdue = true;
       this.pump();
     }, ANSWER_LIMIT_MS);
   }

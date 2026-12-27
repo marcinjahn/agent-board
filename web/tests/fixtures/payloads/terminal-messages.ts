@@ -12,6 +12,15 @@ export default [
     "type": "size"
   },
   {
+    "answered": 0,
+    "cols": 80,
+    "generation": 2,
+    "outcome": "refused",
+    "owner": "you",
+    "rows": 24,
+    "type": "sizeFact"
+  },
+  {
     "responder": true,
     "type": "responder"
   },

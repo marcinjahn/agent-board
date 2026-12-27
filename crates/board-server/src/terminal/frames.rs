@@ -26,13 +26,56 @@ pub(super) enum ServerFrame {
     },
     /// Sent regularly so the page can tell a dead connection from a quiet session.
     Alive,
+    /// Who has the terminal's size and what the page's request about it came to.
+    SizeFact(SizeFact),
+}
+
+/// What is so about the terminal's size, told at each change, with each answer and at the end of
+/// each catch-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+pub(super) struct SizeFact {
+    /// Higher with each change of the owner or the size, for all pages of the session alike.
+    pub generation: u64,
+    pub owner: SizeOwner,
+    pub cols: u16,
+    pub rows: u16,
+    /// The `seq` of the latest request of this page connection that is answered, 0 before the
+    /// first.
+    pub answered: u64,
+    /// What the latest request came to. Says nothing while `answered` is 0.
+    pub outcome: SizeOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[serde(rename_all = "camelCase")]
+pub(super) enum SizeOwner {
+    /// The page that is told.
+    You,
+    /// Another page.
+    Page,
+    /// A desktop terminal, or nobody.
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[serde(rename_all = "camelCase")]
+pub(super) enum SizeOutcome {
+    /// It is as the page wants it.
+    Applied,
+    /// It is not: something else came first, or the page does not own the size it only kept.
+    Refused,
+    /// Nothing is known yet; another fact follows when it is.
+    NotYet,
 }
 
 impl ServerFrame {
     pub(super) fn text(self) -> String {
         match serde_json::to_string(&self) {
             Ok(text) => text,
-            // The frames hold numbers and booleans only, which always serialise.
+            // The frames hold numbers, booleans and names only, which always serialise.
             Err(error) => unreachable!("a server frame did not serialise: {error}"),
         }
     }
@@ -48,10 +91,30 @@ pub(super) enum PageFrame {
     Fit { cols: u16, rows: u16 },
     /// The page gives the size up, when its browser viewer is the size owner.
     Release,
+    /// What the page wants the size to be. Each is answered with a `sizeFact`.
+    WantSize {
+        want: Want,
+        /// The number of the request among those of this page connection, from 1.
+        seq: u64,
+        /// The size the page's terminal fits.
+        cols: u16,
+        rows: u16,
+    },
     /// The page starts to write into the prompt in several steps, or is still at it.
     HoldPrompt,
     /// The page is done with that.
     ReleasePrompt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Want {
+    /// Own the size, at the size the page's terminal fits.
+    Take,
+    /// That size for the terminal, if the page owns it.
+    Keep,
+    /// Not own the size.
+    Release,
 }
 
 impl PageFrame {
@@ -61,7 +124,7 @@ impl PageFrame {
     pub(super) fn parse(text: &str) -> Option<Self> {
         let frame: Self = serde_json::from_str(text).ok()?;
         match frame {
-            Self::Fit { cols, rows }
+            Self::Fit { cols, rows } | Self::WantSize { cols, rows, .. }
                 if !(1..=MAX_FIT_DIMENSION).contains(&cols)
                     || !(1..=MAX_FIT_DIMENSION).contains(&rows) =>
             {
@@ -128,6 +191,56 @@ mod tests {
     #[test]
     fn an_alive_frame_is_a_typed_object() {
         assert_eq!(ServerFrame::Alive.text(), r#"{"type":"alive"}"#);
+    }
+
+    #[test]
+    fn a_size_fact_names_the_owner_the_size_and_the_answer() {
+        let fact = SizeFact {
+            generation: 7,
+            owner: SizeOwner::Page,
+            cols: 120,
+            rows: 40,
+            answered: 3,
+            outcome: SizeOutcome::NotYet,
+        };
+        assert_eq!(
+            ServerFrame::SizeFact(fact).text(),
+            r#"{"type":"sizeFact","generation":7,"owner":"page","cols":120,"rows":40,"answered":3,"outcome":"notYet"}"#
+        );
+    }
+
+    #[test]
+    fn a_wish_about_the_size_is_parsed() {
+        for (text, want) in [
+            ("take", Want::Take),
+            ("keep", Want::Keep),
+            ("release", Want::Release),
+        ] {
+            let frame =
+                format!(r#"{{"type":"wantSize","want":"{text}","seq":1,"cols":1000,"rows":1}}"#);
+            assert_eq!(
+                PageFrame::parse(&frame),
+                Some(PageFrame::WantSize {
+                    want,
+                    seq: 1,
+                    cols: 1000,
+                    rows: 1
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_wish_about_the_size_without_a_size_within_the_bounds_is_ignored() {
+        for rest in [
+            r#""want":"release","seq":1,"cols":0,"rows":40"#,
+            r#""want":"take","seq":1,"cols":120,"rows":1001"#,
+            r#""want":"release","seq":1"#,
+            r#""want":"grab","seq":1,"cols":120,"rows":40"#,
+        ] {
+            let frame = format!(r#"{{"type":"wantSize",{rest}}}"#);
+            assert_eq!(PageFrame::parse(&frame), None, "{frame}");
+        }
     }
 
     #[test]

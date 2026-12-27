@@ -16,6 +16,7 @@ import {
   SIZES,
 } from "./terminal-size-model.ts";
 
+const ANSWER_LIMIT_MS = 3000;
 const GONE_OWNER_WAIT_MS = 5000;
 const PAGE_SILENCE_MS = 6000;
 const FINISH_LIMIT_MS = 60_000;
@@ -58,16 +59,17 @@ export type PageFrame =
 export type HostRequest =
   | { type: "open" }
   | { type: "join" }
-  | { type: "take"; size: Size }
-  | { type: "release" }
+  /* `number` is that of the confirmation asked for right behind it. */
+  | { type: "take"; size: Size; number?: number }
+  | { type: "release"; number?: number }
   | { type: "input" }
-  | { type: "confirm" }
+  | { type: "confirm"; number: number }
   | { type: "viewerSize"; size: Size }
   | { type: "close" };
 
-type HostFrame =
-  /* `confirms` is whether the board server can tell from it that ConfirmHandled is answered. */
-  | { type: "info"; confirms: boolean }
+export type HostFrame =
+  /* `claims` is whether it says that it answers ConfirmHandled. */
+  | { type: "info"; shell: boolean; claims: boolean }
   | { type: "resync" }
   | { type: "size"; size: Size }
   | { type: "snapshot" }
@@ -75,6 +77,11 @@ type HostFrame =
   | { type: "handled" }
   | { type: "closed" }
   | { type: "lost" };
+
+/* What a relay's rule is told of: a confirmation with the number it was asked for under. */
+export type RelayFrame =
+  | Exclude<HostFrame, { type: "handled" }>
+  | { type: "handled"; number: number };
 
 export type PagePort = {
   measure(): Size;
@@ -103,8 +110,9 @@ export type PageRule = {
 export type RelayRule = {
   /* Returns false for a message it leaves to be passed on unchanged. */
   asked(message: PageMessage): boolean;
-  /* What the session host sent, after it was queued for the page. */
-  received(frame: HostFrame): void;
+  /* What the session host sent, after it was queued for the page. Only `responder` is queued
+     afterwards: it ends a catch-up for the page, which then has to know the fact already. */
+  received(frame: RelayFrame): void;
   /* The connection to the session host is replaced. */
   left(): void;
   /* The page went; the connection may stay for a while. */
@@ -113,11 +121,13 @@ export type RelayRule = {
 };
 
 export type RelayPort = {
-  /* Queued for the session host behind everything the page sent before. */
+  /* Queued for the session host behind everything the page sent before. It replaces a take or a
+     release that was not written yet, whose confirmation goes with it. */
   request(request: HostRequest): void;
   /* Takes back every request that was not written yet. */
   withdraw(): void;
   show(fact: Fact): void;
+  now(): number;
   setTimeout(callback: () => void, ms: number): number;
   clearTimeout(id: unknown): void;
 };
@@ -147,10 +157,13 @@ export type SessionSetup = {
   lose?: boolean;
   /* The board server starts again. */
   restart?: boolean;
-  /* The session host does not say that it answers ConfirmHandled: it does, or it does not. */
-  unsaid?: "confirms" | "mute";
+  /* What a session host that is not a shell's does with ConfirmHandled, if it does not both say
+     that it answers it and do so: it answers without saying so, does neither, or only says so. */
+  host?: "unsaid" | "mute" | "claims";
   /* The second page is an old one; what it shows and knows is not judged. */
   oldPage?: boolean;
+  /* Each page also sends what an old one would, on the same connection. */
+  oldFrames?: boolean;
   /* Nobody but the page ever wants the size, so nothing it asks for may be refused. */
   alone?: boolean;
 };
@@ -197,7 +210,18 @@ export const SESSION_SETUPS: ReadonlyMap<string, SessionSetup> = new Map<string,
       start: "desktop",
       desktops: true,
       ...FAULTS,
-      unsaid: "mute",
+      host: "mute",
+    },
+  ],
+  [
+    "claims",
+    {
+      name: "everything, host says that it confirms and never does",
+      pages: 2,
+      start: "desktop",
+      desktops: true,
+      ...FAULTS,
+      host: "claims",
     },
   ],
   [
@@ -208,7 +232,7 @@ export const SESSION_SETUPS: ReadonlyMap<string, SessionSetup> = new Map<string,
       start: "desktop",
       desktops: true,
       ...FAULTS,
-      unsaid: "confirms",
+      host: "unsaid",
     },
   ],
   [
@@ -220,6 +244,17 @@ export const SESSION_SETUPS: ReadonlyMap<string, SessionSetup> = new Map<string,
       desktops: true,
       ...FAULTS,
       oldPage: true,
+    },
+  ],
+  [
+    "oldframes",
+    {
+      name: "everything, pages also send what old ones do",
+      pages: 2,
+      start: "desktop",
+      desktops: true,
+      ...FAULTS,
+      oldFrames: true,
     },
   ],
 ]);
@@ -305,6 +340,20 @@ function sessionStep(rand: Random, setup: SessionSetup, faults: Fault[]): Sessio
   return { do: "deliver", count: 1 + rand(12), pick: rand(1 << 30) };
 }
 
+function hostConfirms({ host }: SessionSetup): boolean {
+  return host !== "mute" && host !== "claims";
+}
+
+/* What happens at the session host, in its order. `told` follows what it is told for. */
+export type HostEntry =
+  | { viewer: number; handles: HostRequest; kind: "browser" | "desktop" }
+  | { viewer: number; told: HostFrame }
+  /* The queue of the viewer overflowed, or its connection broke. */
+  | { viewer: number; resent: true }
+  | { viewer: number; lost: true }
+  /* The owner that left did not come back in time. */
+  | { waited: true };
+
 type Viewer = {
   id: number;
   kind: "browser" | "desktop";
@@ -326,12 +375,19 @@ class Host {
   private launching: Viewer | null = null;
   private gone: unknown = null;
   private readonly clock: Clock;
-  private readonly unsaid: SessionSetup["unsaid"];
+  private readonly setup: SessionSetup;
+  private readonly observe?: (entry: HostEntry) => void;
 
-  constructor(size: Size, clock: Clock, unsaid: SessionSetup["unsaid"]) {
+  constructor(
+    size: Size,
+    clock: Clock,
+    setup: SessionSetup,
+    observe?: (entry: HostEntry) => void,
+  ) {
     this.size = size;
     this.clock = clock;
-    this.unsaid = unsaid;
+    this.setup = setup;
+    this.observe = observe;
   }
 
   connect(kind: Viewer["kind"]): Viewer {
@@ -363,10 +419,11 @@ class Host {
 
   handle(viewer: Viewer): void {
     const request = viewer.up.shift()!;
+    this.observe?.({ viewer: viewer.id, handles: request, kind: viewer.kind });
     switch (request.type) {
       case "open":
         if (viewer.kind === "browser") {
-          viewer.down.push({ type: "info", confirms: !this.unsaid });
+          this.send(viewer, this.info());
         } else this.join(viewer);
         return;
       case "join":
@@ -382,7 +439,7 @@ class Host {
         if (!this.desktops().length) this.take(viewer, null);
         return;
       case "confirm":
-        if (this.unsaid !== "mute") viewer.down.push({ type: "handled" });
+        if (this.confirms()) this.send(viewer, { type: "handled" });
         return;
       case "viewerSize":
         viewer.size = request.size;
@@ -397,9 +454,16 @@ class Host {
   /* The queue of `viewer` overflowed: only the confirmations stay in it. */
   resend(viewer: Viewer): void {
     if (!viewer.joined) return;
+    this.observe?.({ viewer: viewer.id, resent: true });
     viewer.down = viewer.down.filter(({ type }) => type === "handled");
-    viewer.down.push({ type: "resync" });
+    this.send(viewer, { type: "resync" });
     this.catchUp(viewer);
+  }
+
+  lose(viewer: Viewer): void {
+    this.observe?.({ viewer: viewer.id, lost: true });
+    this.leave(viewer);
+    viewer.down = [{ type: "lost" }];
   }
 
   leave(viewer: Viewer): void {
@@ -410,8 +474,27 @@ class Host {
     if (this.owner !== viewer) return;
     this.owner = null;
     if (viewer.kind === "browser") {
-      this.gone = this.clock.setTimeout(() => this.handToDesktop(), GONE_OWNER_WAIT_MS);
+      this.gone = this.clock.setTimeout(() => {
+        this.observe?.({ waited: true });
+        this.handToDesktop();
+      }, GONE_OWNER_WAIT_MS);
     }
+  }
+
+  private send(viewer: Viewer, ...frames: HostFrame[]): void {
+    viewer.down.push(...frames);
+    for (const told of frames) this.observe?.({ viewer: viewer.id, told });
+  }
+
+  /* A session that no terminal launched is a shell's. */
+  private info(): HostFrame {
+    const { start, host } = this.setup;
+    const shell = start === "nobody";
+    return { type: "info", shell, claims: !shell && (!host || host === "claims") };
+  }
+
+  private confirms(): boolean {
+    return hostConfirms(this.setup);
   }
 
   private desktops(): Viewer[] {
@@ -420,12 +503,13 @@ class Host {
 
   private join(viewer: Viewer): void {
     viewer.joined = true;
-    if (viewer.kind === "desktop" && !this.owner) this.handOver(viewer);
+    if (viewer.kind === "desktop" && !this.owner) this.becomesOwner(viewer);
     this.catchUp(viewer);
   }
 
   private catchUp(viewer: Viewer): void {
-    viewer.down.push(
+    this.send(
+      viewer,
       { type: "size", size: this.size },
       { type: "snapshot" },
       { type: "responder", is: this.owner === viewer },
@@ -438,14 +522,23 @@ class Host {
   }
 
   private handOver(to: Viewer | null): void {
+    const from = this.owner;
+    this.becomesOwner(to);
+    if (from === to) return;
+    this.tellOwner(from, false);
+    this.tellOwner(to, true);
+  }
+
+  private becomesOwner(viewer: Viewer | null): void {
     if (this.gone !== null) this.clock.clearTimeout(this.gone);
     this.gone = null;
-    if (to?.kind === "desktop") this.lastDesktop = to;
-    const from = this.owner;
-    this.owner = to;
-    if (from === to) return;
-    from?.down.push({ type: "responder", is: false });
-    to?.down.push({ type: "responder", is: true });
+    if (viewer?.kind === "desktop") this.lastDesktop = viewer;
+    this.owner = viewer;
+  }
+
+  /* The launching terminal runs in the session host itself. */
+  private tellOwner(viewer: Viewer | null, is: boolean): void {
+    if (viewer && viewer !== this.launching) this.send(viewer, { type: "responder", is });
   }
 
   private handToDesktop(): void {
@@ -461,7 +554,7 @@ class Host {
     if (sameSize(size, this.size)) return;
     this.size = size;
     for (const viewer of this.viewers) {
-      if (viewer.joined) viewer.down.push({ type: "size", size });
+      if (viewer.joined && viewer !== this.launching) this.send(viewer, { type: "size", size });
     }
   }
 }
@@ -477,6 +570,20 @@ class Relay {
   state: "joining" | "joined" | "leaving" | "ended" = "joining";
   pageGone = false;
   outbox: HostRequest[] = [];
+  /* The numbers of the confirmations asked for on this connection and not read yet. */
+  private unconfirmed: number[] = [];
+  private askedAt = -Infinity;
+  /* Whether the session host was asked for anything since the page's latest request. */
+  private isAsked = false;
+  private told: Fact | null = null;
+  /* The request that was granted at first and then no more, either before the limit of what the
+     session host was asked for it had passed, or without the session host being asked for it. */
+  lostWhileOpen = 0;
+  /* Whether the page said what it wants, after which its own requests to the session host are
+     ignored: they would replace what the arbiter asked for. */
+  private wants = false;
+  /* Whether the page's latest request to become the owner was not written yet. */
+  holdsTake = false;
   private carriesTyped = false;
   private limit: unknown = null;
   private began = 0;
@@ -496,16 +603,32 @@ class Relay {
         this.outbox = this.outbox.filter(({ type }) => type === "input");
       },
       show: (fact) => {
+        this.noteLoss(fact);
         if (!this.pageGone) socket.down.push(fact);
       },
+      now: () => world.clock.now,
       setTimeout: world.clock.setTimeout,
       clearTimeout: world.clock.clearTimeout,
     });
   }
 
+  private noteLoss(fact: Fact): void {
+    const { told } = this;
+    this.told = fact;
+    if (!told?.applied || told.answered !== fact.answered || fact.applied) return;
+    const isOpen =
+      told.late && (!this.isAsked || this.world.clock.now - this.askedAt < ANSWER_LIMIT_MS);
+    this.lostWhileOpen = isOpen ? fact.answered : 0;
+  }
+
   fromPage(): void {
     const message = this.socket.up.shift()!;
     if (message.type === "end") return this.pageEnded();
+    if (message.type === "want") {
+      this.wants = true;
+      this.isAsked = false;
+      if (message.want !== "keep") this.holdsTake = message.want === "take";
+    } else if (this.wants && message.type !== "input") return;
     if (this.state === "ended" || this.rule.asked(message)) return;
     if (message.type === "input") {
       if (this.state === "joined" || this.carriesTyped) this.outbox.push(message);
@@ -518,7 +641,10 @@ class Relay {
   }
 
   write(): void {
-    this.viewer.up.push(this.outbox.shift()!);
+    const request = this.outbox.shift()!;
+    if (request.type === "confirm") this.unconfirmed.push(request.number);
+    if (request.type === "take" && request.number) this.holdsTake = false;
+    this.viewer.up.push(request);
     this.progressed = this.world.clock.now;
     this.endWriting();
   }
@@ -533,12 +659,14 @@ class Relay {
       this.viewer.up.push({ type: "join" });
       this.endWriting();
     } else if (frame.type === "resync") this.show({ type: "reset" });
-    else if (frame.type === "size" || frame.type === "snapshot" || frame.type === "responder") {
-      this.show(frame);
-    } else if (frame.type === "closed" || frame.type === "lost") {
+    else if (frame.type === "size" || frame.type === "snapshot") this.show(frame);
+    else if (frame.type === "closed" || frame.type === "lost") {
       return this.connectionEnded(frame.type === "closed");
+    } else if (frame.type === "handled") {
+      return this.rule.received({ type: "handled", number: this.unconfirmed.shift()! });
     }
     this.rule.received(frame);
+    if (frame.type === "responder") this.show(frame);
   }
 
   /* The page read too slowly: what waited for it is gone, and it is shown nothing until the
@@ -557,7 +685,7 @@ class Relay {
     this.pageGone = true;
     this.socket.up.length = 0;
     this.socket.down.length = 0;
-    this.outbox = this.outbox.filter(({ type }) => type !== "take");
+    this.dropWaiting("take");
     this.rule.pageGone();
     if (this.state === "joined") {
       this.startLimit();
@@ -577,9 +705,22 @@ class Relay {
 
   private queue(request: HostRequest): void {
     if (request.type === "take" || request.type === "release") {
-      this.outbox = this.outbox.filter(({ type }) => type !== "take" && type !== "release");
+      this.dropWaiting("take", "release");
+      this.askedAt = this.world.clock.now;
+      this.isAsked = true;
     }
     this.outbox.push(request);
+  }
+
+  private dropWaiting(...types: ("take" | "release")[]): void {
+    const numbers = this.outbox.map((request) =>
+      (types as string[]).includes(request.type) && "number" in request ? request.number : null,
+    );
+    this.outbox = this.outbox.filter(
+      (request) =>
+        !(types as string[]).includes(request.type) &&
+        !(request.type === "confirm" && numbers.includes(request.number)),
+    );
   }
 
   private show(frame: PageFrame): void {
@@ -598,14 +739,18 @@ class Relay {
     if (this.state === "leaving" && handled) return this.joinAgain();
     this.dropTyped();
     if (this.pageGone) return this.close();
+    /* The arbiter knows of a connection only once the session host described the session. */
+    const wasJoined = this.state !== "joining";
     this.state = "joining";
-    this.rule.left();
+    this.unconfirmed = [];
+    if (wasJoined) this.rule.left();
     this.world.clock.setTimeout(() => {
       if (this.state === "joining") this.viewer = this.world.host.connect("browser");
     }, LOOK_AGAIN_MS);
   }
 
   private joinAgain(): void {
+    this.unconfirmed = [];
     this.rule.left();
     if (this.pageGone && !this.outbox.length) return this.close();
     this.state = "joining";
@@ -652,6 +797,27 @@ class Relay {
   }
 }
 
+/* A page of which `rule` is judged, and `other` only sends. */
+function both(rule: PageRule, other: PageRule, ruleFirst: boolean): PageRule {
+  const [first, second] = ruleFirst ? [rule, other] : [other, rule];
+  const each = (act: (one: PageRule) => void) => {
+    act(first);
+    act(second);
+  };
+  return {
+    connected: () => each((one) => one.connected()),
+    disconnected: () => each((one) => one.disconnected()),
+    received: (frame) => each((one) => one.received(frame)),
+    visible: (is) => each((one) => one.visible(is)),
+    focused: (is) => each((one) => one.focused(is)),
+    used: () => each((one) => one.used()),
+    roomChanged: () => each((one) => one.roomChanged()),
+    isSettled: () => rule.isSettled(),
+    active: () => rule.active(),
+    owner: () => rule.owner(),
+  };
+}
+
 type Page = {
   index: number;
   room: Size;
@@ -662,12 +828,31 @@ type Page = {
   relay: Relay | null;
   rule: PageRule;
   asked: { want: Want; seq: number } | null;
+  /* The last fact of this connection, and the last request it was told an outcome of. */
+  fact: Fact | null;
+  outcomeOf: number;
 };
 
-/* What is wrong once nothing moves any more. `settled` is what the page itself reports; `whole` is
-   the property: every viewer knows the owner and shows the terminal's size, and the owner's size
-   is its room's. */
-export type SessionResult = { settled: string | null; whole: string | null };
+/* What is wrong once nothing moves any more. `settled` is what the page itself reports, and that
+   none of its requests is held back: those of a session host that hangs are, for as long as it does
+   and no connection ends, but here it goes on in the end. `whole`
+   is the property: every viewer knows the owner and shows the terminal's size, and the owner's
+   size is its room's. `outcome` is that no page is left with a "not yet".
+
+   Two kinds of "not yet" have no outcome of their own, and last until the page asks again, which it
+   does after every catch-up: of a request confirmed after the screen was sent again without a trace
+   of it, and of one whose connection to the session host was away when its limit passed. So neither
+   is left at the end.
+
+   A session host that never confirms may leave one, of a request that was never told an outcome, or
+   that the page had granted when it asked and lost before the limit of that request passed, or that
+   it was not asked for because the page had it granted already, while an earlier request was never
+   confirmed. */
+export type SessionResult = {
+  settled: string | null;
+  whole: string | null;
+  outcome: string | null;
+};
 
 class SessionWorld {
   readonly clock = new Clock();
@@ -681,17 +866,25 @@ class SessionWorld {
   private relayNumber = 0;
   private wronglyRefused = false;
   private readonly alone: boolean;
+  private readonly confirms: boolean;
   private readonly rules: Rules;
   private readonly script: SessionScript;
   private readonly log?: string[];
 
-  constructor(rules: Rules, setup: SessionSetup, script: SessionScript, log?: string[]) {
+  constructor(
+    rules: Rules,
+    setup: SessionSetup,
+    script: SessionScript,
+    log?: string[],
+    observe?: (entry: HostEntry) => void,
+  ) {
     this.rules = rules;
     this.script = script;
     this.log = log;
     this.alone = !!setup.alone;
+    this.confirms = hostConfirms(setup);
     this.relayRule = rules.server();
-    this.host = new Host(SIZES[script.size], this.clock, setup.unsaid);
+    this.host = new Host(SIZES[script.size], this.clock, setup, observe);
     this.desktopSizes = script.desktops.map((size) => SIZES[size]);
     if (setup.start === "desktop") this.desktops[0] = this.host.launch(this.desktopSizes[0]);
     this.pages = script.rooms.map((room, index) => this.page(index, SIZES[room], setup));
@@ -711,11 +904,13 @@ class SessionWorld {
     this.log?.push("-- no more user actions; the rest is delivered --");
     const rand = random(this.script.seed ^ 0x2a2a2a);
     this.host.stalled = false;
-    if (!this.drain(rand, true)) return { settled: "endless", whole: "endless" };
+    if (!this.drain(rand, true)) return { settled: "endless", whole: "endless", outcome: null };
     const settled = this.unsettled();
     const whole = this.wrong();
-    if (settled || whole) return { settled, whole: whole ?? settled };
-    return { settled, whole: this.takes(rand) };
+    const outcome = this.withoutOutcome();
+    if (settled || whole) return { settled, whole: whole ?? settled, outcome };
+    const afterTaps = this.takes(rand);
+    return { settled, whole: afterTaps, outcome: outcome ?? this.withoutOutcome() };
   }
 
   olderFinishing(relay: Relay): boolean {
@@ -737,6 +932,8 @@ class SessionWorld {
       socket: null,
       relay: null,
       asked: null,
+      fact: null,
+      outcomeOf: 0,
     } as unknown as Page;
     const port: PagePort = {
       measure: () => page.room,
@@ -749,8 +946,10 @@ class SessionWorld {
       setTimeout: this.clock.setTimeout,
       clearTimeout: this.clock.clearTimeout,
     };
-    const isOld = !!setup.oldPage && index > 0;
-    page.rule = isOld ? this.rules.oldPage(port) : this.rules.page(port);
+    if (setup.oldPage && index > 0) page.rule = this.rules.oldPage(port);
+    else if (setup.oldFrames) {
+      page.rule = both(this.rules.page(port), this.rules.oldPage(port), index > 0);
+    } else page.rule = this.rules.page(port);
     return page;
   }
 
@@ -758,6 +957,8 @@ class SessionWorld {
     const socket: Socket = { up: [], down: [] };
     this.relayNumber += 1;
     page.socket = socket;
+    page.fact = null;
+    page.outcomeOf = 0;
     page.relay = new Relay(this, this.relayNumber, page.index, socket);
     this.relays.push(page.relay);
     page.rule.connected();
@@ -830,8 +1031,7 @@ class SessionWorld {
         this.clock.setTimeout(() => relay.pageEnded(), PAGE_SILENCE_MS);
       }
     } else if (step.do === "lose" && !relay.viewer.closed) {
-      this.host.leave(relay.viewer);
-      relay.viewer.down = [{ type: "lost" }];
+      this.host.lose(relay.viewer);
     }
   }
 
@@ -919,7 +1119,10 @@ class SessionWorld {
     }
   }
 
-  private checkAnswer(page: Page, { answered, applied, late }: Fact): void {
+  private checkAnswer(page: Page, fact: Fact): void {
+    const { answered, applied, late } = fact;
+    page.fact = fact;
+    if (applied || !late) page.outcomeOf = answered;
     if (!page.asked || answered < page.asked.seq) return;
     if (this.alone && page.asked.want === "take" && !applied && !late) this.wronglyRefused = true;
     page.asked = null;
@@ -941,8 +1144,22 @@ class SessionWorld {
 
   private unsettled(): string | null {
     if (this.wronglyRefused) return "a request is refused though nobody else wants the size";
+    const isHeldBack = this.judged.some(({ gone, relay }) => !gone && relay?.holdsTake);
+    if (isHeldBack) return "a request never reaches the session host";
     const page = this.judged.find(({ gone, rule }) => !gone && !rule.isSettled());
     return page ? "a page does not settle" : null;
+  }
+
+  private withoutOutcome(): string | null {
+    for (const { gone, fact, outcomeOf, relay } of this.judged) {
+      if (gone || !fact || fact.applied || !fact.late) continue;
+      const wasTold = outcomeOf === fact.answered;
+      if (!this.confirms && (!wasTold || relay?.lostWhileOpen === fact.answered)) continue;
+      return wasTold
+        ? "a page is told an outcome and then no longer"
+        : "a page is never told an outcome";
+    }
+    return null;
   }
 
   private wrong(): string | null {
@@ -1042,8 +1259,13 @@ export function runSession(
   setup: SessionSetup,
   script: SessionScript,
   log?: string[],
+  observe?: (entry: HostEntry) => void,
 ): SessionResult {
-  return new SessionWorld(rules, setup, script, log).run();
+  return new SessionWorld(rules, setup, script, log, observe).run();
+}
+
+export function failureOf({ settled, whole, outcome }: SessionResult): string | null {
+  return whole ?? settled ?? outcome;
 }
 
 /* The shortest list of steps found that fails as the seed does, as readable lines. */
@@ -1058,15 +1280,15 @@ export function explain(
   setup: SessionSetup,
   full: SessionScript,
 ): string {
-  const { whole } = runSession(rules, setup, full);
-  const steps = whole
+  const failure = failureOf(runSession(rules, setup, full));
+  const steps = failure
     ? shorten(
         full.steps,
-        (rest) => runSession(rules, setup, { ...full, steps: rest }).whole === whole,
+        (rest) => failureOf(runSession(rules, setup, { ...full, steps: rest })) === failure,
       )
     : full.steps;
   const log = [
-    `${title}: ${whole ?? "settles"}; size ${label(SIZES[full.size])}, rooms ` +
+    `${title}: ${failure ?? "settles"}; size ${label(SIZES[full.size])}, rooms ` +
       full.rooms.map((room, i) => `${NAMES[i]} ${label(SIZES[room])}`).join(", ") +
       `, desktops ${full.desktops.map((size) => label(SIZES[size])).join(", ") || "none"}`,
     `steps: ${JSON.stringify(steps)}`,

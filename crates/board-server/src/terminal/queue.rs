@@ -44,7 +44,7 @@ pub(super) struct PageQueue {
 
 #[derive(Debug)]
 struct Shared {
-    /// The most bytes the queue holds.
+    /// The most bytes the queue holds, apart from what is pushed in any case.
     limit_bytes: usize,
     state: Mutex<State>,
     /// Holds a permit while there may be something for the single consuming task to find.
@@ -83,7 +83,7 @@ impl PageQueue {
         if state.closed {
             return Pushed::Closed;
         }
-        if cost > self.shared.limit_bytes - state.bytes {
+        if cost > self.shared.limit_bytes.saturating_sub(state.bytes) {
             state.clear();
             return Pushed::Overflowed;
         }
@@ -92,6 +92,20 @@ impl PageQueue {
         drop(state);
         self.shared.wake.notify_one();
         Pushed::Queued
+    }
+
+    /// Queues `frame` also beyond the limit, for a caller that cannot rejoin the session. The next
+    /// item that is pushed overflows then.
+    pub(super) fn push_in_any_case(&self, frame: ServerFrame) {
+        let item = Outgoing::Frame(frame);
+        let mut state = self.state();
+        if state.abandoned || state.closed {
+            return;
+        }
+        state.bytes += cost(&item);
+        state.items.push_back(item);
+        drop(state);
+        self.shared.wake.notify_one();
     }
 
     /// Accepts no more items; what is queued can still be taken.
@@ -234,6 +248,24 @@ mod tests {
 
         assert_eq!(queue.push(bytes(1000)), Pushed::Queued);
         assert_eq!(queue.next().await, Some(bytes(1000)));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_frame_pushed_in_any_case_is_kept_and_leaves_the_overflow_to_the_next_item() {
+        let queue = PageQueue::new(64);
+        assert_eq!(queue.push(frame()), Pushed::Queued);
+        queue.push_in_any_case(ServerFrame::Reset);
+        assert_eq!(queue.next().await, Some(frame()));
+        assert_eq!(
+            queue.next().await,
+            Some(Outgoing::Frame(ServerFrame::Reset))
+        );
+
+        assert_eq!(queue.push(frame()), Pushed::Queued);
+        queue.push_in_any_case(ServerFrame::Reset);
+
+        assert_eq!(queue.push(bytes(1)), Pushed::Overflowed);
+        assert!(is_empty(&queue));
     }
 
     #[test]

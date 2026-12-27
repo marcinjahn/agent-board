@@ -994,6 +994,8 @@ async fn shell_due(shell: &mut Option<Shell>) {
 
 #[cfg(test)]
 mod tests {
+    mod recorded_sizes;
+
     use std::net::Shutdown;
     use std::os::fd::{AsFd, OwnedFd};
     use std::process::Stdio;

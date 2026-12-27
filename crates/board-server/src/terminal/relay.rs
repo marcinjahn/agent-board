@@ -24,7 +24,7 @@ use axum::extract::ws::{self, CloseFrame, WebSocket, close_code};
 use board_session_host::Size;
 use board_session_host::client::{self, ClientError, Connection};
 use board_session_host::host::takes_size;
-use board_session_host::protocol::{self, Message, ProtocolError, Role};
+use board_session_host::protocol::{self, Message, ProtocolError, Role, SessionKind};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use futures_util::stream::SplitSink;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
@@ -37,9 +37,11 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
 use super::frames::{PageFrame, ServerFrame};
-use super::outbox::{HostStep, Outbox, SizeRequest, TurnRequest};
+use super::outbox::{HostStep, Outbox, SizeAsk, SizeRequest, TurnRequest};
 use super::queue::{Outgoing, PAGE_QUEUE_BYTES, PageQueue, Pushed};
-use super::release::PendingRelease;
+use super::release::{Confirmations, Reply};
+use super::size_arbiter::{HostFrame, SizeWish};
+use super::sizes::{HostSize, PageSize, SizeAsks};
 use crate::finishing::ConnectionInOrder;
 use crate::pipeline::remote_text;
 use crate::prompt_turns::PagePrompt;
@@ -71,6 +73,9 @@ const STALL_LIMIT: Duration = Duration::from_secs(10);
 /// After how many inputs and messages the session host is asked to confirm them, which shows its
 /// progress.
 const MARK_INTERVAL: u32 = 32;
+/// How long a request of the page about the size may stay without an answer. When nothing shows by
+/// then what it came to, the page is told that, and the outcome later.
+const SIZE_ANSWER_LIMIT: Duration = Duration::from_secs(3);
 
 /// The session a page's terminal shows.
 #[derive(Debug, Clone)]
@@ -119,6 +124,7 @@ struct Settings {
     finish_limit: Duration,
     stall_limit: Duration,
     mark_interval: u32,
+    size_answer_limit: Duration,
     page_queue_bytes: usize,
 }
 
@@ -135,6 +141,7 @@ impl Default for Settings {
             finish_limit: FINISH_LIMIT,
             stall_limit: STALL_LIMIT,
             mark_interval: MARK_INTERVAL,
+            size_answer_limit: SIZE_ANSWER_LIMIT,
             page_queue_bytes: PAGE_QUEUE_BYTES,
         }
     }
@@ -143,6 +150,20 @@ impl Default for Settings {
 struct Relay {
     shared: Shared,
     events: TerminalEvents,
+    size_requests: SizeRequests,
+}
+
+/// How the page asks about the size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SizeRequests {
+    /// By requests of its own, as far as is known.
+    Own,
+    /// By saying what it wants. The arbiter makes the requests, and one of the page's own would
+    /// replace what it waits for.
+    Wanted {
+        /// Whether it was logged that a request of the page's own was ignored.
+        ignored: bool,
+    },
 }
 
 /// What a relay shares with its connections to the session host, one after the other.
@@ -155,6 +176,8 @@ struct Shared {
     prompt: Arc<PagePrompt>,
     /// The relay's place among those of its session host.
     order: Arc<ConnectionInOrder>,
+    /// The relay's part in who has the size.
+    size: Arc<PageSize>,
     closing: CancellationToken,
     /// When `closing` was first seen to be cancelled.
     closing_since: Arc<OnceLock<Instant>>,
@@ -184,12 +207,20 @@ impl Relay {
         let order =
             app.finishing_connections
                 .connection(&target.name, connection, settings.finish_limit);
+        let queue = PageQueue::new(settings.page_queue_bytes);
+        let size = app.size_arbiters.page(
+            &target.name,
+            connection,
+            queue.clone(),
+            settings.size_answer_limit,
+        );
         Self {
             shared: Shared {
                 prompt: Arc::new(app.prompt_turns.page(&target.name)),
                 target: Arc::clone(&target),
-                queue: PageQueue::new(settings.page_queue_bytes),
+                queue,
                 order: Arc::new(order),
+                size: Arc::new(size),
                 closing,
                 closing_since: Arc::default(),
                 settings,
@@ -201,6 +232,7 @@ impl Relay {
                 connection,
                 settings.key_input_event_interval,
             ),
+            size_requests: SizeRequests::Own,
         }
     }
 
@@ -244,6 +276,7 @@ impl Relay {
                     break;
                 }
                 () = &mut silence, if reading => break,
+                () = self.shared.size.answer_at_the_limit() => {}
                 frame = page.next(), if reading => {
                     let Some(Ok(frame)) = frame else { break };
                     silence
@@ -281,6 +314,7 @@ impl Relay {
         // Before anything is waited for, so that a page that comes back right now finds it.
         let _finishing = self.shared.order.finish();
         self.shared.queue.abandon();
+        self.shared.size.page_gone();
         drop(page);
         let close_page = async {
             if !writer_ended {
@@ -293,6 +327,7 @@ impl Relay {
             }
         };
         tokio::join!(close_page, host.finish(&self.shared));
+        self.shared.size.close();
         self.shared.prompt.release();
         self.events.finish().await;
     }
@@ -306,10 +341,31 @@ impl Relay {
                     self.events.key_input(Instant::now());
                 }
                 PageRequest::Message(text) => self.events.message(text),
-                PageRequest::Input(_) | PageRequest::Size(_) | PageRequest::Turn(_) => {}
+                PageRequest::Input(_)
+                | PageRequest::Size(_)
+                | PageRequest::WantSize(_)
+                | PageRequest::Turn(_) => {}
             }
         }
-        host.pass_on(request);
+        match request {
+            PageRequest::WantSize(wish) => {
+                if self.size_requests == SizeRequests::Own {
+                    self.size_requests = SizeRequests::Wanted { ignored: false };
+                }
+                self.shared.size.asked(wish);
+            }
+            PageRequest::Size(request)
+                if let SizeRequests::Wanted { ignored } = &mut self.size_requests =>
+            {
+                if !std::mem::replace(ignored, true) {
+                    tracing::debug!(
+                        "ignoring {request:?} of a page of session {} that says what it wants",
+                        self.shared.target.name
+                    );
+                }
+            }
+            request => host.pass_on(request),
+        }
     }
 
     /// Tells the page the session ended, after everything already queued; the writer then closes
@@ -363,7 +419,7 @@ enum Typed {
     Dropped,
     /// They wait for the next connection: the last one is left on purpose, once its session host
     /// has handled what was written to it.
-    Carried(Shared),
+    Carried(Box<Shared>),
 }
 
 impl Waiting {
@@ -374,7 +430,7 @@ impl Waiting {
         outbox.keep_latest_requests();
         Self {
             outbox,
-            unconfirmed_release: state.release.is_awaited(),
+            unconfirmed_release: state.confirmations.release_awaited(),
             typed: Typed::Dropped,
         }
     }
@@ -436,6 +492,7 @@ fn queue_request(outbox: &mut Outbox, request: PageRequest) {
         }
         PageRequest::Message(text) => outbox.push_message(text),
         PageRequest::Size(request) => outbox.push_size(request),
+        PageRequest::WantSize(wish) => unreachable!("the arbiter of the size takes {wish:?}"),
         PageRequest::Turn(request) => outbox.push_turn(request),
     }
 }
@@ -475,12 +532,12 @@ impl Host {
         };
     }
 
-    /// Leaves the connection the page fell behind on, whose reading half is `reader`: lets the
+    /// Leaves the connection the page fell behind on, which `reader` reads: lets the
     /// session host handle what was written to it, and only then begins with `joining`. What still
     /// waited, and what the page sends until the join, is carried over to the new connection.
     fn leave(
         &mut self,
-        reader: OwnedReadHalf,
+        reader: HostReader,
         joining: impl Future<Output = Option<Joined>> + Send + 'static,
     ) {
         let Self::Joined(mut joined) = std::mem::replace(self, Self::Ended) else {
@@ -490,7 +547,7 @@ impl Host {
         let waiting = Waiting {
             outbox: joined.writer.pending.leave(),
             unconfirmed_release: false,
-            typed: Typed::Carried(joined.shared.clone()),
+            typed: Typed::Carried(Box::new(joined.shared.clone())),
         };
         joined.read_on(reader);
         *self = Self::Leaving {
@@ -561,7 +618,7 @@ impl Host {
             } => {
                 let (left, outcome) = leaving.await;
                 let pending = &left.writer.pending;
-                waiting.unconfirmed_release = pending.state().release.is_awaited();
+                waiting.unconfirmed_release = pending.state().confirmations.release_awaited();
                 if outcome != Outcome::Handled {
                     // Nothing may overtake what the session host may still handle, and nothing
                     // says how much of it that is.
@@ -701,7 +758,7 @@ impl Joined {
     }
 
     /// Replaces the reader that stopped and left `reader`.
-    fn read_on(&mut self, reader: OwnedReadHalf) {
+    fn read_on(&mut self, reader: HostReader) {
         self.reader = tokio::spawn(read_host(
             reader,
             Arc::clone(&self.writer.pending),
@@ -736,7 +793,7 @@ struct Pending {
 #[derive(Debug)]
 struct PendingState {
     outbox: Outbox,
-    release: PendingRelease,
+    confirmations: Confirmations,
     /// The writer task ends once the outbox is empty, and the reader queues nothing for the page.
     finishing: bool,
     /// Whether an input or message was taken out of the outbox and is not written in full.
@@ -762,9 +819,16 @@ impl HostWriter {
         self.pending.wake.notify_one();
     }
 
-    /// Makes `waiting` what this connection, which was just joined, writes first.
+    /// Makes `waiting` what this connection, which was just joined, writes first. The arbiter of
+    /// the size may have asked for something on it already.
     fn hand_over(&self, waiting: Waiting) {
-        self.pending.state().outbox = waiting.into_outbox();
+        let mut state = self.pending.state();
+        let asked = state.outbox.take_size();
+        state.outbox = waiting.into_outbox();
+        if let Some(asked) = asked {
+            state.outbox.push_size(asked);
+        }
+        drop(state);
         self.pending.wake.notify_one();
     }
 
@@ -785,7 +849,7 @@ impl Pending {
             confirms,
             state: Mutex::new(PendingState {
                 outbox: Outbox::default(),
-                release: PendingRelease::default(),
+                confirmations: Confirmations::default(),
                 finishing: false,
                 writing_typed: false,
                 held_back: false,
@@ -803,14 +867,20 @@ impl Pending {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The session host confirmed what it was asked to: ends the page's hold on `prompt`, unless
-    /// the page has asked for it again since.
-    fn confirmed(&self, prompt: &PagePrompt) {
+    /// The session host confirmed what it was asked to. For a release of `prompt` this ends the
+    /// page's hold, unless the page has asked for it again since; for a request about the size it
+    /// returns the number of the confirmation.
+    fn confirmed(&self, prompt: &PagePrompt) -> Option<u64> {
         let mut state = self.state();
         state.progressed = Instant::now();
-        if state.release.answered() {
-            // Under the lock, so that the writer cannot renew the hold in between.
-            prompt.release();
+        match state.confirmations.answered() {
+            Reply::ReleasesPrompt => {
+                // Under the lock, so that the writer cannot renew the hold in between.
+                prompt.release();
+                None
+            }
+            Reply::ConfirmsSize(number) => Some(number),
+            Reply::Nothing => None,
         }
     }
 
@@ -826,11 +896,13 @@ impl Pending {
     }
 
     /// Lets the writer task end after what it is writing, and the reader queue nothing more for the
-    /// page. Returns everything that was not taken out yet.
+    /// page. Returns what the page sent and was not taken out yet: the arbiter of the size asks
+    /// again on the next connection.
     fn leave(&self) -> Outbox {
         let mut state = self.state();
         state.finishing = true;
         state.progressed = Instant::now();
+        state.outbox.drop_waiting_ask();
         let outbox = std::mem::take(&mut state.outbox);
         drop(state);
         self.left.cancel();
@@ -889,11 +961,25 @@ impl Pending {
         let unwritten =
             not_written(carried + state.outbox.typed() + usize::from(state.writing_typed));
         if self.confirms {
-            let marks = state.release.unanswered_marks();
+            let marks = state.confirmations.unanswered_marks();
             format!("{unwritten}, {marks} progress marks not answered")
         } else {
             unwritten
         }
+    }
+}
+
+impl SizeAsks for Pending {
+    fn ask(&self, ask: SizeAsk) {
+        // Nothing more is written once the connection is left.
+        if !self.left.is_cancelled() {
+            self.state().outbox.push_size(ask);
+            self.wake.notify_one();
+        }
+    }
+
+    fn withdraw(&self) {
+        self.state().outbox.drop_waiting_ask();
     }
 }
 
@@ -930,7 +1016,7 @@ async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>, shared: S
             let mut state = pending.state();
             let holds_next = state.outbox.holds_next();
             if holds_next {
-                state.release.withdraw();
+                state.confirmations.withdraw_release();
             }
             holds_next
         };
@@ -946,7 +1032,7 @@ async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>, shared: S
             state.progressed = Instant::now();
             match state.outbox.pop() {
                 Some(HostStep::Turn(TurnRequest::Release)) if pending.confirms => {
-                    state.release.ask();
+                    state.confirmations.ask_for_release();
                     Some(HostStep::Write(Message::ConfirmHandled))
                 }
                 next => {
@@ -960,6 +1046,13 @@ async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>, shared: S
         };
         let message = match next {
             Some(HostStep::Write(message)) => message,
+            Some(HostStep::Size(ask)) => {
+                pending.room.notify_one();
+                if !write_size(&mut writer, ask, &pending).await {
+                    return false;
+                }
+                continue;
+            }
             Some(HostStep::Turn(TurnRequest::Release)) => {
                 prompt.release();
                 continue;
@@ -978,7 +1071,7 @@ async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>, shared: S
                 && pending.confirms
                 && typed_written.is_multiple_of(shared.settings.mark_interval);
             if marks {
-                state.release.mark();
+                state.confirmations.mark();
             }
             marks
         };
@@ -986,6 +1079,33 @@ async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>, shared: S
             return false;
         }
     }
+}
+
+/// Writes a size request with the requests to confirm around it, whether or not the session host
+/// says that it answers those. Returns whether the connection can be written to.
+async fn write_size(writer: &mut OwnedWriteHalf, ask: SizeAsk, pending: &Pending) -> bool {
+    let SizeAsk {
+        request,
+        probe,
+        confirmation,
+    } = ask;
+    if let Some(number) = probe
+        && !write_confirmation(writer, number, pending).await
+    {
+        return false;
+    }
+    if !write(writer, &request.into()).await {
+        return false;
+    }
+    match confirmation {
+        Some(number) => write_confirmation(writer, number, pending).await,
+        None => true,
+    }
+}
+
+async fn write_confirmation(writer: &mut OwnedWriteHalf, number: u64, pending: &Pending) -> bool {
+    pending.state().confirmations.ask_for_size(number);
+    write(writer, &Message::ConfirmHandled).await
 }
 
 /// Writes `message` to the session host, or leaves it out when it is too large. Returns whether the
@@ -1012,8 +1132,8 @@ enum Departure {
     /// The connection ended without telling why.
     Lost,
     /// The page fell too far behind, and its queue was emptied. The connection still stands, and
-    /// this is its reading half.
-    Overflowed(OwnedReadHalf),
+    /// this reads on from it.
+    Overflowed(HostReader),
 }
 
 /// Joins on the connection the relay started with, or, when that fails, looks for the session
@@ -1077,6 +1197,11 @@ async fn join(connection: Connection, shared: Shared) -> Result<Joined, NotJoine
         .await
         .map_err(|_| NotJoined::Failed)?;
     let writer = HostWriter::spawn(writer, shared.clone(), info.takes_deliveries);
+    let is_shell = info.kind == SessionKind::Shell;
+    let reader = HostReader {
+        stream: reader,
+        size: shared.size.joined(is_shell, writer.pending.clone()),
+    };
     let reader = read_host(reader, Arc::clone(&writer.pending), shared.clone());
     Ok(Joined {
         writer,
@@ -1085,25 +1210,66 @@ async fn join(connection: Connection, shared: Shared) -> Result<Joined, NotJoine
     })
 }
 
+/// The reading half of a connection to the session host.
+#[derive(Debug)]
+struct HostReader {
+    stream: OwnedReadHalf,
+    /// Tells the arbiter of the size what is read, and that the connection ended when it is
+    /// dropped.
+    size: HostSize,
+}
+
 /// Queues what the session host sends for the page, without ever waiting for the page, and ends the
-/// page's hold on the prompt where the session host confirms a release. Once the connection is
-/// finishing, what would be shown is thrown away.
-async fn read_host(mut reader: OwnedReadHalf, pending: Arc<Pending>, shared: Shared) -> Departure {
+/// page's hold on the prompt where the session host confirms a release. The arbiter of the size is
+/// told what concerns it. Once the connection is finishing, what would be shown is thrown away.
+async fn read_host(mut reader: HostReader, pending: Arc<Pending>, shared: Shared) -> Departure {
     loop {
-        let Ok(Some(message)) = protocol::read_message(&mut reader).await else {
+        let Ok(Some(message)) = protocol::read_message(&mut reader.stream).await else {
             return Departure::Lost;
         };
+        let about_size = about_size(&message);
         match translate(message) {
-            Some(Step::Show(item)) => match pending.show(item, &shared.queue) {
+            Some(Step::Show(item)) => match show(item, about_size, &reader.size, &pending, &shared)
+            {
                 Some(Pushed::Queued) | None => {}
                 Some(Pushed::Overflowed) => return Departure::Overflowed(reader),
                 // The page is told the session ended already; nothing more is shown.
                 Some(Pushed::Closed) => return Departure::Lost,
             },
             Some(Step::Exit(exit_code)) => return Departure::Exited(exit_code),
-            Some(Step::Confirmed) => pending.confirmed(&shared.prompt),
+            Some(Step::Confirmed) => {
+                if let Some(number) = pending.confirmed(&shared.prompt) {
+                    reader.size.confirmed(number);
+                }
+            }
             None => {}
         }
+    }
+}
+
+/// Queues `item` for the page, like [`Pending::show`], in its place among the facts that follow
+/// from it when it is `about_size`.
+fn show(
+    item: Outgoing,
+    about_size: Option<HostFrame>,
+    size: &HostSize,
+    pending: &Pending,
+    shared: &Shared,
+) -> Option<Pushed> {
+    let show = || pending.show(item, &shared.queue);
+    match about_size {
+        Some(frame) => size.received(frame, show),
+        None => show(),
+    }
+}
+
+/// What `message` says about who has the size, if anything.
+fn about_size(message: &Message) -> Option<HostFrame> {
+    match message {
+        Message::Size(size) => Some(HostFrame::Size(*size)),
+        Message::Responder { responder } => Some(HostFrame::Responder(*responder)),
+        Message::Resync => Some(HostFrame::Resync),
+        _ => None,
     }
 }
 
@@ -1112,7 +1278,7 @@ async fn read_host(mut reader: OwnedReadHalf, pending: Arc<Pending>, shared: Sha
 enum Step {
     Show(Outgoing),
     Exit(u8),
-    /// What the page sent before it gave the prompt back is handled.
+    /// What was written before a request to confirm is handled.
     Confirmed,
 }
 
@@ -1134,7 +1300,10 @@ fn translate(message: Message) -> Option<Step> {
 enum PageRequest {
     Input(Vec<u8>),
     Message(String),
+    /// A page's own request, passed on as it is.
     Size(SizeRequest),
+    /// What the page wants, for the arbiter of the size.
+    WantSize(SizeWish),
     Turn(TurnRequest),
 }
 
@@ -1148,6 +1317,16 @@ fn page_request(frame: ws::Message) -> Option<PageRequest> {
                 Some(PageRequest::Size(SizeRequest::Take(Size { cols, rows })))
             }
             PageFrame::Release => Some(PageRequest::Size(SizeRequest::Release)),
+            PageFrame::WantSize {
+                want,
+                seq,
+                cols,
+                rows,
+            } => Some(PageRequest::WantSize(SizeWish {
+                want,
+                seq,
+                room: Size { cols, rows },
+            })),
             PageFrame::HoldPrompt => Some(PageRequest::Turn(TurnRequest::Hold)),
             PageFrame::ReleasePrompt => Some(PageRequest::Turn(TurnRequest::Release)),
         },
@@ -1328,7 +1507,11 @@ mod tests {
     use crate::finishing::FinishingConnections;
     use crate::name_check::NameCheckSettings;
     use crate::prompt_turns::PromptTurns;
+    use crate::terminal::SizeArbiters;
+    use crate::terminal::frames::{SizeFact, SizeOutcome, SizeOwner};
     use crate::terminal::outbox::OUTBOX_LIMIT_COUNT;
+
+    mod sizes;
 
     #[test]
     fn output_and_snapshots_are_shown_as_terminal_bytes() {
@@ -1511,11 +1694,18 @@ mod tests {
         let settings = Settings::default();
         let order =
             FinishingConnections::default().connection(&target.name, 1, settings.finish_limit);
+        let size = SizeArbiters::default().page(
+            &target.name,
+            1,
+            queue.clone(),
+            settings.size_answer_limit,
+        );
         Shared {
             target: Arc::new(target),
             queue: queue.clone(),
             prompt,
             order: Arc::new(order),
+            size: Arc::new(size),
             closing: CancellationToken::new(),
             closing_since: Arc::default(),
             settings,
@@ -1613,6 +1803,18 @@ mod tests {
         );
         assert_eq!(queued(&queue).await, Outgoing::Bytes(b"screen ".to_vec()));
         assert_eq!(queued(&queue).await, Outgoing::Bytes(b"continued".to_vec()));
+        // A page asks for the size at the end of the catch-up, so it is told before that.
+        assert_eq!(
+            queued(&queue).await,
+            Outgoing::Frame(ServerFrame::SizeFact(SizeFact {
+                generation: 2,
+                owner: SizeOwner::You,
+                cols: 80,
+                rows: 24,
+                answered: 0,
+                outcome: SizeOutcome::Refused,
+            }))
+        );
         assert_eq!(
             queued(&queue).await,
             Outgoing::Frame(ServerFrame::Responder { responder: true })

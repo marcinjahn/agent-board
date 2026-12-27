@@ -34,6 +34,27 @@ impl From<SizeRequest> for Message {
     }
 }
 
+/// What the session host is asked about the size at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SizeAsk {
+    pub request: SizeRequest,
+    /// The number of a request to confirm that goes ahead of `request`.
+    pub probe: Option<u64>,
+    /// The number of the request to confirm that follows it. Without one it is the page's own
+    /// request, which is passed on as it is.
+    pub confirmation: Option<u64>,
+}
+
+impl From<SizeRequest> for SizeAsk {
+    fn from(request: SizeRequest) -> Self {
+        Self {
+            request,
+            probe: None,
+            confirmation: None,
+        }
+    }
+}
+
 /// What the page asks about its turn at the prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TurnRequest {
@@ -46,6 +67,7 @@ pub(super) enum TurnRequest {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum HostStep {
     Write(Message),
+    Size(SizeAsk),
     Turn(TurnRequest),
 }
 
@@ -64,7 +86,7 @@ pub(super) struct Outbox {
 enum Waiting {
     Input(Vec<u8>),
     Message(String),
-    Size(SizeRequest),
+    Size(SizeAsk),
     Turn(TurnRequest),
 }
 
@@ -81,26 +103,36 @@ impl Outbox {
         self.waiting.push_back(Waiting::Message(text));
     }
 
-    /// Appends `request`, dropping the size request that still waits, if any.
-    pub(super) fn push_size(&mut self, request: SizeRequest) {
+    /// Appends `ask`, dropping the size request that still waits, if any, with its confirmation.
+    pub(super) fn push_size(&mut self, ask: impl Into<SizeAsk>) {
         self.take_size();
         self.size_at = Some(self.waiting.len());
-        self.waiting.push_back(Waiting::Size(request));
+        self.waiting.push_back(Waiting::Size(ask.into()));
     }
 
     /// Takes the size request that still waits out, leaving everything else in order.
-    pub(super) fn take_size(&mut self) -> Option<SizeRequest> {
+    pub(super) fn take_size(&mut self) -> Option<SizeAsk> {
         let at = self.size_at.take()?;
         match self.waiting.remove(at) {
-            Some(Waiting::Size(request)) => Some(request),
+            Some(Waiting::Size(ask)) => Some(ask),
             other => unreachable!("the outbox lost track of its size request: {other:?}"),
         }
     }
 
     /// Drops a request to take the size that still waits; one to give it up stays.
     pub(super) fn drop_waiting_take(&mut self) {
+        self.drop_waiting_size(|ask| matches!(ask.request, SizeRequest::Take(_)));
+    }
+
+    /// Drops a size request that still waits and is to be confirmed; the page's own stays.
+    pub(super) fn drop_waiting_ask(&mut self) {
+        self.drop_waiting_size(|ask| ask.confirmation.is_some());
+    }
+
+    fn drop_waiting_size(&mut self, drops: impl FnOnce(&SizeAsk) -> bool) {
         if let Some(at) = self.size_at
-            && matches!(self.waiting[at], Waiting::Size(SizeRequest::Take(_)))
+            && let Waiting::Size(ask) = &self.waiting[at]
+            && drops(ask)
         {
             self.take_size();
         }
@@ -133,8 +165,8 @@ impl Outbox {
         let size = self.take_size();
         let turn = self.last_turn();
         *self = Self::default();
-        if let Some(request) = size {
-            self.push_size(request);
+        if let Some(ask) = size {
+            self.push_size(ask);
         }
         if let Some(request) = turn {
             self.push_turn(request);
@@ -170,7 +202,12 @@ impl Outbox {
                 self.typed -= 1;
                 HostStep::Write(Message::Message { text })
             }
-            Waiting::Size(request) => HostStep::Write(request.into()),
+            Waiting::Size(SizeAsk {
+                request,
+                probe: None,
+                confirmation: None,
+            }) => HostStep::Write(request.into()),
+            Waiting::Size(ask) => HostStep::Size(ask),
             Waiting::Turn(request) => HostStep::Turn(request),
         })
     }
@@ -209,7 +246,7 @@ mod tests {
             .into_iter()
             .map(|step| match step {
                 HostStep::Write(message) => message,
-                HostStep::Turn(request) => panic!("no message: {request:?}"),
+                other => panic!("no message: {other:?}"),
             })
             .collect()
     }
@@ -411,7 +448,7 @@ mod tests {
         outbox.push_size(SizeRequest::Release);
         outbox.push_input(b"y".to_vec());
 
-        assert_eq!(outbox.take_size(), Some(SizeRequest::Release));
+        assert_eq!(outbox.take_size(), Some(SizeRequest::Release.into()));
         assert_eq!(outbox.take_size(), None);
         assert_eq!(
             drained(&mut outbox),

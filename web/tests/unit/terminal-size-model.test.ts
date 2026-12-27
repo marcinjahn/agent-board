@@ -7,6 +7,7 @@ import { PAGES_SETUPS, pagesScript, runPages } from "./terminal-size-model.ts";
 import {
   explain,
   explainSession,
+  failureOf,
   type Hop,
   type Rules,
   runSession,
@@ -315,6 +316,27 @@ const TOLD: Told[] = [
     shows: /sends keep[^]*gets fact \d+: owner you, 120x40, answered 2 not yet\n[^]*stall on false/,
   },
   {
+    name: "a session host that hangs holds a later request back until it goes on",
+    setup: ONE_PAGE,
+    script: script(SMALL, [LARGE], [
+      settle,
+      stall(true),
+      room(A, MIDDLE),
+      wait(260),
+      joined,
+      wait(ANSWER_LIMIT_MS),
+      joined,
+      room(A, SMALL),
+      wait(260),
+      joined,
+      wait(ANSWER_LIMIT_MS),
+      joined,
+      stall(false),
+    ]),
+    shows:
+      /answered 2 not yet\n[^]*relay A#1 takes keep 80x24 \(3\)\n(?:(?!relay A#1 writes)[^])*answered 3 not yet\n(?:(?!relay A#1 writes)[^])*stall on false\n[^]*relay A#1 writes take 80x24\n[^]*answered 3 applied/,
+  },
+  {
     name: "a page is told that it owns the size and which size in one fact",
     setup: ONE_PAGE,
     script: script(SMALL, [LARGE], [settle]),
@@ -354,9 +376,116 @@ const TOLD: Told[] = [
   },
   {
     name: "a session host that confirms nothing is believed by what it sends",
-    setup: { ...WITH_DESKTOP, unsaid: "mute" },
+    setup: { ...WITH_DESKTOP, host: "mute" },
     script: script(SMALL, [LARGE], [settle, room(A, MIDDLE)]),
     shows: /handles A#1's confirm\n(?![^]*reads handled)[^]*owner you, 100x30, answered 2 applied/,
+  },
+  {
+    name: "a session host that says it confirms and never does is not waited for",
+    setup: { ...BOTH_WITH_DESKTOP, host: "claims" },
+    script: script(SMALL, [LARGE, SMALL], [
+      joined,
+      wait(260),
+      ...move(A, "up", "write", "write", "write", "host", "host"),
+      ...move(B, "up", "write", "write", "write", "host", "host"),
+      { do: "resend", page: A },
+      joined,
+      wait(1000),
+      room(A, MIDDLE),
+      tap(A),
+      joined,
+      wait(ANSWER_LIMIT_MS - 1000),
+      joined,
+      stall(false),
+    ]),
+    shows:
+      /A sends take 100x30 \(3\)[^]*owner page, 80x24, answered 3 not yet\n[^]*owner you, 100x30, answered 3 applied\n[^]*stall/,
+  },
+  {
+    name: "a session host does a request after the limit and a desktop terminal takes the size",
+    setup: WITH_DESKTOP,
+    script: script(LARGE, [LARGE], [
+      joined,
+      wait(260),
+      stall(true),
+      joined,
+      wait(ANSWER_LIMIT_MS),
+      stall(false),
+      joined,
+      { do: "desktop", act: "type", desktop: 0 },
+    ]),
+    shows:
+      /answered 1 not yet\n[^]*owner you, 120x40, answered 1 applied\n[^]*type[^]*owner none, 120x40, answered 1 refused\n/,
+  },
+  {
+    name: "a session host that confirms nothing is asked for a size that the page has already",
+    setup: { ...BOTH_WITH_DESKTOP, host: "mute" },
+    script: script(SMALL, [LARGE, SMALL], [
+      settle,
+      tap(A),
+      settle,
+      { do: "resend", page: A },
+      settle,
+      tap(B),
+    ]),
+    shows:
+      /resend A\n[^]*A sends take 120x40 \((\d+)\)[^]*\(3000 ms pass\)\n  A gets fact \d+: owner you, 120x40, answered \1 applied\n[^]*used B[^]*A gets fact \d+: owner page, 80x24, answered \1 refused\n/,
+  },
+  {
+    name: "a request confirmed after the screen was sent again without a trace of it stays open",
+    setup: BOTH_WITH_DESKTOP,
+    script: script(SMALL, [LARGE, SMALL], [
+      joined,
+      wait(260),
+      ...move(A, "up", "write", "write", "host", "host"),
+      ...move(B, "up", "write", "write", "host", "host"),
+      { do: "resend", page: A },
+      ...move(A, "write", "host"),
+      joined,
+    ]),
+    shows:
+      /owner and size: A#1 120x40 -> B#2 80x24\n(?:(?!owner and size)[^])*A gets fact \d+: owner page, 80x24, answered 1 not yet\n(?:(?!owner and size)[^])*A sends take 120x40 \(2\)[^]*answered 2 applied/,
+  },
+  {
+    name: "a request whose connection was away at its limit stays open until the page asks again",
+    setup: ONE_PAGE,
+    script: script(SMALL, [LARGE], [
+      settle,
+      stall(true),
+      room(A, MIDDLE),
+      wait(260),
+      joined,
+      { do: "lose", page: A },
+      joined,
+      wait(ANSWER_LIMIT_MS),
+      stall(false),
+      joined,
+    ]),
+    shows:
+      /sends keep 100x30 \(2\)[^]*reads lost[^]*stall on false[^]*gets fact \d+: owner none, 120x40, answered 2 not yet\n(?:(?!owner and size)[^])*A sends take 100x30 \(3\)[^]*answered 3 applied/,
+  },
+  {
+    name: "a session host that confirms nothing may leave a request without an outcome",
+    setup: { ...BOTH_WITH_DESKTOP, host: "mute" },
+    script: script(SMALL, [LARGE, SMALL], [
+      settle,
+      tap(A),
+      settle,
+      { do: "resend", page: A },
+      joined,
+      wait(260),
+      up(A),
+      tap(B),
+      ...move(B, "up", "write", "host"),
+    ]),
+    shows:
+      /owner and size: A#1 120x40 -> B#2 80x24\n(?:(?!owner and size)[^])*A gets fact \d+: owner page, 80x24, answered \d+ not yet\n-- A is shown/,
+  },
+  {
+    name: "the first request to a session host that confirms tells owner and size in one fact",
+    setup: WITH_DESKTOP,
+    script: script(SMALL, [LARGE], [settle]),
+    shows: /^(?![^]*owner you, 80x24)[^]*owner none, 80x24[^]*owner you, 120x40/,
   },
   {
     name: "a desktop terminal takes the size right after a page did",
@@ -364,7 +493,7 @@ const TOLD: Told[] = [
     script: script(SMALL, [LARGE], [
       joined,
       wait(260),
-      up(A),
+      ...move(A, "up", "write", "write", "host", "host"),
       { do: "desktop", act: "type", desktop: 0 },
     ]),
     shows: /A gets fact \d+: owner none, 80x24, answered 1 refused/,
@@ -387,12 +516,21 @@ const TOLD: Told[] = [
 
 /* Rare orders that no short script shows, each found among many seeds. */
 const RARE: [string, number, string][] = [
-  ["return", 36763, "the connection that read the size last is gone"],
+  ["return", 3691, "the connection that read the size last is gone"],
   ["mute", 81252, "typing makes the owner before a host that confirms nothing does the request"],
-  ["alone", 15341, "a request is confirmed on a connection that was replaced"],
+  ["alone", 15341, "a request is granted on a connection that is replaced"],
   ["alone", 50396, "the screen is sent again twice within one round trip"],
+  ["all", 936, "a request is confirmed before the screen that is sent again is read"],
   ["allshell", 5771, "the screen is sent again with a request on its way"],
-  ["alone", 3738221, "a host that confirms does so after the limit"],
+  ["mute", 4, "a page that has the size asks for it again and loses it later"],
+  ["mute", 483454, "a page that has the size loses it before the limit of its next request"],
+  ["page", 1919, "a session host does a request only after the limit"],
+  ["alone", 12269370, "a request follows one whose outcome is left unknown"],
+  ["oldpage", 2339081, "a request is so already while the outcome of the one before is unknown"],
+  ["oldpage", 1085996, "a request follows one whose outcome is left unknown, beside an old page"],
+  ["allshell", 47705, "a request follows one whose outcome is left unknown, between two pages"],
+  ["mute", 1526500, "a page loses a size that it had when it asked, long after its request"],
+  ["claims", 1526500, "a page loses a size that it had when it asked, long after its request"],
 ];
 
 describe("a page that works out by itself what became of its requests", () => {
@@ -429,33 +567,33 @@ describe("a page that works out by itself what became of its requests", () => {
 describe("a page that is told what became of its requests", () => {
   test.each([...SESSION_SETUPS])("every viewer agrees for every seed of %s", (key, setup) => {
     for (let seed = 1; seed <= SEEDS_TOLD; seed++) {
-      const { settled, whole } = runSession(ARBITER, setup, sessionScript(seed, setup));
-      if (settled || whole) assert.fail(explainSession(ARBITER, key, seed));
+      const failure = failureOf(runSession(ARBITER, setup, sessionScript(seed, setup)));
+      if (failure) assert.fail(explainSession(ARBITER, key, seed));
     }
   });
 
   test.each([...PAGES_SETUPS.keys()])("every viewer agrees for every seed of %s", (key) => {
     for (let seed = 1; seed <= SEEDS_TOLD; seed++) {
       const { setup, script } = fromPages(key, seed);
-      const { settled, whole } = runSession(ARBITER, setup, script);
-      if (settled || whole) assert.fail(explain(ARBITER, `${key} seed ${seed}`, setup, script));
+      if (failureOf(runSession(ARBITER, setup, script)))
+        assert.fail(explain(ARBITER, `${key} seed ${seed}`, setup, script));
     }
   });
 
   test.each(CASES)("every viewer agrees after: $name", ({ setup, script }) => {
-    const { settled, whole, log } = play(ARBITER, setup, script);
-    assert.deepEqual({ settled, whole }, { settled: null, whole: null }, log);
+    const { log, ...result } = play(ARBITER, setup, script);
+    assert.equal(failureOf(result), null, log);
   });
 
   test.each(TOLD)("$name", ({ setup, script, shows }) => {
-    const { settled, whole, log } = play(ARBITER, setup, script);
-    assert.deepEqual({ settled, whole }, { settled: null, whole: null }, log);
+    const { log, ...result } = play(ARBITER, setup, script);
+    assert.equal(failureOf(result), null, log);
     assert.match(log, shows);
   });
 
   test.each(RARE)("every viewer agrees for %s seed %i: %s", (key, seed) => {
     const setup = SESSION_SETUPS.get(key)!;
-    const { settled, whole } = runSession(ARBITER, setup, sessionScript(seed, setup));
-    if (settled || whole) assert.fail(explainSession(ARBITER, key, seed));
+    if (failureOf(runSession(ARBITER, setup, sessionScript(seed, setup))))
+      assert.fail(explainSession(ARBITER, key, seed));
   });
 });

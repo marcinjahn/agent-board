@@ -17,7 +17,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 /// The messages in the order they are listed: one of every kind, and the end of a session whose
 /// exit status nobody learned.
-const KINDS: [&str; 5] = ["reset", "size", "responder", "alive", "ended"];
+const KINDS: [&str; 6] = ["reset", "size", "sizeFact", "responder", "alive", "ended"];
 
 /// Answers connections with the session's information until one joins, which it returns.
 async fn joined(listener: &UnixListener) -> UnixStream {

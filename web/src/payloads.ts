@@ -289,5 +289,17 @@ export type TerminalMessage =
   | { type: "reset" }
   | { type: "size"; cols: number; rows: number }
   | { type: "responder"; responder: boolean }
+  | {
+      type: "sizeFact";
+      /** Higher with each change of the owner or the size. */
+      generation: number;
+      /** This page, another one, or no page: a desktop terminal or nobody. */
+      owner: "you" | "page" | "none";
+      cols: number;
+      rows: number;
+      /** The `seq` of the latest `wantSize` of this connection that is answered, or 0. */
+      answered: number;
+      outcome: "applied" | "refused" | "notYet";
+    }
   | { type: "ended"; exitCode?: number }
   | { type: "alive" };
