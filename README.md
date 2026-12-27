@@ -959,7 +959,9 @@ small box, and their title. A phase also shows what it is doing, its task count,
 request or else its branch and a link to its commit. The pull request shows the state and checks of the session's `pr` item with the same
 address. A row also says how much of the phase's files could not be read, since when a file has been
 unreadable and of when the reading shown in its place is, and, for a phase in progress, when its
-files last changed. A phase unfolds to its tasks, each with what it is doing, its type unless it is
+files last changed. A phase that is being split into tasks says so, and since when
+(`split started 5 min ago`); once that is more than 24 hours ago, it says that its split into tasks
+is not finished. A phase unfolds to its tasks, each with what it is doing, its type unless it is
 `implementation`, its model and its review result; the first phase in progress is unfolded at first.
 The browser remembers what you folded and unfolded, for the 50 initiatives used last. The rows are
 not items: they have no item numbers, the keyboard cursor passes them and the section is left out while
@@ -1044,7 +1046,9 @@ Only these fields are read, and anything else in the files is ignored:
   `prUrl`, `commitUrl`, `startedAt`, `completedAt` and `description`.
 - `<directory>/<dir>/TASKS.json`: `tasks`, each with `id`, `title`, `type`, `model`, `status`,
   `blockedBy`, `startedAt`, `completedAt`, `description` and `review` with `outcome` and
-  `decision`. A phase without the file is not split into tasks yet.
+  `decision`; beside `tasks`, `splitStartedAt`, when the splitting of the phase into tasks started.
+  A phase without the file, or with an empty `tasks`, is not split into tasks yet, or is being
+  split.
 
 `startedAt` and `completedAt` are times such as `2026-01-01T10:00:00Z`. A `description` is free text
 of at most 300 characters. Whoever reaches the page can read it, so it must hold no secret.

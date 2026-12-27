@@ -68,42 +68,44 @@ async function expectFullWidth(row: Locator, text: string): Promise<void> {
 test("rows say when a step started, or when it finished and how long it ran", async ({
   page,
   sessions,
+  board,
 }) => {
-  const { sid } = await sessions.add({
-    initiative: {
-      name: NAME,
-      phases: [
-        {
-          title: "Card index",
-          status: "in_progress",
-          startedAt: minutesAgo(302),
-          tasks: [
-            {
-              id: 1,
-              title: "Scan",
-              status: "completed",
-              startedAt: minutesAgo(300.4),
-              completedAt: minutesAgo(220.2),
-            },
-            {
-              id: 2,
-              title: "Import",
-              status: "in_progress",
-              startedAt: minutesAgo(12.2),
-            },
-            { id: 3, title: "Review", status: "pending" },
-          ],
-        },
-        {
-          id: 128,
-          title: "Member records",
-          status: "completed",
-          startedAt: minutesAgo(3 * 1440 + 200.4),
-          completedAt: minutesAgo(3 * 1440 + 10.2),
-        },
-      ],
-    },
-  });
+  const split = { title: "Loan history", status: "pending", splitStartedAt: minutesAgo(33.2) };
+  const plan: Plan = {
+    name: NAME,
+    phases: [
+      {
+        title: "Card index",
+        status: "in_progress",
+        startedAt: minutesAgo(302),
+        tasks: [
+          {
+            id: 1,
+            title: "Scan",
+            status: "completed",
+            startedAt: minutesAgo(300.4),
+            completedAt: minutesAgo(220.2),
+          },
+          {
+            id: 2,
+            title: "Import",
+            status: "in_progress",
+            startedAt: minutesAgo(12.2),
+          },
+          { id: 3, title: "Review", status: "pending" },
+        ],
+      },
+      {
+        id: 128,
+        title: "Member records",
+        status: "completed",
+        startedAt: minutesAgo(3 * 1440 + 200.4),
+        completedAt: minutesAgo(3 * 1440 + 10.2),
+      },
+      split,
+    ],
+  };
+  const { sid } = await sessions.add({ initiative: plan });
   await page.clock.install();
   await openSection(page, sid);
   await foldOf(completedRow(page, "1 completed phase")).click();
@@ -118,6 +120,9 @@ test("rows say when a step started, or when it finished and how long it ran", as
   await expect(rowOf(page, "Phase 128")).toContainText(
     "finished 3 d ago, ran 3 h 10 min",
   );
+  const splitting = rowOf(page, "Phase 3");
+  await expect(splitting).toContainText("not started, being split into tasks");
+  await expect(splitting).toContainText("split started 33 min ago");
   await expectTitlesInOneColumn(page);
   const seen = await section(page)
     .getByRole("listitem")
@@ -135,9 +140,31 @@ test("rows say when a step started, or when it finished and how long it ran", as
   await page.clock.fastForward("10:00");
   await poll(page);
   await expect(running).toContainText("started 22 min ago");
+  await expect(splitting).toContainText("split started 43 min ago");
   expect(await running.evaluate((now, before) => now === before, element)).toBe(
     true,
   );
+
+  const splitElement = await splitting.elementHandle();
+  const placeOf = () =>
+    splitting.evaluate((item) => [...item.parentElement!.children].indexOf(item));
+  const place = await placeOf();
+  const planChanges = async (phase: object, words: string) => {
+    board.changeInitiative(sid, { ...plan, phases: [...plan.phases.slice(0, -1), phase] });
+    await expect(async () => {
+      await poll(page);
+      await expect(splitting).toContainText(words, { timeout: 1000 });
+    }).toPass({ timeout: 15000 });
+    expect(await splitting.evaluate((now, before) => now === before, splitElement)).toBe(true);
+    expect(await placeOf()).toBe(place);
+  };
+  await planChanges(
+    { title: split.title, status: split.status, tasks: [] },
+    "not started, not split into tasks yet",
+  );
+  await expect(splitting).not.toContainText("split started");
+  await planChanges(split, "not started, being split into tasks");
+  await expect(splitting).toContainText(/split started \d+ min ago/);
 
   await useWideFont(page);
   await expectTitlesInOneColumn(page);

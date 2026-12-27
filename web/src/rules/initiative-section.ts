@@ -79,6 +79,7 @@ export type Phase = Told &
     | "description"
     | "ended"
     | "waitsFor"
+    | "splitStartedAt"
   > & { tasks?: Task[] | null };
 
 type Step = Told &
@@ -169,6 +170,7 @@ export type PhaseRow = Times & {
   problem: string | null;
   problemSince: string | null;
   readAt: string | null;
+  splitStarted: string | null;
   changed: string | null;
   description: string | null;
 };
@@ -318,6 +320,7 @@ function isPhase(value: unknown): value is Phase {
       value.readAt,
       value.changed,
       value.ended,
+      value.splitStartedAt,
     ].every(isOptionalText) &&
     (isAbsent(value.waitsFor) ||
       (Array.isArray(value.waitsFor) && value.waitsFor.every(isText))) &&
@@ -597,13 +600,14 @@ function keyParts(): (id: string) => string {
 }
 
 /* A time that cannot be parsed counts as none. */
+function readable(time: string | null | undefined): string | null {
+  return time && instant(time) !== null ? time : null;
+}
+
 function timesOf(step: Step, finished: boolean): Times {
-  function shown(time: string | null | undefined, when: boolean) {
-    return when && time && instant(time) !== null ? time : null;
-  }
   return {
-    started: shown(step.startedAt, isInProgress(step)),
-    finished: shown(step.completedAt, finished),
+    started: isInProgress(step) ? readable(step.startedAt) : null,
+    finished: finished ? readable(step.completedAt) : null,
     ran: finished ? duration(step.startedAt, step.completedAt) : null,
   };
 }
@@ -674,6 +678,7 @@ function rows(plan: Plan | null, folds: Folds, items: unknown): Row[] {
       problem: phase.says ? null : phase.problem || null,
       problemSince: phase.problemSince || null,
       readAt: phase.readAt || null,
+      splitStarted: readable(phase.splitStartedAt),
       ...timesOf(phase, isFinished(phase)),
       changed: isInProgress(phase) ? phase.changed || null : null,
       description: open ? phase.description || null : null,

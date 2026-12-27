@@ -31,7 +31,8 @@ const FAILING_PROGRAMS = [
  * @property {Record<string, object>} [items]
  * @property {{state: "stopped" | "working", minutes: number, description?: string}} [turn]
  * @property {object[]} [deployments]
- * @property {{name: string, phases: object[]}} [initiative]
+ * @property {{name: string, phases: object[]}} [initiative] a phase's `tasks` and `splitStartedAt` go
+ *   to its `TASKS.json`, its other keys to `PHASES.json`
  * @property {boolean} [ended]
  */
 
@@ -442,13 +443,13 @@ class ThrowawayBoard {
 /* Every file of the plan says that it was last changed at `changed`. */
 function writePlan(plan, { name, phases }, changed) {
   const files = [path.join(plan, "PHASES.json")];
-  const listed = phases.map(({ tasks, ...phase }, index) => {
+  const listed = phases.map(({ tasks, splitStartedAt, ...phase }, index) => {
     const id = index + 1;
     const dir = `phase-${id}`;
     fs.mkdirSync(path.join(plan, dir), { recursive: true });
-    if (tasks) {
+    if (tasks || splitStartedAt) {
       const file = path.join(plan, dir, "TASKS.json");
-      writeFile(file, JSON.stringify({ tasks }));
+      writeFile(file, JSON.stringify({ splitStartedAt, tasks: tasks ?? [] }));
       files.push(file);
     }
     return { id, dir, blockedBy: [], upstreamGate: "none", ...phase };

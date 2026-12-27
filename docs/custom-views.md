@@ -476,8 +476,8 @@ A dropped or reverted phase is neither in the summary (`total`, `counts`) nor am
 `phases`.
 
 `done` and `total` of `current` count the tasks that the detail lists. `split` tells whether it has a
-task list and is also true for an empty one; the phase's sentence says whether it is not split or its
-tasks were all dropped. `changed` is when its `TASKS.json` last changed.
+task list and is also true for an empty one; the phase's sentence says whether it is not split, is
+being split or its tasks were all dropped. `changed` is when its `TASKS.json` last changed.
 
 The detail has `slug`, `stamp`, `problem` as above, `changed` (when `PHASES.json` last changed),
 `leftOut` (null, or `entries` and `fields`, the numbers that could not be used) and `phases`. Each
@@ -492,6 +492,8 @@ phase has:
   shown;
 - `waitsFor`, only on a phase that is not completed, and always there: the ids of the phases it still
   waits for, empty where it waits for none;
+- `splitStartedAt`, only while the phase is being split into tasks, also when `says` tells that the
+  split is not finished: when the split started, as `YYYY-MM-DDTHH:MM:SSZ`;
 - `says`.
 
 Each task has `id`, `title`, `type`, `model`, `status`, `blockedBy`, `outcome`, `decision`,

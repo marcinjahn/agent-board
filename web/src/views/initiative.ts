@@ -205,6 +205,7 @@ function phaseFacts(row: PhaseRow, tools: ViewTools): Child[] {
       : null,
     timed("first seen", row.problemSince, tools),
     timed("shows the reading of", row.readAt, tools),
+    timed("split started", row.splitStarted, tools),
     times(row, tools),
     timed("files last changed", row.changed, tools),
     description(row.description, tools),

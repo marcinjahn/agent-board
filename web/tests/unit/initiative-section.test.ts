@@ -172,6 +172,8 @@ test("a plan's shape", () => {
   assert.ok(isPlan(plan()));
   assert.ok(isPlan(plan(phase("1", null, { tasks: [task("1")] }))));
   assert.ok(isPlan({ ...plan(), added: 1 }));
+  const split = { splitStartedAt: "2026-01-01T10:00:00Z" };
+  assert.ok(isPlan(plan(phase("1", "pending", split))));
   for (const value of [
     null,
     "plan",
@@ -187,6 +189,7 @@ test("a plan's shape", () => {
     plan(phase("1", "pending", malformed({ completedAt: 1 }))),
     plan(phase("1", "pending", malformed({ description: {} }))),
     plan(phase("1", "pending", malformed({ ended: 1 }))),
+    plan(phase("1", "pending", malformed({ splitStartedAt: 1 }))),
     plan(phase("1", "pending", malformed({ waitsFor: "2" }))),
     plan(phase("1", "pending", malformed({ waitsFor: [2] }))),
     plan(
@@ -405,6 +408,15 @@ test("open phases: those that warn, those in progress, then the rest by what the
     ),
     ["5", "7", "4", "6", "3", "8", "2", "1"],
   );
+});
+
+test("an open phase that is being split keeps its place", () => {
+  const phases = [waiting("1", ["2"]), waiting("2", []), waiting("3", ["1"])];
+  const split = phases.map((value) =>
+    value.id === "1" ? { ...value, splitStartedAt: "2026-01-01T10:00:00Z" } : value,
+  );
+  assert.deepStrictEqual(open(...split), open(...phases));
+  assert.deepStrictEqual(open(...split), ["2", "1", "3"]);
 });
 
 test("an open phase stands behind the longest chain it waits for", () => {
@@ -646,6 +658,46 @@ test("a phase row's hints: what was left out, the problem and the times", () => 
     facts(phase("1", "pending", { problem: "Too large." })),
     ["• pending", "Too large."],
   );
+});
+
+test("a phase being split says since when, before its other times", () => {
+  const split = "2026-01-01T10:00:00Z";
+  const start = "2026-01-01T09:00:00Z";
+  const waitingToStart = phase("1", "pending", {
+    says: says("not started, being split into tasks", "open"),
+    splitStartedAt: split,
+  });
+  assert.deepStrictEqual(facts(waitingToStart), [
+    "○ not started, being split into tasks",
+    "split started ",
+    `<${split}>`,
+  ]);
+
+  const running = phase("1", "in_progress", {
+    says: says("in progress, being split into tasks", "running"),
+    leftOut: { entries: 0, fields: 1 },
+    readAt: "read",
+    startedAt: start,
+    changed: "changed",
+    splitStartedAt: split,
+  });
+  assert.deepStrictEqual(facts(running), [
+    "accent ◐ in progress, being split into tasks",
+    "1 field could not be read",
+    "shows the reading of ",
+    "<read>",
+    "split started ",
+    `<${split}>`,
+    "started ",
+    `<${start}>`,
+    "files last changed ",
+    "<changed>",
+  ]);
+
+  for (const more of [{}, { splitStartedAt: "soon" }]) {
+    const value = phase("1", "pending", { says: says("not started", "open"), ...more });
+    assert.deepStrictEqual(facts(value), ["○ not started"], JSON.stringify(more));
+  }
 });
 
 test("the times a phase and a task show, by status", () => {

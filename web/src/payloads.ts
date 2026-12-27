@@ -193,6 +193,8 @@ export type Phase = {
   ended?: string;
   /** The ids of the phases it waits for, on a phase that is not completed. */
   waitsFor?: string[];
+  /** When its split into tasks started, only while it is being split. */
+  splitStartedAt?: string;
   says: Says;
 };
 
