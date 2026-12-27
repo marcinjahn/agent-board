@@ -56,6 +56,8 @@ struct State {
     items: VecDeque<Outgoing>,
     bytes: usize,
     closed: bool,
+    /// Whether the page went.
+    abandoned: bool,
 }
 
 impl PageQueue {
@@ -70,10 +72,14 @@ impl PageQueue {
     }
 
     /// Queues `item` unless it does not fit within the limit; then the queue is emptied instead
-    /// and the caller is expected to rejoin the session.
+    /// and the caller is expected to rejoin the session. Once the page went, the item counts as
+    /// queued and is thrown away.
     pub(super) fn push(&self, item: Outgoing) -> Pushed {
         let cost = cost(&item);
         let mut state = self.state();
+        if state.abandoned {
+            return Pushed::Queued;
+        }
         if state.closed {
             return Pushed::Closed;
         }
@@ -92,6 +98,13 @@ impl PageQueue {
     pub(super) fn close(&self) {
         self.state().closed = true;
         self.shared.wake.notify_one();
+    }
+
+    /// Nobody takes the items any more: those that wait and all later ones are thrown away.
+    pub(super) fn abandon(&self) {
+        let mut state = self.state();
+        state.abandoned = true;
+        state.clear();
     }
 
     /// The next item, waiting while the queue is empty and open; `None` once it is closed and
@@ -253,6 +266,22 @@ mod tests {
         assert_eq!(queue.next().await, Some(bytes(2)));
         assert_eq!(queue.next().await, None);
         assert_eq!(queue.next().await, None);
+    }
+
+    #[test]
+    fn a_queue_whose_page_went_takes_everything_and_keeps_nothing() {
+        let queue = PageQueue::new(100);
+        queue.push(bytes(60));
+
+        queue.abandon();
+
+        assert!(is_empty(&queue));
+        assert_eq!(queue.push(bytes(60)), Pushed::Queued);
+        assert_eq!(queue.push(bytes(101)), Pushed::Queued);
+        queue.close();
+        assert_eq!(queue.push(frame()), Pushed::Queued);
+        assert!(is_empty(&queue));
+        assert_eq!(len_bytes(&queue), 0);
     }
 
     #[tokio::test(flavor = "current_thread")]

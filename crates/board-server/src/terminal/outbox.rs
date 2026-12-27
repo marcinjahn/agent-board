@@ -113,8 +113,37 @@ impl Outbox {
         }
     }
 
+    /// Puts a release of the prompt ahead of everything that waits.
+    pub(super) fn push_release_first(&mut self) {
+        self.waiting.push_front(Waiting::Turn(TurnRequest::Release));
+        self.size_at = self.size_at.map(|at| at + 1);
+    }
+
+    /// Whether a request to hold the prompt waits.
+    pub(super) fn holds(&self) -> bool {
+        self.waiting
+            .iter()
+            .any(|waiting| matches!(waiting, Waiting::Turn(TurnRequest::Hold)))
+    }
+
+    /// Drops everything but the size request and the latest request about the prompt. Returns how
+    /// many inputs and messages were dropped.
+    pub(super) fn keep_latest_requests(&mut self) -> usize {
+        let dropped = self.typed;
+        let size = self.take_size();
+        let turn = self.last_turn();
+        *self = Self::default();
+        if let Some(request) = size {
+            self.push_size(request);
+        }
+        if let Some(request) = turn {
+            self.push_turn(request);
+        }
+        dropped
+    }
+
     /// The latest request about the prompt that still waits.
-    pub(super) fn last_turn(&self) -> Option<TurnRequest> {
+    fn last_turn(&self) -> Option<TurnRequest> {
         self.waiting.iter().rev().find_map(|waiting| match waiting {
             Waiting::Turn(request) => Some(*request),
             Waiting::Input(_) | Waiting::Message(_) | Waiting::Size(_) => None,
@@ -225,6 +254,52 @@ mod tests {
         );
         assert_eq!(outbox.last_turn(), None);
         assert!(!outbox.holds_next());
+    }
+
+    #[test]
+    fn a_release_put_first_leaves_the_rest_in_order() {
+        let mut outbox = Outbox::default();
+        outbox.push_input(b"x".to_vec());
+        outbox.push_size(SizeRequest::Take(SMALL));
+        assert!(!outbox.holds());
+        outbox.push_turn(TurnRequest::Hold);
+        assert!(outbox.holds());
+
+        outbox.push_release_first();
+        outbox.push_size(SizeRequest::Release);
+
+        assert_eq!(
+            steps(&mut outbox),
+            [
+                HostStep::Turn(TurnRequest::Release),
+                HostStep::Write(Message::Input(b"x".to_vec())),
+                HostStep::Turn(TurnRequest::Hold),
+                HostStep::Write(Message::ReleaseSize),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_latest_requests_are_kept_when_input_and_messages_are_dropped() {
+        let mut outbox = Outbox::default();
+        outbox.push_turn(TurnRequest::Hold);
+        outbox.push_input(vec![b'x'; OUTBOX_LIMIT_BYTES]);
+        outbox.push_turn(TurnRequest::Release);
+        outbox.push_message("hello".into());
+        outbox.push_size(SizeRequest::Take(SMALL));
+        assert!(outbox.is_full());
+
+        assert_eq!(outbox.keep_latest_requests(), 2);
+
+        assert!(!outbox.is_full());
+        assert_eq!(outbox.typed(), 0);
+        assert_eq!(
+            steps(&mut outbox),
+            [
+                HostStep::Write(Message::TakeSize(SMALL)),
+                HostStep::Turn(TurnRequest::Release),
+            ]
+        );
     }
 
     #[test]
