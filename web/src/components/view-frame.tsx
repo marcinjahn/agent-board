@@ -6,8 +6,9 @@ import { useRef } from "preact/hooks";
 import { headRowKey } from "../decisions-lists.ts";
 import type { FrameHead } from "../decisions-lists.ts";
 import type { ShownNote } from "../views.ts";
-import { Count, Icon, SignBeside } from "./marks.tsx";
+import { SignBeside } from "./marks.tsx";
 import { Since } from "./row-parts.tsx";
+import { SectionHeader } from "./section-header.tsx";
 import { useTrackedRow } from "./tracked-row.ts";
 
 type FrameProps = {
@@ -45,66 +46,35 @@ export function ViewFrame({
       aria-labelledby={titleId}
     >
       <div class="view-head" ref={headRef}>
-        <div class="view-bar">
-          <h2>
-            <button
-              class="view-fold"
-              type="button"
-              id={frameKey + "/fold"}
-              aria-expanded={head.open}
-              onClick={() => onFold(!head.open)}
-            >
-              <span class="view-title">
-                {head.kind && (
-                  <>
-                    <span class="view-kind">{head.kind}</span>{" "}
-                  </>
-                )}
-                <span class="view-name" id={titleId}>
-                  {head.title}
-                </span>{" "}
-                <span class="view-count" hidden={head.count == null && !head.progress}>
-                  {needsUser && head.count ? (
-                    <Count count={Number(head.count)} />
-                  ) : (
-                    <CountText {...head} />
-                  )}
-                </span>
-              </span>
-              <Icon name="fold" />
-            </button>
-          </h2>
-          {tools}
-        </div>
-        <div class="view-summary" hidden={!head.notes.length}>
+        <h2>
+          <button
+            class="view-fold"
+            type="button"
+            id={frameKey + "/fold"}
+            aria-expanded={head.open}
+            onClick={() => onFold(!head.open)}
+          >
+            <SectionHeader head={head} titleId={titleId} needsUser={needsUser} />
+          </button>
+        </h2>
+        {tools}
+      </div>
+      {head.notes.length > 0 && (
+        <div class="view-notes">
           {head.notes.map((note, index) => (
-            <SummaryNote key={index} {...note} />
+            <HeadNote key={index} {...note} />
           ))}
         </div>
-      </div>
-      {empty && (
-        <p class="empty view-empty" hidden={!head.open}>
-          {empty}
-        </p>
       )}
-      {children}
+      <div class="view-body" hidden={!head.open}>
+        {empty && <p class="empty view-empty">{empty}</p>}
+        {children}
+      </div>
     </section>
   );
 }
 
-/* The meter is for the eye alone: the count says it in words. */
-function CountText({ count, progress }: Pick<FrameHead, "count" | "progress">) {
-  if (!progress) return <>{count}</>;
-  const share = Math.min(1, progress.done / progress.total);
-  return (
-    <>
-      <span class="count-text">{count}</span>
-      <span class="meter" aria-hidden="true" style={{ "--share": share.toFixed(2) }} />
-    </>
-  );
-}
-
-function SummaryNote({ text, tone, since }: ShownNote) {
+function HeadNote({ text, tone, since }: ShownNote) {
   return (
     <span class={tone ? "hint " + tone : "hint"}>
       {tone && <SignBeside tone={tone} />}

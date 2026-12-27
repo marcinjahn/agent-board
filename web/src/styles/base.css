@@ -72,7 +72,7 @@
     }
 
     button > .icon,
-    summary > .icon {
+    summary .icon {
       transition: transform 120ms ease-out;
     }
   }

@@ -76,7 +76,7 @@ export type ViewEntry = {
 export type FrameHead = {
   mark: string;
   title: string;
-  /** One or two words before the title. */
+  /** What the section is called in place of its title, which then stands in the summary. */
   kind: string | null;
   count: number | string | null;
   progress: Progress | null;

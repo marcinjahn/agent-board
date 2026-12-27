@@ -258,8 +258,8 @@
   }
 
   /* A count of what needs the user is filled with the colour kept for that, wherever it stands.
-     The edge gives it its shape on a light surface. Every other number on the page is plain text.
-     One figure is as wide as it is high; more figures get the room of a round end. */
+     The edge gives it its shape on a light surface. One figure is as wide as it is high; more
+     figures get the room of a round end. */
   .count {
     flex: none;
     box-sizing: border-box;
@@ -277,6 +277,24 @@
 
   .count:not(.needs-band > .count) {
     border-radius: var(--radius-round);
+  }
+
+  /* A single number that asks nothing of the user, in the same shape without the colour. */
+  .number {
+    flex: none;
+    box-sizing: border-box;
+    min-width: 22px;
+    padding: 0 6px;
+    border: 1px solid var(--figure-edge);
+    border-radius: var(--radius-round);
+    background: var(--figure-ground);
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    font-weight: 600;
+    line-height: 20px;
+    letter-spacing: 0;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
   }
 
   /* The band: the count, solid, and beside it what it says. */
@@ -700,75 +718,62 @@
     display: none;
   }
 
-  /* The frame of a view: the head with title, count, fold control, tools and notes, and the
-     groups and rows. No rule here knows a kind of view. */
+  /* A main section of the page: a heavy line, its head, what the head says further, and the body.
+     The items, the reports, every custom view and the history are such sections, and no rule here
+     knows a kind of view. */
   .view {
     gap: 0;
     min-width: 0;
-    background: var(--bg);
-    box-shadow: var(--shadow-1);
+    border-top: var(--section-line) solid var(--section-line-ink);
   }
 
-  @media (min-width: 701px) and (min-height: 481px) {
-    .view {
-      overflow: clip;
-      border-radius: var(--radius);
-    }
-  }
-
-  /* The tinted head of a view: a bar with its title and what stands with it, and under the bar what
-     the view says of itself. */
+  /* One of two heights, without and with a summary, whatever stands in it. */
   .view-head {
     position: relative;
     display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: var(--space-1);
-    box-sizing: border-box;
-    padding: 6px var(--space-3) 6px var(--space-4);
-    background: var(--bg-head);
-  }
-
-  /* As high as a control, so that the tools come and go without moving what is below. */
-  .view-bar {
-    display: flex;
     align-items: center;
-    gap: var(--space-3);
-    min-width: 0;
-    min-height: var(--control);
-    padding-inline-end: var(--space-6);
+    gap: var(--space-4);
+    box-sizing: border-box;
+    height: var(--section-head);
+    padding: 0 calc(var(--section-chevron) + var(--space-4) + var(--space-3)) 0 0;
   }
 
-  .view-bar > h2 {
+  .view-head:has(.view-summary) {
+    height: var(--section-head-summary);
+  }
+
+  .view-head > h2 {
     flex: 1 1 auto;
-    min-width: 0;
+    font-size: var(--text-section);
+    font-weight: var(--section-weight);
+    line-height: var(--section-leading);
+    letter-spacing: -0.005em;
   }
 
   /* Beside a tool the title takes the room of its words, and the tool the rest. */
-  .view-bar > h2:has(+ .view-tools:not([hidden])) {
+  .view-head > h2:has(+ .view-tools:not([hidden])) {
     flex: 0 1 auto;
   }
 
+  /* The title and the summary under it stand in the heading, or in the button that it holds. */
+  .view-head > h2,
   .view-fold {
     display: flex;
-    flex: 1;
-    width: 100%;
-    align-items: flex-start;
-    gap: var(--space-3);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
     min-width: 0;
+  }
+
+  .view-fold {
     padding: 0;
     border: 0;
     background: transparent;
-    text-align: left;
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: start;
     cursor: pointer;
     scroll-margin: 84px 0 24px;
-  }
-
-  /* At the end of the bar, after what stands with the title. */
-  .view-fold > .icon {
-    position: absolute;
-    top: calc(6px + (var(--control) - var(--leading)) / 2);
-    right: var(--space-3);
   }
 
   /* The whole head folds the view. */
@@ -787,70 +792,87 @@
     outline-offset: -2px;
   }
 
-  .view-title {
-    flex: 1;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0 var(--space-2);
-    min-width: 0;
-    overflow-wrap: anywhere;
+  .view-head > h2 .icon {
+    position: absolute;
+    top: calc(50% - var(--space-4) / 2);
+    right: var(--section-chevron);
+    color: var(--ink-2);
   }
 
-  /* What kind of view it is: a small solid label before its title. */
-  .view-kind {
-    flex: none;
-    padding: 0 var(--space-2);
-    border-radius: var(--radius);
-    background: var(--ink-3);
-    color: var(--bg);
-    font-size: var(--text-micro);
-    font-weight: 600;
-    line-height: 18px;
+  .view-title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
   }
 
   .view-name {
     min-width: 0;
-  }
-
-  .view-count {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    color: var(--ink-2);
-    font-size: var(--text-small);
-    font-weight: 400;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  /* How much is done of what the count beside it gives in words. A long title breaks into more
-     lines, and the meter keeps its width. */
-  .meter {
-    --share: 0;
-    flex: none;
-    width: var(--space-10);
-    height: 6px;
-    background: linear-gradient(
-      to right,
-      var(--mark-good) calc(var(--share) * 100%),
-      var(--line-strong) 0
-    );
+  /* As large as the neutral number, whose edge adds to its size. */
+  .view-title > .count {
+    min-width: 22px;
+    line-height: 22px;
+    letter-spacing: 0;
   }
 
   .view-summary {
     display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    font-weight: 400;
+    line-height: var(--section-summary-leading);
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+
+  .view-summary > * {
+    flex: none;
+  }
+
+  /* The one part of the summary that is cut. It lies above what folds the view, for the whole name
+     that shows on hover. */
+  .view-summary > .view-subject {
+    position: relative;
+    z-index: 1;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink);
+    font-weight: 500;
+    text-overflow: ellipsis;
+  }
+
+  /* How much is done of what the words beside it say. */
+  .meter {
+    --share: 0;
+    box-sizing: border-box;
+    width: var(--space-10);
+    height: 10px;
+    border: 1px solid var(--figure-edge);
+    background: linear-gradient(
+      to right,
+      var(--mark-good) calc(var(--share) * 100%),
+      var(--figure-ground) 0
+    );
+  }
+
+  /* What the view says of itself, whether it is open or not. */
+  .view-notes {
+    display: flex;
     flex-wrap: wrap;
     gap: 0 var(--space-3);
-    padding: 0 var(--space-6) var(--space-1) 0;
+    padding-bottom: var(--space-3);
     color: var(--ink-2);
     font-size: var(--text-small);
     overflow-wrap: anywhere;
-  }
-
-  /* Above what folds the view, for the whole time that shows on hover. */
-  .view-summary .since {
-    position: relative;
-    z-index: 1;
   }
 
   /* Above what folds the view, which covers the whole head. */
@@ -859,12 +881,25 @@
     z-index: 1;
     flex: 1 1 0;
     min-width: 0;
-    max-width: 240px;
+    max-width: 260px;
     margin-inline-start: auto;
   }
 
-  .view-empty {
-    padding: var(--space-4);
+  .view-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--group-room);
+    min-width: 0;
+    padding-bottom: var(--section-room-open);
+  }
+
+  /* The history: the same section, a step quieter. */
+  .view.finished {
+    border-top-color: var(--section-line-ink-quiet);
+  }
+
+  .view.finished > .view-head {
+    color: var(--section-ink-quiet);
   }
 
   /* A group of rows inside a view. Its head is a step of tone below the surface, quieter than the
@@ -885,17 +920,8 @@
     font-size: var(--text-small);
   }
 
-  .group-head h2 {
-    font-size: inherit;
-    line-height: inherit;
-  }
-
   .group-head > .n {
     color: var(--ink-3);
-  }
-
-  .group-head > .icon {
-    margin-left: auto;
   }
 
   .empty {
@@ -949,11 +975,16 @@
     padding-block: var(--space-2);
   }
 
-  /* The list of what the user is asked lies in a well, and each of its rows is a card in it. */
+  /* The rows of a list share one sheet, except those that are cards of their own: what the user is
+     asked, and the rows of a custom view. */
+  .view:not(.custom-view) .list.track {
+    border-radius: var(--radius);
+    background: var(--bg);
+    box-shadow: var(--shadow-1);
+  }
+
   .view .list.queue {
     gap: var(--space-2);
-    padding: var(--space-2) var(--space-3) var(--space-3);
-    background: var(--bg-sunken);
   }
 
   .view .list.queue > li {
@@ -1433,9 +1464,8 @@
 
   /* Only a pointer that hovers leaves no hover behind after a press. */
   @media (hover: hover) {
-    .view-head:hover,
-    summary.group-head:hover {
-      background: var(--bg-hover);
+    .view-head:hover {
+      background: var(--page-hover);
     }
 
     .btn:where(:not(:disabled, [aria-disabled="true"])):hover,
@@ -1628,13 +1658,8 @@
     overflow-wrap: anywhere;
   }
 
-  /* The rows of a view lie in a well as the items do: a row is a card, and what belongs to the row
-     above is the lower part of the same card, a step of tone below it. */
-  .custom-view .list.track {
-    padding: var(--space-2) var(--space-3) var(--space-3);
-    background: var(--bg-sunken);
-  }
-
+  /* A row of a custom view is a card, and what belongs to the row above is the lower part of the same
+     card, a step of tone below it. */
   .custom-view .list.track > li {
     border-top: 0;
     background: var(--bg);
@@ -1726,20 +1751,15 @@
   }
 
   /* The chevron of what folds, turned down while it is open. */
-  button.fold > .icon,
-  .view-fold > .icon,
-  .group-head > .icon {
+  button.fold > .icon {
+    align-self: flex-start;
     height: var(--leading);
     color: var(--ink-2);
   }
 
-  button.fold > .icon {
-    align-self: flex-start;
-  }
-
   button.fold[aria-expanded="true"] > .icon,
   .view-fold[aria-expanded="true"] > .icon,
-  details[open] > .group-head > .icon {
+  details[open] > .view-head .icon {
     transform: rotate(90deg);
   }
 
@@ -1777,7 +1797,7 @@
   }
 
   .chip > .trouble,
-  .view-summary .trouble {
+  .view-notes .trouble {
     margin-inline-end: var(--space-1);
     vertical-align: top;
   }
@@ -2249,11 +2269,13 @@
     display: none;
   }
 
+  /* It belongs to the section above it, so it ends with the room that an open section ends with. */
   .window-notice {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
+    margin-bottom: var(--section-room-open);
     color: var(--ink-3);
     font-size: var(--text-small);
     line-height: var(--leading-small);
@@ -2714,23 +2736,6 @@
     .btn {
       min-width: var(--control);
     }
-
-    .view-head {
-      padding-block: 2px;
-    }
-
-    .view-fold {
-      align-items: center;
-      min-height: var(--control);
-    }
-
-    .view-fold > .icon {
-      top: calc(2px + (var(--control) - var(--leading)) / 2);
-    }
-
-    .view-tools {
-      max-width: none;
-    }
   }
 
   /* The layout of a phone upright or on its side. */
@@ -3101,14 +3106,6 @@
       gap: var(--space-1);
     }
 
-    .wrap[data-arrangement="phone"] .view-head {
-      padding-block: 0;
-    }
-
-    .wrap[data-arrangement="phone"] .view-fold > .icon {
-      top: calc((var(--control) - var(--leading)) / 2);
-    }
-
     .wrap[data-arrangement="phone"] .session-top {
       display: flex;
       flex-wrap: nowrap;
@@ -3146,10 +3143,6 @@
       white-space: nowrap;
     }
 
-    .wrap[data-arrangement="phone"] .view .list.queue {
-      padding-top: var(--space-1);
-    }
-
     .wrap[data-arrangement="phone"] .queue > li {
       padding-top: var(--space-1);
     }
@@ -3179,7 +3172,7 @@
   /* What has no box keeps off the edges. */
   @media (max-width: 700px) {
     .wrap[data-arrangement="phone"]
-      :is(.head, .view-head, .view-empty, .blank, #control-hint) {
+      :is(.head, .blank, #control-hint) {
       padding-inline: var(--space-3);
     }
 
@@ -3189,7 +3182,7 @@
     }
 
     .wrap[data-arrangement="phone"]
-      :is(.foot, .window-notice, .key-hints, .notify, .reach, .reach-warnings) {
+      :is(.key-hints, .notify, .reach, .reach-warnings) {
       padding-inline: var(--space-3);
     }
   }

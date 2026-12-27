@@ -18,8 +18,8 @@ import { changeItemsFold, changeReportsFold, rememberFinished } from "../folds.t
 import { sessionOf } from "../sessions.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import { DoneRow, MirroredRow, PullRequestRow, QueueRow, WaitingRow } from "./item-rows.tsx";
-import { Icon } from "./marks.tsx";
 import { ReadReportRow, UnreadReportRow } from "./report-rows.tsx";
+import { SectionHeader } from "./section-header.tsx";
 import { ViewFrame } from "./view-frame.tsx";
 
 const searchField = createRef<HTMLInputElement>();
@@ -44,7 +44,6 @@ export function ItemsFrame({ lists }: { lists: ListsSnapshot }) {
           key={group.key}
           sid={sid}
           group={group}
-          hidden={!items.head.open}
           searching={!!query.trim()}
         />
       ))}
@@ -57,7 +56,7 @@ export function ReportsPart({ lists, reports }: { lists: ListsSnapshot; reports:
   const { head, group } = reports;
   return (
     <ViewFrame frameKey={REPORTS} head={head} onFold={changeReportsFold} empty={null}>
-      <ul class="list track reports" hidden={!head.open} aria-labelledby={REPORTS + "/title"}>
+      <ul class="list track reports" aria-labelledby={REPORTS + "/title"}>
         <Rows sid={lists.sid} group={group} searching={!!lists.query.trim()} />
       </ul>
     </ViewFrame>
@@ -114,7 +113,7 @@ function Search({ hidden, query }: { hidden: boolean; query: string }) {
 
 type GroupProps = { sid: string; group: ItemGroup; searching: boolean };
 
-function OpenGroupOf(props: GroupProps & { hidden: boolean }) {
+function OpenGroupOf(props: GroupProps) {
   switch (props.group.key) {
     case "queue":
       return <OpenGroup {...props} id="h-queue" label="Needs you" list="queue" />;
@@ -134,7 +133,7 @@ function FinishedGroupOf(props: GroupProps) {
         <FinishedGroup
           {...props}
           toggleId="finished-prs-toggle"
-          label="Merged and closed"
+          label="Closed pull requests"
           remember={(open) => rememberFinished(SelectionStore.finishedPrsOpen, open)}
         />
       );
@@ -143,7 +142,7 @@ function FinishedGroupOf(props: GroupProps) {
         <FinishedGroup
           {...props}
           toggleId="done-toggle"
-          label="Done"
+          label="Finished items"
           remember={(open) => rememberFinished(SelectionStore.doneOpen, open)}
         />
       );
@@ -157,10 +156,10 @@ function OpenGroup({
   label,
   list,
   ...props
-}: GroupProps & { hidden: boolean; id: string; label: string; list: "queue" | "track" }) {
+}: GroupProps & { id: string; label: string; list: "queue" | "track" }) {
   const rows = <Rows {...props} />;
   return (
-    <section class="group" aria-labelledby={id} hidden={props.hidden}>
+    <section class="group" aria-labelledby={id}>
       <div class="group-head">
         <h3 id={id}>{label}</h3>
         <span class="n">{props.group.count}</span>
@@ -174,7 +173,7 @@ function OpenGroup({
   );
 }
 
-/* A group that is closed until the user opens it, which `remember` keeps. A search opens it without
+/* A section that is closed until the user opens it, which `remember` keeps. A search opens it without
    that being remembered. */
 function FinishedGroup({
   toggleId,
@@ -196,17 +195,19 @@ function FinishedGroup({
   return (
     <details
       ref={details}
-      class="group view finished"
+      class="view finished"
       onToggle={(event) => toggled(event.currentTarget.open)}
     >
-      <summary class="group-head" id={toggleId}>
-        <h2>{label}</h2>
-        <span class="n">{group.count}</span>
-        <Icon name="fold" />
+      <summary class="view-head" id={toggleId}>
+        <h2>
+          <SectionHeader head={{ title: label, kind: null, count: group.count, progress: null }} />
+        </h2>
       </summary>
-      <ul class="list track">
-        <Rows {...props} />
-      </ul>
+      <div class="view-body">
+        <ul class="list track">
+          <Rows {...props} />
+        </ul>
+      </div>
     </details>
   );
 }

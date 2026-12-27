@@ -27,6 +27,12 @@
     min-width: 0;
   }
 
+  /* The room between the sections. It is the same whether they are open or not, so that a fold moves
+     nothing above it: an open section has its further room at the end of what it holds. */
+  #main-items {
+    gap: var(--section-room);
+  }
+
   /* ---------- desk and narrow ---------- */
 
   .wrap:not([data-arrangement="phone"]) {
@@ -295,6 +301,12 @@
 
     .wrap[data-arrangement="phone"] :is(main, .main-column) {
       gap: var(--space-2);
+    }
+
+    /* The sections have no box that would keep them off the edges. */
+    .wrap[data-arrangement="phone"] #main-items {
+      box-sizing: border-box;
+      padding-inline: var(--space-3);
     }
 
     .wrap[data-arrangement="phone"] .control-input {

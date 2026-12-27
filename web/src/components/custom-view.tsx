@@ -38,7 +38,7 @@ export function CustomViewPart({ sid, shown }: { sid: string; shown: CustomView 
       empty={empty}
     >
       {rows.length > 0 && (
-        <ul class="list track" hidden={!head.open}>
+        <ul class="list track">
           {rows.map((entry) => (
             <DrawnRow key={elementKey(entry)} sid={sid} shown={shown} entry={entry} />
           ))}

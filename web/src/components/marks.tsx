@@ -38,6 +38,11 @@ export function Count({ count, state }: { count: number; state?: string }) {
   return <span {...Marks.countAttributes(count, state)}>{count}</span>;
 }
 
+/* A single number that asks nothing of the user. */
+export function NumberBox({ count }: { count: number }) {
+  return <span class="number">{count}</span>;
+}
+
 /* The count of what needs the user, with `children` as its words. */
 export function NeedsBand({ count, children }: { count: number; children: ComponentChildren }) {
   return (

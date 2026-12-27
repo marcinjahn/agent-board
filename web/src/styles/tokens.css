@@ -1,15 +1,20 @@
 @layer tokens, base, layout, components;
 
 /* Custom properties only. Light is the default; data-theme on <html> wins over the system setting.
-   Everything is square but a count that stands alone and the number of a phase or task. --radius
+   Everything is square but a single number in its box, amber or neutral. --radius
    is the one source of every corner of boxes, fields, buttons, cards and images; raised, it rounds
    only the outer corners of a group, while rows and joined buttons stay square. --radius-round
-   gives those two their round ends.
+   gives the number its round ends.
 
    The page is built of layers, told apart by tone and shadow instead of lines. From the back:
    --page, the ground everything lies on; --bg-sunken, a well pressed into a surface; --bg, a
    surface; --bg-head, the tinted head of a surface. --shadow-1 lifts a surface off the ground,
    --shadow-2 what lies over the page, --shadow-key a control that can be pressed.
+
+   Below a session's header there are three levels. A section (--section-*) begins with a heavy line
+   and its header on the page's ground, a group inside it (--group-*) with a smaller label, and the
+   rows are cards. --section-room lies between any two sections, and --section-room-open more at the
+   end of what an open one holds.
 
    --needs and --needs-ink are the fill and the text of what needs the user, and nothing else is
    filled with that colour. --tint-* are the quiet fills of the other states. */
@@ -23,6 +28,8 @@
     --text-body: 15px;
     --text-field: 15px;
     --text-title: 20px;
+    --text-section: 18px;
+    --text-group: 13px;
     --leading: 22px;
     --leading-small: 18px;
     --leading-title: 28px;
@@ -54,6 +61,22 @@
     --space-10: 40px;
     --space-12: 48px;
     --pending-height: 60px;
+    --section-head: 48px;
+    --section-head-summary: 72px;
+    --section-leading: 24px;
+    --section-weight: 650;
+    --section-summary-leading: 20px;
+    --section-chevron: 12px;
+    --section-line: 3px;
+    --section-line-ink: var(--ink);
+    --section-line-ink-quiet: var(--edge);
+    --section-ink-quiet: var(--ink-2);
+    --section-room: 12px;
+    --section-room-open: 24px;
+    --group-head: 34px;
+    --group-weight: 600;
+    --group-room: 16px;
+    --group-line: #b9c0cb;
     --shadow-1: 0 0 0 1px var(--shade-ring), 0 1px 2px var(--shade-near), inset 0 1px 0 var(--shine);
     --shadow-2: 0 0 0 1px var(--shade-ring), 0 2px 4px var(--shade-near), 0 8px 20px var(--shade-far), inset 0 1px 0 var(--shine);
     --shadow-key: 0 0 0 1px var(--shade-key), 0 1px 1px var(--shade-near);
@@ -73,6 +96,8 @@
     --line: #e2e5ea;
     --line-strong: #c6cbd3;
     --edge: #777d87;
+    --figure-ground: #ffffff;
+    --figure-edge: #565b65;
     --accent: #2c52c2;
     --accent-hover: #2445a6;
     --accent-ink: #ffffff;
@@ -139,6 +164,9 @@
       --line: #2a2e36;
       --line-strong: #3d424b;
       --edge: #7f8590;
+      --figure-ground: #14171b;
+      --figure-edge: #8d939e;
+      --group-line: #3d424b;
       --accent: #8aa9ff;
       --accent-hover: #a5bdff;
       --accent-ink: #10131a;
@@ -204,6 +232,9 @@
     --line: #2a2e36;
     --line-strong: #3d424b;
     --edge: #7f8590;
+    --figure-ground: #14171b;
+    --figure-edge: #8d939e;
+    --group-line: #3d424b;
     --accent: #8aa9ff;
     --accent-hover: #a5bdff;
     --accent-ink: #10131a;
@@ -256,9 +287,13 @@
   @media (pointer: coarse), (max-width: 700px), (max-height: 480px) {
     :root {
       --text-field: 16px;
+      --text-section: 19px;
       --row: 44px;
       --control: 44px;
       --control-small: 44px;
+      --section-head: 64px;
+      --section-head-summary: 80px;
+      --group-head: 48px;
     }
   }
 
