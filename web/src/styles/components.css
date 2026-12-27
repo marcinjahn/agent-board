@@ -902,8 +902,8 @@
     color: var(--section-ink-quiet);
   }
 
-  /* A group of rows inside a view. Its head is a step of tone below the surface, quieter than the
-     head of the view. */
+  /* A group of rows inside a view. Its header stands on the page's own ground, lower and lighter than
+     the header of a section, with a line from its number to where the rows end. */
   .group {
     gap: 0;
   }
@@ -913,15 +913,40 @@
     align-items: center;
     gap: var(--space-2);
     box-sizing: border-box;
-    min-height: var(--row);
+    width: 100%;
+    min-height: var(--group-head);
     padding: 0 var(--space-3) 0 var(--space-4);
-    background: var(--bg-sunken);
+    border: 0;
+    background: transparent;
     color: var(--ink-2);
-    font-size: var(--text-small);
+    font-size: var(--text-group);
+    font-weight: var(--group-weight);
+    line-height: var(--leading-small);
+    text-align: left;
+    scroll-margin: 84px 0 24px;
   }
 
-  .group-head > .n {
-    color: var(--ink-3);
+  button.group-head {
+    cursor: pointer;
+  }
+
+  .group-head > .group-label {
+    min-width: 0;
+    margin: 0;
+    font: inherit;
+    overflow-wrap: anywhere;
+  }
+
+  .group-head > .number {
+    min-width: 20px;
+    font-size: var(--text-micro);
+    line-height: var(--leading-small);
+  }
+
+  .group-line {
+    flex: 1;
+    height: 1px;
+    background: var(--group-line);
   }
 
   .empty {
@@ -937,7 +962,7 @@
     flex-direction: column;
   }
 
-  .list > li {
+  .list > li:where(:not(.group-row)) {
     display: grid;
     grid-template-columns: 22px minmax(0, 1fr);
     gap: 4px 12px;
@@ -962,7 +987,7 @@
     text-align: right;
   }
 
-  .view .list > li {
+  .view .list > li:where(:not(.group-row)) {
     padding: 14px var(--space-3) 14px var(--space-4);
     border-top: 1px solid var(--line);
   }
@@ -1471,7 +1496,8 @@
     .btn:where(:not(:disabled, [aria-disabled="true"])):hover,
     :is(.foot, .window-notice) .btn.quiet:where(:not(:disabled, [aria-disabled="true"])):hover,
     .row-fold:hover,
-    button.fold:hover {
+    button.fold:hover,
+    button.group-head:hover {
       background: var(--bg-hover);
     }
 
@@ -1647,7 +1673,7 @@
 
   /* Custom views: rows folded by the button that names them. A row of an item looks as in any
      other list. */
-  .custom-view .list > li:not([data-item]) {
+  .custom-view .list > li:where(:not(.group-row)):not([data-item]) {
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -1660,7 +1686,7 @@
 
   /* A row of a custom view is a card, and what belongs to the row above is the lower part of the same
      card, a step of tone below it. */
-  .custom-view .list.track > li {
+  .custom-view .list.track > li:where(:not(.group-row)) {
     border-top: 0;
     background: var(--bg);
     box-shadow: var(--shadow-1);
@@ -1670,7 +1696,7 @@
     padding-bottom: var(--space-2);
   }
 
-  .custom-view .list.track > li:not(.nested, :first-child) {
+  .custom-view .list.track > li:not(.nested, .group-row, :first-child) {
     margin-top: var(--space-2);
   }
 
@@ -1680,6 +1706,29 @@
     box-shadow:
       var(--shadow-1),
       inset 0 1px 0 var(--line);
+  }
+
+  .custom-view .list.track > li.group-row:not(:first-child) {
+    margin-top: var(--group-room);
+  }
+
+  /* What is past is outlined on the page's ground, its text a step quieter. */
+  .custom-view .list.track > li.past ~ li:where(:not(.group-row)) {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--past-edge);
+  }
+
+  .custom-view .list.track > li.past ~ li :is(.title, .hint:not(.warn, .bad)) {
+    color: var(--past-ink);
+  }
+
+  .custom-view .list.track > li.past ~ li .ref a {
+    color: var(--past-link);
+  }
+
+  .custom-view .list.track > li.past ~ li .step-number {
+    background: transparent;
+    color: var(--past-ink);
   }
 
   .custom-view .title {
@@ -1758,6 +1807,7 @@
   }
 
   button.fold[aria-expanded="true"] > .icon,
+  button.group-head[aria-expanded="true"] > .icon,
   .view-fold[aria-expanded="true"] > .icon,
   details[open] > .view-head .icon {
     transform: rotate(90deg);
@@ -3177,7 +3227,7 @@
     }
 
     .wrap[data-arrangement="phone"] .group-head,
-    .wrap[data-arrangement="phone"] .view .list > li:not(.nested) {
+    .wrap[data-arrangement="phone"] .view .list > li:not(.nested, .group-row) {
       padding-inline-start: var(--space-3);
     }
 
@@ -3213,7 +3263,7 @@
   }
 
   @media (max-width: 480px) {
-    .list > li {
+    .list > li:where(:not(.group-row)) {
       grid-template-columns: 18px minmax(0, 1fr);
       column-gap: 10px;
     }

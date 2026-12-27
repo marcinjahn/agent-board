@@ -270,7 +270,7 @@ to keep a trial off the board of the session you are in.
 | `name`                          | yes    | Text. The registered name and the file's name. Two modules may not share one.                                                                                                                                  |
 | `summary(session)`              | yes    | What the view knows of the session, or `null` where it cannot be drawn. It is what `model`, `foldScope` and `detail.stamp` are given.                                                                          |
 | `model(summary, detail, folds)` | yes    | What is drawn, see below. `detail` is `null` until it has arrived, and always without `detail`. It is called for a folded view too.                                                                            |
-| `draw(row, tools)`              | yes    | One row of the model. Returns what `tools.row` or `tools.itemRow` gave, a node of Preact.                                                                                                                      |
+| `draw(row, tools)`              | yes    | One row of the model. Returns what `tools.row`, `tools.group` or `tools.itemRow` gave, a node of Preact.                                                                                                       |
 | `label`                         | no     | Text added to the header of a session that declared the view. Give it the same words as `label` in `views.rs`.                                                                                                 |
 | `search(row, terms)`            | no     | Whether a row of the model matches all the search words. `ItemRules.found(text, terms)` does this. Without `search` the view is hidden while the user searches. A view in which nothing matches is hidden too. |
 | `folds`                         | no     | The `localStorage` key under which the page remembers what was folded, such as `agent-board.reviews-folds`. Without it the choice lasts until the page is loaded again.                                        |
@@ -284,10 +284,10 @@ to keep a trial off the board of the session you are in.
 
 | Field      | What it is                                                                                                                                                                        |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `title`    | The view's heading.                                                                                                                                                               |
-| `kind`     | Optional. One or two words for what the view shows, drawn before the title. Without it nothing stands there: the page makes none up from the module's name.                       |
-| `count`    | A number or text on the title line, or `null`.                                                                                                                                    |
-| `progress` | Optional: `{done, total}`, two numbers. The head draws them as a meter beside the count, for the eye alone, so `count` still has to say them. There is no meter without it or with a `total` of 0, and no number is ever read out of a text. |
+| `title`    | The view's heading. With a `kind` it is the name of what the view shows, in the line under the heading.                                                                           |
+| `kind`     | Optional. One or two words for what the view shows, such as "Initiative". It is then the heading of the section, and `title` stands under it. Without it `title` is the heading: the page makes none up from the module's name. |
+| `count`    | A number, a text or `null`. A number stands in a box beside the heading, a text in the line under the heading.                                                                    |
+| `progress` | Optional: `{done, total}`, two numbers. The head draws them as a meter in the line under the heading, for the eye alone, so `count` still has to say them. There is no meter without it or with a `total` of 0, and no number is ever read out of a text. |
 | `empty`    | The sentence shown when there is no row. It must not be empty.                                                                                                                    |
 | `notes`    | Optional. Each is a text, or `{text, tone, since}`. The notes stand under the title, one with a tone (`warn`, `bad`) in its colour and behind the sign of that tone; each shows the time since `since` after its text. |
 | `rows`     | The rows, from top to bottom.                                                                                                                                                     |
@@ -322,7 +322,11 @@ be a function: an object with `handleEvent` is not taken. `true` as a text or a 
 | `tools.pullRequestChips(prState, checks, finished)` | The chips of a pull request.                                                                                                                                                                                                                                                       |
 | `tools.time(iso)`                                   | How long ago `iso` was, kept up to date, or `null` when it is no time.                                                                                                                                                                                                             |
 | `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name`, a node or a text, names the row; the page puts it in the button that folds the row when it is `foldable`, else in a plain box. `facts` stand below the name. |
+| `tools.group(options, label, count)`                | A group header: a row that is no item and heads the rows after it, which stay rows of the view. `label` is a text and `count` a number, shown in a box. It is for a row that the model gave as `foldable`, and folds it as `tools.row` does. `options` is `{open, past}`: `open` is whether the group is unfolded, and with `past` the rows after the header in the view are history, drawn quieter.                                                                |
 | `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `number` is the number or mark in front of the row, the module's choice: `web/src/views/deployments.ts` numbers its unfinished rows by their place and gives a finished one `✓`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
+
+A group inside a section, such as the finished rows, is headed by `tools.group`. `tools.row` is for
+every other row that is no item.
 
 Classes that already have a style inside a view: `title`, `ref`, `hint`, `hint warn`, `hint bad`,
 `chip`, `why`, `runs`, `stage`, `empty` and `row`.
@@ -337,8 +341,10 @@ The frame is `framed()` in `web/src/views.ts` with `web/src/view-frames.ts`, dra
 `web/src/components/custom-view.tsx`. Every view gets from it, without a line in the module:
 
 - a part of its own below the open items and above the finished ones, with a head row (`section`)
-  that folds the whole view and shows its kind, its title, its count with the meter of its progress,
-  and its notes,
+  that folds the whole view. Its heading is the `kind`, else the `title`, with a number `count` in a
+  box beside it. The line under it holds the `title` where there is a `kind`, a text `count` and the
+  meter of the progress, and of that line only the name is cut where it does not fit. The notes
+  stand below,
 - the sentence `model.empty` (`empty`) when there is no row and no note with a tone,
 - the folds and their memory, which a search opens without changing,
 - the hiding of rows that do not match a search,
@@ -512,8 +518,9 @@ How it uses the contract:
 
 - `startsFolded` is true: the view is one line, the initiative's name, its count of phases and, as
   notes, the phase in progress with its sentence and the time its files last changed.
-- `kind` is "Initiative". `count` says "2 of 11 phases done", and `progress` holds the same two
-  numbers. Both are left out where the files could not be read and nothing is known of the phases.
+- `kind` is "Initiative", so that is the heading, with the slug (the `title`) under it. `count` says
+  "2 of 11 phases done", and `progress` holds the same two numbers. Both are left out where the files
+  could not be read and nothing is known of the phases.
 - `foldScope` is the slug, so the folds survive a new session id.
 - `summary` returns `null` until there is a valid summary.
 - A detail with another slug is of a directory named before, and is ignored. Until the detail is
@@ -531,10 +538,12 @@ How it uses the contract:
   file's order. The keys always come from the file's order.
 - A description is in the row's model only while the row is open.
 - No row is an item: there is no `search`, so a search hides the view, and there is no `label`.
-- Its rows are built with `tools.row`: phases fold their tasks and their description, completed
-  phases fold into one row, and tasks are `nested`. A task with a description folds it and is closed
-  by default; one without does not fold. The name of a phase or a task is its number in a box and
-  then its title; assistive technology also gets the word "Phase" or "Task" before the number.
+- Its phases and tasks are built with `tools.row`: phases fold their tasks and their description,
+  and tasks are `nested`. A task with a description folds it and is closed by default; one without
+  does not fold. The name of a phase or a task is its number in a box and then its title; assistive
+  technology also gets the word "Phase" or "Task" before the number.
+- The completed phases fold into a `past` group, "Completed phases" with their number, which is
+  closed by default.
 
 ## The `deployments` view
 
@@ -567,10 +576,10 @@ How `web/src/views/deployments.ts` uses the contract:
 
 - `itemKind` is `deploy`.
 - `summary` takes the items of kind `deploy` that are not `dropped`.
-- Unfinished rows stand first, numbered in their `order`. The count on the title line is theirs.
+- Unfinished rows stand first, numbered in their `order`. The number beside the heading is theirs.
   There is no `kind` and no `progress`.
-- Finished rows (`succeeded`, or `done`) stand newest first under one group row, `<n> deployed`,
-  which is open until the user folds it. It is the only row that is no item.
+- Finished rows (`succeeded`, or `done`) stand newest first under one group header, "Deployed" with
+  their number, which is open until the user folds it. It is the only row that is no item.
 - A row shows the pull request, a chip for its state, the title, its runs and the note. An unknown
   state is shown as it is written.
 - `search` looks through the item's texts. The group row matches nothing, so a search leaves only

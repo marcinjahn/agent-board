@@ -105,7 +105,7 @@ function draw(row: Row, tools: ViewTools): VNode {
       tools.element("span", { class: "empty", text: row.text }),
     );
   if (row.kind === "completed")
-    return tools.row(foldOf(row), title(row.label, tools));
+    return tools.group({ open: row.open, past: true }, row.label, row.count);
   if (row.kind === "phase")
     return tools.row(
       foldOf(row),

@@ -22,6 +22,11 @@ const tools = {
   }),
   chip: () => null,
   row: (_options: object, name: unknown) => name,
+  group: (options: object, label: string, count: number) => ({
+    options,
+    label,
+    count,
+  }),
 } as unknown as ViewTools;
 
 /* The names of the rows of a plan with one unfolded phase and its one task. */
@@ -61,6 +66,21 @@ const part = (name: Drawn, className: string) =>
     (child): child is Drawn =>
       typeof child !== "string" && child.class === className,
   )!;
+
+test("the completed phases are drawn as a past group", () => {
+  const plan: Plan = {
+    slug: "slug",
+    stamp: "1",
+    phases: [{ id: "1", title: "Scan", status: "completed" }],
+  };
+  const [group] = section.rows(plan, folds({}), []);
+
+  assert.deepStrictEqual(view.draw({ ...group, rowMark: "" }, tools), {
+    options: { open: false, past: true },
+    label: "Completed phases",
+    count: 1,
+  });
+});
 
 test("a phase and a task show their number in a box before the title", () => {
   const [phase, task] = names("74", "The Polished Page");

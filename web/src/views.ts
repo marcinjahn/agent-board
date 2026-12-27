@@ -104,6 +104,11 @@ export type ViewTools = {
     name: Child,
     facts?: Child,
   ): VNode;
+  group(
+    options: { open: boolean; past?: boolean },
+    label: string,
+    count: number,
+  ): VNode;
   itemRow(
     itemId: string,
     options: {

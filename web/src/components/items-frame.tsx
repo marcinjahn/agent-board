@@ -17,6 +17,7 @@ import type {
 import { changeItemsFold, changeReportsFold, rememberFinished } from "../folds.ts";
 import { sessionOf } from "../sessions.ts";
 import * as SelectionStore from "../stores/selection.ts";
+import { GroupHeader } from "./group-header.tsx";
 import { DoneRow, MirroredRow, PullRequestRow, QueueRow, WaitingRow } from "./item-rows.tsx";
 import { ReadReportRow, UnreadReportRow } from "./report-rows.tsx";
 import { SectionHeader } from "./section-header.tsx";
@@ -160,10 +161,7 @@ function OpenGroup({
   const rows = <Rows {...props} />;
   return (
     <section class="group" aria-labelledby={id}>
-      <div class="group-head">
-        <h3 id={id}>{label}</h3>
-        <span class="n">{props.group.count}</span>
-      </div>
+      <GroupHeader headingId={id} label={label} count={props.group.count} />
       {props.group.key === "waiting" ? (
         <ul class={"list " + list}>{rows}</ul>
       ) : (

@@ -10,6 +10,7 @@ import { keyOf, rowId } from "../item-place.ts";
 import type { Item } from "../payloads.ts";
 import { ago } from "../rules/time-ago.ts";
 import type { Child, ViewTools } from "../views.ts";
+import { GroupHeader } from "./group-header.tsx";
 import { Icon, SignBeside } from "./marks.tsx";
 import { ModuleElement } from "./module-element.tsx";
 import {
@@ -99,6 +100,9 @@ function viewTools(place: RowPlace): ViewTools {
     row: (options, name, facts) => (
       <FoldableRow place={place} id={id} options={options} name={name} facts={facts} />
     ),
+    group: (options, label, count) => (
+      <GroupRow place={place} id={id} options={options} label={label} count={count} />
+    ),
     itemRow: (itemId, options, body) => {
       const own = entry.item?.id === itemId;
       const item = own ? entry.item : shown.items.find((other) => other.id === itemId);
@@ -160,6 +164,37 @@ function FoldableRow({
       <div class="row" hidden={isNothing(facts)}>
         <Fragment key={place.entry.mark}>{facts}</Fragment>
       </div>
+    </li>
+  );
+}
+
+/* A row that heads the rows after it and folds them. Those after a `past` one are history. */
+function GroupRow({
+  place,
+  id,
+  options,
+  label,
+  count,
+}: {
+  place: RowPlace;
+  id: string;
+  options: Parameters<ViewTools["group"]>[0];
+  label: string;
+  count: number;
+}) {
+  const ref = useRef<HTMLLIElement>(null);
+  useTrackedRow(ref, place.entry.key);
+  return (
+    <li ref={ref} id={id} class={options.past ? "group-row past" : "group-row"}>
+      <GroupHeader
+        label={label}
+        count={count}
+        fold={{
+          id: id + "/fold",
+          open: options.open,
+          onToggle: () => changeFold(place.sid, place.shown.view, place.entry.row.key, !options.open),
+        }}
+      />
     </li>
   );
 }

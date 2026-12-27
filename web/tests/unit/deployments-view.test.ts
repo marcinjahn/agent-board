@@ -4,7 +4,7 @@ import { test } from "vitest";
 import type { Item } from "../../src/payloads.ts";
 import type { Delivery } from "../../src/rules/item-rules.ts";
 import * as Views from "../../src/views.ts";
-import type { FoldMemory, ViewSession } from "../../src/views.ts";
+import type { FoldMemory, ViewSession, ViewTools } from "../../src/views.ts";
 import view from "../../src/views/deployments.ts";
 
 type Shown = Partial<ViewSession> & { terms?: string[]; memory?: FoldMemory };
@@ -73,10 +73,19 @@ test("unfinished rows stand in order, the finished ones below their row", () => 
     ["early", 1],
     ["late", 2],
     ["called-off", 3],
-    ["2 deployed", undefined],
+    ["Deployed", undefined],
     ["new", "✓"],
     ["old", "✓"],
   ]);
+});
+
+test("the finished rows are drawn below an open group with their number", () => {
+  const group = view.model(view.summary({ id: "hub", items: MIXED })!, null, Views.folds({})).rows[3];
+  const tools = {
+    group: (...args: unknown[]) => args,
+  } as unknown as ViewTools;
+
+  assert.deepStrictEqual(view.draw(group, tools), [{ open: true }, "Deployed", 2]);
 });
 
 test("the head counts the unfinished rows", () => {
@@ -88,7 +97,7 @@ test("a folded group hides the finished rows", () => {
 
   const rows = rowsOf(MIXED, { memory });
 
-  assert.deepStrictEqual(places(rows).at(-1), ["2 deployed", undefined]);
+  assert.deepStrictEqual(places(rows).at(-1), ["Deployed", undefined]);
 });
 
 test("a search keeps the numbers, finds folded rows and drops the group row", () => {

@@ -118,7 +118,6 @@ export type Line = {
 export type Groups = {
   open: Phase[];
   completed: Phase[];
-  completedLabel: string;
 };
 
 export type MarkKind = SentSays["mark"];
@@ -151,6 +150,7 @@ export type CompletedRow = {
   open: boolean;
   defaultOpen: boolean;
   label: string;
+  count: number;
 };
 
 export type PhaseRow = Times & {
@@ -515,11 +515,7 @@ function groups(plan: Plan): Groups {
   var open = plan.phases.filter(function (phase) {
     return !isFinished(phase);
   });
-  return {
-    open: nextFirst(open, plan),
-    completed: completed,
-    completedLabel: counted(completed.length, "completed phase"),
-  };
+  return { open: nextFirst(open, plan), completed: completed };
 }
 
 function mark(kind: MarkKind, words: string): Mark {
@@ -696,7 +692,8 @@ function rows(plan: Plan | null, folds: Folds, items: unknown): Row[] {
     foldable: true,
     open: open,
     defaultOpen: false,
-    label: grouped.completedLabel,
+    label: "Completed phases",
+    count: grouped.completed.length,
   });
   return open ? result.concat(grouped.completed.flatMap(phaseRows)) : result;
 }

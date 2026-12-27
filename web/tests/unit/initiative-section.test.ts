@@ -366,11 +366,18 @@ test("completed phases are grouped apart", () => {
     grouped.completed.map((p) => p.id),
     ["3", "1"],
   );
-  assert.strictEqual(grouped.completedLabel, "2 completed phases");
-  assert.strictEqual(
-    groups(plan(phase("1", "completed"))).completedLabel,
-    "1 completed phase",
-  );
+});
+
+test("the row of the completed phases has a label and their number", () => {
+  const completed = rows(
+    plan(phase("1", "completed"), phase("2", "completed"), phase("3")),
+    {},
+    [],
+  ).at(-1)!;
+  assert.strictEqual(completed.key, "completed");
+  assert.strictEqual(completed.label, "Completed phases");
+  assert.strictEqual(completed.count, 2);
+  assert.strictEqual(completed.open, false);
 });
 
 test("completed phases are listed by their end, the latest first", () => {
@@ -534,7 +541,10 @@ test("a completed phase that warns stays among the open ones", () => {
     grouped.open.map((p) => p.id),
     ["2", "3"],
   );
-  assert.strictEqual(grouped.completedLabel, "2 completed phases");
+  assert.deepStrictEqual(
+    grouped.completed.map((p) => p.id).sort(),
+    ["1", "4"],
+  );
 });
 
 test("each mark has its sign, and its text is the one given", () => {
@@ -947,7 +957,8 @@ test("a plan of 51 phases, none split", () => {
   assert.ok(
     closed.slice(0, 11).every((row) => row.tasks === null && !row.foldable),
   );
-  assert.strictEqual(closed[11].label, "40 completed phases");
+  assert.strictEqual(closed[11].label, "Completed phases");
+  assert.strictEqual(closed[11].count, 40);
   assert.strictEqual(closed[11].open, false);
 
   const open = rows(plan(...phases), { completed: true }, []);

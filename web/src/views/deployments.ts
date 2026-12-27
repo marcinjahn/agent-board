@@ -47,6 +47,7 @@ type FinishedRow = {
   itemId?: undefined;
   searched?: undefined;
   label: string;
+  count: number;
   foldable: boolean;
   open: boolean;
   defaultOpen: boolean;
@@ -155,7 +156,8 @@ function itemModel(
 function finishedGroup(count: number, folds: Folds): FinishedRow {
   var row: Unmarked<FinishedRow> = {
     key: FINISHED_KEY,
-    label: count + " deployed",
+    label: "Deployed",
+    count: count,
     foldable: true,
     open: folds.open(FINISHED_KEY, true),
     defaultOpen: true,
@@ -209,10 +211,7 @@ function search(row: Row, terms: string[]): boolean {
 
 function draw(row: Row, tools: ViewTools): VNode {
   if (row.itemId === undefined)
-    return tools.row(
-      { foldable: row.foldable, open: row.open },
-      tools.element("span", { class: "title", text: row.label }),
-    );
+    return tools.group({ open: row.open }, row.label, row.count);
   return tools.itemRow(
     row.itemId,
     { number: row.number, gone: row.gone, delivery: row.delivery },

@@ -77,6 +77,9 @@
     --group-weight: 600;
     --group-room: 16px;
     --group-line: #b9c0cb;
+    --past-edge: #c6cbd3;
+    --past-ink: #4c515b;
+    --past-link: #2343a0;
     --shadow-1: 0 0 0 1px var(--shade-ring), 0 1px 2px var(--shade-near), inset 0 1px 0 var(--shine);
     --shadow-2: 0 0 0 1px var(--shade-ring), 0 2px 4px var(--shade-near), 0 8px 20px var(--shade-far), inset 0 1px 0 var(--shine);
     --shadow-key: 0 0 0 1px var(--shade-key), 0 1px 1px var(--shade-near);
@@ -167,6 +170,9 @@
       --figure-ground: #14171b;
       --figure-edge: #8d939e;
       --group-line: #3d424b;
+      --past-edge: #33373f;
+      --past-ink: #a6abb5;
+      --past-link: var(--accent);
       --accent: #8aa9ff;
       --accent-hover: #a5bdff;
       --accent-ink: #10131a;
@@ -235,6 +241,9 @@
     --figure-ground: #14171b;
     --figure-edge: #8d939e;
     --group-line: #3d424b;
+    --past-edge: #33373f;
+    --past-ink: #a6abb5;
+    --past-link: var(--accent);
     --accent: #8aa9ff;
     --accent-hover: #a5bdff;
     --accent-ink: #10131a;
