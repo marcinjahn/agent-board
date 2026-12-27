@@ -933,7 +933,10 @@ mod tests {
                 r#"Board: my reply to "Tests are green" (item it): Thanks, ship it"#,
             ),
             (
-                report("Tests\nare \u{1b}green", "one\r\n\ttwo\u{1b}[201~\u{7f}\nthree"),
+                report(
+                    "Tests\nare \u{1b}green",
+                    "one\r\n\ttwo\u{1b}[201~\u{7f}\nthree",
+                ),
                 "Board: my reply to \"Tests are green\" (item it): one\n\ttwo[201~\nthree",
             ),
             (

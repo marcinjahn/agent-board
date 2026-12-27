@@ -187,6 +187,42 @@ export default {
           "status": "done",
           "title": "Review of the texts",
           "updatedAt": "2026-03-02T10:00:00.000Z"
+        },
+        {
+          "body": "The new page adds **40** tests.\n\n- 4 minutes before\n- 8 minutes now\n",
+          "createdAt": "2026-03-02T10:00:00.000Z",
+          "id": "slow-tests",
+          "kind": "report",
+          "seq": 9,
+          "status": "open",
+          "title": "The tests take twice as long",
+          "tone": "warning",
+          "updatedAt": "2026-03-02T10:00:00.000Z"
+        },
+        {
+          "body": "Tried in `Firefox`, `Chrome` and `Safari`.",
+          "createdAt": "2026-03-02T10:00:00.000Z",
+          "id": "browsers",
+          "kind": "report",
+          "pending": true,
+          "seq": 8,
+          "status": "open",
+          "title": "The page works in every browser",
+          "updatedAt": "2026-03-02T10:00:00.000Z",
+          "user": {
+            "answer": "Try it on a phone too",
+            "seq": 9
+          }
+        },
+        {
+          "createdAt": "2026-03-02T10:00:00.000Z",
+          "id": "prices",
+          "kind": "report",
+          "resolvedAt": "2026-03-02T10:00:00.000Z",
+          "seq": 1,
+          "status": "done",
+          "title": "Prices are shown with tax",
+          "updatedAt": "2026-03-02T10:00:00.000Z"
         }
       ],
       "live": true,

@@ -164,13 +164,8 @@ fn close(
     item_id: &Id,
 ) -> Result<Value, Error> {
     let seq = locked.store().touch(board)?;
-    let closed = typed_delivery::close_by_user(
-        board,
-        sid.as_str(),
-        item_id.as_str(),
-        &locked.stamp(),
-        seq,
-    )?;
+    let closed =
+        typed_delivery::close_by_user(board, sid.as_str(), item_id.as_str(), &locked.stamp(), seq)?;
     locked.save(sid.as_str(), board)?;
     locked.record(closed.events);
     item_view(locked, board, item_id)

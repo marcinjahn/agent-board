@@ -88,6 +88,13 @@ async function expectWithin(inner: Locator, outer: Locator): Promise<void> {
   expect(part.bottom).toBeLessThanOrEqual(room.bottom + 1);
 }
 
+async function expectFingerSize(row: Locator, ...buttons: string[]): Promise<void> {
+  for (const name of buttons) {
+    const { height } = await rectangleOf(row.getByRole("button", { name }));
+    expect(height, `the height of ${name}`).toBeGreaterThanOrEqual(44);
+  }
+}
+
 test("an unread report shows its first lines, and all of its blocks where it stands", async ({
   page,
   sessions,
@@ -140,6 +147,8 @@ test("an unread report shows its first lines, and all of its blocks where it sta
   expect(cut.height).toBeCloseTo(6 * lineHeight, 0);
   expect((await rectangleOf(code)).top).toBeGreaterThanOrEqual(cut.bottom);
   await expectNoSidewaysScrolling(page);
+  if (project.name === "phone")
+    await expectFingerSize(row, "Got it", "Reply…", "Show all");
 
   await scrollRowTo(listsScroller(page, project.name), row, 120);
   const { top } = await rectangleOf(row);
@@ -248,7 +257,7 @@ test("a reply to a report is typed through polls and saved as the user's words",
   page,
   board,
   sessions,
-}) => {
+}, { project }) => {
   const { sid } = await sessions.add({
     items: {
       renewals: report(
@@ -286,6 +295,7 @@ test("a reply to a report is typed through polls and saved as the user's words",
   await answered;
   await expect(field).toBeFocused();
   await expect(field).toHaveValue(words);
+  if (project.name === "phone") await expectFingerSize(row, "Send reply");
 
   const posted = page.waitForRequest(
     (request) => request.method() === "POST" && /\/user$/.test(request.url()),

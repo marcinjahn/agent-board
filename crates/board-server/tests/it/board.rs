@@ -189,9 +189,7 @@ async fn a_board_whose_hand_back_cannot_be_told_is_listed_apart_and_a_request_ab
 async fn the_board_leaves_out_the_body_of_a_finished_report_and_its_session_keeps_it() {
     let board = Harness::new();
     let mut sessions = empty_board();
-    let item = |kind: &str, status: &str| {
-        json!({"kind": kind, "status": status, "title": "T", "body": "Text", "seq": 1})
-    };
+    let item = |kind: &str, status: &str| json!({"kind": kind, "status": status, "title": "T", "body": "Text", "seq": 1});
     sessions["items"] = json!({
         "open": item("report", "open"),
         "done": item("report", "done"),

@@ -6,5 +6,6 @@ export default {
   "held": true,
   "id": "subscription-1",
   "needsYou": true,
+  "reports": true,
   "turnEnded": false
 } satisfies PushCheckReply;

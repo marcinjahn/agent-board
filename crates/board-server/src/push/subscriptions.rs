@@ -493,8 +493,7 @@ impl SubscriptionStore {
         if switches_change {
             changed.report_switches.write(&self.directory)?;
         }
-        if subscriptions_change
-            && let Err(error) = self.directory.write(FILE_NAME, &subscriptions)
+        if subscriptions_change && let Err(error) = self.directory.write(FILE_NAME, &subscriptions)
         {
             if switches_change && let Err(error) = held.report_switches.write(&self.directory) {
                 tracing::warn!("a refused change of the report switches stays stored: {error}");
@@ -1007,7 +1006,8 @@ mod tests {
 
     #[test]
     fn a_switch_for_reports_goes_with_its_subscription() {
-        let removals: [fn(&SubscriptionStore) -> Result<bool, SubscriptionStoreError>; 2] = [
+        type Removal = fn(&SubscriptionStore) -> Result<bool, SubscriptionStoreError>;
+        let removals: [Removal; 2] = [
             |store| store.remove_by_endpoint(&address(1)),
             |store| store.remove_by_id(ID),
         ];
@@ -1043,8 +1043,7 @@ mod tests {
     fn a_switch_of_a_subscription_that_is_gone_is_dropped_when_the_store_opens() {
         const GONE: &str = "AQEBAQEBAQEBAQEBAQEBAQ";
         let (_root, directory) = private_with_a_list();
-        let switches =
-            format!(r#"{{"version":1,"switches":[{{"id":"{GONE}","reports":false}}]}}"#);
+        let switches = format!(r#"{{"version":1,"switches":[{{"id":"{GONE}","reports":false}}]}}"#);
         directory
             .write(REPORT_SWITCHES, switches.as_bytes())
             .expect("written");
