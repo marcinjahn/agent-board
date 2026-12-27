@@ -1978,18 +1978,28 @@ many are:
   still, or the terminal was still drawing or settling its size.
 - "The terminal is not connected to the session. Send again when it shows the session. Nothing was
   sent; your message and images are kept."
+- "The session is waiting for your answer, out of view. Scroll down in the terminal and answer it,
+  then send again. Nothing was sent; your message and images are kept." The session's view is scrolled
+  up and a question is open below it.
+- "The terminal is too low to show the session's prompt. Close the keyboard or make the terminal
+  taller, then send again. Nothing was sent; your message and images are kept." Claude Code shows no
+  prompt in a terminal of five rows, which is all a small phone may have left with its keyboard open
+  and an image waiting. On a touch screen a "Send" with images therefore closes the keyboard by
+  itself and goes on when the prompt shows; you see this line only if the terminal stays too low.
 - "the session's program takes no paste at the moment": the program has bracketed paste off. The page
   says so at once; send again when the session is back at its prompt.
 
 "Send" after such a stop looks again from the start.
 
 **The page waits for the label.** It pastes the path and waits for Claude Code to show `[Image #N]`.
-The page reads only the prompt at the terminal's cursor, so where the label does not show there, as
-when the session's view is scrolled up, the board cannot confirm an image. The next image, or the
-message, follows half a second after the label. An image leaves the message box once its label has
-shown. The status line says "Uploading image 1 of 2…" while the page uploads an image of a "Send"
-("Uploading image…" for one that goes straight into the prompt), and "Waiting for the session…" after
-that, until the label shows.
+The page reads only the prompt at the terminal's cursor, so where the label does not show there, the
+board cannot confirm an image. A view that is scrolled up does not hide the prompt. Of a draft too
+tall for the prompt box, Claude Code shows only the last rows. The page then compares the rows that
+show both before and after the paste; if there are none, the image is not confirmed. The next image,
+or the message, follows half a second after the label. An image leaves the message box once its
+label has shown. The status line says "Uploading image 1 of 2…" while the page uploads an image of a
+"Send" ("Uploading image…" for one that goes straight into the prompt), and "Waiting for the
+session…" after that, until the label shows.
 
 A resize (the keyboard of a phone or tablet is one), a screen sent anew or a lost connection does not
 end a "Send". The page reads on when the screen is steady again, and writes only if the prompt still
@@ -2008,10 +2018,13 @@ stop stays until you close it, or until your next paste, drop, choice of files o
 
 **An image that is not confirmed.** The session may have it all the same. The status line says "Image
 not confirmed: look for [Image #N] in the terminal.", or, when some images of a "Send" were taken
-already, "The message was not sent." and that the next one is not confirmed. Then it says which of the
-two happened:
+already, "The message was not sent." and that the next one is not confirmed. Then it says which of
+these happened:
 
 - "The board did not see it within 10 seconds", when the screen showed no label in that time;
+- "The session is waiting for your answer, out of view", when at the end of the wait a question is open
+  below a view that is scrolled up: scroll down in the terminal to answer it;
+- "The terminal is too low to show the session's prompt", when it is so at the end of the wait;
 - "The board could not check whether the session took it", when something was typed into the
   terminal during the wait and no label showed, when the screen could not be read long enough within
   the 60 seconds, or when you leave or close the Control view while a label is awaited.
@@ -2058,12 +2071,19 @@ Known limits:
 - Enter in the terminal sends what is in the prompt, a picture included. Before the label shows,
   the picture may be lost.
 - A prompt whose last line is empty takes no image.
-- A prompt taller than the screen, and other colour themes, have not been measured. While the list of
-  agents has the focus, a prompt whose upper line has scrolled off the screen takes no image.
+- Other colour themes have not been measured. While the list of agents has the focus, a prompt whose
+  upper line has scrolled off the screen takes no image.
 - While the list of agents has the focus, only the `Message @<name>…` hint counts as an empty prompt;
   with another hint in the prompt, the page may not see the label.
 - While the list of agents has the focus, an image is refused if the list holds more than one
-  subagent or is cut short. The fullscreen renderer has not been measured.
+  subagent or is cut short.
+- The fullscreen renderer was measured on Claude Code 2.1.358 only (columns x rows). At 45x18, 45x30
+  and 36x14: an image pasted while Claude was idle, or with the view scrolled up while it ran a
+  command, and a question out of view. With the view at the bottom while a command ran: only at 45x18.
+  A cut-off draft: at 45x18 and 36x14. While an answer was printed, by a stand-in for the model: at
+  several sizes from 36x14 to 60x18, and in low terminals, where the prompt showed from six rows and
+  not at five. At other sizes or in another version the page may not know a cut-off draft, a question
+  out of view or a terminal that is too low.
 - The check reads the terminal's screen and gets no word from the session. When the screen could not
   be read long enough, or something was typed meanwhile, it cannot tell whether the image was taken,
   and sending it again can attach it twice.
@@ -2076,7 +2096,8 @@ Known limits:
 - When a session's host process hangs, size changes from a page wait until the process goes on, or
   until the session or the page connects again.
 - The resize case is held by changing the window's size in a test browser. It was not tried with a real
-  tablet's keyboard, a real photo from a tablet, or a large photo in a busy session.
+  tablet's keyboard, a real photo from a tablet, or a large photo in a busy session. Closing the
+  keyboard on a "Send" was tried with an imitated keyboard only.
 - A path that arrives as plain text is not attached. The model may then read the file without asking
   (auto mode), ask first (manual mode) or be refused (a cage in dont-ask mode).
 - Files dropped anywhere but on the terminal or the message box are the browser's, which may open the

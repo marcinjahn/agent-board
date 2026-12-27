@@ -1182,6 +1182,837 @@
     "prompt": true,
     "shown": true
    }
+  },
+  {
+   "name": "a draft of three rows is cut off by the paste, 36 columns",
+   "source": "recorded",
+   "before": {
+    "cols": 36,
+    "cursor": [
+     34,
+     11
+    ],
+    "rows": [
+     "",
+     "❯ Run touch sample.txt.             ",
+     "",
+     "  Did not run 1 call",
+     "  ⎿  $ touch sample.txt && ls -l ",
+     "     sample.txt",
+     "  ⎿  Interrupted · What should Clau…",
+     "      ctrl+y to paste deleted text",
+     "────────────────────────────────────",
+     "❯ one two three four five six",
+     "  seven eight nine ten eleven",
+     "  twelve thirteen fourteen fifteen ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": [
+     1
+    ]
+   },
+   "after": {
+    "cols": 36,
+    "cursor": [
+     20,
+     11
+    ],
+    "rows": [
+     "",
+     "❯ Run touch sample.txt.             ",
+     "",
+     "  Did not run 1 call",
+     "  ⎿  $ touch sample.txt && ls -l ",
+     "     sample.txt",
+     "  ⎿  Interrupted · What should Clau…",
+     "      ctrl+y to paste deleted text",
+     "─── ↑ 1 more ───────────────────────",
+     "  seven eight nine ten eleven",
+     "  twelve thirteen fourteen",
+     "  fifteen[Image #18] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": [
+     1
+    ]
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a cut-off draft loses one more row by the paste, the view scrolled up",
+   "source": "recorded",
+   "before": {
+    "cols": 36,
+    "cursor": [
+     26,
+     11
+    ],
+    "rows": [
+     "❯ Print the numbers 1 to 60, one p… ",
+     "  53",
+     "  54",
+     "  55",
+     "  56",
+     "  57",
+     "  58 Jump to bottom (ctrl+end) ↓ ",
+     "    ",
+     "─── ↑ 6 more ───────────────────────",
+     "  eleven twelve thirteen fourteen",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen twenty ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": [
+     0,
+     6
+    ]
+   },
+   "after": {
+    "cols": 36,
+    "cursor": [
+     6,
+     11
+    ],
+    "rows": [
+     "❯ Print the numbers 1 to 60, one p… ",
+     "  53",
+     "  54",
+     "  55",
+     "  56",
+     "  57",
+     "  58 Jump to bottom (ctrl+end) ↓ ",
+     "    ",
+     "─── ↑ 7 more ───────────────────────",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen twenty[Image",
+     "  #14] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": [
+     0,
+     6
+    ]
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a cut-off draft keeps its rows, a label behind labels",
+   "source": "recorded",
+   "before": {
+    "cols": 45,
+    "cursor": [
+     18,
+     5
+    ],
+    "rows": [
+     "",
+     "─── ↑ 4 more ────────────────────────────────",
+     "  five six seven eight nine ten eleven",
+     "  twelve thirteen fourteen fifteen sixteen",
+     "  seventeen eighteen nineteen twenty[Image",
+     "  #14] [Image #15] ",
+     "─────────────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     30,
+     5
+    ],
+    "rows": [
+     "",
+     "─── ↑ 4 more ────────────────────────────────",
+     "  five six seven eight nine ten eleven",
+     "  twelve thirteen fourteen fifteen sixteen",
+     "  seventeen eighteen nineteen twenty[Image",
+     "  #14] [Image #15] [Image #16] ",
+     "─────────────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "an older label at the cursor of a cut-off draft, nothing new",
+   "source": "recorded",
+   "before": {
+    "cols": 36,
+    "cursor": [
+     6,
+     11
+    ],
+    "rows": [
+     "❯ Print the numbers 1 to 60, one p… ",
+     "  53",
+     "  54",
+     "  55",
+     "  56",
+     "  57",
+     "  58 Jump to bottom (ctrl+end) ↓ ",
+     "    ",
+     "─── ↑ 7 more ───────────────────────",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen twenty[Image",
+     "  #14] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": [
+     0,
+     6
+    ]
+   },
+   "after": {
+    "cols": 36,
+    "cursor": [
+     6,
+     11
+    ],
+    "rows": [
+     "",
+     "❯ Run touch sample.txt.             ",
+     "  ",
+     "  Did not run 1 call",
+     "  ⎿  $ touch sample.txt && ls -l ",
+     "     sample.txt",
+     "  ⎿  Interrupted · What should Clau…",
+     "    ",
+     "─── ↑ 7 more ───────────────────────",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen twenty[Image",
+     "  #14] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": [
+     1
+    ]
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "an older label at the cursor, the cut-off box one row taller",
+   "source": "made up",
+   "before": {
+    "cols": 36,
+    "cursor": [
+     6,
+     4
+    ],
+    "rows": [
+     "    ",
+     "─── ↑ 7 more ───────────────────────",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen twenty[Image",
+     "  #14] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 36,
+    "cursor": [
+     6,
+     5
+    ],
+    "rows": [
+     "    ",
+     "─── ↑ 6 more ───────────────────────",
+     "  eleven twelve thirteen fourteen",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen twenty[Image",
+     "  #14] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "an older label at the cursor, the cut-off box one row lower",
+   "source": "made up",
+   "before": {
+    "cols": 36,
+    "cursor": [
+     6,
+     5
+    ],
+    "rows": [
+     "    ",
+     "─── ↑ 6 more ───────────────────────",
+     "  eleven twelve thirteen fourteen",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen twenty[Image",
+     "  #14] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 36,
+    "cursor": [
+     6,
+     4
+    ],
+    "rows": [
+     "    ",
+     "─── ↑ 7 more ───────────────────────",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen twenty[Image",
+     "  #14] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "a new label behind other text in the rows of a cut-off draft",
+   "source": "made up",
+   "before": {
+    "cols": 36,
+    "cursor": [
+     6,
+     4
+    ],
+    "rows": [
+     "    ",
+     "─── ↑ 7 more ───────────────────────",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen twenty[Image",
+     "  #14] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 36,
+    "cursor": [
+     18,
+     3
+    ],
+    "rows": [
+     "    ",
+     "─── ↑ 8 more ───────────────────────",
+     "  eighteen nineteen thirty[Image",
+     "  #14] [Image #15] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "no row of a cut-off draft shows in both screens",
+   "source": "made up",
+   "before": {
+    "cols": 36,
+    "cursor": [
+     6,
+     4
+    ],
+    "rows": [
+     "    ",
+     "─── ↑ 7 more ───────────────────────",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen twenty[Image",
+     "  #14] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 36,
+    "cursor": [
+     6,
+     4
+    ],
+    "rows": [
+     "    ",
+     "─── ↑ 20 more ───────────────────────",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen twenty[Image",
+     "  #14] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "an image pasted while Claude works, the view scrolled up",
+   "source": "recorded",
+   "before": {
+    "cols": 45,
+    "cursor": [
+     2,
+     15
+    ],
+    "rows": [
+     "❯ Print the numbers 1 to 60, one per line.   ",
+     "  24",
+     "  25",
+     "  26",
+     "  27",
+     "  28",
+     "  29",
+     "  30",
+     "  31",
+     "  32",
+     "  33",
+     "  34",
+     "  35     Jump to bottom (ctrl+end) ↓ ",
+     "",
+     "─────────────────────────────────────────────",
+     "❯  ",
+     "─────────────────────────────────────────────",
+     "  ⏸ manual mode on · esc to interrupt"
+    ],
+    "shaded": [
+     0,
+     12
+    ]
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     12,
+     15
+    ],
+    "rows": [
+     "❯ Print the numbers 1 to 60, one per line.   ",
+     "  24",
+     "  25",
+     "  26",
+     "  27",
+     "  28",
+     "  29",
+     "  30",
+     "  31",
+     "  32",
+     "  33",
+     "  34",
+     "  35     Jump to bottom (ctrl+end) ↓ ",
+     "",
+     "─────────────────────────────────────────────",
+     "❯ [Image #1] ",
+     "─────────────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": [
+     0,
+     12
+    ]
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "an image pasted while Claude is idle, the view scrolled up",
+   "source": "recorded",
+   "before": {
+    "cols": 36,
+    "cursor": [
+     2,
+     11
+    ],
+    "rows": [
+     "❯ Print the numbers 1 to 60, one p… ",
+     "  51",
+     "  52",
+     "  53",
+     "  54",
+     "  55",
+     "  56",
+     "  57",
+     "  58 Jump to bottom (ctrl+end) ↓ ",
+     "      ctrl+y to paste deleted text",
+     "────────────────────────────────────",
+     "❯  ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on · ? for shortc…"
+    ],
+    "shaded": [
+     0,
+     8
+    ]
+   },
+   "after": {
+    "cols": 36,
+    "cursor": [
+     13,
+     11
+    ],
+    "rows": [
+     "❯ Print the numbers 1 to 60, one p… ",
+     "  51",
+     "  52",
+     "  53",
+     "  54",
+     "  55",
+     "  56",
+     "  57",
+     "  58 Jump to bottom (ctrl+end) ↓ ",
+     "      ctrl+y to paste deleted text",
+     "────────────────────────────────────",
+     "❯ [Image #13] ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": [
+     0,
+     8
+    ]
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a terminal of 5 rows, an image pasted while an answer is printed",
+   "source": "recorded",
+   "before": {
+    "cols": 60,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "  69. river yellow morning silver winter river yellow",
+     "      morning silver winter river yellow morning.",
+     "  70.",
+     "                              ctrl+y to paste deleted text",
+     "────────────────────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 60,
+    "cursor": [
+     13,
+     4
+    ],
+    "rows": [
+     "  117. river yellow morning silver winter river yellow",
+     "       morning.",
+     "  118.",
+     "",
+     "────────────────────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": false,
+    "shown": false
+   }
+  },
+  {
+   "name": "a terminal of 5 rows, an image pasted while Claude is idle",
+   "source": "recorded",
+   "before": {
+    "cols": 60,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "",
+     "",
+     "✻ Cogitated for 1m 20s · done 6:28 PM",
+     "",
+     "────────────────────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 60,
+    "cursor": [
+     13,
+     4
+    ],
+    "rows": [
+     "",
+     "",
+     "✻ Cogitated for 1m 20s · done 6:28 PM",
+     "",
+     "────────────────────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": false,
+    "shown": false
+   }
+  },
+  {
+   "name": "a terminal of 5 rows that grew behind the paste",
+   "source": "recorded",
+   "before": {
+    "cols": 60,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "  188. bridge candle stone garden cloud bridge candle stone",
+     "       garden cloud.",
+     "  189.",
+     "",
+     "────────────────────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 60,
+    "cursor": [
+     13,
+     15
+    ],
+    "rows": [
+     "      forest. ",
+     "  71. bridge candle stone garden cloud. ",
+     "  72. river yellow morning silver winter river yellow",
+     "      morning silver winter river yellow.",
+     "  73. paper market letter forest window paper market letter.",
+     "  74. bridge candle stone garden. ",
+     "  75. river yellow morning silver winter river yellow",
+     "      morning silver winter river.",
+     "  76. paper market letter forest window paper market.",
+     "  77. bridge candle stone.",
+     "  78. river yellow morning silver winter river yellow",
+     "      morning silver winter.",
+     "  79.",
+     "",
+     "────────────────────────────────────────────────────────────",
+     "❯ [Image #27] ",
+     "────────────────────────────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": false,
+    "shown": false
+   }
+  },
+  {
+   "name": "a terminal of 6 rows, an image pasted while an answer is printed",
+   "source": "recorded",
+   "before": {
+    "cols": 60,
+    "cursor": [
+     2,
+     5
+    ],
+    "rows": [
+     "  47. bridge candle stone garden cloud bridge candle stone",
+     "      garden cloud bridge candle stone.",
+     "  48.",
+     "                              ctrl+y to paste deleted text",
+     "────────────────────────────────────────────────────────────",
+     "❯  "
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 60,
+    "cursor": [
+     13,
+     5
+    ],
+    "rows": [
+     "  51. river yellow morning silver winter river yellow",
+     "      morning.",
+     "  52.",
+     "                              ctrl+y to paste deleted text",
+     "────────────────────────────────────────────────────────────",
+     "❯ [Image #21] "
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "a label in a terminal that became wider",
+   "source": "recorded, the screens of two pastes",
+   "before": {
+    "cols": 36,
+    "cursor": [
+     2,
+     11
+    ],
+    "rows": [
+     "  29. bridge candle stone garden",
+     "      cloud bridge candle stone.",
+     "  30. river yellow morning silver.",
+     "  31. paper market letter forest",
+     "      window paper market letter",
+     "      forest window paper.",
+     "  32. bridge candle stone garden",
+     "      cloud bridge candle.",
+     "  33.",
+     "",
+     "────────────────────────────────────",
+     "❯  ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on · esc to inter…"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     13,
+     15
+    ],
+    "rows": [
+     "  97. paper market letter forest window paper",
+     "      market letter forest window paper.",
+     "  98. bridge candle stone garden cloud bridge",
+     "      candle.",
+     "  99. river yellow morning.",
+     "  100. paper market letter forest window",
+     "       paper market letter forest window.",
+     "  101. bridge candle stone garden cloud",
+     "       bridge.",
+     "  102. river yellow morning silver winter",
+     "       river yellow morning silver winter",
+     "       river yellow morning.",
+     "  103.",
+     "               ctrl+y to paste deleted text",
+     "─────────────────────────────────────────────",
+     "❯ [Image #13] ",
+     "─────────────────────────────────────────────",
+     "  ⏸ manual mode on"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": true
+   }
+  },
+  {
+   "name": "an older label at the cursor of a cut-off draft in a terminal that became wider",
+   "source": "made up",
+   "before": {
+    "cols": 36,
+    "cursor": [
+     29,
+     3
+    ],
+    "rows": [
+     "─── ↑ 6 more ───────────────────────",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen",
+     "  twenty twentyone [Image #1] ",
+     "────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     21,
+     3
+    ],
+    "rows": [
+     "─── ↑ 4 more ────────────────────────────────",
+     "  sixteen seventeen eighteen nineteen",
+     "  twenty twentyone",
+     "  [Image #1]         ",
+     "─────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
+  },
+  {
+   "name": "a new label in a cut-off draft that a wider terminal breaks at other words",
+   "source": "made up",
+   "before": {
+    "cols": 36,
+    "cursor": [
+     29,
+     3
+    ],
+    "rows": [
+     "─── ↑ 6 more ───────────────────────",
+     "  fifteen sixteen seventeen",
+     "  eighteen nineteen",
+     "  twenty twentyone [Image #1] ",
+     "────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "after": {
+    "cols": 45,
+    "cursor": [
+     13,
+     3
+    ],
+    "rows": [
+     "─── ↑ 5 more ────────────────────────────────",
+     "  sixteen seventeen eighteen nineteen",
+     "  twenty twentyone [Image #1]",
+     "  [Image #2] ",
+     "─────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "prompt": true,
+    "shown": false
+   }
   }
  ],
  "secondLook": [
@@ -2562,6 +3393,507 @@
     "text": "╌╌╌╌╌╌╌╌Doyouwanttoproceed?",
     "blank": true,
     "inList": false
+   }
+  },
+  {
+   "name": "a question out of view below a scrolled-up view, 45 by 18",
+   "source": "recorded",
+   "screen": {
+    "cols": 45,
+    "cursor": [
+     0,
+     17
+    ],
+    "rows": [
+     "❯ Print the numbers 1 to 60, one per line.   ",
+     "  57",
+     "  58",
+     "  59",
+     "  60",
+     "",
+     "✻ Cooked for 1s · done 6:10 PM",
+     "  ",
+     "❯ Run sleep 90, then say ok.                 ",
+     "",
+     "  Ran 1 shell command",
+     "",
+     "❯ [Image #6]                                 ",
+     "  ⎿  [Image #6]",
+     "",
+     "● The image is an abstract, blurred pattern",
+     "  of green, blue, magenta and dark navy",
+     "  st Waiting for your answer (ctrl+end) ↓ t,"
+    ],
+    "shaded": [
+     0,
+     8,
+     12,
+     17
+    ]
+   },
+   "expect": {
+    "text": "",
+    "blank": false,
+    "inList": false,
+    "questionOutOfView": true
+   }
+  },
+  {
+   "name": "a question out of view below a scrolled-up view, 45 by 30",
+   "source": "recorded",
+   "screen": {
+    "cols": 45,
+    "cursor": [
+     0,
+     29
+    ],
+    "rows": [
+     "❯ Print the numbers 1 to 60, one per line.   ",
+     "  45",
+     "  46",
+     "  47",
+     "  48",
+     "  49",
+     "  50",
+     "  51",
+     "  52",
+     "  53",
+     "  54",
+     "  55",
+     "  56",
+     "  57",
+     "  58",
+     "  59",
+     "  60",
+     "",
+     "✻ Cooked for 1s · done 6:10 PM",
+     "  ",
+     "❯ Run sleep 90, then say ok.                 ",
+     "",
+     "  Ran 1 shell command",
+     "",
+     "❯ [Image #6]                                 ",
+     "  ⎿  [Image #6]",
+     "",
+     "● The image is an abstract, blurred pattern",
+     "  of green, blue, magenta and dark navy",
+     "  st Waiting for your answer (ctrl+end) ↓ t,"
+    ],
+    "shaded": [
+     0,
+     20,
+     24,
+     29
+    ]
+   },
+   "expect": {
+    "text": "",
+    "blank": false,
+    "inList": false,
+    "questionOutOfView": true
+   }
+  },
+  {
+   "name": "a question out of view below a scrolled-up view, 36 by 14",
+   "source": "recorded",
+   "screen": {
+    "cols": 36,
+    "cursor": [
+     0,
+     13
+    ],
+    "rows": [
+     "❯ Run `sleep 90`, then say ok.      ",
+     "  Ran 1 shell command",
+     "",
+     "❯ [Image #6]                        ",
+     "  ⎿  [Image #6]",
+     "",
+     "● The image is an abstract, blurred",
+     "  pattern of green, blue, magenta",
+     "  and dark navy streaks. There's no",
+     "  text or request in it, so I'm not",
+     "  sure what you want me to do with",
+     "  it. The sleep 90 is still running,",
+     "  and I'll reply \"ok\" when it",
+     "  fin Waiting for your answer ↓ "
+    ],
+    "shaded": [
+     0,
+     3,
+     13
+    ]
+   },
+   "expect": {
+    "text": "",
+    "blank": false,
+    "inList": false,
+    "questionOutOfView": true
+   }
+  },
+  {
+   "name": "the words of a question out of view printed in the conversation",
+   "source": "made up",
+   "screen": {
+    "cols": 45,
+    "cursor": [
+     0,
+     3
+    ],
+    "rows": [
+     "",
+     "● The image is an abstract, blurred pattern",
+     "  of green, blue, magenta and dark navy",
+     "  st Waiting for your answer (ctrl+end) ↓ t,"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "●Theimageisanabstract,blurredpatternofgreen,blue,magentaanddarknavy",
+    "blank": true,
+    "inList": false
+   }
+  },
+  {
+   "name": "the words of a question out of view above a prompt",
+   "source": "made up",
+   "screen": {
+    "cols": 36,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "  57",
+     "  58 Waiting for your answer ↓ ",
+     "      ctrl+y to paste deleted text",
+     "────────────────────────────────────",
+     "❯  ",
+     "────────────────────────────────────",
+     "  ⏸ manual mode on · ? for shortc…"
+    ],
+    "shaded": [
+     1
+    ]
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false
+   }
+  },
+  {
+   "name": "a terminal of 5 rows shows only the rule of the prompt box, empty while an answer is printed",
+   "source": "recorded",
+   "screen": {
+    "cols": 60,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "  69. river yellow morning silver winter river yellow",
+     "      morning silver winter river yellow morning.",
+     "  70.",
+     "                              ctrl+y to paste deleted text",
+     "────────────────────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "",
+    "blank": false,
+    "inList": false,
+    "tooLow": true
+   }
+  },
+  {
+   "name": "a terminal of 5 rows shows only the rule of the prompt box, an image in the prompt while an answer is printed",
+   "source": "recorded",
+   "screen": {
+    "cols": 60,
+    "cursor": [
+     13,
+     4
+    ],
+    "rows": [
+     "  117. river yellow morning silver winter river yellow",
+     "       morning.",
+     "  118.",
+     "",
+     "────────────────────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "",
+    "blank": false,
+    "inList": false,
+    "tooLow": true
+   }
+  },
+  {
+   "name": "a terminal of 5 rows shows only the rule of the prompt box, empty while Claude is idle",
+   "source": "recorded",
+   "screen": {
+    "cols": 60,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "",
+     "",
+     "✻ Cogitated for 1m 20s · done 6:28 PM",
+     "",
+     "────────────────────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "",
+    "blank": false,
+    "inList": false,
+    "tooLow": true
+   }
+  },
+  {
+   "name": "a terminal of 5 rows shows only the rule of the prompt box, an image in the prompt while Claude is idle",
+   "source": "recorded",
+   "screen": {
+    "cols": 60,
+    "cursor": [
+     13,
+     4
+    ],
+    "rows": [
+     "",
+     "",
+     "✻ Cogitated for 1m 20s · done 6:28 PM",
+     "",
+     "────────────────────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "",
+    "blank": false,
+    "inList": false,
+    "tooLow": true
+   }
+  },
+  {
+   "name": "a terminal of 5 rows shows only the rule of the prompt box, shrunk from 18 rows behind a paste",
+   "source": "recorded",
+   "screen": {
+    "cols": 60,
+    "cursor": [
+     13,
+     4
+    ],
+    "rows": [
+     "  130. paper market letter forest window paper market letter",
+     "       forest window paper. ",
+     "  131.",
+     "",
+     "────────────────────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "",
+    "blank": false,
+    "inList": false,
+    "tooLow": true
+   }
+  },
+  {
+   "name": "a terminal of 5 rows shows only the rule of a cut-off draft",
+   "source": "made up",
+   "screen": {
+    "cols": 60,
+    "cursor": [
+     9,
+     4
+    ],
+    "rows": [
+     "  one",
+     "  two",
+     "  three",
+     "",
+     "─── ↑ 2 more ───────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "",
+    "blank": false,
+    "inList": false,
+    "tooLow": true
+   }
+  },
+  {
+   "name": "a terminal of 5 rows shows only the rule with a session's name",
+   "source": "made up",
+   "screen": {
+    "cols": 60,
+    "cursor": [
+     2,
+     4
+    ],
+    "rows": [
+     "  one",
+     "  two",
+     "  three",
+     "",
+     "────────────────────────────────────────────── spare name ──"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "",
+    "blank": false,
+    "inList": false,
+    "tooLow": true
+   }
+  },
+  {
+   "name": "a terminal of 6 rows shows the prompt in its last row",
+   "source": "recorded",
+   "screen": {
+    "cols": 60,
+    "cursor": [
+     2,
+     5
+    ],
+    "rows": [
+     "  47. bridge candle stone garden cloud bridge candle stone",
+     "      garden cloud bridge candle stone.",
+     "  48.",
+     "                              ctrl+y to paste deleted text",
+     "────────────────────────────────────────────────────────────",
+     "❯  "
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "❯",
+    "blank": false,
+    "inList": false
+   }
+  },
+  {
+   "name": "a line of the conversation like a rule, the cursor behind it",
+   "source": "made up",
+   "screen": {
+    "cols": 60,
+    "cursor": [
+     20,
+     4
+    ],
+    "rows": [
+     "  one",
+     "  two",
+     "  three",
+     "",
+     "────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "────────────────────",
+    "blank": false,
+    "inList": false
+   }
+  },
+  {
+   "name": "a line of the conversation like a rule, the cursor at its start",
+   "source": "made up",
+   "screen": {
+    "cols": 60,
+    "cursor": [
+     0,
+     4
+    ],
+    "rows": [
+     "  one",
+     "  two",
+     "  three",
+     "",
+     "────────────────────────────────────────────────────────────"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "",
+    "blank": true,
+    "inList": false
+   }
+  },
+  {
+   "name": "a rule at the cursor above the last row",
+   "source": "made up",
+   "screen": {
+    "cols": 60,
+    "cursor": [
+     2,
+     3
+    ],
+    "rows": [
+     "  one",
+     "  two",
+     "",
+     "────────────────────────────────────────────────────────────",
+     "  three"
+    ],
+    "shaded": []
+   },
+   "expect": {
+    "text": "──",
+    "blank": false,
+    "inList": false
+   }
+  },
+  {
+   "name": "a question out of view, the cursor at column 1",
+   "source": "recorded",
+   "screen": {
+    "cols": 45,
+    "cursor": [
+     1,
+     17
+    ],
+    "rows": [
+     "❯ Print the long text for 3 seconds          ",
+     "  12. river yellow morning silver winter",
+     "      river yellow morning silver winter.",
+     "  13. paper market letter forest window",
+     "      paper.",
+     "  14. bridge candle stone garden cloud bridge",
+     "      candle stone garden cloud bridge",
+     "      candle stone.",
+     "",
+     "✻ Brewed for 3s · done 6:31 PM",
+     "",
+     "❯ Run touch now                              ",
+     " ",
+     "● Creating sample.txt",
+     "  ⎿  $ touch sample.txt",
+     " ",
+     "─────────────────────────────────────────────",
+     " Bas Waiting for your answer (ctrl+end) ↓ "
+    ],
+    "shaded": [
+     0,
+     11,
+     17
+    ]
+   },
+   "expect": {
+    "text": "",
+    "blank": false,
+    "inList": false,
+    "questionOutOfView": true
    }
   }
  ]

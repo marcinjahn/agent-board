@@ -9,6 +9,7 @@ import {
   terminalRows,
   terminalShows,
 } from "./control-view";
+import { PhoneKeyboard } from "./phone-keyboard";
 import type { Frame, ScriptedTerminal } from "./support/scripted-terminal";
 import { SharedSession } from "./support/shared-session";
 import { expect, test, type TestSessions } from "./support/test";
@@ -62,6 +63,14 @@ function sent({
   });
 }
 
+/** A prompt box too small for its draft, of which `hidden` rows are out of view, cursor at the end. */
+function cutOffBox(hidden: number, rows: string[]): string {
+  const rule = "\u2500".repeat(20);
+  const above = `\u2500\u2500\u2500 \u2191 ${hidden} more ${rule}`;
+  const end = `\x1b[A\x1b[${rows.at(-1)!.length + 1}G`;
+  return [above, ...rows, rule].join("\r\n") + end;
+}
+
 async function addPending(page: Page, names: string[]) {
   /* With text in the box a chosen image waits for Send. */
   await page.locator("#message-text").fill(TEXT);
@@ -74,7 +83,7 @@ async function addPending(page: Page, names: string[]) {
   );
 }
 
-test("chosen images wait in a row, can be removed, and go before the message in their order", async ({
+test("chosen images wait in a row, can be removed, and go in their order behind a cut-off draft, before the message", async ({
   page,
   sessions,
   terminal,
@@ -83,7 +92,8 @@ test("chosen images wait in a row, can be removed, and go before the message in 
     json: { path: `/images/cover-${count}.png` },
   }));
   const { sid } = await sessions.add();
-  terminal.screen = PROMPT;
+  const draft = ["  eleven twelve", "  thirteen", "  fourteen"];
+  terminal.screen = `\x1b[?2004hReady\r\n${cutOffBox(6, draft)}`;
   await openControl(page, terminal, sid);
 
   await addPending(page, ["red.png", "torn.png", "blue.png"]);
@@ -96,12 +106,15 @@ test("chosen images wait in a row, can be removed, and go before the message in 
   ]);
 
   await page.locator("#message-send").click();
+  let labels = "  ";
   for (const number of [1, 2]) {
     await runUntil(page, `image ${number} is put into the prompt`, () =>
       terminal.typed().includes(pasted(`/images/cover-${number}.png`)),
     );
     expect(terminal.frames("message"), "sent before its images").toEqual([]);
-    terminal.send(`[Image #${number}] `);
+    labels += `[Image #${number}] `;
+    const toTheBoxTop = "\x1b[3A\r\x1b[J";
+    terminal.send(toTheBoxTop + cutOffBox(7, [...draft.slice(1), labels]));
   }
   await runUntil(
     page,
@@ -324,6 +337,71 @@ async function statusLines(page: Page, start: string): Promise<number> {
 const WARNING =
   "This image may already be in the session's prompt: look at the terminal for [Image #N]. " +
   "Nothing was sent. Send again to attach it once more, or send the text alone.";
+
+test.describe("on a small phone, with the keyboard over all but five rows of the terminal", () => {
+  test.use({ viewport: { width: 375, height: 667 }, hasTouch: true });
+  test.skip(({ isMobile }) => !isMobile, "runs in the phone project only");
+
+  test("Send closes the keyboard and an image and its message are sent", async ({
+    page,
+    sessions,
+    terminal,
+  }) => {
+    const keyboard = await PhoneKeyboard.of(page);
+    await takeImages(page, () => ({ json: { path: "/images/cover-1.png" } }));
+    const { sid } = await sessions.add();
+    await openControl(page, terminal, sid);
+    const text = page.locator("#message-text");
+    await text.tap();
+    await keyboard.leaves({ height: 300, top: 0 });
+    await addPending(page, ["red.png"]);
+    await runUntil(
+      page,
+      "the terminal has five rows",
+      async () => (await terminalRows(page)).length === 5,
+    );
+    const clear = "\x1b[2J\x1b[H";
+    const rule = "\u2500".repeat(terminal.frames("fit").at(-1)!.cols as number);
+    /* So low, the program shows the upper line of the prompt box and nothing below it. */
+    terminal.send(`\x1b[?2004h${clear}Ready\x1b[5;1H${rule}\x1b[5;3H`);
+    await terminalShows(page, rule);
+
+    await page.locator("#message-send").tap();
+    /* A phone closes its keyboard when the text field loses the focus. */
+    await runUntil(page, "the text field loses the focus", () =>
+      text.evaluate((field) => field !== document.activeElement),
+    );
+    expect(terminal.typed()).toBe("");
+    await keyboard.closes();
+    await runUntil(
+      page,
+      "the terminal has its full height",
+      async () => (await terminalRows(page)).length > 20,
+    );
+    terminal.send(`${clear}Ready\r\n${rule}\r\n\u276f \r\n${rule}\x1b[3;3H`);
+    await runUntil(page, "the image is put into the prompt", () =>
+      terminal.typed().includes(pasted("/images/cover-1.png")),
+    );
+    await expect(text).toHaveValue(TEXT);
+
+    terminal.send("[Image #1] ");
+    await runUntil(
+      page,
+      "the message is sent",
+      () => terminal.frames("message").length > 0,
+    );
+    await expect
+      .poll(() => sent(terminal))
+      .toEqual([
+        { type: "holdPrompt" },
+        pasted("/images/cover-1.png"),
+        { type: "message", text: TEXT },
+        { type: "releasePrompt" },
+      ]);
+    await expect(page.locator(".pending-image")).toHaveCount(0);
+    await expect(text).toHaveValue("");
+  });
+});
 
 const TOUCH_SCREENS = [
   /* `typed` is the key typed while the label is awaited, "" for none. */

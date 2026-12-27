@@ -8,6 +8,7 @@ import {
   showImageStatus,
   showPendingImages,
 } from "./images.ts";
+import { finePointer } from "./layout.ts";
 import { resumeSend } from "./message-box.ts";
 import { drawControl } from "./page.tsx";
 import type { Refusal } from "./payloads.ts";
@@ -33,6 +34,10 @@ export function openImageLine(open: OpenTerminal): ImageAttach.ImageLine<Pending
         ImageStore.pending.value.sending(entry.id);
         showPendingImages();
         return uploadImage(open.sid, entry.image, done);
+      },
+      /* On a touch screen the focus in the message box keeps the on-screen keyboard open. */
+      makeRoom: () => {
+        if (!finePointer.matches) messageField().blur();
       },
       paste: (path) => {
         open.pastingPath = true;

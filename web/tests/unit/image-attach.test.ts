@@ -4,6 +4,8 @@ import { test } from "vitest";
 import xterm from "@xterm/xterm/lib/xterm.js";
 import {
   readPrompt,
+  isUnconfirmed,
+  takesImage,
   labelShown,
   labelHolds,
   isReport,
@@ -85,15 +87,15 @@ async function readTerminal(data: string, options?: ConstructorParameters<typeof
 }
 
 test("the fixtures hold every case", function () {
-  assert.strictEqual(screens.label.length, 31);
+  assert.strictEqual(screens.label.length, 48);
   assert.strictEqual(screens.secondLook.length, 6);
-  assert.strictEqual(screens.prompts.length, 39);
+  assert.strictEqual(screens.prompts.length, 56);
 });
 
 for (const screen of screens.label) {
   test("label: " + screen.name, function () {
     const before = read(screen.before);
-    assert.strictEqual(!before.blank, screen.expect.prompt);
+    assert.strictEqual(takesImage(before), screen.expect.prompt);
     assert.strictEqual(
       labelShown(before, read(screen.after)),
       screen.expect.shown,
@@ -112,8 +114,11 @@ for (const screen of screens.secondLook) {
 
 for (const screen of screens.prompts) {
   test("prompt: " + screen.name, function () {
-    const { text, blank, inList } = read(screen.screen);
-    assert.deepStrictEqual({ text, blank, inList }, screen.expect);
+    const { text, blank, inList, questionOutOfView, tooLow } = read(screen.screen);
+    assert.deepStrictEqual(
+      { text, blank, inList, questionOutOfView, tooLow },
+      { questionOutOfView: false, tooLow: false, ...screen.expect },
+    );
   });
 }
 
@@ -134,6 +139,10 @@ function listScreen(parts?: Partial<ScreenParts>): Screen {
 test("the prompt above a focused agent list is read whole", function () {
   assert.deepStrictEqual(read(listScreen({ prompt: ["❯ look at", "", "  this [Image #1]"] })), {
     text: "❯lookatthis[Image#1]",
+    rows: ["❯lookat", "", "this[Image#1]"],
+    hiddenRows: 0,
+    questionOutOfView: false,
+    tooLow: false,
     blank: false,
     plain: true,
     underEcho: false,
@@ -212,6 +221,10 @@ test("with the cursor at column 0 there is no prompt", function () {
   });
   assert.deepStrictEqual(reading, {
     text: "",
+    rows: [""],
+    hiddenRows: 0,
+    questionOutOfView: false,
+    tooLow: false,
     blank: true,
     plain: false,
     underEcho: false,
@@ -223,6 +236,10 @@ test("an empty buffer holds no prompt", function () {
   const reading = read({ cols: 80, cursor: [2, 1], rows: [], shaded: [] });
   assert.deepStrictEqual(reading, {
     text: "",
+    rows: ["", ""],
+    hiddenRows: 0,
+    questionOutOfView: false,
+    tooLow: false,
     blank: true,
     plain: false,
     underEcho: false,
@@ -234,6 +251,10 @@ test("wide characters before the cursor are read up to the cursor and no further
   const before = await readTerminal("❯ 日本");
   assert.deepStrictEqual(before, {
     text: "❯日本",
+    rows: ["❯日本"],
+    hiddenRows: 0,
+    questionOutOfView: false,
+    tooLow: false,
     blank: false,
     plain: true,
     underEcho: false,
@@ -246,6 +267,56 @@ test("wide characters before the cursor are read up to the cursor and no further
 
   const behind = await readTerminal("❯ 日本 [Image #1] and\x1b[4D");
   assert.strictEqual(behind.text, "❯日本[Image#1]");
+});
+
+/* A cut-off prompt box with the cursor at the end of its last row. */
+function cutOffScreen(hidden: number, rows: string[], below = "────────"): Screen {
+  return {
+    cols: 40,
+    cursor: [rows.at(-1)!.length, rows.length],
+    rows: [`─── ↑ ${hidden} more ───`, ...rows, below],
+    shaded: [],
+  };
+}
+
+test("the rows of a cut-off draft are read without the rule above them", function () {
+  const { text, rows, hiddenRows } = read(cutOffScreen(6, ["  eleven twelve", "  thirteen"]));
+  assert.deepStrictEqual(
+    { text, rows, hiddenRows },
+    { text: "eleventwelvethirteen", rows: ["eleventwelve", "thirteen"], hiddenRows: 6 },
+  );
+});
+
+test("the words of a cut-off draft's rule count only at a prompt box", function () {
+  assert.strictEqual(read(cutOffScreen(6, ["  eleven"], "● done")).hiddenRows, 0);
+});
+
+test("a cut-off draft still holds its label when the box shows more or fewer rows", function () {
+  const low = read(cutOffScreen(7, ["  fifteen", "  sixteen [Image #1]"]));
+  const high = read(cutOffScreen(6, ["  fourteen", "  fifteen", "  sixteen [Image #1]"]));
+  assert.strictEqual(labelHolds(low, high), true);
+  assert.strictEqual(labelHolds(high, low), true);
+  assert.strictEqual(labelHolds(low, read(promptScreen(""))), false);
+});
+
+test("a question out of view is seen by the overlay's background, behind wide characters too", async function () {
+  const overlay = " Waiting for your answer ↓ ";
+  const screen = (row: string) => "\x1b[?1049h\x1b[5;1H" + row + "\r";
+  const lies = await readTerminal(screen("  日本 \x1b[48;5;237m" + overlay + "\x1b[0m"));
+  assert.strictEqual(lies.questionOutOfView, true);
+  const printed = await readTerminal(screen("  日本 " + overlay));
+  assert.strictEqual(printed.questionOutOfView, false);
+  const higher = await readTerminal(
+    "\x1b[?1049h\x1b[4;1H\x1b[48;5;237m" + overlay + "\x1b[0m\r",
+  );
+  assert.strictEqual(higher.questionOutOfView, false);
+});
+
+test("a rule is the prompt box's only with the cursor in it, not behind it", async function () {
+  const rule = "\x1b[?1049h\x1b[5;1H" + "─".repeat(40);
+  assert.strictEqual((await readTerminal(rule)).tooLow, false);
+  assert.strictEqual((await readTerminal(rule + "\r")).tooLow, false);
+  assert.strictEqual((await readTerminal(rule + "\x1b[3G")).tooLow, true);
 });
 
 test("a prompt below the scrollback is read at the cursor's own row", async function () {
@@ -914,6 +985,18 @@ test("the sentences are the ones shown", function () {
       "Image not confirmed: look for [Image #N] in the terminal. The board could not check whether the session took it. Your message was not sent; it and your images are kept. If the label shows within a minute and nothing more is typed or changed, they go out by themselves.",
     couldNotCheck:
       "Image not confirmed: look for [Image #N] in the terminal. The board could not check whether the session took it. It is kept at the message box; if the label is there, remove the image here.",
+    questionBeforePaste:
+      "The session is waiting for your answer, out of view. Scroll down in the terminal and answer it, then send again. Nothing was sent; your message and images are kept.",
+    questionAfterPasteInSend:
+      "Image not confirmed: look for [Image #N] in the terminal. The session is waiting for your answer, out of view. Your message was not sent; it and your images are kept. If the label shows within a minute and nothing more is typed or changed, they go out by themselves.",
+    questionAfterPaste:
+      "Image not confirmed: look for [Image #N] in the terminal. The session is waiting for your answer, out of view. It is kept at the message box; if the label is there, remove the image here.",
+    tooLowBeforePaste:
+      "The terminal is too low to show the session's prompt. Close the keyboard or make the terminal taller, then send again. Nothing was sent; your message and images are kept.",
+    tooLowAfterPasteInSend:
+      "Image not confirmed: look for [Image #N] in the terminal. The terminal is too low to show the session's prompt. Your message was not sent; it and your images are kept. If the label shows within a minute and nothing more is typed or changed, they go out by themselves.",
+    tooLowAfterPaste:
+      "Image not confirmed: look for [Image #N] in the terminal. The terminal is too low to show the session's prompt. It is kept at the message box; if the label is there, remove the image here.",
     stillNotConfirmed:
       "Image still not confirmed: look for [Image #N] in the terminal. The board stopped watching for it, so nothing goes out by itself any more. Your message was not sent; it and your images are kept.",
     messageKept: "Your message was not sent; it is kept.",
@@ -947,6 +1030,22 @@ test("a Send stopped after some images says how many are in the prompt", functio
   assert.strictEqual(
     stoppedSendSentence(1, SENTENCES.stillNotConfirmed),
     "The message was not sent. 1 image is already in the session's prompt; the others are kept here. The next one is still not confirmed: look for its [Image #N] in the terminal. The board stopped watching for it, so nothing goes out by itself any more.",
+  );
+  assert.strictEqual(
+    stoppedSendSentence(1, SENTENCES.questionAfterPaste),
+    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. The next one is not confirmed: look for its [Image #N] in the terminal. The session is waiting for your answer, out of view. If its label shows within a minute and nothing more is typed or changed, the rest goes out by itself.",
+  );
+  assert.strictEqual(
+    stoppedSendSentence(1, SENTENCES.questionBeforePaste),
+    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. The session is waiting for your answer, out of view. Scroll down in the terminal and answer it, then send again.",
+  );
+  assert.strictEqual(
+    stoppedSendSentence(1, SENTENCES.tooLowAfterPaste),
+    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. The next one is not confirmed: look for its [Image #N] in the terminal. The terminal is too low to show the session's prompt. If its label shows within a minute and nothing more is typed or changed, the rest goes out by itself.",
+  );
+  assert.strictEqual(
+    stoppedSendSentence(1, SENTENCES.tooLowBeforePaste),
+    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. The terminal is too low to show the session's prompt. Close the keyboard or make the terminal taller, then send again.",
   );
   assert.strictEqual(
     stoppedSendSentence(1, SENTENCES.noPrompt),
@@ -991,6 +1090,14 @@ const NO_SCREEN = null as unknown as Screen;
 /* What the page answers while the screen cannot be read. */
 const UNREADABLE: Readiness[] = ["wait", "disconnected"];
 const NO_PROMPT = labelCase("a picker covers the prompt").before;
+const QUESTION_OUT_OF_VIEW = screens.prompts.find(
+  (screen) => screen.name === "a question out of view below a scrolled-up view, 36 by 14",
+)!.screen;
+const TOO_LOW = screens.prompts.find(
+  (screen) =>
+    screen.name ===
+    "a terminal of 5 rows shows only the rule of the prompt box, empty while Claude is idle",
+)!.screen;
 const [A, B, C, D] = ["a", "b", "c", "d"].map((image, index) => ({ id: index + 1, image: image }));
 
 type LineImage = { id: number; image: string };
@@ -1016,6 +1123,7 @@ type World = {
   refusals: Record<string, string>;
   uploads: (() => void)[] | null;
   cancelled: string[];
+  roomAsked: number;
   writes: Write[];
   atMessageBox: Set<number>;
   inSend: string[];
@@ -1080,6 +1188,7 @@ function newWorld(): World {
         done("cancelled");
       };
     },
+    makeRoom: () => void (world.roomAsked += 1),
     paste: function (path) {
       record("paste " + path);
       write("paste", path);
@@ -1138,6 +1247,7 @@ function newWorld(): World {
     uploads: null,
     /* The images whose upload was cancelled. A cancelled upload still answers. */
     cancelled: [],
+    roomAsked: 0,
     writes: [],
     atMessageBox: new Set(),
     inSend: [],
@@ -1416,6 +1526,8 @@ for (const name of [
   "a label that ends at the last usable column",
   "a label in an empty prompt, older labels printed above",
   "a prompt of several lines",
+  "a draft of three rows is cut off by the paste, 36 columns",
+  "a cut-off draft loses one more row by the paste, the view scrolled up",
 ]) {
   lineTest(name, function (world, line, clock) {
     const { before, after } = labelCase(name);
@@ -1448,6 +1560,7 @@ for (const name of [
   "the cursor passes the echo of a sent prompt in mid-redraw",
   "the cursor passes the line under the echo in mid-redraw",
   "the path stays in the prompt as text",
+  "an older label at the cursor of a cut-off draft, nothing new",
 ]) {
   lineTest("no new label: " + name, function (world, line, clock) {
     const { before, after } = labelCase(name);
@@ -1526,6 +1639,16 @@ const FAILED_LOOKS: Record<string, FailedLook> = {
     goOn: goOnQuietly,
     reason: SENTENCES.noPrompt,
   },
+  "a question out of view": {
+    prepare: (world) => (world.screen = QUESTION_OUT_OF_VIEW),
+    goOn: goOnQuietly,
+    reason: SENTENCES.questionBeforePaste,
+  },
+  "a terminal too low for the prompt": {
+    prepare: (world) => (world.screen = TOO_LOW),
+    goOn: goOnQuietly,
+    reason: SENTENCES.tooLowBeforePaste,
+  },
   "readings that never agree": {
     prepare: () => {},
     goOn: function (world, ms) {
@@ -1598,7 +1721,7 @@ for (const [name, { prepare, goOn, reason }] of Object.entries(FAILED_LOOKS)) {
     goOn(world, 10000);
     assert.deepStrictEqual(world.take(), [
       LOOKING,
-      ...stopped("b", reason, stoppedSendSentence(1)),
+      ...stopped("b", reason, stoppedSendSentence(1, reason)),
       "not sent",
       "idle",
     ]);
@@ -2880,6 +3003,176 @@ lineTest("the board could not check the second image of a Send", function (world
   ]);
 });
 
+lineTest("a question out of view after an interruption, an image in the prompt already", function (world, line, clock) {
+  reachWrite(world, BEFORE_A_WRITE["before the second image's paste"]);
+  line.interrupted();
+  world.show(QUESTION_OUT_OF_VIEW);
+  clock.advance(60000);
+  const reason = SENTENCES.questionBeforePaste;
+  assert.deepStrictEqual(world.take(), [
+    LOOKING,
+    ...stopped("b", reason, stoppedSendSentence(1, reason)),
+    "not sent",
+    "idle",
+  ]);
+});
+
+/* Pastes the next image of the line, whose label does not show because a question comes up out of
+   view, and lets the wait end. */
+function askAfterPaste(world: World) {
+  world.labelAfter = null;
+  world.clock.advance(TO_PASTE);
+  world.show(QUESTION_OUT_OF_VIEW);
+  world.take();
+  world.clock.advance(10000);
+}
+
+lineTest("a question out of view after the paste of an image", function (world, line) {
+  line.pasteImages([A]);
+  askAfterPaste(world);
+  assert.deepStrictEqual(world.take(), [...stopped("a", SENTENCES.questionAfterPaste), "idle"]);
+});
+
+lineTest("a question out of view after a Send's paste, then answered", function (world, line, clock) {
+  world.send([A], "look");
+  askAfterPaste(world);
+  assert.deepStrictEqual(world.take(), [
+    ...stopped("a", SENTENCES.questionAfterPaste, SENTENCES.questionAfterPasteInSend),
+    "not sent",
+    "idle",
+  ]);
+  line.wrote();
+  world.showLabel();
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), ["taken a", status(SENTENCES.lateLabel), "idle"]);
+});
+
+lineTest("a question out of view after the paste of a Send's second image", function (world, line, clock) {
+  world.send([A, B], "look");
+  clock.advance(TO_PASTE + 40 + 500);
+  askAfterPaste(world);
+  const reason = SENTENCES.questionAfterPaste;
+  assert.deepStrictEqual(world.take(), [
+    ...stopped("b", reason, stoppedSendSentence(1, reason)),
+    "not sent",
+    "idle",
+  ]);
+});
+
+lineTest("a question that is gone when the wait for a label ends is not named", function (world, line, clock) {
+  world.labelAfter = null;
+  line.pasteImages([A]);
+  clock.advance(TO_PASTE);
+  world.show(QUESTION_OUT_OF_VIEW);
+  clock.advance(5000);
+  world.type("", "");
+  world.take();
+  clock.advance(5000);
+  assert.deepStrictEqual(world.take(), [...stopped("a", SENTENCES.noLabel), "idle"]);
+});
+
+lineTest("a Send in a terminal too low for the prompt asks for room and goes on in it", function (world, line, clock) {
+  world.screen = TOO_LOW;
+  world.send([A], "look");
+  clock.advance(500);
+  assert.ok(world.roomAsked > 0);
+  world.ready("wait");
+  clock.advance(500);
+  world.take();
+  world.readiness = "ready";
+  world.type("", "");
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [status(FIRST_OF_ONE), ...afterLook("upload")]);
+});
+
+lineTest("no room is asked for where the prompt shows, nor for an image pasted on its own", function (world, line, clock) {
+  world.send([A], "look");
+  clock.advance(5000);
+  world.screen = TOO_LOW;
+  line.pasteImages([B]);
+  clock.advance(60000);
+  assert.strictEqual(world.roomAsked, 0);
+  assert.deepStrictEqual(world.take().slice(-3), [
+    ...stopped("b", SENTENCES.tooLowBeforePaste),
+    "idle",
+  ]);
+});
+
+/* The terminal gets too low for the prompt right behind the paste of the line's next image. */
+function shrinkBehindPaste(world: World) {
+  world.labelAfter = null;
+  world.clock.advance(TO_PASTE);
+  world.line.interrupted();
+  world.show(TOO_LOW);
+  world.take();
+}
+
+lineTest("a terminal that shrank behind a Send's paste and grew again shows the label", function (world, line, clock) {
+  world.send([A], "look");
+  shrinkBehindPaste(world);
+  clock.advance(9000);
+  assert.ok(world.roomAsked > 0);
+  line.interrupted();
+  world.showLabel();
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), ["taken a", "message look", "sent", ...DONE]);
+});
+
+lineTest("a terminal that grew only after the stop still finishes the Send", function (world, line, clock) {
+  world.send([A], "look");
+  shrinkBehindPaste(world);
+  clock.advance(10000);
+  assert.deepStrictEqual(world.take(), [
+    ...stopped("a", SENTENCES.tooLowAfterPaste, SENTENCES.tooLowAfterPasteInSend),
+    "not sent",
+    "idle",
+  ]);
+  line.interrupted();
+  world.showLabel();
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    WAITING,
+    "taken a",
+    "message look",
+    "sent",
+    ...DONE,
+  ]);
+});
+
+lineTest("a terminal that shrank behind the paste of an image on its own, then grew", function (world, line, clock) {
+  line.pasteImages([A]);
+  shrinkBehindPaste(world);
+  clock.advance(10000);
+  assert.deepStrictEqual(world.take(), [...stopped("a", SENTENCES.tooLowAfterPaste), "idle"]);
+  world.showLabel();
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), ["taken a", status(SENTENCES.lateLabel), "idle"]);
+});
+
+for (const [name, grows] of [
+  ["grows again", true],
+  ["stays too low", false],
+] as const) {
+  lineTest("a terminal that shrinks between a label and the message, and " + name, function (world, line, clock) {
+    world.send([A], "look");
+    clock.advance(TO_PASTE + 40);
+    line.interrupted();
+    world.show(TOO_LOW);
+    world.take();
+    clock.advance(3000);
+    assert.ok(world.roomAsked > 0);
+    if (grows) world.type("");
+    clock.advance(60000);
+    const reason = SENTENCES.tooLowBeforePaste;
+    assert.deepStrictEqual(
+      world.take(),
+      grows
+        ? ["message look", "sent", ...DONE]
+        : [status(stoppedSendSentence(1, reason)), "not sent", "idle"],
+    );
+  });
+}
+
 lineTest("a key before the label, and the label shows", function (world, line, clock) {
   world.labelAfter = 3000;
   world.send([A], "look");
@@ -3161,13 +3454,20 @@ test("images kept for another reason are not warned of", function () {
   assert.strictEqual(pending.warnBeforeSend(), false);
 });
 
-test("an image whose label did not show is warned of", function () {
-  const pending = new PendingImages<string>();
-  pending.add(["a"]);
-  pending.keep(pending.list(), SENTENCES.noLabel);
-  assert.strictEqual(pending.list()[0].mayBeInPrompt, true);
-  assert.strictEqual(pending.warnBeforeSend(), true);
-});
+for (const reason of [
+  SENTENCES.noLabel,
+  SENTENCES.questionAfterPaste,
+  SENTENCES.tooLowAfterPaste,
+]) {
+  test("an image is not confirmed and warned of: " + reason, function () {
+    const pending = new PendingImages<string>();
+    pending.add(["a"]);
+    pending.keep(pending.list(), reason);
+    assert.strictEqual(isUnconfirmed(pending.list()[0].reason), true);
+    assert.strictEqual(pending.list()[0].mayBeInPrompt, true);
+    assert.strictEqual(pending.warnBeforeSend(), true);
+  });
+}
 
 test("images put back are still warned of", function () {
   const pending = uncheckedImages();

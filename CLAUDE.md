@@ -621,17 +621,26 @@ keeps such a board running and needs no Playwright.
     `labelHolds`), by a rule measured on real Claude Code 2.1.355, which a new release can break.
     The agent list below the prompt was measured on 2.1.358, with one subagent; `inList` in a
     reading says that the list has the focus.
+    A draft too tall for its prompt box (`hiddenRows`) and a question below a scrolled-up view
+    (`questionOutOfView`) were measured on 2.1.358 in the fullscreen renderer, at 45x18 and 36x14,
+    the question at 45x30 too. A terminal too low for the prompt (`tooLow`) was measured there at
+    60x5, where the cursor stands on the prompt box's upper line in the last row; at 60x6 and 45x6
+    the prompt shows. All three are known only by the recorded wording and place; anything else is
+    read as an ordinary screen.
     The cases of `web/tests/fixtures/prompt-screens.json` marked `recorded` come from real
     sessions. A new case is written there by hand: only the screens it compares (`cols`, `cursor`,
     `rows` of one-cell characters, and `shaded`, the rows with a background of their own), from a
     throwaway session, with private text replaced. Never commit the recording itself. A single
     screen with its expected reading goes into `prompts`. The test "the fixtures hold every case"
     counts the cases of each array.
+  - For a terminal that is too low, a Send with images asks for room (`makeRoom`): on a touch screen
+    `image-line.ts` takes the focus from the message box, which closes the on-screen keyboard, and
+    the line goes on when the prompt shows.
   - Whatever else the page writes that can change a session's prompt goes through `sendInput` in
     `terminal-input.ts`, which tells the line, so that a label showing later is not taken for its image's.
     Mouse reports change nothing there and go through `sendTerminal`. A change of size makes the
     line read its screen anew and costs time, so while a line runs the page still does not change
-    the terminal's room by itself.
+    the terminal's room by itself, `makeRoom` apart.
   - While the line holds the prompt, `image-line.ts` tells the server with `holdPrompt` and
     `releasePrompt` frames over the terminal's WebSocket, so that no typed delivery lands between
     its steps.

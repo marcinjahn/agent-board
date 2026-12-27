@@ -61,6 +61,10 @@ type ScreenBuffer = Pick<IBuffer, "baseY" | "length" | "cursorX" | "cursorY"> & 
 type AgentList = { focused: number; first: number; last: number };
 type PromptReading = {
   text: string;
+  rows: string[];
+  hiddenRows: number;
+  questionOutOfView: boolean;
+  tooLow: boolean;
   blank: boolean;
   plain: boolean;
   underEcho: boolean;
@@ -72,6 +76,7 @@ type LinePage<I> = {
   readiness: () => Readiness;
   read: () => PromptReading;
   upload: (image: I, done: Done<string>) => (() => void) | void;
+  makeRoom?: () => void;
   paste: (path: string) => void;
   sendMessage: (text: string) => void;
   pressEnter: () => void;
@@ -148,6 +153,18 @@ var AGENT_ROW = /^[❯\s]\s[●◯]\s\S/;
 var MAIN_ROW = /^[❯\s]\s[●◯]\smain\s*$/;
 /* What the empty prompt of a subagent's view shows, without blanks. */
 var AGENT_PLACEHOLDER = /^❯Message@[^…]+…$/;
+/* The rule above and below the prompt box. */
+var BOX_RULE = /^─{3,}\s*$/;
+/* The rule above a prompt box that is too small for its draft, with the number of the draft's rows
+   that are out of view above it. */
+var CUT_OFF_RULE = /^─── ↑ (\d+) more ─+\s*$/;
+/* The rule above a prompt box with a name in it. */
+var NAMED_RULE = /^─{3,} \S.* ─+\s*$/;
+/* What lies over the conversation's last row while a question waits below the view. */
+var QUESTION_OVERLAY = /\sWaiting for your answer(?: \(ctrl\+end\))? ↓\s/;
+
+/* Where the text of a prompt starts, behind its mark. */
+var PROMPT_TEXT_COLUMN = 2;
 
 var MAX_EDGE = 2000;
 var MAX_PENDING = 10;
@@ -200,6 +217,21 @@ var COULD_NOT_CHECK =
   "Image not confirmed: " +
   LOOK_FOR_LABEL +
   "The board could not check whether the session took it. ";
+var QUESTION_OUT_OF_VIEW = "The session is waiting for your answer, out of view";
+var QUESTION_BEFORE_PASTE =
+  QUESTION_OUT_OF_VIEW + ". Scroll down in the terminal and answer it, then send again.";
+var QUESTION_AFTER_PASTE =
+  "Image not confirmed: " + LOOK_FOR_LABEL + QUESTION_OUT_OF_VIEW + ". ";
+var TOO_LOW = "The terminal is too low to show the session's prompt";
+var TOO_LOW_BEFORE_PASTE =
+  TOO_LOW + ". Close the keyboard or make the terminal taller, then send again.";
+var TOO_LOW_AFTER_PASTE = "Image not confirmed: " + LOOK_FOR_LABEL + TOO_LOW + ". ";
+var GOES_OUT_UNLESS_MORE_TYPED =
+  "Your message was not sent; it and your images are kept. If the label shows within " +
+  LABEL_LIMIT_WORDS +
+  " and nothing more is typed or changed, they go out by themselves.";
+var REMOVE_IF_THERE =
+  "It is kept at the message box; if the label is there, remove the image here.";
 
 var SENTENCES = {
   uploading: "Uploading image\u2026",
@@ -227,14 +259,16 @@ var SENTENCES = {
     "The image could not be uploaded within " +
     UPLOAD_LIMIT_MS / 1000 +
     " seconds. The connection may be too slow. Nothing was sent; your message and images are kept.",
-  couldNotCheckInSend:
-    COULD_NOT_CHECK +
-    "Your message was not sent; it and your images are kept. If the label shows within " +
-    LABEL_LIMIT_WORDS +
-    " and nothing more is typed or changed, they go out by themselves.",
-  couldNotCheck:
-    COULD_NOT_CHECK +
-    "It is kept at the message box; if the label is there, remove the image here.",
+  couldNotCheckInSend: COULD_NOT_CHECK + GOES_OUT_UNLESS_MORE_TYPED,
+  couldNotCheck: COULD_NOT_CHECK + REMOVE_IF_THERE,
+  questionBeforePaste:
+    QUESTION_BEFORE_PASTE + " Nothing was sent; your message and images are kept.",
+  questionAfterPasteInSend: QUESTION_AFTER_PASTE + GOES_OUT_UNLESS_MORE_TYPED,
+  questionAfterPaste: QUESTION_AFTER_PASTE + REMOVE_IF_THERE,
+  tooLowBeforePaste:
+    TOO_LOW_BEFORE_PASTE + " Nothing was sent; your message and images are kept.",
+  tooLowAfterPasteInSend: TOO_LOW_AFTER_PASTE + GOES_OUT_UNLESS_MORE_TYPED,
+  tooLowAfterPaste: TOO_LOW_AFTER_PASTE + REMOVE_IF_THERE,
   stillNotConfirmed:
     "Image still not confirmed: " +
     LOOK_FOR_LABEL +
@@ -268,7 +302,12 @@ function uploadingSentence(position: number, total: number): string {
 
 /* Whether a failed image's `reason` leaves open that the session has it. */
 function isUnconfirmed(reason: string | null): boolean {
-  return reason === SENTENCES.noLabel || reason === SENTENCES.couldNotCheck;
+  return (
+    reason === SENTENCES.noLabel ||
+    reason === SENTENCES.couldNotCheck ||
+    reason === SENTENCES.questionAfterPaste ||
+    reason === SENTENCES.tooLowAfterPaste
+  );
 }
 
 /* Why a Send stopped after `taken` of its images were in the prompt. `reason` is one of SENTENCES
@@ -286,28 +325,34 @@ function stoppedSendSentence(taken: number, reason: string): string {
 /* What `reason` says of the first image a Send did not get into the prompt. */
 function nextImageSentence(reason: string): string {
   var lookForIts = "look for its [Image #N] in the terminal. ";
-  var ifItShows = "If its label shows within " + LABEL_LIMIT_WORDS + " and nothing ";
-  var goesOut = " typed or changed, the rest goes out by itself.";
+  function notConfirmed(why: string, nothingIs: string): string {
+    return (
+      "The next one is not confirmed: " +
+      lookForIts +
+      why +
+      ". If its label shows within " +
+      LABEL_LIMIT_WORDS +
+      " and " +
+      nothingIs +
+      " typed or changed, the rest goes out by itself."
+    );
+  }
   switch (reason) {
     case SENTENCES.noLabel:
-      return (
-        "The next one is not confirmed: " +
-        lookForIts +
-        NOT_SEEN +
-        ". " +
-        ifItShows +
-        "is" +
-        goesOut
-      );
+      return notConfirmed(NOT_SEEN, "nothing is");
     case SENTENCES.couldNotCheck:
-      return (
-        "The next one is not confirmed: " +
-        lookForIts +
-        "The board could not check whether the session took it. " +
-        ifItShows +
-        "more is" +
-        goesOut
+      return notConfirmed(
+        "The board could not check whether the session took it",
+        "nothing more is",
       );
+    case SENTENCES.questionAfterPaste:
+      return notConfirmed(QUESTION_OUT_OF_VIEW, "nothing more is");
+    case SENTENCES.tooLowAfterPaste:
+      return notConfirmed(TOO_LOW, "nothing more is");
+    case SENTENCES.tooLowBeforePaste:
+      return TOO_LOW_BEFORE_PASTE;
+    case SENTENCES.questionBeforePaste:
+      return QUESTION_BEFORE_PASTE;
     case SENTENCES.stillNotConfirmed:
       return (
         "The next one is still not confirmed: " +
@@ -680,6 +725,10 @@ function rowText(buffer: ScreenBuffer, y: number, end?: number): string {
   return line ? line.translateToString(false, 0, end) : "";
 }
 
+function withoutBlanks(text: string): string {
+  return text.replace(/\s/g, "");
+}
+
 function startsWithText(row: string): boolean {
   return /^\S/.test(row);
 }
@@ -704,7 +753,7 @@ function findAgentList(buffer: ScreenBuffer): AgentList | null {
 
   if (rowText(buffer, main - 1).trim()) return null;
   if (!/^\s\s\S/.test(rowText(buffer, main - 2))) return null;
-  if (!/^─{3,}\s*$/.test(rowText(buffer, main - 3))) return null;
+  if (!BOX_RULE.test(rowText(buffer, main - 3))) return null;
 
   var first = last;
   while (first > top && !startsWithText(rowText(buffer, first))) first--;
@@ -717,16 +766,20 @@ function findAgentList(buffer: ScreenBuffer): AgentList | null {
 /* The prompt while the agent list below it has the focus. Claude Code still puts a paste into the
    prompt then, but the cursor stands in the list, so the whole prompt box is read. */
 function readPromptAboveList(buffer: ScreenBuffer, list: AgentList): PromptReading {
-  var text = "";
+  var rows: string[] = [];
   var underEcho = false;
   for (var y = list.first; y <= list.last; y++) {
     var row = rowText(buffer, y);
     if (UNDER_ECHO.test(row)) underEcho = true;
-    text += row;
+    rows.push(withoutBlanks(row));
   }
-  text = text.replace(/\s/g, "");
+  if (AGENT_PLACEHOLDER.test(rows.join(""))) rows = ["❯"];
   return {
-    text: AGENT_PLACEHOLDER.test(text) ? "❯" : text,
+    text: rows.join(""),
+    rows: rows,
+    hiddenRows: 0,
+    questionOutOfView: false,
+    tooLow: false,
     blank: false,
     plain: !!buffer.getLine(list.first)!.getCell(0)!.isBgDefault(),
     underEcho: underEcho,
@@ -734,11 +787,67 @@ function readPromptAboveList(buffer: ScreenBuffer, list: AgentList): PromptReadi
   };
 }
 
+/* How many rows of the draft are out of view above the prompt box whose upper rule is the row
+   `rule`, with the cursor in the box, or 0 when that is no such rule. */
+function rowsCutOff(buffer: ScreenBuffer, rule: number, cursorRow: number): number {
+  var cut = CUT_OFF_RULE.exec(rowText(buffer, rule));
+  if (!cut || rule === cursorRow) return 0;
+  var below = cursorRow + 1;
+  while (below < buffer.length && !startsWithText(rowText(buffer, below))) below++;
+  return BOX_RULE.test(rowText(buffer, below)) ? Number(cut[1]) : 0;
+}
+
+/* Whether a question waits below a view that is scrolled up. The prompt box is gone then, and the
+   cursor stands in the first two columns of the screen's last row, left of any prompt's text. The
+   overlay lies over that row and has a background of its own, which the same words in the
+   conversation have not. */
+function hasQuestionOutOfView(buffer: ScreenBuffer, cursorRow: number): boolean {
+  if (buffer.cursorX > 1 || cursorRow !== buffer.length - 1) return false;
+  var overlay = QUESTION_OVERLAY.exec(rowText(buffer, cursorRow));
+  if (!overlay) return false;
+  /* A wide character left of the overlay is one character in two cells. */
+  var x = overlay.index + 1;
+  while (rowText(buffer, cursorRow, x).length < overlay.index + 1) x++;
+  var cell = buffer.getLine(cursorRow)!.getCell(x);
+  return !!cell && !cell.isBgDefault();
+}
+
+/* Whether the screen ends at the upper rule of the prompt box. The program then keeps the cursor in
+   the last row, on the rule, at the column it has in the prompt. Behind a printed line of the same
+   look the cursor stands at the line's end or at the start of a row. */
+function isTooLow(buffer: ScreenBuffer, cursorRow: number): boolean {
+  if (cursorRow !== buffer.length - 1) return false;
+  var row = rowText(buffer, cursorRow);
+  if (!BOX_RULE.test(row) && !CUT_OFF_RULE.test(row) && !NAMED_RULE.test(row)) return false;
+  return buffer.cursorX >= PROMPT_TEXT_COLUMN && buffer.cursorX < row.trimEnd().length;
+}
+
+/* A reading of a screen without the prompt, for the reason that `why` names. */
+function withoutPrompt(
+  why: Partial<Pick<PromptReading, "questionOutOfView" | "tooLow">>,
+): PromptReading {
+  return {
+    text: "",
+    rows: [],
+    hiddenRows: 0,
+    questionOutOfView: false,
+    tooLow: false,
+    blank: false,
+    plain: false,
+    underEcho: false,
+    inList: false,
+    ...why,
+  };
+}
+
 /* What the emulator's active `buffer` shows of the prompt the cursor is in, or of the one above the
    agent list when that has the focus. `text` is the prompt text: the rows from the prompt's first,
    the nearest at or above the cursor's that does not start with a blank, down to the cursor, or the
    whole prompt above a focused list, without any blanks, because a narrow terminal breaks a label
-   at its own space. `blank`: nothing stands left of the cursor in its row, so this is no prompt
+   at its own space. `rows` are the rows of that text and `hiddenRows` says how many more the draft
+   has above them, out of view. `questionOutOfView`: a question waits below the view, and there is
+   no prompt to read. `tooLow`: neither is there on a screen that ends above the prompt's first row.
+   `blank`: nothing stands left of the cursor in its row, so this is no prompt
    that can take an image. `plain`: the cell left of the cursor, or the prompt's mark above a
    focused list, has the default background, which the echo of a sent prompt has not. `underEcho`:
    one of the rows is a line under such an echo. `inList`: the agent list has the focus, which no
@@ -750,21 +859,33 @@ function readPrompt(buffer: ScreenBuffer): PromptReading {
     return readPromptAboveList(buffer, list);
   }
 
+  if (hasQuestionOutOfView(buffer, cursorRow)) {
+    return withoutPrompt({ questionOutOfView: true });
+  }
+  if (isTooLow(buffer, cursorRow)) return withoutPrompt({ tooLow: true });
+
   var first = cursorRow;
   while (first > 0 && !startsWithText(rowText(buffer, first))) first--;
 
-  var text = "";
+  var hiddenRows = rowsCutOff(buffer, first, cursorRow);
+  if (hiddenRows) first++;
+
+  var rows: string[] = [];
   var underEcho = false;
   for (var y = first; y <= cursorRow; y++) {
     var row = rowText(buffer, y);
     if (UNDER_ECHO.test(row)) underEcho = true;
-    text += y < cursorRow ? row : rowText(buffer, y, buffer.cursorX);
+    rows.push(withoutBlanks(y < cursorRow ? row : rowText(buffer, y, buffer.cursorX)));
   }
 
   var line = buffer.getLine(cursorRow);
   var left = line && buffer.cursorX > 0 ? line.getCell(buffer.cursorX - 1) : null;
   return {
-    text: text.replace(/\s/g, ""),
+    text: rows.join(""),
+    rows: rows,
+    hiddenRows: hiddenRows,
+    questionOutOfView: false,
+    tooLow: false,
     blank: !rowText(buffer, cursorRow, buffer.cursorX).trim(),
     plain: !!left && !!left.isBgDefault(),
     underEcho: underEcho,
@@ -772,27 +893,64 @@ function readPrompt(buffer: ScreenBuffer): PromptReading {
   };
 }
 
+/* The texts of two readings from the first row of the draft that both show. Without rows out of view
+   they are the whole texts. What is added at the end of a draft leaves the rows before its last word
+   as they are, so a row keeps its place in the draft when the box moves on. */
+function comparedTexts(before: PromptReading, now: PromptReading): [string, string] {
+  var top = Math.max(before.hiddenRows, now.hiddenRows);
+  function from(reading: PromptReading): string {
+    return reading.rows.slice(top - reading.hiddenRows).join("");
+  }
+  return [from(before), from(now)];
+}
+
+/* Whether the screen of `reading` shows a prompt that can take an image. */
+function takesImage(reading: PromptReading): boolean {
+  return !reading.blank && !reading.questionOutOfView && !reading.tooLow;
+}
+
+/* Why a line that found no prompt in `reading` stops, before and after its paste, or null when the
+   screen does not say where the prompt is. */
+function promptOutOfSight(
+  reading: PromptReading,
+): { beforePaste: string; afterPaste: string } | null {
+  if (reading.questionOutOfView) {
+    return {
+      beforePaste: SENTENCES.questionBeforePaste,
+      afterPaste: SENTENCES.questionAfterPaste,
+    };
+  }
+  if (reading.tooLow) {
+    return {
+      beforePaste: SENTENCES.tooLowBeforePaste,
+      afterPaste: SENTENCES.tooLowAfterPaste,
+    };
+  }
+  return null;
+}
+
 /* Whether a new label stands at the cursor in the reading `now` that was not there in `before`.
    The label's number says nothing: it goes on after `/clear`, and it jumps. */
 function labelShown(before: PromptReading, now: PromptReading): boolean {
-  if (before.blank || now.blank) return false;
+  if (!takesImage(before) || !takesImage(now)) return false;
   if (!now.plain || now.underEcho) return false;
-  return (
-    now.text.length > before.text.length &&
-    now.text.startsWith(before.text) &&
-    LABEL_AT_END.test(now.text)
-  );
+  var [was, is] = comparedTexts(before, now);
+  return was !== "" && is.length > was.length && is.startsWith(was) && LABEL_AT_END.test(is);
 }
 
 /* The second look: whether the prompt of the reading `now` still holds what it held in `shown`,
    the reading in which the label had shown. Text typed behind the label does no harm. */
 function labelHolds(shown: PromptReading, now: PromptReading): boolean {
-  return now.text.startsWith(shown.text);
+  var [was, is] = comparedTexts(shown, now);
+  return was !== "" && is.startsWith(was);
 }
 
 function sameReading(a: PromptReading, b: PromptReading): boolean {
   return (
     a.text === b.text &&
+    a.hiddenRows === b.hiddenRows &&
+    a.questionOutOfView === b.questionOutOfView &&
+    a.tooLow === b.tooLow &&
     a.blank === b.blank &&
     a.plain === b.plain &&
     a.underEcho === b.underEcho
@@ -817,6 +975,9 @@ function isReport(data: string): boolean {
      screen cannot be read otherwise;
    - `upload(image, done)`, which calls `done(refusal, path)` with one of the two and returns a
      function that cancels the upload, or nothing;
+   - `makeRoom()`, which may be left out: the terminal is too low to show the prompt a Send with
+     images waits for. Called again at each such reading. The page gives the terminal what room it
+     can without the user, and changed() follows once that is there;
    - `paste(path)`, `sendMessage(text)` and `pressEnter()`;
    - `hold()`: nothing else is to be written into the prompt from now on; called again for each
      further step and at each interruption, which renews it. `release()`: the line that held
@@ -1078,7 +1239,8 @@ class ImageLine<I extends { id: number }> {
       phase.agreed = !!phase.previous && sameReading(phase.previous, reading);
       phase.previous = reading;
       phase.readAt = now;
-      if (phase.agreed && !reading.blank && this.stillHolds(reading)) {
+      if (phase.agreed) this.makeRoomFor(reading);
+      if (phase.agreed && takesImage(reading) && this.stillHolds(reading)) {
         this.sayUnderWay(stepSentence(this.steps[0], phase.path));
         if (phase.path) this.paste(phase.path, reading);
         else this.upload();
@@ -1086,7 +1248,9 @@ class ImageLine<I extends { id: number }> {
       }
     }
     if (now >= phase.due) {
+      var outOfSight = phase.previous && promptOutOfSight(phase.previous);
       if (!readable || !phase.agreed) this.stop(noSteadyScreen(readiness));
+      else if (outOfSight) this.stop(outOfSight.beforePaste);
       else if (this.stillHolds(phase.previous!)) this.stop(SENTENCES.noPrompt);
       else this.stop(SENTENCES.promptChanged);
       return;
@@ -1096,6 +1260,13 @@ class ImageLine<I extends { id: number }> {
     else wakeAt = phase.sayAt;
     if (readable) wakeAt = Math.min(wakeAt, phase.readAt! + READING_GAP_MS);
     this.wakeAt(wakeAt);
+  }
+
+  /* A Send needs nothing more of its user, so where the screen of `reading` is too low for the
+     prompt, the page is asked for the room. */
+  makeRoomFor(reading: PromptReading): void {
+    var send = this.steps[0].send;
+    if (reading.tooLow && send && send.total && this.page.makeRoom) this.page.makeRoom();
   }
 
   /* Whether nothing speaks against the line's images still being in the prompt of `reading`. Only
@@ -1154,8 +1325,11 @@ class ImageLine<I extends { id: number }> {
 
   lookForLabel(phase: LabelPhase, readable: boolean): void {
     var now = this.clock.now();
+    var outOfSight = null;
     if (readable) {
       var reading = this.page.read();
+      outOfSight = promptOutOfSight(reading);
+      this.makeRoomFor(reading);
       if (labelShown(phase.before, reading)) {
         this.labelled(this.steps[0].image!, reading);
         return;
@@ -1165,10 +1339,11 @@ class ImageLine<I extends { id: number }> {
       }
     }
     phase.readableAt = readable ? now : null;
-    if (phase.readableMs >= LABEL_WAIT_MS) {
-      this.endWait(phase, phase.wrote ? SENTENCES.couldNotCheck : SENTENCES.noLabel);
-    } else if (now >= phase.end) {
-      this.endWait(phase, SENTENCES.couldNotCheck);
+    var readLongEnough = phase.readableMs >= LABEL_WAIT_MS;
+    if (readLongEnough || now >= phase.end) {
+      if (outOfSight) this.endWait(phase, outOfSight.afterPaste);
+      else if (readLongEnough && !phase.wrote) this.endWait(phase, SENTENCES.noLabel);
+      else this.endWait(phase, SENTENCES.couldNotCheck);
     } else {
       phase.due = Math.min(
         now + LABEL_LOOK_MS,
@@ -1243,14 +1418,19 @@ class ImageLine<I extends { id: number }> {
     if (now < phase.due) return;
     if (!this.steps.length) {
       this.finish();
-    } else if (readable && labelHolds(this.shown!, this.page.read())) {
+      return;
+    }
+    var reading = readable ? this.page.read() : null;
+    if (reading && labelHolds(this.shown!, reading)) {
       this.next(true);
-    } else if (now >= phase.end) {
-      this.stop(SENTENCES.promptChanged);
-    } else if (!readable) {
+      return;
+    }
+    if (reading) this.makeRoomFor(reading);
+    if (now >= phase.end || (phase.repeated && reading && !this.interruptedSinceShown)) {
+      var outOfSight = reading && promptOutOfSight(reading);
+      this.stop(outOfSight ? outOfSight.beforePaste : SENTENCES.promptChanged);
+    } else if (!reading) {
       this.wakeAt(phase.end);
-    } else if (phase.repeated && !this.interruptedSinceShown) {
-      this.stop(SENTENCES.promptChanged);
     } else {
       phase.repeated = true;
       phase.due = Math.min(now + READING_GAP_MS, phase.end);
@@ -1358,6 +1538,8 @@ function stoppedSentence(send: LineSend, reason: string): string {
   if (reason === SENTENCES.promptChanged || reason === SENTENCES.inAgentList) return reason;
   if (send.taken) return stoppedSendSentence(send.taken, reason);
   if (reason === SENTENCES.noLabel) return SENTENCES.noLabelInSend;
+  if (reason === SENTENCES.questionAfterPaste) return SENTENCES.questionAfterPasteInSend;
+  if (reason === SENTENCES.tooLowAfterPaste) return SENTENCES.tooLowAfterPasteInSend;
   return reason === SENTENCES.couldNotCheck ? SENTENCES.couldNotCheckInSend : reason;
 }
 
@@ -1370,6 +1552,7 @@ export {
   uploadingSentence,
   stoppedSendSentence,
   isUnconfirmed,
+  takesImage,
   handedOver,
   destination,
   imageType,
