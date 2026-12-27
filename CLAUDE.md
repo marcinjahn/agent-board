@@ -415,10 +415,11 @@ and `npx playwright install --only-shell chromium` there). `--help` lists the op
 keeps such a board running and needs no Playwright.
 
 `node scripts/press-speed.mjs`, not part of CI either and with the same needs, measures how soon the
-page shows a press: on a phone's size with a slowed processor and a delayed network, from the click
-to after the next paint. It prints every time, the medians, their limits and the machine's load, and
-fails when a median is over its limit. Run it after a change to how the page draws, on a computer
-that does little else.
+page shows a press: on a phone's size with a slowed processor and a delayed network, from the
+browser's time stamp of the tap, so including the wait until the page gets the click, to after the
+next paint. It prints every time, the medians, their limits and the machine's load, and fails when a
+median is over its limit. Run it after a change to how the page draws, on a computer that does little
+else.
 
 ## Lints
 

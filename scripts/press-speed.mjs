@@ -36,8 +36,9 @@ const REQUEST_DELAY_MS = 50;
 const RUNS = 5;
 /* Long enough for a press's request, the reading of the board after it and their drawing. */
 const SETTLE_MS = 700;
-/* In milliseconds. A switch between the views has none. */
-const LIMITS = { tick: 70, section: 70, phase: 70, group: 130 };
+/* In milliseconds, higher for the presses that draw more rows. A switch between the views has
+   none. */
+const LIMITS = { tick: 70, section: 80, phase: 70, group: 130 };
 
 /* ---------- the made-up sessions ---------- */
 
@@ -171,9 +172,10 @@ const TERMINAL_OUTPUT = times(
 
 /* ---------- the presses ---------- */
 
-/* Taps `target` and returns how long it was from the click to after the next paint, in
-   milliseconds. `shows` is a selector that the page has to match by then, so that a press that did
-   nothing, or drew later, is not taken for a fast one. */
+/* Taps `target` and returns how long it was from the browser's time stamp of the tap to after the
+   next paint, in milliseconds. That includes the wait until the page gets the click. `shows` is a
+   selector that the page has to match by then, so that a press that did nothing, or drew later, is
+   not taken for a fast one. */
 async function timePress(tab, target, shows) {
   await target.scrollIntoViewIfNeeded();
   await tab.waitForTimeout(SETTLE_MS);
@@ -355,7 +357,8 @@ async function main() {
     await board.addSessions(SESSIONS);
     console.log(
       `${VIEWPORT.width}x${VIEWPORT.height}, processor ${CPU_SLOWDOWN} times slower, ` +
-        `${REQUEST_DELAY_MS} ms for each request; milliseconds from a click to after the next paint`,
+        `${REQUEST_DELAY_MS} ms for each request; milliseconds from the browser's time stamp of a ` +
+        "tap, so including the wait until the page gets the click, to after the next paint",
     );
     console.log(`before: ${machineLoad()}`);
     const over = report(await measure(browser, board.address));

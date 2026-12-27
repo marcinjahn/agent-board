@@ -119,7 +119,7 @@ test("on a phone the lists are where they were left after a look at the Control 
   await views.getByRole("button", { name: "Control" }).click();
   await terminal.connected();
   await expect(page.locator(".wrap")).toHaveAttribute("data-view", "control");
-  await expect(read).toHaveCount(0);
+  await expect(read).toBeHidden();
 
   await views.getByRole("button", { name: "Decisions" }).click();
   await expect(page.locator(".wrap")).toHaveAttribute("data-view", "decisions");

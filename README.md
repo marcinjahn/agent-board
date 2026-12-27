@@ -109,7 +109,9 @@ This repository holds the server and the tools that build and install it.
   made; its notices are served at `/symbols-v2-licences.txt`.
 - `scripts/build`: builds the page and the binary and places the binary at `.bin/agent-board`.
 - `scripts/page-pictures.mjs`: takes pictures of the page on a throwaway board of made-up sessions;
-  `scripts/lib/` starts that board, for this script and the browser tests.
+  `scripts/lib/` starts that board, for this script, the next one and the browser tests.
+- `scripts/press-speed.mjs`: measures how soon the page shows a press, on such a board with a large
+  session, and fails when a kind of press is over its limit. Run it on an otherwise idle computer.
 - `scripts/render-rasters`: generates the favicon's rasters.
 - `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
   starts the board with `bin/agent-board serve`. Every board test is in Rust, except the page's,
@@ -867,7 +869,7 @@ The item shows how far your answer got, with "Copy answer" to copy it, or "Copy 
 report:
 
 | Shown                | Meaning                                                                               |
-|----------------------|---------------------------------------------------------------------------------------|
+| -------------------- | ------------------------------------------------------------------------------------- |
 | Claude has seen it.  | The session got it, and the item is still open.                                       |
 | Sending.             | The message is on its way.                                                            |
 | Delivered.           | The session got it, and the item is closed.                                           |
@@ -893,7 +895,7 @@ message does depends on what is open there. Most of this was seen only once, wit
 Claude Code:
 
 | In the terminal                          | What happens to the message                                                              |
-|------------------------------------------|------------------------------------------------------------------------------------------|
+| ---------------------------------------- | ---------------------------------------------------------------------------------------- |
 | An empty prompt                          | It starts a turn.                                                                        |
 | Claude is working                        | It is queued and taken in the same turn. A running `Bash` call may go to the background. |
 | A permission prompt or a plan approval   | It is queued and the dialog stays.                                                       |
@@ -1393,13 +1395,13 @@ No hook makes a session record an item or say that it is finished. A question it
 recording a decision shows on the board only as an ended turn. How often sessions did what the note
 asks, as runs followed, on Claude Code 2.1.357:
 
-| What the session has to do                                 | sonnet | haiku |
-| ---------------------------------------------------------- | ------ | ----- |
-| Record a decision, and act on the answer                   | 8/8    | 8/8   |
-| Record an action, with its commands                        | 8/8    | 8/8   |
-| Record a pull request for you to merge as an `action`      | 8/8    | 7/8   |
-| Name the option it recommends, or what the item unblocks   | 8/8    | 8/8   |
-| Say `finished` once, after the work and not before         | 8/8    | 6/8   |
+| What the session has to do                               | sonnet | haiku |
+| -------------------------------------------------------- | ------ | ----- |
+| Record a decision, and act on the answer                 | 8/8    | 8/8   |
+| Record an action, with its commands                      | 8/8    | 8/8   |
+| Record a pull request for you to merge as an `action`    | 8/8    | 7/8   |
+| Name the option it recommends, or what the item unblocks | 8/8    | 8/8   |
+| Say `finished` once, after the work and not before       | 8/8    | 6/8   |
 
 The runs used short made-up tasks, with several of these cases in one session. While it waited for a
 decision, haiku said `finished` too early in one of 8 runs, sonnet in none. That a subagent writes
@@ -1439,19 +1441,19 @@ The page shows the state on the session's tab as a state mark, in the session's 
 how long ago it began, and on a phone or tablet in the bar at the top of the page (see [On a desk and
 on a phone](#on-a-desk-and-on-a-phone)). The first line that applies wins:
 
-| State                       | Meaning                                                                                                                                                   | Mark on the tab             | Header, where it differs                     |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | -------------------------------------------- |
-| Ended                       | The session has ended.                                                                                                                                    | Dash                        | Session ended                                |
-| Ending                      | The session is being ended.                                                                                                                               | Circle with a bar           |                                              |
-| Starting                    | Started [from the page](#starting-a-session-from-the-page) and not registered yet.                                                                        | Dotted circle               |                                              |
-| Blocked in the terminal     | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Red diamond                 |                                              |
-| Working, no word for 30 min | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board, its state or its "now" line. | Amber half-filled circle    |                                              |
-| Claude is working           | A turn is running, or it ended while a background task still runs.                                                                                        | Green filled circle         |                                              |
-| Waiting for you             | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | The session's count         |                                              |
-| Finished                    | It is your turn, and the session reported its work finished (`agent-board finished`) and has begun no new turn since.                                     | Green check mark            |                                              |
-| Stopped on an error         | It is your turn, and the turn ended on an error.                                                                                                          | Red cross                   | Your turn: the last turn stopped on an error |
-| Your turn                   | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Purple chevron              |                                              |
-| (no label)                  | None of the above: the session has reported nothing yet. Also a starting session whose terminal may not be connected again, whatever else is known of it. | None                        | Idle                                         |
+| State                       | Meaning                                                                                                                                                   | Mark on the tab          | Header, where it differs                     |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------- |
+| Ended                       | The session has ended.                                                                                                                                    | Dash                     | Session ended                                |
+| Ending                      | The session is being ended.                                                                                                                               | Circle with a bar        |                                              |
+| Starting                    | Started [from the page](#starting-a-session-from-the-page) and not registered yet.                                                                        | Dotted circle            |                                              |
+| Blocked in the terminal     | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Red diamond              |                                              |
+| Working, no word for 30 min | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board, its state or its "now" line. | Amber half-filled circle |                                              |
+| Claude is working           | A turn is running, or it ended while a background task still runs.                                                                                        | Green filled circle      |                                              |
+| Waiting for you             | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | The session's count      |                                              |
+| Finished                    | It is your turn, and the session reported its work finished (`agent-board finished`) and has begun no new turn since.                                     | Green check mark         |                                              |
+| Stopped on an error         | It is your turn, and the turn ended on an error.                                                                                                          | Red cross                | Your turn: the last turn stopped on an error |
+| Your turn                   | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Purple chevron           |                                              |
+| (no label)                  | None of the above: the session has reported nothing yet. Also a starting session whose terminal may not be connected again, whatever else is known of it. | None                     | Idle                                         |
 
 The header says "may be out of date" in "Working, no word for 30 min" only, and no "how long ago" in
 "Ended", "Ending", "Starting" and "Idle". The header of a starting session is its name alone, and a
@@ -1771,7 +1773,7 @@ came first, or it is not known yet. After "not known yet" another answer follows
 more. The board's request to the session can wait longer than that; each wait has its own end:
 
 | What the request waits for                                                       | What ends the wait                                                                                                     |
-|----------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------|
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | The page has just joined and is still being sent the screen                      | The end of that screen                                                                                                 |
 | The board has never read the session's size                                      | The first screen the session sends; there is no answer before it                                                       |
 | The connection to the session is lost                                            | The next connection. After three attempts, 1 second apart, the page is told that the session has ended                 |
@@ -2452,12 +2454,12 @@ at a time; the board keeps answering meanwhile. A failed start is written to the
 They go into the environment file `~/.config/agent-board/agent-board.env`; then run `systemctl
 --user restart agent-board.service`. An empty value counts as unset.
 
-| Setting                         | Default                                                              | Meaning                                                                                                                                                                                                                                                                                     |
-| ------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AGENT_BOARD_TERMINAL`          | `alacritty -e`                                                       | The terminal command: the launcher's words are appended to it, each quoted for the shell. Its first word is the terminal's program, which must be on the desktop's `PATH`.                                                                                                                  |
-| `AGENT_BOARD_WINDOW_MANAGER`    | unset: `umbriel` when the desktop has `UMBRIEL_SOCKET`, else `plain` | `umbriel` or `plain`. Any other value stops the board server from starting.                                                                                                                                                                                                                 |
-| `AGENT_BOARD_SESSION_OUTPUT`    | unset: the monitor that has the focus                                | The monitor the window opens on, by its connector name, such as `DP-3`, or by its identity, the `config_name` of `umbriel outputs --json`, either without regard to case. When no connected, enabled monitor matches at the moment of a start, or the one that matches is powered off, a powered monitor is used (the focused one, among the powered ones) and the start warns. |
-| `AGENT_BOARD_CAGE_WORK_ROOTS`   | `~/code`, `~/code-private`, `~/triage-issues`, `~/tmp`               | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                                                                                                                        |
+| Setting                       | Default                                                              | Meaning                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AGENT_BOARD_TERMINAL`        | `alacritty -e`                                                       | The terminal command: the launcher's words are appended to it, each quoted for the shell. Its first word is the terminal's program, which must be on the desktop's `PATH`.                                                                                                                                                                                                      |
+| `AGENT_BOARD_WINDOW_MANAGER`  | unset: `umbriel` when the desktop has `UMBRIEL_SOCKET`, else `plain` | `umbriel` or `plain`. Any other value stops the board server from starting.                                                                                                                                                                                                                                                                                                     |
+| `AGENT_BOARD_SESSION_OUTPUT`  | unset: the monitor that has the focus                                | The monitor the window opens on, by its connector name, such as `DP-3`, or by its identity, the `config_name` of `umbriel outputs --json`, either without regard to case. When no connected, enabled monitor matches at the moment of a start, or the one that matches is powered off, a powered monitor is used (the focused one, among the powered ones) and the start warns. |
+| `AGENT_BOARD_CAGE_WORK_ROOTS` | `~/code`, `~/code-private`, `~/triage-issues`, `~/tmp`               | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                                                                                                                                                                                                            |
 
 The work roots also matter for [images](#images): with a state directory outside `~/.claude`, a cage
 session can take them only when that directory is under a work root.
