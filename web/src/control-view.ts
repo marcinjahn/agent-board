@@ -68,15 +68,30 @@ export function showControlState(text: string, mark: ControlMark): void {
   drawControl({ state: { text, mark } });
 }
 
+/* Draws what the Control view says of the session it is to show. Its terminal follows with
+   showControl(), once all else is drawn. */
+export function drawControlOf(session: ListedSession | null): void {
+  drawControl({ shown: !!session });
+  showControlHint(session && controlState(session));
+  /* The session menu shows this line also with no Control view. */
+  if (!session) showControlState("", CONTROL_MARKS.none);
+  if (!isControlled(session)) showSessionMenu(false);
+}
+
+/* Whether the Control view shows `session`, and in the state it is in. */
+function isControlled(session: ListedSession | null): boolean {
+  return (
+    (session?.id ?? null) === TerminalStore.controlSid.value &&
+    (session && controlState(session)) === TerminalStore.controlState.value
+  );
+}
+
 /* The one place the Control view is told which session it shows and in what state. While both
    stay the same a refresh leaves what is inside untouched. */
 export function showControl(session: ListedSession | null): void {
-  drawControl({ shown: !!session });
+  if (isControlled(session)) return;
   const sid = session ? session.id : null;
   const state = session ? controlState(session) : null;
-  showControlHint(state);
-  if (sid === TerminalStore.controlSid.value && state === TerminalStore.controlState.value) return;
-  showSessionMenu(false);
   /* Read before the old terminal is removed, which takes the focus with it. */
   const takeOver = SessionFollow.terminalSwitch({
     state,
@@ -90,10 +105,10 @@ export function showControl(session: ListedSession | null): void {
   TerminalStore.controlSid.value = sid;
   TerminalStore.controlState.value = state;
   closeTerminal(takeOver.keepSize);
-  /* The session menu shows this line also with no Control view. */
-  if (!sid) showControlState("", CONTROL_MARKS.none);
   if (!takeOver.keepMessage) {
-    TerminalStore.messageLeft.value = sid ? null : messageLeftBehind(shownBefore);
+    TerminalStore.messageLeft.value = sid
+      ? null
+      : messageLeftBehind(shownBefore);
     emptyMessageBox();
     dropPendingImages();
     /* Before the terminal opens, which takes its size from the room this leaves. */
@@ -153,15 +168,19 @@ export function rescaleTerminalSoon(): void {
 
 /* ---------- the views side by side ---------- */
 
-/* Says whether the layout or the widths of the columns changed. */
-export function showSideBySide(on: boolean): boolean {
+/* Says whether the layout changed. The columns are to be fitted to it once it is drawn. */
+export function drawSideBySide(on: boolean): boolean {
   const changed = on !== LayoutStore.sideBySide.value;
   LayoutStore.sideBySide.value = on;
-  cutStrandedAdjustment();
   drawControl({ beside: on });
   if (changed) showTerminalKeys();
-  const resized = sizeColumns();
-  return changed || resized;
+  return changed;
+}
+
+/* Says whether the widths of the columns changed. */
+export function fitColumns(): boolean {
+  cutStrandedAdjustment();
+  return sizeColumns();
 }
 
 /* Side by side, the keyboard goes to the terminal only after the `i` key or a click, and the

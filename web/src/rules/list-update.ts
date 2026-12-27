@@ -108,7 +108,8 @@ function longestIncreasing(values: number[]): number[] {
 }
 
 function byKey(rows: Row[]) {
-  var index: Record<string, { place: number; mark: string }> = Object.create(null);
+  var index: Record<string, { place: number; mark: string }> =
+    Object.create(null);
   rows.forEach(function (row, place) {
     index[row.key] = { place: place, mark: row.mark };
   });
@@ -158,10 +159,38 @@ function steps(before: Row[], wanted: Row[]): Step[] {
   return result;
 }
 
+/* The rows of `rows`, which stand from top to bottom, that are in the visible `area`, no more than
+   the first `most` of them. `placed` measures a row, which is done to as few as can be. */
+function rowsInArea<Shown>(
+  rows: Shown[],
+  placed: (row: Shown) => PlacedRow,
+  area: Area,
+  most: number,
+): PlacedRow[] {
+  var low = 0;
+  var high = rows.length;
+  while (low < high) {
+    var middle = (low + high) >> 1;
+    if (placed(rows[middle]).bottom > area.top) high = middle;
+    else low = middle + 1;
+  }
+  var inArea: PlacedRow[] = [];
+  for (; low < rows.length && inArea.length < most; low++) {
+    var row = placed(rows[low]);
+    if (row.top >= area.bottom) break;
+    inArea.push(row);
+  }
+  return inArea;
+}
+
 /* The key of the row whose place on screen says how far an update shifted the page, or null.
    `rows` are the rows before the update, from top to bottom, as `{ key, top, bottom }`; `area` is
    the visible `{ top, bottom }`; `applied` are all the steps the update made. */
-function lookedAt(rows: PlacedRow[], area: Area, applied: Step[]): string | null {
+function lookedAt(
+  rows: PlacedRow[],
+  area: Area,
+  applied: Step[],
+): string | null {
   var lost: Record<string, true> = Object.create(null);
   var replaced: Record<string, true> = Object.create(null);
   applied.forEach(function (step) {
@@ -200,10 +229,4 @@ function restAfter(distance: number, moved: number): number {
 
 export type { Row, RowSource, Step, Area, PlacedRow, Change, Correction };
 
-export {
-  steps,
-  rowMark,
-  lookedAt,
-  correction,
-  restAfter,
-};
+export { steps, rowMark, rowsInArea, lookedAt, correction, restAfter };

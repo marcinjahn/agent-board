@@ -6,7 +6,7 @@ import { searchInput } from "./components/items-frame.tsx";
 import { focusBesideTerminal } from "./control-opening.ts";
 import { openItems, setFold } from "./folds.ts";
 import { keyOf, placeOf, refOf, rowOf } from "./item-place.ts";
-import { areaSeen, isInSight } from "./place.ts";
+import { areaSeen, openRows } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
 import * as DrawingStore from "./stores/drawing.ts";
@@ -20,8 +20,11 @@ function allRows(): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>("#app [data-item]")];
 }
 
+/* The rows of items that are not folded away, from top to bottom. */
 export function rowsInSight(): HTMLElement[] {
-  return allRows().filter(isInSight);
+  return openRows()
+    .map(({ element }) => element)
+    .filter((element) => element.dataset.item !== undefined);
 }
 
 export function followCursor(): void {
@@ -36,7 +39,9 @@ export function followCursor(): void {
 /* Exactly one row is in the tab order: the cursor, or the first row before there is one. */
 export function markCursor(): void {
   const rows = rowsInSight();
-  const stop = rows.find((row) => keyOf(refOf(row)) === SelectionStore.cursor.value) ?? rows[0];
+  const stop =
+    rows.find((row) => keyOf(refOf(row)) === SelectionStore.cursor.value) ??
+    rows[0];
   for (const row of allRows()) {
     const tabIndex = row === stop ? 0 : -1;
     if (row.tabIndex !== tabIndex) row.tabIndex = tabIndex;
@@ -53,7 +58,8 @@ function reachableRows(): HTMLElement[] {
    above its edge. */
 function focusRow(row: HTMLElement): void {
   row.focus();
-  if (row.getBoundingClientRect().top < areaSeen().top) row.scrollIntoView({ block: "start" });
+  if (row.getBoundingClientRect().top < areaSeen().top)
+    row.scrollIntoView({ block: "start" });
 }
 
 export function focusCursor(): void {
@@ -160,7 +166,11 @@ export function takeDecisionsKey(event: KeyboardEvent): boolean {
   }
 
   /* In a command block the arrow keys scroll it. */
-  if (target?.matches(".cmd pre, [data-scrolls]") && event.key.startsWith("Arrow")) return true;
+  if (
+    target?.matches(".cmd pre, [data-scrolls]") &&
+    event.key.startsWith("Arrow")
+  )
+    return true;
 
   switch (event.key) {
     case "/":

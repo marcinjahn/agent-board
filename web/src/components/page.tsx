@@ -1,7 +1,10 @@
 import { createRef } from "preact";
 
-import type { Place } from "../place.ts";
-import type { Arrangement, DividerValues, ShownViews } from "../rules/page-layout.ts";
+import type {
+  Arrangement,
+  DividerValues,
+  ShownViews,
+} from "../rules/page-layout.ts";
 import type { StartRequest } from "../start-form.ts";
 import type { HandleId } from "../stores/layout.ts";
 import { ControlView } from "./control-view.tsx";
@@ -43,7 +46,6 @@ export type PageProps = {
   snapshot: PageSnapshot | null;
   decisions: DecisionsSnapshot | null;
   rowValues: RowValues;
-  place: Place | null;
   control: ControlSnapshot;
   bar: BarSnapshot;
   barShown: boolean;
@@ -116,11 +118,20 @@ function SessionsColumn({
   const paged = snapshot?.arrangement === "phone";
   const ready = !!snapshot?.ready;
   const startButton = (
-    <StartButton hidden={!ready} expanded={startFormShown} onPress={onStartButton} />
+    <StartButton
+      hidden={!ready}
+      expanded={startFormShown}
+      onPress={onStartButton}
+    />
   );
   return (
     <div class="sessions" id="sessions">
-      <div ref={startBar} class="start-bar" id="start-bar" hidden={paged || !ready}>
+      <div
+        ref={startBar}
+        class="start-bar"
+        id="start-bar"
+        hidden={paged || !ready}
+      >
         <h2 class="sessions-title">Sessions</h2>
         {!paged && startButton}
       </div>
@@ -133,13 +144,22 @@ function SessionsColumn({
       >
         {paged && startButton}
       </SessionsList>
-      <SessionsFoot snapshot={snapshot} search={!!decisions?.lists?.search.canCome} />
+      <SessionsFoot
+        snapshot={snapshot}
+        search={!!decisions?.lists?.search.canCome}
+      />
     </div>
   );
 }
 
 /* Nothing behind the sessions page takes the focus. */
-function SessionsFoot({ snapshot, search }: { snapshot: PageSnapshot | null; search: boolean }) {
+function SessionsFoot({
+  snapshot,
+  search,
+}: {
+  snapshot: PageSnapshot | null;
+  search: boolean;
+}) {
   return (
     <div class="sessions-foot" inert={!!snapshot?.pageOpen}>
       <KeyHints
@@ -157,7 +177,6 @@ function Workspace({
   snapshot,
   decisions,
   rowValues,
-  place,
   control,
   note,
   handleValues,
@@ -170,7 +189,7 @@ function Workspace({
       <div ref={scroller} class="main-scroll" id="main-scroll">
         <StartForm onClose={onCloseStartForm} onSubmit={onStart} />
         <Note text={note} />
-        <DecisionsView decisions={decisions} rowValues={rowValues} place={place} />
+        <DecisionsView decisions={decisions} rowValues={rowValues} />
       </div>
       <Handle
         id="divider"

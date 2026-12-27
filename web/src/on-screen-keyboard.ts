@@ -9,11 +9,13 @@ import { writeCompactView } from "./frame.ts";
 import { finePointer } from "./layout.ts";
 import {
   drawParts,
+  drawTogether,
   isInStartForm,
   measureBar,
   placeStartForm,
   revealNewCurrentTab,
   showSessionMenu,
+  standControlBar,
 } from "./page.tsx";
 import * as PageLayout from "./rules/page-layout.ts";
 import * as LayoutStore from "./stores/layout.ts";
@@ -21,7 +23,9 @@ import * as TerminalStore from "./stores/terminal.ts";
 
 /* What is seen of the page, which an on-screen keyboard over it takes from. */
 export function visibleHeight(): number {
-  return window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  return window.visualViewport
+    ? window.visualViewport.height
+    : window.innerHeight;
 }
 
 function isTextField(element: Element): boolean {
@@ -46,10 +50,12 @@ function isTextEntry(element: Element): boolean {
    terminal it talks to. */
 function keepFieldInView(): void {
   const field = document.activeElement;
-  if (!field || !isTextEntry(field) || !matchMedia("(pointer: coarse)").matches) return;
+  if (!field || !isTextEntry(field) || !matchMedia("(pointer: coarse)").matches)
+    return;
   /* The compact view is the visible viewport already; the start form over it scrolls by itself. */
   if (LayoutStore.compact.value && !isInStartForm(field)) return;
-  if (field === messageField()) terminalFrame().scrollIntoView({ block: "start" });
+  if (field === messageField())
+    terminalFrame().scrollIntoView({ block: "start" });
   else field.scrollIntoView({ block: "center" });
 }
 
@@ -59,14 +65,23 @@ function liftOverKeyboard(viewport: VisualViewport): void {
   const covered =
     viewport.scale > 1
       ? 0
-      : Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
-  document.documentElement.style.setProperty("--keyboard-inset", covered + "px");
+      : Math.max(
+          0,
+          Math.round(window.innerHeight - viewport.height - viewport.offsetTop),
+        );
+  document.documentElement.style.setProperty(
+    "--keyboard-inset",
+    covered + "px",
+  );
 }
 
 /* The compact Control view is fixed to the visible viewport. */
 function followVisibleViewport(): void {
   const root = document.documentElement.style;
-  root.setProperty("--visible-top", (window.visualViewport?.offsetTop ?? 0) + "px");
+  root.setProperty(
+    "--visible-top",
+    (window.visualViewport?.offsetTop ?? 0) + "px",
+  );
   root.setProperty("--visible-height", visibleHeight() + "px");
   LayoutStore.shortUpright.value = PageLayout.shortUpright({
     width: window.innerWidth,
@@ -99,7 +114,8 @@ function updateKeyboard(): void {
   followViewportSize(width, height);
   const field = document.activeElement;
   const inMessage = field === messageField();
-  const inTerminal = !!field && field === TerminalStore.terminal.value?.term.textarea;
+  const inTerminal =
+    !!field && field === TerminalStore.terminal.value?.term.textarea;
   const wasOpen = !!LayoutStore.keyboard.value?.open;
   const wasLow = LayoutStore.low.value;
   const wasSqueezed = LayoutStore.squeezed.value;
@@ -125,8 +141,11 @@ function updateKeyboard(): void {
     !(low && inMessage !== hadMessageFocus)
   )
     return;
-  showSessionMenu(false);
-  applyControlParts(drawParts());
+  drawTogether(() => {
+    showSessionMenu(false);
+    applyControlParts(drawParts());
+  });
+  standControlBar();
   measureBar();
   placeStartForm();
   revealNewCurrentTab();
@@ -138,7 +157,10 @@ function updateKeyboard(): void {
 export function followKeyboard(): void {
   document.addEventListener("focusin", ({ relatedTarget }) => {
     /* The focus given back after a copy is no move of the user's. */
-    if (relatedTarget instanceof Element && relatedTarget.classList.contains("clipboard-buffer"))
+    if (
+      relatedTarget instanceof Element &&
+      relatedTarget.classList.contains("clipboard-buffer")
+    )
       return;
     keepFieldInView();
   });

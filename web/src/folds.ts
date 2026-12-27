@@ -5,6 +5,7 @@ import type { Signal } from "@preact/signals";
 import { rowElement } from "./components/tracked-row.ts";
 import { keyOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
+import { drawRowValues } from "./page.tsx";
 import { keepPlace } from "./place.ts";
 import { redraw, requestRedraw } from "./redraw.ts";
 import { searching } from "./search.ts";
@@ -22,6 +23,7 @@ export function setFold(of: ItemRef, open: boolean): void {
   keepPlace(() => {
     if (open) drop(RowStore.folded, keyOf(of));
     else put(RowStore.folded, keyOf(of), true);
+    drawRowValues();
   });
 }
 
@@ -43,22 +45,25 @@ export function showWholeReport(of: ItemRef, whole: boolean): void {
   keepPlace(() => {
     if (whole) put(RowStore.wholeReports, keyOf(of), true);
     else drop(RowStore.wholeReports, keyOf(of));
+    drawRowValues();
   });
   /* The end of a long report, where the button is, can be far below its start. */
   if (!whole) rowElement(rowKeyOf(of))?.scrollIntoView({ block: "nearest" });
 }
 
-/* A section of finished items, at a press of its header. The page opens and closes it, not the
-   browser after the press, so that keepPlace() sees the header where it was. */
-export function pressFinished(header: Element, section: HTMLDetailsElement): void {
-  keepPlace(() => {
-    section.open = !section.open;
-  }, header);
+/* A group of finished items, by the signal that keeps it, at a press of its header. */
+export function changeFinishedFold(
+  group: Signal<boolean>,
+  open: boolean,
+  header: Element,
+): void {
+  if (!searching()) group.value = open;
+  redraw({ keep: header });
 }
 
-/* A group of finished items, by the signal that keeps it. The section is open or closed by then;
-   the redraw is for the search field, which an open group brings. A group that the page opened or
-   closed itself is told of here too, with nothing to change. */
+/* The same where the browser has opened the section by itself, as its search in the page does. The
+   redraw is for the search field, which an open group brings. A section that a redraw opened or
+   closed is told of here too, with nothing to change. */
 export function rememberFinished(group: Signal<boolean>, open: boolean): void {
   if (group.value === open) return;
   group.value = open;
@@ -66,7 +71,8 @@ export function rememberFinished(group: Signal<boolean>, open: boolean): void {
 }
 
 export function openItems(): void {
-  if (DrawingStore.lists.value && RowStore.itemsFolded.value) changeItemsFold(true);
+  if (DrawingStore.lists.value && RowStore.itemsFolded.value)
+    changeItemsFold(true);
 }
 
 /* A part of a custom view. `sid` is the session the row was drawn from, which may no longer be the
@@ -100,7 +106,11 @@ function memoryOf(view: ViewModule): Views.FoldMemory {
 export function readStoredFolds(): void {
   for (const view of Views.registered())
     if (view.folds)
-      put(Remembered.folds, view.name, Views.readFolds(Remembered.storedValue(view.folds)));
+      put(
+        Remembered.folds,
+        view.name,
+        Views.readFolds(Remembered.storedValue(view.folds)),
+      );
 }
 
 /* Another tab may have stored folds of other scopes since this one read them. */

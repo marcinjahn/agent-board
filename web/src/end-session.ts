@@ -1,11 +1,14 @@
 /* Ending a session from its End session control. */
 
 import { refresh } from "./board-reading.ts";
-import { endControlHasFocus, focusEndControl } from "./components/end-control.tsx";
+import {
+  endControlHasFocus,
+  focusEndControl,
+} from "./components/end-control.tsx";
 import type { EndSnapshot } from "./components/end-control.tsx";
 import { inputsNow, rescaleTerminalSoon } from "./control-view.ts";
 import { barStands } from "./frame.ts";
-import { drawControl } from "./page.tsx";
+import { drawControl, drawTogether } from "./page.tsx";
 import type { Refusal } from "./payloads.ts";
 import { requestRedraw } from "./redraw.ts";
 import { str } from "./rules/notification-rules.ts";
@@ -29,11 +32,12 @@ const CONFIRM_MS = 5000;
 const STARTING_END_MS = 20000;
 
 /* The session whose End session control the page offers: under the bar the one on screen,
-   whose menu is there in either view; otherwise that of the Control view. */
-function endControlSession(): ListedSession | null {
+   whose menu is there in either view; otherwise `controlled`, that of the Control view. */
+function endControlSession(
+  controlled: ListedSession | null,
+): ListedSession | null {
   if (barStands()) return controlLive() ? (currentSession() ?? null) : null;
-  const sid = TerminalStore.controlSid.value;
-  return (sid && sessionOf(sid)) || null;
+  return controlled;
 }
 
 /* The confirmation falls back by itself, so a tap meant for another moment cannot end a
@@ -67,7 +71,9 @@ export async function endSession(sid: string): Promise<void> {
   put(EndingStore.endRequests, sid, {});
   showEndControl();
   requestRedraw();
-  const reply = await sendForReply(sessionPath(sid) + "/ending", {}).catch(() => null);
+  const reply = await sendForReply(sessionPath(sid) + "/ending", {}).catch(
+    () => null,
+  );
   if (reply) {
     accepted = reply.ok;
     const error = str((reply.body as Partial<Refusal> | null)?.error);
@@ -75,16 +81,21 @@ export async function endSession(sid: string): Promise<void> {
     const uncontrollable = refused === "this session is not controllable";
     /* No longer a starting session: the refreshed board shows what became of it. */
     const gone = starting && reply.status === 404;
-    if (refused === "this session has ended") TerminalStore.terminalEnded.value = sid;
+    if (refused === "this session has ended")
+      TerminalStore.terminalEnded.value = sid;
     else if (!reply.ok && !uncontrollable && !gone)
       EndingStore.endError.value = {
         sid,
-        reason: "Could not end this session: " + (error || "HTTP " + reply.status),
+        reason:
+          "Could not end this session: " + (error || "HTTP " + reply.status),
       };
     /* A refresh that fails is for the poll to report. */
     await refresh().catch(() => {});
   } else {
-    EndingStore.endError.value = { sid, reason: "Could not reach the board. Try again." };
+    EndingStore.endError.value = {
+      sid,
+      reason: "Could not reach the board. Try again.",
+    };
   }
   if (starting && accepted) awaitStartingEnd(sid);
   else drop(EndingStore.endRequests, sid);
@@ -116,16 +127,28 @@ function endReason(session: ListedSession): string {
     : "";
 }
 
-/* Brings the control up to date. It belongs to a live session. */
-export function showEndControl(): void {
-  const session = endControlSession();
-  const live = session && controlState(session) === "live" && !startingOver(session.id);
+/* Brings the control up to date before it returns. */
+function showEndControl(): void {
+  const sid = TerminalStore.controlSid.value;
+  const controlled = (sid && sessionOf(sid)) || null;
+  const settle = drawTogether(() => drawEndControl(controlled));
+  settle();
+}
+
+/* Draws the control, which belongs to a live session, with `controlled` in the Control view. Gives
+   what is to follow once it is drawn. */
+export function drawEndControl(controlled: ListedSession | null): () => void {
+  const session = endControlSession(controlled);
+  const live =
+    session && controlState(session) === "live" && !startingOver(session.id);
   const end = readEnd(live ? session : null);
   const focused = endControlHasFocus();
-  if (!drawControl({ end })) return;
+  if (!drawControl({ end })) return () => {};
   drawControl({ inputs: inputsNow() });
-  if (focused) focusEndControl();
-  rescaleTerminalSoon();
+  return () => {
+    if (focused) focusEndControl();
+    rescaleTerminalSoon();
+  };
 }
 
 /* Forgets what was asked or failed for another session, and a failure once a new end is under

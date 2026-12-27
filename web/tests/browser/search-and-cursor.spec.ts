@@ -33,46 +33,57 @@ const ITEMS = {
   },
 };
 
-test("the search shows the items that hold every word, also closed ones", { tag: "@any-size" }, async ({
-  page,
-  sessions,
-}) => {
-  const { sid } = await sessions.add({ items: ITEMS });
-  await page.goto(`/#${sid}`);
-  const search = page.getByRole("searchbox", { name: "Search items" });
-  const rows = itemRows(page).filter({ visible: true });
-  const found = (...ids: string[]) =>
-    expect
-      .poll(() =>
-        rows.evaluateAll((all) =>
-          all.map((row) => row.getAttribute("data-item")),
-        ),
-      )
-      .toEqual(ids);
-  await found("loan-period", "shelf-codes", "opening-hours", "barcode-supplier");
+test(
+  "the search shows the items that hold every word, also closed ones",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const { sid } = await sessions.add({ items: ITEMS });
+    await page.goto(`/#${sid}`);
+    const search = page.getByRole("searchbox", { name: "Search items" });
+    const rows = itemRows(page).filter({ visible: true });
+    const found = (...ids: string[]) =>
+      expect
+        .poll(() =>
+          rows.evaluateAll((all) =>
+            all.map((row) => row.getAttribute("data-item")),
+          ),
+        )
+        .toEqual(ids);
+    await found(
+      "loan-period",
+      "shelf-codes",
+      "opening-hours",
+      "barcode-supplier",
+    );
 
-  await search.fill("confirm");
-  await found("opening-hours", "fine-table");
-  await expect(
-    rowOf(page, "opening-hours").locator(".ord"),
-    "a found row keeps its number",
-  ).toHaveText("3");
+    await search.fill("confirm");
+    await found("opening-hours", "fine-table");
+    await expect(
+      rowOf(page, "opening-hours").locator(".ord"),
+      "a found row keeps its number",
+    ).toHaveText("3");
 
-  await search.fill("FRIDAY poster");
-  await found("opening-hours");
-  await search.fill("codes.csv");
-  await found("shelf-codes");
-  await search.fill("periodical");
-  await found();
-  await expect(page.locator("#main-items")).toContainText(
-    "No items match “periodical”.",
-  );
+    await search.fill("FRIDAY poster");
+    await found("opening-hours");
+    await search.fill("codes.csv");
+    await found("shelf-codes");
+    await search.fill("periodical");
+    await found();
+    await expect(page.locator("#main-items")).toContainText(
+      "No items match “periodical”.",
+    );
 
-  await search.press("Escape");
-  await expect(search).toHaveValue("");
-  await expect(search).not.toBeFocused();
-  await found("loan-period", "shelf-codes", "opening-hours", "barcode-supplier");
-});
+    await search.press("Escape");
+    await expect(search).toHaveValue("");
+    await expect(search).not.toBeFocused();
+    await found(
+      "loan-period",
+      "shelf-codes",
+      "opening-hours",
+      "barcode-supplier",
+    );
+  },
+);
 
 test("the keys move one cursor through the rows and into the search and back", async ({
   page,
@@ -128,27 +139,54 @@ test("the keys move one cursor through the rows and into the search and back", a
   await expect(row("loan-period")).toBeVisible();
 });
 
-test("what is finished stands below the views, and folding the items hides none of it", { tag: "@any-size" }, async ({
-  page,
-  sessions,
-}) => {
-  const { sid } = await sessions.add({
-    items: ITEMS,
-    deployments: [{ number: 12, title: "Print shelf labels", state: "queued" }],
-  });
-  await page.goto(`/#${sid}`);
-  const lists = page.locator("#main-items");
-  await expect(lists.locator(".view-name"), "one order from top to bottom").toHaveText([
-    "Items",
-    "Deployments",
-    "Finished items",
-  ]);
+test(
+  "what is finished stands below the views, and folding the items hides none of it",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const { sid } = await sessions.add({
+      items: ITEMS,
+      deployments: [
+        { number: 12, title: "Print shelf labels", state: "queued" },
+      ],
+    });
+    await page.goto(`/#${sid}`);
+    const lists = page.locator("#main-items");
+    await expect(
+      lists.locator(".view-name"),
+      "one order from top to bottom",
+    ).toHaveText(["Items", "Deployments", "Finished items"]);
 
-  await lists.getByRole("button", { name: /^Items/ }).click();
-  await expect(rowOf(page, "loan-period")).toBeHidden();
-  await page.locator("#done-toggle").click();
-  await expect(rowOf(page, "fine-table")).toBeVisible();
-});
+    await lists.getByRole("button", { name: /^Items/ }).click();
+    await expect(rowOf(page, "loan-period")).toBeHidden();
+    await page.locator("#done-toggle").click();
+    await expect(rowOf(page, "fine-table")).toBeVisible();
+  },
+);
+
+test(
+  "during a search a press on a finished section's header leaves it open",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const { sid } = await sessions.add({ items: ITEMS });
+    await page.goto(`/#${sid}`);
+    const search = page.getByRole("searchbox", { name: "Search items" });
+    const header = page.locator("#done-toggle");
+    await header.click();
+    await expect(rowOf(page, "fine-table")).toBeVisible();
+
+    await search.fill("confirm");
+    await expect(rowOf(page, "loan-period")).toHaveCount(0);
+    await header.click();
+    await expect(rowOf(page, "fine-table")).toBeVisible();
+
+    await search.press("Escape");
+    await expect(rowOf(page, "loan-period")).toBeVisible();
+    await expect(
+      rowOf(page, "fine-table"),
+      "the press is not remembered after the search",
+    ).toBeVisible();
+  },
+);
 
 test("with nothing open the search field comes for its key and leaves after it", async ({
   page,
@@ -179,6 +217,9 @@ test("with nothing open the search field comes for its key and leaves after it",
   await expect(rowOf(page, "fines-pr")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(search).toBeHidden();
-  await expect(rowOf(page, "fine-table"), "the history closes with the search").toBeHidden();
+  await expect(
+    rowOf(page, "fine-table"),
+    "the history closes with the search",
+  ).toBeHidden();
   await expect(rowOf(page, "fines-pr")).toBeHidden();
 });

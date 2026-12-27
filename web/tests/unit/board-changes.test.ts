@@ -28,7 +28,11 @@ type Request = {
 
 const SID = "a";
 const ACTION = { id: "shelves", kind: "action", title: "Label the shelves" };
-const DECISION = { id: "loans", kind: "decision", title: "How long is a loan?" };
+const DECISION = {
+  id: "loans",
+  kind: "decision",
+  title: "How long is a loan?",
+};
 
 const boardOf = (...items: object[]) => ({
   sessions: [{ id: SID, live: true, updatedAt: "2026-01-01T00:00:00Z", items }],
@@ -44,7 +48,8 @@ async function loaded(...items: object[]) {
       new Promise((resolve, reject) => {
         requests.push({
           path,
-          body: typeof options?.body === "string" ? JSON.parse(options.body) : null,
+          body:
+            typeof options?.body === "string" ? JSON.parse(options.body) : null,
           answer: async (body, status = 200) => {
             resolve(new Response(JSON.stringify(body), { status }));
             await settled();
@@ -56,10 +61,17 @@ async function loaded(...items: object[]) {
         });
       }),
   );
-  const localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+  const localStorage = {
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {},
+  };
   vi.stubGlobal("window", { localStorage, addEventListener: () => {} });
   vi.stubGlobal("location", { hash: "#" + SID });
-  vi.stubGlobal("document", { visibilityState: "visible", activeElement: null });
+  vi.stubGlobal("document", {
+    visibilityState: "visible",
+    activeElement: null,
+  });
   vi.stubGlobal("history", { pushState: () => {}, replaceState: () => {} });
 
   const board = await import("../../src/stores/board.ts");
@@ -68,6 +80,7 @@ async function loaded(...items: object[]) {
   vi.doMock("../../src/page.tsx", () => ({
     setNote: (text: string) => void (board.note.value = text),
     drawRowValues,
+    drawTogether: (gather: () => void) => gather(),
   }));
   vi.doMock("../../src/needs-you.ts", () => ({
     showNeedsYouCount: (count: number) => void counts.push(count),
@@ -77,7 +90,9 @@ async function loaded(...items: object[]) {
     expectTap: () => {},
     landTap: () => {},
   }));
-  vi.doMock("../../src/place.ts", () => ({ keepPlace: (change: () => void) => change() }));
+  vi.doMock("../../src/place.ts", () => ({
+    keepPlace: (change: () => void) => change(),
+  }));
   vi.doMock("../../src/redraw.ts", () => ({
     redraw: () => {},
     requestRedraw: () => {},
@@ -103,7 +118,8 @@ async function loaded(...items: object[]) {
     await reads;
   }
   /* The item as the lists draw it. */
-  const shown = (id: string) => selection.items.value.find((item) => item.id === id);
+  const shown = (id: string) =>
+    selection.items.value.find((item) => item.id === id);
   await poll(...items);
   return {
     ...changes,
@@ -117,7 +133,8 @@ async function loaded(...items: object[]) {
     posts: () => requests.filter(({ path }) => path.endsWith("/user")),
     note: () => board.note.value,
     shown,
-    given: (id: string) => shown(id)?.user as { done?: boolean; answer?: string } | undefined,
+    given: (id: string) =>
+      shown(id)?.user as { done?: boolean; answer?: string } | undefined,
   };
 }
 
@@ -128,7 +145,12 @@ test("a tick is drawn and counted before the server is asked, and stays until a 
   page.save({ sid: SID, id: ACTION.id }, { done: true });
   assert.deepStrictEqual(
     page.posts().map(({ path, body }) => ({ path, body })),
-    [{ path: `api/sessions/${SID}/items/${ACTION.id}/user`, body: { done: true } }],
+    [
+      {
+        path: `api/sessions/${SID}/items/${ACTION.id}/user`,
+        body: { done: true },
+      },
+    ],
   );
   assert.strictEqual(page.given(ACTION.id)?.done, true);
   assert.strictEqual(page.counts.at(-1), 1);
@@ -156,7 +178,10 @@ test("a board whose read was under way when the write was answered does not end 
   assert.strictEqual(page.given(ACTION.id)?.done, true);
   assert.strictEqual(page.counts.at(-1), 0);
 
-  const stored = { ...ACTION, user: { done: true, at: "2026-01-01T12:00:00Z" } };
+  const stored = {
+    ...ACTION,
+    user: { done: true, at: "2026-01-01T12:00:00Z" },
+  };
   await later.answer(boardOf(stored));
   assert.deepStrictEqual(page.shown(ACTION.id), stored);
   assert.deepStrictEqual(page.rows.pending.value, {});
@@ -170,7 +195,10 @@ test("a change that was saved is never called unsaved when the board cannot be r
   assert.strictEqual(page.note(), "");
   assert.strictEqual(page.given(ACTION.id)?.done, true);
 
-  const stored = { ...ACTION, user: { done: true, at: "2026-01-01T12:00:00Z" } };
+  const stored = {
+    ...ACTION,
+    user: { done: true, at: "2026-01-01T12:00:00Z" },
+  };
   await page.poll(stored);
   assert.deepStrictEqual(page.shown(ACTION.id), stored);
 });
@@ -179,8 +207,14 @@ test("a change that was not saved is taken back with its number, and says why", 
   const page = await loaded(ACTION);
   const answers: [(request: Request) => Promise<void>, string][] = [
     [(post) => post.fail(), "That change was not saved. Try again."],
-    [(post) => post.answer({ error: "not this" }, 500), "That change was not saved. Try again."],
-    [(post) => post.answer({ error: "It is being sent." }, 409), "It is being sent."],
+    [
+      (post) => post.answer({ error: "not this" }, 500),
+      "That change was not saved. Try again.",
+    ],
+    [
+      (post) => post.answer({ error: "It is being sent." }, 409),
+      "It is being sent.",
+    ],
     [
       (post) => post.answer({ error: "no such item" }, 404),
       "Not saved: this session or item is no longer on the board.",
@@ -197,7 +231,10 @@ test("a change that was not saved is taken back with its number, and says why", 
 });
 
 test("a typed answer is kept until it is saved, and its form opens again when it is refused", async () => {
-  const page = await loaded({ ...DECISION, user: { answer: "Three weeks", at: "2026-01-01" } });
+  const page = await loaded({
+    ...DECISION,
+    user: { answer: "Three weeks", at: "2026-01-01" },
+  });
   const of = { sid: SID, id: DECISION.id };
   page.changeAnswer(of);
   const [key] = Object.keys(page.rows.editing.value);
@@ -227,10 +264,17 @@ test("a second press on a row whose change is on its way writes nothing", async 
   page.save(of, { done: false });
   assert.strictEqual(page.posts().length, 1);
   assert.strictEqual(page.given(ACTION.id)?.done, true);
-  assert.strictEqual(page.drawRowValues.mock.calls.length, 1, "the box shows the tick again");
+  assert.strictEqual(
+    page.drawRowValues.mock.calls.length,
+    1,
+    "the box shows the tick again",
+  );
 
   await page.last().answer({});
-  await page.poll({ ...ACTION, user: { done: true, at: "2026-01-01T12:00:00Z" } });
+  await page.poll({
+    ...ACTION,
+    user: { done: true, at: "2026-01-01T12:00:00Z" },
+  });
   page.save(of, { done: false });
   assert.strictEqual(page.posts().length, 2);
 });
@@ -240,5 +284,8 @@ test("a change of an item that the board no longer has is not sent, and says so"
   await page.poll();
   page.save({ sid: SID, id: ACTION.id }, { done: true });
   assert.strictEqual(page.posts().length, 0);
-  assert.strictEqual(page.note(), "Not saved: this item is no longer on the board.");
+  assert.strictEqual(
+    page.note(),
+    "Not saved: this item is no longer on the board.",
+  );
 });

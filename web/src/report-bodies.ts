@@ -2,8 +2,10 @@
 
 import { itemAt, keyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
+import { drawRowValues } from "./page.tsx";
 import { keepPlace } from "./place.ts";
 import { answered, heldReport, turned } from "./rules/read-reports.ts";
+import type { ReadReport } from "./rules/read-reports.ts";
 import { getJson, sessionPath } from "./server.ts";
 import { put } from "./stores/keyed.ts";
 import * as RowStore from "./stores/rows.ts";
@@ -16,7 +18,7 @@ export function turnReport(of: ItemRef, open: boolean): void {
   const key = keyOf(of);
   const held = RowStore.readReports.value[key];
   const next = turned(item, held, open);
-  keepPlace(() => put(RowStore.readReports, key, next));
+  showReport(key, next);
   if (next.asked && !heldReport(item, held)?.asked) fetchBody(of, next.version);
 }
 
@@ -27,8 +29,15 @@ function fetchBody(of: ItemRef, version: string): void {
     .catch(() => null)
     .then((body) => {
       const report = answered(RowStore.readReports.value[key], version, body);
-      if (report) keepPlace(() => put(RowStore.readReports, key, report));
+      if (report) showReport(key, report);
     });
+}
+
+function showReport(key: string, report: ReadReport): void {
+  keepPlace(() => {
+    put(RowStore.readReports, key, report);
+    drawRowValues();
+  });
 }
 
 function bodyIn(reply: unknown): string {

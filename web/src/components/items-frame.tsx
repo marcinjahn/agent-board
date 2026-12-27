@@ -1,11 +1,12 @@
 /* The items of the session in their groups, with the search field, and the foot of the view. */
 
+import type { Signal } from "@preact/signals";
 import { createRef } from "preact";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
 import { archive, askToArchive, keepSession } from "../board-changes.ts";
-import { markCursor, searchBlurred, searchFocused, setQuery } from "../cursor.ts";
+import { searchBlurred, searchFocused, setQuery } from "../cursor.ts";
 import { isStored, REPORTS } from "../decisions-lists.ts";
 import type {
   GroupKey,
@@ -15,15 +16,21 @@ import type {
   ReportsFrame,
 } from "../decisions-lists.ts";
 import {
+  changeFinishedFold,
   changeItemsFold,
   changeReportsFold,
-  pressFinished,
   rememberFinished,
 } from "../folds.ts";
 import { sessionOf } from "../sessions.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import { GroupHeader } from "./group-header.tsx";
-import { DoneRow, MirroredRow, PullRequestRow, QueueRow, WaitingRow } from "./item-rows.tsx";
+import {
+  DoneRow,
+  MirroredRow,
+  PullRequestRow,
+  QueueRow,
+  WaitingRow,
+} from "./item-rows.tsx";
 import { ReadReportRow, UnreadReportRow } from "./report-rows.tsx";
 import { SectionHeader } from "./section-header.tsx";
 import { ViewFrame } from "./view-frame.tsx";
@@ -58,10 +65,21 @@ export function ItemsFrame({ lists }: { lists: ListsSnapshot }) {
 }
 
 /* The reports that the user has not read. */
-export function ReportsPart({ lists, reports }: { lists: ListsSnapshot; reports: ReportsFrame }) {
+export function ReportsPart({
+  lists,
+  reports,
+}: {
+  lists: ListsSnapshot;
+  reports: ReportsFrame;
+}) {
   const { head, group } = reports;
   return (
-    <ViewFrame frameKey={REPORTS} head={head} onFold={changeReportsFold} empty={null}>
+    <ViewFrame
+      frameKey={REPORTS}
+      head={head}
+      onFold={changeReportsFold}
+      empty={null}
+    >
       <ul class="list track reports" aria-labelledby={REPORTS + "/title"}>
         <Rows sid={lists.sid} group={group} searching={!!lists.query.trim()} />
       </ul>
@@ -122,11 +140,27 @@ type GroupProps = { sid: string; group: ItemGroup; searching: boolean };
 function OpenGroupOf(props: GroupProps) {
   switch (props.group.key) {
     case "queue":
-      return <OpenGroup {...props} id="h-queue" label="Needs you" list="queue" />;
+      return (
+        <OpenGroup {...props} id="h-queue" label="Needs you" list="queue" />
+      );
     case "prs":
-      return <OpenGroup {...props} id="h-prs" label="Pull requests, in merge order" list="track" />;
+      return (
+        <OpenGroup
+          {...props}
+          id="h-prs"
+          label="Pull requests, in merge order"
+          list="track"
+        />
+      );
     case "waiting":
-      return <OpenGroup {...props} id="h-wait" label="Waiting on others" list="track" />;
+      return (
+        <OpenGroup
+          {...props}
+          id="h-wait"
+          label="Waiting on others"
+          list="track"
+        />
+      );
     default:
       return null;
   }
@@ -140,7 +174,7 @@ function FinishedGroupOf(props: GroupProps) {
           {...props}
           toggleId="finished-prs-toggle"
           label="Closed pull requests"
-          remember={(open) => rememberFinished(SelectionStore.finishedPrsOpen, open)}
+          kept={SelectionStore.finishedPrsOpen}
         />
       );
     case "done":
@@ -149,7 +183,7 @@ function FinishedGroupOf(props: GroupProps) {
           {...props}
           toggleId="done-toggle"
           label="Finished items"
-          remember={(open) => rememberFinished(SelectionStore.doneOpen, open)}
+          kept={SelectionStore.doneOpen}
         />
       );
     default:
@@ -176,24 +210,24 @@ function OpenGroup({
   );
 }
 
-/* A section that is closed until the user opens it, which `remember` keeps. A search opens it without
-   that being remembered. */
+/* A section that is closed until the user opens it, which the signal `kept` remembers. A search
+   opens it without that being remembered. */
 function FinishedGroup({
   toggleId,
   label,
-  remember,
+  kept,
   ...props
-}: GroupProps & { toggleId: string; label: string; remember: (open: boolean) => void }) {
+}: GroupProps & { toggleId: string; label: string; kept: Signal<boolean> }) {
   const { sid, group } = props;
   const details = useRef<HTMLDetailsElement>(null);
-  /* A press opens and closes it as well, so the state of a redraw is written once per redraw and
-     not at every draw: another draw may come before the `toggle` event of a press. */
+  /* The browser may open it as well, so the state of a redraw is written once per redraw and not at
+     every draw: another draw may come before the `toggle` event that tells of it. */
   useLayoutEffect(() => {
     if (details.current) details.current.open = group.open;
   }, [group]);
   function toggled(open: boolean): void {
-    if (!SelectionStore.query.value.trim() && SelectionStore.sid.value === sid) remember(open);
-    markCursor();
+    if (!SelectionStore.query.value.trim() && SelectionStore.sid.value === sid)
+      rememberFinished(kept, open);
   }
   return (
     <details
@@ -206,11 +240,23 @@ function FinishedGroup({
         id={toggleId}
         onClick={(event) => {
           event.preventDefault();
-          if (details.current) pressFinished(event.currentTarget, details.current);
+          if (details.current)
+            changeFinishedFold(
+              kept,
+              !details.current.open,
+              event.currentTarget,
+            );
         }}
       >
         <h2>
-          <SectionHeader head={{ title: label, kind: null, count: group.count, progress: null }} />
+          <SectionHeader
+            head={{
+              title: label,
+              kind: null,
+              count: group.count,
+              progress: null,
+            }}
+          />
         </h2>
       </summary>
       <div class="view-body">
@@ -226,7 +272,13 @@ function Rows({ sid, group, searching }: GroupProps) {
   return (
     <>
       {group.rows.map((entry) => (
-        <ItemRow key={entry.key} sid={sid} group={group.key} entry={entry} searching={searching} />
+        <ItemRow
+          key={entry.key}
+          sid={sid}
+          group={group.key}
+          entry={entry}
+          searching={searching}
+        />
       ))}
     </>
   );
@@ -264,7 +316,13 @@ function ItemRow({
 
 /* Its buttons are for the session it was drawn for: while a redraw is held back another one may be
    selected. */
-export function Foot({ sid, confirming }: { sid: string; confirming: boolean }) {
+export function Foot({
+  sid,
+  confirming,
+}: {
+  sid: string;
+  confirming: boolean;
+}) {
   return (
     <div class="foot">
       <div class="acts">

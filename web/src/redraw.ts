@@ -8,14 +8,16 @@ import { readHeader } from "./components/session-header.tsx";
 import { rowElement } from "./components/tracked-row.ts";
 import {
   applyControlParts,
+  drawControlOf,
+  drawSideBySide,
+  fitColumns,
   rescaleTerminalSoon,
   showControl,
   showImageButton,
-  showSideBySide,
 } from "./control-view.ts";
 import { isInDecisions, markCursor } from "./cursor.ts";
 import { readLists, withItemAnew, withTakenBack } from "./decisions-lists.ts";
-import { showEndControl } from "./end-session.ts";
+import { drawEndControl } from "./end-session.ts";
 import { keyOf, refOf, rowKeyOf, rowOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import {
@@ -26,11 +28,13 @@ import {
   drawDecisions,
   drawPage,
   drawParts,
+  drawTogether,
   listScroll,
   measureBar,
   placeStartForm,
   sessionListHasFocus,
   settleSessionList,
+  standControlBar,
 } from "./page.tsx";
 import { keepPlace, noteRedraw, settleAfter } from "./place.ts";
 import type { Keep } from "./place.ts";
@@ -69,35 +73,46 @@ export function requestRedraw(): void {
   redraw();
 }
 
-/* Everything the page shows is brought up to date before anything is measured, so no layout ever
-   sees the page without its header or its lists. The Control view comes last, because a terminal
-   that opens takes its size from the room the measures leave it. */
+/* All that the stores say of the page is drawn in one render. Only then comes what reads the page:
+   it never sees it without its header or its lists, and the browser lays it out once. The terminal
+   comes last, because one that opens takes its size from the room the measures leave it. */
 function drawAll(): void {
   DrawingStore.renderDeferred.value = false;
   const focus = rememberFocus();
-  const session = (BoardStore.phase.value === "ready" && currentSession()) || null;
+  const session =
+    (BoardStore.phase.value === "ready" && currentSession()) || null;
   const shown = viewsShown(session);
+  const controlled = shown.control ? session : null;
   LayoutStore.shown.value = shown;
   /* Only under the bar is the list a page that can be open. */
-  if (LayoutStore.arrangement.value !== "phone") LayoutStore.pageOpen.value = false;
-  drawPage({ arrangement: LayoutStore.arrangement.value, shown });
-  applyControlParts(drawParts());
-  const decisions = readDecisions(session, shown);
-  DrawingStore.lists.value = decisions.lists;
-  drawDecisions(decisions);
-  const layoutChanged = showSideBySide(shown.decisions && shown.control);
-  if (decisions.lists) {
+  if (LayoutStore.arrangement.value !== "phone")
+    LayoutStore.pageOpen.value = false;
+  const { layoutChanged, settleEndControl } = drawTogether(() => {
+    drawPage({ arrangement: LayoutStore.arrangement.value, shown });
+    applyControlParts(drawParts());
+    const decisions = readDecisions(session, shown);
+    DrawingStore.lists.value = decisions.lists;
+    drawDecisions(decisions);
+    const layoutChanged = drawSideBySide(shown.decisions && shown.control);
+    drawControlOf(controlled);
+    showImageButton(controlled);
+    const settleEndControl = drawEndControl(controlled);
+    drawBar();
+    return { layoutChanged, settleEndControl };
+  });
+  standControlBar();
+  const resized = fitColumns();
+  if (DrawingStore.lists.value) {
     markCursor();
     askForDetails();
   }
   dropCopyAdvice();
   measureBar();
   placeStartForm();
-  if (layoutChanged) rescaleTerminalSoon();
-  const controlled = shown.control ? session : null;
+  if (layoutChanged || resized) rescaleTerminalSoon();
   showControl(controlled);
-  showImageButton(controlled);
-  showEndControl();
+  settleEndControl();
+  /* The bar says what the terminal does, which may just have been opened or closed. */
   drawBar();
   restoreFocus(focus);
 }
@@ -115,9 +130,13 @@ function viewsShown(session: ListedSession | null): ShownViews {
 }
 
 /* The parts around the terminal are to be chosen before, since they say what form the header has. */
-function readDecisions(session: ListedSession | null, shown: ShownViews): DecisionsSnapshot {
+function readDecisions(
+  session: ListedSession | null,
+  shown: ShownViews,
+): DecisionsSnapshot {
   const header = readHeader(session, shown);
-  const listed = session && !session.unreadable && shown.decisions ? session : null;
+  const listed =
+    session && !session.unreadable && shown.decisions ? session : null;
   return {
     /* The Control view alone keeps the header. */
     hidden: !shown.decisions && !header.content,
@@ -153,16 +172,19 @@ export function redrawItem(of: ItemRef): void {
   DrawingStore.renderDeferred.value = true;
   const lists = DrawingStore.lists.value;
   const session = currentSession();
-  if (!lists || !session || lists.sid !== session.id || of.sid !== session.id) return;
+  if (!lists || !session || lists.sid !== session.id || of.sid !== session.id)
+    return;
   const top = listScroll();
   const shown = LayoutStore.shown.value;
   keepPlace(() => {
     const focus = rememberFocus();
     const anew = withItemAnew(lists, session, of);
     DrawingStore.lists.value = anew;
-    changeDecisions({ header: readHeader(session, shown), lists: anew });
-    drawPage({ arrangement: LayoutStore.arrangement.value, shown });
-    drawBarTitle();
+    drawTogether(() => {
+      changeDecisions({ header: readHeader(session, shown), lists: anew });
+      drawPage({ arrangement: LayoutStore.arrangement.value, shown });
+      drawBarTitle();
+    });
     markCursor();
     restoreFocus(focus);
   });
@@ -191,8 +213,16 @@ function drawTakenBack(): void {
 /* Has a redraw that waits made up for once what held it back may be over. */
 export function followHolds(): void {
   document.addEventListener("focusout", drawDeferredSoon);
-  for (const type of ["mousedown", "mouseup", "mousemove", "pointercancel"] as const)
-    window.addEventListener(type, followPress, { capture: true, passive: true });
+  for (const type of [
+    "mousedown",
+    "mouseup",
+    "mousemove",
+    "pointercancel",
+  ] as const)
+    window.addEventListener(type, followPress, {
+      capture: true,
+      passive: true,
+    });
   /* Not captured: that would also bring the blur of every field. */
   window.addEventListener("blur", followPress);
 }
@@ -209,7 +239,9 @@ function followPress(event: Event): void {
   const { type, target } = event;
   const before = DrawingStore.pressed.value;
   const buttons =
-    event instanceof MouseEvent ? { button: event.button, buttons: event.buttons } : {};
+    event instanceof MouseEvent
+      ? { button: event.button, buttons: event.buttons }
+      : {};
   DrawingStore.pressed.value = SessionFollow.pressed(before, {
     type,
     ...buttons,
@@ -226,7 +258,10 @@ type Focus = HadFocus & { element: Element };
 
 function rememberFocus(): Focus | null {
   const element = document.activeElement;
-  if (!element || !(isInDecisions(element) || barHasFocus() || sessionListHasFocus()))
+  if (
+    !element ||
+    !(isInDecisions(element) || barHasFocus() || sessionListHasFocus())
+  )
     return null;
   const row = rowOf(element);
   return {
@@ -239,11 +274,20 @@ function rememberFocus(): Focus | null {
 
 /* An element that stays may have been disabled, and then it does not keep the focus either. */
 function restoreFocus(had: Focus | null): void {
-  if (!had || (document.activeElement === had.element && !isDisabled(had.element))) return;
+  if (
+    !had ||
+    (document.activeElement === had.element && !isDisabled(had.element))
+  )
+    return;
   const id = SessionFollow.focusAfter(had, (id) => {
     const element = document.getElementById(id);
     const row = element && rowOf(element);
-    return element && { item: row && keyOf(refOf(row)), disabled: isDisabled(element) };
+    return (
+      element && {
+        item: row && keyOf(refOf(row)),
+        disabled: isDisabled(element),
+      }
+    );
   });
   if (id) document.getElementById(id)?.focus({ preventScroll: true });
 }

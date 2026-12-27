@@ -12,18 +12,42 @@ import * as PhoneBar from "./components/phone-bar.tsx";
 import { readRowValues } from "./components/row-values.ts";
 import * as SessionsList from "./components/sessions-list.tsx";
 import type { MoreBelow } from "./components/sessions-list.tsx";
-import { focusStartButton, startButtonHasFocus } from "./components/start-button.tsx";
-import { focusStartForm, isInStartForm, placeStartForm } from "./components/start-form.tsx";
+import {
+  focusStartButton,
+  startButtonHasFocus,
+} from "./components/start-button.tsx";
+import {
+  focusStartForm,
+  isInStartForm,
+  placeStartForm,
+} from "./components/start-form.tsx";
 import { readRail } from "./components/terminal-rail.tsx";
-import { isInControlBar, markMenuOpen, placeControlBar } from "./control-bar.ts";
+import {
+  isInControlBar,
+  markMenuOpen,
+  placeControlBar,
+} from "./control-bar.ts";
 import { rescaleTerminalSoon } from "./control-view.ts";
-import { barStands, writeArrangement, writeBarHeight, writeSessionsOpen } from "./frame.ts";
-import { chooseParts, closeControlView, handleValues, leaveControlView } from "./layout.ts";
+import {
+  barStands,
+  writeArrangement,
+  writeBarHeight,
+  writeSessionsOpen,
+} from "./frame.ts";
+import {
+  chooseParts,
+  closeControlView,
+  handleValues,
+  leaveControlView,
+} from "./layout.ts";
 import { keepPlace } from "./place.ts";
-import type { Place } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import { hasBesideTerminal } from "./sessions.ts";
-import type { Arrangement, ControlParts, ShownViews } from "./rules/page-layout.ts";
+import type {
+  Arrangement,
+  ControlParts,
+  ShownViews,
+} from "./rules/page-layout.ts";
 import * as StartForm from "./start-form.ts";
 import type { StartRequest } from "./start-form.ts";
 import * as BoardStore from "./stores/board.ts";
@@ -33,7 +57,10 @@ import * as StartFormStore from "./stores/start-form.ts";
 export { cutAdjustment, cutStrandedAdjustment } from "./components/handle.tsx";
 export { mainScroll } from "./components/page.tsx";
 export { barBottom, barHasFocus, barHeight } from "./components/phone-bar.tsx";
-export { listScroll, revealNewCurrentTab } from "./components/sessions-list.tsx";
+export {
+  listScroll,
+  revealNewCurrentTab,
+} from "./components/sessions-list.tsx";
 export { isInStartForm, placeStartForm } from "./components/start-form.tsx";
 export { focusRailButton } from "./components/terminal-rail.tsx";
 
@@ -62,7 +89,6 @@ let drawn: PageProps = {
   snapshot: null,
   decisions: null,
   rowValues: readRowValues(),
-  place: null,
   control: NO_CONTROL,
   bar: { views: null, menuUsable: false, title: null },
   barShown: false,
@@ -97,7 +123,10 @@ export function mountPage(): void {
 }
 
 /* Brings the frame up to date before it returns. */
-export function drawPage(chosen: { arrangement: Arrangement; shown: ShownViews }): void {
+export function drawPage(chosen: {
+  arrangement: Arrangement;
+  shown: ShownViews;
+}): void {
   /* First, because the rows are laid out by it. */
   writeArrangement(chosen.arrangement, chosen.shown);
   writeSessionsOpen(LayoutStore.pageOpen.value);
@@ -125,11 +154,6 @@ export function changeDecisions(
   if (drawn.decisions) draw({ decisions: { ...drawn.decisions, ...change } });
 }
 
-/* Ends a change of heights: once all is drawn, the page is settled by what it showed before. */
-export function drawPlace(place: Place): void {
-  draw({ place });
-}
-
 /* What the rows show of the user's doing: what is copied, folded, typed or was not saved. */
 export function drawRowValues(): void {
   draw({});
@@ -139,7 +163,8 @@ export function drawRowValues(): void {
 export function drawControl(change: Partial<ControlSnapshot>): boolean {
   const control = { ...drawn.control, ...change };
   const changed = (Object.keys(change) as (keyof ControlSnapshot)[]).some(
-    (key) => JSON.stringify(control[key]) !== JSON.stringify(drawn.control[key]),
+    (key) =>
+      JSON.stringify(control[key]) !== JSON.stringify(drawn.control[key]),
   );
   if (changed) draw({ control });
   return changed;
@@ -159,24 +184,31 @@ export function setNote(text: string): void {
   });
 }
 
-/* Shows the bar where the parts around the terminal include it, and puts the Control bar into its
-   place. Gives those parts. */
+/* Shows the bar where the parts around the terminal include it, and gives those parts. */
 export function drawParts(): ControlParts {
   const parts = chooseParts();
   draw({ barShown: parts.bar });
   if (!parts.bar) showSessionMenu(false);
-  placeControlBar(barStands() ? PhoneBar.barElement() : null);
   return parts;
 }
 
-/* After the terminal of the session is there or gone, because the bar says what it does. */
-export function drawBar(): void {
-  draw({ bar: PhoneBar.readBar() });
+/* Puts the Control bar where the arrangement has it, once the bar is drawn. */
+export function standControlBar(): void {
+  placeControlBar(barStands() ? PhoneBar.barElement() : null);
 }
 
-/* Has the bar say anew what it says of the session, its terminal and the other sessions. */
+/* Has the bar say anew what it says, a part of which is what the terminal does. */
+export function drawBar(): void {
+  changeBar(PhoneBar.readBar());
+}
+
+/* The same only for the session, its terminal and the other sessions. */
 export function drawBarTitle(): void {
-  if (barStands()) draw({ bar: { ...drawn.bar, title: PhoneBar.readBarTitle() } });
+  if (barStands()) changeBar({ ...drawn.bar, title: PhoneBar.readBarTitle() });
+}
+
+function changeBar(bar: PhoneBar.BarSnapshot): void {
+  if (JSON.stringify(bar) !== JSON.stringify(drawn.bar)) draw({ bar });
 }
 
 export function measureBar(): void {
@@ -198,16 +230,40 @@ export function drawTimeLabels(): void {
 export function drawHandleValues(): void {
   const before = drawn.handleValues;
   const values = {
-    "sessions-handle": handleValues("sessions-handle") ?? before["sessions-handle"],
+    "sessions-handle":
+      handleValues("sessions-handle") ?? before["sessions-handle"],
     divider: handleValues("divider") ?? before.divider,
   };
-  if (JSON.stringify(values) !== JSON.stringify(before)) draw({ handleValues: values });
+  if (JSON.stringify(values) !== JSON.stringify(before))
+    draw({ handleValues: values });
+}
+
+let gathering = false;
+
+/* Draws all that `gather` changes in one render, before it returns. Until then the page is as it
+   was, so `gather` neither measures it nor asks what it holds. */
+export function drawTogether<Result>(gather: () => Result): Result {
+  if (gathering) return gather();
+  gathering = true;
+  let result: Result;
+  try {
+    result = gather();
+  } finally {
+    gathering = false;
+  }
+  renderPage();
+  return result;
 }
 
 function draw(change: Partial<PageProps>): void {
+  drawn = { ...drawn, ...change };
+  if (!gathering) renderPage();
+}
+
+function renderPage(): void {
   const wrap = document.querySelector(".wrap");
   if (!wrap) throw new Error("index.html has no .wrap to mount the page in");
-  drawn = { ...drawn, rowValues: readRowValues(), ...change };
+  drawn = { ...drawn, rowValues: readRowValues() };
   render(<Page {...drawn} />, wrap);
 }
 
@@ -241,12 +297,16 @@ export function closeSessionsPage(): void {
 export function showSessionMenu(open: boolean): void {
   LayoutStore.menuOpen.value = open;
   markMenuOpen(open);
-  draw({ menuOpen: open });
+  if (drawn.menuOpen !== open) draw({ menuOpen: open });
 }
 
 function closeMenuBeside({ target }: PointerEvent): void {
   if (!LayoutStore.menuOpen.value) return;
-  if (target instanceof Node && (isInControlBar(target) || PhoneBar.isInMenuButton(target))) return;
+  if (
+    target instanceof Node &&
+    (isInControlBar(target) || PhoneBar.isInMenuButton(target))
+  )
+    return;
   showSessionMenu(false);
 }
 
@@ -338,7 +398,8 @@ function showRowsBelow(): void {
 
 function drawMoreBelow(change: Partial<MoreBelow>): void {
   const moreBelow = { ...drawn.moreBelow, ...change };
-  if (JSON.stringify(moreBelow) !== JSON.stringify(drawn.moreBelow)) draw({ moreBelow });
+  if (JSON.stringify(moreBelow) !== JSON.stringify(drawn.moreBelow))
+    draw({ moreBelow });
 }
 
 /* ---------- the focus in the list and on the start button ---------- */

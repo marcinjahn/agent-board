@@ -443,21 +443,21 @@ keeps such a board running and needs no Playwright.
   `npm run build`, `npm test` and `npm run test:browser`.
 - A store is a module of `web/src/stores/` whose signals own one part of the page's state:
 
-  | Store              | What it owns                                                                   |
-  | ------------------ | ------------------------------------------------------------------------------ |
-  | `addresses.ts`     | the board's addresses and the panel that brings one to a phone                 |
+  | Store              | What it owns                                                                    |
+  | ------------------ | ------------------------------------------------------------------------------- |
+  | `addresses.ts`     | the board's addresses and the panel that brings one to a phone                  |
   | `board.ts`         | what was last read from the server about its sessions, and how the reading goes |
-  | `drawing.ts`       | what was drawn last, which only the page's own drawing reads                   |
-  | `ending.ts`        | ending a session: the confirmation, the requests and the last failure          |
-  | `images.ts`        | the images given to the shown session that are not in its prompt yet           |
-  | `layout.ts`        | the arrangement of the page, the keyboard and the handles between columns      |
-  | `notifications.ts` | the notification switches and the subscription to push notifications           |
-  | `remembered.ts`    | what the browser remembers from one visit to the next, and its storage         |
-  | `rows.ts`          | what the user has begun, changed, copied or folded in the rows                 |
-  | `selection.ts`     | the selected session and what of it is shown                                   |
-  | `start-form.ts`    | the form that starts a session, and the starts this page made                  |
-  | `tap.ts`           | a tap on a notification: awaited, where it lands and the row it points at      |
-  | `terminal.ts`      | the terminal of the open Control view and its connection                       |
+  | `drawing.ts`       | what was drawn last, which only the page's own drawing reads                    |
+  | `ending.ts`        | ending a session: the confirmation, the requests and the last failure           |
+  | `images.ts`        | the images given to the shown session that are not in its prompt yet            |
+  | `layout.ts`        | the arrangement of the page, the keyboard and the handles between columns       |
+  | `notifications.ts` | the notification switches and the subscription to push notifications            |
+  | `remembered.ts`    | what the browser remembers from one visit to the next, and its storage          |
+  | `rows.ts`          | what the user has begun, changed, copied or folded in the rows                  |
+  | `selection.ts`     | the selected session and what of it is shown                                    |
+  | `start-form.ts`    | the form that starts a session, and the starts this page made                   |
+  | `tap.ts`           | a tap on a notification: awaited, where it lands and the row it points at       |
+  | `terminal.ts`      | the terminal of the open Control view and its connection                        |
 
   `stores/keyed.ts` is no store: its `put()` and `drop()` change a signal that holds a record by
   key. Keep these rules:
@@ -468,6 +468,7 @@ keeps such a board running and needs no Playwright.
   - `web/src/start-form.ts` has the requests of the start form and the course of a start, and writes
     only `stores/start-form.ts`. An answer that comes late changes nothing in a form opened since.
   - The browser's storage is reached only through `stores/remembered.ts`.
+
 - The page's frame is `Page` of `components/page.tsx`. `page.tsx` mounts it, which `main.ts` has it
   do before anything looks up or wires an element, and has what other modules ask of it. Its parts
   are the phone's bar
@@ -501,8 +502,14 @@ keeps such a board running and needs no Playwright.
   - The notifications control, the panel with the page's address for a phone and the start form,
     which stand outside the lists, subscribe to the signals they read and redraw themselves.
 
-  In a redraw everything is brought up to date before anything is measured, and the terminal comes
-  last: keep the order of `drawAll()` in `redraw.ts`.
+  A redraw renders the page once. `drawAll()` of `redraw.ts` gathers all snapshots within
+  `drawTogether()` of `page.tsx`, which renders when it ends; what is gathered there neither measures
+  the page nor asks what it holds. Only then come the steps that read the page, in this order: the
+  Control bar's place, the columns' widths, the rows' tab index, the bar's height, the start form,
+  the terminal, which comes after every measure because one that opens takes its size from the room
+  left, and the focus. A step draws again only where it changed what is shown, as an opened terminal
+  changes the bar. A draw outside `drawTogether()` renders at once.
+
 - What the page shows in place of a session is in `components/page-states.tsx`. A further state is
   added there alone: to `PageState`, its case in `readPageState()` and its text in `PageStateText`.
 - `web/src/board-reading.ts` reads the board (`poll()`, `refresh()`) and takes it into the stores
@@ -568,7 +575,7 @@ keeps such a board running and needs no Playwright.
   `nextKeyboard()` over time, which remembers heights by window width and records them only once
   width and height have been still for `KEYBOARD_SETTLE_MS`, kept shorter than the `settleMs` of
   `terminal-size.ts` so that the session is resized once), the
-  recognition of the Alt+` chord, the status line's greatest height (`statusRoom()`, applied by
+  recognition of the `` Alt+` `` chord, the status line's greatest height (`statusRoom()`, applied by
   `fitImageStatus()`) and what counts as a short upright screen (`shortUpright()`, the class
   `short-upright` on `.wrap`). The layout's CSS is
   keyed on attributes of `.wrap`, which only `frame.ts` writes, first of all `data-arrangement` and `data-view`
@@ -734,9 +741,12 @@ keeps such a board running and needs no Playwright.
   be well formed. Which `commands` the server accepts is `board_core::commands`.
 - `list-update.ts` holds the rules by which the Decisions view's lists change while they are on
   screen: the `steps` that turn one keyed list into another (`steps()`), the `mark`,
-  a string of all a row is drawn from (`rowMark()`), the row whose place says how far the page
+  a string of all a row is drawn from (`rowMark()`), the rows in sight, found by measuring as few as
+  can be (`rowsInArea()`), the row whose place says how far the page
   shifted (`lookedAt()`) and the `correction`, the one scroll by a difference after an update
-  (`correction()`, `restAfter()`).
+  (`correction()`, `restAfter()`). `list-outline.ts` holds the outline of the lists, their parts and
+  the rows in them: which rows are not folded away (`openRowsOf()`) and the steps between two
+  outlines (`stepsBetween()`).
 - `read-reports.ts` holds what the page keeps of a read report whose body it fetched, until the
   session writes the report again; `web/src/report-bodies.ts` does the fetching and
   `components/report-rows.tsx` draws the rows of reports.
@@ -808,16 +818,19 @@ keeps such a board running and needs no Playwright.
   reported as a change that was not saved. A second change to the same row is ignored until then.
 - The browser's scroll anchoring stays on: nothing sets `overflow-anchor`, and an update sets no
   margin, padding, width, height or position on the lists' containers. `keepPlace()` of `place.ts`
-  runs a change and then corrects what anchoring left, in the one layout effect of
-  `components/decisions-view.tsx`, once all is drawn; the same effect takes the reader to what a
-  tapped notification named (`settlePlace()`). A change made outside a redraw that can change a
-  height above or in the lists goes through it: `setNote()`, `showCopied()`, `showBoard()` of
+  runs a change, which has drawn itself when it returns, and then calls `settlePlace()`, which
+  corrects what anchoring left and takes the reader to what a tapped notification named. A change of
+  `stores/rows.ts` draws itself with `drawRowValues()`. A change made outside a redraw that can
+  change a height above or in the lists goes through it: `setNote()`, `showCopied()`, `showBoard()` of
   `board-reading.ts`, the rewrite of the time labels every 30 seconds, `sizeColumns()` of
   `layout.ts`, through which every change of the columns' widths passes, and `showPendingRow()`, when
   the row of pending images comes, goes or moves. What is corrected by is the row being looked at, or,
   where the user folds or unfolds a part of a view or a whole section, the header they pressed:
-  `redraw()` and `keepPlace()` take it, and `pressFinished()` of `folds.ts` opens a `<details>`
-  section itself, so that the header is seen before it opens. The user's own opening of the start form
+  `redraw()` and `keepPlace()` take it, and then only it and the first row in sight, which serves
+  when the header is gone afterwards, are measured before the change. A press on the header of a
+  `<details>` section goes to `changeFinishedFold()` of `folds.ts`, whose redraw opens or closes the
+  section, so that the header is seen before. Which rows are not folded away follows from the lists
+  that are drawn (`openRows()`), for `markCursor()` too. The user's own opening of the start form
   does not go through it. At its very top and end the page does what every web page does, on purpose:
   there is no correction at the top, and what the end of the page leaves of one is dropped, so a
   header moves down where folding leaves the page too short to be scrolled as far as before.
@@ -950,6 +963,7 @@ keeps such a board running and needs no Playwright.
 
   `npm run check` then tells which type has to follow. CI never sets the variable. The samples hold
   made-up data only.
+
 - `web/tests/unit/terminal-size-session.ts` and `terminal-size-model.ts` are a model of a session with
   several pages, desktop terminals, relays and a session host, in which every message waits at every
   hop. `terminal-size-arbiter.ts` is the rule of `size_arbiter.rs` in TypeScript: change both
@@ -968,6 +982,7 @@ keeps such a board running and needs no Playwright.
   ```sh
   WRITE_TERMINAL_SIZE_SESSIONS=1 npx vitest run tests/unit/terminal-size-recording.test.ts
   ```
+
 - `web/tests/browser/` is the browser suite (`npm run test:browser`, Chromium only), which CI runs:
   the built page on a throwaway board of made-up sessions (`scripts/lib/throwaway-board.mjs`, which
   the picture script uses too), with a scripted stand-in for the terminal's WebSocket. For several

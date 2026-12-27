@@ -4,11 +4,17 @@ import { test } from "vitest";
 import {
   steps,
   rowMark,
+  rowsInArea,
   lookedAt,
   correction,
   restAfter,
 } from "../../src/rules/list-update.ts";
-import type { PlacedRow, Row, RowSource, Step } from "../../src/rules/list-update.ts";
+import type {
+  PlacedRow,
+  Row,
+  RowSource,
+  Step,
+} from "../../src/rules/list-update.ts";
 
 /* "a b:2" is the row `a` with the mark "1" and the row `b` with the mark "2". */
 function list(text: string): Row[] {
@@ -24,7 +30,9 @@ function list(text: string): Row[] {
 /* Applies the steps as a page would to its elements: a row is an object that stays the same one
    unless a step replaces it. */
 function apply(before: Row[], wanted: Row[], todo: Step[]) {
-  const rows: { key: string; mark: string | undefined }[] = before.map((row) => ({ ...row }));
+  const rows: { key: string; mark: string | undefined }[] = before.map(
+    (row) => ({ ...row }),
+  );
   const marks = new Map(wanted.map((row) => [row.key, row.mark]));
   const place = (key: string) => {
     const at = rows.findIndex((row) => row.key === key);
@@ -281,6 +289,52 @@ function placed(keys: string, top: number): PlacedRow[] {
   }));
 }
 
+function keysInArea(rows: PlacedRow[], most = Infinity) {
+  return rowsInArea(rows, (row) => row, AREA, most).map(({ key }) => key);
+}
+
+test("the rows in the area are those with any part inside it, from top to bottom", () => {
+  assert.deepStrictEqual(keysInArea(placed("a b c d e f", -60)), [
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+  ]);
+  assert.deepStrictEqual(keysInArea(placed("a b c d e f", -50)), [
+    "b",
+    "c",
+    "d",
+    "e",
+  ]);
+  assert.deepStrictEqual(keysInArea(placed("a b c", -60), 1), ["b"]);
+  assert.deepStrictEqual(keysInArea(placed("a", -50)), []);
+  assert.deepStrictEqual(keysInArea(placed("a", 450)), []);
+  assert.deepStrictEqual(keysInArea([]), []);
+});
+
+test("the first row in the area of a long list is found by measuring few of its rows", () => {
+  const rows = placed(
+    Array.from({ length: 1000 }, (_, index) => "r" + index).join(" "),
+    -50000,
+  );
+  let measured = 0;
+  const found = rowsInArea(
+    rows,
+    (row) => {
+      measured++;
+      return row;
+    },
+    AREA,
+    1,
+  );
+  assert.deepStrictEqual(
+    found.map(({ key }) => key),
+    ["r500"],
+  );
+  assert.ok(measured <= 12, `${measured} rows were measured`);
+});
+
 function lookedAtAfter(rows: PlacedRow[], before: string, wanted: string) {
   return lookedAt(rows, AREA, steps(list(before), list(wanted)));
 }
@@ -337,12 +391,16 @@ test("a view that comes or goes above the items leaves the item on screen in its
     ["v1 new v2", 100],
     ["v2", -100],
   ] as const) {
-    const applied = [...steps(views, list(wanted)), ...steps(list("i1 i2"), list("i1 i2"))];
+    const applied = [
+      ...steps(views, list(wanted)),
+      ...steps(list("i1 i2"), list("i1 i2")),
+    ];
     const key = lookedAt(before, AREA, applied);
     assert.strictEqual(key, "i1", wanted);
     const { top } = before.find((row) => row.key === key)!;
     assert.strictEqual(
-      correction({ before: top, after: top + height, scroll: 500, rest: 0 }).distance,
+      correction({ before: top, after: top + height, scroll: 500, rest: 0 })
+        .distance,
       height,
     );
   }
@@ -350,7 +408,10 @@ test("a view that comes or goes above the items leaves the item on screen in its
 
 test("a view that goes while it is partly on screen leaves the item below it in its place", () => {
   const applied = steps(list("v1 v2"), list("v1"));
-  assert.strictEqual(lookedAt(placed("v1 v2 i1 i2", -140), AREA, applied), "i1");
+  assert.strictEqual(
+    lookedAt(placed("v1 v2 i1 i2", -140), AREA, applied),
+    "i1",
+  );
 });
 
 test("a row with no part inside the area is not looked at", () => {

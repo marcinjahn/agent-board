@@ -4,8 +4,8 @@ import { outlineOf } from "./decisions-lists.ts";
 import type { ListsSnapshot } from "./decisions-lists.ts";
 import { rowElement } from "./components/tracked-row.ts";
 import { barStands, drawnAs } from "./frame.ts";
-import { barBottom, drawPlace, mainScroll } from "./page.tsx";
-import { rowsOf, stepsBetween } from "./rules/list-outline.ts";
+import { barBottom, mainScroll } from "./page.tsx";
+import { openRowsOf, stepsBetween } from "./rules/list-outline.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import type { Area, PlacedRow } from "./rules/list-update.ts";
 import * as DrawingStore from "./stores/drawing.ts";
@@ -19,10 +19,17 @@ export type Keep = boolean | Element;
 /* Found again by its id, as a draw may give it another element. */
 type Header = { id: string; top: number };
 
-type Seen = { rows: PlacedRow[]; area: Area; scroll: number; header: Header | null };
+/* `rows` are those in sight, from top to bottom; with a header only the first of them, for when the
+   header is gone after the change. */
+type Seen = {
+  rows: PlacedRow[];
+  area: Area;
+  scroll: number;
+  header: Header | null;
+};
 
-/* What the page showed before a change, for the layout effect that settles it. */
-export type Place = {
+/* What the page showed before a change. */
+type Place = {
   lists: ListsSnapshot | null;
   /** What was in sight; null where the change is not made up for. */
   seen: Seen | null;
@@ -30,14 +37,16 @@ export type Place = {
   redrawn: boolean;
 };
 
+type OpenRow = { key: string; element: HTMLElement };
+
 type Moved = { before: number; after: number };
 
 let keeping: Place | null = null;
 
-/* Runs `change`, which may change the height of anything on the page, and keeps what is on screen
-   where it was. Browsers with scroll anchoring mostly do so themselves; the correction makes up for
-   what is left, which is all of it in a browser without. Within another call it only runs, and the
-   outer call corrects once for everything.
+/* Runs `change`, which may change the height of anything on the page and has drawn it when it
+   returns, and keeps what is on screen where it was. Browsers with scroll anchoring mostly do so
+   themselves; the correction makes up for what is left, which is all of it in a browser without.
+   Within another call it only runs, and the outer call corrects once for everything.
 
    With `header`, what folds or unfolds what stands below it, it is that header that stays, whatever
    is in sight above or below. Only where the page gets too short to be scrolled so far does it move,
@@ -63,7 +72,7 @@ export function settleAfter(change: () => void, keep: Keep): void {
   } finally {
     keeping = null;
   }
-  drawPlace({ ...place });
+  settlePlace(place);
 }
 
 /* Says that the change under way is a redraw. */
@@ -96,35 +105,42 @@ export function areaSeen(): Area {
 }
 
 function whatIsSeen(header: Element | null): Seen {
+  const area = areaSeen();
   return {
-    rows: shownRows(),
-    area: areaSeen(),
+    rows: ListUpdate.rowsInArea(
+      openRows(),
+      placed,
+      area,
+      header ? 1 : Infinity,
+    ),
+    area,
     scroll: decisionsScroller().scrollTop,
-    header: header && { id: header.id, top: header.getBoundingClientRect().top },
+    header: header && {
+      id: header.id,
+      top: header.getBoundingClientRect().top,
+    },
   };
 }
 
-/* Whether a row is on the page to be seen, neither folded away nor in a closed group. A browser may
-   give a row inside a closed <details> boxes all the same. */
-export function isInSight(row: HTMLElement): boolean {
-  const details = row.closest("details");
-  return row.offsetParent !== null && (!details || details.open);
-}
-
-/* The rows of both columns that are on the page to be seen, from top to bottom. */
-function shownRows(): PlacedRow[] {
+/* The rows that are on the page to be seen, neither folded away nor in a closed group, from top to
+   bottom. It follows from the lists that are drawn, so nothing is measured. */
+export function openRows(): OpenRow[] {
   const lists = DrawingStore.lists.value;
   if (!lists) return [];
-  return rowsOf(outlineOf(lists)).flatMap(({ key }) => {
+  return openRowsOf(outlineOf(lists)).flatMap(({ key }) => {
     const element = rowElement(key);
-    if (!element || !isInSight(element)) return [];
-    const { top, bottom } = element.getBoundingClientRect();
-    return [{ key, top, bottom }];
+    return element ? [{ key, element }] : [];
   });
 }
 
-/* Brings what was in sight before a change back to where it was. */
-export function settlePlace({ lists, seen, redrawn }: Place): void {
+function placed({ key, element }: OpenRow): PlacedRow {
+  const { top, bottom } = element.getBoundingClientRect();
+  return { key, top, bottom };
+}
+
+/* Brings what was in sight before a change back to where it was, and takes the reader to where a
+   redraw is to show them. */
+function settlePlace({ lists, seen, redrawn }: Place): void {
   const now = DrawingStore.lists.value;
   if (seen && lists) {
     if (!now) leave(lists.sid, seen);
@@ -138,17 +154,27 @@ export function settlePlace({ lists, seen, redrawn }: Place): void {
 /* Where the top of a pressed header was and is now; null where there is none, or it is gone. */
 function headerMoved({ header }: Seen): Moved | null {
   const element = header && document.getElementById(header.id);
-  return element ? { before: header.top, after: element.getBoundingClientRect().top } : null;
+  return element
+    ? { before: header.top, after: element.getBoundingClientRect().top }
+    : null;
 }
 
 /* The same for the row that was being looked at. */
-function rowMoved({ rows, area }: Seen, before: ListsSnapshot, now: ListsSnapshot): Moved | null {
-  const after = new Map(shownRows().map((row) => [row.key, row.top]));
+function rowMoved(
+  { rows, area }: Seen,
+  before: ListsSnapshot,
+  now: ListsSnapshot,
+): Moved | null {
+  const after = new Map(openRows().map((row) => [row.key, row]));
   const still = rows.filter((row) => after.has(row.key));
-  const key = ListUpdate.lookedAt(still, area, stepsBetween(outlineOf(before), outlineOf(now)));
+  const key = ListUpdate.lookedAt(
+    still,
+    area,
+    stepsBetween(outlineOf(before), outlineOf(now)),
+  );
   const lookedAt = still.find((row) => row.key === key);
-  if (!lookedAt) return null;
-  return { before: lookedAt.top, after: after.get(lookedAt.key) ?? lookedAt.top };
+  const row = lookedAt && after.get(lookedAt.key);
+  return row ? { before: lookedAt.top, after: placed(row).top } : null;
 }
 
 function correct(seen: Seen, before: ListsSnapshot, now: ListsSnapshot): void {
@@ -159,7 +185,10 @@ function correct(seen: Seen, before: ListsSnapshot, now: ListsSnapshot): void {
   const correction = ListUpdate.correction({
     ...moved,
     scroll,
-    rest: last.shownAs === now.shownAs && last.scroll === scroll ? last.distance : 0,
+    rest:
+      last.shownAs === now.shownAs && last.scroll === scroll
+        ? last.distance
+        : 0,
   });
   let { rest } = correction;
   const scroller = decisionsScroller();
@@ -179,7 +208,9 @@ function correct(seen: Seen, before: ListsSnapshot, now: ListsSnapshot): void {
 function leave(sid: string, { rows, area, scroll }: Seen): void {
   const key = scroll > 0 ? ListUpdate.lookedAt(rows, area, []) : null;
   const row = rows.find((shown) => shown.key === key);
-  DrawingStore.placeLeft.value = row ? { sid, key: row.key, offset: row.top - area.top } : null;
+  DrawingStore.placeLeft.value = row
+    ? { sid, key: row.key, offset: row.top - area.top }
+    : null;
 }
 
 /* Scrolls lists that are on the page again to where they were left; says whether it could. */
@@ -187,10 +218,10 @@ function goBack(): boolean {
   const left = DrawingStore.placeLeft.value;
   DrawingStore.placeLeft.value = null;
   if (!left || left.sid !== SelectionStore.sid.value) return false;
-  const row = shownRows().find((shown) => shown.key === left.key);
+  const row = openRows().find((shown) => shown.key === left.key);
   if (!row) return false;
   decisionsScroller().scrollBy({
-    top: row.top - areaSeen().top - left.offset,
+    top: placed(row).top - areaSeen().top - left.offset,
     behavior: "instant",
   });
   return true;
@@ -198,7 +229,10 @@ function goBack(): boolean {
 
 /* The Decisions view starts at its top when another session comes on screen, and lists that are
    shown again after they were not go back to where they were. */
-function startAtTop(before: ListsSnapshot | null, now: ListsSnapshot | null): void {
+function startAtTop(
+  before: ListsSnapshot | null,
+  now: ListsSnapshot | null,
+): void {
   const arrived = DrawingStore.drawnSid.value !== SelectionStore.sid.value;
   const shownAgain = !!now && now.shownAs !== before?.shownAs;
   DrawingStore.drawnSid.value = SelectionStore.sid.value;
@@ -212,7 +246,7 @@ function startAtTop(before: ListsSnapshot | null, now: ListsSnapshot | null): vo
 function land(sid: string): void {
   const landing = TapStore.landing.value;
   if (landing?.sid !== sid) return;
-  const row = landing.key === null ? null : rowElement(landing.key);
-  if (row && isInSight(row)) row.scrollIntoView({ block: "start", behavior: "instant" });
+  const row = openRows().find(({ key }) => key === landing.key);
+  if (row) row.element.scrollIntoView({ block: "start", behavior: "instant" });
   else decisionsScroller().scrollTo({ top: 0, behavior: "instant" });
 }

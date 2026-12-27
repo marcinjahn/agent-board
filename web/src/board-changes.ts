@@ -7,7 +7,7 @@ import { rowElement } from "./components/tracked-row.ts";
 import { itemAt, keyOf, placeOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
-import { drawRowValues, setNote } from "./page.tsx";
+import { drawRowValues, drawTogether, setNote } from "./page.tsx";
 import { keepPlace } from "./place.ts";
 import { redraw, redrawItem, requestRedraw } from "./redraw.ts";
 import { rowsOf } from "./rules/list-outline.ts";
@@ -43,7 +43,8 @@ async function send(path: string, body: unknown): Promise<void> {
   const response = await postJson(path, body);
   if (response.ok) return;
   const said: unknown = await response.json().catch(() => null);
-  const error = said && typeof said === "object" && "error" in said ? said.error : null;
+  const error =
+    said && typeof said === "object" && "error" in said ? said.error : null;
   throw new Refused(response.status, NotificationRules.str(error));
 }
 
@@ -90,11 +91,18 @@ export function save(of: ItemRef, patch: Patch): void {
   });
 
   function written(): void {
-    put(RowStore.pending, key, { ...change, answeredAt: BoardStore.reads.value });
+    put(RowStore.pending, key, {
+      ...change,
+      answeredAt: BoardStore.reads.value,
+    });
     setNote("");
     /* The user may have opened the form again meanwhile, and goes on from the draft there. */
     const formOpen = !!RowStore.editing.value[key];
-    if ("answer" in patch && !formOpen && RowStore.drafts.value[key] === draft) {
+    if (
+      "answer" in patch &&
+      !formOpen &&
+      RowStore.drafts.value[key] === draft
+    ) {
       drop(RowStore.drafts, key);
       drawRowValues();
     }
@@ -115,11 +123,19 @@ export function save(of: ItemRef, patch: Patch): void {
         answerForm(of)?.querySelector("input")?.focus({ preventScroll: true });
       const refusal = error instanceof Refused ? error : null;
       if (refusal?.status === 404) showGone(of, "session or item", beside);
-      else showUnsaved(of, (refusal?.status === 409 && refusal.sentence) || NOT_SAVED, beside);
+      else
+        showUnsaved(
+          of,
+          (refusal?.status === 409 && refusal.sentence) || NOT_SAVED,
+          beside,
+        );
     });
   }
 
-  send("sessions/" + of.sid + "/items/" + item.id + "/user", patch).then(written, refused);
+  send("sessions/" + of.sid + "/items/" + item.id + "/user", patch).then(
+    written,
+    refused,
+  );
 }
 
 /* The draft is kept until the answer is saved, so a refused one is there to be sent again or
@@ -154,7 +170,9 @@ export function leaveReply(of: ItemRef): void {
 function showGone(of: ItemRef, what: string, beside: boolean): void {
   const form = answerForm(of);
   const typing =
-    !!form && form.contains(document.activeElement) && !!form.querySelector("input")?.value.trim();
+    !!form &&
+    form.contains(document.activeElement) &&
+    !!form.querySelector("input")?.value.trim();
   const text =
     "Not saved: this " +
     what +
@@ -171,26 +189,33 @@ function answerForm(of: ItemRef): HTMLElement | null {
 /* Takes the advice to copy an answer away once its field is left, or gone with its session. */
 export function dropCopyAdvice(): void {
   const advice = RowStore.copyAdvice.value;
-  if (!advice || answerForm(advice.of)?.contains(document.activeElement)) return;
+  if (!advice || answerForm(advice.of)?.contains(document.activeElement))
+    return;
   RowStore.copyAdvice.value = null;
-  keepPlace(() => {
-    drop(RowStore.unsaved, keyOf(advice.of));
-    if (BoardStore.note.value === advice.text) setNote("");
-    drawRowValues();
-  });
+  keepPlace(() =>
+    drawTogether(() => {
+      drop(RowStore.unsaved, keyOf(advice.of));
+      if (BoardStore.note.value === advice.text) setNote("");
+      drawRowValues();
+    }),
+  );
 }
 
 /* Says why a change was not saved, also in the row where it has a line for it, since the note may be
-   out of sight. The browser ticks a checkbox before anything is written; the draw that ends
-   keepPlace() puts it back to what the row was drawn from. */
+   out of sight. The browser ticks a checkbox before anything is written; the draw puts it back to
+   what the row was drawn from. */
 function showUnsaved(of: ItemRef, text: string, beside: boolean): void {
   const key = rowKeyOf(of);
   const lists = DrawingStore.lists.value;
-  const row = lists && rowsOf(outlineOf(lists)).find((shown) => shown.key === key);
-  keepPlace(() => {
-    setNote(text);
-    if (row) put(RowStore.unsaved, key, { text, beside, mark: row.mark });
-  });
+  const row =
+    lists && rowsOf(outlineOf(lists)).find((shown) => shown.key === key);
+  keepPlace(() =>
+    drawTogether(() => {
+      setNote(text);
+      if (row) put(RowStore.unsaved, key, { text, beside, mark: row.mark });
+      drawRowValues();
+    }),
+  );
 }
 
 /* ---------- the notice of a start ---------- */
