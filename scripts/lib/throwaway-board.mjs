@@ -247,6 +247,18 @@ class ThrowawayBoard {
   }
 
   /**
+   * Writes the plan of a session that was added with one anew.
+   *
+   * @param {string} sid
+   * @param {NonNullable<Session["initiative"]>} initiative
+   */
+  changeInitiative(sid, initiative) {
+    const plan = this.#planDirectory(sid);
+    const { mtimeMs } = fs.statSync(path.join(plan, "PHASES.json"));
+    writePlan(plan, initiative, new Date(mtimeMs + 1000));
+  }
+
+  /**
    * A session whose board file is not JSON.
    *
    * @param {string} sid
@@ -317,6 +329,10 @@ class ThrowawayBoard {
     return path.join(this.#root, "projects", "library", `${sid}.jsonl`);
   }
 
+  #planDirectory(sid) {
+    return path.join(this.#root, "plans", sid);
+  }
+
   /* Holds the session's lifeline for as long as this program runs, and returns the holder's pid. */
   #holdLifeline(sid) {
     const file = this.#lifelineFile(sid);
@@ -361,8 +377,8 @@ class ThrowawayBoard {
     if (session.deployments)
       await this.#seedDeployments(sid, session.deployments);
     if (session.initiative) {
-      const plan = path.join(this.#root, "plans", sid);
-      writePlan(plan, session.initiative, now);
+      const plan = this.#planDirectory(sid);
+      writePlan(plan, session.initiative, new Date(minutesBefore(now, 3)));
       await this.cli("initiative", plan, "--session", sid);
     }
     if (session.turn && !session.ended)
@@ -423,7 +439,8 @@ class ThrowawayBoard {
   }
 }
 
-function writePlan(plan, { name, phases }, now) {
+/* Every file of the plan says that it was last changed at `changed`. */
+function writePlan(plan, { name, phases }, changed) {
   const files = [path.join(plan, "PHASES.json")];
   const listed = phases.map(({ tasks, ...phase }, index) => {
     const id = index + 1;
@@ -437,6 +454,5 @@ function writePlan(plan, { name, phases }, now) {
     return { id, dir, blockedBy: [], upstreamGate: "none", ...phase };
   });
   writeFile(files[0], JSON.stringify({ initiative: name, phases: listed }));
-  const changed = new Date(now - 3 * 60000);
   for (const file of files) fs.utimesSync(file, changed, changed);
 }

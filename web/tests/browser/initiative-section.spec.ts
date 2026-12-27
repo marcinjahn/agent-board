@@ -1,0 +1,306 @@
+import type { Locator, Page } from "@playwright/test";
+
+import { listsScroller, poll, scrollRowTo } from "./decisions-view";
+import { rectangleOf, scrollOf } from "./support/geometry";
+import { expect, test } from "./support/test";
+import type { Session } from "../../../scripts/lib/throwaway-board.mjs";
+
+type Plan = NonNullable<Session["initiative"]>;
+
+const NAME = "catalogue-migration";
+
+const minutesAgo = (minutes: number) =>
+  new Date(Date.now() - minutes * 60000).toISOString();
+
+const section = (page: Page) => page.locator('[data-view="initiative"]');
+
+/** The row whose name starts with `name`, such as "Phase 3:". */
+const rowOf = (page: Page, name: string) =>
+  section(page)
+    .getByRole("listitem")
+    .filter({ has: page.locator(".title", { hasText: new RegExp(`^${name}`) }) });
+
+const foldOf = (row: Locator) => row.locator("button.fold");
+
+async function openSection(page: Page, sid: string): Promise<void> {
+  await page.goto(`/#${sid}`);
+  await section(page).locator(".view-fold").click();
+  await expect(rowOf(page, "Phase \\d+:").first()).toBeVisible();
+}
+
+async function expectNoSidewaysScrolling(page: Page): Promise<void> {
+  for (const scroller of ["html", "#main-scroll"]) {
+    const { width, visibleWidth } = await scrollOf(page.locator(scroller));
+    expect(width, `the width of ${scroller}`).toBeLessThanOrEqual(visibleWidth);
+  }
+}
+
+/** Under everything that is written in the row, as wide as the row is. */
+async function expectFullWidth(row: Locator, text: string): Promise<void> {
+  const paragraph = row.getByRole("paragraph");
+  await expect(paragraph).toHaveText(text);
+  const facts = row.locator(".row");
+  const [described, room, title] = [
+    await rectangleOf(paragraph),
+    await rectangleOf(facts),
+    await rectangleOf(row.locator(".title")),
+  ];
+  expect(described.left).toBeCloseTo(title.left, 0);
+  expect(described.width).toBeCloseTo(room.width, 0);
+  for (const fact of await facts.locator(":scope > :not(p)").all())
+    expect(described.top).toBeGreaterThanOrEqual((await rectangleOf(fact)).bottom - 1);
+}
+
+test("rows say when a step started, or when it finished and how long it ran", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add({
+    initiative: {
+      name: NAME,
+      phases: [
+        {
+          title: "Card index",
+          status: "in_progress",
+          startedAt: minutesAgo(302),
+          tasks: [
+            {
+              id: 1,
+              title: "Scan",
+              status: "completed",
+              startedAt: minutesAgo(300.4),
+              completedAt: minutesAgo(220.2),
+            },
+            {
+              id: 2,
+              title: "Import",
+              status: "in_progress",
+              startedAt: minutesAgo(12.2),
+            },
+            { id: 3, title: "Review", status: "pending" },
+          ],
+        },
+        {
+          title: "Member records",
+          status: "completed",
+          startedAt: minutesAgo(3 * 1440 + 200.4),
+          completedAt: minutesAgo(3 * 1440 + 10.2),
+        },
+      ],
+    },
+  });
+  await page.clock.install();
+  await openSection(page, sid);
+  await foldOf(rowOf(page, "1 completed phase")).click();
+
+  const running = rowOf(page, "Task 2:");
+  await expect(rowOf(page, "Phase 1:")).toContainText("started 5 h ago");
+  await expect(rowOf(page, "Task 1:")).toContainText(
+    "finished 4 h ago, ran 1 h 20 min",
+  );
+  await expect(running).toContainText("started 12 min ago");
+  await expect(rowOf(page, "Task 3:")).not.toContainText(/started \d|finished/);
+  await expect(rowOf(page, "Phase 2:")).toContainText(
+    "finished 3 d ago, ran 3 h 10 min",
+  );
+  await expectNoSidewaysScrolling(page);
+
+  const element = await running.elementHandle();
+  await page.clock.fastForward("10:00");
+  await poll(page);
+  await expect(running).toContainText("started 22 min ago");
+  expect(await running.evaluate((now, before) => now === before, element)).toBe(
+    true,
+  );
+});
+
+test("a description is in the page only while its row is open, and stays open over a reload", async ({
+  page,
+  sessions,
+}) => {
+  const ofPhase =
+    "Members see <b>every</b> loan & its due date. " +
+    "The old cards are kept until each of them has been compared with the catalogue. ".repeat(3);
+  const ofTask = `The scans are named ${"card-index-".repeat(12)} by drawer.`;
+  const { sid } = await sessions.add({
+    initiative: {
+      name: NAME,
+      phases: [
+        {
+          title: "Card index",
+          status: "pending",
+          description: ofPhase.trim(),
+          tasks: [
+            { id: 1, title: "Scan", status: "pending", description: ofTask },
+            { id: 2, title: "Import", status: "pending" },
+          ],
+        },
+      ],
+    },
+  });
+  await openSection(page, sid);
+  const phase = rowOf(page, "Phase 1:");
+  const task = rowOf(page, "Task 1:");
+  const described = section(page).getByText(/due date|named card-index/);
+  await expect(described).toHaveCount(0);
+
+  await foldOf(phase).click();
+  await expectFullWidth(phase, ofPhase.trim());
+  await expect(phase.locator("b")).toHaveCount(0);
+  await expect(described).toHaveCount(1);
+  await expect(foldOf(rowOf(page, "Task 2:"))).toHaveCount(0);
+
+  await foldOf(task).click();
+  await expectFullWidth(task, ofTask);
+  await expectNoSidewaysScrolling(page);
+
+  await page.reload();
+  await expect(phase.getByRole("paragraph")).toHaveText(ofPhase.trim());
+  await expect(task.getByRole("paragraph")).toHaveText(ofTask);
+
+  await foldOf(task).click();
+  await expect(task.getByRole("paragraph")).toHaveCount(0);
+  await foldOf(phase).click();
+  await expect(described).toHaveCount(0);
+});
+
+const DESCRIPTION =
+  "Members find a book by what is written on its shelf. ".repeat(4).trim();
+
+/** One completed phase, then phases 2 to 15 in progress and 16 to 40 not started. */
+function longPlan(changes: Record<number, object> = {}): Plan {
+  const phases = Array.from({ length: 40 }, (_, index) => {
+    const id = index + 1;
+    const state =
+      id === 1
+        ? { status: "completed", completedAt: minutesAgo(2000) }
+        : id <= 15
+          ? { status: "in_progress", startedAt: minutesAgo(302) }
+          : { status: "pending" };
+    return {
+      title: `Shelf ${id}`,
+      description: DESCRIPTION,
+      ...state,
+      ...changes[id],
+    };
+  });
+  return { name: NAME, phases };
+}
+
+/** The top edge of what the lists are seen in. */
+async function topOfLists(page: Page, project: string): Promise<number> {
+  return project === "desk"
+    ? (await rectangleOf(listsScroller(page, project))).top
+    : (await rectangleOf(page.locator("#phone-bar"))).bottom;
+}
+
+/** The rows in the window below `row`, with their elements and places. */
+async function rowsBelow(page: Page, row: Locator) {
+  const { bottom } = await rectangleOf(row);
+  const { height } = page.viewportSize()!;
+  const rows = [];
+  for (const locator of await section(page).getByRole("listitem").all()) {
+    const element = (await locator.elementHandle())!;
+    const box = await element.evaluate((item: Element) => {
+      const { top, bottom } = item.getBoundingClientRect();
+      return { top, bottom, name: item.querySelector(".title")!.textContent };
+    });
+    if (box.top >= bottom - 1 && box.bottom <= height)
+      rows.push({ element, name: box.name, top: box.top });
+  }
+  return rows;
+}
+
+const CHANGES = [
+  {
+    change: "starts and moves up",
+    read: 24,
+    to: { status: "in_progress", startedAt: minutesAgo(12.2) },
+    async arrived(page: Page) {
+      const names = section(page).locator(".title");
+      await expect(names.nth(14)).toHaveText("Phase 24: Shelf 24");
+    },
+  },
+  {
+    change: "is completed and leaves for the closed group",
+    read: 10,
+    to: {
+      status: "completed",
+      startedAt: minutesAgo(302),
+      completedAt: minutesAgo(12.2),
+    },
+    async arrived(page: Page) {
+      await expect(rowOf(page, "2 completed phases")).toHaveCount(1);
+      await expect(rowOf(page, "Phase 10:")).toHaveCount(0);
+    },
+  },
+];
+
+for (const anchoring of [true, false]) {
+  const how = `${anchoring ? "with" : "without"} the browser's scroll anchoring`;
+
+  for (const { change, read, to, arrived } of CHANGES)
+    test(`the other rows in sight stay in place when the phase being read ${change}, ${how}`, async ({
+      page,
+      board,
+      sessions,
+    }, { project }) => {
+      const { sid } = await sessions.add({ initiative: longPlan() });
+      await page.clock.install();
+      await openSection(page, sid);
+      if (!anchoring)
+        await page.addStyleTag({ content: "* { overflow-anchor: none }" });
+      const row = rowOf(page, `Phase ${read}:`);
+      await foldOf(row).click();
+      await expect(row.getByRole("paragraph")).toBeVisible();
+      /* Just under the edge, so that it is the first row in sight. */
+      const edge = await topOfLists(page, project.name);
+      await scrollRowTo(listsScroller(page, project.name), row, edge - 4);
+      const others = await rowsBelow(page, row);
+      expect(others.length, "rows in sight below").toBeGreaterThan(3);
+
+      board.changeInitiative(sid, longPlan({ [read]: to }));
+      await expect(async () => {
+        await poll(page);
+        await arrived(page);
+      }).toPass({ timeout: 15000 });
+
+      for (const { element, name, top } of others) {
+        const now = await element.evaluate((item: Element) => ({
+          top: item.getBoundingClientRect().top,
+          connected: item.isConnected,
+        }));
+        expect(now.connected, `${name} keeps its element`).toBe(true);
+        expect(Math.abs(now.top - top), `how far ${name} moved`).toBeLessThanOrEqual(1);
+      }
+    });
+
+  test(`a row stays in place when its description is opened and closed, ${how}`, async ({
+    page,
+    sessions,
+  }, { project }) => {
+    const { sid } = await sessions.add({ initiative: longPlan() });
+    await openSection(page, sid);
+    if (!anchoring)
+      await page.addStyleTag({ content: "* { overflow-anchor: none }" });
+    const row = rowOf(page, "Phase 24:");
+    await scrollRowTo(listsScroller(page, project.name), row, 300);
+    const above = rowOf(page, "Phase 23:");
+    const places = async () => [
+      (await rectangleOf(above)).top,
+      (await rectangleOf(row)).top,
+    ];
+    const before = await places();
+    const element = await row.elementHandle();
+
+    for (const count of [1, 0]) {
+      await foldOf(row).click();
+      await expect(row.getByRole("paragraph")).toHaveCount(count);
+      const now = await places();
+      now.forEach((top, index) =>
+        expect(Math.abs(top - before[index])).toBeLessThanOrEqual(1),
+      );
+      expect(await row.evaluate((now, before) => now === before, element)).toBe(true);
+    }
+  });
+}

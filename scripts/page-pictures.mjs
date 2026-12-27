@@ -123,12 +123,35 @@ function task(id, title, status, more = {}) {
   };
 }
 
-/* One phase for each thing a phase's row can say that needs no answer from GitHub. */
+/* A recorded time of a plan, whole days, hours and minutes before the pictures are taken. */
+function ago({ days = 0, hours = 0, minutes = 0 }) {
+  return new Date(
+    Date.now() - ((days * 24 + hours) * 60 + minutes) * 60000,
+  ).toISOString();
+}
+
+/* One phase for each thing a phase's row can say that needs no answer from GitHub. Some of them, as
+   in a plan that was begun before times were recorded, have no times and no description. */
 const PHASES = [
   {
     title: "Member records",
     status: "completed",
-    tasks: [task(1, "Import", "completed")],
+    startedAt: ago({ days: 4, hours: 6 }),
+    completedAt: ago({ days: 3, hours: 2 }),
+    description:
+      "Every member's record is in the catalogue, with the address and the card number.",
+    tasks: [
+      task(1, "Import", "completed", {
+        startedAt: ago({ days: 4, hours: 5 }),
+        completedAt: ago({ days: 4, hours: 3, minutes: 40 }),
+      }),
+    ],
+  },
+  {
+    title: "Printed catalogue",
+    status: "completed",
+    startedAt: ago({ hours: 9, minutes: 10 }),
+    completedAt: ago({ hours: 7, minutes: 50 }),
   },
   {
     title: "Loan history",
@@ -138,9 +161,22 @@ const PHASES = [
   {
     title: "Card index",
     status: "in_progress",
+    startedAt: ago({ hours: 5, minutes: 5 }),
+    description:
+      "The catalogue finds what so far only the card index knows. The notes in the margins can " +
+      "be read beside each record, and the cards that nobody can read are listed for the volunteers.",
     tasks: [
-      task(1, "Scan the cards", "completed"),
-      task(2, LONG_TITLE, "in_progress"),
+      task(1, "Scan the cards", "completed", {
+        startedAt: ago({ hours: 5 }),
+        completedAt: ago({ hours: 3, minutes: 10 }),
+        description: "A picture of every card, sorted by drawer.",
+      }),
+      task(2, LONG_TITLE, "in_progress", {
+        startedAt: ago({ minutes: 12 }),
+        description:
+          "The records are moved drawer by drawer, so that the card index can be used until the " +
+          "last one is done.",
+      }),
       task(3, "Review the import", "pending", {
         type: "verification",
         blockedBy: [1, 2],
@@ -150,6 +186,7 @@ const PHASES = [
   {
     title: "Shelf labels",
     status: "in_progress",
+    startedAt: ago({ days: 2 }),
     tasks: [
       task(1, "Choose the label size", "pending", {
         type: "user",
@@ -184,8 +221,9 @@ const PHASES = [
   {
     title: "Public search",
     status: "pending",
-    blockedBy: [3],
+    blockedBy: [4],
     upstreamGate: "merged",
+    description: "Anyone can search the catalogue without a member card.",
   },
   { title: "Self-service kiosk", status: "pending" },
   { title: "Branch transfers", status: "on_hold" },

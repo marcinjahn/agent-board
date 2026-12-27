@@ -205,6 +205,9 @@ fn a_named_initiative_is_answered_with_its_summary_and_plan() {
             "blockedBy": [],
             "outcome": "issues_found",
             "decision": "approved",
+            "startedAt": null,
+            "completedAt": null,
+            "description": null,
             "says": {"text": "not started", "mark": "open"},
         })
     );
