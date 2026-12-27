@@ -3,7 +3,7 @@
 //! Every query answers `None` when the process does not exist or cannot be
 //! read: a vanished process is an ordinary outcome, not an error.
 
-use std::fs;
+use std::{fs, io};
 
 use rustix::process::{Pid, test_kill_process};
 
@@ -23,7 +23,28 @@ pub fn command_name(pid: u32) -> Option<String> {
 /// The pid of the process's parent.
 #[must_use]
 pub fn parent(pid: u32) -> Option<u32> {
-    parse_parent(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    parse_parent(&stat(pid)?)
+}
+
+/// The id of the kernel session the process belongs to. A process that has exited and only waits
+/// to be reaped belongs to none.
+#[must_use]
+pub fn session(pid: u32) -> Option<u32> {
+    parse_session(&stat(pid)?)
+}
+
+/// The pids of all processes that `/proc` shows.
+///
+/// # Errors
+///
+/// Returns the I/O error when `/proc` cannot be listed.
+pub fn processes() -> io::Result<Vec<u32>> {
+    let mut pids = Vec::new();
+    for entry in fs::read_dir("/proc")? {
+        let name = entry?.file_name();
+        pids.extend(name.to_str().and_then(|name| name.parse::<u32>().ok()));
+    }
+    Ok(pids)
 }
 
 /// Whether signal 0 can be sent to the process, which is what `kill -0` tests.
@@ -56,13 +77,31 @@ pub fn self_and_ancestors(pid: u32, parent: impl Fn(u32) -> Option<u32>) -> Vec<
     pids
 }
 
+fn stat(pid: u32) -> Option<String> {
+    fs::read_to_string(format!("/proc/{pid}/stat")).ok()
+}
+
 /// The parent's pid as `/proc/PID/stat` gives it.
 fn parse_parent(stat: &str) -> Option<u32> {
+    fields_after_command(stat)?.nth(1)?.parse().ok()
+}
+
+/// The kernel session as `/proc/PID/stat` gives it, `None` for a process that has exited.
+fn parse_session(stat: &str) -> Option<u32> {
+    let mut fields = fields_after_command(stat)?;
+    let state = fields.next()?;
+    if matches!(state, "Z" | "X" | "x") {
+        return None;
+    }
+    fields.nth(2)?.parse().ok()
+}
+
+/// The fields of `/proc/PID/stat` after the command: state, ppid, process group, session, ...
+fn fields_after_command(stat: &str) -> Option<impl Iterator<Item = &str>> {
     // The command name sits in parentheses and may itself contain spaces
     // and parentheses, so only the last `)` reliably ends it.
     let (_, after_command) = stat.rsplit_once(')')?;
-    // Fields after the command: state, ppid, ...
-    after_command.split_whitespace().nth(1)?.parse().ok()
+    Some(after_command.split_whitespace())
 }
 
 #[cfg(test)]
@@ -185,11 +224,35 @@ mod tests {
         let line = "4242 (odd) (name) S 17 4242 99 34816 4242 4194304 100 0";
 
         assert_eq!(parse_parent(line), Some(17));
+        assert_eq!(parse_session(line), Some(99));
+    }
+
+    #[test]
+    fn an_exited_process_belongs_to_no_session() {
+        assert_eq!(parse_session("4242 (sleep) Z 17 4242 99 0 -1"), None);
+    }
+
+    #[test]
+    fn a_child_is_listed_in_the_session_of_its_parent() {
+        let mut child = spawn_sleeper();
+        let pid = child.id();
+        let listed = processes().expect("/proc is listed").contains(&pid);
+        let child_session = session(pid);
+
+        child.kill().expect("child is killed");
+        child.wait().expect("child is reaped");
+
+        assert!(listed);
+        assert!(child_session.is_some());
+        assert_eq!(child_session, session(std::process::id()));
+        assert_eq!(session(pid), None);
     }
 
     #[test]
     fn stat_parser_rejects_truncated_input() {
         assert_eq!(parse_parent("4242 (short) S"), None);
         assert_eq!(parse_parent("no parentheses"), None);
+        assert_eq!(parse_session("4242 (short) S 17 4242"), None);
+        assert_eq!(parse_session("no parentheses"), None);
     }
 }

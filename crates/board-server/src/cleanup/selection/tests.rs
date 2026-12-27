@@ -320,6 +320,8 @@ fn leftovers(age: Duration) -> Fixture {
     fixture.file("run/host.lock", "", age);
     fixture.file("run/host.error", "failed", age);
     fixture.file("run/.host.error.12", "fai", age);
+    fixture.file("run/host.record", "{}", age);
+    fixture.file("run/.host.record.12", "{", age);
     fixture
 }
 
@@ -421,6 +423,18 @@ fn runtime_files_stay_while_their_name_is_in_use() {
             ..HeldBack::default()
         })
     );
+}
+
+#[test]
+fn the_record_of_an_ended_shell_goes_by_its_age_and_never_while_its_host_runs() {
+    let fixture = Fixture::new();
+    fixture.file("run/hosted.record", "{}", OLD);
+    fixture.file("run/ended.record", "{}", OLD);
+    fixture.file("run/recent.record", "{}", DAY);
+    let mut present = nothing_present();
+    present.session_hosts = SessionHosts::There([name("hosted")].into());
+    let selection = select_in(&fixture, &criteria(WEEK), &present);
+    assert_eq!(ids(&selection), ["session-host/ended"]);
 }
 
 #[test]

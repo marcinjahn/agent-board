@@ -23,7 +23,8 @@ pub use naming::SessionNaming;
 
 const SOCKET_EXTENSION: &str = "sock";
 const LOCK_EXTENSION: &str = "lock";
-pub(crate) const ERROR_EXTENSION: &str = "error";
+const ERROR_EXTENSION: &str = "error";
+const RECORD_EXTENSION: &str = "record";
 const OWNERS_CHANNEL_EXTENSION: &str = "channel";
 const DIRECTORY_MODE: u32 = 0o700;
 
@@ -100,6 +101,12 @@ impl SocketDirectory {
     #[must_use]
     pub fn error_path(&self, name: &SessionName) -> PathBuf {
         self.path.join(format!("{name}.{ERROR_EXTENSION}"))
+    }
+
+    /// `<path>/<name>.record`, what a session host notes of a shell.
+    #[must_use]
+    pub fn record_path(&self, name: &SessionName) -> PathBuf {
+        self.path.join(format!("{name}.{RECORD_EXTENSION}"))
     }
 
     /// `<path>/owner-<port>.channel`, the socket of the owner's channel of the board on `port`.
@@ -373,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn the_lock_and_error_paths_sit_next_to_the_socket() {
+    fn the_paths_of_the_other_files_sit_next_to_the_socket() {
         let lookup = lookup_in(&[(RUNTIME_DIR_VARIABLE, "/tmp/board")]);
         let directory = SocketDirectory::from_lookup(lookup, None).unwrap();
         let name: SessionName = "work-1".parse().unwrap();
@@ -385,6 +392,10 @@ mod tests {
         assert_eq!(
             directory.error_path(&name),
             Path::new("/tmp/board/agent-board/work-1.error")
+        );
+        assert_eq!(
+            directory.record_path(&name),
+            Path::new("/tmp/board/agent-board/work-1.record")
         );
     }
 
@@ -401,6 +412,7 @@ mod tests {
             "a.lock",
             "a.error",
             "c.lock",
+            "c.record",
             ".d.sock",
             ".a.error.123",
             "-e.sock",

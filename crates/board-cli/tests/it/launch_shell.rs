@@ -4,15 +4,22 @@
 
 use std::fs;
 use std::num::NonZeroU16;
+use std::path::Path;
 use std::process::{Output, Stdio};
+use std::time::{Duration, Instant};
 
 use board_core::config::SESSION_KEY_VARIABLE;
 use board_session_host::Size;
+use board_session_host::error_file::{self, Outcome};
 use board_session_host::protocol::{Role, SessionKind};
-use rustix::process::Signal;
+use board_session_host::shell_record::{self, AttachedRole, HowEnded, ShellRecord};
+use board_session_host::socket_dir::SessionName;
+use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use tempfile::TempDir;
 
-use crate::pty::{Peer, Running, Sandbox, path_arg, report_dir, wait_for_line};
+use crate::pty::{
+    PATIENCE, Peer, Running, Sandbox, path_arg, report_dir, wait_for_line, wait_until,
+};
 
 const NAME: &str = "shell";
 /// The size of a shell that no viewer has given another one.
@@ -46,6 +53,13 @@ const PRINTS_ROWS: &str = "#!/bin/sh\n\
     echo PRINTED\n\
     echo READY >\"$1/state\"\n\
     read -r line\n";
+/// Ignores SIGTERM, as an interactive shell does.
+const IGNORES_SIGTERM: &str = "#!/bin/sh\n\
+    trap '' TERM\n\
+    echo READY >\"$1/state\"\n\
+    read -r line\n";
+/// Clearly less than a program is given to end before it is killed.
+const WELL_WITHIN_THE_GRACE_TIME: Duration = Duration::from_secs(5);
 /// What ends a snapshot of a screen whose program is not inside a synchronized update.
 const END_OF_SNAPSHOT: &[u8] = b"\x1b[?2026l";
 
@@ -82,6 +96,21 @@ impl Shell {
     fn report(&self, name: &str) -> String {
         fs::read_to_string(self.reports.path().join(name)).expect("a report of the program")
     }
+}
+
+fn session_name() -> SessionName {
+    NAME.parse().expect("a session name")
+}
+
+/// The record of session [`NAME`].
+fn record(sandbox: &Sandbox) -> ShellRecord {
+    shell_record::read(&sandbox.socket_directory(), &session_name())
+        .expect("the record is read")
+        .expect("the shell has a record")
+}
+
+fn how_ended(sandbox: &Sandbox) -> HowEnded {
+    record(sandbox).end.expect("the record has an end").how
 }
 
 fn run(sandbox: &Sandbox, args: &[&str]) -> Output {
@@ -208,8 +237,153 @@ fn kill_ends_a_shell() {
     let output = run(&sandbox, &["kill", NAME]);
 
     assert_succeeded(&output);
-    assert_eq!(shell.host.wait().code(), Some(143));
+    assert_eq!(shell.host.wait().code(), Some(129));
     assert!(!sandbox.socket_path(NAME).exists());
+}
+
+#[test]
+fn kill_ends_a_shell_that_ignores_sigterm_without_waiting_for_the_grace_time() {
+    for args in [&["kill", NAME][..], &["kill", "--force", NAME]] {
+        let sandbox = Sandbox::new();
+        let mut shell = launch_stand_in(&sandbox, IGNORES_SIGTERM, &[]);
+        let asked = Instant::now();
+
+        let output = run(&sandbox, args);
+
+        assert!(asked.elapsed() < WELL_WITHIN_THE_GRACE_TIME, "{args:?}");
+        assert_succeeded(&output);
+        assert_eq!(shell.host.wait().code(), Some(129));
+        assert_eq!(how_ended(&sandbox), HowEnded::Signal(Signal::HUP.as_raw()));
+    }
+}
+
+/// A process that a stand-in left running, killed when this is dropped.
+struct Job(Pid);
+
+impl Job {
+    /// The job whose process id the stand-in wrote to `path`.
+    fn reported_in(path: &Path) -> Self {
+        let pid = fs::read_to_string(path).expect("the job is reported");
+        let pid = pid.trim().parse().expect("a process id");
+        Self(Pid::from_raw(pid).expect("a process id"))
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        let _ = kill_process(self.0, Signal::KILL);
+    }
+}
+
+#[test]
+fn a_background_job_outlives_the_shell_that_kill_ends() {
+    let sandbox = Sandbox::new();
+    let mut shell = launch_stand_in(
+        &sandbox,
+        "#!/bin/sh\n\
+         set -m\n\
+         sleep 60 &\n\
+         echo $! >\"$1/job\"\n\
+         echo READY >\"$1/state\"\n\
+         read -r line\n",
+        &[],
+    );
+    let job = Job::reported_in(&shell.reports.path().join("job"));
+
+    let output = run(&sandbox, &["kill", NAME]);
+
+    assert_succeeded(&output);
+    shell.host.wait();
+    assert!(test_kill_process(job.0).is_ok());
+}
+
+#[test]
+fn a_session_host_that_is_told_to_end_ends_its_shell_first() {
+    let sandbox = Sandbox::new();
+    let mut shell = launch_stand_in(&sandbox, IGNORES_SIGTERM, &[]);
+
+    shell.host.signal(Signal::TERM);
+
+    assert_eq!(shell.host.wait().code(), Some(143));
+    assert_eq!(how_ended(&sandbox), HowEnded::HostToldToEnd);
+    assert!(!sandbox.socket_path(NAME).exists());
+}
+
+#[test]
+fn the_record_of_a_shell_tells_who_attached_and_how_it_ended() {
+    let sandbox = Sandbox::new();
+    let mut shell = launch_shell(&sandbox, &[]);
+    let mut desktop = Peer::connect(&sandbox, NAME, Role::DesktopViewer);
+    desktop.wait_for_output(b"READY");
+    desktop.close();
+    wait_until(
+        || record(&sandbox).attachments[0].left.is_some(),
+        PATIENCE,
+        "the desktop viewer to have left",
+    );
+    let mut server = Peer::connect(&sandbox, NAME, Role::Server);
+    server.join();
+    server.wait_for_output(b"READY");
+    let while_attached = record(&sandbox);
+
+    server.send_input(b"a line\r");
+    assert_eq!(shell.host.wait().code(), Some(7));
+
+    assert_eq!(while_attached.end, None);
+    assert_eq!(while_attached.attachments[1].left, None);
+    let ended = record(&sandbox);
+    let attached: Vec<_> = ended
+        .attachments
+        .iter()
+        .map(|attachment| (attachment.role, attachment.pid, attachment.left.is_some()))
+        .collect();
+    let this_process = Some(std::process::id());
+    assert_eq!(
+        attached,
+        [
+            (AttachedRole::DesktopViewer, this_process, true),
+            (AttachedRole::BoardServer, this_process, true),
+        ]
+    );
+    assert_eq!(ended.end.expect("an end").how, HowEnded::ExitCode(7));
+}
+
+#[test]
+fn nothing_typed_shown_or_titled_in_a_shell_is_in_any_file_it_leaves() {
+    let sandbox = Sandbox::new();
+    let mut shell = launch_stand_in(
+        &sandbox,
+        "#!/bin/sh\n\
+         printf '\\033]0;marked-title\\007marked-output\\n'\n\
+         echo READY >\"$1/state\"\n\
+         read -r line\n\
+         echo \"read $line\"\n\
+         exit 5\n",
+        &[],
+    );
+    let mut viewer = Peer::connect(&sandbox, NAME, Role::DesktopViewer);
+    viewer.wait_for_output(b"marked-output");
+    viewer.send_input(b"marked-input\r");
+    viewer.wait_for_output(b"read marked-input");
+    assert_eq!(shell.host.wait().code(), Some(5));
+
+    let report = error_file::read(&sandbox.socket_directory(), &session_name())
+        .expect("the report is read")
+        .expect("the shell left a report");
+    assert_eq!(
+        report.outcome,
+        Outcome::Ended {
+            exit_code: 5,
+            output: String::new(),
+        }
+    );
+    assert_eq!(how_ended(&sandbox), HowEnded::ExitCode(5));
+    for entry in fs::read_dir(sandbox.socket_dir()).expect("the directory is listed") {
+        let path = entry.expect("an entry").path();
+        let content = fs::read(&path).expect("the file is read");
+        let content = String::from_utf8_lossy(&content);
+        assert!(!content.contains("marked-"), "{}: {content}", path.display());
+    }
 }
 
 #[test]
@@ -221,5 +395,5 @@ fn kill_with_force_ends_a_shell_whose_session_host_is_silent() {
     let output = run(&sandbox, &["kill", "--force", NAME]);
 
     assert_succeeded(&output);
-    assert_eq!(shell.host.wait().code(), None);
+    assert_eq!(shell.host.wait().code(), Some(143));
 }

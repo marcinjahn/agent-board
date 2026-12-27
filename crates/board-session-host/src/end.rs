@@ -96,11 +96,11 @@ impl EndError {
 
 /// Ends session `name` of `dir`. Runs on the caller's Tokio runtime.
 ///
-/// The polite stage sends the program SIGTERM, then SIGCONT so that a stopped program receives
-/// it. A program still there after the grace period meets the forced stage: for a cage session
-/// its container is removed first, then the program is sent SIGKILL. Every signal goes to the
-/// program only while it is still the session host's child, so a caller racing the session's own
-/// ending, or another caller, signals nothing else.
+/// The polite stage asks the program to end as [`Program::ask_to_end`] does. A program still there
+/// after the grace period meets the forced stage: for a cage session its container is removed
+/// first, then the program is sent SIGKILL. Every signal goes to the program only while it is still
+/// the session host's child, so a caller racing the session's own ending, or another caller,
+/// signals nothing else.
 ///
 /// # Errors
 ///
@@ -127,10 +127,12 @@ pub async fn end_session(
     let Some(program) = session.open(info.program_pid, host_pid)? else {
         return session.gone_as(already_ending, Ended::AlreadyEnding).await;
     };
-    if !session.signal(&program, Signal::TERM)? {
+    let asked = program
+        .ask_to_end(info.kind)
+        .map_err(|error| session.io_failed(&error))?;
+    if !asked {
         return session.gone_as(already_ending, Ended::AlreadyEnding).await;
     }
-    session.signal(&program, Signal::CONT)?;
     drop(program);
     if session.gone_within(timings.grace).await {
         return Ok(Ended::Politely);
@@ -147,7 +149,9 @@ pub async fn end_session(
                 reason,
             })?;
     }
-    session.signal(&program, Signal::KILL)?;
+    program
+        .signal(Signal::KILL)
+        .map_err(|error| session.io_failed(&error))?;
     session.gone_as(timings.after_force, Ended::ByForce).await
 }
 
@@ -238,12 +242,6 @@ impl Session<'_> {
 
     fn open(self, pid: u32, session_host_pid: u32) -> Result<Option<Program>, EndError> {
         Program::of_session_host(pid, session_host_pid).map_err(|error| self.io_failed(&error))
-    }
-
-    fn signal(self, program: &Program, signal: Signal) -> Result<bool, EndError> {
-        program
-            .signal(signal)
-            .map_err(|error| self.io_failed(&error))
     }
 
     /// Waits up to `wait` for the session to be gone: `Ok(ended)` if it went, else
@@ -345,11 +343,14 @@ mod tests {
 
     /// A child of the test that ignores SIGTERM, started once it does.
     fn stubborn_child() -> Child {
+        child_ignoring("TERM")
+    }
+
+    /// A child of the test that ignores `signals`, started once it does.
+    fn child_ignoring(signals: &str) -> Child {
+        let script = format!("trap '' {signals}; echo ready; while :; do sleep 0.05; done");
         let mut child = Command::new("sh")
-            .args([
-                "-c",
-                "trap '' TERM; echo ready; while :; do sleep 0.05; done",
-            ])
+            .args(["-c", &script])
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -519,6 +520,49 @@ mod tests {
         let result = end_session(&fixture.dir, &api, TIMINGS, None).await;
 
         let status = host.join().unwrap();
+        assert!(matches!(result, Ok(Ended::ByForce)));
+        assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
+    }
+
+    /// Ends `child` as the program of a shell.
+    async fn end_shell(child: Child) -> (Result<Ended, EndError>, ExitStatus) {
+        let fixture = Fixture::new();
+        let shell = name("shell");
+        let info = SessionInfo {
+            kind: SessionKind::Shell,
+            ..host_session(&shell, child.id(), SessionLocation::Host)
+        };
+        let host = fixture.serve_session(&shell, info, move || wait_until_ended(child));
+
+        let result = end_session(&fixture.dir, &shell, TIMINGS, None).await;
+
+        (result, host.join().unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_shell_that_ignores_sigterm_ends_politely_by_sighup() {
+        let (result, status) = end_shell(stubborn_child()).await;
+
+        assert!(matches!(result, Ok(Ended::Politely)));
+        assert_eq!(status.signal(), Some(Signal::HUP.as_raw()));
+    }
+
+    #[tokio::test]
+    async fn a_stopped_shell_ends_politely() {
+        let child = stubborn_child();
+        let pid = Pid::from_child(&child);
+        rustix::process::kill_process(pid, Signal::STOP).unwrap();
+
+        let (result, status) = end_shell(child).await;
+
+        assert!(matches!(result, Ok(Ended::Politely)));
+        assert_eq!(status.signal(), Some(Signal::HUP.as_raw()));
+    }
+
+    #[tokio::test]
+    async fn a_shell_that_ignores_sighup_is_ended_by_force() {
+        let (result, status) = end_shell(child_ignoring("HUP")).await;
+
         assert!(matches!(result, Ok(Ended::ByForce)));
         assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
     }

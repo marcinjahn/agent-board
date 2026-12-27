@@ -4,7 +4,6 @@
 use std::future;
 use std::io;
 use std::os::fd::BorrowedFd;
-use std::os::raw::c_int;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::ExitStatus;
@@ -21,6 +20,7 @@ use super::exit;
 use super::master::Master;
 use super::message_box;
 use super::queries::{Filtered, QueryFilter};
+use super::shell::{Shell, ShellLimits};
 use super::sizing::{self, Change, GoneOwnerReview, Handover, OwnerReason, Review};
 use super::viewers::{self, Connection, Delivery, LAUNCHING, Screen, ViewerId, Viewers};
 use crate::Size;
@@ -63,8 +63,8 @@ impl Ending {
 /// How a session went, once it has ended.
 pub(super) struct Finished {
     pub(super) ending: Ending,
-    /// The end of the program's raw output.
-    output_tail: OutputTail,
+    /// The end of the program's raw output, but for a shell, whose output is kept nowhere.
+    output_tail: Option<OutputTail>,
     /// Whether a board server ever joined the session. One that only connected may have come to
     /// deliver a message, and shows nobody how the program ended.
     server_joined: bool,
@@ -76,7 +76,8 @@ impl Finished {
     pub(super) fn report(&self, name: &SessionName) -> Option<ErrorReport> {
         match self.ending {
             Ending::Exited(code) if !self.server_joined => {
-                Some(ErrorReport::ended(name, code, self.output_tail.as_bytes()))
+                let output = self.output_tail.as_ref().map_or(&[][..], OutputTail::as_bytes);
+                Some(ErrorReport::ended(name, code, output))
             }
             _ => None,
         }
@@ -160,6 +161,10 @@ pub(super) struct Parts<'fd> {
     pub(super) signals: Signals,
     pub(super) recorder: Option<Recorder>,
     pub(super) size: Size,
+    /// Only for a shell, as is `record_path`.
+    pub(super) shell_limits: ShellLimits,
+    /// Where the record of the shell goes.
+    pub(super) record_path: PathBuf,
 }
 
 /// The program's next output, read once the launching terminal had room for it.
@@ -198,7 +203,9 @@ pub(super) struct Session<'fd> {
     snapshotter: Snapshotter,
     filter: QueryFilter,
     recorder: Option<Recorder>,
-    output_tail: OutputTail,
+    output_tail: Option<OutputTail>,
+    /// Present for a shell only.
+    shell: Option<Shell>,
     server_joined: bool,
     /// The size every viewer is told about.
     size: Size,
@@ -217,9 +224,21 @@ impl<'fd> Session<'fd> {
             ),
             None => (None, Viewers::without_launching()),
         };
-        let snapshotter = match parts.identity.kind {
-            SessionKind::Shell => Snapshotter::for_shell(parts.size),
-            SessionKind::Claude | SessionKind::Unknown => Snapshotter::new(parts.size),
+        let (snapshotter, output_tail, shell) = match parts.identity.kind {
+            SessionKind::Shell => (
+                Snapshotter::for_shell(parts.size),
+                None,
+                Some(Shell::started(
+                    parts.identity.program_pid,
+                    parts.record_path,
+                    parts.shell_limits,
+                )),
+            ),
+            SessionKind::Claude | SessionKind::Unknown => (
+                Snapshotter::new(parts.size),
+                Some(OutputTail::new()),
+                None,
+            ),
         };
         Self {
             identity: parts.identity,
@@ -238,7 +257,8 @@ impl<'fd> Session<'fd> {
             snapshotter,
             filter: QueryFilter::new(),
             recorder: parts.recorder,
-            output_tail: OutputTail::new(),
+            output_tail,
+            shell,
             server_joined: false,
             size: parts.size,
         }
@@ -252,6 +272,7 @@ impl<'fd> Session<'fd> {
                 break ending;
             }
             self.record_owners_left();
+            self.note_viewers_left();
             if let Err(error) = self.review_gone_owner() {
                 break Ending::Failed(error);
             }
@@ -284,8 +305,14 @@ impl<'fd> Session<'fd> {
             },
             Some(request) = self.requests.recv() => self.on_request(request).await,
             status = self.child.wait(), if self.exited.is_none() => self.on_exit(status),
-            () = elapsed(&mut self.quiet) => self.exited.map(Ending::Exited),
+            () = elapsed(&mut self.quiet) => self.ending_after_exit(),
             () = elapsed(&mut self.gone_owner_wait) => None,
+            () = shell_due(&mut self.shell) => {
+                if let Some(shell) = &mut self.shell {
+                    shell.on_due(self.viewers.is_any_attached(), &self.master);
+                }
+                None
+            }
             Some(()) = self.signals.window_change.recv() => {
                 self.on_window_change().err().map(Ending::Failed)
             }
@@ -293,9 +320,13 @@ impl<'fd> Session<'fd> {
                 self.hang_up().await;
                 None
             }
-            Some(()) = self.signals.terminate.recv() => Some(terminated(SignalKind::terminate())),
-            Some(()) = self.signals.interrupt.recv() => Some(terminated(SignalKind::interrupt())),
-            Some(()) = self.signals.quit.recv() => Some(terminated(SignalKind::quit())),
+            Some(()) = self.signals.terminate.recv() => {
+                self.on_told_to_end(SignalKind::terminate())
+            }
+            Some(()) = self.signals.interrupt.recv() => {
+                self.on_told_to_end(SignalKind::interrupt())
+            }
+            Some(()) = self.signals.quit.recv() => self.on_told_to_end(SignalKind::quit()),
         }
     }
 
@@ -312,12 +343,17 @@ impl<'fd> Session<'fd> {
                 self.master_open = false;
                 let held = self.filter.flush();
                 self.deliver(&held, room);
-                self.exited.map(Ending::Exited)
+                self.ending_after_exit()
             }
             Ok(length) => {
                 let chunk = self.buffer[..length].to_vec();
                 self.relay_output(&chunk, room);
-                if let Some(quiet) = &mut self.quiet {
+                // What a job that outlives the shell prints does not hold up an end that was asked
+                // for.
+                let ended_by_host = self.shell.as_ref().is_some_and(Shell::is_ended_by_host);
+                if let Some(quiet) = &mut self.quiet
+                    && !ended_by_host
+                {
                     quiet.as_mut().reset(Instant::now() + QUIET_AFTER_EXIT);
                 }
                 // Following the output takes time: while the program has more ready, nothing
@@ -332,7 +368,9 @@ impl<'fd> Session<'fd> {
     /// Feeds the snapshotter, the recording and the output tail before any viewer is sent the chunk,
     /// so that the snapshot covers everything a viewer has seen. Nothing here waits for a viewer.
     fn relay_output(&mut self, chunk: &[u8], room: Option<OutputPermit>) {
-        self.output_tail.push(chunk);
+        if let Some(output_tail) = &mut self.output_tail {
+            output_tail.push(chunk);
+        }
         self.snapshotter.feed(chunk);
         self.record(|recorder| recorder.output(chunk));
         let output = self.filter.filter(chunk);
@@ -637,6 +675,7 @@ impl<'fd> Session<'fd> {
     fn open(&mut self, opening: Opening) {
         let Opening {
             role,
+            peer_pid,
             queue,
             writer,
             reply,
@@ -644,7 +683,7 @@ impl<'fd> Session<'fd> {
         let info = self
             .identity
             .info(self.size, self.viewers.info(), self.viewers.responder());
-        let id = self.viewers.connect(queue, writer);
+        let id = self.viewers.connect(queue, writer, peer_pid);
         if reply.send(id).is_err() {
             self.viewers.remove(id);
             return;
@@ -721,6 +760,9 @@ impl<'fd> Session<'fd> {
             return;
         }
         self.server_joined |= kind == ViewerKind::Browser;
+        if let Some(shell) = &mut self.shell {
+            shell.attached(id, self.viewers.peer_pid(id), kind);
+        }
         if kind == ViewerKind::Desktop
             && let Some(handover) = self.viewers.owner_mut().desktop_joined(id)
         {
@@ -751,16 +793,47 @@ impl<'fd> Session<'fd> {
     }
 
     fn on_exit(&mut self, status: io::Result<ExitStatus>) -> Option<Ending> {
-        let code = match status {
-            Ok(status) => exit::exit_code(status),
+        let status = match status {
+            Ok(status) => status,
             Err(error) => return Some(Ending::Failed(error)),
         };
-        self.exited = Some(code);
+        self.exited = Some(exit::exit_code(status));
+        if let Some(shell) = &mut self.shell {
+            shell.exited(status);
+        }
         if !self.master_open {
-            return Some(Ending::Exited(code));
+            return self.ending_after_exit();
         }
         self.quiet = Some(Box::pin(tokio::time::sleep(QUIET_AFTER_EXIT)));
         None
+    }
+
+    /// How the session ends, once the program has exited.
+    fn ending_after_exit(&self) -> Option<Ending> {
+        let code = self.exited?;
+        Some(match self.shell.as_ref().and_then(Shell::told_to_end) {
+            Some(code) => Ending::Signalled(code),
+            None => Ending::Exited(code),
+        })
+    }
+
+    /// The session host was told to end by signal `kind`. A shell is ended first, and the session
+    /// then ends as it does whenever its program has exited; any other session ends at once.
+    fn on_told_to_end(&mut self, kind: SignalKind) -> Option<Ending> {
+        let code = exit::signal_exit_code(kind.as_raw_value());
+        match &mut self.shell {
+            Some(shell) if shell.host_told_to_end(code) => None,
+            _ => Some(Ending::Signalled(code)),
+        }
+    }
+
+    /// Tells the shell of the viewers that left, which happens wherever a viewer is removed.
+    fn note_viewers_left(&mut self) {
+        for id in self.viewers.take_viewers_left() {
+            if let Some(shell) = &mut self.shell {
+                shell.left(id);
+            }
+        }
     }
 
     /// Records the size owner `handover` made, naming the new owner while it is still attached.
@@ -812,6 +885,7 @@ impl<'fd> Session<'fd> {
         tokio::join!(connections, launching);
         self.restore_terminal();
         self.record_owners_left();
+        self.note_viewers_left();
         if let Some(recorder) = self.recorder.take() {
             let _ = recorder.end(ending.exit_code());
         }
@@ -830,11 +904,6 @@ fn farewell(reset: &[u8], name: &SessionName) -> Vec<u8> {
         .as_bytes(),
     );
     farewell
-}
-
-fn terminated(kind: SignalKind) -> Ending {
-    let signal: c_int = kind.as_raw_value();
-    Ending::Signalled(exit::signal_exit_code(signal))
 }
 
 /// Writes `reset` to the launching terminal and closes its link, giving up on a terminal that does
@@ -916,6 +985,13 @@ async fn elapsed(timer: &mut Option<Pin<Box<Sleep>>>) {
     }
 }
 
+async fn shell_due(shell: &mut Option<Shell>) {
+    match shell {
+        Some(shell) => shell.due().await,
+        None => future::pending().await,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::Shutdown;
@@ -935,6 +1011,7 @@ mod tests {
     use crate::protocol::{self, Hello, Role};
     use crate::pty::Pty;
     use crate::secret::SessionKey;
+    use crate::test_support::Fixture;
 
     const SIZE: Size = Size { cols: 80, rows: 24 };
     const PATIENCE: Duration = Duration::from_secs(10);
@@ -966,6 +1043,7 @@ mod tests {
         /// The program exits with code 3 when this closes.
         program: ChildStdin,
         _program_terminal: OwnedFd,
+        _fixture: Fixture,
     }
 
     fn stage(launching: &Terminal, takes_deliveries: bool) -> Stage<'_> {
@@ -982,6 +1060,7 @@ mod tests {
         launching: Option<&Terminal>,
         takes_deliveries: bool,
     ) -> Stage<'_> {
+        let fixture = Fixture::new();
         let program_terminal = Terminal::open();
         let mut child = Command::new("sh")
             .args(["-c", "read -r line; exit 3"])
@@ -1018,6 +1097,8 @@ mod tests {
             signals: Signals::install().unwrap(),
             recorder: None,
             size: SIZE,
+            shell_limits: ShellLimits::default(),
+            record_path: fixture.dir.record_path(&"api".parse().unwrap()),
         });
         Stage {
             session,
@@ -1025,6 +1106,7 @@ mod tests {
             requests,
             program,
             _program_terminal: program_terminal.slave,
+            _fixture: fixture,
         }
     }
 
@@ -1049,6 +1131,7 @@ mod tests {
             let (reply, id) = oneshot::channel();
             self.request(Request::Open(Opening {
                 role,
+                peer_pid: None,
                 queue: ViewerQueue::new(),
                 writer: tokio::spawn(async {}),
                 reply,
@@ -1266,6 +1349,7 @@ mod tests {
             requests,
             program: _program,
             _program_terminal,
+            _fixture,
         } = stage(&launching, true);
         let deliveries = async {
             for texts in [["one", "two"], ["three", "four"]] {
@@ -1298,6 +1382,7 @@ mod tests {
             requests,
             program: _program,
             _program_terminal,
+            _fixture,
         } = stage(&launching, true);
         let exchange = async {
             let mut page = connect(&requests).await;
@@ -1420,6 +1505,7 @@ mod tests {
                 requests,
                 program,
                 _program_terminal,
+                _fixture,
             } = stage(&launching, true);
             let server = async move {
                 let mut peer = connect(&requests).await;
@@ -1509,7 +1595,7 @@ mod tests {
         output_tail.push(b"\x1b[31mboom\x1b[0m\r\n");
         Finished {
             ending,
-            output_tail,
+            output_tail: Some(output_tail),
             server_joined,
         }
     }

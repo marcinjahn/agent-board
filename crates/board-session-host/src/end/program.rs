@@ -6,6 +6,7 @@ use board_core::procfs;
 use rustix::process::Signal;
 
 use super::process::Process;
+use crate::protocol::SessionKind;
 
 /// The program of a session, held open so that its process id cannot be reused under us.
 #[derive(Debug)]
@@ -26,6 +27,26 @@ impl Program {
         };
         let is_child = procfs::parent(pid) == Some(session_host_pid);
         Ok(is_child.then_some(Self { process }))
+    }
+
+    /// Asks the program of a session of `kind` to end: a shell the way a closing terminal does,
+    /// with SIGHUP, as interactive shells ignore SIGTERM; every other program with SIGTERM.
+    /// SIGCONT follows, so that a stopped program receives it. `Ok(false)` when the program has
+    /// gone meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::signal`].
+    pub fn ask_to_end(&self, kind: SessionKind) -> io::Result<bool> {
+        let request = match kind {
+            SessionKind::Shell => Signal::HUP,
+            SessionKind::Claude | SessionKind::Unknown => Signal::TERM,
+        };
+        if !self.signal(request)? {
+            return Ok(false);
+        }
+        self.signal(Signal::CONT)?;
+        Ok(true)
     }
 
     /// Sends `signal`; `Ok(false)` when the program has gone meanwhile.

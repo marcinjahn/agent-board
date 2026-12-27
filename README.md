@@ -1501,7 +1501,20 @@ terminal, but the session is lost.
 
 A launcher given a `--name` that fails, or whose program ends before a board server joined the
 session, leaves `<name>.error` next to the control sockets, for the board's own use. A program ended
-by `kill` counts as its program ending; `kill` writes no `.error` file of its own.
+by `kill` counts as its program ending; `kill` writes no `.error` file of its own. The report of a
+shell holds its exit code and none of its output.
+
+A shell started by `launch-shell` also leaves `<name>.record` there: when it started, which process
+attached as a desktop viewer or as the board server and when it left, and how the shell ended. It
+holds nothing that was typed or shown, and it stays until another shell of the name starts or
+[`cleanup`](#cleaning-up) removes it. A record without an end belongs to a shell that still runs, or
+whose session host was killed.
+
+A shell that has been unused for 12 hours in one stretch is ended as if its terminal had been closed.
+It is in use while a viewer is attached or any other process of its terminal session is there: a job
+in the foreground, in the background, stopped or disowned. A command built into the shell, such as a
+waiting `read`, and a half-typed line do not count. Time in which the machine is suspended does not
+count either. A Claude session has no such limit and leaves no record.
 
 A terminal that joins later sees the session's current screen. This is polished for Claude Code's
 fullscreen renderer; with the classic renderer a terminal that joins later sees the visible screen
@@ -2438,25 +2451,25 @@ it needed `--yes`, or when it could not do its work at all (a cage, a server tha
 or `AGENT_BOARD_PRIVATE_DIR`), which is made with mode 0700, its files with mode 0600, only once
 something is written there.
 
-| What                  | Where                                                                               | What bounds it                                                                           | Removed by `cleanup`                                 |
-| --------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Boards                | `<state>/boards/<sid>.json`                                                         | The server's start removes bare ones and those of sessions dead for 30 days.             | Yes, of dead sessions.                               |
-| Registration records  | `<state>/sessions/<sid>.json`                                                       | Nothing writes them any more.                                                            | Yes, with a dead session, or when there is no board. |
-| Lifeline files        | `<state>/lifelines/<sid>`                                                           | They go with a board the server removes.                                                 | Yes, with a dead session, or when there is no board. |
-| Images                | `<state>/images/<session host>/`                                                    | See [Images](#images): 24 hours, 20 per session host, 200 MiB in all.                    | Yes, with a dead session, or when no board links it. |
-| Watcher directories   | `<state>/watchers/<watcher>/`                                                       | Nothing writes them any more.                                                            | Yes, when unmarked for over an hour.                 |
-| Window layout notes   | `<state>/layouts/<window>.json`                                                     | Nothing writes them any more.                                                            | Yes.                                                 |
-| Unfinished writes     | `*.tmp` in `boards`, `sessions` and `layouts`, and `<state>/recent-directories.tmp` | The server's start removes those of boards.                                              | Yes.                                                 |
-| Session host files    | `<runtime>/<name>.sock`, `.lock`, `.error`, and an unfinished `.<name>.error.<pid>` | A session host removes its own when it ends; the runtime directory is emptied at logout. | Yes, when nothing holds or answers to the name.      |
-| Event log             | `<state>/events.jsonl`, `events.jsonl.1`                                            | Rotated at 4 MiB, with one previous file.                                                | No.                                                  |
-| Recent directories    | `<state>/recent-directories.json`                                                   | The ten most recent.                                                                     | No.                                                  |
-| Server lock           | `<state>/server.lock`                                                               | One empty file.                                                                          | No.                                                  |
-| Settings and the unit | `~/.config/agent-board/`, `~/.config/systemd/user/`                                 | One file each.                                                                           | No.                                                  |
-| Push key              | `<private>/push-key.json`                                                           | One file, made on first use and never replaced.                                          | No.                                                  |
-| Push subscriptions    | `<private>/push-subscriptions.json`                                                 | At most 8; see [Push notifications](#push-notifications).                                | No.                                                  |
-| Paired devices        | `<private>/paired-devices.json`                                                     | One entry a device, until `devices revoke`.                                              | No.                                                  |
-| Owner's channel       | `<runtime>/owner-<port>.channel`                                                    | One a port; the next start replaces a left one.                                          | No.                                                  |
-| Recordings            | the directory given to `launch --record`                                            | Nothing.                                                                                 | No.                                                  |
+| What                  | Where                                                                                                                    | What bounds it                                                                                                          | Removed by `cleanup`                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Boards                | `<state>/boards/<sid>.json`                                                                                              | The server's start removes bare ones and those of sessions dead for 30 days.                                            | Yes, of dead sessions.                               |
+| Registration records  | `<state>/sessions/<sid>.json`                                                                                            | Nothing writes them any more.                                                                                           | Yes, with a dead session, or when there is no board. |
+| Lifeline files        | `<state>/lifelines/<sid>`                                                                                                | They go with a board the server removes.                                                                                | Yes, with a dead session, or when there is no board. |
+| Images                | `<state>/images/<session host>/`                                                                                         | See [Images](#images): 24 hours, 20 per session host, 200 MiB in all.                                                   | Yes, with a dead session, or when no board links it. |
+| Watcher directories   | `<state>/watchers/<watcher>/`                                                                                            | Nothing writes them any more.                                                                                           | Yes, when unmarked for over an hour.                 |
+| Window layout notes   | `<state>/layouts/<window>.json`                                                                                          | Nothing writes them any more.                                                                                           | Yes.                                                 |
+| Unfinished writes     | `*.tmp` in `boards`, `sessions` and `layouts`, and `<state>/recent-directories.tmp`                                      | The server's start removes those of boards.                                                                             | Yes.                                                 |
+| Session host files    | `<runtime>/<name>.sock`, `.lock`, `.error`, `.record`, and an unfinished `.<name>.error.<pid>` or `.<name>.record.<pid>` | A session host removes its own when it ends, but for the record of a shell; the runtime directory is emptied at logout. | Yes, when nothing holds or answers to the name.      |
+| Event log             | `<state>/events.jsonl`, `events.jsonl.1`                                                                                 | Rotated at 4 MiB, with one previous file.                                                                               | No.                                                  |
+| Recent directories    | `<state>/recent-directories.json`                                                                                        | The ten most recent.                                                                                                    | No.                                                  |
+| Server lock           | `<state>/server.lock`                                                                                                    | One empty file.                                                                                                         | No.                                                  |
+| Settings and the unit | `~/.config/agent-board/`, `~/.config/systemd/user/`                                                                      | One file each.                                                                                                          | No.                                                  |
+| Push key              | `<private>/push-key.json`                                                                                                | One file, made on first use and never replaced.                                                                         | No.                                                  |
+| Push subscriptions    | `<private>/push-subscriptions.json`                                                                                      | At most 8; see [Push notifications](#push-notifications).                                                               | No.                                                  |
+| Paired devices        | `<private>/paired-devices.json`                                                                                          | One entry a device, until `devices revoke`.                                                                             | No.                                                  |
+| Owner's channel       | `<runtime>/owner-<port>.channel`                                                                                         | One a port; the next start replaces a left one.                                                                         | No.                                                  |
+| Recordings            | the directory given to `launch --record`                                                                                 | Nothing.                                                                                                                | No.                                                  |
 
 The list of paired devices holds a digest of each device token, not the token. Pairing codes and
 terminal tickets are kept in memory only.

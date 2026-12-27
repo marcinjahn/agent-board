@@ -34,6 +34,7 @@ struct Launching {
 pub(super) struct Connection {
     queue: ViewerQueue,
     writer: JoinHandle<()>,
+    peer_pid: Option<u32>,
     /// What the connection is as a viewer, once it has joined.
     viewer: Option<RemoteViewer>,
 }
@@ -95,6 +96,8 @@ pub(super) struct Viewers {
     owner: SizeOwner,
     /// The changes of the size owner made by viewers leaving, until the session takes them.
     owners_left: Vec<Handover>,
+    /// The connections that were viewers and left, until the session takes them.
+    viewers_left: Vec<ViewerId>,
 }
 
 impl Viewers {
@@ -120,6 +123,7 @@ impl Viewers {
             next: LAUNCHING.0 + 1,
             owner: SizeOwner::unowned(),
             owners_left: Vec::new(),
+            viewers_left: Vec::new(),
         }
     }
 
@@ -135,6 +139,11 @@ impl Viewers {
     /// the order they happened.
     pub(super) fn take_owners_left(&mut self) -> Vec<Handover> {
         std::mem::take(&mut self.owners_left)
+    }
+
+    /// Takes the viewers on a connection that left since this was last called.
+    pub(super) fn take_viewers_left(&mut self) -> Vec<ViewerId> {
+        std::mem::take(&mut self.viewers_left)
     }
 
     /// The viewer sent the program's terminal queries: the size owner.
@@ -238,8 +247,14 @@ impl Viewers {
         }
     }
 
-    /// Registers a connection that has not joined yet, and gives its id.
-    pub(super) fn connect(&mut self, queue: ViewerQueue, writer: JoinHandle<()>) -> ViewerId {
+    /// Registers a connection that process `peer_pid` made and that has not joined yet, and gives
+    /// its id.
+    pub(super) fn connect(
+        &mut self,
+        queue: ViewerQueue,
+        writer: JoinHandle<()>,
+        peer_pid: Option<u32>,
+    ) -> ViewerId {
         let id = ViewerId(self.next);
         self.next += 1;
         self.connections.insert(
@@ -247,6 +262,7 @@ impl Viewers {
             Connection {
                 queue,
                 writer,
+                peer_pid,
                 viewer: None,
             },
         );
@@ -365,6 +381,20 @@ impl Viewers {
     /// Whether any desktop viewer is attached.
     pub(super) fn has_desktop_viewer(&self) -> bool {
         self.launching.is_some() || self.connections.values().any(Connection::is_desktop_viewer)
+    }
+
+    /// Whether any viewer is attached.
+    pub(super) fn is_any_attached(&self) -> bool {
+        self.launching.is_some()
+            || self
+                .connections
+                .values()
+                .any(|connection| connection.viewer.is_some())
+    }
+
+    /// The process that made connection `id`.
+    pub(super) fn peer_pid(&self, id: ViewerId) -> Option<u32> {
+        self.connections.get(&id)?.peer_pid
     }
 
     /// Removes connection `id`, dropping everything still queued for it.
@@ -538,11 +568,12 @@ impl Viewers {
         launching.into_iter().chain(remote).collect()
     }
 
-    /// Tells the size owner that connection `id` is gone. A connection that never joined cannot
-    /// own the size.
+    /// Notes that connection `id` is gone, and tells the size owner. A connection that never joined
+    /// was no viewer and cannot own the size.
     fn connection_left(&mut self, id: ViewerId, connection: &Connection) {
         if let Some(kind) = connection.kind() {
             self.owners_left.extend(self.owner.left(id, kind));
+            self.viewers_left.push(id);
         }
     }
 }
@@ -600,7 +631,7 @@ mod tests {
     }
 
     fn connect(viewers: &mut Viewers, queue: &ViewerQueue) -> ViewerId {
-        viewers.connect(queue.clone(), tokio::spawn(async {}))
+        viewers.connect(queue.clone(), tokio::spawn(async {}), None)
     }
 
     async fn drain(queue: &ViewerQueue) -> Vec<Message> {

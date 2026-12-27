@@ -86,6 +86,8 @@ pub(super) enum Served {
 #[derive(Debug)]
 pub(super) struct Opening {
     pub(super) role: Served,
+    /// The process that connected, when the kernel tells it.
+    pub(super) peer_pid: Option<u32>,
     /// The connection's outgoing queue, drained by `writer`.
     pub(super) queue: ViewerQueue,
     pub(super) writer: JoinHandle<()>,
@@ -159,6 +161,11 @@ async fn answer_and_close(mut stream: UnixStream, answer: &Message) {
 /// Hands the connection to the session, which writes to it through its queue, and relays what the
 /// peer sends until the connection ends.
 async fn serve_role(stream: UnixStream, requests: mpsc::Sender<Request>, role: Served) {
+    let peer_pid = stream
+        .peer_cred()
+        .ok()
+        .and_then(|credentials| credentials.pid())
+        .and_then(|pid| u32::try_from(pid).ok());
     let (mut reader, writer) = stream.into_split();
     let queue = ViewerQueue::new();
     let drained = Arc::new(Notify::new());
@@ -166,6 +173,7 @@ async fn serve_role(stream: UnixStream, requests: mpsc::Sender<Request>, role: S
     let (reply, opened) = oneshot::channel();
     let opening = Opening {
         role,
+        peer_pid,
         queue,
         writer,
         reply,

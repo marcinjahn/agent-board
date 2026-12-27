@@ -7,7 +7,9 @@
 //! viewer is sent the program's terminal queries.
 //!
 //! A shell is hosted without a launching terminal: it starts with no viewer and no size owner, and
-//! the session host itself answers the one query a shell waits for while no viewer does.
+//! the session host itself answers the one query a shell waits for while no viewer does. A shell
+//! that is unused for long is ended, and every shell leaves a record of who attached to it and how
+//! it ended.
 
 mod connection;
 mod control_socket;
@@ -16,7 +18,9 @@ mod guard;
 mod master;
 mod message_box;
 mod queries;
+mod record_keeper;
 mod session;
+mod shell;
 mod sizing;
 mod viewer_queue;
 mod viewers;
@@ -42,6 +46,7 @@ use crate::terminal::{self, RawMode, TerminalLink};
 use guard::Guard;
 use master::Master;
 use session::{Ending, Identity, LaunchingTerminal, Parts, Session, Signals};
+use shell::ShellLimits;
 
 pub use guard::run_terminal_guard;
 pub use sizing::{OwnerReason, takes_size};
@@ -287,6 +292,8 @@ async fn run(
             signals,
             recorder,
             size,
+            shell_limits: ShellLimits::default(),
+            record_path: options.socket_dir.record_path(&name),
         });
 
         let finished = session.run().await;

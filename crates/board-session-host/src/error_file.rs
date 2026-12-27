@@ -1,17 +1,15 @@
 //! The error a named launcher leaves for whoever asked for the session, in
 //! `<name>.error` next to the control sockets.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::{fs, io};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use vte::{Parser, Perform};
 
-use crate::socket_dir::{ERROR_EXTENSION, SessionName, SocketDirectory};
+use crate::private_file;
+use crate::socket_dir::{SessionName, SocketDirectory};
 
-const FILE_MODE: u32 = 0o600;
 /// How much of the program's raw output a session host keeps for the report.
 const TAIL_CAPACITY: usize = 64 * 1024;
 /// How much of the program's output as plain text a report holds.
@@ -102,39 +100,7 @@ impl OutputTail {
 ///
 /// Returns the I/O error when the report cannot be written.
 pub fn write(directory: &SocketDirectory, report: &ErrorReport) -> io::Result<()> {
-    let mut content = serde_json::to_vec(report).map_err(io::Error::other)?;
-    content.push(b'\n');
-    let temporary = directory
-        .path()
-        .join(temporary_file_name(&report.name, std::process::id()));
-    let written = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(FILE_MODE)
-        .open(&temporary)
-        .and_then(|mut file| file.write_all(&content))
-        .and_then(|()| fs::rename(&temporary, directory.error_path(&report.name)));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written
-}
-
-/// `.<name>.error.<pid>`, what a report is written to before it takes its name. A name that starts
-/// with '.' is never a valid session name, so the file is never taken for a session.
-fn temporary_file_name(name: &SessionName, pid: u32) -> String {
-    format!(".{name}.{ERROR_EXTENSION}.{pid}")
-}
-
-/// The session whose unfinished report `file_name` is, if it is one.
-pub(crate) fn temporary_file_owner(file_name: &str) -> Option<SessionName> {
-    let (rest, pid) = file_name.strip_prefix('.')?.rsplit_once('.')?;
-    let (name, extension) = rest.rsplit_once('.')?;
-    let is_pid = !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit());
-    (is_pid && extension == ERROR_EXTENSION)
-        .then(|| name.parse().ok())
-        .flatten()
+    private_file::write(&directory.error_path(&report.name), report)
 }
 
 /// Removes the error file of `name`; one that is absent is fine.
@@ -156,14 +122,7 @@ pub fn remove(directory: &SocketDirectory, name: &SessionName) -> io::Result<()>
 /// Returns the I/O error when the file cannot be read, and [`io::ErrorKind::InvalidData`] when
 /// it is not a report.
 pub fn read(directory: &SocketDirectory, name: &SessionName) -> io::Result<Option<ErrorReport>> {
-    let content = match fs::read(directory.error_path(name)) {
-        Ok(content) => content,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    serde_json::from_slice(&content)
-        .map(Some)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    private_file::read(&directory.error_path(name))
 }
 
 /// Reads the error file of `name` and deletes it, even when it cannot be understood. Where there is

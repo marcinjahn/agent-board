@@ -468,14 +468,15 @@ mod tests {
         drop(claim);
     }
 
-    fn leave_leftovers(directory: &SocketDirectory) -> [PathBuf; 4] {
+    fn leave_leftovers(directory: &SocketDirectory) -> [PathBuf; 6] {
         drop(UnixListener::bind(directory.socket_path(&name())).unwrap());
-        let unfinished = directory.path().join(".work.error.123");
         let paths = [
             directory.socket_path(&name()),
             directory.lock_path(&name()),
             directory.error_path(&name()),
-            unfinished,
+            directory.path().join(".work.error.123"),
+            directory.record_path(&name()),
+            directory.path().join(".work.record.123"),
         ];
         for path in &paths[1..] {
             File::create(path).unwrap();
@@ -552,7 +553,9 @@ mod tests {
                 HostFileKind::Socket,
                 HostFileKind::Lock,
                 HostFileKind::Error,
-                HostFileKind::UnfinishedError
+                HostFileKind::UnfinishedError,
+                HostFileKind::Record,
+                HostFileKind::UnfinishedRecord,
             ]
         );
         assert!(paths.iter().all(|path| !path.exists()));
@@ -575,7 +578,7 @@ mod tests {
     fn files_that_are_not_wanted_stay_with_the_lock_file_that_was_there() {
         let runtime = tempfile::tempdir().unwrap();
         let directory = directory_in(runtime.path());
-        let [socket, lock_file, error_file, unfinished] = leave_leftovers(&directory);
+        let [socket, lock_file, error_file, others @ ..] = leave_leftovers(&directory);
 
         let removed = directory
             .remove_leftover_files(&name(), |file| file.kind == HostFileKind::Error)
@@ -583,7 +586,8 @@ mod tests {
 
         assert_eq!(kinds(&removed.unwrap()), [HostFileKind::Error]);
         assert!(!error_file.exists());
-        assert!(socket.exists() && lock_file.exists() && unfinished.exists());
+        assert!(socket.exists() && lock_file.exists());
+        assert!(others.iter().all(|path| path.exists()));
         assert!(!directory.is_claimed(&name()).unwrap());
     }
 
@@ -626,10 +630,13 @@ mod tests {
         drop(UnixListener::bind(directory.socket_path(&other)).unwrap());
         let error_file = directory.error_path(&name());
         fs::write(&error_file, b"{}").unwrap();
+        let record = directory.record_path(&name());
+        fs::write(&record, b"{}").unwrap();
 
         directory.remove_if_leftover(&name()).unwrap();
 
         assert!(directory.socket_path(&other).exists());
         assert!(error_file.exists());
+        assert!(record.exists());
     }
 }

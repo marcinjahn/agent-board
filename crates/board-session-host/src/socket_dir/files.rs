@@ -8,8 +8,11 @@ use std::os::unix::fs::FileTypeExt;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use super::{ERROR_EXTENSION, LOCK_EXTENSION, SOCKET_EXTENSION, SessionName, SocketDirectory};
-use crate::error_file;
+use super::{
+    ERROR_EXTENSION, LOCK_EXTENSION, RECORD_EXTENSION, SOCKET_EXTENSION, SessionName,
+    SocketDirectory,
+};
+use crate::private_file;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HostFileKind {
@@ -21,19 +24,29 @@ pub enum HostFileKind {
     Error,
     /// `.<name>.error.<pid>`, a report being written.
     UnfinishedError,
+    /// `<name>.record`, what a session host noted of a shell.
+    Record,
+    /// `.<name>.record.<pid>`, a record being written.
+    UnfinishedRecord,
 }
 
 impl HostFileKind {
     /// Splits a file name of the directory into its session name and kind.
     fn recognise(file_name: &str) -> Option<(SessionName, Self)> {
-        if let Some(name) = error_file::temporary_file_owner(file_name) {
-            return Some((name, Self::UnfinishedError));
+        if let Some((name, extension)) = private_file::unfinished_owner(file_name) {
+            let kind = match extension {
+                ERROR_EXTENSION => Self::UnfinishedError,
+                RECORD_EXTENSION => Self::UnfinishedRecord,
+                _ => return None,
+            };
+            return Some((name, kind));
         }
         let (name, extension) = file_name.rsplit_once('.')?;
         let kind = match extension {
             SOCKET_EXTENSION => Self::Socket,
             LOCK_EXTENSION => Self::Lock,
             ERROR_EXTENSION => Self::Error,
+            RECORD_EXTENSION => Self::Record,
             _ => return None,
         };
         Some((name.parse().ok()?, kind))
@@ -42,7 +55,11 @@ impl HostFileKind {
     fn is_the_type_of(self, file_type: FileType) -> bool {
         match self {
             Self::Socket => file_type.is_socket(),
-            Self::Lock | Self::Error | Self::UnfinishedError => file_type.is_file(),
+            Self::Lock
+            | Self::Error
+            | Self::UnfinishedError
+            | Self::Record
+            | Self::UnfinishedRecord => file_type.is_file(),
         }
     }
 }
@@ -121,6 +138,9 @@ mod tests {
             "api.lock",
             "api.error",
             ".api.error.123",
+            "api.record",
+            ".api.record.123",
+            ".api.lock.123",
             "a.b.lock",
             ".api.error.",
             ".api.error.12x",
@@ -157,6 +177,8 @@ mod tests {
                 ("api", HostFileKind::Lock, "api.lock", 2),
                 ("api", HostFileKind::Error, "api.error", 2),
                 ("api", HostFileKind::UnfinishedError, ".api.error.123", 2),
+                ("api", HostFileKind::Record, "api.record", 2),
+                ("api", HostFileKind::UnfinishedRecord, ".api.record.123", 2),
             ]
         );
     }

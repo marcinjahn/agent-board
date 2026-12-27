@@ -4,6 +4,8 @@ use std::os::raw::c_int;
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 
+use crate::shell_record::HowEnded;
+
 /// The exit code a shell reports for a process killed by `signal`.
 pub(super) fn signal_exit_code(signal: c_int) -> u8 {
     u8::try_from(128 + signal).unwrap_or(u8::MAX)
@@ -16,6 +18,14 @@ pub(super) fn exit_code(status: ExitStatus) -> u8 {
         .and_then(|code| u8::try_from(code).ok())
         .or_else(|| status.signal().map(signal_exit_code))
         .unwrap_or(1)
+}
+
+/// How a shell that ended with `status` ended, as its record tells it.
+pub(super) fn how_ended(status: ExitStatus) -> HowEnded {
+    match status.signal() {
+        Some(signal) => HowEnded::Signal(signal),
+        None => HowEnded::ExitCode(exit_code(status)),
+    }
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use rustix::fs::OFlags;
 use rustix::io::Errno;
+use rustix::process::Pid;
 use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc;
 
@@ -67,6 +68,11 @@ impl Master {
     /// Sets the window size; the kernel signals the program with `SIGWINCH`.
     pub(super) fn set_size(&self, size: Size) -> io::Result<()> {
         terminal::set_window_size(self.fd.get_ref().as_fd(), size)
+    }
+
+    /// The process group in the foreground of the program's terminal.
+    pub(super) fn foreground_group(&self) -> io::Result<Pid> {
+        Ok(rustix::termios::tcgetpgrp(self.fd.get_ref())?)
     }
 }
 
